@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import type {
   CanvasTextSetting,
   FolderEntry,
   FolderListingResponse,
+  RecentCanvasesResponse,
   RootPathsResponse,
   SpaceTreeNode,
   ThumbnailUsageResponse,
@@ -448,6 +449,57 @@ describe("a canvas's smaller copies", () => {
     expect((await app.request("/api/thumbnails/clear", { method: "POST" })).status).toBe(204);
     expect((await usage()).count).toBe(0);
     expect((await listed("projects", "poster.canvas.html"))?.canvasTile).toBeUndefined();
+  });
+});
+
+describe("the space's recent canvases", () => {
+  const recent = async () =>
+    ((await (await app.request("/api/canvas/recent")).json()) as RecentCanvasesResponse).canvases;
+  // Edited so many minutes after one moment.
+  async function edited(file: string, minute: number, content?: string): Promise<void> {
+    await put(file, content ?? newCanvasHtml({ width: 40, height: 20, layers: [] }, file));
+    const when = new Date(Date.UTC(2026, 0, 1, 0, minute));
+    await utimes(path.join(space, ...file.split("/")), when, when);
+  }
+
+  it("lists them by last edit, each with the picture facts its folder lists", async () => {
+    await edited("cover.canvas.html", 1);
+    await edited("projects/deep/poster.canvas.html", 3);
+    await edited("projects/plan.canvas.html", 2);
+    await edited("projects/note.md", 4, "# Note");
+    await app.request("/api/canvas/picture?path=projects%2Fplan.canvas.html&copy=tile");
+    const canvases = await recent();
+    expect(canvases.map((canvas) => canvas.path)).toEqual([
+      "projects/deep/poster.canvas.html",
+      "projects/plan.canvas.html",
+      "cover.canvas.html",
+    ]);
+    const entry = await listed("projects", "plan.canvas.html");
+    expect(entry?.canvasTile).toBeDefined();
+    expect(canvases[1]).toEqual({
+      path: "projects/plan.canvas.html",
+      modified: "2026-01-01T00:02:00.000Z",
+      canvasPicture: entry?.canvasPicture,
+      width: 40,
+      height: 20,
+      canvasTile: entry?.canvasTile,
+    });
+  });
+
+  it("leaves out presets, hidden folders and links, and keeps a file that isn't a canvas without a picture", async () => {
+    await edited("a.canvas.html", 1, "not a canvas");
+    await edited("kit/b.canvas.html", 2);
+    await edited(".hidden/c.canvas.html", 3);
+    await symlink(path.join(space, "a.canvas.html"), path.join(space, "d.canvas.html"));
+    await put("_presets.json", JSON.stringify({ templates: ["kit/"] }));
+    expect(await recent()).toEqual([{ path: "a.canvas.html", modified: "2026-01-01T00:01:00.000Z" }]);
+  });
+
+  it("stops at the twenty edited last, and answers a space with none", async () => {
+    expect(await recent()).toEqual([]);
+    for (let minute = 0; minute < 22; minute++) await edited(`c${minute}.canvas.html`, minute);
+    const paths = (await recent()).map((canvas) => canvas.path);
+    expect([paths.length, paths[0], paths.at(-1)]).toEqual([20, "c21.canvas.html", "c2.canvas.html"]);
   });
 });
 

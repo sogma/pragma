@@ -97,6 +97,7 @@ import { pdfPane } from "./view/panes/pdfPane.ts";
 import { tablePane } from "./view/panes/tablePane.ts";
 import { createPropertyEditor } from "./view/propertyEditor.ts";
 import { createQuickOpen } from "./view/quickOpen.ts";
+import { wireRailSettings } from "./view/railSettings.ts";
 import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
@@ -132,11 +133,6 @@ async function main(): Promise<void> {
   const rail = must<HTMLElement>("#rail");
   const railSettingsButton = must<HTMLButtonElement>("#rail-settings");
   const settingsPanel = must<HTMLDivElement>("#settings-panel");
-  const settingTheme = must<HTMLButtonElement>("#setting-theme");
-  const settingLineNumbers = must<HTMLButtonElement>("#setting-line-numbers");
-  const settingFoldMarkers = must<HTMLButtonElement>("#setting-fold-markers");
-  const settingReadableLineLength = must<HTMLButtonElement>("#setting-readable-line-length");
-  const settingConsole = must<HTMLButtonElement>("#setting-console");
   const settingsBody = must<HTMLElement>("#settings-body");
   const sidebar = must<HTMLDivElement>("#sidebar");
   const sidebarResizeHandle = must<HTMLDivElement>("#sidebar-resize-handle");
@@ -144,9 +140,6 @@ async function main(): Promise<void> {
   const treeSpaceName = must<HTMLButtonElement>("#tree-space-name");
   const treeSpaceNameLabel = must<HTMLSpanElement>("#tree-space-name-label");
   const treeNodes = must<HTMLDivElement>("#tree-nodes");
-  const treeNewFileButton = must<HTMLButtonElement>("#tree-new-file");
-  const treeNewFolderButton = must<HTMLButtonElement>("#tree-new-folder");
-  const treeRefreshButton = must<HTMLButtonElement>("#tree-refresh");
   const sourceControlContainer = must<HTMLElement>("#source-control");
   const editorContainer = must<HTMLDivElement>("#editor");
   const editorGroups = must<HTMLDivElement>("#editor-groups");
@@ -154,8 +147,6 @@ async function main(): Promise<void> {
   const consoleContainer = must<HTMLElement>("#console");
   const consoleResizeHandle = must<HTMLDivElement>("#console-resize-handle");
   const consoleEntries = must<HTMLDivElement>("#console-entries");
-  const consoleClearButton = must<HTMLButtonElement>("#console-clear");
-  const consoleCloseButton = must<HTMLButtonElement>("#console-close");
   const contextPanel = must<HTMLDivElement>("#context-panel");
   const buttonList = must<HTMLDivElement>("#button-list");
   const actionResults = must<HTMLDivElement>("#action-results");
@@ -265,9 +256,9 @@ async function main(): Promise<void> {
       spaceName: treeSpaceName,
       spaceNameLabel: treeSpaceNameLabel,
       nodes: treeNodes,
-      newFile: treeNewFileButton,
-      newFolder: treeNewFolderButton,
-      refresh: treeRefreshButton,
+      newFile: must<HTMLButtonElement>("#tree-new-file"),
+      newFolder: must<HTMLButtonElement>("#tree-new-folder"),
+      refresh: must<HTMLButtonElement>("#tree-refresh"),
     },
     {
       collapsed,
@@ -310,6 +301,7 @@ async function main(): Promise<void> {
         editorArea.noteSpaceChanged();
         inspector.noteSpaceChanged();
         searchView.noteSpaceChanged();
+        canvasView.noteSpaceChanged();
         gitStatusStore.noteLocalChange();
         void bookmarks.read();
       },
@@ -321,7 +313,7 @@ async function main(): Promise<void> {
   const sidebarViews = createSidebarViews({
     hidden: settings.sidebarHidden,
     active: settings.sidebarView,
-    document: settings.sidebarDocumentView,
+    app: settings.sidebarApp,
   });
   const websitesView = createWebsitesView({
     // The publisher gate on a row's Site Settings… reads a cached list that
@@ -411,7 +403,7 @@ async function main(): Promise<void> {
   // Restore the sidebar width and window controls first. Both constrain the right sidebar.
   const inspector = wireRightSidebar(settings, { commands, keybindings, menus, contextMenu });
 
-  wireThemeControl(settingTheme, settings.theme, contextMenu, window.pragmaElectron);
+  wireThemeControl(must<HTMLButtonElement>("#setting-theme"), settings.theme, contextMenu, window.pragmaElectron);
   wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });
 
   const modelLists = createModelLists({ modelConsole, textDefault: spaceChanges.textDefault });
@@ -429,17 +421,17 @@ async function main(): Promise<void> {
   // The Editor page's layout, for notes and screenplays. Only the switches
   // are bound here: each pane lays itself out from the settings it was
   // given, so an applet's Source mode can follow its own page instead.
-  bindToggle(settingLineNumbers, settings.showLineNumbers);
+  bindToggle(must<HTMLButtonElement>("#setting-line-numbers"), settings.showLineNumbers);
 
   // Fold markers are the only way to expand a folded block, so hiding them
   // would otherwise strand any already-folded regions with no way back.
-  bindToggle(settingFoldMarkers, settings.showFoldMarkers, {
+  bindToggle(must<HTMLButtonElement>("#setting-fold-markers"), settings.showFoldMarkers, {
     onChange: (show) => {
       if (!show) editorArea.unfoldAll("document");
     },
   });
 
-  bindToggle(settingReadableLineLength, settings.readableLineLength);
+  bindToggle(must<HTMLButtonElement>("#setting-readable-line-length"), settings.readableLineLength);
 
   // Extensions show in two places at once: the tree redraws here, and a
   // gallery hears the setting itself.
@@ -451,15 +443,15 @@ async function main(): Promise<void> {
   bindFormatSwitches();
   bindToggle(must<HTMLButtonElement>("#setting-spellcheck"), settings.spellcheck, { apply: spellcheckFields });
   bindToggle(must<HTMLButtonElement>("#setting-stats"), settings.showStats);
-  bindToggle(settingConsole, settings.showConsole, {
+  bindToggle(must<HTMLButtonElement>("#setting-console"), settings.showConsole, {
     apply: (show) => {
       consoleContainer.hidden = !show;
       consoleResizeHandle.hidden = !show;
     },
   });
 
-  consoleCloseButton.addEventListener("click", () => settings.showConsole.set(false));
-  consoleClearButton.addEventListener("click", () => modelConsole.clear());
+  must<HTMLButtonElement>("#console-close").addEventListener("click", () => settings.showConsole.set(false));
+  must<HTMLButtonElement>("#console-clear").addEventListener("click", () => modelConsole.clear());
   wireConsoleMenu({ consoleEntries, contextMenu, modelConsole });
 
   const versionRow = wireUpdateControl(settingsBody, { alert: window.alert, bindToggle, commands, modelConsole });
@@ -729,7 +721,15 @@ async function main(): Promise<void> {
     showExtensions: settings.showExtensions,
     moveToTrash: files.moveToTrash,
   });
-  sidebarViews.register(createCanvasView({ tabs, canvas: editorArea.canvasOnScreen, sidebar: sidebarViews }));
+  const canvasView = createCanvasView({
+    tabs,
+    canvas: editorArea.canvasOnScreen,
+    sidebar: sidebarViews,
+    open: (path, place) => void tabs.openSpacePath(path, { place }),
+    newCanvas: () => void commands.run("tree.newCanvas", commandContext()),
+  });
+  sidebarViews.register(canvasView);
+  wireRailSettings(must<HTMLDivElement>("#setting-rail-apps"), sidebarViews.apps());
   createQuickOpen({
     commands,
     menus,

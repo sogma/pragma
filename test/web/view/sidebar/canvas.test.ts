@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RecentCanvas } from "../../../../src/protocol/api.ts";
 import type { Tab } from "../../../../web/core/apiClient.ts";
 import * as workspace from "../../../../web/core/workspace.ts";
 import type {
@@ -35,7 +36,13 @@ beforeEach(() => {
   undo = [() => getContext.mockRestore(), () => width.mockRestore(), () => height.mockRestore()];
   settings.canvasScope.set("histogram");
   settings.canvasScopesAll.set(false);
-  for (const open of [settings.canvasScopesOpen, settings.canvasNavigatorOpen, settings.canvasColorOpen])
+  for (const open of [
+    settings.canvasScopesOpen,
+    settings.canvasNavigatorOpen,
+    settings.canvasColorOpen,
+    settings.canvasRecentOpen,
+    settings.canvasOnRail,
+  ])
     open.set(true);
   vi.mocked(drawColorScope).mockClear();
 });
@@ -90,15 +97,24 @@ const SAMPLE: CanvasSample = {
   area: { x: 0, y: 0, width: 400, height: 200 },
 };
 
-function setup({ open = true, showing = true, reads = true } = {}) {
+const RECENT: RecentCanvas[] = [
+  { path: "art/poster.canvas.html", modified: "2026-12-24T10:00:00.000Z" },
+  { path: "cover.canvas.html", modified: "2026-12-20T10:00:00.000Z" },
+];
+
+function setup({ open = true, showing = true, reads = true, recent = RECENT } = {}) {
   const read = fakeReader(reads);
   const canvas = new Emitter<OpenCanvas | undefined>(
     open ? { path: "art/poster.canvas.html", reader: read.reader } : undefined,
   );
   const state = (activeId: string, hidden = false): SidebarState => ({ views: [], activeId, hidden });
   const sidebar = new Emitter<SidebarState>(state(showing ? CANVAS_VIEW_ID : "space"));
-  const tabs = { onActivate: vi.fn(() => vi.fn()), onGroupClosed: vi.fn(() => vi.fn()) };
-  const view = createCanvasView({ tabs, canvas, sidebar });
+  const heardTabs = new Emitter<void>(undefined);
+  const onTabs = (listener: unknown) => heardTabs.subscribe(listener as () => void);
+  const tabs = { onActivate: onTabs, onGroupClosed: onTabs };
+  const asked = { open: vi.fn(), newCanvas: vi.fn() };
+  const fetchRecent = vi.fn(async () => ({ canvases: recent }));
+  const view = createCanvasView({ tabs, canvas, sidebar, ...asked, fetchRecent });
   view.panel.hidden = false;
   document.body.append(view.panel);
   const $ = <E extends HTMLElement>(selector: string) => view.panel.querySelector<E>(selector) as E;
@@ -106,7 +122,19 @@ function setup({ open = true, showing = true, reads = true } = {}) {
     [...view.panel.querySelectorAll("button")].find(
       (each) => each.textContent === name || each.getAttribute("aria-label") === name,
     ) as HTMLButtonElement;
-  return { view, canvas, sidebar, state, $, button, ...read };
+  const sections = () =>
+    [...view.panel.querySelectorAll<HTMLElement>(".fold-section")].flatMap((section) =>
+      section.hidden || section.closest("[hidden]")
+        ? []
+        : (section.querySelector(".stack-section-title")?.textContent ?? []),
+    );
+  const rows = () =>
+    [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent")].map((row) => ({
+      name: row.querySelector(".canvas-recent-name")?.textContent,
+      current: row.getAttribute("aria-current"),
+    }));
+  const switchedTab = () => heardTabs.set();
+  return { view, canvas, sidebar, state, $, button, sections, rows, fetchRecent, switchedTab, ...asked, ...read };
 }
 
 // On the page now: the settings are the app's own, so an earlier test's view
@@ -118,7 +146,7 @@ const drawn = () =>
     .map(([, scope, picture]) => [scope, picture !== undefined]);
 
 describe("the Canvas view", () => {
-  it("is there while a tab showing in either group is a canvas's", () => {
+  it("counts as on screen while a tab showing in either group is a canvas's", () => {
     const { view } = setup({ open: false });
     const group = workspace.focusedGroup();
     const was = group.tabs;
@@ -128,17 +156,15 @@ describe("the Canvas view", () => {
     };
     const poster: Tab = { kind: "canvas", path: "poster.canvas.html" };
     show({ kind: "empty" }, poster);
-    expect(view.present?.get()).toBe(false);
+    expect(view.app.onScreen.get()).toBe(false);
     show(poster, { kind: "empty" });
-    expect(view.present?.get()).toBe(true);
+    expect(view.app.onScreen.get()).toBe(true);
     group.tabs = was;
   });
 
-  it("names the canvas it reads, over Navigator, Scopes and Color", () => {
-    const { $, canvas, view } = setup();
-    expect(
-      [...view.panel.querySelectorAll(".fold-section .stack-section-title")].map((each) => each.textContent),
-    ).toEqual(["Navigator", "Scopes", "Color"]);
+  it("names the canvas it reads, over Navigator, Scopes, Color and Recent", async () => {
+    const { $, canvas, sections } = setup();
+    await vi.waitFor(() => expect(sections()).toEqual(["Navigator", "Scopes", "Color", "Recent"]));
     expect($(".canvas-view-file-name").textContent).toBe("poster");
     canvas.set({ path: "art/cover.canvas.html", reader: fakeReader().reader });
     expect($(".canvas-view-file-name").textContent).toBe("cover");
@@ -271,15 +297,79 @@ describe("the Canvas view", () => {
     expect(values()).toEqual(["R–G–B–", "H–S–L–"]);
   });
 
-  it("says why there is nothing to read, and says nothing while a canvas opens", () => {
-    const { canvas, $ } = setup({ open: false });
-    const empty = $(".sidebar-panel-empty");
-    expect([empty.hidden, $(".canvas-view-sections").hidden]).toEqual([true, true]);
+  it("says why there is nothing to read, over the list, and nothing with no canvas open", async () => {
+    const { canvas, $, sections } = setup({ open: false });
+    const reason = $(".canvas-view-reason");
+    await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
+    expect(reason.hidden).toBe(true);
     canvas.set({ path: "a.canvas.html", reader: undefined });
-    expect([empty.hidden, empty.textContent]).toEqual([false, "This file isn't a canvas Pragma can read."]);
+    expect([reason.hidden, reason.textContent]).toEqual([false, "This file isn't a canvas Pragma can read."]);
     canvas.set({ path: "a.canvas.html", reader: fakeReader(false).reader });
-    expect(empty.textContent).toBe("This browser can't read a canvas's colors. The desktop app can.");
+    expect(reason.textContent).toBe("This browser can't read a canvas's colors. The desktop app can.");
+    expect(sections()).toEqual(["Recent"]);
     canvas.set({ path: "a.canvas.html", reader: fakeReader().reader });
-    expect([empty.hidden, $(".canvas-view-sections").hidden]).toEqual([true, false]);
+    expect([reason.hidden, sections()]).toEqual([true, ["Navigator", "Scopes", "Color", "Recent"]]);
+  });
+
+  it("lists the recent canvases, the one on screen marked, and opens the one clicked", async () => {
+    const { canvas, rows, open, view } = setup();
+    await vi.waitFor(() =>
+      expect(rows()).toEqual([
+        { name: "poster", current: "true" },
+        { name: "cover", current: null },
+      ]),
+    );
+    view.panel.querySelectorAll<HTMLElement>(".canvas-recent")[1].click();
+    expect(open).toHaveBeenCalledWith("cover.canvas.html", undefined);
+    canvas.set({ path: "cover.canvas.html", reader: undefined });
+    expect(rows().map((row) => row.current)).toEqual([null, "true"]);
+    canvas.set(undefined);
+    expect(rows().map((row) => row.current)).toEqual([null, null]);
+  });
+
+  it("reads the list as it shows and at each change in the space, never while hidden", async () => {
+    const { sidebar, state, fetchRecent, view } = setup({ showing: false });
+    view.noteSpaceChanged();
+    expect(fetchRecent).not.toHaveBeenCalled();
+    sidebar.set(state(CANVAS_VIEW_ID));
+    await vi.waitFor(() => expect(view.panel.querySelector(".canvas-recent")).not.toBeNull());
+    expect(fetchRecent).toHaveBeenCalledTimes(1);
+    view.noteSpaceChanged();
+    expect(fetchRecent).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws a canvas's picture again once its tab in the group beside leaves", async () => {
+    const group = workspace.focusedGroup();
+    const was = group.tabs;
+    group.tabs = [{ kind: "canvas", path: "cover.canvas.html" }];
+    group.activeTabIndex = 0;
+    const drawnAt = (canvasPicture: string, year: number): RecentCanvas[] => [
+      { path: "cover.canvas.html", modified: `${year}-06-01T10:00:00.000Z`, canvasPicture, width: 3, height: 2 },
+    ];
+    const { view, fetchRecent, switchedTab, $ } = setup({ recent: drawnAt("v1", 2024) });
+    const src = () => view.panel.querySelector(".canvas-recent img")?.getAttribute("src");
+    await vi.waitFor(() => expect(src()).toContain("v=v1"));
+    fetchRecent.mockResolvedValue({ canvases: drawnAt("v2", 2025) });
+    view.noteSpaceChanged();
+    await vi.waitFor(() => expect($(".canvas-recent").dataset.tooltip).toContain("2025"));
+    expect(src()).toContain("v=v1");
+    group.tabs = [{ kind: "empty" }];
+    switchedTab();
+    expect(src()).toContain("v=v2");
+    group.tabs = was;
+  });
+
+  it("offers a first canvas in a space with none, and lists nothing under one open from elsewhere", async () => {
+    const { $, button, canvas, newCanvas, sections } = setup({ open: false, recent: [] });
+    const empty = $(".sidebar-panel-empty");
+    expect(empty.hidden).toBe(true);
+    await vi.waitFor(() => expect(empty.hidden).toBe(false));
+    expect(empty.firstElementChild?.textContent).toBe("No canvases in this space yet.");
+    expect(sections()).toEqual([]);
+    empty.querySelector("button")?.click();
+    button("New Canvas").click();
+    expect(newCanvas).toHaveBeenCalledTimes(2);
+    canvas.set({ path: "lib:art/poster.canvas.html", reader: fakeReader().reader });
+    expect([empty.hidden, sections()]).toEqual([true, ["Navigator", "Scopes", "Color"]]);
   });
 });

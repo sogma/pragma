@@ -31,9 +31,7 @@ function createRailButton(view: SidebarView): HTMLButtonElement {
   const button = iconButton("rail-icon", view.label);
   button.dataset.tooltipSide = "right";
   button.dataset.view = view.id;
-  // Comes and goes with the document on screen, so a line parts it from the
-  // views that stay.
-  button.classList.toggle("rail-icon-passing", view.present !== undefined);
+  button.classList.toggle("rail-icon-app", view.app !== undefined);
   button.innerHTML = view.icon;
   return button;
 }

@@ -74,7 +74,7 @@ import {
   isTableLayout,
   thumbnailKindForPath,
 } from "../../protocol/types.ts";
-import { findCanvas } from "../canvasPicture.ts";
+import { canvasFacts } from "../canvasListing.ts";
 import { classRows, folderRows, scopeFolderOf } from "../classRows.ts";
 import { changeColumnIdInFlows } from "../columnIds.ts";
 import { contentFiles } from "../contentFiles.ts";
@@ -574,13 +574,15 @@ export function mountSpaceRoutes(
             type === "file"
               ? await notePicture(spaceRoot, formatWithinRoot(resolved, file), file, thumbnails)
               : undefined;
-          // One that can't be read lists without it, as a file of no kind does.
           const canvas =
             type === "file" && isCanvasFile(name)
-              ? await findCanvas(spaceRoot, formatWithinRoot(resolved, file), file).catch(() => undefined)
+              ? await canvasFacts(
+                  spaceRoot,
+                  formatWithinRoot(resolved, file),
+                  { rootDir: resolved.rootDir, file },
+                  canvasCopies,
+                )
               : undefined;
-          const tile =
-            canvas && (await canvasCopies.tile.held({ root: resolved.rootDir, file, version: canvas.version }));
           const listed = facts && {
             width: facts.width,
             height: facts.height,
@@ -601,10 +603,7 @@ export function mountSpaceRoutes(
             ...(description ? { description } : {}),
             ...(excerpt ? { excerpt } : {}),
             ...(picture ? { notePicture: picture } : {}),
-            ...(canvas
-              ? { canvasPicture: canvas.version, width: canvas.canvas.width, height: canvas.canvas.height }
-              : {}),
-            ...(tile ? { canvasTile: { version: tile.version, ...tile.facts } } : {}),
+            ...canvas,
           };
         }),
       );

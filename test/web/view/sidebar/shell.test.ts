@@ -108,12 +108,16 @@ describe("createSidebarShell", () => {
     sidebar.register(view("space"));
     sidebar.register({
       ...git,
-      present: {
-        get: () => present,
-        onChange(listener) {
-          changed = listener;
-          return () => {};
+      app: {
+        onScreen: {
+          get: () => present,
+          onChange(listener) {
+            changed = listener;
+            return () => {};
+          },
         },
+        always: fakeSetting(false),
+        description: "",
       },
     });
     createSidebarShell(els, sidebar, noWidth());
@@ -128,10 +132,8 @@ describe("createSidebarShell", () => {
     changed();
     expect(railIds(els.rail)).toEqual(["space", "git", "rail-settings"]);
     expect(git.panel.hidden).toBe(false);
-    // A line parts it from the views that stay.
-    expect([...els.rail.querySelectorAll<HTMLElement>(".rail-icon-passing")].map((el) => el.dataset.view)).toEqual([
-      "git",
-    ]);
+    // What the line over the apps is drawn by.
+    expect([...els.rail.querySelectorAll<HTMLElement>(".rail-icon-app")].map((el) => el.dataset.view)).toEqual(["git"]);
     els.rail.querySelector<HTMLButtonElement>('[data-view="git"]')?.click();
     expect(sidebar.get().hidden).toBe(true);
   });

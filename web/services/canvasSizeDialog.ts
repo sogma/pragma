@@ -46,6 +46,8 @@ interface SizeDialogOptions {
 }
 
 export interface NewCanvasOptions extends SizeDialogOptions {
+  /** The folder it is made in, as text, beside the title. */
+  folder: string;
   /** The size the fields start at. */
   size: Size;
   /** Whether a canvas made here starts Infinite, as far as that's known. */
@@ -710,8 +712,9 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   startAt();
   setMode(mode);
   draw();
-  const title = resizing ? document.createDocumentFragment() : "New Canvas";
-  if (typeof title !== "string") title.append("Canvas Size ", el("span", "dialog-title-muted", resizing?.name ?? ""));
+  const title = document.createDocumentFragment();
+  const [asks, about] = setup.kind === "new" ? ["New Canvas", setup.folder] : ["Canvas Size", setup.name];
+  title.append(`${asks} `, el("span", "dialog-title-muted", about));
   handle = dialog.open({
     title,
     icon: { glyph: "canvas" },

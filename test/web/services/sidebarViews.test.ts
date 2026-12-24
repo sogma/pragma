@@ -5,14 +5,19 @@ import { createSidebarViews, type SidebarView } from "../../../web/services/side
 function fakeSetting(initial: boolean): Setting<boolean> & { writes: boolean[] } {
   let value = initial;
   const writes: boolean[] = [];
+  const listeners = new Set<(value: boolean) => void>();
   return {
     writes,
     get: () => value,
     set(next) {
       value = next;
       writes.push(next);
+      for (const listener of listeners) listener(next);
     },
-    subscribe: () => () => {},
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
 
@@ -168,20 +173,25 @@ describe("remembering the active view", () => {
   });
 });
 
-// A view of a document on screen: it is there only while the document is.
-describe("a view that comes and goes with a document", () => {
-  function documentView(id: string, initial: boolean, onShow?: () => void) {
+// A view for one kind of document: with its switch off, it is on the rail only
+// while such a document is on screen.
+describe("an app", () => {
+  function appView(id: string, always: Setting<boolean>, onShow?: () => void) {
     const listeners = new Set<() => void>();
-    let present = initial;
+    let present = false;
     return {
       view: {
         ...view(id, onShow),
-        present: {
-          get: () => present,
-          onChange(listener: () => void) {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
+        app: {
+          onScreen: {
+            get: () => present,
+            onChange(listener: () => void) {
+              listeners.add(listener);
+              return () => listeners.delete(listener);
+            },
           },
+          always,
+          description: "",
         },
       },
       become(next: boolean) {
@@ -203,16 +213,16 @@ describe("a view that comes and goes with a document", () => {
     };
   }
 
-  function setup(remembered = { active: text(), document: text() }) {
+  function setup(remembered = { active: text(), app: text() }, always = fakeSetting(false)) {
     const sidebar = createSidebarViews({ hidden: fakeSetting(false), ...remembered });
     const shown = { git: vi.fn(), canvas: vi.fn() };
     sidebar.register(view("space"));
     sidebar.register(view("git", shown.git));
-    const canvas = documentView("canvas", false, shown.canvas);
+    const canvas = appView("canvas", always, shown.canvas);
     const registration = sidebar.register(canvas.view);
     sidebar.restore();
     const ids = () => sidebar.get().views.map((each) => each.id);
-    return { sidebar, canvas, registration, shown, ids, ...remembered };
+    return { sidebar, canvas, registration, shown, ids, always, ...remembered };
   }
 
   it("is listed only while its document is on screen, and never takes the sidebar by itself", () => {
@@ -241,12 +251,12 @@ describe("a view that comes and goes with a document", () => {
   });
 
   it("stays away once another view is picked", () => {
-    const { sidebar, canvas, document } = setup();
+    const { sidebar, canvas, app } = setup();
     canvas.become(true);
     sidebar.activate("canvas");
-    expect(document.get()).toBe("canvas");
+    expect(app.get()).toBe("canvas");
     sidebar.activate("space");
-    expect(document.get()).toBe("");
+    expect(app.get()).toBe("");
     canvas.become(false);
     canvas.become(true);
     expect(sidebar.get().activeId).toBe("space");
@@ -257,9 +267,9 @@ describe("a view that comes and goes with a document", () => {
     first.sidebar.activate("git");
     first.canvas.become(true);
     first.sidebar.activate("canvas");
-    expect([first.active.get(), first.document.get()]).toEqual(["git", "canvas"]);
+    expect([first.active.get(), first.app.get()]).toEqual(["git", "canvas"]);
 
-    const next = setup({ active: first.active, document: first.document });
+    const next = setup({ active: first.active, app: first.app });
     expect(next.sidebar.get().activeId).toBe("git");
     next.canvas.become(true);
     expect(next.sidebar.get().activeId).toBe("canvas");
@@ -276,7 +286,7 @@ describe("a view that comes and goes with a document", () => {
   });
 
   it("tells its subscribers nothing while no view came or went, and stops listening once disposed", () => {
-    const { sidebar, canvas, registration } = setup();
+    const { sidebar, canvas, registration, always } = setup();
     const heard = vi.fn();
     sidebar.subscribe(heard);
     heard.mockClear();
@@ -284,5 +294,42 @@ describe("a view that comes and goes with a document", () => {
     expect(heard).not.toHaveBeenCalled();
     registration.dispose();
     expect(canvas.listeners.size).toBe(0);
+    heard.mockClear();
+    always.set(true);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("stays on the rail with its switch on, and keeps the sidebar as its document leaves", () => {
+    const { sidebar, canvas, ids } = setup(undefined, fakeSetting(true));
+    expect(ids()).toEqual(["space", "git", "canvas"]);
+    expect(sidebar.get().activeId).toBe("space");
+    sidebar.activate("canvas");
+    canvas.become(true);
+    canvas.become(false);
+    expect(sidebar.get().activeId).toBe("canvas");
+  });
+
+  it("is the view the next launch opens on, with no document on screen", () => {
+    const first = setup(undefined, fakeSetting(true));
+    first.sidebar.activate("canvas");
+    const next = setup({ active: first.active, app: first.app }, first.always);
+    expect(next.sidebar.get().activeId).toBe("canvas");
+    expect(next.shown.canvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves at once as its switch goes off, unless its document is on screen, and is listed for Settings either way", () => {
+    const { sidebar, canvas, always, ids, shown } = setup(undefined, fakeSetting(true));
+    sidebar.activate("git");
+    sidebar.activate("canvas");
+    shown.git.mockClear();
+    canvas.become(true);
+    always.set(false);
+    expect(sidebar.get().activeId).toBe("canvas");
+    canvas.become(false);
+    expect([ids(), sidebar.get().activeId]).toEqual([["space", "git"], "git"]);
+    expect(shown.git).toHaveBeenCalledTimes(1);
+    expect(sidebar.apps().map((each) => each.id)).toEqual(["canvas"]);
+    always.set(true);
+    expect(sidebar.get().activeId).toBe("canvas");
   });
 });

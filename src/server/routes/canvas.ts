@@ -11,11 +11,13 @@ import type {
   CanvasLayersResponse,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
+  RecentCanvasesResponse,
 } from "../../protocol/api.ts";
 import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, stageCanvasImage } from "../canvasAssets.ts";
+import { recentCanvases } from "../canvasListing.ts";
 import {
   canvasCopy,
   canvasLayerReads,
@@ -84,6 +86,11 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
     return c.json<CanvasImagesResponse>(await layerFiles(spaceRoot, resolved, c.req.queries("src") ?? []));
   });
+
+  // The space's canvases edited last, for the Canvas app's list.
+  app.get("/api/canvas/recent", async (c) =>
+    c.json<RecentCanvasesResponse>({ canvases: await recentCanvases(spaceRoot, canvasCopies) }),
+  );
 
   // The installed font families a text layer can be set in: those the
   // picture is drawn with, not the browser's, which may list others.

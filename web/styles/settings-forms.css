@@ -50,6 +50,23 @@
   color: var(--text-primary);
 }
 
+/* An app's row is named as its rail button is, glyph and all. */
+.settings-app-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-app-icon {
+  display: flex;
+  color: var(--text-muted);
+}
+
+.settings-app-icon > svg {
+  width: 16px;
+  height: 16px;
+}
+
 .providers-row-sub,
 .settings-row-sub {
   display: block;

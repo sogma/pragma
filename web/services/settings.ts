@@ -114,9 +114,12 @@ export function createSetting<T extends string>(key: string, parse: (stored: str
 // panel whichever space is open, and "where was I" belongs to the device that
 // was there. "" means nothing remembered.
 export const sidebarView = createStringSetting("pragma:sidebar-view");
-// The view of a document on screen last picked over that one, to come back
-// with its document; "" once another view is picked.
-export const sidebarDocumentView = createStringSetting("pragma:sidebar-document-view");
+// The app last picked over that one, to come back as it returns to the rail;
+// "" once a view of the space is picked.
+export const sidebarApp = createStringSetting("pragma:sidebar-app");
+// Which apps stay on the rail with none of their documents on screen, each on
+// by default.
+export const canvasOnRail = createBooleanSetting("pragma:canvas-on-rail", (stored) => stored !== "false");
 export const sidebarLibrary = createStringSetting("pragma:sidebar-library");
 
 export const rightSidebarHidden = createBooleanSetting("pragma:right-sidebar-hidden", (stored) => stored === "true");
@@ -251,6 +254,7 @@ export const historySectionHeight = createSizeSetting("pragma:history-section-he
 export const canvasScopesOpen = createBooleanSetting("pragma:canvas-scopes-open", (stored) => stored !== "false");
 export const canvasNavigatorOpen = createBooleanSetting("pragma:canvas-navigator-open", (stored) => stored !== "false");
 export const canvasColorOpen = createBooleanSetting("pragma:canvas-color-open", (stored) => stored !== "false");
+export const canvasRecentOpen = createBooleanSetting("pragma:canvas-recent-open", (stored) => stored !== "false");
 export const canvasScope = createSetting<ColorScope>("pragma:canvas-scope", (stored) =>
   stored === "waveform" || stored === "parade" || stored === "vectorscope" ? stored : "histogram",
 );

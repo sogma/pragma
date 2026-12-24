@@ -1,19 +1,23 @@
-// The Canvas view: what the canvas on screen measures. The whole of it small
-// with the part on screen framed, its color scopes, and the color under the
-// pointer. It reads the focused group's canvas, or the other group's while
-// the focused one shows something else, and nothing at all while it is hidden.
+// The Canvas app: what the canvas on screen measures, over the canvases
+// edited last. The whole of it small with the part on screen framed, its
+// color scopes, and the color under the pointer. It reads the focused group's
+// canvas, or the other group's while the focused one shows something else,
+// and nothing at all while it is hidden.
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
+import { fetchRecentCanvases } from "../../core/apiClient.ts";
 import { displayName } from "../../core/paths.ts";
 import * as workspace from "../../core/workspace.ts";
 import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
 import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
-import { createEntryIcon, el } from "../../lib/dom.ts";
+import { createEntryIcon, el, iconButton } from "../../lib/dom.ts";
 import { createFoldSection } from "../../lib/foldSection.ts";
+import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import { createSegmented } from "../../lib/segmented.ts";
+import { createRecentCanvases, type RecentState } from "../../services/recentCanvases.ts";
 import * as settings from "../../services/settings.ts";
-import type { SidebarView, SidebarViewsService } from "../../services/sidebarViews.ts";
+import type { RegisteredApp, SidebarApp, SidebarViewsService } from "../../services/sidebarViews.ts";
 import type { Tabs } from "../../services/tabs.ts";
 
 export const CANVAS_VIEW_ID = "canvas";
@@ -36,20 +40,37 @@ export interface CanvasViewDeps {
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
   // Says when the view shows and hides, the whole sidebar included.
   sidebar: Pick<SidebarViewsService, "subscribe">;
+  open(path: string, place: OpenPlace | undefined): void;
+  // Asks for a name and a size, and makes it beside the document in front.
+  newCanvas(): void;
+  // The app's own, unless a test hands in another.
+  fetchRecent?: typeof fetchRecentCanvases;
 }
 
-// Whether a tab showing in either group is a canvas's, read from the tabs so
-// the rail is right before any pane has opened.
-const canvasShows = () => workspace.groups().some((group) => workspace.activeTabOf(group)?.kind === "canvas");
+export interface CanvasView extends RegisteredApp {
+  /** A file of the space came, went or was saved. */
+  noteSpaceChanged(): void;
+}
 
-export function createCanvasView(deps: CanvasViewDeps): SidebarView {
+// The canvases of the tabs showing in either group, read from the tabs so the
+// rail is right before any pane has opened.
+const canvasesShowing = () =>
+  workspace.groups().flatMap((group) => {
+    const tab = workspace.activeTabOf(group);
+    return tab?.kind === "canvas" ? [tab.path] : [];
+  });
+
+export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   const panel = el("section", "sidebar-panel canvas-view");
   panel.hidden = true;
   const file = el("span", "canvas-view-file");
   const fileName = el("span", "canvas-view-file-name");
   file.append(createEntryIcon({ glyph: "canvas" }), fileName);
   const titleRow = el("div", "sidebar-title-row");
-  titleRow.append(el("h2", "sidebar-title", "Canvas"), file);
+  const newCanvas = iconButton("sidebar-title-action", "New Canvas");
+  newCanvas.append(el("span", "sidebar-title-action-icon"));
+  newCanvas.addEventListener("click", () => deps.newCanvas());
+  titleRow.append(el("h2", "sidebar-title", "Canvas"), file, newCanvas);
 
   // ---- Navigator ----
 
@@ -262,10 +283,28 @@ export function createCanvasView(deps: CanvasViewDeps): SidebarView {
     swatch.setAttribute("aria-label", hex.textContent);
   }
 
+  // ---- Recent ----
+
+  const recentBody = el("div", "canvas-recent-body");
+  const recentFailed = el("p", "stack-section-message", "The recent canvases couldn't be read.");
+  let recentState: RecentState;
+  const recent = createRecentCanvases({
+    fetch: deps.fetchRecent ?? fetchRecentCanvases,
+    open: deps.open,
+    isOnScreen: (path) => canvasesShowing().includes(path),
+    isShowing: () => showing && settings.canvasRecentOpen.get(),
+    onState(state) {
+      recentState = state;
+      arrange();
+    },
+  });
+  recentBody.append(recentFailed, recent.element);
+
   // ---- The panel ----
 
   const sections = el("div", "canvas-view-sections scroll-end-fade");
-  sections.append(
+  const reason = el("p", "canvas-view-reason");
+  const measures = [
     createFoldSection({
       title: "Navigator",
       glyph: "compass",
@@ -288,9 +327,33 @@ export function createCanvasView(deps: CanvasViewDeps): SidebarView {
       open: settings.canvasColorOpen,
       onToggle: follow,
     }),
-  );
-  const empty = el("p", "sidebar-panel-empty");
+  ];
+  const recentSection = createFoldSection({
+    title: "Recent",
+    glyph: "clock",
+    body: recentBody,
+    open: settings.canvasRecentOpen,
+    onToggle: () => recent.writeTimes(),
+  });
+  sections.append(reason, ...measures, recentSection);
+  const empty = el("div", "sidebar-panel-empty");
+  const make = el("button", "btn", "New Canvas");
+  make.type = "button";
+  make.addEventListener("click", () => deps.newCanvas());
+  empty.append(el("p", undefined, "No canvases in this space yet."), make);
   panel.append(titleRow, sections, empty);
+
+  // Before the list's first read ends, neither it nor its empty state shows.
+  function arrange(): void {
+    const unread = canvas && unreadable(canvas.reader);
+    reason.hidden = !unread;
+    reason.textContent = unread ?? "";
+    for (const section of measures) section.hidden = !canvas || unread !== undefined;
+    recentSection.hidden = recentState !== "listed" && recentState !== "failed";
+    recentFailed.hidden = recentState !== "failed";
+    empty.hidden = canvas !== undefined || recentState !== "empty";
+    sections.hidden = !empty.hidden;
+  }
 
   let canvas: OpenCanvas | undefined;
   let showing = false;
@@ -327,10 +390,8 @@ export function createCanvasView(deps: CanvasViewDeps): SidebarView {
       const name = basenameOf(next.path);
       fileName.textContent = displayName({ name, type: "file" }, settings.showExtensions.get());
     }
-    const reason = next && unreadable(next.reader);
-    sections.hidden = !next || reason !== undefined;
-    empty.hidden = !reason;
-    empty.textContent = reason ?? "";
+    arrange();
+    recent.follow(next?.path);
     drawColor(undefined);
     placeFrame();
     follow();
@@ -350,22 +411,36 @@ export function createCanvasView(deps: CanvasViewDeps): SidebarView {
     if (now === showing) return;
     showing = now;
     follow();
+    if (!now) return;
+    recent.writeTimes();
+    recent.refresh();
   });
   new ResizeObserver(drawScopes).observe(scopesBody);
+
+  const onScreen: SidebarApp["onScreen"] = {
+    get: () => canvasesShowing().length > 0,
+    onChange(listener) {
+      const offs = [deps.tabs.onActivate(listener), deps.tabs.onGroupClosed(listener)];
+      return () => {
+        for (const off of offs) off();
+      };
+    },
+  };
+  // One leaving the group beside is no change of the canvas read here.
+  onScreen.onChange(() => recent.follow(canvas?.path));
 
   return {
     id: CANVAS_VIEW_ID,
     label: "Canvas",
     icon: ICON,
     panel,
-    present: {
-      get: canvasShows,
-      onChange(listener) {
-        const offs = [deps.tabs.onActivate(listener), deps.tabs.onGroupClosed(listener)];
-        return () => {
-          for (const off of offs) off();
-        };
-      },
+    app: {
+      onScreen,
+      always: settings.canvasOnRail,
+      description: "Show even when no canvas is open.",
+    },
+    noteSpaceChanged() {
+      if (showing) recent.refresh();
     },
   };
 }

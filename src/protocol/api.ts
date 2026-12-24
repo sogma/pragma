@@ -1191,6 +1191,14 @@ export interface CanvasImagesResponse {
   luts: Record<string, CanvasLayerLut>;
 }
 
+// GET /api/canvas/recent — the space's canvases edited last, newest first,
+// each with what its picture is shown by, as a folder's listing has it.
+export type RecentCanvas = Pick<FolderEntry, "path" | "modified" | "canvasPicture" | "canvasTile" | "width" | "height">;
+
+export interface RecentCanvasesResponse {
+  canvases: RecentCanvas[];
+}
+
 // GET /api/canvas/fonts — the font families installed where the space is
 // served, which a text layer can name and its picture be drawn in.
 export interface CanvasFontsResponse {

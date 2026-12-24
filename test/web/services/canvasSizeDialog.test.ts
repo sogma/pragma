@@ -46,6 +46,7 @@ function open(overrides: Partial<NewCanvasOptions> = {}) {
   const create = vi.fn(async () => undefined);
   const manage = vi.fn();
   const closed = openNewCanvasDialog(createDialogService(document.body), {
+    folder: "posters/spring",
     sources: () => presetSources("sizes", pragmaSizeRows(pragma)),
     size: { width: 1920, height: 1080 },
     startsInfinite: () => false,
@@ -115,6 +116,10 @@ beforeEach(() => {
 afterEach(() => setPresets({ folders: [] }));
 
 describe("New Canvas", () => {
+  it("names the folder the canvas is made in", () => {
+    expect(open().title()).toBe("New Canvas posters/spring");
+  });
+
   it("lists each source's Tables, and opens on the one holding the size it starts at, that size picked", () => {
     const dialog = open();
     expect(dialog.nav()).toEqual(["# This space", "Print3", "# Pragma", "Broadcast and film2 *"]);

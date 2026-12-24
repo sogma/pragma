@@ -172,6 +172,10 @@
   --glyph: var(--icon-folder-plus);
 }
 
+.stack-section-glyph[data-glyph="clock"] {
+  --glyph: var(--icon-clock);
+}
+
 .stack-section-glyph[data-glyph="levels"] {
   --glyph: var(--icon-levels);
 }

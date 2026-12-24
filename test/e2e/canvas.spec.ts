@@ -1932,12 +1932,57 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await expect.poll(text).toContain(neutral);
 });
 
-test("adds the Canvas view to the rail while a canvas shows, reads the color pointed at in it, and takes both away with the canvas", async ({
+test("lists the space's canvases by last edit on the rail's Canvas app with none open, opens one from it, and makes one beside it", async ({
+  page,
+  request,
+}) => {
+  const { folder } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  const rail = page.locator("#rail");
+  await rail.getByRole("button", { name: "Canvas", exact: true }).click();
+  const view = page.locator(".canvas-view");
+  const headings = view.locator(".stack-section-title:visible");
+  const rows = view.locator(".canvas-recent");
+  await expect(headings).toHaveText(["Recent"]);
+  await expect(rows.first()).toContainText(`${folder}/projects`);
+  await expect
+    .poll(() =>
+      rows
+        .first()
+        .locator("img")
+        .evaluate((img: HTMLImageElement) => img.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+
+  await rows.first().click();
+  await expect(headings).toHaveText(["Navigator", "Scopes", "Color", "Recent"]);
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+
+  // Beside the canvas in front, with the sidebar left on the app.
+  await view.getByRole("button", { name: "New Canvas" }).first().click();
+  await expect(page.locator(".dialog-title")).toHaveText(`New Canvas ${folder}/projects`);
+  await page.locator(".size-dialog-name").fill("cover");
+  await page.keyboard.press("Enter");
+  await expect(view.locator(".canvas-view-file-name")).toHaveText("cover");
+  await expect(rows.first()).toContainText("cover");
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(headings).toHaveText(["Recent"]);
+});
+
+test("adds the Canvas app to the rail only while a canvas shows once its switch is off, reads the color pointed at in it, and takes both away with the canvas", async ({
   page,
   request,
 }) => {
   const { canvasPath } = await made(request);
   await page.goto("/");
+  await page.locator("#rail-settings").click();
+  await page.locator("#settings-nav").getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("switch", { name: "Canvas on the rail" }).click();
+  await page.keyboard.press("Escape");
   await noteTabs(page);
   const icon = page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
   // An earlier test's tab may still be showing a canvas.

@@ -177,6 +177,7 @@ import type {
   PublishOrderResponse,
   PutFileRequestBody,
   PutFileResponse,
+  RecentCanvasesResponse,
   RelatedPassagesRequest,
   RenameSkillRequest,
   RestoreSkillRequest,
@@ -1536,6 +1537,11 @@ export function canvasCopyUrl(path: string, copy: CanvasCopy, version: string): 
 // The tile's copy the host still holds at `version`, from before an edit.
 export function heldCanvasTileUrl(path: string, version: string): string {
   return `${canvasPictureUrl(path)}&copy=tile&held=${encodeURIComponent(version)}`;
+}
+
+// The space's canvases edited last, newest first.
+export async function fetchRecentCanvases(): Promise<RecentCanvasesResponse> {
+  return request<RecentCanvasesResponse>("/api/canvas/recent", { fallback: "Failed to list the canvases" });
 }
 
 // Why the canvas at `path` has no picture, in the host's words.

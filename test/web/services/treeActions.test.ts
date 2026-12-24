@@ -287,6 +287,7 @@ describe("creating", () => {
     deps.dialog = () => createDialogService(document.body);
     await commands.run("tree.newCanvas", emptyContext, { node: notes } satisfies TreeTarget);
     await vi.waitFor(() => expect(document.querySelector(".size-dialog-panel")).not.toBeNull());
+    expect(document.querySelector(".dialog-title")?.textContent).toBe("New Canvas notes");
     const name = document.querySelector<HTMLInputElement>(".size-dialog-name") as HTMLInputElement;
     name.value = "Poster";
     const width = document.querySelector<HTMLInputElement>('input[aria-label="Width"]') as HTMLInputElement;

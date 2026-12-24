@@ -459,6 +459,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const format = await import("../../src/protocol/canvasFile.ts");
     const picks = deps.canvasMode(parentPath);
     await openNewCanvasDialog(deps.dialog(), {
+      folder: pathTitle(parentPath),
       sources: () => deps.sizeSources(),
       size: lastCanvasSize.get() ?? format.DEFAULT_CANVAS_SIZE,
       startsInfinite: () => picks.mode.get() === "infinite",

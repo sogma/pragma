@@ -9,7 +9,8 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  margin-bottom: 8px;
+  margin-block-end: 8px;
+  margin-inline-start: auto;
   color: var(--text-secondary);
 }
 
@@ -35,8 +36,26 @@
   container-type: inline-size;
 }
 
-.canvas-view-sections > .fold-section:last-child {
+/* Folded, it still ends in a line; open, its list just ends. */
+.canvas-view-sections > .fold-section:last-child:not(.open) {
   border-bottom: 1px solid var(--border-color);
+}
+
+/* Why the canvas on screen has nothing measured, over the list. */
+.canvas-view-reason {
+  margin: 0;
+  padding: 8px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.canvas-view .sidebar-panel-empty {
+  align-items: center;
+  gap: 12px;
+}
+
+.canvas-view .sidebar-panel-empty > p {
+  margin: 0;
 }
 
 /* ---- Scopes ---- */
@@ -200,4 +219,103 @@
 
 .canvas-color-hex {
   user-select: text;
+}
+
+/* ---- Recent ---- */
+
+/* Edge to edge, as the lines between the sections are. */
+.canvas-recent-body.fold-section-body {
+  padding-inline: 0;
+}
+
+.canvas-recent-body > .stack-section-message {
+  padding-inline: 8px;
+}
+
+.canvas-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 50px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  line-height: 18px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.canvas-recent:hover {
+  background: var(--bg-hover);
+}
+
+/* The canvas on screen, in the grey of the tree's open file. */
+.canvas-recent[aria-current] {
+  background: var(--bg-selected);
+}
+
+/* Every picture in one box, so the names keep one edge. */
+.canvas-recent-picture {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 38px;
+}
+
+.canvas-recent-picture > img {
+  width: min(54px, 38px * var(--canvas-ratio, 1.5));
+  min-width: 3px;
+  min-height: 3px;
+  aspect-ratio: var(--canvas-ratio, 1.5);
+  object-fit: contain;
+  border-radius: var(--control-radius);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+/* The icon holds the box until the picture lands on it. */
+.canvas-recent-picture > * {
+  grid-area: 1 / 1;
+}
+
+.canvas-recent-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-recent-top {
+  display: flex;
+  gap: 8px;
+}
+
+.canvas-recent-name {
+  flex: 1;
+}
+
+.canvas-recent-name,
+.canvas-recent-folder {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.canvas-recent-folder {
+  display: block;
+}
+
+.canvas-recent-folder,
+.canvas-recent-time {
+  color: var(--text-secondary);
+  font-size: var(--small-font-size);
+}
+
+/* It counts up, so its digits keep one width. */
+.canvas-recent-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }

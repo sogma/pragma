@@ -40,14 +40,26 @@ export interface SidebarView {
   };
   // Kept current by the view; the shell draws it on the rail button.
   status?: { subscribe(listener: (status: RailStatus) => void): () => void };
-  // For a view of a document on screen: whether one is. The view has a rail
-  // button only while it is, and `onChange` hears that the answer may have
-  // changed. Absent for a view that is always there.
-  present?: { get(): boolean; onChange(listener: () => void): () => void };
+  // For an app, a view for one kind of document: below the rail's line, and
+  // on the rail only while this says so. Absent for a view of the space.
+  app?: SidebarApp;
 }
 
+export interface SidebarApp {
+  // Whether a document of its kind is on screen, which keeps the app on the
+  // rail whatever `always` is. `onChange` hears that the answer may have
+  // changed.
+  onScreen: { get(): boolean; onChange(listener: () => void): () => void };
+  // On the rail with no such document on screen too: its switch in Settings,
+  // which `description` explains.
+  always: Setting<boolean>;
+  description: string;
+}
+
+export type RegisteredApp = SidebarView & { app: SidebarApp };
+
 export interface SidebarState {
-  // The views present, in rail order.
+  // The views on the rail, in its order.
   views: readonly SidebarView[];
   activeId: string | undefined;
   hidden: boolean;
@@ -60,10 +72,12 @@ export interface SidebarViewsService {
   // twice throws — two contributions fighting over one rail slot is a bug,
   // not a merge.
   //
-  // A view with `present` is never active until picked. Its document leaving
-  // the screen brings back the view it was picked over, and its document
-  // returning brings it back, until another view is picked.
+  // An app is never active until picked. Its leaving the rail brings back
+  // the view it was picked over, and its return brings it back, until
+  // another view is picked.
   register(view: SidebarView): Disposable;
+  // Every registered app, on the rail or not, in rail order.
+  apps(): readonly RegisteredApp[];
   // Shows whatever view is active once the bootstrap has loaded what the
   // panels draw from (collapsed folders, most of all). The one activation
   // that registration deliberately does not perform, because a panel shown
@@ -85,8 +99,8 @@ export interface SidebarViewsService {
 export function createSidebarViews(options: {
   hidden: Setting<boolean>;
   active?: Setting<string>;
-  // The view with `present` last picked, "" once another view is.
-  document?: Setting<string>;
+  // The app last picked, "" once a view of the space is.
+  app?: Setting<string>;
 }): SidebarViewsService {
   const registered: SidebarView[] = [];
   const state = new Emitter<SidebarState>({ views: [], activeId: undefined, hidden: options.hidden.get() });
@@ -95,23 +109,25 @@ export function createSidebarViews(options: {
   // write then would overwrite the memory with the default it is meant to
   // override. Only a real activation remembers.
   let picked = options.active?.get() || undefined;
-  let pickedDocument = options.document?.get() || undefined;
+  let pickedApp = options.app?.get() || undefined;
   let restored = false;
 
+  const onRail = ({ app }: SidebarView) => !app || app.always.get() || app.onScreen.get();
+
   function publish(hidden = state.get().hidden): void {
-    const views = registered.filter((view) => view.present?.get() ?? true);
+    const views = registered.filter(onRail);
     const active =
-      views.find((view) => view.id === pickedDocument) ??
+      views.find((view) => view.id === pickedApp) ??
       views.find((view) => view.id === picked) ??
-      views.find((view) => !view.present);
+      views.find((view) => !view.app);
     if (hidden !== state.get().hidden) options.hidden.set(hidden);
     state.set({ views, activeId: active?.id, hidden });
   }
 
   // Draws nothing unless a view came or went: a tab switch asks each time.
-  function followDocuments(): void {
+  function followApps(): void {
     const { views, activeId } = state.get();
-    if (registered.every((view) => views.includes(view) === (view.present?.get() ?? true))) return;
+    if (registered.every((view) => views.includes(view) === onRail(view))) return;
     publish();
     const now = state.get().activeId;
     if (restored && now !== undefined && now !== activeId) find(now).onShow?.();
@@ -130,34 +146,36 @@ export function createSidebarViews(options: {
       }
       registered.push(view);
       publish();
-      const unfollow = view.present?.onChange(followDocuments);
+      const { app } = view;
+      const unfollow = app && [app.onScreen.onChange(followApps), app.always.subscribe(followApps)];
       return {
         dispose: () => {
           const index = registered.indexOf(view);
           if (index === -1) return;
-          unfollow?.();
+          for (const stop of unfollow ?? []) stop();
           registered.splice(index, 1);
           publish();
         },
       };
     },
+    apps: () => registered.filter((view): view is RegisteredApp => view.app !== undefined),
     get: () => state.get(),
     subscribe: (listener) => state.subscribe(listener),
     restore() {
-      followDocuments();
+      followApps();
       restored = true;
       const { activeId } = state.get();
       if (activeId !== undefined) find(activeId).onShow?.();
     },
     activate(id) {
       const view = find(id);
-      if (view.present) pickedDocument = id;
+      if (view.app) pickedApp = id;
       else {
         picked = id;
-        pickedDocument = undefined;
+        pickedApp = undefined;
         options.active?.set(id);
       }
-      options.document?.set(pickedDocument ?? "");
+      options.app?.set(pickedApp ?? "");
       publish(false);
       view.onShow?.();
     },

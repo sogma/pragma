@@ -191,7 +191,7 @@ Manual folder order is portable; gallery sorting is host layout until set as the
 
 The header spans the rail, editor and both sidebars. Dialogs overlay the frame; login is separate. Registries supply views, panes and inspector tabs. The shell owns placement; contributions own content.
 
-A list that belongs with the space's files, such as its trash, tags or presets, is a section in the Space tree's section stack; a sidebar view is a separate way across the space or the install.
+A list that belongs with the space's files, such as its trash, tags or presets, is a section in the Space tree's section stack; a sidebar view navigates the space or, below the rail line, an app's documents.
 
 One or two editor groups each own their tabs, pane instances, chrome and viewing modes. Focus determines command targets, inspector content, toolkits and assistant context. A command reaches the palette only by contribution and runs there with no argument, acting on the focused group's active tab. An inspector tab hears each change of the focused tab and is told when it shows and hides, so one that draws continuously stops while hidden.
 
