@@ -24,7 +24,7 @@ export type ReferenceSlots = SlotGroup & { kind: "image" | "video" };
 export type InputSlots = TextSlots | VariableSlots | CollectSlots | ReferenceSlots;
 export type SlotSpec = InputSlots | FieldSlots;
 
-export type ForEachEndCollect = "list" | "join" | "sum";
+export type ForEachEndCollect = "list" | "join" | "sum" | "last";
 
 export function forEachEndCollect(
   spec: CollectSlots,
@@ -32,7 +32,7 @@ export function forEachEndCollect(
   slot: number,
 ): ForEachEndCollect {
   const value = config[spec.collectKey(slot)];
-  return value === "join" || value === "sum" ? value : "list";
+  return value === "join" || value === "sum" || value === "last" ? value : "list";
 }
 
 export function slotNumbers(spec: SlotSpec): number[] {

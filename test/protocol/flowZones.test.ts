@@ -332,6 +332,19 @@ describe("For Each End's ways", () => {
     expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "AB" });
   });
 
+  it("gives only the last finished item's text, passing over a failed last item", async () => {
+    const graph = collected("last", node("show", "showText"), "text");
+    const result = await runFlow(graph, context(reads(["A", "B", "C"])));
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "C" });
+    expect(result.outputs.get("show")?.text).toEqual({ type: "text", value: "C" });
+
+    const failed = await runFlow(graph, context(reads(["A", "B", "C"], "c")));
+    expect(failed.errors.get("load")).toBe("Row 3: no such note");
+    expect(failed.outputs.get("end")?.list_1).toEqual({ type: "text", value: "B" });
+    expect(failed.outputs.get("join")?.text).toEqual({ type: "text", value: "# a.md, # b.md" });
+  });
+
   it("takes the End's pins and collection mode from the host and fails if the group is absent", async () => {
     const graph = {
       nodes: [
@@ -371,10 +384,12 @@ describe("For Each End's ways", () => {
     expect(result.outputs.get("number")?.text).toEqual({ type: "text", value: "4.5" });
   });
 
-  it("gives an empty text where it joins and 0 where it sums, for an empty list", async () => {
-    const joined = await runFlow(collected("join", node("show", "showText"), "text"), context(reads([])));
-    expect(joined.errors.size).toBe(0);
-    expect(joined.outputs.get("end")?.list_1).toEqual({ type: "text", value: "" });
+  it("gives an empty text where it joins or takes the last and 0 where it sums, for an empty list", async () => {
+    for (const collect of ["join", "last"]) {
+      const result = await runFlow(collected(collect, node("show", "showText"), "text"), context(reads([])));
+      expect(result.errors.size).toBe(0);
+      expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "" });
+    }
 
     const summed = await runFlow(collected("sum", node("number", "numberToText"), "number"), context(reads([])));
     expect(summed.errors.size).toBe(0);

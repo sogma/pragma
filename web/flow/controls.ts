@@ -217,6 +217,7 @@ const COLLECT_CHOICES: { value: ForEachEndCollect; label: string; detail: string
   { value: "list", label: "List", detail: "a list" },
   { value: "join", label: "Join", detail: "one text" },
   { value: "sum", label: "Sum", detail: "a number" },
+  { value: "last", label: "Last", detail: "one item's text" },
 ];
 
 // How a For Each End slot hands its items on, as the app's picker, each way

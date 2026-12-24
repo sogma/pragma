@@ -697,6 +697,7 @@ export async function runPrepared(
       const port = spec.outputId(slot);
       const collect = forEachEndCollect(spec, endNode.config, slot);
       if (collect === "join") lists[port] = { type: "text", value: values.join("") };
+      else if (collect === "last") lists[port] = { type: "text", value: values.at(-1) ?? "" };
       else if (collect === "list") lists[port] = { type: "object", value: values };
       else {
         const named = endNode.config[spec.configKey(slot)];

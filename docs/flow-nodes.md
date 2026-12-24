@@ -120,7 +120,7 @@ Opens a [zone](protocol.md#for-each-zones): the nodes between it and the [`forEa
 
 Closes the [zone](protocol.md#for-each-zones) of the For Each named by `forEach`. A missing or already paired For Each fails the node. In each [slot](#numbered-slots), `value{N}Name` labels both pins. `list_{N}` collects the wired `value_{N}` in item order, skipping failed items across all lists. If all fail it gives nothing.
 
-With `value{N}Collect` set to `join`, the slot concatenates the texts into one `text`. With `sum`, it outputs their total as a `number`. Any failed item or nondecimal text fails that sum alone. A node wired to it fails and reports why. Decimals such as `3`, `-2` and `2.5` allow surrounding whitespace.
+Setting `value{N}Collect` to `join` concatenates the texts into one `text`. `last` gives only the last text, `sum` their total as a `number`. Any failed item or nondecimal text fails that sum alone. A node wired to it fails and says why. Decimals like `3`, `-2` and `2.5` allow surrounding whitespace.
 
 ### `showObject`
 

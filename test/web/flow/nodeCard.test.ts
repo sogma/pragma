@@ -187,6 +187,7 @@ describe("For Each End's slots", () => {
       ["List", "a list"],
       ["Join", "one text"],
       ["Sum", "a number"],
+      ["Last", "one item's text"],
     ]);
 
     items.find((item) => item.label === "Sum")?.run?.({} as CommandContext, undefined);
@@ -194,6 +195,10 @@ describe("For Each End's slots", () => {
     expect(graph.edges.map((edge) => edge.id)).toEqual(["number"]);
     expect(deps.persistGraph).toHaveBeenCalled();
     expect(deps.remount).toHaveBeenCalledWith("forEachEnd-1");
+
+    items.find((item) => item.label === "Last")?.run?.({} as CommandContext, undefined);
+    expect(flowNode.config.value1Collect).toBe("last");
+    expect(graph.edges).toEqual([]);
 
     items.find((item) => item.label === "List")?.run?.({} as CommandContext, undefined);
     expect(flowNode.config).not.toHaveProperty("value1Collect");

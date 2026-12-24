@@ -126,6 +126,7 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     expect(typeOf({})).toBe("object");
     expect(typeOf({ value2Collect: "join" })).toBe("text");
     expect(typeOf({ value2Collect: "sum" })).toBe("number");
+    expect(typeOf({ value2Collect: "last" })).toBe("text");
     expect(typeOf({ value2Collect: "average", value1Collect: "sum" })).toBe("object");
   });
 
@@ -236,9 +237,10 @@ describe("numbered slots", () => {
       value4Collect: "join",
       value5Collect: "list",
       value6Collect: "sum",
+      value10Collect: "last",
     };
     const wired = (id: string, side: string) => id === (side === "input" ? "value_7" : "list_9");
-    expect(activeSlots(spec, { config, exposed: ["list_8"] }, wired)).toEqual([1, 3, 4, 6, 7, 8, 9]);
+    expect(activeSlots(spec, { config, exposed: ["list_8"] }, wired)).toEqual([1, 3, 4, 6, 7, 8, 9, 10]);
   });
 });
 

@@ -407,6 +407,8 @@ function collectOutputs(spec: CollectSlots, config: Record<string, unknown>): Fl
         return textPort(id, `${description} end to end.`);
       case "sum":
         return numberPort(id, `${description} added up.`);
+      case "last":
+        return textPort(id, `The last finished item's ${spec.portId(slot)}.`);
       default:
         return objectPort(id, `${description} in item order.`);
     }
@@ -1693,8 +1695,8 @@ export const FOR_EACH_END_SLOTS: CollectSlots = {
 };
 
 /** Closes a For Each's zone: what each item gave on a slot, collected in
- * item order into that slot's list, or joined or summed as
- * `config.value{N}Collect` says. `config.forEach` names its For Each, and
+ * item order into that slot's list, or joined, summed or only the last kept
+ * as `config.value{N}Collect` says. `config.forEach` names its For Each, and
  * `config.value{N}Name` labels slot N's pins, as Template Variables' names
  * do. A failed item gives nothing to any list, so the lists stay aligned. */
 const forEachEnd = withSlots({
@@ -1702,7 +1704,7 @@ const forEachEnd = withSlots({
   label: "For Each End",
   description: "What each item of a For Each gave, collected into lists.",
   category: "Data",
-  keywords: ["loop", "each", "collect", "gather", "list", "zone", "join", "sum", "total"],
+  keywords: ["loop", "each", "collect", "gather", "list", "zone", "join", "sum", "total", "last"],
   version: "1.0",
   inputs: [FOR_EACH_END_SLOTS],
   outputs: [],
