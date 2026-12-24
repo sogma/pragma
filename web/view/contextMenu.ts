@@ -11,7 +11,7 @@ import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { buildSpinner, el, keyLabel, labelPill, setEntryIcon } from "../lib/dom.ts";
 import { installPathChipMenu } from "../lib/fileChip.ts";
-import { topPlace } from "../lib/flyout.ts";
+import { isInOrOver, topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { installTextMenu } from "../lib/textMenu.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
@@ -25,13 +25,14 @@ import type {
   MenuRange,
   MenuRegistry,
   MenuSlider,
+  MenusOver,
   MenuTile,
   MenuTileSection,
   ResolvedMenuItem,
 } from "../services/menus.ts";
 import { menuHints } from "../services/settings.ts";
 
-export interface ContextMenu extends ContextMenuService, MenuPicks {
+export interface ContextMenu extends ContextMenuService, MenuPicks, MenusOver {
   dispose(): void;
 }
 
@@ -968,6 +969,12 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     },
     close,
     isOpen: (anchor) => open !== undefined && (anchor === undefined || open.anchor === anchor),
+    closeOver(host) {
+      const from = open?.anchor ?? open?.returnTo;
+      if (!from || !isInOrOver(host, from)) return false;
+      close();
+      return true;
+    },
     pickedFrom: () => picking,
     dispose() {
       close();

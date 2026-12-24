@@ -573,7 +573,7 @@ async function main(): Promise<void> {
 
   // Every modal — a confirmation, a prompt, a pick, or a module's own
   // content — opens through this one service (web/services/dialog.ts).
-  const dialog = createDialogService(document.body, { commands, keybindings });
+  const dialog = createDialogService(document.body, { commands, keybindings, contextMenu });
   const spaceTrust = createSpaceTrust({ dialog, fetchSpaceList, postSpaceTrust, store: gitStatusStore });
   const refreshApiPanel = wireApiPanel(settingsBody, {
     dialog,

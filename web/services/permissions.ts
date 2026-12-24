@@ -369,7 +369,6 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
   async function prompt(target: PermissionSubject, asked: readonly PromptCapability[]): Promise<boolean> {
     closeDialogs();
     const access = offerFolders(asked, deps.contextMenu);
-    const closeMenus = () => access.some((folder) => folder.closeMenu());
     const single = asked.length === 1 ? capabilityPrompt(target, asked[0]) : undefined;
     const [sentence, ...notes] = single?.message ?? [];
     try {
@@ -383,7 +382,6 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
         danger: true,
         failureMessage: "Failed to grant permission.",
         onOpen: track,
-        onEscape: closeMenus,
         action: async () => {
           for (const { picked } of access) if (picked) await record(target, picked);
           for (const capability of asked) {
@@ -392,7 +390,7 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
         },
       });
     } finally {
-      closeMenus();
+      for (const folder of access) folder.closeMenu();
     }
   }
 
@@ -630,13 +628,6 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
         icon: subjectIcon(target),
         content,
         className: "dialog-wide",
-        // The dialog's Escape outranks a menu's, so the Allow menu open over
-        // the panel is closed here, not the panel under it.
-        onEscape: () => {
-          if (!deps.contextMenu.isOpen()) return false;
-          deps.contextMenu.close();
-          return true;
-        },
       });
       track(handle);
       panelClosed = handle.closed;

@@ -294,6 +294,13 @@ export interface ContextMenuService {
   isOpen(anchor?: HTMLElement): boolean;
 }
 
+// For a dialog, which takes Escape ahead of every menu.
+export interface MenusOver {
+  // Closes the menu open over `host`, one opened from inside it or from a
+  // popover of its own, and says whether there was one.
+  closeOver(host: Element): boolean;
+}
+
 // For an action that opens its popover where its menu stood.
 export interface MenuPicks {
   // Where the menu whose picked row is running stood. Read it as the row's

@@ -25,8 +25,8 @@ export interface FolderAccess {
   readonly element: HTMLElement;
   /** The folder's grant, unless the files alone are picked. */
   readonly picked: { key: string; type: string; path: string } | undefined;
-  /** Closes the control's menu, and says whether it was open. */
-  closeMenu(): boolean;
+  /** Closes the control's menu where it is open. */
+  closeMenu(): void;
 }
 
 /** A control for each group of files asked for that one folder could stand
@@ -109,9 +109,7 @@ function folderAccess(keys: string[], paths: string[], contextMenu: PickerMenus)
       return { key: flowCapabilityKey(folder), ...folder };
     },
     closeMenu() {
-      const open = contextMenu.isOpen(button);
-      if (open) contextMenu.close();
-      return open;
+      if (contextMenu.isOpen(button)) contextMenu.close();
     },
   };
 }

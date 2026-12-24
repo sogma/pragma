@@ -166,13 +166,21 @@ export function openFlyout(
   return { element, close, reposition: () => positionPopover(element, anchor) };
 }
 
-/** Closes the topmost popover where they were opened from inside `host`, as
- * a dialog's folder list is, and says whether it did. One opened before the
- * dialog, behind it, is left alone. */
-export function closeFlyoutFrom(host: Element): boolean {
-  if (!stack[0] || !host.contains(stack[0].anchor)) return false;
+// The open popovers were opened from inside `host`, as a dialog's folder list
+// is, not before it, behind.
+const isOver = (host: Element): boolean => stack[0] !== undefined && host.contains(stack[0].anchor);
+
+/** Closes the topmost popover opened from inside `host`, and says whether
+ * there was one. */
+export function closeFlyoutOver(host: Element): boolean {
+  if (!isOver(host)) return false;
   stack.at(-1)?.close();
   return true;
+}
+
+/** Whether `node` is in `host` or in a popover opened from inside it. */
+export function isInOrOver(host: Element, node: Node): boolean {
+  return host.contains(node) || (isOver(host) && stack.some(({ element }) => element.contains(node)));
 }
 
 /** Escape closes the topmost popover wherever focus is: below a dialog and

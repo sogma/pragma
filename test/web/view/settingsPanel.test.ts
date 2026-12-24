@@ -23,7 +23,7 @@ function settingsWithList(items: string[], subpage: "agent" | "provider" = "prov
   const elements = mountSettings();
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
-  const dialog = createDialogService(document.body, { commands, keybindings });
+  const dialog = createDialogService(document.body, { commands, keybindings, contextMenu: { closeOver: () => false } });
   const list = must<HTMLElement>(subpage === "agent" ? "#agents-list" : "#providers-list");
   const render = () =>
     replaceRows(
@@ -235,7 +235,7 @@ function settingsForNeeds(noModels: ModelKind[] = []) {
   const elements = mountSettings();
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
-  const dialog = createDialogService(document.body, { commands, keybindings });
+  const dialog = createDialogService(document.body, { commands, keybindings, contextMenu: { closeOver: () => false } });
   const opened: string[] = [];
   const load = (list: string, items: string[], subpage: string) => async () => {
     await Promise.resolve();

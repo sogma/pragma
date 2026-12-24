@@ -37,14 +37,16 @@ function subjectOf(overrides: Partial<PermissionSubject> = {}): PermissionSubjec
 function setup() {
   const commands = createCommands();
   const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
+  const keybindings = createKeybindings(commands, { mac: false });
+  const contextMenu = createContextMenu({
+    commands,
+    menus: createMenus(commands),
+    keybindings,
+    context: () => context,
+  });
   const deps = {
-    dialog: createDialogService(),
-    contextMenu: createContextMenu({
-      commands,
-      menus: createMenus(commands),
-      keybindings: createKeybindings(commands, { mac: false }),
-      context: () => context,
-    }),
+    dialog: createDialogService(document.body, { commands, keybindings, contextMenu }),
+    contextMenu,
     grant: vi.fn(async () => undefined),
     revoke: vi.fn(async () => undefined),
   };
@@ -659,7 +661,6 @@ describe("the unattended row", () => {
     expect(buttonNamed(row(), "Allow").disabled).toBe(false);
   });
 
-  // The dialog's Escape outranks the menu's.
   it("closes the menu on Escape before the panel", () => {
     const { permissions, host, deps } = setup();
     permissions.mount(subjectOf({ unattended: { granted: false, set: vi.fn() } }), host);

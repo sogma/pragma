@@ -10,11 +10,12 @@ import type { EntryIcon } from "../core/paths.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
 import { easeResize } from "../lib/easeResize.ts";
-import { closeFlyoutFrom } from "../lib/flyout.ts";
+import { closeFlyoutOver } from "../lib/flyout.ts";
 import { createOutcomeLine, type OutcomeLine } from "../lib/outcomeLine.ts";
 import { createSpaceIcon } from "../lib/spaceIcon.ts";
 import type { CommandRegistry } from "./commands.ts";
 import type { KeybindingRegistry } from "./keybindings.ts";
+import type { MenusOver } from "./menus.ts";
 
 /** What a dialog is about, drawn before its title: an entry's icon as the
  * tree draws it, the Space icon, or Pragma's logo. */
@@ -76,9 +77,6 @@ export interface ConfirmOptions extends ActionOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
-  // As DialogOptions': for a message holding a control with a menu of its
-  // own, which Escape closes first.
-  onEscape?: () => boolean;
   action?: () => Promise<void>;
 }
 
@@ -259,6 +257,7 @@ function iconElement(icon: DialogIcon): Element {
 export interface DialogServiceDeps {
   commands: CommandRegistry;
   keybindings: KeybindingRegistry;
+  contextMenu: MenusOver;
 }
 
 // Without `deps` (a test, a host that dispatches keys itself) Escape is
@@ -289,14 +288,14 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
 
   function escapeTopmost(): void {
     const top = stack[stack.length - 1];
-    if (!top || closeFlyoutFrom(top.panel)) return;
+    if (!top || deps?.contextMenu.closeOver(top.panel) || closeFlyoutOver(top.panel)) return;
     if (top.options.onEscape?.()) return;
     top.close();
   }
 
   // A dialog outranks every other Escape claimant — a menu, a popover, a
-  // pane's selection — since it is modal. A popover opened from inside it is
-  // over it, so that one closes first.
+  // pane's selection — since it is modal. A menu or a popover opened from
+  // inside it is over it, so that one closes first.
   if (deps) {
     deps.commands.register({
       id: "dialog.escape",
@@ -468,7 +467,6 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           content,
           host: options.host,
           initialFocus: parts.primary,
-          onEscape: options.onEscape,
         });
         options.onOpen?.(handle);
         void handle.closed.then(() => settle(false));

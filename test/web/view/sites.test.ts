@@ -68,7 +68,7 @@ function setup(overrides: Partial<SiteDialogsDeps> = {}, api: Partial<SiteSettin
   const deps: SiteDialogsDeps = {
     commands,
     menus,
-    dialog: createDialogService(document.body, { commands, keybindings }),
+    dialog: createDialogService(document.body, { commands, keybindings, contextMenu: { closeOver: () => false } }),
     settings: {
       load: vi.fn(async () => settings()),
       save: vi.fn(async (_site: string, changes: SiteSettingsChanges) => ({

@@ -6,6 +6,8 @@ import { openFlyout } from "../../../web/lib/flyout.ts";
 import { createCommands } from "../../../web/services/commands.ts";
 import { createDialogService, type DialogIcon, dialogsOver } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
+import { createMenus } from "../../../web/services/menus.ts";
+import { createContextMenu } from "../../../web/view/contextMenu.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -32,7 +34,14 @@ function service(root?: HTMLElement) {
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
   attached.push(keybindings.attach(document, () => ({ tab: { kind: "empty" }, pane: undefined })));
-  return createDialogService(root, { commands, keybindings });
+  const contextMenu = createContextMenu({
+    commands,
+    menus: createMenus(commands),
+    keybindings,
+    context: () => ({ tab: { kind: "empty" }, pane: undefined }),
+  });
+  attached.push(contextMenu);
+  return Object.assign(createDialogService(root, { commands, keybindings, contextMenu }), { contextMenu });
 }
 
 beforeEach(() => {
@@ -569,15 +578,47 @@ describe("dialog service", () => {
       expect(handle.panel.isConnected).toBe(false);
     });
 
-    it("Escape closes the dialog, not a popover left open behind it", () => {
+    it("Escape closes a menu opened from inside the dialog first: under a button, at a point, or from its popover", () => {
+      const dialog = service();
+      const { contextMenu } = dialog;
+      const more = document.createElement("button");
+      const handle = dialog.open({ title: "Manage Spaces", content: more });
+      const items = [{ label: "Rename…", run: vi.fn() }];
+      const menu = () => document.querySelector(".context-menu");
+
+      more.focus();
+      for (const place of [{ anchor: more }, { at: { x: 10, y: 10 } }]) {
+        contextMenu.open({ items, ...place });
+        pressEscape();
+        expect(menu()).toBeNull();
+        expect(handle.panel.isConnected).toBe(true);
+      }
+
+      const list = document.createElement("div");
+      const row = document.createElement("button");
+      list.append(row);
+      openFlyout(more, list);
+      contextMenu.open({ items, anchor: row });
+      pressEscape();
+      expect([menu(), list.isConnected]).toEqual([null, true]);
+      pressEscape();
+      expect([list.isConnected, handle.panel.isConnected]).toEqual([false, true]);
+      pressEscape();
+      expect(handle.panel.isConnected).toBe(false);
+    });
+
+    it("Escape closes the dialog, not a menu or a popover left open behind it", () => {
       const behind = document.createElement("button");
       document.body.append(behind);
       const flyout = openFlyout(behind, document.createElement("div"));
-      const handle = service().open({ title: "Delete?", content: document.createElement("div") });
+      const dialog = service();
+      dialog.contextMenu.open({ items: [{ label: "Rename…", run: vi.fn() }], anchor: behind });
+      const handle = dialog.open({ title: "Delete?", content: document.createElement("div") });
 
       pressEscape();
       expect(handle.panel.isConnected).toBe(false);
       expect(flyout.element.isConnected).toBe(true);
+      expect(dialog.contextMenu.isOpen(behind)).toBe(true);
       flyout.close();
     });
 
