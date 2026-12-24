@@ -15,7 +15,7 @@ export const isCanvasCopy = (value: unknown): value is CanvasCopy =>
 const PREVIEW_MAX_PIXELS = 3840 * 2160;
 // The longest side a WebP can have, which a long, thin canvas passes well
 // within the pixels above.
-const WEBP_MAX_EDGE = 0x3fff;
+export const WEBP_MAX_EDGE = 0x3fff;
 
 interface Size {
   width: number;

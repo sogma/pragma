@@ -1321,7 +1321,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
-| Canvas parsing, edits, render plans, compositing, text layout, fonts, PNG export and self-contained download | `src/protocol/canvasLibrary.ts`, `src/protocol/canvasCompile.ts`, `src/protocol/canvasFile.ts`, `src/protocol/canvasShape.ts`, `src/server/compositing.ts`, `src/server/textOutlines.ts`, `src/server/systemFonts.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
+| Canvas parsing, edits, render plans, compositing, text layout, fonts, export and self-contained download | `src/protocol/canvasLibrary.ts`, `src/protocol/canvasCompile.ts`, `src/protocol/canvasFile.ts`, `src/protocol/canvasShape.ts`, `src/server/compositing.ts`, `src/server/textOutlines.ts`, `src/server/systemFonts.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Flow access (a kind's identity, declarations, reads and writes) | `src/server/flowAccess.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |

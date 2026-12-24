@@ -18,6 +18,7 @@ import type {
   CanvasLayerLut,
 } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
+import { type CanvasExportSettings, canvasExportQuery } from "../../../src/protocol/canvasExports.ts";
 import type {
   AdjustmentLook,
   BlendMode,
@@ -175,6 +176,7 @@ import { openColorPicker } from "../../lib/colorPicker.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
+import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { flash } from "../../lib/flash.ts";
@@ -201,7 +203,7 @@ import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
-import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
+import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts";
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
@@ -545,11 +547,12 @@ export interface CanvasPaneDeps {
   /** The installed font families a picture can be drawn in. */
   fetchFonts(): Promise<CanvasFontsResponse>;
   fetchTextOutlines: typeof fetchCanvasTextOutlines;
-  /** A preview names the revision it must match. */
-  fetchPicture(path: string, revision?: string): Promise<Blob>;
+  /** A preview names the revision it must match, an export its settings. */
+  fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings): Promise<Blob>;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
   readLut(path: string): Promise<LutRead>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
+  download(name: string, picture: Blob): void;
   /** The size the last canvas was given, which a blank one opens at. */
   lastSize: { get(): Size | undefined; set(size: Size): void };
   /** The mode a context's canvases were last switched to. */
@@ -584,7 +587,7 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   addText(): void;
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
-  exportPng(): Promise<void>;
+  exportImage(): Promise<void>;
   /** Shows Canvas settings in the Controls tab, Change Size… focused. */
   showCanvasSettings(): void;
   /** Opens Canvas Size, or Canvas settings for a canvas that can't change. */
@@ -659,10 +662,10 @@ export function canvasPane(
     for (const key of keys) keybindings.register({ key, command: id });
   }
   commands.register({
-    id: "canvas.exportPng",
-    label: "Export as PNG…",
+    id: "canvas.export",
+    label: "Export…",
     when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
-    run: (context) => canvasOf(context.pane)?.exportPng(),
+    run: (context) => canvasOf(context.pane)?.exportImage(),
   });
   commands.register({
     id: "canvas.size",
@@ -732,7 +735,7 @@ export function canvasPane(
             glyph: "var(--icon-move)",
             checked: () => canvasToolsColumn.get(),
           },
-          { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
+          { command: "canvas.export", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { ...guides, when: (context) => canvasOf(context.pane)?.isOpen() ?? false },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
@@ -788,6 +791,7 @@ export function canvasPane(
         fetchPicture,
         readLut,
         upload: postUploadFile,
+        download: downloadFile,
         lastSize: lastCanvasSize,
         canvasMode: contextCanvasMode,
         views: contextView,
@@ -805,9 +809,10 @@ async function readLut(path: string): Promise<LutRead> {
   return readLutFile(await response.text());
 }
 
-async function fetchPicture(path: string, revision?: string): Promise<Blob> {
+async function fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings): Promise<Blob> {
   const check = revision ? `&revision=${encodeURIComponent(revision)}` : "";
-  const response = await fetch(canvasPictureUrl(path) + check);
+  const as = settings ? `&${canvasExportQuery(settings)}` : "";
+  const response = await fetch(canvasPictureUrl(path) + check + as);
   if (!response.ok) throw new Error((await response.text()) || "The canvas couldn't be drawn.");
   return response.blob();
 }
@@ -6081,7 +6086,7 @@ export function createCanvasPane(
     ];
   }
 
-  async function exportPng(): Promise<void> {
+  async function exportImage(): Promise<void> {
     if (!path || !parsed) return;
     const at = path;
     if (!(await deps.flush(at))) {
@@ -6091,12 +6096,14 @@ export function createCanvasPane(
     const dialog = () => dialogsOver(deps.dialog(), group.element);
     const left = await leftOut();
     if (at !== path) return;
-    const written = await exportCanvasPng(
-      { dialog, fetchPicture: deps.fetchPicture, upload: deps.upload, roots: writableRoots, namesIn },
+    const fetchPicture = (from: string, settings: CanvasExportSettings) => deps.fetchPicture(from, undefined, settings);
+    const exported = await exportCanvas(
+      { dialog, fetchPicture, upload: deps.upload, download: deps.download, roots: writableRoots, namesIn },
       at,
       left,
     );
-    if (written) group.announce(`Exported ${written}`);
+    // Nothing says whether a download was saved, so it isn't called exported.
+    if (exported) group.announce(`${exported.target === "device" ? "Downloading" : "Exported"} ${exported.name}`);
   }
 
   // A blank file shows the last size made, in the mode its context's
@@ -6363,7 +6370,7 @@ export function createCanvasPane(
     addImage,
     addText,
     newGroup,
-    exportPng,
+    exportImage,
     showCanvasSettings: () => showCanvasSettings(),
     changeSize,
     canKeyEdit,

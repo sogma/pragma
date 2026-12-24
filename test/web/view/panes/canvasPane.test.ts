@@ -187,6 +187,7 @@ function setup(
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async (): Promise<LutRead> => readLutFile(IDENTITY_CUBE)),
     upload: vi.fn(async () => undefined),
+    download: vi.fn(),
     lastSize: {
       get: vi.fn(() => lastSize),
       set: vi.fn((size: { width: number; height: number }) => {
@@ -708,11 +709,11 @@ describe("a canvas Pragma can't fully draw", () => {
   it("names the layer an export leaves out before it asks where", async () => {
     const { open, pane, dialog, deps } = setup(multiply, BOTH);
     await open();
-    await pane.exportPng();
+    await pane.exportImage();
     expect(deps.flush).toHaveBeenCalledWith(PATH);
     expect(dialog.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'The PNG will leave out one layer: "Shadow" (Pragma can\'t draw it).',
+        message: 'The export will leave out one layer: "Shadow" (Pragma can\'t draw it).',
       }),
     );
     expect(dialog.form).not.toHaveBeenCalled();
@@ -743,10 +744,10 @@ describe("a missing image", () => {
     );
     expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
 
-    await pane.exportPng();
+    await pane.exportImage();
     expect(dialog.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'The PNG will leave out one layer: "Logo" (its image isn\'t in the space).',
+        message: 'The export will leave out one layer: "Logo" (its image isn\'t in the space).',
       }),
     );
   });
@@ -793,10 +794,27 @@ describe("an image replaced under an open canvas", () => {
     );
     await open();
     deps.flush.mockResolvedValueOnce(false);
-    await pane.exportPng();
+    await pane.exportImage();
     expect(group.announce).toHaveBeenCalledWith("The canvas isn't saved yet, so it can't be exported.");
     expect(dialog.confirm).not.toHaveBeenCalled();
     expect(dialog.form).not.toHaveBeenCalled();
+  });
+
+  it("says a download is on its way, not that it was exported", async () => {
+    const { open, pane, deps, dialog, group } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    dialog.form.mockImplementationOnce(async ({ submit }) => {
+      const values = { name: "poster", type: "png", transparency: "true", quality: "90", folder: "", target: "device" };
+      await submit(values);
+      return values;
+    });
+    await pane.exportImage();
+    expect(deps.download).toHaveBeenCalledWith("poster.png", expect.any(Blob));
+    expect(deps.upload).not.toHaveBeenCalled();
+    expect(group.announce).toHaveBeenCalledWith("Downloading poster.png");
   });
 });
 
@@ -3173,11 +3191,11 @@ describe("LUT layers", () => {
     );
     deps.readLut.mockResolvedValue({ problem: "This is a 1D LUT, which Pragma can't apply yet." });
     await open();
-    await pane.exportPng();
+    await pane.exportImage();
     expect(dialog.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         message:
-          'The PNG will leave out 2 layers: "Film" (its LUT file can\'t be read) and "Gone" (its LUT file isn\'t in the space).',
+          'The export will leave out 2 layers: "Film" (its LUT file can\'t be read) and "Gone" (its LUT file isn\'t in the space).',
       }),
     );
   });
@@ -5136,10 +5154,10 @@ describe("a layer's own adjustments", () => {
     await open();
     expect(listed(pane)).toEqual(["[Adjustments]", "LUT Missing"]);
     expect(info()).toContainEqual(["Linked", "3 files, 1 missing"]);
-    await pane.exportPng();
+    await pane.exportImage();
     expect(dialog.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'The PNG will leave out one layer: "Top" (its LUT file isn\'t in the space).',
+        message: 'The export will leave out one layer: "Top" (its LUT file isn\'t in the space).',
       }),
     );
   });

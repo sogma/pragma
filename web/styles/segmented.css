@@ -6,11 +6,25 @@
    compact form shows in place of the name, and may set --segmented-tint and
    --segmented-ink, its colors while chosen. */
 .segmented {
+  position: relative;
   display: flex;
   flex: none;
-  border: 1px solid var(--border-color);
+  padding: 1px;
   border-radius: var(--box-radius);
   background: var(--bg-secondary);
+  isolation: isolate;
+}
+
+/* The track's border, drawn under the segments and taking no room: a border
+   is rounded to whole screen pixels, so at 150% scaling a segment's 1px
+   margin would reach past a real one and give a dialog a scrollbar. */
+.segmented::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--border-color);
+  border-radius: inherit;
 }
 
 /* Each segment lies over the track's border, so the chosen one's own border

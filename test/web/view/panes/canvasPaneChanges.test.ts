@@ -149,6 +149,7 @@ function setup(content = NOW) {
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async () => ({ problem: "none" })),
     upload: vi.fn(async () => undefined),
+    download: vi.fn(),
     lastSize: { get: () => ({ width: 800, height: 600 }), set: vi.fn() },
     canvasMode: () => ({
       mode: { get: () => undefined, set: vi.fn(), subscribe: () => () => undefined },

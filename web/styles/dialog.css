@@ -112,6 +112,49 @@
   gap: 6px;
 }
 
+/* Export's quality, its name set as the fields' labels are, over the size of
+   the file it makes. The size it had stays, dimmed, while the next is made. */
+.export-quality .slider-row-label {
+  font-weight: 600;
+}
+
+.export-size {
+  margin: 4px 0 0;
+}
+
+.export-size[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+/* A line parts what the image is from where it goes, as far from the field
+   above as from the segments. */
+.dialog-field:has(> .export-target) {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+/* Where Export saves: two segments that share the field's width, each with
+   its glyph beside its name. */
+.export-target .segmented-option {
+  flex: 1;
+  gap: 6px;
+}
+
+.export-target .segmented-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.export-to-space {
+  --segmented-icon: var(--icon-space);
+}
+
+.export-to-device {
+  --segmented-icon: var(--icon-download);
+}
+
 /* The copy-files dialog's bar: full width of the panel, native otherwise. */
 .dialog-progress {
   width: 100%;
@@ -138,6 +181,18 @@
 .dialog-field-description {
   margin: 0;
   line-height: 1.4;
+}
+
+/* One that has nothing to say for the values picked leaves no gap. */
+.dialog-field-description:empty {
+  display: none;
+}
+
+/* A switch across from its label. */
+.dialog-field-toggle {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
 
 /* What a form is about, above its fields: the frame Save frame saves. */

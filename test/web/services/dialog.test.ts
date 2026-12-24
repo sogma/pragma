@@ -323,6 +323,99 @@ describe("dialog service", () => {
       expect(notice?.compareDocumentPosition(actions as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
+    it("keeps a drawn control's hidden label for a screen reader", () => {
+      const folder = document.createElement("button");
+      folder.textContent = "art";
+      service().form({
+        title: "Export",
+        fields: [
+          { id: "folder", label: "Folder", labelHidden: true, control: { element: folder, value: () => "art" } },
+        ],
+      });
+      const label = panels()[0].querySelector<HTMLElement>("#dialog-field-folder-label");
+      expect([label?.textContent, label?.hidden]).toEqual(["Folder", true]);
+      expect(folder.getAttribute("aria-labelledby")).toBe("dialog-field-folder-label dialog-field-folder");
+    });
+
+    // Export's: the type picked decides the name's extension.
+    it("draws a field's texts from the form's values, again as one changes", async () => {
+      const answer = service().form({
+        title: "Export",
+        fields: [
+          { id: "name", label: "Name", value: "poster", suffix: ({ type }) => `.${type}` },
+          {
+            id: "type",
+            label: "Format",
+            choices: [
+              { value: "png", label: "PNG" },
+              { value: "webp", label: "WebP" },
+            ],
+            description: ({ name, type }) => `${name} as ${type}`,
+          },
+        ],
+        submitLabel: "Export",
+      });
+      const [panel] = panels();
+      const suffix = panel.querySelector(".dialog-input-suffix");
+      const description = panel.querySelector("#dialog-field-type-description");
+      expect(suffix?.textContent).toBe(".png");
+      expect(description?.textContent).toBe("poster as png");
+
+      const type = panel.querySelector("#dialog-field-type") as HTMLSelectElement;
+      type.value = "webp";
+      type.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(suffix?.textContent).toBe(".webp");
+      expect(description?.textContent).toBe("poster as webp");
+
+      buttonNamed(panel, "Export").click();
+      await expect(answer).resolves.toEqual({ name: "poster", type: "webp" });
+    });
+
+    it("takes a switch, hides a field its values rule out, and tells each change", async () => {
+      const drawn = document.createElement("div");
+      let level = "90";
+      const seen: Record<string, string>[] = [];
+      const answer = service().form({
+        title: "Export",
+        fields: [
+          {
+            id: "type",
+            choices: [
+              { value: "png", label: "PNG" },
+              { value: "jpeg", label: "JPEG" },
+            ],
+          },
+          { id: "clear", label: "Preserve transparency", toggle: true, value: "true", when: (v) => v.type === "png" },
+          { id: "level", control: { element: drawn, value: () => level }, when: (v) => v.type === "jpeg" },
+        ],
+        onChange: (values) => seen.push(values),
+        submitLabel: "Export",
+      });
+      const [panel] = panels();
+      const shown = (id: string) =>
+        !panel.querySelector(`#dialog-field-${id}`)?.closest<HTMLElement>(".dialog-field")?.hidden;
+      const clear = panel.querySelector("#dialog-field-clear") as HTMLInputElement;
+      expect(clear.getAttribute("role")).toBe("switch");
+      expect(clear.labels?.[0].textContent).toBe("Preserve transparency");
+      expect([shown("clear"), shown("level")]).toEqual([true, false]);
+      expect(seen).toEqual([{ type: "png", clear: "true", level: "90" }]);
+
+      clear.click();
+      expect(seen.at(-1)).toEqual({ type: "png", clear: "false", level: "90" });
+
+      const type = panel.querySelector("#dialog-field-type") as HTMLSelectElement;
+      type.value = "jpeg";
+      type.dispatchEvent(new Event("input", { bubbles: true }));
+      expect([shown("clear"), shown("level")]).toEqual([false, true]);
+
+      level = "40";
+      drawn.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(seen.at(-1)).toEqual({ type: "jpeg", clear: "false", level: "40" });
+
+      buttonNamed(panel, "Export").click();
+      await expect(answer).resolves.toEqual({ type: "jpeg", clear: "false", level: "40" });
+    });
+
     // Save frame's: the frame, a name before its extension, and a folder field.
     it("shows a figure above its fields, fixed text after a field, and a control the caller draws", async () => {
       const picture = document.createElement("canvas");

@@ -21,6 +21,7 @@ import {
   withEffects,
 } from "./compositing.ts";
 import type {
+  EncodeOptions,
   ImageProcessor,
   InlinePicture,
   NamedBox,
@@ -225,9 +226,9 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(fitted, mediaType);
     },
 
-    async convert(picture, mediaType) {
+    async convert(picture, mediaType, options) {
       const { image } = await open(picture);
-      return encode(image, mediaType);
+      return encode(image, mediaType, options);
     },
 
     async outlineText(layer) {
@@ -344,15 +345,22 @@ function keptType(from: RasterImageMediaType): InlineImageMediaType {
   return from === "image/webp" || from === "image/avif" ? "image/webp" : "image/png";
 }
 
-async function encode(image: import("sharp").Sharp, mediaType: InlineImageMediaType): Promise<InlinePicture> {
+// A JPEG has no transparency, and the library turns clear parts black unless
+// they are laid over a color first.
+async function encode(
+  image: import("sharp").Sharp,
+  mediaType: InlineImageMediaType,
+  { quality = 90, opaque = false }: EncodeOptions = {},
+): Promise<InlinePicture> {
+  const laid = opaque || mediaType === "image/jpeg" ? image.flatten({ background: "#ffffff" }) : image;
   const encoded =
     mediaType === "image/jpeg"
-      ? image.jpeg({ quality: 90 })
+      ? laid.jpeg({ quality })
       : mediaType === "image/webp"
-        ? image.webp({ quality: 90 })
+        ? laid.webp({ quality })
         : mediaType === "image/gif"
-          ? image.gif()
-          : image.png();
+          ? laid.gif()
+          : laid.png();
   return { mediaType, data: await encoded.toBuffer() };
 }
 

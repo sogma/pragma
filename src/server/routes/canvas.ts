@@ -14,14 +14,15 @@ import type {
   RecentCanvasesResponse,
 } from "../../protocol/api.ts";
 import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
+import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, stageCanvasImage } from "../canvasAssets.ts";
 import { recentCanvases } from "../canvasListing.ts";
 import {
   canvasCopy,
+  canvasExport,
   canvasLayerReads,
-  canvasPicture,
   canvasTextOutlines,
   findCanvas,
   layerFiles,
@@ -133,6 +134,9 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
   // `copy` asks for a smaller one, and `held` with it for the one kept at
   // that version, which a tile shows while its new one is drawn: never drawn
   // here, so a version no longer kept is a 404.
+  //
+  // `as`, `quality` and `opaque` ask for the whole picture as an export
+  // offers it.
   app.get("/api/canvas/picture", async (c) => {
     const target = c.req.query("path");
     if (!target) return c.text("Missing path query parameter", 400);
@@ -140,6 +144,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
     const copy = c.req.query("copy");
     if (copy !== undefined && !isCanvasCopy(copy)) return c.text("Not a copy of a canvas", 400);
+    const asked = readCanvasExport(c.req.query());
+    if (!asked) return c.text("A canvas can't be exported as that", 400);
+    const plain = asked.type === "png" && !asked.opaque;
+    if (copy && !plain) return c.text("A copy has a type of its own", 400);
     const guarded = { "cache-control": "no-cache", "content-security-policy": "sandbox" };
     const held = c.req.query("held");
     if (held !== undefined) {
@@ -153,7 +161,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (!found) return c.text("This file isn't a canvas", 422);
     const revision = c.req.query("revision");
     if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
-    const etag = copy ? `"${found.version}-${copy}"` : `"${found.version}"`;
+    const problem = canvasExportProblem(asked.type, found.canvas);
+    if (problem) return c.text(problem, 422);
+    const variant = copy ?? (plain ? undefined : canvasExportQuery(asked));
+    const etag = variant ? `"${found.version}-${variant}"` : `"${found.version}"`;
     const headers = { ...guarded, etag };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
@@ -162,8 +173,8 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
         const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);
         return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
       }
-      const data = await canvasPicture(found, resolved.rootDir, resolved.filePath, canvasPictures);
-      return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/png" });
+      const data = await canvasExport(asked, found, resolved.rootDir, resolved.filePath, canvasPictures);
+      return c.body(Buffer.from(data), 200, { ...headers, "content-type": `image/${asked.type}` });
     } catch (error) {
       if (error instanceof UndrawableCanvas) return c.text(error.message, 422);
       throw error;

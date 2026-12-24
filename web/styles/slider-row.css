@@ -22,10 +22,14 @@
 }
 
 /* Two classes: settings.css comes later in the same layer, and its
-   .settings-slider width would win over one. */
+   .settings-slider width would win over one.
+
+   The browser's own margin on a slider would push a full width one past the
+   row, which gives a dialog a horizontal scrollbar. */
 .slider-row > .slider-row-slider {
   grid-column: 1 / -1;
   width: 100%;
+  margin-inline: 0;
 }
 
 /* A track in colors: each scale sets --slider-track, its first and last

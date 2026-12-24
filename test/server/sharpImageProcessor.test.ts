@@ -275,6 +275,52 @@ describe("the image processor on sharp", () => {
     expect({ format, width, height, hasAlpha }).toEqual({ format: "webp", width: 90, height: 160, hasAlpha: true });
   });
 
+  it("lays clear parts over white in a JPEG", async () => {
+    const half = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#ff000080" } })
+      .png()
+      .toBuffer();
+    const clear = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#ff000000" } })
+      .png()
+      .toBuffer();
+    for (const [data, expected] of [
+      [clear, [255, 255, 255]],
+      [half, [255, 127, 127]],
+    ] as const) {
+      const jpeg = await processor.convert({ mediaType: "image/png", data }, "image/jpeg");
+      expect(jpeg.mediaType).toBe("image/jpeg");
+      const pixels = await sharp(jpeg.data).raw().toBuffer();
+      for (const [at, channel] of expected.entries()) expect(Math.abs(pixels[at] - channel)).toBeLessThan(4);
+    }
+  });
+
+  it("leaves the alpha channel out of an opaque PNG or WebP, over white", async () => {
+    const clear = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#ff000000" } })
+      .png()
+      .toBuffer();
+    for (const type of ["image/png", "image/webp"] as const) {
+      const kept = await processor.convert({ mediaType: "image/png", data: clear }, type);
+      expect((await sharp(kept.data).metadata()).hasAlpha, type).toBe(true);
+      const opaque = await processor.convert({ mediaType: "image/png", data: clear }, type, { opaque: true });
+      expect((await sharp(opaque.data).metadata()).hasAlpha, type).toBe(false);
+      expect([...(await sharp(opaque.data).raw().toBuffer()).subarray(0, 3)], type).toEqual([255, 255, 255]);
+    }
+  });
+
+  it("encodes a JPEG and a WebP at the quality asked for, 90 without one", async () => {
+    // Noise, since a flat graphic can come out larger at a lower quality.
+    const noise = { type: "gaussian" as const, mean: 128, sigma: 40 };
+    const data = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#888", noise } })
+      .png()
+      .toBuffer();
+    const picture = { mediaType: "image/png" as const, data };
+    for (const type of ["image/jpeg", "image/webp"] as const) {
+      const size = async (quality?: number) => (await processor.convert(picture, type, { quality })).data.byteLength;
+      const [low, usual, unset] = [await size(20), await size(90), await size()];
+      expect(low, type).toBeLessThan(usual);
+      expect(unset, type).toBe(usual);
+    }
+  });
+
   it("cuts a region from an AVIF as a WebP, a type a model takes", async () => {
     const crop = await processor.crop({ mediaType: "image/avif", data: await turnedAvif() }, [0, 0, 1, 0.5]);
     expect(crop.mediaType).toBe("image/webp");

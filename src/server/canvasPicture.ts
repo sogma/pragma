@@ -30,6 +30,7 @@ import {
   vectorSize,
 } from "../protocol/canvasCompile.ts";
 import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
+import type { CanvasExportSettings } from "../protocol/canvasExports.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
@@ -495,6 +496,21 @@ export async function canvasCopy(
     await copies[copy].write(key, made.data, { width, height });
     return made.data;
   });
+}
+
+/** The found canvas's flattened picture as an export asks for it, at full
+ * size. Only the picture is kept, so each quality tried costs an encode and
+ * no drawing. `root`, `file` and `store` are as above. */
+export async function canvasExport(
+  { type, quality, opaque }: CanvasExportSettings,
+  found: FoundCanvas,
+  root: string,
+  file: string,
+  store: CanvasPictureStore,
+): Promise<Uint8Array> {
+  const data = await canvasPicture(found, root, file, store);
+  if (type === "png" && !opaque) return data;
+  return (await imageProcessor().convert({ mediaType: "image/png", data }, `image/${type}`, { quality, opaque })).data;
 }
 
 async function drawPicture(

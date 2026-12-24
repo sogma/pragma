@@ -20,6 +20,7 @@ import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { canvasPinLayers, loadCanvasConfig } from "../../src/protocol/loadCanvasNode.ts";
 import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
+import { formatFileSize } from "../../web/lib/dom.ts";
 import { flatTags } from "../support/canvasLayout.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
@@ -464,15 +465,61 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   });
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
-  await page.locator(".context-menu button", { hasText: "Export as PNG…" }).click();
+  await page.locator(".context-menu button", { hasText: "Export…" }).click();
   const dialog = page.locator(".dialog-panel");
-  await expect(dialog.locator(".dialog-title")).toHaveText("Export as PNG");
+  await expect(dialog.locator(".dialog-title")).toHaveText("Export");
   await dialog.locator("input").first().press("Enter");
   await expect(dialog).toHaveCount(0);
 
   const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
   expect(exported.status()).toBe(200);
   expectNear(await sample(await exported.body()), white, "the exported PNG");
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Export…" }).click();
+  await expect(dialog.locator(".dialog-field-description")).toBeHidden();
+  await dialog.getByLabel("Format").selectOption({ label: "JPEG" });
+  await expect(dialog.locator(".dialog-input-suffix")).toHaveText(".jpg");
+  await expect(dialog).toContainText("Transparent areas turn white.");
+  await expect(dialog.getByRole("switch", { name: "Preserve transparency" })).toBeHidden();
+  const size = dialog.locator(".export-size");
+  await expect(size).toHaveText(/^File size: \d/);
+  const body = dialog.locator(".dialog-body");
+  expect(await body.evaluate((body) => body.scrollWidth - body.clientWidth), "sideways scroll").toBe(0);
+  // At 150% a border is drawn narrower than it is set, and a segment laid over
+  // its track's border can reach past it by less than scrollWidth counts,
+  // which still gives the dialog a scrollbar. Only the track is zoomed: the
+  // whole page would squeeze the dialog.
+  const past = await dialog.locator(".segmented").evaluate((track) => {
+    track.style.zoom = "1.5";
+    const rights = [...track.children].map((segment) => segment.getBoundingClientRect().right);
+    const reach = Math.max(...rights) - track.getBoundingClientRect().right;
+    track.style.zoom = "";
+    return reach;
+  });
+  expect(past, "how far a segment reaches past its track at 150%").toBeLessThan(0.01);
+  await dialog.getByRole("textbox", { name: "Quality" }).fill("30");
+  await dialog.getByRole("textbox", { name: "Quality" }).press("Enter");
+  await expect(size).toHaveAttribute("aria-busy", "false");
+  const [said] = (await size.innerText()).match(/\d.*$/) ?? [];
+  await dialog.getByRole("button", { name: "Export" }).click();
+  await expect(dialog).toHaveCount(0);
+  const jpeg = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.jpg`)}`);
+  expect(jpeg.headers()["content-type"]).toBe("image/jpeg");
+  expect((await sharp(await jpeg.body()).metadata()).format).toBe("jpeg");
+  expect(said).toBe(formatFileSize((await jpeg.body()).byteLength));
+
+  // The name is taken in the canvas's folder, which a download never reaches.
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Export…" }).click();
+  await dialog.getByRole("button", { name: "This device" }).click();
+  await expect(dialog.locator(".folder-field")).toBeHidden();
+  const downloading = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("poster.png");
+  expectNear(await sample(await readFile(await download.path())), white, "the downloaded PNG");
+  await expect(dialog).toHaveCount(0);
   expect(flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"))).toContain(
     `data-name="Dot" data-src="/${folder}/art/dot.png" data-x="5" data-y="8" data-opacity="1"`,
   );
@@ -531,11 +578,11 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await expect(page.locator(".context-menu button", { hasText: "Add image…" })).toHaveCount(0);
-  await page.locator(".context-menu button", { hasText: "Export as PNG…" }).click();
+  await page.locator(".context-menu button", { hasText: "Export…" }).click();
   const dialog = page.locator(".dialog-panel");
-  await expect(dialog).toContainText('The PNG will leave out one layer: "Dot" (Pragma can\'t draw it).');
+  await expect(dialog).toContainText('The export will leave out one layer: "Dot" (Pragma can\'t draw it).');
   await dialog.locator("button", { hasText: "Export" }).click();
-  await expect(dialog.locator(".dialog-title")).toHaveText("Export as PNG");
+  await expect(dialog.locator(".dialog-title")).toHaveText("Export");
   await dialog.locator("input").first().press("Enter");
   await expect(dialog).toHaveCount(0);
 

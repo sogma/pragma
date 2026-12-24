@@ -26,10 +26,10 @@ export function frameName(clip: string, seconds: number, fps: number): string {
 
 /** The file a typed name saves as: the field shows the extension after it,
  * so one typed as well is not doubled. */
-export function frameFileName(typed: string): string {
+export function frameFileName(typed: string, extension = EXTENSION): string {
   const name = typed.trim();
-  const stem = name.toLowerCase().endsWith(EXTENSION) ? name.slice(0, -EXTENSION.length).trimEnd() : name;
-  return stem ? `${stem}${EXTENSION}` : "";
+  const stem = name.toLowerCase().endsWith(extension) ? name.slice(0, -extension.length).trimEnd() : name;
+  return stem ? `${stem}${extension}` : "";
 }
 
 /** Why `name` can't be saved in a folder whose entries are `taken`, or

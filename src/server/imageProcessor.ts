@@ -25,6 +25,14 @@ export type {
 /** A picture in a type it can go to a model, a Flow or the publisher in. */
 export type InlinePicture = Picture<InlineImageMediaType>;
 
+/** How a picture is encoded, where a caller has a say. */
+export interface EncodeOptions {
+  /** 1 to 100, for a JPEG or a WebP; 90 when unset. */
+  quality?: number;
+  /** Lays the picture over white and leaves out its alpha channel. */
+  opaque?: boolean;
+}
+
 /** A box to draw on a picture, with the name written beside it. */
 export interface NamedBox {
   name: string;
@@ -48,8 +56,8 @@ export interface ImageProcessor extends CanvasRenderer {
    * it is made in. */
   fit(picture: Picture, longest: number, mediaType?: InlineImageMediaType): Promise<InlinePicture>;
   /** The picture encoded as `mediaType`, its orientation applied, the first
-   * frame of one that moves. */
-  convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
+   * frame of one that moves. Clear parts turn white in a JPEG. */
+  convert(picture: Picture, mediaType: InlineImageMediaType, options?: EncodeOptions): Promise<InlinePicture>;
   /** A preview of a single text layer, when the host can supply its glyph paths. */
   outlineText?(layer: StackTextSetting): Promise<CanvasTextOutlinesResponse>;
 }

@@ -89,6 +89,10 @@ export interface FormOutcome {
   need?: SetupNeed;
 }
 
+/** Text by a field, or what makes it from the form's values, made again each
+ * time one changes. */
+type FieldText = string | ((values: Record<string, string>) => string);
+
 export interface FormField {
   id: string;
   label?: string;
@@ -100,6 +104,8 @@ export interface FormField {
    * back under the field's id like any other control; `value` picks the one
    * to start on, the first otherwise. */
   choices?: readonly { value: string; label: string }[];
+  /** A switch beside its label, whose value is "true" or "false". */
+  toggle?: boolean;
   /** Values a text field offers as it's typed into, without limiting it to
    * them. */
   suggestions?: readonly string[];
@@ -107,12 +113,20 @@ export interface FormField {
   maxLength?: number;
   // A line of help under the control, for a field whose label can't carry
   // the whole story — a setting described by whoever defined it, say.
-  description?: string;
-  // Fixed text after a text field: the extension a name keeps.
-  suffix?: string;
-  /** A control the caller draws, in place of a text field or dropdown; its
-   * value is read when the form submits. */
+  description?: FieldText;
+  // Text after a text field that can't be typed over: the extension a name
+  // keeps.
+  suffix?: FieldText;
+  /** A control the caller draws, in place of a text field or dropdown. Its
+   * value is read when the form submits, and as it changes where it fires a
+   * bubbling `input`, as a native control does. */
   control?: { element: HTMLElement; value(): string };
+  /** Leaves a drawn control's label to a screen reader, where what the
+   * control shows says enough to everyone else. */
+  labelHidden?: boolean;
+  /** Whether the field shows, by the form's values; always when unset. One
+   * that doesn't keeps its value, which the form still answers with. */
+  when?: (values: Record<string, string>) => boolean;
   /** Sits on the line of the field before it, to its right, as wide as its
    * control needs; the first field on the line takes the rest. */
   beside?: boolean;
@@ -135,6 +149,8 @@ export interface FormOptions extends ActionOptions {
   className?: string;
   // The field to focus on open; the first otherwise.
   focus?: string;
+  // Told the form's values as it opens and each time one changes.
+  onChange?: (values: Record<string, string>) => void;
   // Returns a message to show instead of submitting.
   validate?: (values: Record<string, string>) => string | undefined;
   // Returns a message (or an outcome) to show and stay open; resolves to
@@ -494,6 +510,22 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
         if (options.message) content.append(el("p", "dialog-message", options.message));
         const controls = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
         const drawn = new Map<string, () => string>();
+        const valuesNow = () => {
+          const values: Record<string, string> = {};
+          for (const [id, control] of controls)
+            values[id] =
+              control instanceof HTMLInputElement && control.type === "checkbox"
+                ? String(control.checked)
+                : control.value;
+          for (const [id, value] of drawn) values[id] = value();
+          return values;
+        };
+        const refreshes: (() => void)[] = [];
+        const showText = (node: HTMLElement, text: FieldText) => {
+          if (typeof text === "string") node.textContent = text;
+          else refreshes.push(() => (node.textContent = text(valuesNow())));
+          return node;
+        };
         let previous: HTMLElement | undefined;
         const place = (wrapper: HTMLElement, field: FormField) => {
           if (field.beside && previous) {
@@ -509,6 +541,8 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
         };
         for (const field of options.fields) {
           const wrapper = el("div", "dialog-field");
+          const { when } = field;
+          if (when) refreshes.push(() => (wrapper.hidden = !when(valuesNow())));
           const label = field.label ? el("label", "dialog-field-label", field.label) : undefined;
           if (label) wrapper.append(label);
           // A drawn control is a button showing its value, which a <label for>
@@ -518,6 +552,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
             element.id = `dialog-field-${field.id}`;
             if (label) {
               label.id = `dialog-field-${field.id}-label`;
+              label.hidden = field.labelHidden ?? false;
               element.setAttribute("aria-labelledby", `${label.id} ${element.id}`);
             }
             drawn.set(field.id, field.control.value);
@@ -534,6 +569,11 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
               option.value = choice.value;
               control.append(option);
             }
+          } else if (field.toggle) {
+            wrapper.classList.add("dialog-field-toggle");
+            control = el("input", "toggle-switch");
+            control.type = "checkbox";
+            control.setAttribute("role", "switch");
           } else if (field.multiline) {
             control = el("textarea", "form-input dialog-textarea");
             if (field.rows) control.rows = field.rows;
@@ -558,6 +598,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           // selection at all, so an unset (or unknown) value starts on the
           // first choice — what the control already shows.
           if (field.choices) control.value = field.value ?? field.choices[0]?.value ?? "";
+          else if (field.toggle) (control as HTMLInputElement).checked = field.value === "true";
           else control.value = field.value ?? "";
           if (field.placeholder && !(control instanceof HTMLSelectElement)) control.placeholder = field.placeholder;
           if (field.maxLength !== undefined && !(control instanceof HTMLSelectElement))
@@ -565,17 +606,23 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           controls.set(field.id, control);
           if (field.suffix) {
             const row = el("div", "dialog-input-row");
-            row.append(control, el("span", "dialog-input-suffix", field.suffix));
+            row.append(control, showText(el("span", "dialog-input-suffix"), field.suffix));
             wrapper.append(row);
           } else wrapper.append(control);
           if (field.description) {
-            const description = el("p", "caption dialog-field-description", field.description);
+            const description = showText(el("p", "caption dialog-field-description"), field.description);
             description.id = `dialog-field-${field.id}-description`;
             control.setAttribute("aria-describedby", description.id);
             wrapper.append(description);
           }
           place(wrapper, field);
         }
+        const refresh = () => {
+          for (const each of refreshes) each();
+          options.onChange?.(valuesNow());
+        };
+        refresh();
+        content.addEventListener("input", refresh);
         if (options.footnote) content.append(el("p", "dialog-message", options.footnote));
         if (options.notice) content.append(el("div", "inline-notice", options.notice));
         const labels = { primary: options.submitLabel ?? "OK" };
@@ -596,11 +643,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
 
         const submitForm = () => {
           void (async () => {
-            const values: Record<string, string> = {};
-            for (const [id, control] of controls) {
-              values[id] = control.value;
-            }
-            for (const [id, value] of drawn) values[id] = value();
+            const values = valuesNow();
             const invalid = options.validate?.(values);
             const submitter = options.submit;
             // A refused field fails the submit as a refused submit does.

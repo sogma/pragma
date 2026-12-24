@@ -347,6 +347,67 @@ describe("a canvas's flattened picture", () => {
   });
 });
 
+describe("a canvas's picture as an export asks for it", () => {
+  const file = "projects/poster.canvas.html";
+  const exported = (type: string, init?: RequestInit) =>
+    app.request(`/api/canvas/picture?path=${encodeURIComponent(file)}&as=${type}`, init);
+  const poster = (width: number, height: number) =>
+    put(
+      file,
+      newCanvasHtml({ width, height, layers: [{ name: "Red", src: "../art/red.png", x: 0, y: 0, opacity: 1 }] }, file),
+    );
+
+  it("comes in each type at full size, under a tag of its own", async () => {
+    await put("art/red.png", await solid("#ff0000", 40, 40));
+    await poster(80, 40);
+    const version = await listedVersion("projects", "poster.canvas.html");
+    for (const [type, etag, right] of [
+      ["png", `"${version}"`, [0, 0, 0, 0]],
+      ["jpeg", `"${version}-as=jpeg"`, [255, 255, 255]],
+      ["jpeg&quality=40", `"${version}-as=jpeg&quality=40"`, [255, 255, 255]],
+      ["webp", `"${version}-as=webp"`, [0, 0, 0, 0]],
+      ["webp&quality=40&opaque=1", `"${version}-as=webp&quality=40&opaque=1"`, [255, 255, 255]],
+      ["png&opaque=1", `"${version}-as=png&opaque=1"`, [255, 255, 255]],
+    ] as const) {
+      const response = await exported(type);
+      const [named] = type.split("&");
+      expect(response.status, type).toBe(200);
+      expect(response.headers.get("content-type"), type).toBe(`image/${named}`);
+      expect(response.headers.get("etag"), type).toBe(etag);
+      const image = sharp(Buffer.from(await response.arrayBuffer()));
+      const { format, width, height } = await image.metadata();
+      expect({ format, width, height }).toEqual({ format: named, width: 80, height: 40 });
+      // The right half holds no layer: clear, or white where the type can't be.
+      const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+      const at = (20 * info.width + 70) * info.channels;
+      const pixel = [...data.subarray(at, at + info.channels)];
+      if (right.length === 4) expect(pixel[3], type).toBe(0);
+      else expect(pixel, type).toEqual(right);
+      expect((await exported(type, { headers: { "if-none-match": etag } })).status, type).toBe(304);
+    }
+  });
+
+  it("refuses what no export offers, and any of it for a smaller copy", async () => {
+    await put("art/red.png", await solid("#ff0000"));
+    await poster(4, 4);
+    expect((await exported("gif")).status).toBe(400);
+    for (const wrong of ["jpeg&copy=tile", "png&opaque=1&copy=tile", "png&quality=50", "jpeg&quality=0"])
+      expect((await exported(wrong)).status, wrong).toBe(400);
+  });
+
+  it("says why a canvas longer than a WebP can be isn't exported as one, and draws the others", async () => {
+    await put("art/red.png", await solid("#ff0000"));
+    await poster(16384, 2);
+    const refused = await exported("webp");
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toBe(
+      "A side of a WebP image can't be over 16,383 pixels, and this canvas is 16384 × 2. Export it as a PNG instead.",
+    );
+    expect((await exported("jpeg")).status).toBe(200);
+    expect((await exported("png")).status).toBe(200);
+  });
+});
+
 describe("a canvas's smaller copies", () => {
   const file = "projects/poster.canvas.html";
   const poster = (width: number, height: number) =>
