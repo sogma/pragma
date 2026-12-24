@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
-import { characterBoundary } from "./chatAttachments.ts";
+import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
 // Compact search results can fit many hits below the usual threshold.
@@ -24,7 +24,12 @@ const READS = new Set([
   "read_webpage",
 ]);
 
-const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
+function readKey(name: string, input: unknown) {
+  if (PASSAGE_READS.has(name) && input && typeof input === "object" && !Array.isArray(input)) {
+    return JSON.stringify([name, passageWithDefaults(input)]);
+  }
+  return JSON.stringify([name, input]);
+}
 const currentDocument = readKey("read_current_document", {});
 
 // Only the local passage readers return JSON we can shorten. The text
@@ -73,7 +78,7 @@ export function compactToolResults(
   }
 
   const calls = new Map<string, ToolCallPart>();
-  const latest = new Map<string, { value: JSONValue; tool: string }>();
+  const latest = new Map<string, { value: JSONValue; call: ToolCallPart }>();
 
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
@@ -90,8 +95,11 @@ export function compactToolResults(
     // Equal text can have a different continuation. Keep the tool that
     // supplied the last full result even when another tool repeats it.
     const previous = latest.get(key);
-    if (previous && isDeepStrictEqual(previous.value, output.value)) return { key, output, source: previous.tool };
-    latest.set(key, { value: output.value, tool: part.toolName });
+    if (previous && isDeepStrictEqual(previous.value, output.value)) {
+      const differentInput = output.type === "json" && !isDeepStrictEqual(previous.call.input, call.input);
+      return { key, output, source: previous.call.toolName, differentInput };
+    }
+    latest.set(key, { value: output.value, call });
     return { key, output };
   }
 
@@ -112,15 +120,15 @@ export function compactToolResults(
     if (part.type !== "tool-result") return part;
     const read = record(part);
     if (!read) return part;
-    const { key, output, source } = read;
+    const { key, output, source, differentInput } = read;
     let text: string;
     if (documents.attached.get(key) === output.value) {
       text = "Same text as the complete attachment for this file in the user's message.";
+    } else if (source === part.toolName) {
+      const request = differentInput ? "for this passage" : "with these arguments";
+      text = `Same text as the last full response to ${part.toolName} ${request}.`;
     } else if (source) {
-      text =
-        source === part.toolName
-          ? `Same text as the last full response to ${part.toolName} with these arguments.`
-          : "Same text as the last full read of the open document.";
+      text = "Same text as the last full read of the open document.";
     } else return part;
     return output.type === "text"
       ? { ...part, output: { ...output, value: text } }

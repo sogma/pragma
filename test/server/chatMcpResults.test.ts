@@ -67,7 +67,7 @@ it("shortens only repeated local passages and keeps the result number and next o
   const tail = { result: 1, offset: body.length - 1_023 };
   const { results } = await ask({ content: [text(body)] }, [
     read,
-    read,
+    { ...read, length: 8_000 },
     read,
     { result: 1, offset: 10_000 },
     tail,

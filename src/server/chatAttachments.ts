@@ -135,7 +135,19 @@ export function attachmentPassage(
   return textPassage(text, passage);
 }
 
-export function textPassage(text: string, { query, offset = 0, length = query ? 2_000 : PASSAGE_CHARS }: TextPassage) {
+// Keep the source fields and put the range in a fixed order so explicitly
+// passing either default gives the same read key as omitting it.
+export function passageWithDefaults<T extends TextPassage>({
+  query,
+  offset = 0,
+  length = query ? 2_000 : PASSAGE_CHARS,
+  ...source
+}: T) {
+  return { ...source, query, offset, length };
+}
+
+export function textPassage(text: string, passage: TextPassage) {
+  const { query, offset, length } = passageWithDefaults(passage);
   if (offset > text.length) throw new Error(`This text is only ${text.length} characters long.`);
   if (query && query.length > length) throw new Error("The query must fit within the requested passage.");
   const match = query ? text.indexOf(query, offset) : offset;

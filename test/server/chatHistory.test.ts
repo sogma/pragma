@@ -179,7 +179,7 @@ it("pages through the exact earlier answer and card without exposing the rest of
   const read = { name, input: { result: 1 } };
   const model = scriptedAssistant([
     read,
-    read,
+    { name, input: { result: 1, offset: 0, length: 8_000 } },
     { name, input: { result: 1, offset: 8_000 } },
     { name, input: { result: 1, query: "Unquoted source" } },
   ]);
@@ -285,7 +285,11 @@ it("keeps the reply number and continuation when the same query finds a long pas
   isolateConfig();
   const body = `${"a".repeat(600)}Only here${"b".repeat(2_400)}`;
   const query = { name: "read_chat_reply", input: { query: "Only here" } };
-  const model = scriptedAssistant([query, query, { name: "read_chat_reply", input: { reply: 1, offset: 2_300 } }]);
+  const model = scriptedAssistant([
+    { name: query.name, input: { ...query.input, offset: 0, length: 2_000 } },
+    query,
+    { name: query.name, input: { reply: 1, offset: 2_300 } },
+  ]);
   await runChatOn(model, tempSpace(), { view: "none" }, [...exchange(body), ...recent], "Find the rest.");
   const passage = { reply: 1, offset: 300, next: 2_300 };
   expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({

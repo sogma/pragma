@@ -3062,13 +3062,21 @@ describe("runChatOn", () => {
       const changed = "b".repeat(1_024);
       let body = first;
       const read = { toolCall: { name: "read_chat_attachment", input: { name, length: first.length } } };
+      const fromStart = { toolCall: { ...read.toolCall, input: { ...read.toolCall.input, offset: 0 } } };
       const replace = (text: string) => ({
-        ...read,
+        ...fromStart,
         before: async () => {
           body = text;
         },
       });
-      const model = scripted([read, read, replace(`${first}More`), replace(`${changed}More`), read, { text: "Done." }]);
+      const model = scripted([
+        read,
+        fromStart,
+        replace(`${first}More`),
+        replace(`${changed}More`),
+        read,
+        { text: "Done." },
+      ]);
       const activity = trackActivity();
       await runChatOn(model, spaceRoot, { view: "none" }, [], "Check the dates.", {
         attachmentNames: [name],

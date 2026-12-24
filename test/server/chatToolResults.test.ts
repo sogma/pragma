@@ -53,7 +53,45 @@ it("shares only whole reads of the open file in the order parallel results appea
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
-it("keeps matching passages separate by input and stops referring back after an error", () => {
+it("matches only the default range for the same source and literal query", () => {
+  const file = { name: "notes.md", section: "Prices" };
+  const search = { ...file, query: "An exact" };
+  const inputs = [
+    search,
+    { ...search, length: 2_000, offset: 0 },
+    { ...search, length: 8_000 },
+    { ...search, query: "An" },
+    { ...search, section: "Fees" },
+    { ...file, length: 2_000 },
+    file,
+    { ...file, offset: 0, length: 8_000 },
+    { ...file, query: "" },
+    { name: file.name },
+  ];
+  const calls: ToolCallPart[] = inputs.map((input, index) => ({
+    type: "tool-call",
+    toolCallId: String(index),
+    toolName: "read_chat_attachment",
+    input,
+  }));
+  const value = { text: text.slice(0, 1_500), offset: 0 };
+  const results: ToolResultPart[] = calls.map((call) => ({ ...result(call), output: { type: "json", value } }));
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const original = structuredClone(messages);
+  const [, reply] = compactToolResults(messages, messages);
+  const expected = results.slice();
+  for (const index of [1, 7]) {
+    const reference = { ...value, text: expect.stringMatching(/same text.*for this passage/i) };
+    expected[index] = { ...results[index], output: { type: "json", value: reference } };
+  }
+  expect(reply.content).toEqual(expected);
+  expect(messages).toEqual(original);
+});
+
+it("keeps matching passages separate by input and stops referring back after an error with explicit defaults", () => {
   const read = (toolCallId: string, name: string): ToolCallPart => ({
     type: "tool-call",
     toolCallId,
@@ -64,7 +102,7 @@ it("keeps matching passages separate by input and stops referring back after an 
     read("a", "one.md"),
     read("b", "two.md"),
     read("c", "one.md"),
-    read("d", "one.md"),
+    { ...read("d", "one.md"), input: { name: "one.md", offset: 0, length: 8_000 } },
     read("e", "one.md"),
   ];
   const results: ToolResultPart[] = calls.map((call) => ({
