@@ -1,5 +1,5 @@
 // The faces a canvas's text is set in on the stage, which must be the ones
-// its flattened picture is drawn with: a font file the layer links, an
+// its flattened image is drawn with: a font file the layer links, an
 // installed family the server lists, and behind either the default font
 // the server sets missing characters in.
 //

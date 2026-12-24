@@ -79,7 +79,7 @@ export interface PictureMentions {
 }
 
 /** Whether an attachment is a picture the model is shown: a raster image's
- * file, or a canvas in the space as its flattened picture, never a folder. */
+ * file, or a canvas in the space as its flattened image, never a folder. */
 export function isPictureAttachment(attached: MentionedAttachment): boolean {
   if (attached.folder === true) return false;
   if (attached.file !== undefined) return rasterImageMediaTypeForPath(attached.file) !== undefined;

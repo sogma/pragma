@@ -1,4 +1,4 @@
-// A canvas's flattened picture, for its gallery tile and its export: drawn
+// A canvas's flattened image, for its gallery tile and its export: drawn
 // on the server and kept in the host's cache (canvasPicture.ts). A read of
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.

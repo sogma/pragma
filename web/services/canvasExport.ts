@@ -1,4 +1,4 @@
-// A canvas's Export…: its flattened picture, drawn and encoded on the server
+// A canvas's Export…: its flattened image, drawn and encoded on the server
 // from the saved file, written to the space or a library as a new image and
 // never over a file, or downloaded to the device Pragma is open on. Before it asks where, it names
 // every layer the picture leaves out.
@@ -27,7 +27,7 @@ import { createFolderField } from "./treePicker.ts";
 
 export interface CanvasExportDeps {
   dialog(): DialogService;
-  /** The canvas's flattened picture as `settings` ask for it; throws with the
+  /** The canvas's flattened image as `settings` ask for it; throws with the
    * reason it can't be made. */
   fetchPicture(path: string, settings: CanvasExportSettings): Promise<Blob>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;

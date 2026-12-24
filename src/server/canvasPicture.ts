@@ -1,4 +1,4 @@
-// A canvas's flattened picture (docs/protocol.md's "Canvases"), drawn on the
+// A canvas's flattened image (docs/protocol.md's "Canvases"), drawn on the
 // server from the file, the images its layers link and the fonts its text is
 // set in, and kept in the host's cache, never beside the canvas. Its version
 // digests the canvas's text and each file's version, so a layer a Flow
@@ -147,7 +147,7 @@ export interface FoundCanvas extends PreparedCanvas {
   /** Every LUT naming a file, a layer's own included, in groups too, top
    * first. */
   luts: FoundLutLayer[];
-  /** The flattened picture's version. */
+  /** The flattened image's version. */
   version: string;
 }
 
@@ -255,7 +255,7 @@ export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasL
 }
 
 /** The space canvas at `canvasPath` as a reader is shown it: its flattened
- * picture, drawn once `allow` passes each layer that draws an image, which it
+ * image, drawn once `allow` passes each layer that draws an image, which it
  * refuses by throwing, and the images drawn. The space read comes first, so a
  * private canvas is refused as a private note is. Undefined for a file this
  * version can't read as a canvas.
@@ -389,7 +389,7 @@ async function textFonts(
 }
 
 /** A layer being edited may already name a different font from the saved file.
- * Resolve its link in the canvas's root, just as for the flattened picture. */
+ * Resolve its link in the canvas's root, just as for the flattened image. */
 export async function canvasTextOutlines(
   spaceRoot: string,
   canvasPath: string,
@@ -460,7 +460,7 @@ function drawnOnce(id: string, draw: () => Promise<Uint8Array>): Promise<Uint8Ar
   return drawn;
 }
 
-/** The found canvas's flattened picture as a PNG, from the store or drawn now
+/** The found canvas's flattened image as a PNG, from the store or drawn now
  * and kept there under its version. `root` is the canvas's root's directory
  * and `file` the canvas, absolute. */
 export async function canvasPicture(
@@ -476,7 +476,7 @@ export async function canvasPicture(
   return drawnOnce(`${file}\0${found.version}`, () => drawPicture(found, key, store));
 }
 
-/** A smaller copy of the found canvas's flattened picture as a WebP, kept as
+/** A smaller copy of the found canvas's flattened image as a WebP, kept as
  * the picture is, in a store of its own. `root` and `file` are as above. */
 export async function canvasCopy(
   copy: CanvasCopy,
@@ -499,7 +499,7 @@ export async function canvasCopy(
   });
 }
 
-/** The found canvas's flattened picture as an export asks for it, at full
+/** The found canvas's flattened image as an export asks for it, at full
  * size. Only the picture is kept, so each quality tried costs an encode and
  * no drawing. `root`, `file` and `store` are as above. */
 export async function canvasExport(

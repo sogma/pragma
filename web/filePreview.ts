@@ -119,7 +119,7 @@ export interface PreviewFile {
   width?: number;
   height?: number;
   /** A canvas's smaller copies, for one listed with its `width` and `height`,
-   * shown in place of its flattened picture: `picture` is where the zoom
+   * shown in place of its flattened image: `picture` is where the zoom
    * ends, and `standIn`, one the host holds, shows until it has loaded. */
   copies?: { picture: string; standIn?: string };
 }
@@ -127,7 +127,7 @@ export interface PreviewFile {
 /** Where a preview reads the files it shows, past the file on a page. */
 export interface PreviewSources {
   rawFileUrl(path: string): string;
-  /** A canvas's flattened picture, which it previews as. */
+  /** A canvas's flattened image, which it previews as. */
   canvasPictureUrl(path: string): string;
   /** Why the host can't draw the canvas at `path`, for one whose picture
    * didn't load. */

@@ -12,14 +12,14 @@ import {
   parseDecoded,
 } from "./thumbnailStore.ts";
 
-/** A flattened picture, with its width and height as kept. */
+/** A flattened image, with its width and height as kept. */
 export type CanvasPictureStore = DerivedStore<DecodedFacts>;
 
 export function createDiskCanvasPictureStore(dir = path.join(globalCacheDir(), "canvas-pictures")): CanvasPictureStore {
   return createDiskStore(dir, parseDecoded);
 }
 
-/** The copies made of flattened pictures (canvasCopies.ts), each kind in a
+/** The copies made of flattened images (canvasCopies.ts), each kind in a
  * store of its own: a store keeps one version of a file. Their facts are the
  * canvas's own size, not the copy's. */
 export type CanvasCopyStores = Record<CanvasCopy, HeldStore<DecodedFacts>>;

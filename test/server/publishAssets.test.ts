@@ -236,7 +236,7 @@ describe("publishing a note that embeds a canvas", () => {
   const canvas = (canvasPath: string, layers: CanvasImageLayer[], size = 4, metadata: MetadataEntry[] = []) =>
     newCanvasHtml({ width: size, height: size, layers, metadata }, canvasPath);
 
-  it("sends the canvas as its flattened picture, a PNG named for it", async () => {
+  it("sends the canvas as its flattened image, a PNG named for it", async () => {
     const root = await space({
       "blog/post.md": "",
       "blog/red.png": await solid("#ff0000"),

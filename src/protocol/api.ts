@@ -438,7 +438,7 @@ export interface FolderEntry {
   excerpt?: string;
   // A note's first picture, for its tile.
   notePicture?: NotePicture;
-  // A canvas's flattened picture's version, for its tile. It changes when an
+  // A canvas's flattened image's version, for its tile. It changes when an
   // image the canvas links does, which `version` doesn't follow.
   canvasPicture?: string;
   // The copy of that picture the host holds for the tile, which an edit
@@ -454,7 +454,7 @@ export interface CanvasTile {
 }
 
 /** A picture file or a canvas a note embeds, with what its tile needs to
- * show it: the version its thumbnail, or the canvas's flattened picture, is
+ * show it: the version its thumbnail, or the canvas's flattened image, is
  * kept under, and whether the host holds a thumbnail. */
 export interface NotePicture {
   path: string;
@@ -3052,7 +3052,7 @@ export interface CanvasReplacement {
   text?: string;
 }
 
-// POST /api/flow/canvas-picture — the canvas's flattened picture with
+// POST /api/flow/canvas-picture — the canvas's flattened image with
 // `replacements` drawn, for the run alone: never kept, the file unchanged.
 // Answers a FlowReadResult of kind "image".
 export interface FlowCanvasPictureRequestBody extends FlowRequestBody {

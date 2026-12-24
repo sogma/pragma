@@ -26,7 +26,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, readFile: vi.fn(actual.readFile) };
 });
 
-// A Flow's read of a canvas: its flattened picture, which holds the pixels
+// A Flow's read of a canvas: its flattened image, which holds the pixels
 // of every image its layers draw, so each is allowed too, by its scope.
 
 const solid = (background: string, width = 4, height = 4) =>

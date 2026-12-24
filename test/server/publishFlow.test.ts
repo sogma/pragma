@@ -282,7 +282,7 @@ describe("publishing a document that embeds images", () => {
     expect(stub.documents[0].content_format).toBe("markdown");
   });
 
-  it("uploads an embedded canvas as its flattened picture", async () => {
+  it("uploads an embedded canvas as its flattened image", async () => {
     const red = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#ff0000" } })
       .png()
       .toBuffer();

@@ -1526,13 +1526,13 @@ export function stillFileUrl(path: string, version: string): string {
   return `/api/file/still?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`;
 }
 
-// A canvas's flattened picture, a PNG; `version` as the listing names it.
+// A canvas's flattened image, a PNG; `version` as the listing names it.
 export function canvasPictureUrl(path: string, version?: string): string {
   const v = version === undefined ? "" : `&v=${encodeURIComponent(version)}`;
   return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
 }
 
-// A smaller copy of a canvas's flattened picture, a WebP, for a gallery.
+// A smaller copy of a canvas's flattened image, a WebP, for a gallery.
 export function canvasCopyUrl(path: string, copy: CanvasCopy, version: string): string {
   return `${canvasPictureUrl(path, version)}&copy=${copy}`;
 }
@@ -2342,7 +2342,7 @@ export function chatImageUrl(thread: string, name: string): string {
 }
 
 /** Editor previews can include private pixels. Only the host can authorize
- * each layer of a flattened picture for a thread. */
+ * each layer of a flattened image for a thread. */
 export async function fetchAgentPicture(
   { thread, scope, agent }: Required<Pick<ChatRequestBody, "thread" | "scope" | "agent">>,
   source: { path: string } | { file: string },

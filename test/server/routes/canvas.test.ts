@@ -23,7 +23,7 @@ import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts"
 import { createDiskWaveformStore } from "../../../src/server/waveformStore.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 
-// The routes a canvas's pictures go through: its flattened picture, the
+// The routes a canvas's pictures go through: its flattened image, the
 // version its folder listing names, and a layer's image as a still.
 
 const solid = (background: string, width = 4, height = 4) =>
@@ -277,7 +277,7 @@ describe("a live text layer's outlines", () => {
   });
 });
 
-describe("a canvas's flattened picture", () => {
+describe("a canvas's flattened image", () => {
   it("only previews the editor's saved revision, even with a cached picture", async () => {
     const file = "poster.canvas.html";
     const content = newCanvasHtml({ width: 10, height: 10, layers: [] }, file);

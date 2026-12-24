@@ -1,5 +1,5 @@
 // The pictures the assistant may look at because the user has them on screen:
-// an image, a canvas as its flattened picture, and a gallery's thumbnails.
+// an image, a canvas as its flattened image, and a gallery's thumbnails.
 // Every assistant looks through here, so a thread in the review sandbox and
 // one outside it see the same, by the same rules.
 import { APICallError } from "ai";
@@ -58,7 +58,7 @@ export const LOOK_AT_GALLERY_DESCRIPTION =
   "Use look_at_image for full detail.";
 
 /** Whether an address names a canvas in the space, which the model is shown
- * as its flattened picture. */
+ * as its flattened image. */
 export function isSpaceCanvas(address: string): boolean {
   try {
     const target = parseRootedPath(address);
@@ -68,7 +68,7 @@ export function isSpaceCanvas(address: string): boolean {
   }
 }
 
-// A canvas as the model sees it: its flattened picture, drawn only from
+// A canvas as the model sees it: its flattened image, drawn only from
 // images the assistant may see. A layer from a library `closed` to it refuses
 // the whole picture, which would show that library's pixels.
 async function canvasForModel(
@@ -142,7 +142,7 @@ async function lookAtGallery(
       if (imageMediaTypeForPath(node.name)) {
         items.push({ text: `${named}: a vector image; read_space_file reads its source.` });
       } else if (isCanvasFile(node.name)) {
-        items.push({ text: `${named}: a canvas, not seen here; look_at_image sees its flattened picture.` });
+        items.push({ text: `${named}: a canvas, not seen here; look_at_image sees its flattened image.` });
       }
       continue;
     }

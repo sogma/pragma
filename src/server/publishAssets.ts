@@ -120,7 +120,7 @@ export async function readPublishableImage(spaceRoot: string, spacePath: string)
 }
 
 /** Reads the canvas at `spacePath` as the publisher takes it: its flattened
- * picture, a PNG named for the canvas, with the images that picture draws.
+ * image, a PNG named for the canvas, with the images it draws.
  * A private canvas is left as written, since a private note can't be
  * published either. */
 async function readPublishableCanvas(
@@ -184,7 +184,7 @@ function publishable(spacePath: string, filename: string, mimeType: string, data
 
 /** Finds every image embed in `markdown`, resolves each to a file in the
  * space or a library, and reads the bytes it will upload, a canvas's being
- * its flattened picture. A library is read one embedded file at a time,
+ * its flattened image. A library is read one embedded file at a time,
  * never listed: the embed is the author naming that file for the page.
  *
  * `markdown` must be the exact string that gets sent, because the spans this

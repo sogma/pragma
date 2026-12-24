@@ -1,16 +1,24 @@
 ---
 name: canvas-layers
-description: Add, change, or review what a Canvas layer stores, how it draws, and its settings in the Controls tab. Covers blend modes, effects, adjustments, text and image settings, the .canvas.html format and its PNG export. Use for development in this repository. Skip when laying out a .canvas.html document from the layers that exist.
+description: Add, change, or review what a Canvas layer stores, how it draws, and its settings in the Controls tab. Covers blend modes, effects, adjustments, text and image settings, the .canvas.html format and its flattened image. Use for development in this repository. Skip when laying out a .canvas.html document from the layers that exist.
 ---
 
 # Build on Canvas layers
 
-A canvas is drawn twice: by a browser, from styles and SVG filters derived
-from the file, and by the server, in its own pixel math, for the PNG. Every
-setting has to come out the same in both. Read the
-[Canvas layers rules](../../../docs/protocol.md#canvas-layers), then follow
-the closest existing setting through its tests. Paths below start at the
-repository root.
+A canvas is drawn by the editor, by the server as a flattened image (for
+exports, previews, notes, Flows and publishing), and by any browser that opens
+the file on its own. What matters is that the editor and the flattened image
+match as closely as is practical, because people export what they see. Texture
+such as grain only has to look the same, not match pixel for pixel.
+
+The file on its own may show less. The editor uses the same styles and
+filters, so most settings match there for free: keep those. When one would
+need extra machinery only for the file, write the closest cheap result and say
+in `protocol.md` what it leaves out, as LUT files do.
+
+Read the [Canvas layers rules](../../../docs/protocol.md#canvas-layers), then
+follow the closest existing setting through its tests. Paths below start at
+the repository root.
 
 ## Choose what kind of setting it is
 
@@ -70,8 +78,8 @@ All in `src/protocol/canvasFile.ts`:
 | Drawing | Where |
 | --- | --- |
 | Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `shapeStyle`, `gradientStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
-| PNG: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
-| Cached PNG | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
+| Flattened image: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
+| Cached flattened image | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
 
 - A shape's outline, gradient and stroke come from
   `src/protocol/canvasShape.ts`, one SVG for both drawings, so a shape needs
@@ -85,7 +93,7 @@ All in `src/protocol/canvasFile.ts`:
   `mix-blend-mode`. Its backdrop ends at a `filter`, not at a stacking
   context.
 - An effect that reads or draws past the layer's edge needs its distance in
-  `effectNeeds` and `effectReach`, or the PNG cuts it off.
+  `effectNeeds` and `effectReach`, or the flattened image cuts it off.
 
 ## Fit the settings
 
@@ -121,9 +129,9 @@ The canvas adds these rules:
 
 1. Add the new cases to `cases()` in [compare.mjs](compare.mjs), one for each
    blend mode if it takes one, and run it. It draws a noisy, half
-   transparent picture in a browser and as the PNG, and compares every pixel.
-   Words pick cases by name. When a case is far off, look at both pictures
-   before touching a limit.
+   transparent picture in a browser and as the flattened image, and compares
+   every pixel. Words pick cases by name. When a case is far off, look at
+   both pictures before touching a limit.
 
    ```sh
    node .agents/skills/canvas-layers/compare.mjs
@@ -133,6 +141,10 @@ The canvas adds these rules:
    Firefox needs `npx playwright install firefox` once, and skips adjustment
    layers. The script doesn't cover text, groups, LUT files or drawing on a
    GPU. Check those yourself when the change touches them.
+
+   The script draws the file, not the editor. For a setting the file draws
+   only in part, compare the editor with the flattened image in the
+   end-to-end test instead.
 2. In `test/e2e/canvas.spec.ts`, extend the "alike in the editor, from disk
    and as its PNG" test nearest the setting. The editor's own drawing is
    compared only there.

@@ -196,7 +196,7 @@ function howToSee(image: ImageView): string {
 }
 
 // How the model sees a canvas named on screen: its layers as its file, and a
-// canvas in the space as its flattened picture too. A library hands out only
+// canvas in the space as its flattened image too. A library hands out only
 // its raster images, so its canvas is read as a file alone.
 async function howToSeeCanvas(filePath: string, address: string): Promise<string> {
   if (await isPrivateFile(filePath)) {
@@ -206,7 +206,7 @@ async function howToSeeCanvas(filePath: string, address: string): Promise<string
   if (!isSpaceCanvas(address)) return layers;
   return (
     `${layers} You know its name and folder, not what it depicts: call look_at_image for its flattened ` +
-    "picture only when the answer depends on what it depicts, and then without asking first."
+    "image only when the answer depends on what it depicts, and then without asking first."
   );
 }
 

@@ -1033,7 +1033,7 @@ const loadImage = withPathInput(
     // lacks drops that node and its edges silently, and no migration step
     // exists to catch it.
     label: "Load Image",
-    description: "One raster image, or a canvas's flattened picture.",
+    description: "One raster image, or a canvas's flattened image.",
     category: "Image",
     keywords: ["photo", "picture", "upload", "file"],
     version: "1.0",
@@ -1069,14 +1069,14 @@ const loadImage = withPathInput(
   true,
 );
 
-/** A canvas's flattened picture with layers replaced for the run
+/** A canvas's flattened image with layers replaced for the run
  * (loadCanvasNode.ts): a pin per image or text layer of the canvas dragged
  * in, by the layer's id. The canvas comes from a drag only, since a wire
  * can't give pins, and the file is never changed. */
 const loadCanvas: FlowNodeTypeDefinition = {
   type: LOAD_CANVAS_NODE_TYPE,
   label: "Load Canvas",
-  description: "A canvas's saved properties and flattened picture with layers replaced for the run.",
+  description: "A canvas's saved properties and flattened image with layers replaced for the run.",
   category: "Image",
   keywords: ["poster", "layers", "template", "replace", "swap", "compose", "flatten", "picture"],
   version: "1.0",

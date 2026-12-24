@@ -1,4 +1,4 @@
-// The smaller copies a host makes of a canvas's flattened picture, for the
+// The smaller copies a host makes of a canvas's flattened image, for the
 // views that show it: a gallery's tile, and the preview a tile opens. The
 // host and the view both size a copy here, so a view can lay one out before
 // it arrives. Whatever leaves for a model, a Flow or a site is the picture

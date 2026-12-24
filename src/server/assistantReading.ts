@@ -351,7 +351,7 @@ export async function readAttached(
         continue;
       }
       looks.add(each.path);
-      const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened picture.${link}`;
+      const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened image.${link}`;
       await addImage(`${caption} Its file lists its layers, which read_space_file reads.`, picture);
     } else if (rasterImageMediaTypeForPath(each.path) && !closed(each.path)) {
       const image = await viewing(() => readRasterImage(spaceRoot, each.path)).catch(

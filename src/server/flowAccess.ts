@@ -635,7 +635,7 @@ export async function performFlowCanvasPicture(
   return read;
 }
 
-/** A canvas as a run reads it: its flattened picture, drawn only once each
+/** A canvas as a run reads it: its flattened image, drawn only once each
  * image its layers draw is allowed too, so a grant of the canvas never reads
  * an image nobody allowed. Answers the picture and the images it read. */
 async function readCanvasPicture(

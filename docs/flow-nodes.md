@@ -441,18 +441,18 @@ Uses `prompt` and the chosen model (defaulting to the host's video model). It ac
 
 ### `loadImage`
 
-**Load Image**: one raster image, or a canvas's flattened picture.
+**Load Image**: one raster image, or a canvas's flattened image.
 
 - **Inputs:** `path: text` (optional)
 - **Outputs:** `image: image`, `name: text`, `width: number`, `height: number`, `aspect_ratio: text`, `path: text`
 - **Config:** `imagePath`, `optional`
 - **Capability:** readFile(`imagePath`)
 
-It reads a raster image, a PNG, JPEG, GIF, WebP or AVIF, or a [canvas](protocol.md#canvases) in the space as its flattened picture, a PNG, asking for the scopes its layers read from (see [Capabilities and grants](protocol.md#capabilities-and-grants)). A vector image (SVG) is not one, and a stored or wired path naming it, a library's canvas, or anything else, fails the node before anything is asked. Also accepts an OS file pick or drop, which needs no capability and persists nothing; only a tree drag stores `imagePath`. `name` is the filename without extension; `width`/`height` are decoded from the bytes. `aspect_ratio` names their ratio long side first, flipped for a portrait image: one of 1:1, 5:4, 4:3, 3:2, 16:10, 16:9, 1.85:1, 2:1, 21:9 or 2.39:1 when within 1% of it, otherwise the long side over one to two decimals (`1.46:1`, `1:1.46`). Its stored or wired path may name a library's file as well as the space's, read under the same capability. A wire into `path` wins over a pick from the computer as it does over a stored path. With `optional` set and nothing picked it gives no outputs at all, rather than failing, so whatever it feeds goes without, as an unwired input would.
+It reads a raster image, a PNG, JPEG, GIF, WebP or AVIF, or a [canvas](protocol.md#canvases) in the space as its flattened image, a PNG, asking for the scopes its layers read from (see [Capabilities and grants](protocol.md#capabilities-and-grants)). A vector image (SVG) is not one, and a stored or wired path naming it, a library's canvas, or anything else, fails the node before anything is asked. Also accepts an OS file pick or drop, which needs no capability and persists nothing; only a tree drag stores `imagePath`. `name` is the filename without extension; `width`/`height` are decoded from the bytes. `aspect_ratio` names their ratio long side first, flipped for a portrait image: one of 1:1, 5:4, 4:3, 3:2, 16:10, 16:9, 1.85:1, 2:1, 21:9 or 2.39:1 when within 1% of it, otherwise the long side over one to two decimals (`1.46:1`, `1:1.46`). Its stored or wired path may name a library's file as well as the space's, read under the same capability. A wire into `path` wins over a pick from the computer as it does over a stored path. With `optional` set and nothing picked it gives no outputs at all, rather than failing, so whatever it feeds goes without, as an unwired input would.
 
 ### `loadCanvas`
 
-**Load Canvas**: a canvas's saved properties and flattened picture with layers replaced for the run.
+**Load Canvas**: a canvas's saved properties and flattened image with layers replaced for the run.
 
 - **Inputs:** one per image or text layer of its canvas, each optional
 - **Outputs:** `image: image`, `name: text`, `width: number`, `height: number`, `aspect_ratio: text`, `path: text`, `properties: object`

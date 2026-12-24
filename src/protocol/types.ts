@@ -1594,7 +1594,7 @@ export function isCanvasFile(filePath: string): boolean {
 }
 
 /** Whether Load Image reads `target` as one picture: a raster image, or a
- * canvas in the space as its flattened picture. A library's canvas is not
+ * canvas in the space as its flattened image. A library's canvas is not
  * one, since a library hands a Flow only its raster images and clips. */
 export function isPictureFile(target: RootedPath): boolean {
   return (

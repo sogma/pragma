@@ -3501,7 +3501,7 @@ describe("runChatOn", () => {
     });
   });
 
-  // A canvas reaches the model as its flattened picture, drawn only from
+  // A canvas reaches the model as its flattened image, drawn only from
   // images the assistant may see, whether the user attached it or has it on
   // screen; its file, which lists its layers, is read as any file is.
   describe("a canvas", () => {
@@ -3546,7 +3546,7 @@ describe("runChatOn", () => {
       expect(offeredTools(model)).not.toContain("edit_current_document");
       expect(system(model)).toContain(`the canvas \`${CANVAS}\` open in its editor`);
       expect(system(model)).toContain("Its file lists its layers, which read_space_file reads.");
-      expect(system(model)).toContain("call look_at_image for its flattened picture");
+      expect(system(model)).toContain("call look_at_image for its flattened image");
       expect(system(model)).toContain("the change is drawn on the user's canvas, for them to accept or reject whole");
 
       const viewing = scripted([{ text: "ok" }]);
@@ -3571,7 +3571,7 @@ describe("runChatOn", () => {
       expect(change.kind === "edit" && change.newContent).toContain("left: 2px");
     });
 
-    it("shows an open canvas as its flattened picture", async () => {
+    it("shows an open canvas as its flattened image", async () => {
       const model = look();
       const result = await runChatOn(model, spaceRoot, open(), [], "what is it?", {
         imagesInToolResults: true,
@@ -3616,7 +3616,7 @@ describe("runChatOn", () => {
         { thumbnails: memoryThumbnails(), canvasPictures },
       );
       expect(JSON.stringify(gallery.doStreamCalls[1].prompt.at(-1))).toContain(
-        `\`${CANVAS}\`: a canvas, not seen here; look_at_image sees its flattened picture.`,
+        `\`${CANVAS}\`: a canvas, not seen here; look_at_image sees its flattened image.`,
       );
       expect(looked.lookedAt).toEqual([CANVAS]);
     });
@@ -3659,7 +3659,7 @@ describe("runChatOn", () => {
       const content = model.doStreamCalls[0].prompt.at(-1)?.content as Array<{ type: string; text?: string }>;
       const texts = content.flatMap((part) => (part.type === "text" && part.text ? [part.text] : []));
       expect(texts[1]).toBe(
-        `The user attached the canvas \`${CANVAS}\`, @image_1 in the message, as its flattened picture. Its link ` +
+        `The user attached the canvas \`${CANVAS}\`, @image_1 in the message, as its flattened image. Its link ` +
           "is [[art/poster.canvas.html]]. Its file lists its layers, which read_space_file reads. The regions the " +
           "user selected, @sun, are drawn on it, each named under its box:",
       );

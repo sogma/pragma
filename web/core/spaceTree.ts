@@ -511,7 +511,7 @@ export function readingResolvers(docPath: string) {
 /** The same for text read as a document in the folder `docDir` reads it,
  * `""` being the space root. A wikilink into a root whose listing is still
  * to land is pending: neither a link nor missing until the listing lands.
- * An embedded canvas shows its flattened picture. */
+ * An embedded canvas shows its flattened image. */
 export function readingResolversIn(docDir: string) {
   const found = (written: string, form: PathForm) => linkTarget(resolveWrittenPath(docDir, written, form, pathIndexOf));
   const markdown = (href: string) => found(href, "markdown") ?? resolveFileReference(docDir, href);

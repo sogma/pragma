@@ -316,7 +316,7 @@ export interface GalleryPaneDeps extends CanvasCopyUrls {
   dialogHost: HTMLElement;
   thumbnailUrl(path: string): string;
   rawFileUrl(path: string): string;
-  /** A canvas's flattened picture. */
+  /** A canvas's flattened image. */
   canvasPictureUrl(path: string): string;
   /** Why the host can't draw a canvas. */
   canvasProblem(path: string): Promise<string>;

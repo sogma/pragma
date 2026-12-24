@@ -834,7 +834,7 @@ describe("the gallery pane", () => {
 
   // A note draws as a page of its opening, with the first picture it embeds
   // across the top: the host's thumbnail where it holds one, else one made
-  // here, an SVG as itself and a canvas as its flattened picture. A note
+  // here, an SVG as itself and a canvas as its flattened image. A note
   // with neither keeps its icon.
   it("draws a note as a page of its opening under its first picture", async () => {
     const picture = (path: string, version: string, thumbnail: boolean) => ({ path, version, thumbnail });

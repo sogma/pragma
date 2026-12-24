@@ -137,7 +137,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 // A canvas previews as the picture it flattens to, which regions are drawn on
 // as on any still.
 describe("a previewed canvas", () => {
-  it("shows its flattened picture, with Select where it edits regions", () => {
+  it("shows its flattened image, with Select where it edits regions", () => {
     const regions: RegionEditing = {
       regions: () => [],
       mentions: () => [],
