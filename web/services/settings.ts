@@ -1,4 +1,5 @@
 import { CHAT_MODES, type ChatMode } from "../../src/protocol/api.ts";
+import { BRUSH_DEFAULTS, ERASER_DEFAULTS, type EraserSettings, readBrush } from "../lib/brushSettings.ts";
 import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { Volume } from "../lib/videoPlayer.ts";
@@ -231,6 +232,25 @@ export const lastCanvasSize: Setting<{ width: number; height: number } | undefin
   },
   subscribe: (listener) => canvasSizeEmitter.subscribe(listener),
 };
+
+// How the Canvas's Brush and Eraser were last set, each on its own.
+function createBrushSetting<T extends EraserSettings>(key: string, fallback: T): Setting<T> {
+  const emitter = new Emitter<T>(readBrush(localStorage.getItem(key), fallback));
+  return {
+    get: () => emitter.get(),
+    set(value) {
+      localStorage.setItem(key, JSON.stringify(value));
+      emitter.set(value);
+    },
+    subscribe: (listener) => emitter.subscribe(listener),
+  };
+}
+
+export const canvasBrush = createBrushSetting("pragma:canvas-brush", BRUSH_DEFAULTS);
+export const canvasEraser = createBrushSetting("pragma:canvas-eraser", ERASER_DEFAULTS);
+// Whether a pen that reports pressure was ever used here: no browser says
+// that one is there before it touches.
+export const penPressure = createBooleanSetting("pragma:pen-pressure", (stored) => stored === "true");
 
 // The Space panel's sections under the tree: whether each is open, and the
 // height a drag left it at. Closed by default.

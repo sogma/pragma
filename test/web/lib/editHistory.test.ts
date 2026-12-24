@@ -93,4 +93,18 @@ describe("an edit history", () => {
     expect(edits.undo("")?.text).toBe("elsewhere");
     expect(edits.canUndo()).toBe(false);
   });
+
+  it("forgets the steps that need a text it can't bring back, and those beyond them", () => {
+    const edits = opened("a");
+    for (const [before, after] of ["ab", "bc", "cd", "de"]) {
+      press();
+      edits.changed(step(before), step(after));
+    }
+    edits.forget((text) => text === "b");
+    expect(edits.undo("")?.text).toBe("d");
+    expect(edits.undo("")?.text).toBe("c");
+    expect(edits.canUndo()).toBe(false);
+    edits.forget((text) => text === "d");
+    expect(edits.canRedo()).toBe(false);
+  });
 });

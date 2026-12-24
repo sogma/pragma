@@ -3,6 +3,7 @@ import { type putFile, SaveConflictError } from "../core/apiClient.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { createPathLabel, dialogFileLabels } from "../lib/pathLabel.ts";
 import type { DialogService } from "./dialog.ts";
+import { paintedImages } from "./paintedImages.ts";
 import { describeUnsaved, SaveCancelled, type SaveQueue } from "./saveQueue.ts";
 
 // Confirmation belongs to this exact set of linked images. A second refusal
@@ -38,6 +39,10 @@ export function withCanvasRelease(write: typeof putFile, confirm: DialogService[
     }
   };
 }
+
+/** An autosave's write: the images painted here go ahead of the canvas. */
+export const savesCanvas = (write: typeof putFile, confirm: DialogService["confirm"]): typeof putFile =>
+  withCanvasRelease(paintedImages.withImages(write), confirm);
 
 // Opening the canvas can just focus another group. Its edits must reach
 // disk before Restore, and that revision must still be current after any

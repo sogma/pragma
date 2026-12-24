@@ -15,6 +15,8 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { fetchThreadReviewOriginal } from "../../../../web/core/apiClient.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../../web/editProposal.ts";
+import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -159,6 +161,12 @@ function setup(content = NOW) {
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
+    brushes: {
+      brush: memorySetting({ ...BRUSH_DEFAULTS }),
+      eraser: memorySetting({ ...ERASER_DEFAULTS }),
+      penPressure: memorySetting(false),
+    },
     shortcutFor: () => undefined,
   } satisfies CanvasPaneDeps;
   const groupDeps = {

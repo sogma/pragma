@@ -63,8 +63,9 @@ export async function writeDocument(
   content: string,
   change: HistoryChange,
   publishImages?: () => Promise<void>,
+  imageChange = !!publishImages,
 ): Promise<void> {
-  await keepVersion(spaceRoot, filePath, content, change, !!publishImages);
+  await keepVersion(spaceRoot, filePath, content, change, imageChange);
   await publishImages?.();
   noteKnown(spaceRoot, filePath, content);
   await writeFileAtomic(filePath, content);

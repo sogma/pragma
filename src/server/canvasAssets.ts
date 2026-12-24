@@ -29,6 +29,8 @@ import { findNameCollision, readRevision, revisionOf } from "./spaceFiles.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 export const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+// The largest painted image, 40 megapixels, when nothing in it compresses.
+export const MAX_PAINTED_BYTES = 192 * 1024 * 1024;
 const STAGE_MS = 5 * 60 * 1000;
 interface Image {
   name: string;
@@ -46,18 +48,28 @@ interface Released extends Image {
 }
 
 const imports = new Map<string, StagedImage>();
+// Painted images waiting for the save that names them, and the names of those
+// this process wrote.
+const pixels = new Map<string, Image>();
+const painted = new Set<string>();
 // Undo has to work with History switched off. Match the layer id as well
 // as its path so a new link to a missing file can't recover other pixels.
 const undo = new Map<string, Released>();
-function remember<T extends Image>(store: Map<string, T>, key: string, value: T) {
+// Every stroke releases the version before it. Kept with the rest, a few of
+// them would push out the photo the first stroke replaced.
+const undoPainted = new Map<string, Released>();
+function remember<T extends Image>(store: Map<string, T>, key: string, value: T, limit = 2 * MAX_IMPORT_BYTES) {
+  store.delete(key);
   store.set(key, value);
   let bytes = 0;
   let count = 0;
   for (const [id, item] of [...store].reverse()) {
     bytes += item.data.length;
-    if (bytes > 2 * MAX_IMPORT_BYTES || ++count > 1024) store.delete(id);
+    if (bytes > limit || ++count > 1024) store.delete(id);
   }
 }
+
+const pixelsKey = (filePath: string, name: string) => `${filePath}\0${name}`;
 
 function conflict(message: string): never {
   throw new WorkAreaError("conflict", message);
@@ -66,7 +78,7 @@ function checkFree(filePath: string) {
   const name = path.basename(companionDir(filePath));
   const parent = path.dirname(filePath);
   if (findNameCollision(parent, name)) {
-    conflict(`“${name}” is already in use. Free that name or rename the canvas before importing an image.`);
+    conflict(`“${name}” is already in use. Free that name or rename the canvas to give it images of its own.`);
   }
   const owner = entryNameKey(path.basename(filePath));
   const matches = contentFiles.namesSync(parent).filter((other) => entryNameKey(other) === owner);
@@ -130,6 +142,22 @@ export async function stageCanvasImage(
   remember(imports, token, { filePath, revision, name, data, src, expires: Date.now() + STAGE_MS });
   setTimeout(() => imports.delete(token), STAGE_MS).unref();
   return { name, src, token, size };
+}
+
+/** Holds a painted image for the save that names it. What would refuse that
+ * save is checked here: a refused save reads as someone else's edit. */
+export async function stagePaintedImage(target: ResolvedRootedPath, name: string, data: Buffer): Promise<void> {
+  const { filePath } = target;
+  if (!isCanvasFile(filePath) || !/^[0-9a-f]{32}\.png$/.test(name) || rasterTypeOf(data) !== "image/png")
+    throw new WorkAreaError("invalid", "Expected a PNG painted on a canvas.");
+  const content = await contentFiles.readText(filePath);
+  if (!(await canvasCompanion(filePath, content))) checkFree(filePath);
+  const key = pixelsKey(filePath, name);
+  const image = { name, data };
+  remember(pixels, key, image, 2 * MAX_PAINTED_BYTES);
+  setTimeout(() => {
+    if (pixels.get(key) === image) pixels.delete(key);
+  }, STAGE_MS).unref();
 }
 
 export class CanvasReleaseWarning extends Error {
@@ -210,6 +238,7 @@ async function publish(
   add: Image[],
   released: Released[],
   last: boolean,
+  imageChange: boolean,
 ) {
   const { filePath } = target;
   const written: Image[] = [];
@@ -223,40 +252,47 @@ async function publish(
     return file;
   }
   try {
-    await writeDocument(spaceRoot, filePath, content, change, async () => {
-      if (!pair) {
-        checkFree(filePath);
-        await mkdir(checked(dir));
-        created = true;
-        await writeFile(checked(contentFiles.path(dir, marker.name)), marker.data, { flag: "wx" });
-      }
-      for (const file of add) {
-        if (findNameCollision(dir, file.name)) conflict("An image already has this name. Drop the image again.");
-        await writeFile(checked(contentFiles.path(dir, file.name)), file.data, { flag: "wx" });
-        written.push(file);
-      }
-      const expected = new Set(
-        [...(pair?.files ?? []), marker.name, ...add.map((file) => file.name)].map(entryNameKey),
-      );
-      const entries = await contentFiles.list(checked(dir));
-      if (
-        entries.length !== expected.size ||
-        entries.some((e) => !e.isFile() || !expected.delete(entryNameKey(e.name))) ||
-        !(await contentFiles.readBytes(checked(contentFiles.path(dir, marker.name)))).equals(marker.data)
-      )
-        conflict("The canvas folder changed. Check its contents and try again.");
-      for (const file of [...released, ...written]) {
-        if (!(await contentFiles.readBytes(checked(contentFiles.path(dir, file.name)))).equals(file.data))
-          conflict("A canvas image changed. Reload the canvas and try again.");
-      }
-      if ((await readRevision(checked(filePath))) !== revision)
-        conflict("The canvas changed. Reload it and try again.");
-    });
+    await writeDocument(
+      spaceRoot,
+      filePath,
+      content,
+      change,
+      async () => {
+        if (!pair) {
+          checkFree(filePath);
+          await mkdir(checked(dir));
+          created = true;
+          await writeFile(checked(contentFiles.path(dir, marker.name)), marker.data, { flag: "wx" });
+        }
+        for (const file of add) {
+          if (findNameCollision(dir, file.name)) conflict("An image already has this name. Drop the image again.");
+          await writeFile(checked(contentFiles.path(dir, file.name)), file.data, { flag: "wx" });
+          written.push(file);
+        }
+        const expected = new Set(
+          [...(pair?.files ?? []), marker.name, ...add.map((file) => file.name)].map(entryNameKey),
+        );
+        const entries = await contentFiles.list(checked(dir));
+        if (
+          entries.length !== expected.size ||
+          entries.some((e) => !e.isFile() || !expected.delete(entryNameKey(e.name))) ||
+          !(await contentFiles.readBytes(checked(contentFiles.path(dir, marker.name)))).equals(marker.data)
+        )
+          conflict("The canvas folder changed. Check its contents and try again.");
+        for (const file of [...released, ...written]) {
+          if (!(await contentFiles.readBytes(checked(contentFiles.path(dir, file.name)))).equals(file.data))
+            conflict("A canvas image changed. Reload the canvas and try again.");
+        }
+        if ((await readRevision(checked(filePath))) !== revision)
+          conflict("The canvas changed. Reload it and try again.");
+      },
+      imageChange,
+    );
   } catch (error) {
     await removeUnchanged(target, dir, written, created ? marker : undefined).catch(() => {});
     throw error;
   }
-  for (const file of released) remember(undo, randomUUID(), file);
+  for (const file of released) remember(painted.has(file.name) ? undoPainted : undo, randomUUID(), file);
   // Once the HTML is live, a failed cleanup must leave recoverable files
   // visible and must never turn the completed save into a retry.
   await removeUnchanged(target, dir, released, last ? marker : undefined).catch(() => {});
@@ -320,7 +356,14 @@ export async function saveCanvas(
     )
       conflict("This import is no longer valid. Drop the image again.");
     add.push(staged);
-  } else if (change.source === "edit") {
+  } else if (change.source !== "restored") {
+    const sent = new Set(body.canvasPixels);
+    for (const name of sent) {
+      if (!wanted.has(entryNameKey(name)) || previous.some((item) => item.name === name)) continue;
+      const image = pixels.get(pixelsKey(filePath, name));
+      if (!image) throw new WorkAreaError("invalid", "A painted image didn't arrive. Save the canvas again.");
+      add.push(image);
+    }
     for (const { name, id } of next) {
       if (!id) continue;
       const key = entryNameKey(name);
@@ -329,7 +372,7 @@ export async function saveCanvas(
         add.some((item) => entryNameKey(item.name) === key)
       )
         continue;
-      const found = [...undo.values()]
+      const found = [...undo.values(), ...undoPainted.values()]
         .reverse()
         .find((file) => file.filePath === filePath && entryNameKey(file.name) === key && file.ids.includes(id));
       if (found) add.push(found);
@@ -364,10 +407,17 @@ export async function saveCanvas(
   }
   if (add.length || released.length || (pair && parsed && !parsed.readOnly && !wanted.size)) {
     await releaseWarning(spaceRoot, target, body, dir, released, revision);
-    await publish(spaceRoot, target, change, revision, content, pair, dir, add, released, !wanted.size);
+    for (const name of body.canvasPixels ?? []) painted.add(name);
+    // A stroke's save keeps a version every few minutes, as typing does. One
+    // that takes away an image nothing painted here, or a whole painted
+    // layer, keeps one always: its pixels are nowhere else.
+    const strokes =
+      [...add, ...released].every(({ name }) => painted.has(name)) && add.length > 0 && released.length <= add.length;
+    await publish(spaceRoot, target, change, revision, content, pair, dir, add, released, !wanted.size, !strokes);
   } else {
     await writeDocument(spaceRoot, filePath, content, change);
   }
   if (body.canvasImport) imports.delete(body.canvasImport);
+  for (const name of body.canvasPixels ?? []) pixels.delete(pixelsKey(filePath, name));
   return { revision: revisionOf(content) };
 }

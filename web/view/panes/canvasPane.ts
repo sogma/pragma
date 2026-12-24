@@ -106,7 +106,7 @@ import {
   replaceAt,
   samePath,
 } from "../../core/canvasLayerTree.ts";
-import { canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
+import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { onLibraryRows } from "../../core/libraries.ts";
 import {
   carriesDesktopFiles,
@@ -120,7 +120,16 @@ import {
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import { type EraserSettings, feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
 import { createCanvasArea } from "../../lib/canvasArea.ts";
+import {
+  type BrushPanelDeps,
+  createBrushPanel,
+  createBrushRing,
+  hexChannels,
+  isPaintTool,
+  type PaintTool,
+} from "../../lib/canvasBrush.ts";
 import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMarks.ts";
 import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
 import { createCanvasChangeSaid } from "../../lib/canvasChangeSaid.ts";
@@ -180,12 +189,33 @@ import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { flash } from "../../lib/flash.ts";
+import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
 import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
+import {
+  type BrushStroke,
+  beginStroke,
+  boxHeight,
+  boxWidth,
+  clipBox,
+  EMPTY_IMAGE,
+  isPaintableSize,
+  type PaintBox,
+  type PaintedImage,
+} from "../../lib/paint.ts";
+import {
+  copyPaintings,
+  createPaintView,
+  maskOf,
+  type PaintView,
+  paintedThumb,
+  readPicture,
+} from "../../lib/paintedCanvas.ts";
+import { areaRect, boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import {
@@ -212,6 +242,7 @@ import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from ".
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
+import { type PaintedImages, paintedImages } from "../../services/paintedImages.ts";
 import {
   MANAGE_PRESETS,
   managePresetsItem,
@@ -224,7 +255,14 @@ import {
 } from "../../services/presetMenu.ts";
 import { namesIn, pictureLibraries, writableLibraryRows } from "../../services/saveFrame.ts";
 import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
-import { canvasToolsColumn, lastCanvasSize, type Setting } from "../../services/settings.ts";
+import {
+  canvasBrush,
+  canvasEraser,
+  canvasToolsColumn,
+  lastCanvasSize,
+  penPressure,
+  type Setting,
+} from "../../services/settings.ts";
 import type { PlacedOpenOptions, Tabs } from "../../services/tabs.ts";
 import type { PendingKind, ThreadReviews } from "../../services/threadReviews.ts";
 import { openTreePicker, spaceRow } from "../../services/treePicker.ts";
@@ -248,7 +286,7 @@ const ROTATE_HANDLE_CLEARANCE = 10;
 const SELECTION_NAME_ROOM = 40;
 
 // Which of the Controls tab's sections are open, held across canvases.
-const sections = { list: true, settings: true };
+const sections = { list: true, settings: true, brush: true };
 
 // How far each group's layers sit in from it in the list.
 const INDENT = 14;
@@ -565,6 +603,10 @@ export interface CanvasPaneDeps {
   metadataProperties(): MetadataProperties;
   /** Whether the Tools column shows, in every group. */
   toolsColumn: Setting<boolean>;
+  /** The images painted in this window. */
+  painted: PaintedImages;
+  /** How the Brush and the Eraser are set, in every group. */
+  brushes: BrushPanelDeps;
   /** A command's chord as a user reads it, for a tooltip. */
   shortcutFor(command: string): string | undefined;
 }
@@ -602,6 +644,10 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   /** Picks a tool, in `shape` for one with shapes, or its next shape for
    * "other". */
   pickTool(tool: CanvasTool, shape?: string): void;
+  /** Whether the Brush or the Eraser is picked. */
+  paints(): boolean;
+  /** Makes the picked one of them a step larger or smaller. */
+  sizeBrush(by: 1 | -1): void;
   /** Whether an area is selected. */
   hasArea(): boolean;
   clearArea(): void;
@@ -716,6 +762,14 @@ export function canvasPane(
     });
     keybindings.register({ key, command: id, when: toolKeys });
   }
+  const paints = (context: CommandContext) => canvasOf(context.pane)?.paints() ?? false;
+  for (const { id, label, by, key } of [
+    { id: "canvas.smallerBrush", label: "Make the brush smaller", by: -1, key: "[" },
+    { id: "canvas.largerBrush", label: "Make the brush larger", by: 1, key: "]" },
+  ] as const) {
+    commands.register({ id, label, when: paints, run: (context) => canvasOf(context.pane)?.sizeBrush(by) });
+    keybindings.register({ key, command: id, when: (context) => paints(context) && toolKeys(context) });
+  }
   commands.register({
     id: "canvas.deselect",
     label: "Deselect",
@@ -798,6 +852,8 @@ export function canvasPane(
         managePresets: () => void commands.run(MANAGE_PRESETS, commandContext(), { kind: "sizes" }),
         metadataProperties,
         toolsColumn: canvasToolsColumn,
+        painted: paintedImages,
+        brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
@@ -901,6 +957,11 @@ export function createCanvasPane(
   // The elements drawing each still, kept across draws so a redraw never
   // reloads one: a still two layers draw takes an element for each.
   const elements = new Map<string, HTMLImageElement[]>();
+  // Each painted layer's element, kept across draws, by its layer: one shows
+  // only what differs from the version it showed before.
+  let paintViews: { key: string; view: PaintView }[] = [];
+  // The image a stroke is changing, and the file name it goes by meanwhile.
+  let stroking: { src: string; image: PaintedImage } | undefined;
   // Each layer's element on the stage, by its path.
   const stageItems = new Map<string, HTMLElement>();
   // How far an infinite canvas's refits have moved every layer: an Undo or
@@ -908,6 +969,7 @@ export function createCanvasPane(
   // they are on screen.
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
+  const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
   const shownNow = (): ShownEdit => ({ selected, showingCanvas, origin });
   const properties = deps.metadataProperties();
   // The types the open canvas's context gives its metadata's keys.
@@ -977,7 +1039,8 @@ export function createCanvasPane(
     bounds: () => (isInfinite() ? undefined : canvasSize()),
     changed: () => drawReadout(),
   });
-  stage.append(viewport, area.element);
+  const ring = createBrushRing();
+  stage.append(viewport, area.element, ring.element);
   const toolColumn = createCanvasToolColumn({
     contextMenu: deps.contextMenu,
     shortcutFor: deps.shortcutFor,
@@ -1041,8 +1104,8 @@ export function createCanvasPane(
   });
 
   let view = { x: 0, y: 0, zoom: 1 };
-  // A LUT file's look is drawn again at a new zoom once it settles, not at
-  // each step of a gesture.
+  // A LUT file's look and a painted image are drawn again at a new zoom once
+  // it settles, not at each step of a gesture.
   let rescaling = 0;
   // Fitted until a gesture moves it: a fitted canvas fits again as the
   // stage or the canvas resizes.
@@ -1052,7 +1115,10 @@ export function createCanvasPane(
   function apply(next: typeof view): void {
     if (next.zoom !== view.zoom) {
       window.clearTimeout(rescaling);
-      rescaling = window.setTimeout(() => lutStage.rescale(), 150);
+      rescaling = window.setTimeout(() => {
+        for (const painting of paintViews) painting.view.fit(view.zoom);
+        lutStage.rescale();
+      }, 150);
     }
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
@@ -1063,6 +1129,7 @@ export function createCanvasPane(
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
+    drawRing();
     changeSaid.redraw();
     reading.moved();
   }
@@ -1145,7 +1212,31 @@ export function createCanvasPane(
   resizes.observe(stage);
 
   function imageOf(layer: CanvasLayer): CanvasLayerImage | undefined {
-    return isImage(layer) ? images[layer.src] : undefined;
+    if (!isImage(layer)) return undefined;
+    const image = paintedAt(layer.src);
+    if (!image || !path) return images[layer.src];
+    const name = basenameOf(layer.src);
+    const size = { width: boxWidth(image.frame), height: boxHeight(image.frame) };
+    return { path: `${companionOf(path)}/${name}`, version: name, owned: true, size };
+  }
+
+  const companionOf = (canvas: string) => canvas.slice(0, -".html".length);
+
+  // How a layer writes the folder of the images this canvas owns.
+  function ownFolder(): string | undefined {
+    const held = imageNodes().find(({ layer }) => images[layer.src]?.owned)?.layer.src;
+    const src = held ?? (path && writePathFrom(dirnameOf(path), parseRootedPath(`${companionOf(path)}/paint.png`)));
+    return src && dirnameOf(src);
+  }
+
+  // The pixels of an image painted here. Another canvas's painted image,
+  // linked, is a file like any other.
+  function paintedAt(src: string): PaintedImage | undefined {
+    if (stroking?.src === src) return stroking.image;
+    const image = deps.painted.of(src);
+    if (!image) return undefined;
+    const own = images[src]?.owned || dirnameOf(src) === ownFolder();
+    return own ? image : undefined;
   }
 
   function fontOf(layer: CanvasTextLayer): CanvasLayerFont | undefined {
@@ -1364,6 +1455,7 @@ export function createCanvasPane(
     element.classList.toggle("dot-grid", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
+    const paintings: typeof paintViews = [];
     stageItems.clear();
     const items = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
       list.map((layer, index) => {
@@ -1411,7 +1503,12 @@ export function createCanvasPane(
         }
         item.setAttribute("style", drawn.layerStyle(imageDrawing(layer), stacks.get(layer) ?? 1));
         const image = imageOf(layer);
-        if (image) {
+        const pixels = paintedAt(layer.src);
+        if (pixels) {
+          const painting = paintingOf(layer, pixels, paintings);
+          paintings.push(painting);
+          item.append(painting.view.element);
+        } else if (image) {
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
@@ -1432,8 +1529,24 @@ export function createCanvasPane(
       if (used === 0) elements.delete(url);
       else held.length = Math.min(held.length, used);
     }
+    paintViews = paintings;
     hint.hidden = !parsed || parsed.readOnly !== undefined || standIn !== undefined || layers.length > 0;
     drawSelection();
+  }
+
+  // The element drawing `pixels`, one `taken` doesn't hold: the one that
+  // shows them already, else the layer's own.
+  function paintingOf(layer: CanvasImageLayer, pixels: PaintedImage, taken: typeof paintViews) {
+    const key = layer.id ?? layer.name;
+    const free = paintViews.filter(({ view }) => !taken.some((each) => each.view === view));
+    const painting =
+      (free.find((each) => each.view.shown === pixels) ?? free.find((each) => each.key === key))?.view ??
+      createPaintView();
+    const { width, height } = imageDrawing(layer);
+    painting.size({ width: width ?? boxWidth(pixels.frame), height: height ?? boxHeight(pixels.frame) });
+    painting.fit(view.zoom);
+    painting.show(pixels);
+    return { key, view: painting };
   }
 
   function showPicture(img: HTMLImageElement, layer: CanvasImageLayer, image: CanvasLayerImage): void {
@@ -1871,10 +1984,12 @@ export function createCanvasPane(
     const onHandle = Boolean((event.target as Element).closest(".canvas-handle"));
     pointer = { x: event.clientX, y: event.clientY, onHandle };
     showSelectionName();
+    drawRing();
   });
   stage.addEventListener("pointerleave", () => {
     pointer = undefined;
     showSelectionName();
+    drawRing();
   });
 
   // Whether the selected layer is drawn: shown, in groups that are shown.
@@ -1923,6 +2038,7 @@ export function createCanvasPane(
       typingAtPress = editing !== undefined;
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
+      else if (isPaintTool(tools.tool)) paint(event, tools.tool);
       else if (tools.tool === "shape") drawShape(event);
       else if (tools.tool === "gradient") drawGradient(event);
       // The pan takes the press itself; this holds its cursor past the edge.
@@ -2210,6 +2326,218 @@ export function createCanvasPane(
       select(at);
     };
     followDrawing(event, show, end);
+  }
+
+  // ---- Painting ----
+
+  const brushOf = (tool: PaintTool) => (tool === "brush" ? deps.brushes.brush : deps.brushes.eraser);
+
+  function drawRing(): void {
+    const { tool } = tools;
+    const across = isPaintTool(tool) && canEdit() ? brushOf(tool).get().size * view.zoom : 0;
+    const frame = stage.getBoundingClientRect();
+    const at = pointer && { x: pointer.x - frame.left, y: pointer.y - frame.top };
+    stage.classList.toggle("has-ring", ring.place(at, across));
+  }
+
+  // Whether the brush can change the layer's own image: one the canvas owns,
+  // of pixels, and no larger than a painted image may be.
+  function ownsPixels(layer: CanvasLayer | undefined): layer is CanvasImageLayer {
+    if (!isImage(layer)) return false;
+    const image = imageOf(layer);
+    const size = ownSize(layer);
+    if (!image?.owned || imageMediaTypeForPath(image.path) === "image/svg+xml") return false;
+    return !size || isPaintableSize(size.width, size.height);
+  }
+
+  // The pixels of the owned image picked, read once and ahead of the first
+  // stroke, which waits for them.
+  let basis: { url: string; pixels: PaintedImage | Promise<PaintedImage> } | undefined;
+  function basisOf(image: CanvasLayerImage): PaintedImage | Promise<PaintedImage> {
+    const url = stillOf(image);
+    if (basis?.url === url) return basis.pixels;
+    const pixels = readPicture(url);
+    const asked: typeof basis = { url, pixels };
+    basis = asked;
+    pixels.then(
+      (read) => {
+        asked.pixels = read;
+      },
+      () => {
+        if (basis === asked) basis = undefined;
+      },
+    );
+    return pixels;
+  }
+
+  function readyBasis(): void {
+    if (!isPaintTool(tools.tool) || !canEdit()) {
+      basis = undefined;
+      return;
+    }
+    const layer = selectedLayer();
+    const image = ownsPixels(layer) ? imageOf(layer) : undefined;
+    if (image && layer && isImage(layer) && !paintedAt(layer.src)) void basisOf(image);
+  }
+
+  // Why the tool can't paint where it is asked to, in the user's words. A new
+  // layer lands beside the one at `at`, in the same groups.
+  function unpaintable(tool: PaintTool, at: LayerPath, own: CanvasImageLayer | undefined): string | undefined {
+    if (path && deps.reviews.owner(path)) return "Review the assistant's changes to this canvas before painting on it.";
+    const layer = selectedLayer();
+    if (tool === "eraser" && !own) {
+      if (!layer) return "Select a painted layer to erase.";
+      if (!isImage(layer) || !imageOf(layer)) return "The eraser works on painted layers.";
+      if (!imageOf(layer)?.owned) return `“${layer.name}” is linked. The eraser can't change it.`;
+      const vector = imageMediaTypeForPath(imageOf(layer)?.path ?? "") === "image/svg+xml";
+      return vector ? "The eraser works on painted layers." : `“${layer.name}” is too large to erase.`;
+    }
+    for (let depth = 1; depth <= (own ? at.length : at.length - 1); depth++) {
+      const holder = layerAtPath(layers, at.slice(0, depth));
+      const verb = holder?.locked ? "Unlock" : holder?.hidden ? "Show" : undefined;
+      if (verb) return `${verb} “${holder?.name}” to ${tool === "brush" ? "paint" : "erase"} on it.`;
+    }
+    return undefined;
+  }
+
+  // `layer` with an image of `frame`'s size drawn at `rect`, however its
+  // scaling places it; undefined when that scaling draws the image at another
+  // size.
+  function placedAt(layer: CanvasImageLayer, rect: CanvasRect, frame: PaintBox): CanvasImageLayer | undefined {
+    if (!format) return undefined;
+    const size = { width: boxWidth(frame), height: boxHeight(frame) };
+    if (!format.imageScaling(layer, canvasSize())) return { ...layer, ...rect };
+    const next = { ...layer, ...size };
+    const drawn = format.imageDrawing(next, canvasSize(), size);
+    if (drawn.width !== rect.width || drawn.height !== rect.height) return undefined;
+    return { ...next, x: next.x + rect.x - drawn.x, y: next.y + rect.y - drawn.y };
+  }
+
+  // A press paints on the selected layer when the canvas owns its image, else
+  // on a new layer above it: a linked image is never changed. The Eraser only
+  // takes from what is there. One press is one Undo step.
+  function paint(event: PointerEvent, tool: PaintTool): void {
+    if (!format || !path || !canEdit() || dragging || dropDrawn) return;
+    const opened = path;
+    const picked = selectedLayer();
+    const own = ownsPixels(picked) ? picked : undefined;
+    const at = above();
+    const problem = unpaintable(tool, at, own);
+    if (problem) {
+      group.announce(problem);
+      return;
+    }
+    const folder = ownFolder();
+    if (folder === undefined) return;
+    const image = own && imageOf(own);
+    const before = own ? (paintedAt(own.src) ?? (image && basisOf(image))) : EMPTY_IMAGE;
+    if (!before) return;
+
+    const { size, hardness, opacity, pressure } = brushOf(tool).get();
+    // A pen that touches at 0.5 has no sensor: its whole stroke is as wide.
+    if (feelsPressure(event)) deps.brushes.penPressure.set(true);
+    const feels = pressure && event.pointerType === "pen" && deps.brushes.penPressure.get() && event.pressure !== 0.5;
+    const selection = area.current();
+    const name = own?.name ?? freeName("Paint");
+    const live = `${folder}/${"0".repeat(32)}.png`;
+    let place = NEW_PAINT;
+    let drawn: CanvasRect | undefined;
+    let base = EMPTY_IMAGE;
+    let staging: { item: HTMLElement; stack: number } | undefined;
+
+    const layerFor = (frame: PaintBox, src: string): CanvasImageLayer => {
+      if (!own || !drawn) {
+        const size = { width: boxWidth(frame), height: boxHeight(frame) };
+        return { name, src, x: frame.left, y: frame.top, ...size, opacity: 1 };
+      }
+      const grown = frame.left !== base.frame.left || frame.top !== base.frame.top;
+      if (!grown && frame.right === base.frame.right && frame.bottom === base.frame.bottom) return { ...own, src };
+      return { ...(placedAt(own, regrown(drawn, place, base.frame, frame), frame) ?? own), src };
+    };
+
+    const begin = (from: PaintedImage): BrushStroke => {
+      base = from;
+      if (own) {
+        const across = sizeOf(own) ?? { width: boxWidth(from.frame), height: boxHeight(from.frame) };
+        const offset = offsetOf(own, across);
+        const { x, y } = placed(own);
+        drawn = { x: x + offset.x, y: y + offset.y, ...across };
+        place = placePaint(drawn, own.rotation ?? 0, from.frame, true);
+        const { step } = place;
+        const { left, top, right, bottom } = from.frame;
+        const wider = step && {
+          left: left - step.x,
+          top: top - step.y,
+          right: right + step.x,
+          bottom: bottom + step.y,
+        };
+        const grows = wider && placedAt(own, regrown(drawn, place, from.frame, wider), wider);
+        if (!grows) place = { ...place, step: undefined };
+      }
+      const whole = isInfinite()
+        ? { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }
+        : boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
+      const allowed = selection ? clipBox(whole, boxOnImage(place, areaRect(selection))) : whole;
+      return beginStroke(from, {
+        erase: tool === "eraser",
+        color: hexChannels(deps.brushes.brush.get().color),
+        opacity: opacity / 100,
+        hardness: hardness / 100,
+        pitch: place.pitch,
+        bounds: place.step ? allowed : clipBox(allowed, from.frame),
+        step: place.step,
+        mask: selection && maskOf(selection, place.matrix),
+      });
+    };
+
+    const show = (stroke: BrushStroke, changed: PaintBox) => {
+      if (path !== opened) return;
+      stroking = { src: live, image: stroke.live };
+      const next = layerFor(stroke.live.frame, live);
+      if (!staging) {
+        staging = startDrawing(own ? replaceAt(layers, at, next) : insertAt(layers, at, next), at);
+      } else {
+        const { view } = paintViews.find((each) => each.view.shown === stroke.live) ?? {};
+        placeLayer(staging.item, next, at, staging.stack);
+        const { width, height } = placed(next);
+        view?.size({ width: width ?? boxWidth(stroke.live.frame), height: height ?? boxHeight(stroke.live.frame) });
+        view?.show(stroke.live, changed);
+      }
+      const { x, y, width = 0, height = 0 } = placed(next);
+      if (place.step) reachOver({ x, y, width, height });
+    };
+
+    const end = (stroke: BrushStroke | undefined, keep: boolean) => {
+      dropDrawn = undefined;
+      const made = keep ? stroke?.end() : undefined;
+      const current = dragging ? endDrag(opened) : opened === path;
+      stroking = undefined;
+      if (!current) return;
+      const now = layerAtPath(layers, at);
+      if (!made || !canEdit() || (own && !(now && sameLayer(now, own)))) {
+        if (staging) drawStage();
+        if (!stroke && keep) group.announce(`“${name}” couldn't be read.`);
+        return;
+      }
+      const next = layerFor(made.frame, `${folder}/${deps.painted.add(made, base)}`);
+      commit(own ? replaceAt(layers, at, next) : insertAt(layers, at, next));
+      // Its file goes with this save: one that comes back is a new one.
+      if (own && deps.painted.of(own.src)) delete images[own.src];
+      if (!own) select(at);
+      if (stroke?.cut) group.announce(`“${name}” can't get any larger, so the stroke stops there.`);
+    };
+
+    stage.setPointerCapture?.(event.pointerId);
+    dropDrawn = followStroke(event, {
+      stroke: before instanceof Promise ? before.then(begin) : begin(before),
+      point(each) {
+        const share = feels ? pressureShare(each.pressure) : 1;
+        return { ...canvasPoint(each.clientX, each.clientY), radius: (size * share) / 2 };
+      },
+      move: (stroke, { radius, ...point }) => stroke.move({ ...place.toBrush(point), radius }),
+      drawn: show,
+      end,
+    });
   }
 
   // A drag redraws the selected layer's gradient along its line, or adds a
@@ -2776,6 +3104,7 @@ export function createCanvasPane(
         measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
         if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
         if (changed) history.changed(before, { text: content, view: shownNow() });
+        deps.painted.use(opened, content);
         if (fit?.capped)
           group.announce(`A canvas stops at ${MAX_CANVAS_SIDE} pixels a side, so its picture leaves out the rest.`);
       },
@@ -2842,6 +3171,7 @@ export function createCanvasPane(
     renaming = undefined;
     save(path, text, { restoring: true });
     if (text !== step.text) history.replaced(text);
+    deps.painted.use(path, text);
     const shown = step.view;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
@@ -2862,7 +3192,7 @@ export function createCanvasPane(
       layer.kind === "text" && layer.font ? [layer.font] : [],
     );
     return (
-      srcs.some((src) => !Object.hasOwn(images, src)) ||
+      srcs.some((src) => !Object.hasOwn(images, src) && !paintedAt(src)) ||
       fontPaths.some((font) => !Object.hasOwn(fonts, font)) ||
       lutPaths().some((lut) => !Object.hasOwn(luts, lut))
     );
@@ -2884,6 +3214,11 @@ export function createCanvasPane(
 
   function keyEdit(edit: CanvasKeyEdit): void {
     if (!canKeyEdit(edit)) return;
+    // The stroke under way is the step to take back.
+    if (stroking) {
+      dropDrawing();
+      return;
+    }
     if (edit === "delete") {
       if (currentPart()) removePart();
       else if (selected) deleteLayer(selected);
@@ -2984,6 +3319,7 @@ export function createCanvasPane(
     selected = at;
     selectedPart = at && part ? { at, part } : undefined;
     showingCanvas = false;
+    readyBasis();
     drawList();
     drawSettings();
     drawSelection();
@@ -3303,6 +3639,13 @@ export function createCanvasPane(
   settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
+  // The picked brush's own, above the layer's settings: those are long
+  // enough to push it out of view. In the panel only while one is picked, as
+  // its Size and Opacity share their names with the layer's.
+  const brushPart = el("div", "canvas-brush-section");
+  const brushToggle = sectionToggle("Brush", "brush");
+  const brushPanel = createBrushPanel(deps.brushes);
+  brushPart.append(brushToggle, brushPanel.element);
   layersBody.append(listWrap, settings);
 
   function sectionToggle(label: string, which: keyof typeof sections): HTMLButtonElement {
@@ -3325,7 +3668,22 @@ export function createCanvasPane(
     listWrap.hidden = !sections.list;
     strip.hidden = !(stripShown && sections.settings);
     settingsBody.hidden = !sections.settings;
+    brushToggle.setAttribute("aria-expanded", String(sections.brush));
+    brushPanel.element.hidden = !sections.brush;
   }
+
+  function drawBrush(): void {
+    const { tool } = tools;
+    if (!parsed || !isPaintTool(tool)) brushPart.remove();
+    else {
+      if (!brushPart.parentNode) settings.before(brushPart);
+      (brushToggle.lastElementChild as HTMLElement).textContent = tool === "brush" ? "Brush" : "Eraser";
+      brushPanel.show(tool, canEdit());
+    }
+    applySections();
+    drawRing();
+  }
+  const offBrushes = [deps.brushes.brush, deps.brushes.eraser].map((setting) => setting.subscribe(drawRing));
   applySections();
 
   addButton.addEventListener("click", () => {
@@ -3788,10 +4146,13 @@ export function createCanvasPane(
       canvas.append(el("span", "canvas-layer-missing-glyph"));
       return thumb;
     }
-    const picture = el("img");
-    picture.alt = "";
-    picture.draggable = false;
-    showPicture(picture, layer, image);
+    const pixels = isImage(layer) ? paintedAt(layer.src) : undefined;
+    const picture = pixels ? paintedThumb(pixels) : el("img");
+    if (picture instanceof HTMLImageElement) {
+      picture.alt = "";
+      picture.draggable = false;
+      showPicture(picture, layer, image);
+    }
     const { width, height } = canvasSize();
     const place = (drawn: Size) => {
       if (!width || !height) return;
@@ -3806,7 +4167,8 @@ export function createCanvasPane(
     };
     const drawn = sizeOf(layer);
     if (drawn) place(drawn);
-    else picture.addEventListener("load", () => place({ width: picture.naturalWidth, height: picture.naturalHeight }));
+    else if (picture instanceof HTMLImageElement)
+      picture.addEventListener("load", () => place({ width: picture.naturalWidth, height: picture.naturalHeight }));
     if (layer.rotation) picture.style.transform = `rotate(${layer.rotation}deg)`;
     canvas.append(picture);
     return thumb;
@@ -4776,6 +5138,7 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (!item || !takesEffects(layer)) return;
     const copy = item.cloneNode(true) as HTMLElement;
+    copyPaintings(item, copy);
     const frame = format.vignetteFrame(layer, { width, height });
     copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
     copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
@@ -4885,6 +5248,7 @@ export function createCanvasPane(
         }
         if ((stacks.get(layer) ?? 1) >= below) return [];
         const copy = item.cloneNode(true) as HTMLElement;
+        copyPaintings(item, copy);
         copy.removeAttribute("contenteditable");
         copy.classList.remove("editing");
         return [copy];
@@ -5808,7 +6172,14 @@ export function createCanvasPane(
     shown: () => path,
     changed: () => drawLinks(),
   });
-  const files = () => ({ images, fonts, luts });
+  // An image painted here is the canvas's own before a save has it on disk.
+  function files(): CanvasFiles {
+    const painted = imageNodes().flatMap(({ layer }) => {
+      const image = paintedAt(layer.src) && imageOf(layer);
+      return image ? [[layer.src, image] as const] : [];
+    });
+    return { images: { ...images, ...Object.fromEntries(painted) }, fonts, luts };
+  }
 
   // The rows are built again only when they changed, unless `fresh`: a canvas
   // redraws at each step of a slider, and new rows would drop the focus and
@@ -5889,6 +6260,8 @@ export function createCanvasPane(
     stage.classList.toggle("nopan", tools.tool !== "move" && tools.tool !== "hand");
     panZoom.panAnywhere(tools.tool === "hand");
     toolColumn.update();
+    readyBasis();
+    drawBrush();
     drawSelection();
     drawReadout();
   }
@@ -5954,6 +6327,13 @@ export function createCanvasPane(
       group.reportReadout(`${drawingShape.width} × ${drawingShape.height}`);
       return;
     }
+    if (isPaintTool(tools.tool) && canEdit()) {
+      const layer = selectedLayer();
+      const own = ownsPixels(layer) ? `“${layer.name}”` : undefined;
+      if (tools.tool === "brush") group.reportReadout(own ? `Drag to paint on ${own}` : "Drag to paint on a new layer");
+      else group.reportReadout(own ? `Drag to erase on ${own}` : "Select a painted layer to erase");
+      return;
+    }
     if (tools.tool === "shape" && canEdit()) {
       group.reportReadout(`Drag to draw ${SHAPE_NOUNS[tools.shape]}, or click to place one`);
       return;
@@ -5998,10 +6378,12 @@ export function createCanvasPane(
     drawStage();
     drawList();
     drawSettings();
+    drawBrush();
     drawInfo();
     drawLinks();
     drawReadout();
     showTools(false);
+    readyBasis();
   }
 
   // Each LUT layer's file path, in groups too.
@@ -6047,6 +6429,9 @@ export function createCanvasPane(
     if (!found || load !== loads || request !== imageRequest) return;
     const same = (a: CanvasLayerFont | undefined, b: CanvasLayerFont | undefined) =>
       a?.path === b?.path && a?.version === b?.version;
+    // A painted file written by anything else shows as it is on disk now.
+    for (const src of srcs)
+      if (images[src] && found.images[src] && !same(images[src], found.images[src])) deps.painted.outdate(src);
     if (
       srcs.every((src) => same(images[src], found.images[src]) && images[src]?.owned === found.images[src]?.owned) &&
       fontSrcs.every((src) => same(fonts[src], found.fonts[src])) &&
@@ -6146,6 +6531,8 @@ export function createCanvasPane(
     const content = queued ?? file.content;
     const read = loaded.parseCanvasFile(content);
     adopt(read);
+    deps.painted.loaded(file.path, file.content);
+    deps.painted.use(file.path, content);
     const kept = history.opened(file.path, content);
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
@@ -6279,7 +6666,10 @@ export function createCanvasPane(
         const nowOf = matchLayers(was, layers);
         carryFolds(nowOf);
         selectLayer(picked && nowOf.get(picked));
-        if (path) save(path, canvas.html, { restoring: true, source });
+        if (path) {
+          save(path, canvas.html, { restoring: true, source });
+          deps.painted.use(path, canvas.html);
+        }
         draw();
         showProperties();
         history.changed(before, { text: canvas.html, view: shownNow() });
@@ -6342,6 +6732,8 @@ export function createCanvasPane(
       renaming = undefined;
       showingCanvas = false;
       elements.clear();
+      paintViews = [];
+      basis = undefined;
       stageItems.clear();
       staged = [];
       box.replaceChildren();
@@ -6386,6 +6778,13 @@ export function createCanvasPane(
     holdsToolKeys,
     pickTool,
     revealFile,
+    paints: () => parsed !== undefined && isPaintTool(tools.tool),
+    sizeBrush(by) {
+      const resize = <T extends EraserSettings>(setting: Setting<T>) =>
+        setting.set({ ...setting.get(), size: steppedSize(setting.get().size, by) });
+      if (tools.tool === "brush") resize(deps.brushes.brush);
+      else if (tools.tool === "eraser") resize(deps.brushes.eraser);
+    },
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
     showProposalLine: proposals.showLine,
@@ -6399,6 +6798,9 @@ export function createCanvasPane(
       area.dispose();
       offLibraries();
       offPresets();
+      offGone();
+      for (const off of offBrushes) off();
+      brushPanel.dispose();
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();

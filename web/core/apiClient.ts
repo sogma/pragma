@@ -1466,7 +1466,7 @@ export async function putFile(
   baseRevision?: string,
   source?: Pick<
     PutFileRequestBody,
-    "source" | "sourceRef" | "operation" | "canvasImport" | "canvasRelease" | "canvasVersion"
+    "source" | "sourceRef" | "operation" | "canvasImport" | "canvasPixels" | "canvasRelease" | "canvasVersion"
   >,
 ): Promise<PutFileResponse> {
   // A failed write throws, like every other call here. Everything that
@@ -1569,6 +1569,13 @@ export async function postCanvasImport(path: string, file: File, baseRevision: s
   const response = await fetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
   return response.json() as Promise<CanvasImportResponse>;
+}
+
+// Holds a painted image on the host until the save that names it.
+export async function postPaintedImage(path: string, name: string, image: Blob): Promise<void> {
+  const query = new URLSearchParams({ path, name });
+  const response = await fetch(`/api/canvas/pixels?${query}`, { method: "POST", body: image });
+  if (!response.ok) throw await readError(response, { fallback: "The painted layer couldn't be saved" });
 }
 
 // The installed font families a canvas's text can be set in.

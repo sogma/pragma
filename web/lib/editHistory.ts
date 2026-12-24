@@ -36,6 +36,9 @@ export interface EditHistory<T> {
   /** The file was changed by an edit that takes no step: the text it holds
    * now, which the next change starts from without starting over. */
   replaced(text: string): void;
+  /** Drops every step that needs a text `lost` knows can't come back, and
+   * the ones beyond it. */
+  forget(lost: (text: string) => boolean): void;
   canUndo(): boolean;
   canRedo(): boolean;
   /** The step to restore, or undefined when there is none. `now` is what
@@ -103,6 +106,11 @@ export function createEditHistory<T>(): EditHistory<T> {
     },
     replaced(text) {
       if (track) track.current = { ...track.current, text };
+    },
+    forget(lost) {
+      for (const { undo, redo } of tracks.values()) {
+        for (const steps of [undo, redo]) steps.splice(0, steps.findLastIndex(({ text }) => lost(text)) + 1);
+      }
     },
     canUndo: () => (track?.undo.length ?? 0) > 0,
     canRedo: () => (track?.redo.length ?? 0) > 0,

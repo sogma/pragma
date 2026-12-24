@@ -17,7 +17,7 @@ import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import { MAX_IMPORT_BYTES, stageCanvasImage } from "../canvasAssets.ts";
+import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
 import { recentCanvases } from "../canvasListing.ts";
 import {
   canvasCopy,
@@ -77,6 +77,19 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
       return c.json(await stageCanvasImage(target, name, baseRevision, Buffer.from(await c.req.arrayBuffer())));
     },
   );
+  // Holds a painted image until the save that names it in `canvasPixels`.
+  app.post(
+    "/api/canvas/pixels",
+    bodyLimit({ maxSize: MAX_PAINTED_BYTES, onError: (c) => c.text("This painted image is too large", 413) }),
+    async (c) => {
+      const { path, name } = c.req.query();
+      if (!path || !name) return c.text("Expected a canvas and an image name", 400);
+      const target = resolveRootedPath(spaceRoot, path, "write");
+      await stagePaintedImage(target, name, Buffer.from(await c.req.arrayBuffer()));
+      return c.body(null, 204);
+    },
+  );
+
   // Where each layer path `src` lands, read from the canvas at `path`, the
   // canvas's own unsaved layers among them: what an open canvas asks again
   // when the space changes, so a replaced image draws anew.

@@ -22,6 +22,7 @@ repository root.
 | Refines a setting that exists | More words in that setting's value, optional and last | Blur's opacity and mode |
 | Helps the person editing and draws nothing | An attribute the renderers ignore | `data-label-color` |
 | Acts through the pointer and saves nothing | A tool in `web/lib/canvasTools.ts` | Marquee |
+| Changes an image's own pixels | A stroke in `web/lib/paint.ts`, saved as a PNG the canvas owns: the format gains nothing | Brush |
 
 ## Settle before writing code
 

@@ -263,6 +263,7 @@ export function createEditorSandbox(spaceRoot: string) {
       // finished or undone, which the next decision or agent turn does.
       check(!log.intent, "busy", "A Keep was interrupted. Keep or discard its review before editing these files");
       check(body.canvasImport === undefined, "conflict", "Review the pending canvas before importing an image");
+      check(body.canvasPixels === undefined, "conflict", "Review the pending canvas before painting on it");
       const before = state.changes.get(path)?.after;
       check(
         before?.kind === "file" && body.baseRevision === token(state, path),

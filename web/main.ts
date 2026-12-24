@@ -36,7 +36,7 @@ import { wireServiceSettings } from "./serviceSettings.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { injectAppletRuntime } from "./services/appletPage.ts";
 import { bookmarks } from "./services/bookmarks.ts";
-import { withCanvasRelease } from "./services/canvasSave.ts";
+import { savesCanvas } from "./services/canvasSave.ts";
 import { createCollapsedFolders } from "./services/collapsedFolders.ts";
 import { type CommandContext, createCommands } from "./services/commands.ts";
 import { createDescriptions } from "./services/descriptions.ts";
@@ -547,7 +547,7 @@ async function main(): Promise<void> {
   // One debounced write queue for every autosave path (services/saveQueue.ts),
   // and the shared document models that schedule saves through it.
   const saveQueue = createSaveQueue({
-    putFile: withCanvasRelease(spaceChanges.reviews.follow(putFile), (options) => dialog.confirm(options)),
+    putFile: savesCanvas(spaceChanges.reviews.follow(putFile), (options) => dialog.confirm(options)),
     onCancelled: (path) =>
       void tabs.reloadPath(path).catch(() => window.alert(`Couldn't reload ${path}. Reopen it before editing.`)),
     onSaved: (path, content) => {

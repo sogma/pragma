@@ -24,6 +24,12 @@ import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
+import {
+  BRUSH_DEFAULTS,
+  type BrushSettings,
+  ERASER_DEFAULTS,
+  type EraserSettings,
+} from "../../../../web/lib/brushSettings.ts";
 import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
@@ -32,6 +38,7 @@ import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.t
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import type { MenuItem } from "../../../../web/services/menus.ts";
+import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -156,6 +163,12 @@ function setup(
     confirm: vi.fn(async () => false),
     form: vi.fn(async () => null),
   } as unknown as DialogService & { confirm: ReturnType<typeof vi.fn>; form: ReturnType<typeof vi.fn> };
+  const painted = createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) });
+  const brushes = {
+    brush: memorySetting<BrushSettings>({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100 }),
+    eraser: memorySetting<EraserSettings>({ ...ERASER_DEFAULTS, hardness: 100 }),
+    penPressure: memorySetting(false),
+  };
   const deps = {
     loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts)),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
@@ -199,6 +212,8 @@ function setup(
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    painted,
+    brushes,
     shortcutFor: (command: string) =>
       ({
         "canvas.moveTool": "V",
@@ -5458,6 +5473,8 @@ describe("the Tools column", () => {
       "Move tool",
       "Rectangle marquee tool",
       "Lasso tool",
+      "Brush tool",
+      "Eraser tool",
       "Type tool",
       "Rectangle tool",
       "Linear gradient tool",
@@ -6481,5 +6498,210 @@ describe("a canvas's Links tab", () => {
     pane.revealFile("art/under.png");
     expect(picked(pane)).toBe("Under");
     expect(group.showControls).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the Brush and Eraser tools", () => {
+  const SIZE = { width: 400, height: 200 };
+  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
+  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
+    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
+  // The canvas lies at the window's corner at 100%, so its pixels are the
+  // pointer's.
+  const stroke = (pane: CanvasPane, points: [x: number, y: number][], more?: PointerEventInit) => {
+    const [first, ...rest] = points;
+    stageOf(pane)?.dispatchEvent(at("pointerdown", ...first, more));
+    for (const point of rest) window.dispatchEvent(at("pointermove", ...point, more));
+    window.dispatchEvent(at("pointerup", ...(points.at(-1) ?? first), more));
+  };
+  const layersIn = (text: string | undefined) => parseCanvasFile(text ?? "")?.layers ?? [];
+  const opened = async (layers: CanvasLayer[] = [UNDER], tool: "brush" | "eraser" = "brush", size = 20) => {
+    const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
+    setUp.deps.brushes.brush.set({ ...setUp.deps.brushes.brush.get(), size });
+    setUp.deps.brushes.eraser.set({ ...setUp.deps.brushes.eraser.get(), size });
+    await setUp.open();
+    setUp.pane.pickTool(tool);
+    const image = () => layersIn(setUp.saved())[0] as CanvasImageLayer;
+    const pixels = () => setUp.deps.painted.of(image().src);
+    return { ...setUp, image, pixels };
+  };
+  const undo = (pane: CanvasPane) => {
+    stageOf(pane)?.focus();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+    pane.keyEdit("undo");
+  };
+
+  beforeEach(() => {
+    // jsdom has no 2D context; the pixels are the engine's own.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  });
+
+  it("paints on a new layer above a linked image, then on that layer, one Undo step a stroke", async () => {
+    const { pane, rows, group, deps, image, pixels } = await opened();
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to paint on a new layer");
+    stroke(pane, [
+      [100, 100],
+      [140, 100],
+    ]);
+    expect(rows().map(([name]) => name)).toEqual(["Paint", "Under"]);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to paint on “Paint”");
+    const first = image();
+    expect(first).toMatchObject({ name: "Paint", x: 90, y: 90, width: 60, height: 20, opacity: 1 });
+    expect(first.src).toMatch(/^poster\.canvas\/[0-9a-f]{32}\.png$/);
+    expect(first.kind).toBeUndefined();
+
+    stroke(pane, [[50, 60]]);
+    const second = image();
+    expect(second.src).not.toBe(first.src);
+    expect(second).toMatchObject({ x: 40, y: 50, width: 110, height: 60 });
+    expect(rows()).toHaveLength(2);
+    expect(pixels()?.frame).toEqual({ left: 40, top: 50, right: 150, bottom: 110 });
+
+    undo(pane);
+    expect(image()).toMatchObject({ src: first.src, width: 60 });
+    undo(pane);
+    expect(layersIn(deps.scheduleSave.mock.calls.at(-1)?.[1] as string)).toHaveLength(1);
+    pane.keyEdit("redo");
+    pane.keyEdit("redo");
+    expect(image()).toMatchObject({ src: second.src, width: 110 });
+  });
+
+  it("is no link in the Links tab, which lists what the canvas draws from outside itself", async () => {
+    const { pane } = await opened();
+    stroke(pane, [[100, 100]]);
+    const sections = [...(pane.links?.querySelectorAll(".inspector-section") ?? [])];
+    expect(sections.map((section) => section.querySelector(".inspector-section-title")?.textContent)).toEqual([
+      "Links to",
+    ]);
+    expect(sections[0].querySelectorAll(".inspector-link-name")).toHaveLength(1);
+  });
+
+  it("draws the stroke as it goes, and drops it on Escape", async () => {
+    const { pane, stage, deps } = await opened();
+    stageOf(pane)?.dispatchEvent(at("pointerdown", 100, 100));
+    expect(stage()).toHaveLength(2);
+    const painting = stage()[0].querySelector<HTMLElement>(".canvas-painting");
+    expect(painting?.querySelector("canvas")).not.toBeNull();
+    expect(pane.hasTransient?.()).toBe(true);
+    pane.dismissTransient?.();
+    expect(stage()).toHaveLength(1);
+    window.dispatchEvent(at("pointerup", 120, 100));
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("stays inside the canvas and the selected area", async () => {
+    const { pane, image, deps } = await opened();
+    stroke(pane, [
+      [380, 100],
+      [600, 100],
+    ]);
+    expect(image()).toMatchObject({ x: 370, width: 30 });
+    deps.scheduleSave.mockClear();
+    stroke(pane, [[500, 300]]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("erases only from a painted layer, and says why it can't elsewhere", async () => {
+    const text: CanvasTextLayer = {
+      ...TEXT_DEFAULTS,
+      kind: "text",
+      name: "Title",
+      text: "Hi",
+      x: 0,
+      y: 0,
+      size: 20,
+      opacity: 1,
+    };
+    const { pane, group, deps } = await opened([UNDER, text], "eraser");
+    stroke(pane, [[50, 50]]);
+    expect(group.announce).toHaveBeenLastCalledWith("“Under” is linked. The eraser can't change it.");
+    pressRow(pane, 1);
+    stroke(pane, [[50, 50]]);
+    expect(group.announce).toHaveBeenLastCalledWith("The eraser works on painted layers.");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    pane.pickTool("brush");
+    stroke(pane, [
+      [100, 100],
+      [160, 100],
+    ]);
+    pressRow(pane, 1);
+    const painted = layersIn(deps.scheduleSave.mock.calls.at(-1)?.[1] as string)[1] as CanvasImageLayer;
+    const tiles = deps.painted.of(painted.src)?.tiles.size;
+    pane.pickTool("eraser");
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to erase on “Paint”");
+    stroke(pane, [[100, 100]]);
+    const erased = layersIn(deps.scheduleSave.mock.calls.at(-1)?.[1] as string)[1] as CanvasImageLayer;
+    expect(erased).toMatchObject({ x: painted.x, width: painted.width });
+    expect(erased.src).not.toBe(painted.src);
+    expect(tiles).toBeGreaterThan(0);
+  });
+
+  it("paints on nothing locked or hidden", async () => {
+    const { pane, group, deps, saved } = await opened();
+    stroke(pane, [[100, 100]]);
+    for (const [change, says] of [
+      [{ locked: true }, "Unlock “Paint” to paint on it."],
+      [{ hidden: true }, "Show “Paint” to paint on it."],
+    ] as const) {
+      const [paint, ...rest] = layersIn(saved());
+      const file = canvasFile(newCanvasHtml({ ...SIZE, layers: [{ ...paint, ...change }, ...rest] }, PATH), BOTH);
+      await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true }, file);
+      pressRow(pane, 0);
+      const saves = deps.scheduleSave.mock.calls.length;
+      stroke(pane, [[100, 100]]);
+      expect(group.announce).toHaveBeenLastCalledWith(says);
+      expect(deps.scheduleSave).toHaveBeenCalledTimes(saves);
+    }
+  });
+
+  it("shows its own settings above the layer's, which stay as they are with any tool", async () => {
+    const { pane } = await opened();
+    const find = (selector: string) => pane.controls?.querySelector<HTMLElement>(selector);
+    const fields = () => find(".canvas-layer-settings")?.querySelectorAll("input, button").length;
+    const shown = fields();
+    const order = [...(find(".canvas-brush-section")?.parentElement?.children ?? [])].map(({ className }) => className);
+    expect(order.indexOf("canvas-brush-section")).toBe(order.indexOf("canvas-layer-settings") - 1);
+    expect(find(".canvas-layer-strip")?.hidden).toBe(false);
+    expect(find(".canvas-layer-settings-body")?.hidden).toBe(false);
+    expect(find(".canvas-brush-section .section-label")?.textContent).toBe("Brush");
+    expect(find(".canvas-brush-look .canvas-text-swatch")?.hidden).toBe(false);
+    pane.pickTool("eraser");
+    expect(find(".canvas-brush-section .section-label")?.textContent).toBe("Eraser");
+    expect(find(".canvas-brush-look .canvas-text-swatch")?.hidden).toBe(true);
+    pane.pickTool("move");
+    expect(fields()).toBe(shown);
+    expect(find(".canvas-brush-section")).toBeNull();
+  });
+
+  it("follows a pen's pressure from its first stroke, and offers it from then on", async () => {
+    const { pane, deps, image } = await opened([UNDER], "brush", 40);
+    const pressure = () => pane.controls?.querySelector<HTMLButtonElement>(".canvas-brush-pressure .toggle-switch");
+    expect(pressure()?.disabled).toBe(true);
+    expect(pressure()?.getAttribute("aria-checked")).toBe("false");
+    stroke(pane, [[100, 100]], { pointerType: "pen", pressure: 0.5 });
+    expect(image()).toMatchObject({ width: 40 });
+    expect(deps.brushes.penPressure.get()).toBe(false);
+    pressRow(pane, 1);
+    stroke(pane, [[100, 100]], { pointerType: "pen", pressure: 0.25 });
+    expect(deps.brushes.penPressure.get()).toBe(true);
+    const layers = layersIn(deps.scheduleSave.mock.calls.at(-1)?.[1] as string) as CanvasImageLayer[];
+    expect(layers.map(({ name, width }) => [name, width]).slice(0, 2)).toEqual([
+      ["Paint", 40],
+      ["Paint 2", 10],
+    ]);
+    expect(pressure()?.disabled).toBe(false);
+    expect(pressure()?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("sizes the picked brush a step at a time, each tool its own", async () => {
+    const { pane, deps } = await opened([UNDER], "brush", 100);
+    pane.sizeBrush(1);
+    expect(deps.brushes.brush.get().size).toBe(115);
+    expect(deps.brushes.eraser.get().size).toBe(100);
+    pane.pickTool("eraser");
+    pane.sizeBrush(-1);
+    expect(deps.brushes.eraser.get().size).toBe(87);
+    pane.pickTool("move");
+    expect(pane.paints()).toBe(false);
   });
 });

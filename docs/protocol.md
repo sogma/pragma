@@ -961,7 +961,7 @@ A **Canvas** is a layered picture: images, text and shapes stacked over one anot
 
 A Canvas can own images in a sibling folder named by dropping `.html` from its filename. The folder’s `_manifest.json` names the sibling Canvas in `owner`. Only directly referenced image files in that folder belong to it. Verify both the manifest and the layer paths before treating the pair as one entry. Leave unverified folders and unrelated files visible and untouched. Carry verified assets through moves, duplication, Trash and restore. Keep asset paths resolvable and subject to the usual access checks.
 
-An imported image gets a random filename before upload and keeps its bytes and extension. Use the original name without its extension only for the initial layer name. Renaming the layer leaves the image path unchanged. An image dragged from the space or a library stays linked.
+An imported image gets a random filename before upload and keeps its bytes and extension. Use the original name without its extension only for the initial layer name. Renaming the layer leaves the image path unchanged. An image dragged from the space or a library stays linked. Painted pixels are a PNG the canvas owns. A save that changes them writes a new file, points the layer at it and removes the old one.
 
 ```html
 <!DOCTYPE html>

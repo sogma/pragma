@@ -1,0 +1,114 @@
+/* A painted layer (web/lib/paintedCanvas.ts): a box the size of its image,
+   and a canvas that can reach past it, clear there, with room for a stroke
+   to grow. Only the box takes the pointer. */
+.canvas-painting {
+  display: block;
+  position: relative;
+}
+
+.canvas-painting > canvas {
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvas-stage:is([data-tool="brush"], [data-tool="eraser"]).has-ring {
+  cursor: none;
+}
+
+/* The brush's size under the pointer. A dark line in a light one, in every
+   theme: the pair shows on any picture. */
+.canvas-brush-ring {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 1px solid var(--canvas-mark-ink);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--canvas-mark-shade);
+  pointer-events: none;
+}
+
+.canvas-brush-ring[hidden] {
+  display: none;
+}
+
+/* The Brush's and the Eraser's section in a canvas's Controls tab
+   (web/lib/canvasBrush.ts), between the list and the layer's settings. */
+.canvas-brush-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.canvas-brush[hidden],
+.canvas-brush-look > .canvas-text-swatch[hidden] {
+  display: none;
+}
+
+.canvas-brush-section > .canvas-section-toggle {
+  flex: none;
+  min-height: 24px;
+}
+
+.canvas-brush {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-brush-look {
+  position: relative;
+  display: flex;
+}
+
+.canvas-brush-look > .canvas-text-swatch {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+}
+
+.canvas-brush-stroke {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 64px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+/* The widths "1000 px" and "100%" take beside their marks. A panel too
+   narrow for the three wraps them rather than cut a number short. */
+.canvas-brush-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.canvas-brush-numbers > .number-box {
+  flex: 1 0 82px;
+}
+
+.canvas-brush-numbers > .number-box:first-child {
+  flex-basis: 98px;
+}
+
+.canvas-brush-pressure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+/* The switch fades by itself when disabled; the row fades it once. */
+.canvas-brush-pressure.is-off {
+  opacity: 0.6;
+}
+
+.canvas-brush-pressure.is-off > .toggle-switch {
+  opacity: 1;
+}

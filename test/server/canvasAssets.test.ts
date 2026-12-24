@@ -301,3 +301,112 @@ describe("canvas image imports", () => {
     },
   );
 });
+
+describe("painted images", () => {
+  const nameOf = (digit: string) => `${digit.repeat(32)}.png`;
+  const [first, second] = [nameOf("a"), nameOf("b")];
+  const painted = (name: string) => `poster.canvas/${name}`;
+  const png = (background: string) =>
+    sharp({ create: { width: 4, height: 4, channels: 4, background } })
+      .png()
+      .toBuffer();
+  const send = (name: string, image: Buffer, canvas = owner) =>
+    app.request(`/api/canvas/pixels?${new URLSearchParams({ path: canvas, name })}`, {
+      method: "POST",
+      headers: { "content-length": String(image.length) },
+      body: new Uint8Array(image),
+    });
+  // One layer whose image is replaced keeps its id, as a stroke does.
+  const layered = (src: string) =>
+    newCanvasHtml(
+      { width: 20, height: 12, layers: [{ id: "paint", name: "Paint", x: 0, y: 0, opacity: 1, src }] },
+      owner,
+    );
+
+  it("writes the image a save names, and takes away the one it replaced", async () => {
+    const [one, two] = [await png("#ff0000"), await png("#00ff00")];
+    expect((await send(first, one)).status).toBe(204);
+    expect(existsSync(place(folder))).toBe(false);
+    expect((await save(layered(painted(first)), { canvasPixels: [first] })).status).toBe(200);
+    expect(JSON.parse(bytes(manifest).toString())).toEqual({ owner });
+    expect(bytes(painted(first))).toEqual(one);
+    await send(second, two);
+    expect((await save(layered(painted(second)), { canvasPixels: [second] })).status).toBe(200);
+    expect(readdirSync(place(folder)).sort()).toEqual(["_manifest.json", second]);
+    expect(bytes(painted(second))).toEqual(two);
+  });
+
+  it("refuses a save whose image never came, as a failure to try again", async () => {
+    const refused = await save(layered(painted(first)), { canvasPixels: [first] });
+    expect(refused.status).toBe(400);
+    expect(bytes(owner).toString()).toBe(initial);
+    await send(first, await png("#ff0000"));
+    expect((await save(layered(painted(first)), { canvasPixels: [first] })).status).toBe(200);
+  });
+
+  it("lets the same save come twice, and leaves an image alone the text doesn't use", async () => {
+    const image = await png("#ff0000");
+    await send(first, image);
+    await save(layered(painted(first)), { canvasPixels: [first] });
+    const written = bytes(owner).toString();
+    await send(first, await png("#0000ff"));
+    expect((await save(written, { canvasPixels: [first, second] })).status).toBe(200);
+    expect(bytes(painted(first))).toEqual(image);
+  });
+
+  it("saves a stroke along with the assistant's change made right after it", async () => {
+    const image = await png("#ff0000");
+    await send(first, image);
+    const saved = await save(layered(painted(first)), { canvasPixels: [first], source: "assistant" });
+    expect(saved.status).toBe(200);
+    expect(bytes(painted(first))).toEqual(image);
+  });
+
+  it("takes only a PNG under a name the editor gives, for a canvas whose folder is free", async () => {
+    const image = await png("#ff0000");
+    expect((await send("sun.png", image)).status).toBe(400);
+    expect((await send(`../${first}`, image)).status).toBe(400);
+    expect((await send(first, Buffer.from("not a png"))).status).toBe(400);
+    expect((await save(initial, { canvasPixels: [first], source: "restored" })).status).toBe(400);
+    mkdirSync(place(folder));
+    const taken = await send(first, image);
+    expect(taken.status).toBe(409);
+    expect(await taken.text()).toContain("already in use");
+  });
+
+  it("brings the photo a stroke replaced back with Undo, after many strokes", async () => {
+    const photo = await drop();
+    const id = parseCanvasFile(photo)?.layers[0].id;
+    const over = (src: string) => photo.replaceAll(asset, src);
+    // Together more than Undo's room for the images that aren't painted.
+    const large = Buffer.concat([await png("#ff0000"), Buffer.alloc(44 * 1024 * 1024)]);
+    for (const digit of ["a", "b", "c"]) {
+      await send(nameOf(digit), large);
+      expect((await save(over(painted(nameOf(digit))), { canvasPixels: [nameOf(digit)] })).status).toBe(200);
+    }
+    expect((await save(photo)).status).toBe(200);
+    expect(bytes(asset)).toEqual(data);
+    expect(parseCanvasFile(bytes(owner).toString())?.layers[0].id).toBe(id);
+    // The latest of them, which a reloaded window can't send again.
+    expect((await save(over(painted(nameOf("c"))))).status).toBe(200);
+    expect(bytes(painted(nameOf("c"))).equals(large)).toBe(true);
+  });
+
+  it("keeps a version every few minutes of strokes, and always one of a photo or a painted layer that goes", async () => {
+    const photo = await drop();
+    const count = async () => (await historyVersions(root, owner)).length;
+    const before = await count();
+    const over = (src: string) => photo.replaceAll(asset, src);
+    const stroke = async (name: string) => {
+      await send(name, await png("#ff0000"));
+      expect((await save(over(painted(name)), { canvasPixels: [name] })).status).toBe(200);
+    };
+    await stroke(first);
+    expect(await count()).toBe(before + 1);
+    await stroke(second);
+    await stroke(nameOf("c"));
+    expect(await count()).toBe(before + 1);
+    expect((await save(initial)).status).toBe(200);
+    expect(await count()).toBe(before + 2);
+  });
+});

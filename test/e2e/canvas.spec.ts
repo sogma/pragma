@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -1191,6 +1191,121 @@ test("fills the canvas along a drag with the Gradient tool, moves an end by its 
   await expect(items).toHaveCount(3);
   expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
   await tools.locator(".canvas-tools-close").click();
+});
+
+test("paints a new layer with the Brush, takes part of it back with the Eraser, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.addInitScript(() => {
+    const hard = { size: 8, hardness: 100, opacity: 100, pressure: true };
+    localStorage.setItem("pragma:canvas-brush", JSON.stringify({ ...hard, color: "#ffff00" }));
+    localStorage.setItem("pragma:canvas-eraser", JSON.stringify(hard));
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const linked = await readFile(path.join(root, folder, "art/dot.png"));
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(at.x + from * zoom, at.y + 20 * zoom);
+    await page.mouse.down();
+    await page.mouse.move(at.x + to * zoom, at.y + 20 * zoom, { steps: 5 });
+    await page.mouse.up();
+  };
+  const files = () => readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => []);
+
+  await stage.focus();
+  await page.keyboard.press("b");
+  await expect(readout).toHaveText("Drag to paint on a new layer");
+  await drag(4, 16);
+  await expect(names).toHaveText(["Paint", "Dot", "Side"]);
+  await expect(readout).toHaveText("Drag to paint on “Paint”");
+  await expect.poll(text).toContain('data-name="Paint"');
+  const painted = importedSrc(await text());
+
+  await stage.focus();
+  await page.keyboard.press("e");
+  await drag(16, 19);
+  await expect.poll(text).not.toContain(painted);
+  const erased = importedSrc(await text());
+  expect((await files()).sort()).toEqual(["_manifest.json", path.basename(erased)].sort());
+
+  // Each stroke is one step, its image back with it.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(painted);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  expect(await files()).toEqual([]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toContain(erased);
+  expect(await readFile(path.join(root, folder, "art/dot.png"))).toEqual(linked);
+
+  const drawn = [
+    [4.5 / 20, 20.5 / 40],
+    [15.5 / 20, 20.5 / 40],
+    [4.5 / 20, 30.5 / 40],
+  ] as const;
+  const wanted: Rgb[] = [[255, 255, 0], BLUE, BLUE];
+  await page.keyboard.press("v");
+  await page.mouse.move(at.x - 60, at.y);
+  expectNear(await sample(await page.locator(".editor-canvas .canvas-box").screenshot(), drawn), wanted, "the stroke");
+  expectNear(await asPng(request, canvasPath, drawn), wanted, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), drawn), wanted, "the file from disk");
+  await page.reload();
+  await expect(page.locator(".editor-canvas .canvas-box > li")).toHaveCount(3);
+  expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
+});
+
+test("paints on a dropped photo itself, as a new file, and brings the photo back with Undo", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  const photo = await solid("#ff8000", 20, 40);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "pragma:canvas-brush",
+      JSON.stringify({ size: 8, hardness: 100, opacity: 100, color: "#0000ff", pressure: true }),
+    ),
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await desktopDrop(page, "sun.png", photo);
+  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  await expect(names).toHaveCount(3);
+  const text = fileText(root, canvasPath);
+  await expect.poll(text).toContain("poster.canvas/");
+  const src = importedSrc(await text());
+  await names.first().click();
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("b");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  await page.mouse.move(at.x + at.width / 4, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + (at.width * 3) / 4, at.y + at.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(text).not.toContain(src);
+  await expect(names).toHaveCount(3);
+  const drawn = [
+    [0.5, 20.5 / 40],
+    [0.5, 5.5 / 40],
+  ] as const;
+  expectNear(await asPng(request, canvasPath, drawn), [BLUE, [255, 128, 0]], "the PNG");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(src);
+  expect(await readFile(path.join(root, folder, "projects", src))).toEqual(photo);
 });
 
 test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({

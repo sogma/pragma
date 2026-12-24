@@ -876,6 +876,14 @@ export function mountFileRoutes(
       )
         return c.text("Expected a manual canvas import", 400);
       if (
+        body.canvasPixels !== undefined &&
+        (!canvas ||
+          body.source === "restored" ||
+          !Array.isArray(body.canvasPixels) ||
+          !body.canvasPixels.every((name) => typeof name === "string"))
+      )
+        return c.text("Expected images painted on a canvas", 400);
+      if (
         body.canvasVersion !== undefined &&
         (!canvas || !inSpace || body.source !== "restored" || typeof body.canvasVersion !== "string")
       )
@@ -888,7 +896,9 @@ export function mountFileRoutes(
           const change = savedBy(body);
           // A restore may bring back a deleted file, and the folder it was in.
           if (change.source === "restored") await mkdir(path.dirname(filePath), { recursive: true });
-          if (canvas && (change.source === "edit" || change.source === "restored"))
+          // The assistant's change can be saved with a stroke from just before.
+          const images = body.canvasPixels !== undefined;
+          if (canvas && (images || change.source === "edit" || change.source === "restored"))
             return saveCanvas(spaceRoot, resolved, body, change);
           return saveDocument(spaceRoot, { filePath, relativePath }, body.content, change);
         };

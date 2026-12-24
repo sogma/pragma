@@ -2944,6 +2944,9 @@ export type SpacePresetChangeRequestBody = PresetChange;
 export interface PutFileRequestBody {
   content: string;
   canvasImport?: string;
+  // The images painted since the last save, by file name, each one sent
+  // ahead to /api/canvas/pixels.
+  canvasPixels?: string[];
   canvasRelease?: string;
   canvasVersion?: string;
   // The revision `content` was composed from. When the file on disk no
