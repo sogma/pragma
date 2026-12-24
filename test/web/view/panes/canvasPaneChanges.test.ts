@@ -16,6 +16,7 @@ import {
 import { fetchThreadReviewOriginal } from "../../../../web/core/apiClient.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../../web/editProposal.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
+import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
@@ -131,10 +132,16 @@ function setup(content = NOW) {
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>(),
     pendingContent: vi.fn((): string | undefined => undefined),
     flush: vi.fn(async () => true),
+    flushAll: vi.fn(async () => true),
     dialog: () => ({}) as never,
     reviews,
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
+    createLinksList,
+    describe: vi.fn(async () => undefined),
+    treeOrder: (paths: readonly string[]) => [...paths],
+    readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
+    focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fetchFonts: vi.fn(async () => ({ families: [] })),

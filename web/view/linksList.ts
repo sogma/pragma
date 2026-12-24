@@ -1,14 +1,14 @@
-// The Links tab's list: each file the open document links to, grouped under
-// its folder, then each file a Class holding it links it to, under that
-// Class, then each note linking to it, under Backlinks and its folder. Set
-// to one list, each side lists its files A–Z with no folder headings.
+// The Links tab's list: each file the open document links to, then each file
+// a Class holding it links it to, under that Class, then each note linking to
+// it, under Backlinks.
 //
-// A row acts like a tree row, a click opening it in place and a right-click
-// opening its menu. A linked file's chevron shows its description; a linking
-// note's, the lines that mention the open document.
+// A row names its file with the folder it is in beneath, and its tooltip has
+// the whole path and the file's description. It acts like a tree row, a click
+// opening it in place and a right-click opening its menu. A linking note's
+// chevron shows the lines that mention the open document.
 import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { noteProse } from "../../src/protocol/markdownTitle.ts";
-import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, isLibraryPath, isWithin } from "../../src/protocol/rootedPath.ts";
 import { hasKnownKind } from "../../src/protocol/types.ts";
 import { wikilinkName } from "../../src/protocol/wikilink.ts";
 import {
@@ -18,15 +18,16 @@ import {
   fetchRelatedPassages,
   type Passage,
 } from "../core/apiClient.ts";
-import { type DocumentLinks, entryIconAt, projectFolderOf } from "../core/spaceTree.ts";
+import { libraryName, onLibraryNames } from "../core/libraries.ts";
+import { entryIconAt, type ListedLinks, projectFolderOf, scopeOfEntry } from "../core/spaceTree.ts";
 import { type Disposable, DisposableStore, listen } from "../lib/disposable.ts";
-import { createInspectorSection, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
+import { createInspectorSection, el, iconButton, setEntryIcon } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
+import { createPathLabel, isRootPath } from "../lib/pathLabel.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { DocumentModel } from "../services/documents.ts";
-import type { Setting } from "../services/settings.ts";
 import type { OpenSource } from "../services/tabs.ts";
 
 export interface LinksListDeps {
@@ -36,25 +37,21 @@ export interface LinksListDeps {
   showLinkingMenu: (path: string, at: { x: number; y: number }) => void;
   // Opens a linking note at one of its mentions.
   openMention: (path: string, mention: BacklinkMention) => void;
+  // The open document's rooted path: rows write their folders from its context.
+  document: () => string | undefined;
   note: () => Pick<DocumentModel, "path" | "title" | "body"> | undefined;
   openPassage: (hit: Passage, place?: OpenPlace) => void;
   // A file's description, or undefined when it has none.
   describe: (path: string) => Promise<string | undefined>;
   // `paths` in the order the file tree draws them.
   treeOrder: (paths: readonly string[]) => string[];
-  // Whether each side lists as one list rather than by folder. The switch
-  // on the first heading sets it, and every list follows.
-  oneList: Setting<boolean>;
 }
 
 export interface LinksList extends Disposable {
   element: HTMLElement;
-  render(links: DocumentLinks, classLinks?: readonly ClassLinks[], linkedFrom?: readonly Backlink[]): void;
-  // Drops the descriptions already read, so expanded rows read them again:
-  // for a fresh document, or after the space changed. Typing only redraws.
-  forgetDescriptions(): void;
-  // Opens `path`'s row to its description, scrolls it into view and flashes
-  // it: the action that reveals a row is always taken in the text.
+  render(links: ListedLinks, classLinks?: readonly ClassLinks[], linkedFrom?: readonly Backlink[]): void;
+  // Scrolls `path`'s row into view and flashes it: the action that reveals a
+  // row is always taken in the text.
   reveal(path: string): void;
 }
 
@@ -107,12 +104,51 @@ function appendFileName(row: HTMLElement, path: string, folder?: string) {
   if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
 }
 
+// The folder `path` sits in, as read from `context`, the open document's
+// scope folder. "…/" leads a path that starts below the space's root, "/" one
+// that starts at it, as a link writes it, and a library's name its own.
+function placeLabel(path: string, context: string): HTMLElement {
+  const folder = dirnameOf(path);
+  const from = shownFrom(path, context);
+  const root = isRootPath(folder);
+  const label = createPathLabel(folder, libraryName, {
+    type: "directory",
+    from,
+    standalone: true,
+    after: root ? "" : "/",
+  });
+  // The row's own tooltip says the whole path.
+  delete label.dataset.tooltip;
+  const place = el("span", "caption inspector-link-place");
+  if (from) place.append("…/");
+  else if (!root && !isLibraryPath(folder)) place.append("/");
+  place.append(label);
+  return place;
+}
+
+// The folder a row's path starts below. In another context that is the one
+// holding the context, so the context's own name leads and says the file is
+// not in the open document's. A library's path starts at its name.
+function shownFrom(path: string, context: string): string {
+  if (isInContext(path, context)) return context;
+  return isLibraryPath(path) ? "" : dirnameOf(scopeOfEntry(path));
+}
+
+// A root is no context to write a path from: a path from there is whole.
+const isInContext = (path: string, context: string) => !isRootPath(context) && isWithin(context, path);
+
 function group(title: string, rows: HTMLElement[]): HTMLElement {
   const { section, body } = createInspectorSection(title);
   section.hidden = false;
   body.className = "inspector-links-rows";
   body.append(...rows);
   return section;
+}
+
+function line(toggle: HTMLElement, row: HTMLElement): HTMLElement {
+  const element = el("div", "inspector-link-line");
+  element.append(toggle, row);
+  return element;
 }
 
 function item(...children: HTMLElement[]): HTMLElement {
@@ -280,100 +316,63 @@ export function createLinksList(deps: LinksListDeps): LinksList {
   const related = relatedPassages(deps, store, element);
   const grouped = el("div", "inspector-link-groups");
   element.append(grouped);
-  // Kept across redraws and documents, so a row stays open while typing and
-  // is still open in the next scene that links the same file. A note can be
-  // both linked and linking, and each of its rows opens on its own.
-  const expanded = new Set<string>();
+  // The linking notes opened to their mentions, kept across redraws and
+  // documents, so a row stays open while typing.
   const expandedLinking = new Set<string>();
-  const described = new Map<string, Promise<string | undefined>>();
 
-  function showDescription(path: string, target: HTMLElement): void {
-    let reading = described.get(path);
-    if (!reading) {
-      reading = deps.describe(path).catch(() => undefined);
-      described.set(path, reading);
-      target.textContent = "…";
-    }
-    void reading.then((text) => {
-      target.textContent = text ?? "No description.";
-      target.classList.toggle("empty", text === undefined);
-    });
-  }
-
-  // `folder` names the row's folder after its name, where a list has no
-  // folder heading to say it.
-  function foundRow(path: string, count: number | undefined, folder?: string): HTMLElement {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "icon-button inspector-link-toggle";
-    toggle.setAttribute("aria-label", "Description");
-    toggle.append(span("disclosure"));
-    const row = document.createElement("button");
+  // A file's row: its icon, its name over its folder, and how often it is
+  // linked where that is worth saying.
+  function fileRow(path: string, context: string, count?: number): HTMLButtonElement {
+    const row = el("button", "inspector-link");
     row.type = "button";
-    row.className = "inspector-link";
-    row.classList.toggle("cant-open", !hasKnownKind(path));
-    row.dataset.tooltip = path;
-    appendFileName(row, path, folder);
+    const icon = span("inspector-link-icon");
+    setEntryIcon(icon, entryIconAt(path, "file"));
+    const text = span("inspector-link-text");
+    text.append(span("inspector-link-name", wikilinkName(path)), placeLabel(path, context));
+    row.append(icon, text);
     if (count !== undefined) row.append(span("caption inspector-link-count", String(count)));
+    row.dataset.tooltip = path;
+    // Read as the pointer arrives, never as the list draws: a long list would
+    // read every file it names. The tooltip shows what lands while it is open.
+    row.addEventListener("pointerenter", () => {
+      deps.describe(path).then(
+        (description) => {
+          row.dataset.tooltip = description ? `${path}\n${description}` : path;
+        },
+        () => undefined,
+      );
+    });
     listenForOpens(
       row,
       () => row,
       (_, place) => deps.open(path, { anchor: row }, place),
     );
+    return row;
+  }
+
+  function foundRow(path: string, context: string, count?: number): HTMLElement {
+    const row = fileRow(path, context, count);
+    row.classList.toggle("cant-open", !hasKnownKind(path));
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.showMenu(path, { x: event.clientX, y: event.clientY });
     });
-    const line = document.createElement("div");
-    line.className = "inspector-link-line";
-    line.append(toggle, row);
-    const description = document.createElement("p");
-    description.className = "caption inspector-link-description";
-
-    function apply(): void {
-      const open = expanded.has(path);
-      toggle.setAttribute("aria-expanded", String(open));
-      description.hidden = !open;
-      if (open) showDescription(path, description);
-    }
-    toggle.addEventListener("click", () => {
-      if (expanded.has(path)) expanded.delete(path);
-      else {
-        expanded.add(path);
-        // Opening a row asks again, in case the file changed meanwhile.
-        described.delete(path);
-      }
-      apply();
-    });
-    apply();
-    const found = item(line, description);
+    const found = item(line(span("inspector-link-toggle-space"), row));
     found.dataset.path = path;
     return found;
   }
 
-  function linkingRow({ path, mentions }: Backlink, folder?: string): HTMLElement {
+  function linkingRow({ path, mentions }: Backlink, context: string): HTMLElement {
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "icon-button inspector-link-toggle";
     toggle.setAttribute("aria-label", "Mentions");
     toggle.append(span("disclosure"));
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "inspector-link";
-    row.dataset.tooltip = path;
-    appendFileName(row, path, folder);
-    listenForOpens(
-      row,
-      () => row,
-      (_, place) => deps.open(path, { anchor: row }, place),
-    );
+    const row = fileRow(path, context);
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.showLinkingMenu(path, { x: event.clientX, y: event.clientY });
     });
-    const line = document.createElement("div");
-    line.className = "inspector-link-line";
-    line.append(toggle, row);
     // One per line, opening at the line's first mention.
     const lines = document.createElement("div");
     lines.className = "inspector-link-mentions";
@@ -399,7 +398,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
       apply();
     });
     apply();
-    return item(line, lines);
+    return item(line(toggle, row), lines);
   }
 
   function missingRow(target: string): HTMLElement {
@@ -407,77 +406,39 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row.className = "inspector-link missing";
     row.dataset.tooltip = "No file by this name";
     row.append(span("inspector-link-name", target));
-    const line = document.createElement("div");
-    line.className = "inspector-link-line";
-    line.append(span("inspector-link-toggle-space"), row);
-    return item(line);
+    return item(line(span("inspector-link-toggle-space"), row));
   }
 
-  let shown: DocumentLinks = { found: [], missing: [] };
+  let shown: ListedLinks = { found: [], missing: [] };
   let shownClassLinks: readonly ClassLinks[] = [];
   let shownLinkedFrom: readonly Backlink[] = [];
 
   const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
-  // Groups sort by name and files follow the file tree, so no row moves as
-  // typing adds a link. Tree order, not A–Z: a folder with a manual or
-  // property order lists its files here the way the tree does.
-  function folderGroups(paths: readonly string[], row: (path: string) => HTMLElement, prefix = ""): HTMLElement[] {
-    const byFolder = new Map<string, HTMLElement[]>();
-    for (const path of deps.treeOrder(paths)) {
-      const folder = dirnameOf(path);
-      byFolder.set(folder, [...(byFolder.get(folder) ?? []), row(path)]);
-    }
-    const labels = folderLabels([...byFolder.keys()]);
-    return [...byFolder]
-      .map(([folder, rows]) => ({ title: `${prefix}${labels.get(folder) ?? folder}`, rows }))
-      .sort((a, b) => byName(a.title, b.title))
-      .map(({ title, rows }) => group(title, rows));
-  }
-
-  // One list, A–Z. Rows from two folders sharing a name would read as one
-  // file listed twice, so those rows name their folder, in as few segments
-  // as tell them apart.
-  function oneList(
-    title: string,
-    paths: readonly string[],
-    row: (path: string, folder?: string) => HTMLElement,
-  ): HTMLElement[] {
-    if (paths.length === 0) return [];
-    const folderOf = distinguishingFolders(paths);
-    const rows = [...paths]
-      .sort((a, b) => byName(wikilinkName(a), wikilinkName(b)) || byName(a, b))
-      .map((path) => row(path, folderOf(path)));
-    return [group(title, rows)];
-  }
-
-  // Shows and names what a click does. It sits on the first heading in
-  // either form, so the click leaves it under the pointer.
-  function groupingToggle(): HTMLButtonElement {
-    const flat = deps.oneList.get();
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "icon-button inspector-links-grouping";
-    button.dataset.grouping = flat ? "none" : "folders";
-    button.setAttribute("aria-label", flat ? "Group by folder" : "Show as one list");
-    button.addEventListener("click", () => {
-      const focused = document.activeElement === button;
-      deps.oneList.set(!flat);
-      // The redraw replaced this button, so focus moves to the new one.
-      if (focused) must<HTMLElement>(".inspector-links-grouping", element).focus();
-    });
-    return button;
+  // The context's own files, then the space's, then the libraries', folder by
+  // folder by name, so a screenplay's characters list together. A folder's
+  // files keep the tree's order, which may be set by hand.
+  function inFolderOrder(paths: readonly string[], context: string): string[] {
+    const rank = (path: string) => (isInContext(path, context) ? 0 : isLibraryPath(path) ? 2 : 1);
+    return deps
+      .treeOrder(paths)
+      .map((path) => ({ path, rank: rank(path), folder: dirnameOf(path) }))
+      .sort(
+        (a, b) => a.rank - b.rank || byName(a.folder, b.folder) || (a.folder < b.folder ? -1 : +(a.folder > b.folder)),
+      )
+      .map(({ path }) => path);
   }
 
   function render(
-    links: DocumentLinks,
+    links: ListedLinks,
     classLinks: readonly ClassLinks[] = [],
     linkedFrom: readonly Backlink[] = [],
   ): void {
     shown = links;
     shownClassLinks = classLinks;
     shownLinkedFrom = linkedFrom;
-    const flat = deps.oneList.get();
+    const open = deps.document();
+    const context = open === undefined ? "" : scopeOfEntry(open);
     // A link whose root's listing is still to land is listed nowhere until it
     // lands, but still counts as a link: under "Not found" it would be called
     // missing, and uncounted the tab would say the file links to nothing.
@@ -494,41 +455,31 @@ export function createLinksList(deps: LinksListDeps): LinksList {
       groups.push(empty);
     }
     const counts = new Map(found.map((link) => [link.path, link.count]));
-    const linkedRow = (path: string, folder?: string) => foundRow(path, counts.get(path), folder);
-    groups.push(
-      ...(flat ? oneList("Links to", [...counts.keys()], linkedRow) : folderGroups([...counts.keys()], linkedRow)),
-    );
+    if (found.length) {
+      const rows = inFolderOrder([...counts.keys()], context).map((path) => foundRow(path, context, counts.get(path)));
+      groups.push(group("Links to", rows));
+    }
     if (missing.length) groups.push(group("Not found", [...missing].sort(byName).map(missingRow)));
-    // A folder and a Class may share a name, so a Class's heading says
-    // which it is.
     for (const { name, paths } of classLinks) {
       groups.push(
         group(
           `From the ${name} Class`,
-          paths.map((path) => foundRow(path, undefined)),
+          paths.map((path) => foundRow(path, context)),
         ),
       );
     }
     const linking = new Map(linkedFrom.map((backlink) => [backlink.path, backlink]));
-    const linkingRowAt = (path: string, folder?: string) =>
-      linkingRow(linking.get(path) ?? { path, mentions: [] }, folder);
-    groups.push(
-      ...(flat
-        ? oneList("Backlinks", [...linking.keys()], linkingRowAt)
-        : folderGroups([...linking.keys()], linkingRowAt, "Backlinks from ")),
-    );
-    // Only where the form changes something: a missing target or a Class's
-    // files list the same either way.
-    const first = groups.find((node) => node.classList.contains("inspector-section"));
-    if (first && (found.length > 0 || linkedFrom.length > 0)) {
-      must(".inspector-section-title", first).append(groupingToggle());
+    if (linkedFrom.length) {
+      const rows = inFolderOrder([...linking.keys()], context).map((path) =>
+        linkingRow(linking.get(path) ?? { path, mentions: [] }, context),
+      );
+      groups.push(group("Backlinks", rows));
     }
     grouped.replaceChildren(...groups);
   }
 
-  // Every list follows the setting, so a pane in the other group shows the
-  // form just picked.
-  store.add(deps.oneList.subscribe(() => render(shown, shownClassLinks, shownLinkedFrom)));
+  // A library's row reads by its id until the libraries' names have landed.
+  store.add(onLibraryNames(() => render(shown, shownClassLinks, shownLinkedFrom)));
 
   return {
     element,
@@ -536,13 +487,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     dispose() {
       store.dispose();
     },
-    forgetDescriptions() {
-      described.clear();
-    },
     reveal(path) {
-      expanded.add(path);
-      described.delete(path);
-      render(shown, shownClassLinks, shownLinkedFrom);
       const row = [...element.querySelectorAll<HTMLElement>(".inspector-link-item")].find(
         (item) => item.dataset.path === path,
       );

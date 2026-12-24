@@ -185,7 +185,8 @@ export function dialogFileLabels(
   return more ? [...rows, `And ${more.toLocaleString()} more`] : rows;
 }
 
-function isRootPath(path: string): boolean {
+/** Whether a rooted path names a root itself: the space, or a library. */
+export function isRootPath(path: string): boolean {
   try {
     return parseRootedPath(path).path === "";
   } catch {

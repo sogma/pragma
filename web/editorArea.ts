@@ -46,6 +46,7 @@ import { Emitter } from "./lib/emitter.ts";
 import { CLEAR_CHIP, chipClearOf, chipRemoveOf, FILE_CHIP_MENU, REMOVE_CHIP } from "./lib/fileChip.ts";
 import { flash } from "./lib/flash.ts";
 import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
+import { LINKED_FILE_MENU, LINKED_FROM_MENU, LINKED_NAME_MENU } from "./lib/linkMenus.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
 import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_CLICK_DOES, SIDE_CLICKS } from "./lib/openPlace.ts";
 import { pixelToken, wirePanelResize } from "./lib/panelResize.ts";
@@ -75,14 +76,7 @@ import { createEditorChrome, type EditorChrome, registerEditorChromeCommands } f
 import { createEditorGroupView, type EditorGroupView, pillContent } from "./view/editorGroup.ts";
 import { createEditorTitleBar } from "./view/editorTitleBar.ts";
 import { type CanvasPane, isCanvasPane } from "./view/panes/canvasPane.ts";
-import {
-  type DocumentPane,
-  type DocumentPaneKind,
-  isDocumentPane,
-  LINKED_FILE_MENU,
-  LINKED_FROM_MENU,
-  LINKED_NAME_MENU,
-} from "./view/panes/documentPane.ts";
+import { type DocumentPane, type DocumentPaneKind, isDocumentPane } from "./view/panes/documentPane.ts";
 import { EMPTY_TAB_MENU } from "./view/panes/emptyPane.ts";
 import { type FlowPane, isFlowPane } from "./view/panes/flowPane.ts";
 import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
@@ -802,6 +796,17 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       pane.revealMention(path);
     },
   });
+  // From a row in a canvas's Links: the layer using the file.
+  deps.commands.register({
+    id: "canvas.revealFile",
+    label: "Reveal in canvas",
+    when: (_, arg) => fileOf(arg) !== undefined && isCanvasPane(focusedPane()),
+    run: (_, arg) => {
+      const path = fileOf(arg);
+      const pane = focusedPane();
+      if (path !== undefined && isCanvasPane(pane)) pane.revealFile(path);
+    },
+  });
   // From a Backlinks row: the linking note opens in place of the document
   // that listed it, with its first mention of that document selected.
   deps.commands.register({
@@ -849,6 +854,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     ...linkOpens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
     { command: "editor.revealInEditor", group: "links", glyph: REVEAL_TEXT },
+    { command: "canvas.revealFile", group: "links", glyph: "var(--icon-layers)" },
   ]);
   deps.menus.register(LINKED_FROM_MENU, [
     ...linkOpens,

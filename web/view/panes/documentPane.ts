@@ -89,7 +89,6 @@ import {
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
 import { imageMediaTypeForPath, isFountainFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
-  type Backlink,
   type BacklinkMention,
   type FileResponse,
   fetchPropertyValues,
@@ -144,6 +143,7 @@ import { createTitleBar, el } from "../../lib/dom.ts";
 import { embeddedImageLead } from "../../lib/embeddedImageMenu.ts";
 import { editorFlash, flash, flashRange } from "../../lib/flash.ts";
 import { indentGuides, wrappedLineIndent } from "../../lib/indentGuides.ts";
+import { LINKED_FILE_MENU, LINKED_FROM_MENU, LINKED_NAME_MENU } from "../../lib/linkMenus.ts";
 import { listenForOpens } from "../../lib/openPlace.ts";
 import { selectedTextMark } from "../../lib/selection.ts";
 import { checkSpelling, unchecked } from "../../lib/spellcheck.ts";
@@ -178,6 +178,7 @@ import {
   type FormatRegistry,
   type TextFormat,
 } from "../../services/formats.ts";
+import { createLinkedFrom } from "../../services/linkedFrom.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 import { createPendingOriginal } from "../../services/pendingOriginal.ts";
 import { assistantSave, readPastSaves, type SaveQueue, type SaveSource } from "../../services/saveQueue.ts";
@@ -186,7 +187,6 @@ import {
   type EditorLayout,
   formatColumn,
   formatColumnExtra,
-  linksOneList,
   type Setting,
   spellcheck,
 } from "../../services/settings.ts";
@@ -196,19 +196,6 @@ import type { createLinksList } from "../linksList.ts";
 import type { createPropertyEditor } from "../propertyEditor.ts";
 
 export type DocumentPaneKind = "document" | "applet-source" | "skill";
-
-/** The menu a right-click on a row in Links opens. Its argument is
- * `{ file }`, the linked file's rooted path. */
-export const LINKED_FILE_MENU = "editor.linkedFile";
-
-/** The menu above the text menu's items on a link in the text, edited or
- * read, which can also show its row. Its argument is the link's `{ file }`,
- * or a folder link's `{ folder }`. */
-export const LINKED_NAME_MENU = "editor.linkedName";
-
-/** The menu a right-click on a Backlinks row opens. Its argument is
- * `{ file, target }`: the linking note, and the document it links to. */
-export const LINKED_FROM_MENU = "editor.linkingNote";
 
 // How long typing pauses before Links re-reads the text.
 const LINKS_DELAY_MS = 300;
@@ -257,8 +244,6 @@ export interface DocumentPaneDeps {
   // The Links tab's list, injected for the same reason.
   createLinksList: typeof createLinksList;
   focusedDocumentPane: () => DocumentPane | undefined;
-  // Whether that list shows each side as one list rather than by folder.
-  linksOneList: Setting<boolean>;
   // Brings the properties into view — the right sidebar shown, its Properties
   // tab selected — before Add property puts a row there to type into.
   revealProperties: () => void;
@@ -343,7 +328,7 @@ export interface DocumentPane extends EditorPane {
   // Selects and flashes the text's next mention of `path` after the one the
   // selection is on, wrapping, or its first when the selection is on none.
   revealMention(path: string): void;
-  revealLine(line: number, text?: string): void;
+  revealLine(line: number, text?: string, at?: number): void;
   revealPassage(hit: Passage): void;
   // Draws a proposed rewrite of the whole file over its text, out of reading
   // view, for the user to accept or reject change by change, or with
@@ -392,7 +377,6 @@ export type DocumentPaneWiring = Omit<
   | "onWordCount"
   | "onAddPropertyAvailable"
   | "onPlaceChange"
-  | "linksOneList"
   | "formatColumn"
   | "documentTools"
   | "formatColumnExtra"
@@ -403,7 +387,6 @@ function inGroup(deps: DocumentPaneWiring, group: PaneGroup): DocumentPaneDeps {
   return {
     ...deps,
     dialog: dialogsOver(deps.dialog, group.element),
-    linksOneList,
     formatColumn,
     documentTools,
     formatColumnExtra,
@@ -698,13 +681,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         // scroll restoration, which runs on its first frame.
         requestAnimationFrame(() => deps.focusedDocumentPane()?.revealPassage(hit));
       },
+      document: () => current?.path,
       note: () => {
         const model = current?.model;
         return model && isMarkdownFile(model.path) && !isLibraryPath(model.path) ? model : undefined;
       },
       describe: deps.describe,
       treeOrder: deps.treeOrder,
-      oneList: deps.linksOneList,
     }),
   );
   const cm = el("div", "editor-cm");
@@ -1128,39 +1111,22 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return formatOf(model).links(model, view.state);
   }
 
-  // The notes linking to the open note or screenplay. An answer for a
-  // document no longer shown, or one a later ask overtook, is dropped.
-  let linkedFrom: { path: string; backlinks: readonly Backlink[] } | undefined;
-  let linkedFromAsks = 0;
+  const linkedFrom = createLinkedFrom({
+    read: getBacklinks,
+    flush: () => deps.saveQueue.flush(),
+    shown: () => current?.model?.path,
+    changed: () => renderLinks(),
+  });
 
-  function askLinkedFrom(path: string): void {
-    const ask = ++linkedFromAsks;
-    // The note just left may link here, its save still under way. Only for a
-    // newly shown document: the space changes with every save, and a flush on
-    // each would write what is typed as it is typed.
-    const read = () => getBacklinks(path);
-    const answer = linkedFrom?.path === path ? read() : deps.saveQueue.flush().then(read);
-    answer.then(
-      (backlinks) => {
-        if (ask !== linkedFromAsks || current?.model?.path !== path) return;
-        linkedFrom = { path, backlinks };
-        renderLinks();
-      },
-      () => undefined,
-    );
-  }
-
-  // `fresh` for a newly shown document or a changed space, where a linked
-  // file's description may have changed too, and which notes link here;
-  // typing only redraws, so it never asks the server.
+  // `fresh` for a newly shown document or a changed space, where other notes
+  // may link here now; typing only redraws, so it never asks the server.
   function renderLinks(fresh = false): void {
     clearTimeout(linksTimer);
-    if (fresh) links.forgetDescriptions();
     const model = current?.model;
     if (fresh && model && kind === "document" && (isMarkdownFile(model.path) || isFountainFile(model.path))) {
-      askLinkedFrom(model.path);
+      linkedFrom.ask(model.path);
     }
-    const backlinks = linkedFrom?.path === model?.path ? linkedFrom?.backlinks : undefined;
+    const backlinks = linkedFrom.answerFor(model?.path);
     links.render(model ? readLinks(model) : { found: [], missing: [] }, model?.classLinks, backlinks);
   }
 

@@ -313,7 +313,7 @@ describe("the inspector's Info tab", () => {
     inspector.setTab({ kind: "table", path: "cast.table.html" } as Tab);
     inspector.setPane({} as EditorPane);
     expect(empty().hidden).toBe(false);
-    expect(empty().textContent).toBe("Links are listed for notes and screenplays.");
+    expect(empty().textContent).toBe("Links are listed for notes, screenplays and canvases.");
 
     const list: HTMLElement = document.createElement("div");
     inspector.setTab({ kind: "document", path: "notes/song.md", documentType: "note" });

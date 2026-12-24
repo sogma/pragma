@@ -163,9 +163,6 @@ function createListSetting(key: string): Setting<readonly string[]> {
   };
 }
 
-// The Links tab lists by folder until this is set, then each side as one list.
-export const linksOneList = createBooleanSetting("pragma:links-one-list", (stored) => stored === "true");
-
 // Off until a player's Loop turns it on: one choice for every player, video
 // and audio, the gallery's preview and the media tabs alike.
 export const videoLoop = createBooleanSetting("pragma:video-loop", (stored) => stored === "true");

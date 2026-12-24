@@ -377,7 +377,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
 
   function applyLinksEmpty(): void {
     linksEmpty.hidden = paneLinks !== undefined;
-    linksEmpty.textContent = factsPath === undefined ? "No file open." : "Links are listed for notes and screenplays.";
+    linksEmpty.textContent =
+      factsPath === undefined ? "No file open." : "Links are listed for notes, screenplays and canvases.";
   }
   applyLinksEmpty();
 

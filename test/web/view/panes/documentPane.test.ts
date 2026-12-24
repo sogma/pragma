@@ -173,7 +173,6 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     createPropertyEditor,
     tags: sources.tags ?? { known: () => [], read: async () => [] },
     createLinksList,
-    linksOneList: memorySetting(false),
     onWordCount: vi.fn(),
     revealProperties: vi.fn(),
     onAddPropertyAvailable: vi.fn(),
@@ -817,8 +816,13 @@ describe("documentPane", () => {
     );
     await pane.setInput({ kind: "document", path: "scene.fountain", documentType: "screenplay" }, current);
 
-    const rows = [...links(pane).querySelectorAll(".inspector-link")].map((row) => row.textContent);
-    expect(rows).toEqual(["Niko1", "Lina2"]);
+    const rows = [...links(pane).querySelectorAll(".inspector-link")].map((row) =>
+      ["name", "place", "count"].map((part) => row.querySelector(`.inspector-link-${part}`)?.textContent),
+    );
+    expect(rows).toEqual([
+      ["Niko", "/world/", "1"],
+      ["Lina", "/world/", "2"],
+    ]);
   });
 
   it("lists a note's links and its missing targets, opens a row on click, and re-reads the text as it changes", async () => {
@@ -837,17 +841,18 @@ describe("documentPane", () => {
 
     const rows = () => [...links(pane).querySelectorAll<HTMLElement>(".inspector-link")];
     const glyph = (row: HTMLElement) => row.querySelector<HTMLElement>(".inspector-link-icon")?.dataset.entryIcon;
-    expect(rows().map((row) => [row.textContent, glyph(row)])).toEqual([
-      ["other", "markdown"],
+    const name = (row: HTMLElement) => row.querySelector(".inspector-link-name")?.textContent;
+    expect(rows().map((row) => [name(row), glyph(row)])).toEqual([
       ["deck", "table"],
+      ["other", "markdown"],
     ]);
 
-    rows()[1].click();
+    rows()[0].click();
     expect(deps.openPath).toHaveBeenCalledWith("deck.table.html", {
       from: { anchor: expect.any(HTMLElement) },
       place: undefined,
     });
-    rows()[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
+    rows()[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
     expect(deps.contextMenu.open).toHaveBeenCalledWith(
       expect.objectContaining({ menu: "editor.linkedFile", arg: { file: "notes/other.md" }, at: { x: 5, y: 6 } }),
     );
@@ -874,7 +879,7 @@ describe("documentPane", () => {
     pane.revealLink("notes/new.md");
 
     const item = links(pane).querySelector<HTMLElement>('.inspector-link-item[data-path="notes/new.md"]');
-    expect(item?.querySelector(".inspector-link-toggle")?.getAttribute("aria-expanded")).toBe("true");
+    expect(item?.querySelector(".inspector-link")?.classList.contains("flash")).toBe(true);
   });
 
   it("selects and flashes a linked file's mentions in turn, from the first, never one in the title", async () => {
@@ -2500,7 +2505,6 @@ describe("Related passages", () => {
     expect(deps.contextMenu.open).toHaveBeenCalledWith(expect.objectContaining({ arg: { file: hit.path } }));
     typeAtEnd(pane.view, " updated");
     pane.spaceChanged();
-    deps.linksOneList.set(true);
     expect(q(list, ".inspector-related-hit")).toBe(first);
     expect(search).toHaveBeenCalledTimes(1);
     q(list, ".inspector-related-refresh").click();
@@ -2609,12 +2613,12 @@ describe("Backlinks", () => {
     await pane.setInput(songTab(), current);
     expect(getBacklinks).toHaveBeenCalledTimes(1);
     expect(getBacklinks).toHaveBeenLastCalledWith("notes/song.md");
-    await vi.waitFor(() => expect(links(pane).textContent).toContain("Backlinks from notes"));
+    await vi.waitFor(() => expect(links(pane).textContent).toContain("Backlinks"));
 
     typeAtEnd(pane.view, "more");
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(getBacklinks).toHaveBeenCalledTimes(1);
-    expect(links(pane).textContent).toContain("Backlinks from notes");
+    expect(links(pane).textContent).toContain("Backlinks");
 
     pane.spaceChanged();
     expect(getBacklinks).toHaveBeenCalledTimes(2);
@@ -2629,7 +2633,7 @@ describe("Backlinks", () => {
     await pane.setInput(songTab(), current);
     expect(getBacklinks).not.toHaveBeenCalled();
     land(true);
-    await vi.waitFor(() => expect(links(pane).textContent).toContain("Backlinks from notes"));
+    await vi.waitFor(() => expect(links(pane).textContent).toContain("Backlinks"));
   });
 
   it("drops an answer for a note no longer shown", async () => {

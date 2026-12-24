@@ -1,6 +1,6 @@
-/* The Links tab: a group per folder, spaced like the panel's sections, and in
-   each a row per linked file, styled like a search result's file row. A
-   target that names no file reads muted and does nothing. */
+/* The Links tab: its groups spaced like the panel's sections, and in each a
+   row per linked file, the file's name over its folder. A target that names
+   no file reads muted and does nothing. */
 .inspector-links,
 .inspector-link-groups {
   display: flex;
@@ -13,12 +13,12 @@
   flex-direction: column;
 }
 
-/* A row's line: its chevron, then the file. Pulled out by the chevron's own
-   inset, so the glyph lines up with the heading and only a hover background
-   overhangs. */
+/* A row's line: its chevron or that chevron's room, then the file. Pulled
+   out by the chevron's own inset, so the glyph lines up with the heading and
+   only a hover background overhangs. The chevron stays by the file's name. */
 .inspector-link-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   margin-inline: -4px;
 }
 
@@ -27,6 +27,10 @@
   flex: none;
   width: 20px;
   height: 20px;
+}
+
+.inspector-link-toggle {
+  margin-top: 1px;
 }
 
 .inspector-link-toggle > .disclosure {
@@ -88,6 +92,35 @@ button.inspector-link:hover,
   text-overflow: ellipsis;
 }
 
+/* The name over the folder, the icon and the count beside the name. */
+.inspector-link:has(> .inspector-link-text) {
+  align-items: flex-start;
+}
+
+.inspector-link:has(> .inspector-link-text) > .inspector-link-icon {
+  margin-top: calc((1lh - 1em) / 2);
+}
+
+.inspector-link-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The folder's path folds in the room its lead leaves it. */
+.inspector-link-place {
+  display: flex;
+  min-width: 0;
+}
+
+.inspector-link-place > .path-label {
+  min-width: 0;
+}
+
+.inspector-link-place .path-label-name {
+  color: inherit;
+}
+
 /* A file Pragma can't open, a step lighter, as in the tree. */
 .inspector-link.cant-open {
   color: var(--text-secondary);
@@ -98,54 +131,13 @@ button.inspector-link:hover,
   margin-inline-start: auto;
 }
 
-/* A row's folder in one list, right after its name: at the row's end,
-   beside the count, "notes 2" would read as one folder's name. */
+/* A related passage's folder, after its file's name. */
 .inspector-link-folder {
   flex: none;
   margin-inline-start: 2px;
 }
 
-/* The switch between folder groups and one list, a row chevron's box with
-   its margins pulled into the heading's line, so adding it moves no row. */
-.inspector-section-title:has(> .inspector-links-grouping) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.inspector-links-grouping {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin: -4px -4px -4px auto;
-}
-
-.inspector-links-grouping::before {
-  content: "";
-  width: 14px;
-  height: 14px;
-  background-color: currentColor;
-  mask: var(--icon-list) center / contain no-repeat;
-}
-
-.inspector-links-grouping[data-grouping="none"]::before {
-  mask-image: var(--icon-folder);
-}
-
-/* Beneath its row, indented to the file's name. */
-.inspector-link-description {
-  margin: 0 0 6px;
-  padding-inline-start: 20px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.inspector-link-description.empty {
-  font-style: italic;
-}
-
-/* A linking note's mentions, indented like a description: a line each, as
+/* A linking note's mentions, indented to the file's name: a line each, as
    Search shows a match, never past a few wrapped lines. */
 .inspector-link-mentions {
   display: flex;

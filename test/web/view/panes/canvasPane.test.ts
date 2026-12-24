@@ -26,12 +26,14 @@ import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts"
 import { setPresets } from "../../../../web/core/presets.ts";
 import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
+import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import type { MenuItem } from "../../../../web/services/menus.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
+import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -168,10 +170,16 @@ function setup(
     scheduleSave: vi.fn(),
     pendingContent: vi.fn((_path: string): string | undefined => undefined),
     flush: vi.fn(async () => true),
+    flushAll: vi.fn(async () => true),
     dialog: () => dialog,
     reviews: createThreadReviews(vi.fn()),
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
+    createLinksList,
+    describe: vi.fn(async () => undefined),
+    treeOrder: (paths: readonly string[]) => [...paths],
+    readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
+    focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fetchFonts: vi.fn(async () => ({ families })),
@@ -6331,5 +6339,129 @@ describe("a shape layer's settings", () => {
     expect(first(saved())).toMatchObject({ x: 10, y: 20, width: 200, height: 100 });
     drag(20, -40, true);
     expect(first(saved())).toMatchObject({ x: 10, y: 20, width: 220, height: 60 });
+  });
+});
+
+describe("a canvas's Links tab", () => {
+  const WARM = "/luts/warm.cube";
+  const FONT = "/fonts/Title.woff2";
+  const title: CanvasTextLayer = {
+    ...TEXT_DEFAULTS,
+    kind: "text",
+    name: "Title",
+    x: 0,
+    y: 0,
+    opacity: 1,
+    text: "Hi",
+    font: FONT,
+  };
+  const grade: CanvasAdjustmentLayer = { kind: "adjustment", name: "Grade", opacity: 1, filter: "lut", lut: WARM };
+  const own = layer({ name: "Own", src: "poster.canvas/own.png" });
+  const links = (pane: CanvasPane) =>
+    [...(pane.links?.querySelectorAll(".inspector-section") ?? [])].map((section) => [
+      section.querySelector(".inspector-section-title")?.textContent,
+      ...[...section.querySelectorAll(".inspector-link-name")].map((name) => name.textContent),
+    ]);
+  const picked = (pane: CanvasPane) =>
+    pane.controls?.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent;
+  const opened = async (layers: CanvasLayer[], images: Record<string, CanvasLayerImage> = BOTH) => {
+    const canvas = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), images, undefined, {
+      fonts: { [FONT]: { path: "fonts/Title.woff2", version: "f1" } },
+      luts: { [WARM]: { path: "luts/warm.cube", version: "l1" } },
+    });
+    await canvas.open();
+    return canvas;
+  };
+
+  it("lists the images, fonts and LUT files outside the canvas, and what is missing", async () => {
+    const { pane } = await opened([title, grade, TOP, own, layer({ name: "Gone", src: "art/gone.png" })], {
+      ...BOTH,
+      "poster.canvas/own.png": { path: "poster.canvas/own.png", version: "o1", owned: true },
+    });
+    expect(links(pane)).toEqual([
+      ["Links to", "top", "Title.woff2", "warm"],
+      ["Not found", "art/gone.png"],
+    ]);
+  });
+
+  it("follows the layers, and keeps its rows through an edit that changes no link", async () => {
+    const { pane } = await opened([TOP, UNDER]);
+    const row = pane.links?.querySelector(".inspector-link");
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    expect(links(pane)).toEqual([["Links to", "under"]]);
+    pane.keyEdit("undo");
+    expect(links(pane)).toEqual([["Links to", "top", "under"]]);
+    const kept = pane.links?.querySelector(".inspector-link");
+    expect(kept).not.toBe(row);
+    pane.addText();
+    expect(pane.links?.querySelector(".inspector-link")).toBe(kept);
+  });
+
+  it("dims the tab with nothing to list, and empties once the canvas closes", async () => {
+    const { pane } = await opened([TOP]);
+    const list = pane.links as HTMLElement;
+    expect(list.hasAttribute("data-empty")).toBe(false);
+    pane.clearInput();
+    expect(links(pane)).toEqual([]);
+    expect(list.hasAttribute("data-empty")).toBe(true);
+  });
+
+  it("opens a file where the click asks, and the shared menu on a right-click", async () => {
+    const { pane, deps } = await opened([TOP]);
+    const row = pane.links?.querySelector<HTMLElement>("button.inspector-link");
+    row?.click();
+    expect(deps.openPath).toHaveBeenCalledWith("art/top.png", expect.objectContaining({ place: undefined }));
+    row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(deps.contextMenu.open).toHaveBeenCalledWith(
+      expect.objectContaining({ menu: LINKED_FILE_MENU, arg: { file: "art/top.png" } }),
+    );
+  });
+
+  it("lists the notes linking to the canvas, once saves have landed, and opens one at its mention", async () => {
+    const mention = { line: 3, text: "see [[poster]]", at: 6, length: 6 };
+    const canvas = setup(newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH), BOTH);
+    const { pane, deps } = canvas;
+    deps.readBacklinks.mockImplementation(async () => [{ path: "notes/a.md", mentions: [mention] }]);
+    await canvas.open();
+    await vi.waitFor(() => expect(links(pane)).toContainEqual(["Backlinks", "a"]));
+    expect(deps.flushAll).toHaveBeenCalledTimes(1);
+    expect(deps.readBacklinks).toHaveBeenCalledWith(PATH);
+
+    pane.spaceChanged?.();
+    expect(deps.readBacklinks).toHaveBeenCalledTimes(2);
+    expect(deps.flushAll).toHaveBeenCalledTimes(1);
+
+    pane.links
+      ?.querySelector('.inspector-link[data-tooltip="notes/a.md"]')
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(deps.contextMenu.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ menu: LINKED_FROM_MENU, arg: { file: "notes/a.md", target: PATH } }),
+    );
+
+    const revealLine = vi.fn();
+    deps.focusedDocumentPane.mockReturnValue({ path: () => "notes/a.md", revealLine });
+    pane.links?.querySelector<HTMLElement>(".inspector-link-mention")?.click();
+    await vi.waitFor(() => expect(revealLine).toHaveBeenCalledWith(3, "poster", 6));
+    expect(deps.openPath).toHaveBeenCalledWith("notes/a.md");
+  });
+
+  it("reveals the topmost layer using a file on the stage, opening the group it sits in", async () => {
+    const sized = { ...UNDER, width: 20, height: 20 };
+    const group: CanvasGroup = { kind: "group", name: "Group", opacity: 1, isolation: "isolate", layers: [sized] };
+    const { pane, group: chrome } = await opened([TOP, group, { ...sized, name: "Lower" }]);
+    pane.revealFile("art/under.png");
+    expect(picked(pane)).toBe("Under");
+    expect(chrome.showControls).not.toHaveBeenCalled();
+  });
+
+  it("reveals a layer the stage draws nothing of in the Layers list", async () => {
+    const { pane, group } = await opened([TOP, grade, { ...UNDER, hidden: true }]);
+    pane.revealFile("luts/warm.cube");
+    expect(picked(pane)).toBe("Grade");
+    expect(group.showControls).toHaveBeenCalledTimes(1);
+    pane.revealFile("art/under.png");
+    expect(picked(pane)).toBe("Under");
+    expect(group.showControls).toHaveBeenCalledTimes(2);
   });
 });

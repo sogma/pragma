@@ -11,6 +11,7 @@ import { COPY_PATH, COPY_PRAGMA_URL, COPY_SYSTEM_PATH, installCopyPath } from ".
 import { ROW_MENU } from "../../web/lib/dataGrid.ts";
 import { CLEAR_CHIP, FILE_CHIP_MENU, REMOVE_CHIP } from "../../web/lib/fileChip.ts";
 import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
+import { LINKED_FILE_MENU } from "../../web/lib/linkMenus.ts";
 import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
@@ -489,6 +490,42 @@ describe("editor area", () => {
     heard.mockClear();
     await tabs.openEntry("b.md");
     expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("offers a file's layer from a canvas's Links row, and the text naming it from a note's", async () => {
+    const harness = await setup();
+    const { tabs, area, commands, menus, workspace } = harness;
+    const revealFile = vi.fn();
+    harness.panes.register({
+      kind: "canvas",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: () =>
+        ({
+          kind: "canvas",
+          element: document.createElement("div"),
+          setInput: async () => undefined,
+          clearInput: () => undefined,
+          title: () => "a",
+          dispose: () => undefined,
+          path: () => "art/a.canvas.html",
+          isOpen: () => true,
+          revealFile,
+        }) as unknown as EditorPane,
+    });
+    const arg = { file: "art/sky.png" };
+    const context = () => ({ tab: workspace.activeTab(), pane: area.focusedPane() });
+    const reveals = () =>
+      menus
+        .resolve(LINKED_FILE_MENU, context(), arg)
+        .map(({ label }) => label)
+        .filter((label) => label.startsWith("Reveal"));
+
+    await tabs.openEntry("a.md");
+    expect(reveals()).toEqual(["Reveal in editor"]);
+    await tabs.openEntry("art/a.canvas.html");
+    expect(reveals()).toEqual(["Reveal in canvas"]);
+    commands.run("canvas.revealFile", context(), arg);
+    expect(revealFile).toHaveBeenCalledWith("art/sky.png");
   });
 
   it("flashes the tab a run opens beside, and leaves the user's strip focused", async () => {

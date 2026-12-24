@@ -2741,3 +2741,34 @@ test("switches to Infinite in Canvas Size, grows as a layer is dragged past its 
   await expect.poll(text, { timeout: 10_000 }).not.toContain("data-extent");
   expect(await text()).toContain('data-width="35" data-height="40"');
 });
+
+test("lists a canvas's linked files and the notes linking to it, reveals a file's layer and opens a note at its link", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/notes/plan.md`, `# Plan\n\nThe [[/${canvasPath}|poster]] is due.\n`);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await page.locator("#inspector-tab-links").click();
+  const links = page.locator("#inspector-links");
+  const names = links.locator(".inspector-link-name");
+  await expect(names).toHaveText(["dot", "side", "plan"]);
+  await expect(links.locator(".inspector-link-place")).toHaveText([
+    `/${folder}/art/`,
+    `/${folder}/art/`,
+    `/${folder}/notes/`,
+  ]);
+
+  await names.filter({ hasText: "side" }).click({ button: "right" });
+  await page.getByText("Reveal in canvas", { exact: true }).click();
+  await expect(page.locator(".canvas-layer-row[aria-selected='true'] .canvas-layer-name")).toHaveText("Side");
+  await expect(page.locator(".editor-canvas .canvas-stage")).toBeFocused();
+  await expect(links).toBeVisible();
+
+  await links.locator(".inspector-link-item", { hasText: "plan" }).locator(".inspector-link-toggle").click();
+  await links.locator(".inspector-link-mention").click();
+  await expect(page.locator(".editor-group-tabs .editor-tab.active")).toContainText("plan");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster");
+});

@@ -682,7 +682,7 @@ async function main(): Promise<void> {
     }),
   );
   const lazy = { tabs: () => tabs, dialog: () => dialog };
-  editorPanes.register(canvasPane(commands, menus, { ...dataPaneDeps, ...lazy, keybindings, saveQueue }));
+  editorPanes.register(canvasPane(commands, menus, { ...documentPaneDeps, ...dataPaneDeps, ...lazy, keybindings }));
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
   editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, treeActions: space.treeActions, formats }));
   editorPanes.register(emptyPane({ menus, commands }));

@@ -694,14 +694,19 @@ export function holdsDocumentType(folder: string, type: DocumentType): boolean {
   return listingOf(folder)?.files.some((file) => isWithin(within, file) && documentTypeFor(file) === type) ?? false;
 }
 
-/** What a document links to: each file it names, once, in order of first
- * mention, with where it names it and, when worth showing, how often; then
+/** What a document links to, as the Links tab lists it: each file it names,
+ * once, in order of first mention and, when worth showing, how often; then
  * the targets that name no file, as written, and those pointing into a root
  * whose listing is still to land, which can't be told either way. */
-export interface DocumentLinks {
-  found: { path: string; count?: number; mentions: { from: number; to: number }[] }[];
+export interface ListedLinks {
+  found: { path: string; count?: number }[];
   missing: string[];
   pending?: string[];
+}
+
+/** A text document's links, each file with where the text names it. */
+export interface DocumentLinks extends ListedLinks {
+  found: { path: string; count?: number; mentions: { from: number; to: number }[] }[];
 }
 
 /** A Markdown document's links, as the protocol reads a note's, mentions as

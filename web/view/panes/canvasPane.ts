@@ -71,6 +71,7 @@ import { plainVignette, type Vignette, type VignetteFrame } from "../../../src/p
 import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
 import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
+  type BacklinkMention,
   type CanvasFontsResponse,
   type CanvasImagesResponse,
   canvasPictureUrl,
@@ -80,6 +81,7 @@ import {
   fetchCanvasTextOutlines,
   fetchFile,
   fetchFileRaw,
+  getBacklinks,
   postCanvasImport,
   postUploadFile,
   rawFileUrl,
@@ -103,6 +105,7 @@ import {
   replaceAt,
   samePath,
 } from "../../core/canvasLayerTree.ts";
+import { canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { onLibraryRows } from "../../core/libraries.ts";
 import {
   carriesDesktopFiles,
@@ -178,6 +181,7 @@ import { flash } from "../../lib/flash.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
+import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
 import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
@@ -204,6 +208,7 @@ import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../se
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
+import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
 import {
   MANAGE_PRESETS,
@@ -218,11 +223,13 @@ import {
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import { canvasToolsColumn, lastCanvasSize, type Setting } from "../../services/settings.ts";
-import type { Tabs } from "../../services/tabs.ts";
+import type { PlacedOpenOptions, Tabs } from "../../services/tabs.ts";
 import type { PendingKind, ThreadReviews } from "../../services/threadReviews.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
+import type { createLinksList, LinksListDeps } from "../linksList.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
+import type { DocumentPane } from "./documentPane.ts";
 
 type CanvasFormat = typeof import("../../../src/protocol/canvasFile.ts");
 let formatModule: Promise<CanvasFormat> | undefined;
@@ -518,11 +525,19 @@ export interface CanvasPaneDeps {
   pendingContent(path: string): string | undefined;
   /** Writes `path`'s pending save now; false while it is still unwritten. */
   flush(path: string): Promise<boolean>;
+  /** Writes every pending save now, another document's included. */
+  flushAll: LinkedFromDeps["flush"];
   dialog(): DialogService;
   /** The thread whose pending set changes the open canvas. */
   reviews: Pick<ThreadReviews, "owner" | "thread" | "subscribe">;
   contextMenu: PickerMenus;
-  openPath(path: string): void;
+  openPath(path: string, options?: PlacedOpenOptions): Promise<void> | void;
+  /** The Links tab's list, injected because a view never imports another. */
+  createLinksList: typeof createLinksList;
+  describe: LinksListDeps["describe"];
+  treeOrder: LinksListDeps["treeOrder"];
+  readBacklinks: LinkedFromDeps["read"];
+  focusedDocumentPane(): Pick<DocumentPane, "path" | "revealLine"> | undefined;
   /** Opens a picker of the space's images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** Opens a picker of the space's font files under `anchor`. */
@@ -556,6 +571,8 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   path(): string | undefined;
   /** The canvas as a view outside the pane reads it. */
   readonly reader: CanvasReader;
+  /** Selects the topmost layer using the file at `file` and shows it. */
+  revealFile(file: string): void;
   /** Shows a line of the assistant's change to the canvas. */
   showProposalLine: CanvasProposals["showLine"];
   /** Whether a canvas is open and read, read-only or not. */
@@ -607,13 +624,18 @@ export interface CanvasPaneWiring {
   tabs(): Pick<Tabs, "openSpacePath">;
   commandContext(): CommandContext;
   metadataProperties(): MetadataProperties;
+  createLinksList: CanvasPaneDeps["createLinksList"];
+  describe: CanvasPaneDeps["describe"];
+  treeOrder: CanvasPaneDeps["treeOrder"];
+  focusedDocumentPane: CanvasPaneDeps["focusedDocumentPane"];
 }
 
 export function canvasPane(
   commands: Pick<CommandRegistry, "register" | "run">,
   menus: Pick<MenuRegistry, "register">,
-  { keybindings, saveQueue, dialog, reviews, contextMenu, tabs, commandContext, metadataProperties }: CanvasPaneWiring,
+  wiring: CanvasPaneWiring,
 ): EditorPaneDescriptor {
+  const { keybindings, saveQueue, dialog, reviews, contextMenu, tabs, commandContext, metadataProperties } = wiring;
   const canvasOf = (pane: EditorPane | undefined) => (isCanvasPane(pane) ? pane : undefined);
   const keyEdits: { id: string; label: string; edit: CanvasKeyEdit; keys: string[] }[] = [
     { id: "canvas.undo", label: "Undo", edit: "undo", keys: ["Mod+Z"] },
@@ -729,10 +751,16 @@ export function canvasPane(
         settledRevision: (path) => saveQueue.settledRevision(path),
         pendingContent: (path) => saveQueue.pendingContent(path),
         flush: (path) => saveQueue.flush(path),
+        flushAll: () => saveQueue.flush(),
         dialog,
         reviews,
         contextMenu,
-        openPath: (path) => void tabs().openSpacePath(path),
+        openPath: (path, options) => tabs().openSpacePath(path, options),
+        createLinksList: wiring.createLinksList,
+        describe: wiring.describe,
+        treeOrder: wiring.treeOrder,
+        readBacklinks: getBacklinks,
+        focusedDocumentPane: wiring.focusedDocumentPane,
         loadFile: fetchFile,
         fetchImages: fetchCanvasImages,
         importImage: postCanvasImport,
@@ -5532,7 +5560,7 @@ export function createCanvasPane(
     const linked = el("button", "canvas-linked");
     linked.type = "button";
     linked.append(createPathLabel(file, pathNames, { type: "file" }));
-    linked.addEventListener("click", () => deps.openPath(file));
+    linked.addEventListener("click", () => void deps.openPath(file));
     return field("Linked", linked);
   }
 
@@ -5748,6 +5776,89 @@ export function createCanvasPane(
     appendMetaRow(info.body, "Linked", linked);
   }
 
+  // ---- Links ----
+
+  const links = deps.createLinksList({
+    open: (file, from, place) => void deps.openPath(file, { from, place }),
+    showMenu: (file, at) =>
+      deps.contextMenu.open({ menu: LINKED_FILE_MENU, arg: { file }, at, ariaLabel: "Link actions" }),
+    showLinkingMenu: (file, at) =>
+      deps.contextMenu.open({
+        menu: LINKED_FROM_MENU,
+        arg: { file, target: path },
+        at,
+        ariaLabel: "Linking note actions",
+      }),
+    openMention: (file, mention) => void openMention(file, mention),
+    document: () => path,
+    // Related passages are a note's.
+    note: () => undefined,
+    openPassage: () => undefined,
+    describe: deps.describe,
+    treeOrder: deps.treeOrder,
+  });
+  const linkedFrom = createLinkedFrom({
+    read: deps.readBacklinks,
+    flush: deps.flushAll,
+    shown: () => path,
+    changed: () => drawLinks(),
+  });
+  const files = () => ({ images, fonts, luts });
+
+  // The rows are built again only when they changed, unless `fresh`: a canvas
+  // redraws at each step of a slider, and new rows would drop the focus and
+  // the pointer's hover.
+  let listed = "";
+  function drawLinks(fresh = false): void {
+    const linked = canvasLinks(keptNodes(), files());
+    const from = linkedFrom.answerFor(path);
+    const now = JSON.stringify([path, linked, from]);
+    if (!fresh && now === listed) return;
+    listed = now;
+    links.render(linked, [], from);
+  }
+
+  // The note opens in this group, in place of the canvas. The mention is
+  // selected after the tab's own scroll restoration, on its first frame.
+  async function openMention(file: string, { line, text, at, length }: BacklinkMention): Promise<void> {
+    await deps.openPath(file);
+    requestAnimationFrame(() => {
+      const note = deps.focusedDocumentPane();
+      if (note?.path() === file) note.revealLine(line, text.slice(at, at + length), at);
+    });
+  }
+
+  // A layer the stage draws nothing of, an adjustment or a hidden one, shows
+  // in the Layers list instead.
+  function revealFile(file: string): void {
+    const use = layerUsing(keptNodes(), files(), file);
+    if (!use) return;
+    select(use.at, use.adjust === undefined ? undefined : { adjust: use.adjust });
+    const layer = selectedLayer();
+    const bounds = layer && drawnSelection(layer) && boundsOf(layer, use.at);
+    if (bounds) {
+      panInto(bounds);
+      stage.focus({ preventScroll: true });
+      return;
+    }
+    sections.list = true;
+    applySections();
+    group.showControls();
+    revealRow();
+    const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row) flash(row);
+  }
+
+  // Centers `bounds` when all of it is out of view.
+  function panInto({ left, top, right, bottom }: DOMRect): void {
+    const start = stagePoint({ x: left, y: top });
+    const end = stagePoint({ x: right, y: bottom });
+    const { width, height } = stage.getBoundingClientRect();
+    if (end.x > 0 && end.y > 0 && start.x < width && start.y < height) return;
+    const next = { ...view, x: view.x + (width - start.x - end.x) / 2, y: view.y + (height - start.y - end.y) / 2 };
+    void panZoom.setViewport(next, { duration: 200 });
+  }
+
   // ---- Tools ----
 
   // A tool's key, or a button in the column, opens the column when shut.
@@ -5883,6 +5994,7 @@ export function createCanvasPane(
     drawList();
     drawSettings();
     drawInfo();
+    drawLinks();
     drawReadout();
     showTools(false);
   }
@@ -6035,6 +6147,8 @@ export function createCanvasPane(
       fitted = true;
     }
     draw();
+    drawLinks(true);
+    linkedFrom.ask(file.path);
     showProperties();
     if (fitted) fitCanvas();
     if (opened) reading.opened();
@@ -6179,6 +6293,7 @@ export function createCanvasPane(
     element,
     inspector: info.section,
     controls: layersPart,
+    links: links.element,
     properties: properties.section,
     async setInput(tab: Tab, ctx: OpenContext, prefetched?: FileResponse) {
       if (tab.kind !== "canvas") return;
@@ -6230,6 +6345,8 @@ export function createCanvasPane(
     spaceChanged() {
       filesDue = standIn !== undefined;
       void refreshImages();
+      drawLinks(true);
+      if (path) linkedFrom.ask(path);
       proposals.spaceChanged();
     },
     toolbarChange: proposals.controls,
@@ -6253,6 +6370,7 @@ export function createCanvasPane(
     keyEdit,
     holdsToolKeys,
     pickTool,
+    revealFile,
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
     showProposalLine: proposals.showLine,
@@ -6274,6 +6392,7 @@ export function createCanvasPane(
       window.clearTimeout(rescaling);
       window.clearTimeout(nameWait);
       reading.dispose();
+      links.dispose();
       lutStage.dispose();
       guides.dispose();
       textInk.prune();
