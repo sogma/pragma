@@ -2095,6 +2095,35 @@ describe("runChatOn", () => {
     expect(result.changes).toMatchObject([{ kind: "edit", before: second, revision: revisionOf(second) }]);
   });
 
+  it("shares line ranges across the open document and file readers until the text changes", async () => {
+    const first = "Low tide. ".repeat(160);
+    const second = "High tide. ".repeat(160);
+    await writeFile(notePath, first);
+    const current = { toolCall: { name: "read_current_document", input: { endLine: 1 } } };
+    const file = { toolCall: { name: "read_space_file", input: { path: "note.md", startLine: 1, endLine: 1 } } };
+    const model = scripted([
+      current,
+      file,
+      { ...file, before: () => writeFile(notePath, second) },
+      current,
+      { ...current, before: () => writeFile(notePath, first) },
+      { toolCall: { name: "edit_current_document", input: { newContent: "Done." } } },
+      { text: "Done." },
+    ]);
+    const activity = trackActivity();
+    const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Edit it.", {
+      activity,
+    });
+
+    expect(toolOutput(model, 1)).toBe(first);
+    for (const step of [2, 4]) expect(toolOutput(model, step)).toMatch(/same text.*line range.*open document/i);
+    expect(toolOutput(model, 3)).toBe(second);
+    expect(toolOutput(model, 5)).toBe(first);
+    expect(toolOutput(model, 6)).toContain("read the whole document first");
+    expect(activity.read).toHaveBeenCalledTimes(5);
+    expect(result.changes).toBeUndefined();
+  });
+
   it("distinguishes a repeated line range from a whole read and shows each changed revision in full", async () => {
     const first = `June. ${"A long line. ".repeat(200)}`;
     const second = first.replace("June", "July");
@@ -4378,6 +4407,26 @@ describe("runChatOn", () => {
       await runChatOn(model, spaceRoot, openNote(), [], "Check the notes.", { attached: [{ path: NOTE }] });
       for (const step of [1, 2]) expect(toolOutput(model, step)).toMatch(/same text.*attachment/i);
       for (const step of [3, 4]) expect(toolOutput(model, step)).toBe(`There's no file at ${NOTE} in the space.`);
+    });
+
+    it("returns the open library range in full after the other reader loses access", async () => {
+      give("read-only");
+      const text = "A long tunnel shot. ".repeat(100);
+      await writeFile(path.join(library, "day 1", "notes.md"), `Title\n${text}`);
+      const file = { name: "read_space_file", input: { path: NOTE, startLine: 2 } };
+      const current = { name: "read_current_document", input: { startLine: 2 } };
+      const model = scripted([
+        { toolCall: file },
+        { toolCall: current },
+        { toolCall: current, before: async () => give("none") },
+        { toolCall: file, before: async () => give("read-only") },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, openNote(), [], "Check the notes.");
+      expect(toolOutput(model, 1)).toBe(text);
+      expect(toolOutput(model, 2)).toMatch(/same text.*line range.*open document/i);
+      expect(toolOutput(model, 3)).toBe(`There's no file at ${NOTE} in the space.`);
+      expect(toolOutput(model, 4)).toBe(text);
     });
 
     it("reads an open note in a library it may only read, and offers no edit to it", async () => {

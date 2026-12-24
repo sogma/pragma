@@ -29,18 +29,23 @@ const READS = new Set([
 const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
 const currentDocument = readKey("read_current_document", {});
 
-function readRequest({ toolName: name, input }: ToolCallPart) {
+function documentRequest(
+  name: string,
+  { startLine, endLine, ...source }: { startLine?: number; endLine?: number },
+  currentFile?: string,
+) {
+  const file = readKey(name, source);
+  const key = file === currentDocument && currentFile ? currentFile : file;
+  // A range can cover every line without authorizing edits or matching
+  // a whole attachment. Only default its start once a bound is present.
+  if (startLine === undefined && endLine === undefined) return { key };
+  return { key: JSON.stringify([key, startLine ?? 1, endLine]), target: "line range" };
+}
+
+function readRequest({ toolName: name, input }: ToolCallPart, currentFile?: string) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { key: readKey(name, input) };
-  // Only default the start of a bounded range. A whole read authorizes
-  // edits even when a range from line one returns the same text.
-  if (
-    (name === "read_current_document" || name === "read_space_file") &&
-    "endLine" in input &&
-    typeof input.endLine === "number" &&
-    !("section" in input)
-  ) {
-    const { endLine, ...source } = input;
-    return { key: readKey(name, { startLine: 1, ...source, endLine }), target: "line range" };
+  if ((name === "read_current_document" || name === "read_space_file") && !("section" in input)) {
+    return documentRequest(name, input, currentFile);
   }
   const passage = PASSAGE_READS.has(name);
   const args = passage ? passageWithDefaults(input) : input;
@@ -108,10 +113,7 @@ export function compactToolResults(
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
     if (call?.toolName !== part.toolName) return;
-    // Only exact whole reads share a key. A section or range can happen
-    // to contain the entire file without counting as a whole read.
-    const { key: request, target } = readRequest(call);
-    const key = request === currentDocument && documents.currentFile ? documents.currentFile : request;
+    const { key, target } = readRequest(call, documents.currentFile);
     const output = largeRead(part);
     if (!output || (part.toolName === "read_webpage" && keepFullWebReads?.has(part.toolCallId))) {
       latest.delete(key);
@@ -153,7 +155,10 @@ export function compactToolResults(
       const request = alias ? `for this ${alias}` : "with these arguments";
       text = `Same text as the last full response to ${part.toolName} ${request}.`;
     } else if (source) {
-      text = "Same text as the last full read of the open document.";
+      text =
+        alias === "line range"
+          ? "Same text as the last full response for this line range in the open document."
+          : "Same text as the last full read of the open document.";
     } else return part;
     return output.type === "text"
       ? { ...part, output: { ...output, value: text } }

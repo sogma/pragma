@@ -29,17 +29,22 @@ it("keeps parallel results paired with their calls and only shortens identical r
   expect(results[2].output).toEqual({ type: "text", value: text });
 });
 
-it("shares only whole reads of the open file in the order parallel results appear", () => {
+it("shares whole reads and matching ranges of the open file in the order parallel results appear", () => {
   const current: ToolCallPart = { type: "tool-call", toolCallId: "a", toolName: "read_current_document", input: {} };
   const file = call("b", "one.md");
+  const range = { ...current, toolCallId: "c", input: { startLine: 1 } };
   const calls = [
     current,
     file,
-    call("c", "two.md"),
-    { ...current, toolCallId: "d", input: { startLine: 1 } },
+    range,
+    call("d", "two.md"),
     { ...file, toolCallId: "e", input: { path: "one.md", section: "Draft" } },
+    { ...file, toolCallId: "f", input: { path: "two.md", startLine: 1 } },
+    { ...file, toolCallId: "g", input: { path: "one.md", endLine: 1 } },
+    { ...file, toolCallId: "h", input: { path: "one.md", startLine: 2 } },
+    { ...file, toolCallId: "i", input: { startLine: 1, path: "one.md" } },
   ];
-  const results = [file, current, ...calls.slice(2)].map(result);
+  const results = [file, current, ...calls.slice(3), range].map(result);
   const messages: ModelMessage[] = [
     { role: "assistant", content: calls },
     { role: "tool", content: results },
@@ -48,8 +53,13 @@ it("shares only whole reads of the open file in the order parallel results appea
   expect(reply.content).toEqual([
     results[0],
     { ...results[1], output: { type: "text", value: expect.stringMatching(/same text.*open document/i) } },
-    ...results.slice(2),
+    ...results.slice(2, -1),
+    {
+      ...results.at(-1),
+      output: { type: "text", value: expect.stringMatching(/same text.*line range.*open document/i) },
+    },
   ]);
+  expect(compactToolResults(messages, messages)).toEqual(messages);
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
