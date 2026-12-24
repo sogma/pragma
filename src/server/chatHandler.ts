@@ -89,6 +89,7 @@ import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasP
 import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex } from "./chatAttachments.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
+import { compactToolResults } from "./chatToolResults.ts";
 import { deferredChatTools } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -2477,7 +2478,8 @@ export async function runChatOn(
       stopWhen: isStepCount(MAX_CHAT_STEPS),
       messages,
       // An override carries forward, so each image is added once.
-      prepareStep: ({ messages: stepMessages, stepNumber, steps }) => {
+      prepareStep: ({ messages, responseMessages, stepNumber, steps }) => {
+        const stepMessages = compactToolResults(messages, responseMessages);
         const images = imagesForNextStep;
         imagesForNextStep = [];
         const content = images.flatMap((image) => [

@@ -89,6 +89,8 @@ In the local editor, **Generate Text** can use Claude Code and Codex with a sepa
 
 Built-in chat sends space rules and project context before the editor selection so providers can reuse that part of the prompt when you switch tabs or select different text. Pragma checks the files and permissions again on every turn.
 
+If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
+
 To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted tools. The assistant can load omitted tools during the reply, which can add a model call.
 
 In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.

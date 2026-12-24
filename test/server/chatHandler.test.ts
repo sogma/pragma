@@ -750,11 +750,17 @@ describe("runChatOn", () => {
     });
 
     it("keeps the instructions and tools the same for the last step, and marks no message", async () => {
-      const looping = Array.from({ length: 24 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
-      const model = scripted([...looping, { text: "Done." }]);
+      const text = "A line of the report.\n".repeat(100);
+      await writeFile(notePath, text);
+      const read = { toolCall: { name: "read_space_file", input: { path: "note.md" } } };
+      const looping = Array.from({ length: 21 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const model = scripted([read, read, ...looping, read, { text: "Done." }]);
       await runChatOn(model, spaceRoot, { view: "none" }, [], "look around");
 
       const [before, last] = model.doStreamCalls.slice(23);
+      expect(toolOutput(model, 1)).toBe(text);
+      expect(toolOutput(model, 2)).toMatch(/same text/i);
+      expect(last.prompt.at(-2)).toMatchObject({ content: [{ output: { value: toolOutput(model, 2) } }] });
       expect(last.prompt[0]).toEqual(before.prompt[0]);
       expect(last.tools).toEqual(before.tools);
       expect(bare(last.prompt).slice(0, before.prompt.length)).toEqual(bare(before.prompt));
@@ -1796,6 +1802,40 @@ describe("runChatOn", () => {
       "Nothing was proposed: read the whole document first, with read_current_document and no line " +
         "numbers, so your edit is based on all of it.",
     );
+  });
+
+  it("distinguishes a repeated line range from a whole read and shows each changed revision in full", async () => {
+    const first = `June. ${"A long line. ".repeat(200)}`;
+    const second = first.replace("June", "July");
+    await writeFile(notePath, first);
+    const range = { toolCall: { name: "read_current_document", input: { startLine: 1, endLine: 1 } } };
+    const whole = { toolCall: { name: "read_current_document", input: {} } };
+    const edit = { toolCall: { name: "edit_current_document", input: { newContent: "Done." } } };
+    const model = scripted([
+      range,
+      range,
+      edit,
+      whole,
+      whole,
+      { ...whole, before: () => writeFile(notePath, second) },
+      { ...whole, before: () => writeFile(notePath, first) },
+      edit,
+      { text: "Done." },
+    ]);
+    const activity = trackActivity();
+    const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Edit it.", {
+      activity,
+    });
+
+    expect(toolOutput(model, 1)).toBe(first);
+    expect(toolOutput(model, 2)).toMatch(/same text/i);
+    expect(toolOutput(model, 3)).toContain("read the whole document first");
+    expect(toolOutput(model, 4)).toBe(first);
+    expect(toolOutput(model, 5)).toMatch(/same text/i);
+    expect(toolOutput(model, 6)).toBe(second);
+    expect(toolOutput(model, 7)).toBe(first);
+    expect(activity.read).toHaveBeenCalledTimes(6);
+    expect(result.changes).toMatchObject([{ kind: "edit", before: first, revision: revisionOf(first) }]);
   });
 
   it("records a create proposal without writing anything", async () => {

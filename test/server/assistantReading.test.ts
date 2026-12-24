@@ -127,9 +127,31 @@ describe("finding and reading files", () => {
     expect(answers[3]).toContain("Fresh words");
   });
 
+  it("shortens an identical reread but returns the full staged revision for the next edit", async () => {
+    const original = `${"First scene. ".repeat(200)}June. ${"Last scene. ".repeat(200)}`;
+    const staged = original.replace("June", "July");
+    const fixture = await assistantFixture({ [plan]: original });
+    const { answers } = await ask(fixture, [
+      readFile(plan),
+      readFile(plan),
+      editFile(plan, staged),
+      readFile(plan),
+      editFile(plan, "Final draft."),
+    ]);
+    expect(answers[0]).toBe(original);
+    expect(answers[1]).toMatch(/same text/i);
+    expect(answers[1]?.length).toBeLessThan(300);
+    expect(answers[2]).toContain("Staged");
+    expect(answers[3]).toBe(staged);
+    expect(answers[4]).toContain("Staged");
+    expect(fixture.activity.read).toHaveBeenCalledTimes(3);
+    expect(fixture.backend.working().readText(plan)).toBe("Final draft.");
+  });
+
   it("refuses every read once the thread is out of reach, or may no longer read the whole space", async () => {
     for (const left of [undefined, { read: ["Notes"], edit: ["Notes"] }]) {
-      const fixture = await assistantFixture();
+      const original = "kept draft. ".repeat(400);
+      const fixture = await assistantFixture({ [plan]: original });
       const revoked = () => {
         fixture.grants.current = left;
       };
@@ -140,9 +162,10 @@ describe("finding and reading files", () => {
         call("search_space_files", { query: "kept" }),
         call("read_generations"),
       ]);
-      expect(answers[0]).toContain("kept");
+      expect(answers[0]).toBe(original);
       for (const answer of answers.slice(1)) {
         expect(answer).toContain("Request refused (denied)");
+        expect(answer).not.toContain("kept draft.");
         // Told no more than that, a model has said the user declined.
         expect(answer).toContain("Pragma refused this, not the user.");
       }
