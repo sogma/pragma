@@ -73,7 +73,7 @@ function sessionOptions(currentValue = loaded ? alternate : defaultId, currentMo
         { value: alternate, name: "GPT-6 Luna" },
       ]
     : [
-        { value: defaultId, name: "Default", description: mode === "otherDefault" ? "Sonnet 4.6" : "Sonnet" },
+        { value: defaultId, name: "Default", description: "Sonnet" },
         { value: "sonnet", name: "Sonnet 5.5" },
         { value: alternate, name: "Opus 4.8", description: "private metadata" },
       ];

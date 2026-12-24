@@ -58,7 +58,7 @@ describe("global default text model", () => {
     const served = createServedSpace(first);
     const codex = { available: () => true, run: vi.fn() };
     const app = spaceRoutes(served, { ...local, codex, editorSandbox: true });
-    const model = agentModelRef("codex");
+    const model = agentModelRef("codex", "gpt");
     const body = { space, model };
     expect((await post(app(), body, { origin: "https://elsewhere.invalid" })).status).toBe(403);
     expect((await post(app(), body, { "sec-fetch-site": "same-site" })).status).toBe(403);
@@ -66,7 +66,7 @@ describe("global default text model", () => {
     expect((await post(app(), body, {}, "?agent=codex")).status).toBe(400);
     expect((await post(app(), { ...body, extra: true })).status).toBe(400);
     expect((await post(app(), { model })).status).toBe(400);
-    for (const invalid of [null, 5, "/acp/bogus/default", "/acp/codex/", "/acp/codex", "/acp/codex/line\nbreak"]) {
+    for (const invalid of [null, 5, "/acp/bogus/model", "/acp/codex/", "/acp/codex", "/acp/codex/line\nbreak"]) {
       expect((await post(app(), { space, model: invalid })).status).toBe(400);
     }
     served.switchTo(tempSpace());
@@ -98,20 +98,20 @@ describe("global default text model", () => {
         ...(agent === "codex" ? { codex: host } : { claudeCode: { ...host, subscription: true as const } }),
       };
       const app = createSpaceApiRoutes(root, undefined, options);
-      const fallback = { space, model: agentModelRef(agent) };
       const named = (model: string) => ({ space, model: agentModelRef(agent, model) });
+      const fallback = named("tier/model");
       expect((await post(app, fallback)).status).toBe(204);
       expect(await read(app)).toMatchObject({ textDefault: fallback.model, agentSpace: space });
       expect((await (await app.request("/api/models")).json()).defaultModel).toBe(fallback.model);
-      expect((await post(app, named("tier/model"))).status).toBe(204);
+      expect((await post(app, named("default"))).status).toBe(409);
       expect((await post(app, named("other"))).status).toBe(409);
       expect((await post(app, named("unknown"))).status).toBe(409);
-      expect((await post(app, { space, model: agentModelRef("claude-code") })).status).toBe(403);
+      expect((await post(app, { space, model: agentModelRef("claude-code", "opus") })).status).toBe(403);
       const remote = createSpaceApiRoutes(root, undefined, { ...options, ownMachine: false });
       expect((await post(remote, fallback)).status).toBe(403);
       available.mockReturnValue(false);
       expect((await post(app, fallback)).status).toBe(403);
-      expect((await read(app)).textDefault).toEqual(named("tier/model").model);
+      expect((await read(app)).textDefault).toBe(fallback.model);
       expect((await read(app)).agentSpace).toBeUndefined();
       for (const model of [undefined, fallback.model]) {
         const response = await app.request("/api/chat", {

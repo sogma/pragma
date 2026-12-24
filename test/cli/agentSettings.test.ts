@@ -113,12 +113,24 @@ function fixture() {
       },
     };
   };
-  const send = (agent: string, message = "First", agentModel?: unknown, agentImages?: unknown) =>
+  // Connects an agent and loads its models, leaving no launch on record.
+  const ready = async (agent: SetupAgent = "claude") => {
+    await (await connect(agent)).finish();
+    expect((await run({ action: "discover-models", agent })).phase).toBe("done");
+    launch.mockClear();
+  };
+  const chat = (body: object) =>
     routes().request("/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ agent, agentModel, agentImages, thread, message, mode: "suggesting", scope: "" }),
+      body: JSON.stringify({ thread, message: "First", mode: "suggesting", scope: "", ...body }),
     });
+  const send = (
+    agent: string,
+    message = "First",
+    agentModel: unknown = agent === "codex" ? "gpt-6.3-astra" : "opus",
+    agentImages?: unknown,
+  ) => chat({ agent, agentModel, agentImages, message });
   return {
     root,
     config,
@@ -131,6 +143,8 @@ function fixture() {
     post,
     run,
     connect,
+    ready,
+    chat,
     send,
     binary,
     install,
@@ -143,7 +157,11 @@ function fixture() {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function flowFixture(model = agentModelRef("claude-subscription"), wired = false, agent: SetupAgent = "claude") {
+async function flowFixture(
+  model = agentModelRef("claude-subscription", "opus"),
+  wired = false,
+  agent: SetupAgent = "claude",
+) {
   const f = fixture();
   const path = "test.flow.html";
   const position = { x: 0, y: 0 };
@@ -155,7 +173,7 @@ async function flowFixture(model = agentModelRef("claude-subscription"), wired =
     edges: wired ? [{ id: "choice", source: "prompt", sourcePort: "text", target: "gen", targetPort: "model" }] : [],
   };
   writeFileSync(join(f.root, path), serializeFlowFile({ version: "1.0", graph }));
-  await (await f.connect(agent)).finish();
+  await f.ready(agent);
   const post = async (route: string, body: object, signal?: AbortSignal, origin = headers.origin) =>
     f.routes().request(`/api/flow/${route}`, {
       method: "POST",
@@ -182,7 +200,7 @@ async function flowFixture(model = agentModelRef("claude-subscription"), wired =
 describe("connected text defaults", () => {
   it("stops an inherited generation if the default changes in the agent queue", async () => {
     const f = await flowFixture("", false, "codex");
-    const expectedDefault = agentModelRef("codex");
+    const expectedDefault = agentModelRef("codex", "gpt-6.3-astra");
     expect((await f.setDefault(expectedDefault)).status).toBe(204);
     await f.grant("generateText");
     await f.grant("useCodex");
@@ -199,16 +217,16 @@ describe("connected text defaults", () => {
   });
 
   it.each([
-    ["claude", "claude-subscription", "useClaudeCode", "opus"],
-    ["codex", "codex", "useCodex", "gpt-6-luna"],
+    ["claude", "claude-subscription", "useClaudeCode", "sonnet", "opus"],
+    ["codex", "codex", "useCodex", "gpt-6.3-astra", "gpt-6-luna"],
   ] as const)(
     "checks %s grants and account models before sending an inherited prompt with images",
-    async (agent, tag, permission, pick) => {
+    async (agent, tag, permission, initial, pick) => {
       const f = await flowFixture("", false, agent);
       f.binary.record = true;
       saveGlobalConfig({ ...loadGlobalConfig(), defaultTextEffort: "high" });
       expect((await f.changes()).flowAgents).toEqual([tag]);
-      expect((await f.setDefault(agentModelRef(tag))).status).toBe(204);
+      expect((await f.setDefault(agentModelRef(tag, initial))).status).toBe(204);
       await f.grant("generateText");
       const denied = await f.generate({ model: undefined });
       expect(denied.status).toBe(403);
@@ -226,12 +244,12 @@ describe("connected text defaults", () => {
       expect(f.launch).not.toHaveBeenCalled();
       const first = await f.generate({
         model: undefined,
-        expectedDefault: agentModelRef(tag),
+        expectedDefault: agentModelRef(tag, initial),
         images: { image_1: { mediaType: "image/png", data: png } },
       });
       expect(first.status).toBe(200);
       expect(await first.json()).toMatchObject({
-        model: agentModelRef(tag),
+        model: agentModelRef(tag, initial),
         reply: expect.stringContaining("Describe a cloud"),
       });
       const cwd = f.launch.mock.calls[0][1];
@@ -256,19 +274,19 @@ describe("connected text defaults", () => {
 
   it("never reuses another provider's grant after a default change and respects a fixed model", async () => {
     const f = await flowFixture("");
-    await (await f.connect("codex")).finish();
+    await f.ready("codex");
     expect((await f.changes()).flowAgents).toEqual(["claude-subscription", "codex"]);
     await f.grant("generateText");
     await f.grant("useClaudeCode");
-    await f.setDefault(agentModelRef("codex"));
-    for (const expectedDefault of ["", "direct/model", agentModelRef("claude-subscription")]) {
+    await f.setDefault(agentModelRef("codex", "gpt-6.3-astra"));
+    for (const expectedDefault of ["", "direct/model", agentModelRef("claude-subscription", "opus")]) {
       expect((await f.generate({ expectedDefault })).status).toBe(409);
     }
     const res = await f.generate();
     expect(res.status).toBe(403);
     expect(await res.text()).toContain("useCodex");
     expect(f.launch).not.toHaveBeenCalled();
-    const model = agentModelRef("claude-subscription");
+    const model = agentModelRef("claude-subscription", "opus");
     expect(await (await f.generate({ model })).json()).toMatchObject({ model });
     expect(f.launch.mock.calls.map(([agent]) => agent)).toEqual(["claude"]);
   });
@@ -296,11 +314,10 @@ describe("Claude Code in Generate Text", () => {
     expect(JSON.stringify(await generationStore().read(f.space, 0))).not.toContain(png);
   });
 
-  it("uses separate tool-free sessions for the selected model and provider default and records only Flow calls", async () => {
+  it("uses separate tool-free sessions for two models and records only Flow calls", async () => {
     const model = agentModelRef("claude-subscription", "opus");
     const f = await flowFixture(model);
     expect((await f.changes()).flowAgents).toEqual(["claude-subscription"]);
-    await f.run({ action: "discover-models", agent: "claude" });
     expect((await f.grant("generateText")).status).toBe(204);
     const denied = await f.generate();
     expect(denied.status).toBe(403);
@@ -308,11 +325,11 @@ describe("Claude Code in Generate Text", () => {
     expect((await f.grant("useClaudeCode")).status).toBe(204);
     const [first, second] = await Promise.all([
       f.generate(),
-      f.generate({ instruction: "/help", model: agentModelRef("claude-subscription") }),
+      f.generate({ instruction: "/help", model: agentModelRef("claude-subscription", "sonnet") }),
     ]);
     expect(await first.json()).toEqual({ model, reply: expect.stringContaining("Describe a cloud") });
     expect(await second.json()).toEqual({
-      model: agentModelRef("claude-subscription"),
+      model: agentModelRef("claude-subscription", "sonnet"),
       reply: expect.stringContaining("/help"),
     });
     const { cwd } = agentFiles(f.space, "claude", [f.root]);
@@ -320,7 +337,7 @@ describe("Claude Code in Generate Text", () => {
     expect(events.match(/session\/new/g)).toHaveLength(2);
     expect(events.match(/session\/prompt/g)).toHaveLength(2);
     expect(events).not.toContain("session/load");
-    expect(readFileSync(join(cwd, "models"), "utf8")).toBe("opus\n");
+    expect(readFileSync(join(cwd, "models"), "utf8").trim().split("\n").sort()).toEqual(["opus", "sonnet"]);
     expect(await (await f.routes().request("/api/threads")).json()).toEqual({ threads: [] });
     expect(await generationStore().read(f.space, 0)).toEqual(
       expect.arrayContaining([expect.objectContaining({ flow: f.path, node: "gen", outcome: "answered", model })]),
@@ -332,13 +349,13 @@ describe("Claude Code in Generate Text", () => {
     const f = await flowFixture("test/plain");
     expect((await f.grant("generateText")).status).toBe(204);
     expect((await f.grant("useClaudeCode")).status).toBe(400);
-    expect((await f.generate({ model: agentModelRef("claude-subscription") })).status).toBe(400);
+    expect((await f.generate({ model: agentModelRef("claude-subscription", "opus") })).status).toBe(400);
     expect(f.launch).not.toHaveBeenCalled();
   });
 
   it("enforces the grant on a wired model and rejects untrusted origins and unattended calls", async () => {
     const f = await flowFixture("test/plain", true);
-    const body = { model: agentModelRef("claude-subscription"), instruction: "Example" };
+    const body = { model: agentModelRef("claude-subscription", "opus"), instruction: "Example" };
     expect((await f.grant("generateText")).status).toBe(204);
     expect((await f.generate(body)).status).toBe(403);
     expect((await f.grant("useClaudeCode")).status).toBe(204);
@@ -367,23 +384,26 @@ describe("Claude Code in Generate Text", () => {
     }
     for (const route of ["generate-objects", "generate-options"]) {
       const res = await f.post(route, {
-        model: agentModelRef("claude-subscription"),
+        model: agentModelRef("claude-subscription", "opus"),
         instruction: "Example",
         numOptions: 2,
       });
       expect(res.status).toBe(400);
       expect(await res.text()).toContain("only in Generate Text");
     }
-    expect(f.launch).not.toHaveBeenCalled();
-    await f.run({ action: "discover-models", agent: "claude" });
+    const refused = async (id: string) => {
+      const res = await f.generate({ model: agentModelRef("claude-subscription", id) });
+      expect(res.ok).toBe(false);
+      expect(await res.text()).toContain("unavailable");
+    };
+    // The agent advertises this alias, but it names no model.
+    await refused("default");
     await f.run({ action: "select-models", agent: "claude", enabled: [] });
-    const unavailable = await f.generate({ model: agentModelRef("claude-subscription", "opus") });
-    expect(unavailable.ok).toBe(false);
-    expect(await unavailable.text()).toContain("unavailable");
+    await refused("opus");
     await f.run({ action: "disconnect", agent: "claude" });
     expect((await f.changes()).flowAgents).toBeUndefined();
     expect((await f.generate()).status).toBe(400);
-    expect(f.launch).toHaveBeenCalledOnce();
+    expect(f.launch).not.toHaveBeenCalled();
   });
 
   it("checks grants again after queuing and honors cancellation before launch", async () => {
@@ -412,7 +432,7 @@ describe("Claude Code in Generate Text", () => {
 describe("local agent setup", () => {
   it("lets the composer retry if saving an image failed before sending the prompt", async () => {
     const f = fixture();
-    await (await f.connect()).finish();
+    await f.ready();
     const store = threadStore();
     vi.spyOn(store, "addFile").mockRejectedValueOnce(new Error("ENOSPC /private/path"));
     const send = () => f.send("claude-subscription", "Describe", undefined, [{ name: "still.png", data: png }]);
@@ -432,7 +452,7 @@ describe("local agent setup", () => {
     async (agent, tag) => {
       const f = fixture();
       f.binary.record = true;
-      await (await f.connect(agent)).finish();
+      await f.ready(agent);
       const photo = { name: "frame.png", data: png };
       const regions = [{ label: "Car", box: [0.1, 0.2, 0.3, 0.4] }];
       const attached = [{ file: "frame.png", regions }, { file: "frame 2.png" }];
@@ -467,11 +487,11 @@ describe("local agent setup", () => {
   );
 
   it.each([
-    ["claude", "claude-subscription", "default", "opus"],
-    ["codex", "codex", "gpt-6.3-astra", "gpt-6-luna"],
+    ["claude", "claude-subscription", "opus"],
+    ["codex", "codex", "gpt-6-luna"],
   ] as const)(
     "discovers %s models without a prompt and enforces the selection across turns",
-    async (agent, tag, defaultId, pick) => {
+    async (agent, tag, pick) => {
       const f = fixture();
       const discover = () => f.run({ action: "discover-models", agent });
       const select = (enabled: string[]) => f.run({ action: "select-models", agent, enabled });
@@ -481,7 +501,6 @@ describe("local agent setup", () => {
       expect(f.launch).not.toHaveBeenCalled();
       const { modelList } = await discover();
       assert(modelList);
-      expect(modelList.defaultId).toBe(defaultId);
       expect(modelList.models.some(({ id }) => id === pick)).toBe(true);
       expect(modelList.models.some(({ id }) => id === "default")).toBe(false);
       expect(modelList.enabled).toBeUndefined();
@@ -513,11 +532,14 @@ describe("local agent setup", () => {
       expect((await f.changes()).agentModels).toBeUndefined();
       f.served.switchTo(f.root);
       expect((await f.changes()).agentModels).toEqual({ [tag]: list });
-      expect((await f.send(tag, "Second")).status).toBe(200);
+      const unpicked = await f.chat({ agent: tag });
+      expect(unpicked.status).toBe(409);
+      expect(await unpicked.json()).toEqual({ message: "Choose a model for this thread.", modelUnavailable: true });
+      expect((await f.send(tag, "Second", pick)).status).toBe(200);
       const session = f.launch.mock.calls.at(-1)?.[1];
       assert(session);
-      expect(readFileSync(join(session, "models"), "utf8").trim().split("\n")).toEqual([pick, defaultId]);
-      expect((await open()).thread).not.toHaveProperty("agentModel");
+      expect(readFileSync(join(session, "models"), "utf8").trim().split("\n")).toEqual([pick, pick]);
+      expect((await open()).thread).toMatchObject({ agentModel: pick });
       expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
       expect((await f.changes()).agentModels).toBeUndefined();
       expect((await f.settings()).agents[agent].modelList).toBeUndefined();
@@ -530,7 +552,7 @@ describe("local agent setup", () => {
     await f.run({ action: "discover-models", agent: "claude" });
     await f.run({ action: "select-models", agent: "claude", enabled: ["opus"] });
     f.binary.claudeMode = "retired";
-    expect((await f.send("claude-subscription")).status).toBe(200);
+    expect((await f.send("claude-subscription")).ok).toBe(false);
     expect((await f.settings()).agents.claude.modelList).toMatchObject({ models: [{ id: "sonnet" }], enabled: [] });
   });
 
@@ -641,6 +663,7 @@ describe("local agent setup", () => {
     expect(f.sign).not.toHaveBeenCalled();
     expect((await f.settings()).agents[agent].state).toBe("connected");
     expect(await f.changes()).toMatchObject({ sandbox: "default", [capability]: true });
+    expect((await f.run({ action: "discover-models", agent })).phase).toBe("done");
     expect((await f.send(tag)).status).toBe(200);
     expect(f.launch.mock.calls[0][1]).not.toContain(f.root);
     expect(f.verify.mock.calls[0][1].cwd).not.toContain(f.root);
@@ -734,10 +757,11 @@ describe("local agent setup", () => {
 
   it("blocks a replacement before probing it and allows revocation when uninstalled", async () => {
     const f = fixture();
-    await (await f.connect()).finish();
+    await f.ready();
+    f.verify.mockClear();
     f.binary.fingerprint = "changed";
     expect((await f.send("claude-subscription")).status).toBe(403);
-    expect(f.verify).toHaveBeenCalledOnce();
+    expect(f.verify).not.toHaveBeenCalled();
     expect(f.launch).not.toHaveBeenCalled();
     expect((await f.settings()).agents.claude.state).toBe("expired");
     f.binary.missing = true;
@@ -769,12 +793,13 @@ describe("local agent setup", () => {
 
   it("holds the approval lock until the running turn has released it", async () => {
     const f = fixture();
-    await (await f.connect()).finish();
+    await f.ready();
+    f.verify.mockClear();
     const gate = Promise.withResolvers<string>();
     f.verify.mockReturnValueOnce(gate.promise);
     const pending = f.send("claude-subscription");
     try {
-      await vi.waitFor(() => expect(f.verify).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(f.verify).toHaveBeenCalledOnce());
       expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("failed");
     } finally {
       gate.resolve(account);
@@ -784,7 +809,7 @@ describe("local agent setup", () => {
 
   it("withdraws the prompt if the launch changes during the final account check", async () => {
     const f = fixture();
-    await (await f.connect()).finish();
+    await f.ready();
     f.verify.mockResolvedValueOnce(account).mockImplementationOnce(async () => {
       f.binary.fingerprint = "replacement";
       return account;
@@ -797,7 +822,7 @@ describe("local agent setup", () => {
 
   it("prevents a different Claude subscription from resuming a private thread even after reconnect", async () => {
     const f = fixture();
-    await (await f.connect()).finish();
+    await f.ready();
     expect((await f.send("claude-subscription")).status).toBe(200);
     const stored = await threadStore().read(f.space, thread);
     expect(JSON.stringify(stored)).not.toContain(account);
@@ -806,7 +831,7 @@ describe("local agent setup", () => {
     expect(refused.status).toBe(403);
     expect(await refused.text()).toContain("Reconnect in Settings → AI Models.");
     expect((await f.settings()).agents.claude.state).toBe("expired");
-    await (await f.connect()).finish();
+    await f.ready();
     const image = { name: "private.png", data: png };
     expect((await f.send("claude-subscription", "Look", undefined, [image])).status).toBe(409);
     expect(await threadStore().readFile(f.space, thread, image.name)).toBeUndefined();

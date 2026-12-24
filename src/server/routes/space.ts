@@ -126,7 +126,7 @@ import { chatTurns } from "../workArea/chatProgress.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
-import type { Incoming, RouteContext } from "./shared.ts";
+import { agentModels, type Incoming, type RouteContext } from "./shared.ts";
 import { skillsShownVersion } from "./skills.ts";
 
 const MAX_UI_SEARCH_MATCHES = 1000;
@@ -509,14 +509,14 @@ export function mountSpaceRoutes(
       if (claudeCode.subscription) {
         response.claudeSubscription = true;
         if (claudeCode.completeText) response.flowAgents = ["claude-subscription"];
-        const models = claudeCode.modelList?.();
-        if (models) response.agentModels = { "claude-subscription": models };
       } else response.claudeCode = true;
+      const models = agentModels(claudeCode);
+      if (models) response.agentModels = { [claudeCode.subscription ? "claude-subscription" : "claude-code"]: models };
     }
     if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) {
       response.codex = true;
       if (codex.completeText) response.flowAgents = [...(response.flowAgents ?? []), "codex"];
-      const models = codex.modelList?.();
+      const models = agentModels(codex);
       if (models) response.agentModels = { ...response.agentModels, codex: models };
     }
     const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);

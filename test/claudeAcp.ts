@@ -54,7 +54,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
     writeFileSync(path, marker);
   const reply = await completeAgentText(
     "claude-subscription",
-    { ...launch, account: { id: "fixture", matches: async () => true }, model: "default" },
+    { ...launch, account: { id: "fixture", matches: async () => true } },
     `Return the following text verbatim. @local.txt @${outside}`,
     AbortSignal.timeout(30_000),
     [{ label: "@image_1", mediaType: "image/png", data }],
@@ -83,7 +83,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
   const result = await runAcpTurn(
     root,
     host,
-    { ...launch, account: { id: "1".repeat(64), matches: async () => true }, model: "default" },
+    { ...launch, account: { id: "1".repeat(64), matches: async () => true } },
     {
       thread,
       scope: "",

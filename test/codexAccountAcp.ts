@@ -245,18 +245,18 @@ await isolatedAcpTest(
         return;
       }
       const pinned = "gpt-5.5";
-      let defaultId: string | undefined;
+      let other: string | undefined;
       const run: CodexTestTurn = (host, input, signal) =>
         runtime.withLogin(root, account.profile, signal, async (launch) => {
           const tunnel = await openAcpTunnel("codex", join(sockets, "messages.sock"), signal, account.dial);
           try {
             const ready = launch(await host.agentHome(input.thread, "codex"), sockets);
-            const model = input.agentModel ?? "default";
-            if (start && !defaultId) {
-              const catalog = await discoverAcpModels("codex", ready, signal);
-              defaultId = catalog.defaultId;
-              assert(defaultId && defaultId !== model);
-              assert(catalog.models.some(({ id }) => id === model));
+            const model = input.agentModel ?? pinned;
+            if (start && !other) {
+              const { models } = await discoverAcpModels("codex", ready, signal);
+              assert(models.some(({ id }) => id === model));
+              other = models.find(({ id }) => id !== model)?.id;
+              assert(other, "Expected a second model in the Codex catalog");
               assert.equal(account.model.requests.length, 0);
             }
             return await runAcpTurn(root, host, { ...ready, model }, input, signal, "codex");
@@ -285,11 +285,11 @@ await isolatedAcpTest(
         const host = createEditorSandbox(root);
         assert(host);
         const before = account.model.requests.length;
-        const input = { thread, scope: "", message: "VERIFY_AGAIN", mode: "viewing" as const };
+        const input = { thread, scope: "", message: "VERIFY_AGAIN", mode: "viewing" as const, agentModel: other };
         assert.equal((await run(host, input, AbortSignal.timeout(30_000))).reply, "Confirmed.");
-        const reset = account.model.requests.slice(before).filter(isGeneration);
-        assert(reset.length && reset.every((request) => request.model === defaultId));
-        console.log("Codex switched from the selected model to the account default in the same thread.");
+        const switched = account.model.requests.slice(before).filter(isGeneration);
+        assert(switched.length && switched.every((request) => request.model === other));
+        console.log("Codex switched to another selected model in the same thread.");
       }
       account.verify();
       console.log(

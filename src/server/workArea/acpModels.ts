@@ -22,19 +22,12 @@ function readModels(options: Options) {
   return { current, choices };
 }
 
+// An agent's Default alias names no model and moves with the account, so
+// Pragma never offers it. A pick always names the model that runs.
 export function modelCatalog(options: Options): AgentModelCatalog {
-  const { current, choices } = readModels(options);
+  const { choices } = readModels(options);
   choices.delete("default");
-  const models = Array.from(choices.values(), ({ value, name }) => ({ id: value, name }));
-  const catalog: AgentModelCatalog = { models, defaultId: current.value };
-  // Claude can describe its Default alias by an unversioned ID. Only
-  // an exact ID match identifies which listed model supplies the version.
-  if (current.value !== "default") catalog.defaultName = current.name;
-  else if (isAgentModelId(current.description)) {
-    const id = current.description.toLowerCase();
-    catalog.defaultName = models.find((model) => model.id.toLowerCase() === id)?.name ?? current.description;
-  }
-  return catalog;
+  return { models: Array.from(choices.values(), ({ value, name }) => ({ id: value, name })) };
 }
 
 export async function selectModel(agent: ClientContext, sessionId: string, options: Options, value: string) {

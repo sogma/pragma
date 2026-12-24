@@ -2,10 +2,9 @@
 import { agentModelOf } from "../../src/protocol/agentSetup.ts";
 import type { EffortLevel } from "../../src/protocol/api.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
-import { agentDefaultName, CHAT_AGENTS } from "../core/chatAgents.ts";
+import { CHAT_AGENTS } from "../core/chatAgents.ts";
 import { effortName } from "../lib/effort.ts";
 import { flash } from "../lib/flash.ts";
-import { connectionDefaultLabel } from "../lib/modelPicker.ts";
 import { settingLinks } from "../lib/settingLink.ts";
 import type { SpaceChanges } from "./spaceChanges.ts";
 
@@ -140,10 +139,7 @@ export function createModelConsole(
     if (!selected) return ref;
     const { agent, agentModel: id } = selected;
     const list = agentModels?.get()?.[agent];
-    const name =
-      id === undefined
-        ? connectionDefaultLabel(agentDefaultName(list))
-        : (list?.models.find((model) => model.id === id)?.name ?? id);
+    const name = list?.models.find((model) => model.id === id)?.name ?? id;
     return `${CHAT_AGENTS[agent].name} · ${name}`;
   }
 

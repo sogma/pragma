@@ -855,7 +855,7 @@ describe("flowRun permissions", () => {
 
   it("asks only for the agent named by a wire even when both the node and the default name a different one", async () => {
     const graph = promptToText("a kite");
-    const fallback = agentModelRef("codex");
+    const fallback = agentModelRef("codex", "gpt");
     const chosen = agentModelRef("claude-subscription", "opus");
     graph.nodes[1].config.model = fallback;
     graph.nodes.push(node("pick", "text", { text: chosen }));

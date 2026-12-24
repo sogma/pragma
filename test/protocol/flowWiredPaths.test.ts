@@ -769,7 +769,7 @@ describe("agents in Generate Text", () => {
     const grants = ["useClaudeCode", "useCodex"];
     expect(flowPermissionRows(graph, [], path)).toEqual([{ type: "generateText" }]);
     expect(flowPermissionRows(graph, grants, path)).toEqual([...both, { type: "useCodex" }]);
-    gen.config.model = agentModelRef("codex");
+    gen.config.model = agentModelRef("codex", "gpt");
     expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }, { type: "useCodex" }]);
     gen.config.model = "api/text";
     expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }]);
@@ -798,7 +798,7 @@ describe("agents in Generate Text", () => {
   });
 
   it("rejects unsupported settings and structured calls when the default is Codex", async () => {
-    const ctx = context({ defaultTextModel: agentModelRef("codex"), ensureContext: vi.fn() });
+    const ctx = context({ defaultTextModel: agentModelRef("codex", "gpt"), ensureContext: vi.fn() });
     for (const type of ["generateObjects", "generateOptions"] as const) {
       await expect(NODE_EXECUTORS[type](node(type), { prompt }, ctx)).rejects.toThrow("only in Generate Text");
     }
@@ -827,7 +827,7 @@ describe("agents in Generate Text", () => {
   it("requires both grants for a wired agent and stops before generation on denial", async () => {
     const ensureCapability = vi.fn(async (cap: FlowCapabilityDeclaration) => cap.type === "generateText");
     const ctx = context({ ensureCapability });
-    const inputs = { prompt, model: text(agentModelRef("claude-subscription")) };
+    const inputs = { prompt, model: text(model) };
     await expect(NODE_EXECUTORS.generateText(node("generateText"), inputs, ctx)).rejects.toThrow(
       "Permission denied to use Claude Code",
     );

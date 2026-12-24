@@ -399,6 +399,7 @@ export function wireChat(deps: ChatDeps): Chat {
       agent: selected,
       model: stored,
       initial: followsDefault(draft) ? draft.initial : undefined,
+      started: draft.bound,
       agentModels,
       agentModel,
       async choose(value, commit, model, followDefault) {

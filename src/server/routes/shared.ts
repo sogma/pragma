@@ -103,6 +103,10 @@ export function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<
   return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
 }
 
+export function agentModels(host: AcpHost): AgentModelList | undefined {
+  return host.modelList ? host.modelList() : { models: [], fixed: true };
+}
+
 // The generate routes' error shape.
 export function sendDispatchError(c: Context, error: unknown): Response {
   return c.json<ErrorBody>(

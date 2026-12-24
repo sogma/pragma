@@ -125,7 +125,7 @@ export function createModelFields({ contextMenu, modelLists, spaceChanges }: Mod
   });
   const agentName = (ref: string) => {
     const current = selection(ref);
-    if (current.agent) return agentChoices(current, current.agent).name ?? CHAT_AGENTS[current.agent].name;
+    if (current.agent) return agentChoices(current, current.agent).name;
   };
   // The list's entry for a ref, "" for the kind's default.
   const listed = (kind: ModelKind, ref: string) => {
@@ -193,7 +193,7 @@ export function createModelFields({ contextMenu, modelLists, spaceChanges }: Mod
           stored: current?.agent ? undefined : ref,
           connections:
             current && allowAgents
-              ? agentConnections(current, (agent, model) => pick(agentModelRef(agent, model)))
+              ? agentConnections(current, (agent, model) => model && pick(agentModelRef(agent, model)))
               : undefined,
           pick,
           defaultRow: { fallback: kind === "text" ? (agentName(fallback) ?? fallback) : fallback },

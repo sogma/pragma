@@ -27,10 +27,13 @@ const DEFAULT_NAMES: Record<ModelKind, string> = {
 // What a default reads as when there is none, on Settings' buttons and rows.
 export const NONE_LABEL = "None";
 
+// What a picker reads while a call would be refused for want of a model.
+export const CHOOSE_MODEL = "Choose model";
+
 // Only the label truncates. A long model name in the trailing
 // detail would push the word “Default” and the check out of view.
-export function connectionDefaultLabel(name?: string): string {
-  return name ? `${DEFAULT_ROW} (${name})` : DEFAULT_ROW;
+export function namedDefaultLabel(name: string): string {
+  return `${DEFAULT_ROW} (${name})`;
 }
 
 // ACP model IDs belong to one connection. They can contain slashes and must
@@ -40,11 +43,11 @@ interface ModelConnection {
   label: string;
   vendor: string;
   connection: "acp";
-  detail: string;
   tooltip: string;
-  disconnected?: boolean;
-  defaultName?: string;
-  models?: { id: string; name: string; unavailable?: boolean }[];
+  // A row with no ID picks the connection itself, which offers no choice.
+  models: { id?: string; name: string; detail?: string; unavailable?: boolean }[];
+  // Set when its list didn't load: what to do about it.
+  failure?: string;
   checked(model?: string): boolean;
   run(model?: string): void;
 }
@@ -91,6 +94,15 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     group: provider.id,
     data: { vendor: provider.vendor ?? "" },
   });
+  // A list that couldn't be read says so under its heading, the reason on
+  // hover, rather than its models going missing without a word.
+  const failed = (group: string, reason: string): MenuItem => ({
+    label: "Couldn't list its models",
+    icon: true,
+    group,
+    className: "model-menu-note",
+    data: { tooltip: reason },
+  });
   const items: MenuItem[] = [];
   if (menu.defaultRow) {
     const { fallback, label = DEFAULT_ROW } = menu.defaultRow;
@@ -104,32 +116,20 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
   }
   for (const provider of menu.connections ?? []) {
     const title = heading(provider);
-    const { detail, tooltip, defaultName, disconnected } = provider;
-    const all = matches(provider.label, title.pill ?? "", detail, tooltip);
-    const label = connectionDefaultLabel(defaultName);
-    const showDefault = (!disconnected || provider.checked()) && (all || matches(label));
-    const models = provider.models?.filter(({ name, id }) => all || matches(name, id)) ?? [];
-    if (!showDefault && !models.length) continue;
+    const { tooltip, failure } = provider;
+    const all = matches(provider.label, title.pill ?? "", tooltip);
+    const models = provider.models.filter(({ name, id = "" }) => all || matches(name, id));
+    const note = needle ? undefined : failure;
+    if (!models.length && !note) continue;
     items.push(title);
-    const row = { icon: true, group: provider.id };
-    if (showDefault) {
+    if (note) items.push(failed(provider.id, note));
+    for (const { id, name, detail, unavailable } of models) {
       items.push({
-        ...row,
-        label: disconnected ? `${label} (unavailable)` : label,
-        detail: defaultName ? undefined : detail,
-        tooltip: `${tooltip} · ${label}`,
-        checked: () => provider.checked(),
-        disabled: () => !!disconnected,
-        run: () => {
-          if (!disconnected) provider.run();
-        },
-      });
-    }
-    for (const { id, name, unavailable } of models) {
-      items.push({
-        ...row,
+        icon: true,
+        group: provider.id,
         label: unavailable ? `${name} (unavailable)` : name,
-        tooltip: `${tooltip} · ${id}`,
+        detail,
+        tooltip: id ? `${tooltip} · ${id}` : tooltip,
         checked: () => provider.checked(id),
         disabled: () => !!unavailable,
         run: () => {
@@ -147,17 +147,9 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     items.push(title);
     for (const model of models) items.push(pick(model.model, model.id, { icon: true, group: provider.id }));
   }
-  // A server whose list couldn't be read says so under its heading, the
-  // reason on hover, rather than its models going missing without a word.
-  for (const failure of needle ? [] : (list.failures ?? [])) {
-    const provider = list.providers.find((entry) => entry.id === failure.server);
-    items.push(heading(provider ?? { id: failure.server, label: failure.server }), {
-      label: "Couldn't list its models",
-      icon: true,
-      group: failure.server,
-      className: "model-menu-note",
-      data: { tooltip: failure.message },
-    });
+  for (const { server, message } of needle ? [] : (list.failures ?? [])) {
+    const provider = list.providers.find((entry) => entry.id === server);
+    items.push(heading(provider ?? { id: server, label: server }), failed(server, message));
   }
   if (menu.stored && !list.models.some((model) => model.id === menu.stored) && matches(menu.stored)) {
     items.push(

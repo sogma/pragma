@@ -155,6 +155,10 @@ function testChatPick(mode: ChatMode = "suggesting"): ChatDeps["chatPick"] {
   };
 }
 
+// Agents that offer no models, for a test that isn't about picking one.
+const fixed = { models: [], fixed: true as const };
+const startedWithFlags = { "claude-code": fixed, "claude-subscription": fixed, codex: fixed };
+
 function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { textDefault?: Emitter<string> } = {}) {
   const { thread: panel, models } = chatMarkup();
   const host = document.createElement("div");
@@ -211,6 +215,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { t
     commands: { run: vi.fn(async () => true) },
     commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
     list: createThreadList(),
+    agentModels: new Emitter(startedWithFlags),
     ...overrides,
   };
   if (deps.chatAgents) {
@@ -309,7 +314,8 @@ function modelChoices(deps: ChatDeps): MenuItem[] {
 
 function modelChoice(rows: MenuItem[], label: string): MenuItem {
   const named = rows.find((row) => row.label === label);
-  const item = named?.pill === "ACP" ? rows.find((row) => row.group === named.group && row.label === "Default") : named;
+  const item =
+    named?.pill === "ACP" ? rows.find((row) => row.group === named.group && row.label === "Managed at startup") : named;
   if (!item?.run) throw new Error(`No model choice for "${label}"`);
   return item;
 }
@@ -413,10 +419,19 @@ describe("the global text default in chat", () => {
   const claude = { agent: "claude-subscription", agentModel: "opus" } as const;
   const available = () => ({
     chatAgents: availableAgents("claude-subscription", "codex"),
-    agentModels: new Emitter({ "claude-subscription": { models: [{ id: "opus", name: "Opus" }] } }),
+    agentModels: new Emitter({
+      "claude-subscription": {
+        models: [
+          { id: "opus", name: "Opus" },
+          { id: "sonnet", name: "Sonnet" },
+        ],
+      },
+      codex: { models: [{ id: "astra", name: "Astra" }] },
+    }),
   });
   const opus = agentModelRef("claude-subscription", "opus");
-  const codex = agentModelRef("codex");
+  const codex = agentModelRef("codex", "astra");
+  const isChecked = (row: MenuItem) => !!row.checked?.({} as never, undefined);
 
   it("applies a saved choice to an empty composer and to new threads without redirecting a conversation", async () => {
     const textDefault = new Emitter("local/text");
@@ -430,11 +445,11 @@ describe("the global text default in chat", () => {
     await sendTurn();
     expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({ ...claude, thread: first.thread });
     newThreadButton().click();
-    expect(modelButton().ariaLabel).toBe("Chat model: Codex");
+    expect(modelButton().ariaLabel).toBe("Chat model: Astra");
     await sendTurn();
     const next = vi.mocked(postAgentChat).mock.calls[2][0];
     expect(next.agent).toBe("codex");
-    expect(next.agentModel).toBeUndefined();
+    expect(next.agentModel).toBe("astra");
     expect(next.thread).not.toBe(first.thread);
     expect(postChat).not.toHaveBeenCalled();
   });
@@ -514,18 +529,51 @@ describe("the global text default in chat", () => {
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
-  it("shows the provider and resolves its own default model when it has no default name", async () => {
-    const deps = setup("viewing", {
-      ...available(),
-      textDefault: new Emitter(codex),
-      agentModels: new Emitter({
-        codex: { defaultId: "astra", defaultName: "", models: [{ id: "astra", name: "Astra" }] },
-      }),
-    });
-    expect(modelButton().ariaLabel).toBe("Chat model: Astra");
-    expect(modelButton().dataset.tooltip).toContain("Codex · ChatGPT account · Default (Astra)");
-    pickModel(deps, "Text");
-    expect(modelChoices(deps)[0]).toMatchObject({ label: "Default (Astra)", detail: "Codex" });
+  it("keeps Default in a new thread's menu, checked only while the thread follows it", () => {
+    const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
+    const checked = () => modelChoices(deps).filter(isChecked);
+    expect(modelButton().dataset.tooltip).toBe("Default model: Claude Code · Claude account · Opus");
+    expect(checked()).toMatchObject([{ label: "Default (Opus)", detail: "Claude Code" }]);
+    pickModel(deps, "Opus");
+    expect(checked()).toMatchObject([{ label: "Opus" }]);
+    expect(modelChoices(deps)[0]).toMatchObject({ label: "Default (Opus)" });
+    pickModel(deps, "Default (Opus)");
+    expect(checked()).toMatchObject([{ label: "Default (Opus)" }]);
+    expect(modelButton().ariaLabel).toBe("Chat model: Opus");
+  });
+
+  it("leaves Default out of a started thread that already runs its model", async () => {
+    const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
+    const labels = () => modelChoices(deps).map((row) => row.label);
+    const checked = () => modelChoices(deps).filter(isChecked);
+    await sendTurn();
+    expect(labels()).not.toContain("Default (Opus)");
+    expect(checked()).toMatchObject([{ label: "Opus" }]);
+    pickModel(deps, "Sonnet");
+    expect(labels()).toContain("Default (Opus)");
+    expect(checked()).toMatchObject([{ label: "Sonnet" }]);
+    pickModel(deps, "Default (Opus)");
+    expect(labels()).not.toContain("Default (Opus)");
+    expect(checked()).toMatchObject([{ label: "Opus" }]);
+    await sendTurn();
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject(claude);
+  });
+
+  it("asks for a model in a thread saved without one and keeps the draft", async () => {
+    const thread: ThreadSummary = { ...kept("c", "Scene"), agent: "claude-subscription" };
+    vi.mocked(fetchThread).mockResolvedValue({ thread, entries: [{ kind: "asked", text: "Past prompt" }] });
+    const deps = setup("viewing", available());
+    await chat.open(thread);
+    expect(modelButton().ariaLabel).toBe("Chat model: Choose model");
+    type("Draft");
+    press({});
+    await Promise.resolve();
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(input().value).toBe("Draft");
+    pickModel(deps, "Opus");
+    press({});
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({ ...claude, thread: thread.id });
   });
 
   it("requires a manual choice if the project settings fail to load", async () => {
@@ -552,7 +600,7 @@ describe("the global text default in chat", () => {
     type("carry this over");
     textDefault.set(codex);
     newThreadButton().click();
-    expect(modelButton().ariaLabel).toBe("Chat model: Codex");
+    expect(modelButton().ariaLabel).toBe("Chat model: Astra");
     expect(input().value).toBe("carry this over");
   });
 
@@ -614,7 +662,7 @@ describe("the global text default in chat", () => {
 });
 
 describe("a thread's agent", () => {
-  it("keeps the model on a thread and lets Default release an explicit pick without changing agents", async () => {
+  it("sends each turn on the model picked for the thread without changing agents", async () => {
     const models = [
       { id: "opus", name: "Opus" },
       { id: "sonnet", name: "Sonnet" },
@@ -632,13 +680,6 @@ describe("a thread's agent", () => {
       ...first,
       turn: expect.any(String),
       agentModel: "sonnet",
-    });
-    pickModel(deps);
-    await sendTurn();
-    expect(vi.mocked(postAgentChat).mock.calls[2][0]).toEqual({
-      ...first,
-      turn: expect.any(String),
-      agentModel: undefined,
     });
     expect(confirm).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
@@ -3196,7 +3237,8 @@ describe("a thread per scope", () => {
       if (target === "project") project("projects/a").model.set("local/text");
       const deps = setup("suggesting", {
         chatAgents: availableAgents("codex", "claude-subscription"),
-        textDefault: new Emitter(agentModelRef("claude-subscription")),
+        textDefault: new Emitter(agentModelRef("claude-subscription", "opus")),
+        agentModels: new Emitter({ codex: fixed, "claude-subscription": { models: [{ id: "opus", name: "Opus" }] } }),
       });
       look("projects/b", "projects/a", "projects/b");
       pickModel(deps, "Codex");

@@ -81,7 +81,7 @@ function mountDefaultRoute(
       const host = acpHost(routes, choice.agent);
       if (editorSandbox?.spaceId !== body.space || !host?.available(spaceRoot, editorSandbox))
         return c.json({ message: "This provider is unavailable in this space." }, 403);
-      if (choice.agentModel && !hasAgentModel(host.modelList?.(), choice.agentModel))
+      if (!hasAgentModel(host.modelList?.(), choice.agentModel))
         return c.json({ message: "Choose an enabled model or refresh the provider’s models." }, 409);
     } else {
       try {

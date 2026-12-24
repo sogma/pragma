@@ -371,8 +371,8 @@ describe("holding a result", () => {
   });
 
   it.each([
-    { model: agentModelRef("claude-subscription"), defaultTextModel: undefined },
-    { model: "", defaultTextModel: agentModelRef("codex") },
+    { model: agentModelRef("claude-subscription", "opus"), defaultTextModel: undefined },
+    { model: "", defaultTextModel: agentModelRef("codex", "gpt") },
     { model: "", defaultTextModel: agentModelRef("claude-subscription", "opus") },
   ])("always asks the agent again for $model with default $defaultTextModel", async ({ model, defaultTextModel }) => {
     const graph = promptToGenerate("a");

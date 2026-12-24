@@ -146,14 +146,18 @@ test("a fresh agent thread follows the focused Flow and a used thread warns when
   expect(layout.ok()).toBe(true);
   await page.route("**/api/space/changes*", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), claudeSubscription: true, reviews: [] } });
+    const agent = {
+      claudeSubscription: true,
+      agentModels: { "claude-subscription": { models: [{ id: "example", name: "Example" }] } },
+    };
+    await route.fulfill({ response, json: { ...(await response.json()), ...agent, reviews: [] } });
   });
   await page.route("**/api/chat", (route) => route.fulfill({ json: { reply: "Seen." } }));
   await page.goto("/");
   const panes = page.locator("#editor-groups > .editor-group");
   await expect(panes.nth(1).locator(".cm-content")).toBeVisible();
   await page.locator("#chat-model-button").click();
-  await page.locator(".context-menu button", { hasText: "Claude account" }).click();
+  await page.locator(".context-menu button", { hasText: "Example" }).click();
   await panes.first().click({ position: { x: 65, y: 114 } });
   const input = page.locator("#chat-input");
   await input.fill("Which Flow is open?");
@@ -162,6 +166,7 @@ test("a fresh agent thread follows the focused Flow and a used thread warns when
   expect((await question).postDataJSON()).toMatchObject({
     scope,
     agent: "claude-subscription",
+    agentModel: "example",
     editor: { focused: flow, beside: "README.md" },
   });
   await expect(page.locator(".chat-message.assistant")).toContainText("Seen.");
@@ -174,7 +179,7 @@ test("a fresh agent thread follows the focused Flow and a used thread warns when
   await expect(notice).toBeHidden();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Read the note");
-  await expect(page.locator("#chat-model-button")).toContainText("Claude Code");
+  await expect(page.locator("#chat-model-button")).toContainText("Example");
   await closeSecondGroup(page);
 });
 

@@ -82,7 +82,7 @@ describe("runFlowHeadless", () => {
     { agent: "codex", grant: "useCodex", follow: true },
     { agent: "claude-subscription", grant: "useClaudeCode", follow: false },
   ] as const)("refuses $agent even with both grants", async ({ agent, grant, follow }) => {
-    const model = agentModelRef(agent);
+    const model = agentModelRef(agent, "model");
     if (follow) saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: model });
     writeFileSync(
       path.join(space, FLOW_PATH),

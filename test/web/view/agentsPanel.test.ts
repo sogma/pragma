@@ -23,7 +23,6 @@ const available: AgentSettings = {
   },
 };
 const modelList = {
-  defaultName: "Balanced",
   models: [
     { id: "model-1", name: "Fast" },
     { id: "model-2", name: "Balanced" },
@@ -109,21 +108,18 @@ describe("Settings → AI Models, local apps", () => {
     expect(setup).not.toHaveBeenCalled();
   });
 
-  it("keeps Default on, starts with every offered model selected and saves model IDs for chat", async () => {
+  it("starts with every offered model selected and saves model IDs for chat", async () => {
     settings.mockResolvedValue({
       ...available,
       agents: { ...available.agents, claude: { state: "connected", modelList } },
     });
     const { deps } = await panel("claude");
     expect(find("#agent-models").hidden).toBe(false);
-    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default (Balanced)", "Fast", "Balanced"]);
+    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Fast", "Balanced"]);
     expect(modelPills().every((pill) => pill.getAttribute("aria-pressed") === "true")).toBe(true);
-    expect(modelPills()[0].disabled).toBe(true);
-    modelPills()[0].click();
-    expect(setup).not.toHaveBeenCalled();
     setup.mockResolvedValueOnce({ phase: "done", modelList: { ...modelList, enabled: ["model-2"] } });
-    modelPills()[1].focus();
-    modelPills()[1].click();
+    modelPills()[0].focus();
+    modelPills()[0].click();
     await tick();
     expect(setup).toHaveBeenCalledWith({
       action: "select-models",
@@ -131,13 +127,13 @@ describe("Settings → AI Models, local apps", () => {
       space: "space",
       enabled: ["model-2"],
     });
-    expect(document.activeElement).toBe(modelPills()[1]);
-    expect(modelPills()[1].getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(modelPills()[0]);
+    expect(modelPills()[0].getAttribute("aria-pressed")).toBe("false");
     setup.mockResolvedValueOnce({ phase: "done", modelList: { ...modelList, enabled: [] } });
-    modelPills()[2].click();
+    modelPills()[1].click();
     await tick();
     expect(setup).toHaveBeenLastCalledWith({ action: "select-models", agent: "claude", space: "space", enabled: [] });
-    expect(modelPills().map((pill) => pill.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    expect(modelPills().map((pill) => pill.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
     expect(deps.refreshAgents).toHaveBeenCalledTimes(2);
   });
 
@@ -151,7 +147,7 @@ describe("Settings → AI Models, local apps", () => {
     const { deps } = await panel("codex");
     const refresh = find("#agent-models-refresh");
     expect(setup).toHaveBeenCalledWith({ action: "discover-models", agent: "codex", space: "space" });
-    expect(modelPills()[0].textContent).toBe("Default");
+    expect(modelPills()).toEqual([]);
     expect(refresh.getAttribute("aria-disabled")).toBe("true");
     refresh.click();
     expect(setup).toHaveBeenCalledOnce();
@@ -164,13 +160,13 @@ describe("Settings → AI Models, local apps", () => {
     await tick();
     expect(document.activeElement).toBe(refresh);
     expect(find("#agents-status").textContent).toBe("Check your account.");
-    expect(modelPills().map((pill) => pill.getAttribute("aria-pressed"))).toEqual(["true", "true", "false"]);
+    expect(modelPills().map((pill) => pill.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     setup.mockResolvedValueOnce({ phase: "done", modelList: { models: [] } });
     refresh.click();
     await tick();
     expect(setup).toHaveBeenLastCalledWith({ action: "discover-models", agent: "codex", space: "space" });
     expect(find("#agents-status").hidden).toBe(true);
-    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default"]);
+    expect(modelPills()).toEqual([]);
     expect(deps.refreshAgents).toHaveBeenCalledTimes(2);
   });
 
@@ -197,7 +193,7 @@ describe("Settings → AI Models, local apps", () => {
     enter();
     await tick();
     expect(find("#agents-status").textContent).toBe("Save failed.");
-    expect(modelPills()[1].getAttribute("aria-pressed")).toBe("false");
+    expect(modelPills()[0].getAttribute("aria-pressed")).toBe("false");
     expect(search().value).toBe("FAST");
     expect(deps.refreshAgents).not.toHaveBeenCalled();
     setup.mockResolvedValueOnce({ phase: "done", modelList });
@@ -211,7 +207,7 @@ describe("Settings → AI Models, local apps", () => {
       enabled: ["model-1", "model-2"],
     });
     expect(document.activeElement).toBe(search());
-    expect(modelPills()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(modelPills()[0].getAttribute("aria-pressed")).toBe("true");
     expect(deps.refreshAgents).toHaveBeenCalledOnce();
   });
 
@@ -229,7 +225,7 @@ describe("Settings → AI Models, local apps", () => {
     pending.resolve({ phase: "done", modelList: { models: [] } });
     await tick();
     expect(search().value).toBe("");
-    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default (Balanced)", "Fast", "Balanced"]);
+    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Fast", "Balanced"]);
     expect(setup).toHaveBeenCalledOnce();
   });
 
@@ -574,7 +570,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
     expect(setup).toHaveBeenCalledTimes(5);
     expect(setup).toHaveBeenLastCalledWith({ action: "discover-models", agent: "claude", space: "space" });
-    expect(modelPills()[0].textContent).toBe("Default (Balanced)");
+    expect(modelPills()[0].textContent).toBe("Fast");
     expect(find("#agents-status").hidden).toBe(false);
   });
 

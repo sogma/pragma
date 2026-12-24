@@ -163,16 +163,6 @@ function initialize(agent: ClientContext) {
   });
 }
 
-async function freshModels(agent: ClientContext, kind: AcpAgent, cwd: string) {
-  const opened = await agent.request<Pick<NewSessionResponse, "modes" | "configOptions">>("session/options", {
-    cwd,
-    ...(kind !== "codex" && { _meta: claudeOptions([]) }),
-  });
-  if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
-    throw new Error("Codex must run in read-only mode.");
-  return modelCatalog(opened.configOptions);
-}
-
 export async function discoverAcpModels(
   kind: AcpAgent,
   launch: AcpLaunch,
@@ -199,7 +189,12 @@ export async function discoverAcpModels(
     const session = init.agentCapabilities.sessionCapabilities;
     if (!session || !("options" in session) || !session.options) throw failed;
     await verify();
-    const catalog = await freshModels(agent, kind, launch.sessionCwd);
+    const opened = await agent.request<Pick<NewSessionResponse, "modes" | "configOptions">>("session/options", {
+      cwd: launch.sessionCwd,
+      ...(kind !== "codex" && { _meta: claudeOptions([]) }),
+    });
+    if (kind === "codex" && opened.modes?.currentModeId !== "read-only") throw failed;
+    const catalog = modelCatalog(opened.configOptions);
     await verify();
     return catalog;
   } catch {
@@ -357,17 +352,6 @@ async function run(
       }
       if (!(await confirmed())) return failed(unverified);
       signal.throwIfAborted();
-      // A loaded session reports its previous model. Codex has no Default
-      // alias, so resolve the account's fresh choice before loading it.
-      let model = launch.model;
-      let catalog: AgentModelCatalog | undefined;
-      if (model === "default" && sessionId === undefined) model = undefined;
-      if (model === "default" && kind === "codex") {
-        catalog = await freshModels(agent, kind, launch.sessionCwd).catch(() => undefined);
-        signal.throwIfAborted();
-        if (!catalog?.defaultId) return failed("Could not check the Codex default. Refresh models in Settings.");
-        model = catalog.defaultId;
-      }
       loading = sessionId !== undefined;
       const opened =
         sessionId === undefined
@@ -388,10 +372,9 @@ async function run(
       const id = sessionId ?? ("sessionId" in opened ? opened.sessionId : undefined);
       if (typeof id !== "string" || !id) return failed("The agent returned no session.");
       if (sessionId === undefined && launch.onModels && opened.configOptions?.some((option) => option.id === "model"))
-        catalog = modelCatalog(opened.configOptions);
-      if (catalog) launch.onModels?.(catalog);
-      if (model !== undefined) {
-        const selected = await selectModel(agent, id, opened.configOptions, model).catch(() => false);
+        launch.onModels(modelCatalog(opened.configOptions));
+      if (launch.model !== undefined) {
+        const selected = await selectModel(agent, id, opened.configOptions, launch.model).catch(() => false);
         signal.throwIfAborted();
         if (!selected) return failed("The agent could not confirm the selected model. Refresh models in Settings.");
       }

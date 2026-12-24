@@ -20,16 +20,16 @@ describe("logLlmCall", () => {
     const modelConsole = createModelConsole(
       { consoleEntries },
       {
-        get: () => ({ "claude-subscription": { models: [{ id: "opus", name: "Opus 5.6" }], defaultId: "opus" } }),
+        get: () => ({ "claude-subscription": { models: [{ id: "opus", name: "Opus 5.6" }] } }),
       },
     );
     expect(modelConsole.modelLabel(agentModelRef("claude-subscription", "opus"))).toBe("Claude Code · Opus 5.6");
     modelConsole.logLlmCall("Generate Text", {
       failed: false,
-      model: agentModelRef("claude-subscription"),
+      model: agentModelRef("claude-subscription", "opus"),
       options: ["sample"],
     });
-    expect(modelConsole.allText()).toContain("Claude Code · Default (Opus 5.6)");
+    expect(modelConsole.allText()).toContain("Claude Code · Opus 5.6");
     modelConsole.logLlmCall("Generate Text", {
       failed: false,
       model: agentModelRef("codex", "gpt"),

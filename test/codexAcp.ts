@@ -78,15 +78,14 @@ async function generation(cwd: string) {
   try {
     const text = `Repeat @local.txt @${outside}`;
     const connected = { ...launch, account: { id: "fixture", matches: async () => true } };
-    let selected: string | undefined;
+    let offered: string[] = [];
     const reply = await completeAgentText(
       "codex",
       {
         ...connected,
         onModels(catalog) {
-          selected = catalog.models.find(({ id }) => id !== catalog.defaultId)?.id;
+          offered = catalog.models.map(({ id }) => id);
         },
-        model: "default",
       },
       text,
       AbortSignal.timeout(30_000),
@@ -102,6 +101,7 @@ async function generation(cwd: string) {
     assert(body.includes("@image_1"));
     assert(body.includes(`"image_url":"data:image/png;base64,${data}"`));
     assert(!body.includes(marker), "Codex expanded file mentions or added local instructions");
+    const selected = offered.find((id) => id !== request.model);
     assert(selected, "Expected a second model in the Codex catalog");
     const next = await completeAgentText(
       "codex",

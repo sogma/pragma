@@ -229,7 +229,8 @@ export function managedAgent(
   }
 
   function checkModel(saved: Trust, pick: string | undefined) {
-    if (pick !== undefined && !hasAgentModel(modelList(saved), pick))
+    if (pick === undefined) throw new AgentModelUnavailableError("Choose a model for this thread.");
+    if (!hasAgentModel(modelList(saved), pick))
       throw new AgentModelUnavailableError(
         "This model is unavailable. Choose another model or refresh the list in AI Models.",
       );
@@ -241,7 +242,7 @@ export function managedAgent(
     return exclusive(async () => {
       const saved = trusted();
       check(saved.revision === revision, "denied", reconnect);
-      if (model !== "default") checkModel(saved, model);
+      checkModel(saved, model);
       await authorize();
       const launch = await prepare(saved, active, () => files().cwd);
       return completeAgentText(kind, { ...launch, model }, prompt, active, images);
@@ -270,7 +271,7 @@ export function managedAgent(
         const pick = input.agentModel;
         checkModel(saved, pick);
         const launch = await prepare(saved, signal, () => sandbox.agentHome(input.thread, agent));
-        return runAcpTurn(root, sandbox, { ...launch, model: pick ?? "default" }, input, signal, kind);
+        return runAcpTurn(root, sandbox, { ...launch, model: pick }, input, signal, kind);
       });
     },
   };

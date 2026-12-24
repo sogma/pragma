@@ -187,7 +187,7 @@ describe("Codex text generation", () => {
     const matches = vi.fn(async () => true);
     const { launch, events, generate } = completion("codex", matches);
     launch.editorContext = vi.fn();
-    launch.model = "default";
+    launch.model = "gpt-6.3-astra";
     expect(await generate()).toBe("First");
     launch.model = "gpt-6-luna";
     expect(await generate("  /login", [{ label: "@image_1", mediaType: "image/png", data: "AQ==" }])).toMatch(
@@ -195,7 +195,8 @@ describe("Codex text generation", () => {
     );
     const checks = ["authentication/status", "auth/status"];
     const setup = ["initialize", ...checks, "session/new", ...checks];
-    expect(events()).toEqual([...setup, "session/prompt", ...setup, "session/set_config_option", "session/prompt"]);
+    const request = ["session/set_config_option", "session/prompt"];
+    expect(events()).toEqual([...setup, ...request, ...setup, ...request]);
     expect(matches).toHaveBeenCalledTimes(4);
     expect(launch.env.PRAGMA_CODEX_GENERATION).toBeUndefined();
     expect(launch.editorContext).not.toHaveBeenCalled();
@@ -233,13 +234,13 @@ describe("Claude Code text generation", () => {
     launch.editorContext = vi.fn();
     launch.model = "opus";
     expect(await generate()).toBe("First");
-    launch.model = "default";
+    launch.model = "sonnet";
     expect(await generate("Second")).toBe("Second");
     expect(launch.editorContext).not.toHaveBeenCalled();
-    const setup = ["initialize", "session/new", "auth/status"];
-    const request = ["session/set_title", "session/prompt"];
-    expect(events()).toEqual([...setup, "session/set_config_option", ...request, ...setup, ...request]);
-    expect(readFileSync(join(launch.cwd, "models"), "utf8")).toBe("opus\n");
+    const request = ["initialize", "session/new", "auth/status", "session/set_config_option"];
+    const prompt = ["session/set_title", "session/prompt"];
+    expect(events()).toEqual([...request, ...prompt, ...request, ...prompt]);
+    expect(readFileSync(join(launch.cwd, "models"), "utf8")).toBe("opus\nsonnet\n");
   });
 
   it("treats leading slash commands as data", async () => {
@@ -299,12 +300,10 @@ describe("Claude Code text generation", () => {
 });
 
 describe("ACP model discovery", () => {
-  it("resolves Claude's Default alias to the listed version without a session, MCP, editor context or a prompt", async () => {
+  it("leaves out Claude's Default alias and opens no session, MCP, editor context or prompt", async () => {
     const { discover, events, launch } = accountFixture("normal", "claude-subscription");
     launch.editorContext = vi.fn();
     expect(await discover()).toEqual({
-      defaultId: "default",
-      defaultName: "Sonnet 5.5",
       models: [
         { id: "sonnet", name: "Sonnet 5.5" },
         { id: "opus", name: "Opus 4.8" },
@@ -314,16 +313,9 @@ describe("ACP model discovery", () => {
     expect(launch.editorContext).not.toHaveBeenCalled();
   });
 
-  it("keeps Claude's reported default when only the model family matches a listed ID", async () => {
-    const { discover } = accountFixture("otherDefault", "claude-subscription");
-    expect(await discover()).toMatchObject({ defaultId: "default", defaultName: "Sonnet 4.6" });
-  });
-
-  it("retains a concrete Codex default among the grouped choices", async () => {
+  it("lists every Codex model across its groups", async () => {
     const { discover, events } = accountFixture("codex", "codex");
     expect(await discover()).toEqual({
-      defaultId: "gpt-6.3-astra",
-      defaultName: "GPT-6.3 Astra",
       models: [
         { id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
         { id: "gpt-6-luna", name: "GPT-6 Luna" },
@@ -391,28 +383,24 @@ describe("ACP model discovery", () => {
 
 describe("ACP model selection", () => {
   it.each([
-    ["claude-subscription", "opus", "default"],
+    ["claude-subscription", "opus", "sonnet"],
     ["codex", "gpt-6-luna", "gpt-6.3-astra"],
-  ] as const)(
-    "applies and verifies the requested %s model on new and resets it on load",
-    async (agent, chosen, reset) => {
-      const { launch, send, events } = accountFixture(agent, agent);
-      launch.model = chosen;
-      expect(await send()).toEqual(completed);
-      launch.model = "default";
-      expect(await send("Second")).toEqual(completed);
-      expect(readFileSync(join(launch.cwd, "models"), "utf8").trim().split("\n")).toEqual([chosen, reset]);
-      expect(events().filter((event) => event.startsWith("session/") && event !== "session/set_title")).toEqual([
-        "session/new",
-        "session/set_config_option",
-        "session/prompt",
-        ...(agent === "codex" ? ["session/options"] : []),
-        "session/load",
-        "session/set_config_option",
-        "session/prompt",
-      ]);
-    },
-  );
+  ] as const)("applies and verifies the requested %s model on new and on load", async (agent, chosen, next) => {
+    const { launch, send, events } = accountFixture(agent, agent);
+    launch.model = chosen;
+    expect(await send()).toEqual(completed);
+    launch.model = next;
+    expect(await send("Second")).toEqual(completed);
+    expect(readFileSync(join(launch.cwd, "models"), "utf8").trim().split("\n")).toEqual([chosen, next]);
+    expect(events().filter((event) => event.startsWith("session/") && event !== "session/set_title")).toEqual([
+      "session/new",
+      "session/set_config_option",
+      "session/prompt",
+      "session/load",
+      "session/set_config_option",
+      "session/prompt",
+    ]);
+  });
 
   it.each(["noModels", "unavailable", "mismatch", "refused", "codexEscalated"])(
     "withholds binding, editor context and the prompt for %s",

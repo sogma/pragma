@@ -3445,7 +3445,8 @@ export interface AgentChatImage {
 export interface ChatRequestBody {
   agent?: ThreadSummary["agent"];
   agentImages?: AgentChatImage[];
-  // An ACP option value, scoped to this agent. Omit to follow its default.
+  // An ACP option value, scoped to this agent. Absent only for an agent
+  // whose startup flags fix its model.
   agentModel?: string;
   editor?: ChatEditorHint;
   // What `editor` names in a turn of an agent's, for built-in chat: the tabs

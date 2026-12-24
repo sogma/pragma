@@ -9,12 +9,13 @@ import { type AgentSelection, agentChoices, agentConnections, renderAgent } from
 import { must } from "../lib/dom.ts";
 import { effortSlider } from "../lib/effort.ts";
 import {
-  connectionDefaultLabel,
+  CHOOSE_MODEL,
   createModelPickerButton,
   type ModelKind,
   type ModelList,
   type ModelMenu,
   NONE_LABEL,
+  namedDefaultLabel,
   providerAndModelOf,
   renderModelLabel,
   renderModelPicker,
@@ -51,7 +52,10 @@ export interface ModelPickerDeps {
 
 interface ThreadModels extends AgentSelection {
   model?: string;
+  // The default a new thread follows.
   initial?: string;
+  // Its first message is sent, so it keeps its model when the default moves.
+  started?: boolean;
   // Only commit a provider pick once the thread can use it.
   choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string, followDefault?: () => boolean): void;
 }
@@ -217,7 +221,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     ) {
       renderModelLabel(chatModelButton, {
         role: "Chat model",
-        name: "Choose model",
+        name: CHOOSE_MODEL,
         tooltip: "Choose a compatible model for this thread.",
         unlisted: true,
       });
@@ -225,17 +229,20 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     }
     renderModelPicker(chatModelButton, stored || directDefault(), modelLists.get("text"), {
       role: "Chat model",
-      none: thread?.available.length || listOf("text").models.length ? "Choose model" : "No model",
+      none: thread?.available.length || listOf("text").models.length ? CHOOSE_MODEL : "No model",
       follows: stored ? undefined : "text",
       effort: modelLists.effortOf(stored, scoped.effort.get()),
     });
   }
 
+  // A default names its model, so an agent whose startup flags fix the model
+  // can't be one.
   function textSelection(): AgentSelection {
+    const lists = agentModels.get();
     return {
       ...agentModelOf(modelLists.defaultOf("text")),
-      available: chatAgents.get(),
-      agentModels: agentModels.get(),
+      available: chatAgents.get().filter((agent) => !lists?.[agent]?.fixed),
+      agentModels: lists,
     };
   }
 
@@ -283,22 +290,28 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     const fallback = modelLists.defaultOf("text");
     const target = agentModelOf(fallback);
     const agent = target?.agent;
-    const currentDefault = agent && current && { ...current, ...target, agentModel: target.agentModel };
-    const choice = agent && currentDefault && agentChoices(currentDefault, agent);
+    const choice = target && current && agentChoices({ ...current, ...target }, target.agent);
+    // A started thread keeps the model it runs on. Default would pick the
+    // same one there, and the check could never move to its row.
+    const running = current?.started && current.agent === agent && current.agentModel === target?.agentModel;
+    const offered = choice?.name && !choice.unavailable && !running ? choice.name : undefined;
+    const following = !!offered && current?.initial === fallback;
     const defaultRow = agent
-      ? choice && !choice.unavailable && current?.initial !== fallback
-        ? { fallback: agentName(agent), label: connectionDefaultLabel(choice.name ?? agentName(agent)) }
+      ? offered
+        ? { fallback: agentName(agent), label: namedDefaultLabel(offered) }
         : undefined
       : fallback || chatModel()
         ? { fallback }
         : undefined;
     const menu = {
+      // The default's model has a row of its own too. Only the row the user
+      // follows is checked.
       connections:
         current &&
-        agentConnections(current, (agent, model) =>
-          model === undefined ? current.choose(agent) : current.choose(agent, undefined, model),
+        agentConnections(following ? { ...current, agent: undefined } : current, (agent, model) =>
+          current.choose(agent, undefined, model),
         ),
-      stored: current?.agent || (!chatModel() && agent) ? undefined : chatModel(),
+      stored: following ? "" : current?.agent || (!chatModel() && agent) ? undefined : chatModel(),
       disableUnlisted: !!current?.model,
       pick: (ref: string) => {
         const commit = () => {
@@ -347,7 +360,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         connections:
           selected &&
           agentConnections(selected, (agent, model) => {
-            if (!space || space !== agentSpace.get() || !chatAgents.get().includes(agent)) return;
+            if (!model || !space || space !== agentSpace.get() || !chatAgents.get().includes(agent)) return;
             void saveDefault(() => modelLists.setDefault("text", agentModelRef(agent, model), space));
           }),
         pick: (ref: string) => void saveDefault(() => modelLists.setDefault(kind, ref)),
@@ -434,8 +447,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     onDefaultChange(listener) {
       defaultChanged = listener;
     },
-    // An ACP default works without a catalog. An explicit model must be
-    // enabled before the thread can send another message with it.
+    // A thread's model must be enabled before it can send another message.
     needsPick() {
       if (thread?.agent) return !!agentChoices(thread, thread.agent).unavailable;
       const list = modelLists.get("text");

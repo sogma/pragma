@@ -6,10 +6,9 @@ import type {
   SetupAgent,
 } from "../../src/protocol/agentSetup.ts";
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.ts";
-import { agentDefaultName, CHAT_AGENTS } from "../core/chatAgents.ts";
+import { CHAT_AGENTS } from "../core/chatAgents.ts";
 import { buildOpenRow, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
-import { connectionDefaultLabel } from "../lib/modelPicker.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
 import { wireProviderModelList } from "../lib/providerModelList.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
@@ -244,8 +243,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     pills.removeAttribute("aria-disabled");
     refreshModels.removeAttribute("aria-disabled");
     refreshModels.textContent = "Refresh";
-    const name = connectionDefaultLabel(agentDefaultName(list));
-    choices.render([{ name }, ...(list?.models ?? [])], list?.enabled);
+    choices.render(list?.models ?? [], list?.enabled);
   }
 
   async function updateModels(enabled?: string[]) {

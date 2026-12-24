@@ -1,9 +1,8 @@
 import { el, replaceRows } from "./dom.ts";
 
 interface ModelChoice {
+  id: string;
   name: string;
-  // The app's permanent Default has no selectable model ID.
-  id?: string;
 }
 
 interface ModelListOptions {
@@ -40,11 +39,7 @@ export function wireProviderModelList(container: HTMLElement, search: HTMLInputE
       label.dataset.tooltipOverflow = "";
       pill.append(label);
       pill.type = "button";
-      pill.setAttribute("aria-pressed", String(id === undefined || !enabled || enabled.includes(id)));
-      if (id === undefined) {
-        pill.disabled = true;
-        return pill;
-      }
+      pill.setAttribute("aria-pressed", String(!enabled || enabled.includes(id)));
       pill.value = id;
       pill.dataset.settingsItem = id;
       if (name !== id) pill.dataset.tooltip = id;
@@ -52,9 +47,7 @@ export function wireProviderModelList(container: HTMLElement, search: HTMLInputE
         if (container.ariaBusy === "true") return;
         pill.setAttribute("aria-pressed", String(pill.getAttribute("aria-pressed") !== "true"));
         // Keep the catalog order even when the search hides some selected models.
-        options.select(
-          pills.filter((p) => !p.disabled && p.getAttribute("aria-pressed") === "true").map((p) => p.value),
-        );
+        options.select(pills.filter((p) => p.getAttribute("aria-pressed") === "true").map((p) => p.value));
       });
       return pill;
     });
@@ -73,7 +66,7 @@ export function wireProviderModelList(container: HTMLElement, search: HTMLInputE
     event.preventDefault();
     const typed = search.value.trim();
     if (!typed || event.isComposing || container.ariaBusy === "true") return;
-    const shown = pills.filter((pill) => !pill.hidden && !pill.disabled);
+    const shown = pills.filter((pill) => !pill.hidden);
     const named =
       shown.find((pill) => pill.value === typed || pill.textContent === typed) ??
       (shown.length === 1 ? shown[0] : undefined);

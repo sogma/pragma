@@ -74,7 +74,7 @@ describe("modelMenuItems", () => {
     expect(pick.mock.calls).toEqual([["anthropic/claude-opus-5"], [""]]);
   });
 
-  it("keeps Default first and gives the external provider its own selectable default", () => {
+  it("keeps Default first and lists a connection's models, or says they didn't load, under its heading", () => {
     const pick = vi.fn();
     const run = vi.fn();
     const menu: ModelMenu = {
@@ -85,27 +85,42 @@ describe("modelMenuItems", () => {
           label: "Claude Code",
           vendor: "anthropic",
           connection: "acp",
-          detail: "Claude account",
           tooltip: "Claude Code · Agent Client Protocol",
+          models: [{ id: "opus", name: "Opus" }],
+          checked: () => false,
+          run,
+        },
+        {
+          id: "acp/codex",
+          label: "Codex",
+          vendor: "chatgpt",
+          connection: "acp",
+          tooltip: "Codex · Agent Client Protocol",
+          models: [],
+          failure: "Refresh its models.",
           checked: () => false,
           run,
         },
       ],
     };
     const items = modelMenuItems(list, menu);
-    expect(items.slice(0, 4)).toMatchObject([
+    expect(items.slice(0, 6)).toMatchObject([
       { label: "Default", detail: "claude-sonnet-5" },
       { label: "Claude Code", pill: "ACP", icon: true, data: { vendor: "anthropic" } },
-      { label: "Default", detail: "Claude account", icon: true },
+      { label: "Opus", icon: true },
+      { label: "Codex", pill: "ACP" },
+      { label: "Couldn't list its models", group: "acp/codex", data: { tooltip: "Refresh its models." } },
       { label: "Anthropic", pill: "API" },
     ]);
+    expect(items[4].run).toBeUndefined();
+    expect(modelMenuItems(list, menu, "codex")).toEqual([]);
     expect(items[1].run).toBeUndefined();
     expect(items[1].checked).toBeUndefined();
     expect(items[2].group).toBe(items[1].group);
     expect(items[2].data).toBeUndefined();
     expect(items.filter((item) => item.checked?.(context, undefined))).toEqual([items[0]]);
     items[2].run?.(context, undefined);
-    expect(run).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledExactlyOnceWith("opus");
     expect(pick).not.toHaveBeenCalled();
     items[0].run?.(context, undefined);
     expect(pick).toHaveBeenCalledWith("");
@@ -123,9 +138,7 @@ describe("modelMenuItems", () => {
           label: "Codex",
           vendor: "chatgpt",
           connection: "acp",
-          detail: "ChatGPT account",
-          tooltip: "Codex · Agent Client Protocol · Subscription",
-          defaultName: "Account choice",
+          tooltip: "Codex · ChatGPT account · Agent Client Protocol · Subscription",
           models: [
             { id: "family/large", name: "Best quality" },
             { id: "family/fast", name: "Quick" },
@@ -137,18 +150,17 @@ describe("modelMenuItems", () => {
     };
     const rows = (query: string) => modelMenuItems(list, menu, query);
     const labels = (query: string) => rows(query).map((item) => item.label);
-    expect(labels("ACP")).toEqual(["Codex", "Default (Account choice)", "Best quality", "Quick"]);
+    expect(labels("ACP")).toEqual(["Codex", "Best quality", "Quick"]);
     expect(labels("subscription")).toEqual(labels("ChatGPT account"));
-    expect(labels("account choice")).toEqual(["Codex", "Default (Account choice)"]);
     expect(labels("QUALITY")).toEqual(["Codex", "Best quality"]);
     expect(labels("family/fast")).toEqual(["Codex", "Quick"]);
     const items = rows("codex");
     expect(items.every((item) => item.group === "acp/codex")).toBe(true);
     expect(items[1].detail).toBeUndefined();
-    expect(items.filter((item) => item.checked?.(context, undefined))).toEqual([items[3]]);
-    items[2].run?.(context, undefined);
+    expect(items.filter((item) => item.checked?.(context, undefined))).toEqual([items[2]]);
     items[1].run?.(context, undefined);
-    expect(run.mock.calls).toEqual([["family/large"], []]);
+    items[2].run?.(context, undefined);
+    expect(run.mock.calls).toEqual([["family/large"], ["family/fast"]]);
     expect(pick).not.toHaveBeenCalled();
   });
 
