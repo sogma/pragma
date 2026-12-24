@@ -48,6 +48,7 @@ export type ThreadEvent =
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "closed" | "reopened"; at: number }
+  | { type: "pinned" | "unpinned"; at: number }
   | {
       type: "asked";
       at: number;
@@ -274,6 +275,8 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
       return typeof value.folder === "string" ? { type: value.type, at, folder: value.folder } : undefined;
     case "closed":
     case "reopened":
+    case "pinned":
+    case "unpinned":
       return { type: value.type, at };
     case "titled":
       if (typeof value.title !== "string") return undefined;
@@ -412,6 +415,10 @@ export function threadClosedAt(events: readonly ThreadEvent[]): number | undefin
   return closed;
 }
 
+export function threadPinned(events: readonly ThreadEvent[]): boolean {
+  return events.findLast((event) => event.type === "pinned" || event.type === "unpinned")?.type === "pinned";
+}
+
 export function threadSandboxId(events: readonly ThreadEvent[]): string | undefined {
   return events.find((event) => event.type === "created")?.sandboxId;
 }
@@ -456,7 +463,8 @@ export function summarizeThread(id: string, events: readonly ThreadEvent[]): Thr
   for (const event of events) {
     created ??= event.at;
     switch (event.type) {
-      // Closing is no activity: a reopened thread goes back where it was.
+      // Closing or pinning is no activity: a thread reopened or unpinned goes
+      // back where it was.
       case "created":
       case "agentSession":
       case "moved":
@@ -464,6 +472,8 @@ export function summarizeThread(id: string, events: readonly ThreadEvent[]): Thr
       case "disallowed":
       case "closed":
       case "reopened":
+      case "pinned":
+      case "unpinned":
         break;
       case "titled":
         if (event.by === "model") modelTitle = event.title;
@@ -494,6 +504,7 @@ export function summarizeThread(id: string, events: readonly ThreadEvent[]): Thr
     updated,
     ...(allowed.length > 0 && { allowed }),
     ...(closed !== undefined && { closed }),
+    ...(threadPinned(events) && { pinned: true }),
   };
 }
 

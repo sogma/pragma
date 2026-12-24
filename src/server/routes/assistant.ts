@@ -32,6 +32,7 @@ import {
   type ThreadListResponse,
   type ThreadLogResponse,
   type ThreadNamedResponse,
+  type ThreadPinRequestBody,
   type ThreadRecordRequestBody,
   type ThreadRenameRequestBody,
 } from "../../protocol/api.ts";
@@ -81,6 +82,7 @@ import {
   listThreads,
   newTurnId,
   openThread,
+  pinThread,
   readChatImage,
   recordInThread,
   renameThread,
@@ -811,6 +813,16 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       return c.text("A thread is closed or reopened by id.", 400);
     }
     return (await closeThread(spaceRoot, body.id, body.closed, sandboxId))
+      ? c.body(null, 204)
+      : c.text("No such thread", 404);
+  });
+
+  app.post("/api/threads/pin", async (c) => {
+    const body = (await c.req.json()) as Incoming<ThreadPinRequestBody>;
+    if (!isThreadId(body.id) || typeof body.pinned !== "boolean") {
+      return c.text("A thread is pinned or unpinned by id.", 400);
+    }
+    return (await pinThread(spaceRoot, body.id, body.pinned, sandboxId))
       ? c.body(null, 204)
       : c.text("No such thread", 404);
   });

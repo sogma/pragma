@@ -283,6 +283,42 @@ describe("the Threads view", () => {
     expect(row("Cold open").querySelector(".threads-row-context")).toBeNull();
   });
 
+  it("lists every pinned thread under Pinned, above the contexts, each led by its own context's icon", () => {
+    const pinned = (id: string, title: string, scope: string, hoursAgo: number) => ({
+      ...summary(id, title, scope, hoursAgo),
+      pinned: true as const,
+    });
+    shown([
+      summary("a1", "Cold open", "projects/a", 1),
+      pinned("b1", "Post", "projects/b", 2),
+      ...Array.from({ length: 6 }, (_, at) => pinned(`a${at + 2}`, `Pin ${at}`, "projects/a", 3 + at)),
+      { ...pinned("a9", "Done", "projects/a", 20), closed: Date.now() },
+    ]);
+    // A closed one is under Closed alone, its pin kept for a reopen.
+    expect(groups()).toEqual([
+      ["Pinned", ["Post", "Pin 0", "Pin 1", "Pin 2", "Pin 3", "Pin 4", "Pin 5"]],
+      ["a", ["Cold open"]],
+    ]);
+    expect(closedTitles()).toEqual(["Done"]);
+    expect(row("Post").querySelector<HTMLElement>(".threads-row-context")?.dataset.tooltip).toBe("b");
+    expect(row("Cold open").querySelector(".threads-row-context")).toBeNull();
+    expect(button("New thread in Pinned")).toBeNull();
+
+    type("post");
+    expect(groups()).toEqual([["Pinned", ["Post"]]]);
+  });
+
+  it("folds Pinned as it does a context, alone or with Collapse All", () => {
+    shown([{ ...summary("a1", "Cold open", "projects/a", 1), pinned: true }, summary("b1", "Post", "projects/b", 2)]);
+    toggle("Pinned").click();
+    expect([body("Pinned").inert, body("b").inert]).toEqual([true, false]);
+    expect(button("Collapse All").disabled).toBe(false);
+    toggle("Pinned").click();
+    button("Collapse All").click();
+    expect([body("Pinned").inert, body("b").inert]).toEqual([true, true]);
+    expect(button("Collapse All").disabled).toBe(true);
+  });
+
   it("closes a thread from its row's button, and reopens a closed one from its own", () => {
     const open = summary("a1", "Cold open", "projects/a", 1);
     const closed = { ...summary("a2", "Loglines", "projects/a", 2), closed: Date.now() };
@@ -429,6 +465,17 @@ describe("All threads, from the right sidebar", () => {
     expect(show).toHaveBeenCalledTimes(1);
     expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
     expect(group("a").querySelector(".threads-group-header")?.classList.contains("flash")).toBe(true);
+  });
+
+  it("flashes Pinned for a context whose open threads are all pinned", async () => {
+    const { commands } = shown([
+      { ...summary("a1", "Cold open", "projects/a"), pinned: true },
+      summary("b1", "Post", "projects/b"),
+    ]);
+    toggle("Pinned").click();
+    await commands.run("threads.show", context, { scope: "projects/a" });
+    expect(toggle("Pinned").getAttribute("aria-expanded")).toBe("true");
+    expect(group("Pinned").querySelector(".threads-group-header")?.classList.contains("flash")).toBe(true);
   });
 
   it("brings the view up as it was left when that context has no open thread, a search kept", async () => {

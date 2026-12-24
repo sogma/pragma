@@ -235,6 +235,7 @@ import type {
   ThreadListResponse,
   ThreadLogResponse,
   ThreadNamedResponse,
+  ThreadPinRequestBody,
   ThreadRecordRequestBody,
   ThreadRecoveryDeleteRequestBody,
   ThreadRenameRequestBody,
@@ -2268,6 +2269,15 @@ export async function postCloseThread(id: string, closed: boolean): Promise<void
     method: "POST",
     body: { id, closed } satisfies ThreadCloseRequestBody,
     fallback: closed ? "Failed to close the thread" : "Failed to reopen the thread",
+  });
+}
+
+/** Pins a thread, or unpins it. */
+export async function postPinThread(id: string, pinned: boolean): Promise<void> {
+  await requestVoid("/api/threads/pin", {
+    method: "POST",
+    body: { id, pinned } satisfies ThreadPinRequestBody,
+    fallback: pinned ? "Failed to pin the thread" : "Failed to unpin the thread",
   });
 }
 

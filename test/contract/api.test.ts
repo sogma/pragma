@@ -3497,6 +3497,10 @@ describe("API contract — libraries", () => {
     expect((await listed()).closed).toEqual(expect.any(Number));
     expect((await post("/api/threads/close", { id: thread, closed: false })).status).toBe(204);
     expect((await listed()).closed).toBeUndefined();
+    expect((await post("/api/threads/pin", { id: thread, pinned: true })).status).toBe(204);
+    expect((await listed()).pinned).toBe(true);
+    expect((await post("/api/threads/pin", { id: thread, pinned: false })).status).toBe(204);
+    expect((await listed()).pinned).toBeUndefined();
     expect((await post("/api/threads/delete", { id: thread })).status).toBe(204);
     expect((await get(`/api/threads/open?id=${thread}`)).status).toBe(404);
   });
@@ -3543,6 +3547,8 @@ describe("API contract — libraries", () => {
     expect((await post("/api/threads/delete", { id: "x" })).status).toBe(400);
     expect((await post("/api/threads/close", { id: newThreadId() })).status).toBe(400);
     expect((await post("/api/threads/close", { id: newThreadId(), closed: true })).status).toBe(404);
+    expect((await post("/api/threads/pin", { id: newThreadId() })).status).toBe(400);
+    expect((await post("/api/threads/pin", { id: newThreadId(), pinned: true })).status).toBe(404);
   });
 
   // An image is only ever made on a model, so the test keeps one in its thread

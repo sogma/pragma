@@ -24,6 +24,7 @@ import {
   postCloseThread,
   postCreateEntry,
   postDeleteThread,
+  postPinThread,
   postRenameThread,
   postSaveChatImage,
   postThreadAllow,
@@ -85,6 +86,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postRenameThread: vi.fn(async () => {}),
   postDeleteThread: vi.fn(async () => {}),
   postCloseThread: vi.fn(async () => {}),
+  postPinThread: vi.fn(async () => {}),
   postChatImage: vi.fn(),
   postChatFile: vi.fn(),
   fetchAgentPicture: vi.fn(),
@@ -267,6 +269,7 @@ beforeEach(() => {
   vi.mocked(postRenameThread).mockClear();
   vi.mocked(postDeleteThread).mockClear();
   vi.mocked(postCloseThread).mockClear();
+  vi.mocked(postPinThread).mockClear();
   vi.mocked(waitThreadNamed).mockReset().mockResolvedValue(false);
   vi.mocked(postChatImage).mockReset();
   vi.mocked(postChatFile).mockReset();
@@ -4241,6 +4244,28 @@ describe("a kept thread", () => {
 
     await row("Reopen")?.run?.({} as never, earlier);
     expect(postCloseThread).toHaveBeenLastCalledWith(earlier.id, false);
+  });
+
+  it("pins a thread and unpins a pinned one from the row menu, and offers neither on a closed one", async () => {
+    const today = kept("a", "Act two");
+    const pinned: ThreadSummary = { ...kept("b", "Act one", "", 1), pinned: true };
+    vi.mocked(fetchThreads).mockResolvedValue([today, pinned]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
+    setup("suggesting");
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    const row = (label: string) => (menus.get(THREAD_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+    const offered = (thread: ThreadSummary) =>
+      ["Pin", "Unpin"].filter((label) => row(label)?.when?.({} as never, thread));
+    expect(offered(today)).toEqual(["Pin"]);
+    expect(offered(pinned)).toEqual(["Unpin"]);
+    expect(offered({ ...pinned, closed: Date.now() })).toEqual([]);
+
+    const reads = vi.mocked(fetchThreads).mock.calls.length;
+    await row("Pin")?.run?.({} as never, today);
+    expect(postPinThread).toHaveBeenLastCalledWith(today.id, true);
+    expect(vi.mocked(fetchThreads).mock.calls.length).toBe(reads + 1);
+    await row("Unpin")?.run?.({} as never, pinned);
+    expect(postPinThread).toHaveBeenLastCalledWith(pinned.id, false);
   });
 
   it("never reopens a closed thread as its scope's latest", async () => {

@@ -29,6 +29,7 @@ import {
   listThreads,
   moveThreads,
   openThread,
+  pinThread,
   readChatImage,
   recordInThread,
   renameThread,
@@ -437,6 +438,27 @@ describe("a closed thread", () => {
     await closeThread(root, A, true);
     await runChatTurn(root, { thread: A, scope: "", message: "again" }, answering("B."), { title: untitled });
     expect((await listThreads(root))[0]?.closed).toBeUndefined();
+  });
+});
+
+describe("a pinned thread", () => {
+  it("keeps its pin through a close and its place in the list, and writes only a change", async () => {
+    const root = space();
+    await runChatTurn(root, { thread: A, scope: "", message: "first" }, answering("A."), { title: untitled });
+    const updated = (await listThreads(root))[0]?.updated;
+    expect(await pinThread(root, A, true)).toBe(true);
+    expect(await pinThread(root, A, true)).toBe(true);
+    const events = (await threadStore().read(idOf(root), A)) ?? [];
+    expect(events.filter((event) => event.type === "pinned")).toHaveLength(1);
+    expect((await listThreads(root))[0]).toMatchObject({ pinned: true, updated });
+
+    await closeThread(root, A, true);
+    await closeThread(root, A, false);
+    expect((await listThreads(root))[0]?.pinned).toBe(true);
+
+    expect(await pinThread(root, A, false)).toBe(true);
+    expect((await listThreads(root))[0]?.pinned).toBeUndefined();
+    expect(await pinThread(root, B, true)).toBe(false);
   });
 });
 

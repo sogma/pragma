@@ -52,6 +52,7 @@ import {
   threadAllowances,
   threadClosedAt,
   threadEntries,
+  threadPinned,
   threadSandboxId,
   threadScope,
   writtenIn,
@@ -761,6 +762,23 @@ export async function closeThread(
   if (closed) predictions.get(threadKey(spaceId, thread, sandboxId))?.controller.abort();
   if ((threadClosedAt(events) !== undefined) !== closed) {
     await threadStore().append(spaceId, thread, [{ type: closed ? "closed" : "reopened", at: Date.now() }]);
+  }
+  return true;
+}
+
+/** Pins the thread or unpins it, writing only a change. False when there is no
+ * such thread. */
+export async function pinThread(
+  spaceRoot: string,
+  thread: string,
+  pinned: boolean,
+  sandboxId?: string,
+): Promise<boolean> {
+  const spaceId = registeredSpaceId(spaceRoot);
+  const events = await readThreadInView(spaceId, thread, sandboxId);
+  if (events === undefined) return false;
+  if (threadPinned(events) !== pinned) {
+    await threadStore().append(spaceId, thread, [{ type: pinned ? "pinned" : "unpinned", at: Date.now() }]);
   }
   return true;
 }

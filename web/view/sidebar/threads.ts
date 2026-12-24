@@ -4,11 +4,12 @@
 // thread in the right sidebar, and its right-click opens the Threads list's row
 // menu.
 //
-// A closed thread leaves its context for the Closed section at the foot,
+// A pinned thread leaves its context for the Pinned group at the top, newest
+// first. A closed one, pinned or not, goes to the Closed section at the foot,
 // most recently closed first, until it is reopened: by its row's button or
 // menu, or carried from one list to the other.
 //
-// Which contexts are folded and which show all their threads is this
+// Which groups are folded and which contexts show all their threads is this
 // session's alone.
 import type { ThreadSummary } from "../../../src/protocol/api.ts";
 import { dirnameOf } from "../../../src/protocol/rootedPath.ts";
@@ -47,6 +48,10 @@ const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke
 // How many of a context's threads show before Show more.
 const SHOWN = 5;
 
+// The Pinned group's key among the contexts' own, which are their folders'
+// paths: none starts with a slash.
+const PINNED = "/pinned";
+
 // What a carried row holds, so a drag can start; the row itself is kept
 // aside, since a drag's data can't be read until it drops.
 const THREAD_DRAG_TYPE = "application/x-pragma-thread";
@@ -71,6 +76,15 @@ interface Row {
   title: string;
   at: number;
   summary?: ThreadSummary;
+}
+
+// A context's threads or, with `names`, the pinned ones of several, each row
+// then leading with its context.
+interface Group {
+  key: string;
+  name: string;
+  rows: readonly Row[];
+  names?: ReadonlyMap<string, string>;
 }
 
 function rowsOf({ started, threads }: ThreadListState): Row[] {
@@ -130,9 +144,9 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   const folded = new Set<string>();
   const showingAll = new Set<string>();
   const status = new Emitter<RailStatus>({});
-  let scopes: string[] = [];
-  // Each drawn context, by scope: Collapse All folds them, Show threads
-  // brings one into view.
+  let keys: string[] = [];
+  // Each drawn group, by key: Collapse All folds them, Show threads brings a
+  // context's into view.
   const drawn = new Map<string, { group: HTMLElement; header: HTMLElement; fold: (open: boolean) => void }>();
   // A row's time counts up while the view shows; showing it again catches up.
   let times: SinceTime[] = [];
@@ -143,17 +157,24 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     const focusKey = keyOf(document.activeElement);
     times = [];
     const rows = rowsOf(state);
+    const pinned = rows.filter((row) => row.summary?.pinned);
+    const unpinned = rows.filter((row) => !row.summary?.pinned);
     const closed = closedOf(state);
-    scopes = [...new Set(rows.map((row) => row.scope))];
-    const names = contextNames([...new Set([...scopes, ...closed.map((row) => row.scope)])]);
+    const scopes = [...new Set(unpinned.map((row) => row.scope))];
+    keys = pinned.length > 0 ? [PINNED, ...scopes] : scopes;
+    const names = contextNames([...new Set([...rows, ...closed].map((row) => row.scope))]);
     const typed = search.value.trim().toLowerCase();
     const matches = (row: Row) =>
       (names.get(row.scope) ?? "").toLowerCase().includes(typed) || row.title.toLowerCase().includes(typed);
     drawn.clear();
-    const groups = scopes.flatMap((scope) => {
-      const listed = rows.filter((row) => row.scope === scope && matches(row));
-      return listed.length > 0 ? [groupElement(scope, names.get(scope) ?? "", listed, state, typed !== "")] : [];
-    });
+    const groups = [
+      { key: PINNED, name: "Pinned", rows: pinned.filter(matches), names },
+      ...scopes.map((scope) => ({
+        key: scope,
+        name: names.get(scope) ?? "",
+        rows: unpinned.filter((row) => row.scope === scope && matches(row)),
+      })),
+    ].flatMap((group) => (group.rows.length > 0 ? [groupElement(group, state, typed !== "")] : []));
     const closedListed = closed.filter(matches);
     // The list stays the scroller the Closed section trades height with, its
     // empty words inside it.
@@ -192,29 +213,23 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     );
   }
 
-  const allFolded = () => scopes.every((scope) => folded.has(scope));
+  const allFolded = () => keys.every((key) => folded.has(key));
 
-  // A search opens every context it lists, and lists all their matches.
-  function groupElement(
-    scope: string,
-    name: string,
-    rows: readonly Row[],
-    state: ThreadListState,
-    searching: boolean,
-  ): HTMLElement {
-    const open = searching || !folded.has(scope);
+  // A search opens every group it lists, and lists all their matches.
+  function groupElement({ key, name, rows, names }: Group, state: ThreadListState, searching: boolean): HTMLElement {
+    const open = searching || !folded.has(key);
     const group = el("div", open ? "threads-group open" : "threads-group");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", name);
     const header = el("div", "threads-group-header");
     const toggle = el("button", "threads-group-toggle");
     toggle.type = "button";
-    toggle.dataset.focusKey = `context:${scope}`;
+    toggle.dataset.focusKey = `context:${key}`;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "thread")}`);
-    const path = pathTitle(scope);
-    if (path !== name) toggle.dataset.tooltip = path;
-    const icon = createEntryIcon(scopeIconAt(scope));
+    if (!names && pathTitle(key) !== name) toggle.dataset.tooltip = pathTitle(key);
+    const icon = names ? el("span", "stack-section-glyph") : createEntryIcon(scopeIconAt(key));
+    if (names) icon.dataset.glyph = "pin";
     icon.classList.add("threads-group-icon");
     toggle.append(
       el("span", "disclosure threads-group-chevron"),
@@ -222,7 +237,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       el("span", "section-label threads-group-name", name),
     );
     const groupActions = el("span", "threads-group-actions");
-    groupActions.append(createSectionAction(`New thread in ${name}`, "plus", () => deps.chat().start(scope)));
+    if (!names) groupActions.append(createSectionAction(`New thread in ${name}`, "plus", () => deps.chat().start(key)));
     // Past the actions, so outside the toggle, which can't hold buttons; the
     // toggle's name carries the count instead, so it is read out once.
     const count = el("span", "threads-group-count", String(rows.length));
@@ -236,31 +251,32 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     body.append(bodyRows);
     body.inert = !open;
     const fold = (opening: boolean) => {
-      if (opening) folded.delete(scope);
-      else folded.add(scope);
+      if (opening) folded.delete(key);
+      else folded.add(key);
       group.classList.toggle("open", opening);
       toggle.setAttribute("aria-expanded", String(opening));
       body.inert = !opening;
       collapse.disabled = allFolded();
     };
-    drawn.set(scope, { group, header, fold });
-    // Anywhere on the header but its actions folds or unfolds the context.
+    drawn.set(key, { group, header, fold });
+    // Anywhere on the header but its actions folds or unfolds the group.
     header.addEventListener("click", (event) => {
       if (searching || groupActions.contains(event.target as Node)) return;
-      fold(folded.has(scope));
+      fold(folded.has(key));
     });
     group.append(header, body);
 
-    const shown = searching || showingAll.has(scope) ? rows : rows.slice(0, SHOWN);
-    bodyRows.append(...shown.map((row) => rowElement(row, state)));
-    if (!searching && rows.length > SHOWN) {
-      const all = showingAll.has(scope);
+    const whole = searching || names !== undefined;
+    const shown = whole || showingAll.has(key) ? rows : rows.slice(0, SHOWN);
+    bodyRows.append(...shown.map((row) => rowElement(row, state, names?.get(row.scope))));
+    if (!whole && rows.length > SHOWN) {
+      const all = showingAll.has(key);
       const more = el("button", "threads-more", all ? "Show less" : `Show ${rows.length - SHOWN} more`);
       more.type = "button";
-      more.dataset.focusKey = `more:${scope}`;
+      more.dataset.focusKey = `more:${key}`;
       more.addEventListener("click", () => {
-        if (all) showingAll.delete(scope);
-        else showingAll.add(scope);
+        if (all) showingAll.delete(key);
+        else showingAll.add(key);
         render();
       });
       bodyRows.append(more);
@@ -269,9 +285,9 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   }
 
   // The thread the right sidebar shows wears the tree's open-file grey.
-  // Working, a spinner stands where its time would. A closed one, listed out
-  // of its context, leads with that context's icon. A kept one's close or
-  // reopen button sits beside the row's own, a button holding none.
+  // Working, a spinner stands where its time would. A pinned or closed one,
+  // listed out of its context, leads with that context's icon. A kept one's
+  // close or reopen button sits beside the row's own, a button holding none.
   function rowElement(row: Row, state: ThreadListState, context?: string): HTMLElement {
     const element = el("div", "threads-row");
     const button = el("button", "threads-row-open");
@@ -382,7 +398,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
 
   newThread.addEventListener("click", () => deps.chat().start());
   collapse.addEventListener("click", () => {
-    for (const scope of scopes) folded.add(scope);
+    for (const key of keys) folded.add(key);
     for (const { fold } of drawn.values()) fold(false);
   });
   search.addEventListener("input", render);
@@ -404,13 +420,15 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   async function showContext(scope: string): Promise<void> {
     deps.show();
     await shown;
-    folded.delete(scope);
+    // A context whose open threads are all pinned has no group of its own.
+    const key = keys.includes(scope) ? scope : PINNED;
+    folded.delete(key);
     render();
-    if (!drawn.has(scope) && search.value !== "") {
+    if (!drawn.has(key) && search.value !== "") {
       search.value = "";
       render();
     }
-    const context = drawn.get(scope);
+    const context = drawn.get(key);
     if (!context) return;
     context.group.scrollIntoView?.({ block: "nearest" });
     flash(context.header);

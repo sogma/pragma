@@ -47,6 +47,7 @@ import {
   postChatStop,
   postCloseThread,
   postDeleteThread,
+  postPinThread,
   postRenameThread,
   postThreadAllow,
   postThreadRecord,
@@ -1130,9 +1131,35 @@ export function wireChat(deps: ChatDeps): Chat {
     await readThreads();
   }
 
+  async function pinKept(summary: ThreadSummary, pinned: boolean): Promise<void> {
+    try {
+      await postPinThread(summary.id, pinned);
+    } catch (error) {
+      const fallback = pinned ? "Couldn't pin the thread." : "Couldn't unpin the thread.";
+      window.alert(error instanceof Error ? error.message : fallback);
+      return;
+    }
+    await readThreads();
+  }
+
   const rowThread = (arg: unknown) => arg as ThreadSummary;
   deps.menus.register(THREAD_ROW_MENU, [
     { label: "Rename…", group: "edit", glyph: "var(--icon-text-cursor)", run: (_, arg) => renameKept(rowThread(arg)) },
+    // Neither on a closed thread, which no list draws as pinned.
+    {
+      label: "Pin",
+      group: "edit",
+      glyph: "var(--icon-pin)",
+      when: (_, arg) => !rowThread(arg).pinned && rowThread(arg).closed === undefined,
+      run: (_, arg) => pinKept(rowThread(arg), true),
+    },
+    {
+      label: "Unpin",
+      group: "edit",
+      glyph: "var(--icon-pin-off)",
+      when: (_, arg) => rowThread(arg).pinned === true && rowThread(arg).closed === undefined,
+      run: (_, arg) => pinKept(rowThread(arg), false),
+    },
     {
       label: "Close",
       group: "close",

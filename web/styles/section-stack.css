@@ -144,6 +144,10 @@
   --glyph: var(--icon-archive-restore);
 }
 
+.stack-section-glyph[data-glyph="pin"] {
+  --glyph: var(--icon-pin);
+}
+
 .stack-section-glyph[data-glyph="plus"] {
   --glyph: var(--icon-plus);
 }

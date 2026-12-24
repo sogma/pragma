@@ -2195,6 +2195,8 @@ export interface ThreadSummary {
   allowed?: ThreadAllowance[];
   /** When the user closed it, absent while it's open. */
   closed?: number;
+  /** The user pinned it. A closed one keeps its pin for when it's reopened. */
+  pinned?: true;
 }
 
 /** A folder a thread may change besides its scope's, the folders in it
@@ -2422,6 +2424,12 @@ export interface ThreadRenameRequestBody {
 export interface ThreadCloseRequestBody {
   id: string;
   closed: boolean;
+}
+
+/** Pins a thread, or unpins it with `pinned: false`. */
+export interface ThreadPinRequestBody {
+  id: string;
+  pinned: boolean;
 }
 
 export interface ThreadDeleteRequestBody {
