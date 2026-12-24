@@ -92,7 +92,7 @@ export function assistantReader(
     spaceRoot,
     scope: "",
     where: "the space",
-    limits: { answer: CHAT_ANSWER_LIMIT, matches: CHAT_SEARCH_MATCHES, line: CHAT_LINE_CHARS },
+    limits: { answer: CHAT_ANSWER_LIMIT, listPage: 6_000, matches: CHAT_SEARCH_MATCHES, line: CHAT_LINE_CHARS },
     lineRanges: true,
     folders: true,
     descriptions: true,

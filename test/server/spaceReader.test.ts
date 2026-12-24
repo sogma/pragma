@@ -66,6 +66,30 @@ describe("a read with no limit", () => {
 });
 
 describe("a list", () => {
+  it("only offers entry positions on paged tools and advances past a line longer than the page", async () => {
+    const tool = (listPage?: number) =>
+      reader({ limits: { matches: 50, listPage } }).tools.find((each) => each.name === "list_space_files");
+    expect(Object.keys(tool()?.input ?? {})).toEqual(["folder"]);
+    const paged = tool("cast/lina.md".length);
+    expect(Object.keys(paged?.input ?? {})).toEqual(["folder", "from", "inventory"]);
+    const first = await paged?.run({});
+    expect(await paged?.run({ inventory: false })).toBe(first);
+    expect(first).toMatch(/^cast\/lina\.md\n\(Entries 1–1 of 3\..*from 2\.\)$/);
+    expect(await paged?.run({ from: 2 })).toMatch(/^cast\/README\.md\n\(Entries 2–2 of 3\..*from 3\.\)$/);
+    expect(await paged?.run({ from: 3 })).toBe("cast/rory.md");
+    expect(await paged?.run({ from: 4 })).toBe("Past the end of this folder (3 listed).");
+  });
+
+  it("uses the answer allowance for inventories while respecting the remaining total", async () => {
+    const two = "cast/lina.md\ncast/README.md";
+    const files = reader({ limits: { matches: 50, listPage: 12, answer: two.length, total: two.length } });
+    const list = files.tools.find((tool) => tool.name === "list_space_files");
+    const page = await list?.run({ inventory: true });
+    expect(page).toContain(`${two}\n(Entries 1–2 of 3.`);
+    expect(page).toContain("from 3, inventory=true");
+    expect(await list?.run({ inventory: true, from: 3 })).toBe("The context is full.");
+  });
+
   it("shows each folder ahead of what it holds, with the link to name it by and its description", async () => {
     const linkTo = (spacePath: string, folder: boolean) => `[[${spacePath}${folder ? "/" : ""}]]`;
     const listed = await reader({ folders: true, descriptions: true, linkTo }).list();

@@ -93,6 +93,8 @@ For focused questions, chat can read a section by heading or just the lines arou
 
 When a large folder is open in either editor group, built-in chat sends a numbered preview. The assistant can request more entries in gallery order, which can add a model call. Pragma checks access again on each request.
 
+When the assistant lists files in a space or library, it gets about 6,000 characters of entries at a time. For a full inventory, it can request up to 20,000 characters per page to reduce model calls. An explicitly attached folder includes up to 20,000 characters of entries with your message. The assistant can continue from the next entry in each case. Every page reflects the files visible at the time of the request.
+
 If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
 
 For long web pages, chat limits the title sent to the model to 200 characters. The heading list accompanying an answer fits within 1,500 characters, with up to 50 headings of 120 characters each. The thread keeps the full title and saved page text.

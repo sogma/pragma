@@ -37,6 +37,8 @@ import { isPrivateFile, isSpaceListedFile, listRootPaths, spaceListing } from ".
 export interface ReaderLimits {
   /** One answer: a list, a search, a note's headings, a file's links. */
   answer?: number;
+  /** Default page size. Inventories and attached folders get the full answer allowance. */
+  listPage?: number;
   /** One read: past it a long note comes back as its headings, and anything
    * else is cut. */
   file?: number;
@@ -312,13 +314,13 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // An answer's lines, up to its share and what the total has left, with
   // `rest` said once a line doesn't fit. An answer with no room fills the
   // total, which ends the reads.
-  function spendLines(lines: readonly string[], rest?: string): string {
+  function spendLines(lines: readonly string[], rest?: string, more = false): string {
     const share = Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room);
     let text = "";
     for (const line of lines) {
       const next = text ? `${text}\n${line}` : line;
       if (next.length > share) {
-        if (text && rest) text = `${text}\n${rest}`;
+        more = true;
         break;
       }
       text = next;
@@ -328,6 +330,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       full = true;
       return FULL;
     }
+    if (more && rest) text = `${text}\n${rest}`;
     room -= text.length;
     return text;
   }
@@ -343,6 +346,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     return unseen(error) ? noFile(written) : (error as Error).message;
   }
 
+  type ListPage = { from: number; inventory: boolean };
+
   // A list's lines: each entry by its name and, while they still fit, its
   // description, whose reads are spent only on lines that can show.
   async function listLines(
@@ -350,24 +355,39 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     name: (entry: SpaceTreeNode) => string,
     description: (entry: SpaceTreeNode) => Promise<string | undefined>,
     empty: string,
+    page?: ListPage,
   ): Promise<string> {
+    // Count only visible entries. Always take the first line, even if its
+    // path and link alone exceed the page target, so the next page advances.
+    const start = (page?.from ?? 1) - 1;
+    const share = Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room);
+    const limit = page && !page.inventory ? Math.min(limits.listPage ?? share, share) : share;
     const lines: string[] = [];
     let length = 0;
-    for (const entry of entries) {
-      if (length > Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room)) break;
+    for (let i = start; i < entries.length; i++) {
+      const entry = entries[i];
       const described = options.descriptions ? await description(entry) : undefined;
       const line = described ? `${name(entry)}: ${oneLine(described, DESCRIPTION_CHARS)}` : name(entry);
+      if (lines.length && length + line.length > limit) break;
       lines.push(line);
       length += line.length + 1;
+      if (length > limit) break;
     }
+    const end = start + lines.length;
+    const inventory = page?.inventory ? ", inventory=true" : "";
+    const rest = limits.listPage
+      ? `(Entries ${start + 1}–${end} of ${entries.length}. Continue with list_space_files for the same folder, from ${end + 1}${inventory}.)`
+      : "(The list stops here. List one of its folders to see the rest.)";
     const reply = lines.length
-      ? spendLines(lines, "(The list stops here. List one of its folders to see the rest.)")
-      : `${empty} holds no files.`;
+      ? spendLines(lines, rest, end < entries.length)
+      : entries.length
+        ? `Past the end of this folder (${entries.length} listed).`
+        : `${empty} holds no files.`;
     if (!full) options.onList?.();
     return reply;
   }
 
-  async function list(folder: string | undefined): Promise<string> {
+  async function list(folder: string | undefined, page?: ListPage): Promise<string> {
     if (full) return FULL;
     const inLibrary = folder === undefined ? undefined : libraryPathOf(folder);
     if (inLibrary === null) return noFolder(folder ?? "");
@@ -380,6 +400,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
         (entry) => libraryLinked(library, entry.path, entry.type === "directory"),
         (entry) => descriptionIn(library.dir, entry),
         atLibrary(library, found, true),
+        page,
       );
     }
     let dir = scope;
@@ -395,6 +416,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       (entry) => linked(entry.path, entry.type === "directory"),
       (entry) => descriptionIn(spaceRoot, entry),
       show(dir, true) || where,
+      page,
     );
   }
 
@@ -696,18 +718,30 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
           .describe(`Folder ${pathIs}, \`lib:<id>/\` or its subfolder. Defaults to the whole space.`),
       }
     : { query };
+  const folderInput = z.string().optional();
   const tools: SpaceTool[] = [
     {
       name: "list_space_files",
       title: "List space files",
-      description: `List ${options.folders ? "files and folders" : "files"} in ${where} in user order${extras ? `, with ${extras}` : ""}.`,
-      input: {
-        folder: z
-          .string()
-          .optional()
-          .describe(`Folder ${pathIs}${inLibraries ? ", `lib:<id>/` or its subfolder" : ""}. Omit for all.`),
-      },
-      run: ({ folder }) => list(folder as string | undefined),
+      description: limits.listPage
+        ? "List recursively in user order (1-based). Use inventory=true for full lists."
+        : `List ${options.folders ? "files and folders" : "files"} in ${where} in user order${extras ? `, with ${extras}` : ""}.`,
+      input: limits.listPage
+        ? {
+            folder: inLibraries ? folderInput.describe("Space path or `lib:<id>/…`") : folderInput,
+            from: z.number().int().min(1).optional(),
+            inventory: z.boolean().optional(),
+          }
+        : {
+            folder: folderInput.describe(
+              `Folder ${pathIs}${inLibraries ? ", `lib:<id>/` or its subfolder" : ""}. Omit for all.`,
+            ),
+          },
+      run: ({ folder, from, inventory }) =>
+        list(
+          folder as string | undefined,
+          limits.listPage ? { from: Number(from ?? 1), inventory: inventory === true } : undefined,
+        ),
     },
     {
       name: "search_space_files",

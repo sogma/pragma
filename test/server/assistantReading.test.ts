@@ -51,6 +51,53 @@ function sent({ model }: Awaited<ReturnType<Fixture["run"]>>) {
 }
 
 describe("finding and reading files", () => {
+  it("pages recursive listings with fresh access checks while keeping the attached folder intact", async () => {
+    const scenes = Array.from({ length: 32 }, (_, i) => `Story/Act/Scene ${i + 10} ${"x".repeat(100)}.md`);
+    const fixture = await assistantFixture({
+      ...Object.fromEntries(scenes.map((name) => [name, "Draft."])),
+      "Story/Act/Diary.md": hidden("Private."),
+      "Story/Act/Yard.md": "Visible at first.",
+      "Story/Act/Zoom.md": "Closing shot.",
+    });
+    const inventory = { folder: "Story", inventory: true };
+    const tail = call("list_space_files", { ...inventory, from: scenes.length + 2 });
+    const answer = await ask(
+      fixture,
+      [
+        call("list_space_files", { folder: "Story" }),
+        {
+          ...call("list_space_files", inventory),
+          before: () => fixture.put("Story/Act/Yard.md", hidden("Now private.")),
+        },
+        tail,
+        {
+          ...tail,
+          before: () => {
+            fixture.grants.current = undefined;
+          },
+        },
+      ],
+      { mode: "viewing", attached: [{ path: "Story", folder: true }] },
+    );
+    const { text } = sent(answer);
+    const last = "Story/Act/Zoom.md (link [[Story/Act/Zoom]])";
+    expect(text).toContain("Story/Act/Yard.md");
+    expect(text).toContain(last);
+    expect(text).not.toContain("Diary.md");
+    const [first, all, next, denied] = answer.answers;
+    expect(first).toContain("Story/Act/ (link [[Story/Act/]])");
+    expect(first).toContain(scenes[0]);
+    expect(first).not.toMatch(/Diary\.md|Yard\.md|Zoom\.md/);
+    expect(all?.length).toBeGreaterThan(6_000);
+    expect(all).toContain(scenes[0]);
+    expect(all).toContain(last);
+    expect(all).not.toMatch(/Diary\.md|Yard\.md/);
+    expect(next).toContain(last);
+    expect(next).not.toMatch(/Diary\.md|Yard\.md|Scene /);
+    expect(denied).toContain("Request refused (denied)");
+    expect(denied).not.toContain("Zoom.md");
+  });
+
   it("previews an open folder and numbers the remaining names after rechecking privacy", async () => {
     const shot = (n: number) => `Shot ${n} ${"x".repeat(100)}.md`;
     const fixture = await assistantFixture({

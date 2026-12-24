@@ -2703,6 +2703,52 @@ describe("runChatOn", () => {
   // What the user added to a turn is in its message before the model
   // starts, so it never has to choose to read it.
   describe("what the user attached", () => {
+    it("gives inventories the attached folder's allowance and continues in the same order", async () => {
+      const folder = "Reports";
+      const dir = path.join(spaceRoot, folder);
+      await mkdir(dir);
+      const names = Array.from({ length: 60 }, (_, i) => `Report ${99 - i} ${"x".repeat(90)}.md`);
+      const order = [names[0], "hidden.md", ...names.slice(1)].map((name) => ({ name }));
+      await writeFile(path.join(dir, "_structure.json"), JSON.stringify({ order }));
+      await writeFile(path.join(dir, "hidden.md"), "---\nvisibility: private\n---\n");
+      const description = "Location report. ".repeat(11).trim();
+      await Promise.all(
+        names.map((name) => writeFile(path.join(dir, name), `---\ndescription: ${description}\n---\n`)),
+      );
+
+      const tail = { folder, from: 1, inventory: true };
+      const model = scripted([
+        { toolCall: { name: "list_space_files", input: { folder } } },
+        { toolCall: { name: "list_space_files", input: { folder, inventory: true } } },
+        {
+          toolCall: { name: "list_space_files", input: tail },
+          before: async () => {
+            tail.from = Number(/same folder, from (\d+), inventory=true/.exec(toolOutput(model, 2))?.[1]);
+          },
+        },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Show the reports.", {
+        attached: [{ path: folder, folder: true }],
+      });
+      const part = model.doStreamCalls[0].prompt.at(-1)?.content[0];
+      const attached = typeof part === "object" && part.type === "text" ? part.text : "";
+      const first = toolOutput(model, 1);
+      expect(first).toContain("Entries 1–");
+      expect(first.length).toBeLessThan(6_100);
+      expect(attached).toContain(first.slice(0, first.lastIndexOf("\n")));
+      expect(attached).not.toContain(names.at(-1));
+      const inventory = toolOutput(model, 2);
+      expect(inventory.length).toBeGreaterThan(19_000);
+      expect(inventory.length).toBeLessThan(20_150);
+      const rows = (text: string) => text.split("\n").filter((line) => line.startsWith("Reports/"));
+      expect(rows(inventory)).toEqual(rows(attached));
+      expect(attached).toContain(`same folder, from ${tail.from}.`);
+      const all = [inventory, toolOutput(model, 3)].join("\n");
+      expect(all).not.toContain("hidden.md");
+      expect([...all.matchAll(/^Reports\/(.+?\.md) \(link /gm)].map(([, name]) => name)).toEqual(names);
+    });
+
     it("hands the model a document, a folder's list, a thread's text file and each image with the message", async () => {
       await mkdir(path.join(spaceRoot, "cast"), { recursive: true });
       await writeFile(path.join(spaceRoot, "cast", "lina.md"), "# Lina\n\nCopper hair.\n");
@@ -3773,6 +3819,20 @@ describe("runChatOn", () => {
       expect(found).toContain("lib:footage/day 1/tunnel-wide.png");
       expect(found).toContain("lib:footage/day 1/notes.md:2");
       expect(toolOutput(model, 4)).toBe("There's no file at lib:footage/secret.md in the space.");
+    });
+
+    it("counts a library's visible folders and files and rechecks access on the next page", async () => {
+      give("read-only");
+      const page = { name: "list_space_files", input: { folder: "lib:footage/", from: 3, inventory: true } };
+      const model = scripted([
+        { toolCall: page },
+        { toolCall: page, before: async () => give("none") },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Find the shot.");
+      expect(toolOutput(model, 1)).toContain("lib:footage/day 1/tunnel-wide.png (link [[lib:footage/");
+      expect(toolOutput(model, 1)).not.toMatch(/notes\.md|secret\.md/);
+      expect(toolOutput(model, 2)).toBe("There's no folder at lib:footage/ in the space.");
     });
 
     it("reads nothing of a library it may not see", async () => {

@@ -137,7 +137,7 @@ import {
   readSpaceFile,
   readSpaceRulesFile,
 } from "./spaceFiles.ts";
-import { toolSet } from "./spaceReader.ts";
+import { type SpaceTool, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
 import { columnIdChanges } from "./tableChange.ts";
 import type { ChatImages } from "./threads.ts";
@@ -1314,6 +1314,15 @@ export async function runChatOn(
     },
   };
 
+  const readerFor = (libraries: readonly LibraryRow[]) =>
+    assistantReader(spaceRoot, {
+      libraries,
+      linkTo,
+      onList: () => readerActivity?.listed(),
+      onRead: () => readerActivity?.read(),
+    });
+  const runReaderTool = async (tools: readonly SpaceTool[], name: string, input: Record<string, unknown>) =>
+    (await tools.find((each) => each.name === name)?.run(input)) ?? "";
   if (sandbox) return managedTurn(sandbox);
 
   // Editing words the same tools as changes already made, since the client
@@ -1321,8 +1330,6 @@ export async function runChatOn(
   const editing = mode === "editing";
   const context = skillShown(spaceRoot, shown, skills);
   const beside = shownBeside && skillShown(spaceRoot, shownBeside, skills);
-  // A library reaches the model only as far as it lets the assistant here,
-  // read once a turn: the route already left out one it may not see.
   const libraries = libraryRows(spaceRoot).libraries;
   const mayChange = (address: string) => {
     const access = assistantAccessOf(libraries, address);
@@ -1572,12 +1579,7 @@ export async function runChatOn(
   }
 
   const changesSkills = changes && trusted;
-  const reader = assistantReader(spaceRoot, {
-    libraries,
-    linkTo,
-    onList: () => readerActivity?.listed(),
-    onRead: () => readerActivity?.read(),
-  });
+  const reader = readerFor(libraries);
   // Said to a path in a library the assistant may read but not change.
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
@@ -1611,37 +1613,43 @@ export async function runChatOn(
     }
   };
 
-  // A whole read through the space reader is what an edit to that file is
-  // based on. Its revision is read before the text, so both must be of one
-  // file: a read the reader found under another spelling records nothing.
-  // The shared reader never takes a skill, so this tool alone does.
-  const readerTools = reader.tools.map((each) =>
-    each.name !== "read_space_file"
-      ? each
-      : {
-          ...each,
-          run: async (input: Record<string, unknown>) => {
-            const written = String(input.path ?? "").trim();
-            if (hasLineBounds(input)) {
-              return isSkillAddress(written) ? "Read skill files with path only." : each.run(input);
-            }
-            const skill = isSkillAddress(written) ? await skillReads.at(written) : undefined;
-            if (skill) return skill.text;
-            const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
-            const revision = target && (await readRevision(target.resolved).catch(() => undefined));
-            const took = reader.taken().length;
-            const answer = await each.run(input);
-            const read = reader
-              .taken()
-              .slice(took)
-              .find((file) => file.section === undefined);
-            if (target && revision !== undefined && read && addressKey(read.path) === addressKey(target.relative)) {
-              wholeReads.set(addressKey(target.relative), { content: read.content, revision });
-            }
-            return answer;
-          },
-        },
-  );
+  const readerTools = reader.tools.map((each) => {
+    // A page must not reuse a directory index or library grant from before
+    // the user moved a folder or closed a library.
+    if (each.name === "list_space_files") {
+      return {
+        ...each,
+        run: (input: Record<string, unknown>) =>
+          runReaderTool(readerFor(libraryRows(spaceRoot).libraries).tools, each.name, input),
+      };
+    }
+    if (each.name !== "read_space_file") return each;
+    // An edit needs a whole read and revision for the same spelling of the
+    // file. The shared reader never takes a skill, so this tool alone does.
+    return {
+      ...each,
+      run: async (input: Record<string, unknown>) => {
+        const written = String(input.path ?? "").trim();
+        if (hasLineBounds(input)) {
+          return isSkillAddress(written) ? "Read skill files with path only." : each.run(input);
+        }
+        const skill = isSkillAddress(written) ? await skillReads.at(written) : undefined;
+        if (skill) return skill.text;
+        const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
+        const revision = target && (await readRevision(target.resolved).catch(() => undefined));
+        const took = reader.taken().length;
+        const answer = await each.run(input);
+        const read = reader
+          .taken()
+          .slice(took)
+          .find((file) => file.section === undefined);
+        if (target && revision !== undefined && read && addressKey(read.path) === addressKey(target.relative)) {
+          wholeReads.set(addressKey(target.relative), { content: read.content, revision });
+        }
+        return answer;
+      },
+    };
+  });
 
   // Never writes anything itself — it only records the proposal so the
   // caller can render an Accept/Reject card, and the write goes through the
@@ -2285,12 +2293,7 @@ export async function runChatOn(
     // while the turn runs.
     const libraries = () => libraryRows(spaceRoot).libraries;
     const readers = () => {
-      const reader = assistantReader(spaceRoot, {
-        libraries: libraries(),
-        linkTo,
-        onList: () => readerActivity?.listed(),
-        onRead: () => readerActivity?.read(),
-      });
+      const reader = readerFor(libraries());
       const generations = generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT });
       return { reader, tools: [...reader.tools, generations] };
     };
@@ -2327,7 +2330,7 @@ export async function runChatOn(
             const skill = name === "read_space_file" && isSkillAddress(written) && (await skillReads.at(written));
             if (skill) return skill;
             const { reader, tools } = readers();
-            const text = (await tools.find((each) => each.name === name)?.run(input)) ?? "";
+            const text = await runReaderTool(tools, name, input);
             return { text, whole: reader.taken().find((file) => file.section === undefined) };
           });
         };
@@ -2363,7 +2366,7 @@ export async function runChatOn(
           ...attachedReads,
           closed: (address) => assistantAccessOf(libraries(), address) === "none",
           read: (path) => readWith("read_space_file", { path }),
-          list: (folder) => readWith("list_space_files", { folder }),
+          list: (folder) => consult(async () => ({ text: await readerFor(libraries()).list(folder) })),
           viewing,
           looks: pictures,
         });
