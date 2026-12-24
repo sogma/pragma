@@ -1,7 +1,9 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { characterBoundary } from "./chatAttachments.ts";
 
-const MIN_REPEAT_CHARS = 1_024;
+// Grouped search hits can fit many lines below the usual threshold.
+// Keep short answers where a reference would cost about as much.
+const minRepeatChars = (name: string) => (name === "search_space_files" ? 256 : 1_024);
 const MCP_PREVIEW_LIMIT = 20_000;
 const READS = new Set([
   "read_current_document",
@@ -28,7 +30,7 @@ export function compactToolResults(messages: ModelMessage[], responses: readonly
       part.type === "tool-result" &&
       READS.has(part.toolName) &&
       part.output.type === "text" &&
-      part.output.value.length >= MIN_REPEAT_CHARS,
+      part.output.value.length >= minRepeatChars(part.toolName),
   );
   if (!largeRead) return messages;
 
@@ -61,7 +63,11 @@ export function compactToolResults(messages: ModelMessage[], responses: readonly
   const content = last.content.map((part) => {
     if (part.type !== "tool-result") return part;
     const previous = record(part);
-    if (part.output.type !== "text" || part.output.value.length < MIN_REPEAT_CHARS || previous !== part.output.value) {
+    if (
+      part.output.type !== "text" ||
+      part.output.value.length < minRepeatChars(part.toolName) ||
+      previous !== part.output.value
+    ) {
       return part;
     }
     const value = `Same text as the last full response to ${part.toolName} with these arguments.`;

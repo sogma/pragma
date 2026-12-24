@@ -147,6 +147,31 @@ describe("a search", () => {
     expect(found[50]).toBe("(There are more. Search for something narrower to see them.)");
   });
 
+  it("counts each grouped hit toward the match and character limits", async () => {
+    write("many.md", "needle\nskipped\nneedle\nneedle\n");
+    const firstTwo = "many.md:1: needle\n  3: needle";
+    const byCount = reader({ compactTools: true, limits: { matches: 2 } });
+    const byLength = reader({ compactTools: true, limits: { matches: 50, answer: firstTwo.length } });
+    expect(await byCount.search("needle")).toBe(
+      `${firstTwo}\n(There are more. Search for something narrower to see them.)`,
+    );
+    expect(await byLength.search("needle")).toBe(
+      `${firstTwo}\n(The matches stop here. Search for something narrower to see the rest.)`,
+    );
+  });
+
+  it("groups property tags and inline declarations without combining files with the same name", async () => {
+    write("a/cast.md", "---\ntags: [crew, crew/art]\n---\n\nThe #crew/camera list\n");
+    write("b/cast.md", "New #crew members\n");
+    const files = reader({ compactTools: true, linkTo: (address) => `[[${address}]]` });
+    expect((await files.search("tag:crew")).split("\n")).toEqual([
+      "a/cast.md (link [[a/cast.md]]): tagged crew",
+      "  tagged crew/art",
+      "  5: The #crew/camera list",
+      "b/cast.md:1 (link [[b/cast.md]]): New #crew members",
+    ]);
+  });
+
   it("keeps the files carrying a tag: term's tag, and gives where each writes it for tags alone", async () => {
     write("moths/a.md", "---\ntags: [Moth]\n---\n\nThe #moth/luna lamp\n");
     write("moths/b.md", "A moth lamp, untagged\n");
@@ -311,6 +336,22 @@ describe("a library", () => {
     expect(await reader({ libraries: footage() }).search("tunnel", "lib:footage")).toBe(
       ["lib:footage/day 1/notes.md:3: The tunnel shot. [Kit](kit.md)", "lib:footage/day 1/Tunnel wide.png"].join("\n"),
     );
+  });
+
+  it("groups library text matches under a filename hit and keeps the folder distinct", async () => {
+    put("shot/shot.md", "Shot one\nCut.\nShot two\n");
+    const files = reader({
+      libraries: footage(),
+      compactTools: true,
+      linkTo: (address, folder) => `[[${address}${folder ? "/" : ""}]]`,
+    });
+    expect((await files.search("shot", "lib:footage")).split("\n")).toEqual([
+      "lib:footage/day 1/notes.md:3 (link [[lib:footage/day 1/notes.md]]): The tunnel shot. [Kit](kit.md)",
+      "lib:footage/shot/ (link [[lib:footage/shot/]])",
+      "lib:footage/shot/shot.md (link [[lib:footage/shot/shot.md]])",
+      "  1: Shot one",
+      "  3: Shot two",
+    ]);
   });
 
   it("checks visibility and reads content in the same root when two notes share a path", async () => {

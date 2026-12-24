@@ -150,7 +150,7 @@ describe("finding and reading files", () => {
       "Cast/Ada.md": "---\ntags: [hero]\n---\nAda finds the lighthouse.\n",
       "Cast/Bo.md": "Bo sails.\n",
     });
-    await fixture.stage(plan, "# Act one\nThe lighthouse burns.\n\n# Act two\nRain.\n");
+    await fixture.stage(plan, "# Act one\nThe lighthouse burns.\nA lighthouse keeper flees.\n\n# Act two\nRain.\n");
     const { answers, instructions } = await ask(fixture, [
       call("search_space_files", { query: "lighthouse" }),
       call("search_space_files", { query: "tag:hero" }),
@@ -159,7 +159,9 @@ describe("finding and reading files", () => {
       { ...readFile(plan), input: { path: plan, section: "Act two" } },
     ]);
     expect(answers[0]).toContain("Cast/Ada.md");
-    expect(answers[0]).toContain(`${plan}:2`);
+    expect(answers[0]).toContain(
+      `${plan}:2 (link [[/Notes/Plan|Plan]]): The lighthouse burns.\n  3: A lighthouse keeper flees.`,
+    );
     expect(answers[1]).toContain("Cast/Ada.md");
     expect(answers[1]).not.toContain("Bo.md");
     expect(answers[2]).toContain("Act one");

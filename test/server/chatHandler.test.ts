@@ -456,7 +456,7 @@ describe("runChatOn", () => {
     await writeFile(path.join(spaceRoot, "story", "AGENTS.md"), "---\npragma: {}\n---\n", "utf8");
     await writeFile(path.join(spaceRoot, "story", "act.fountain"), "INT. CELLAR - NIGHT\n", "utf8");
     await mkdir(path.join(spaceRoot, "drafts"));
-    await writeFile(path.join(spaceRoot, "drafts", "cellar.md"), "The cellar.\n", "utf8");
+    await writeFile(path.join(spaceRoot, "drafts", "cellar.md"), "The cellar.\n\nA locked cellar door.\n", "utf8");
     const model = scripted([
       { toolCall: { name: "list_space_files", input: {} } },
       { toolCall: { name: "search_space_files", input: { query: "cellar" } } },
@@ -479,8 +479,31 @@ describe("runChatOn", () => {
     );
     expect(toolOutput(model, 2).split("\n")).toEqual([
       "drafts/cellar.md:1 (link [[drafts/cellar]]): The cellar.",
+      "  3: A locked cellar door.",
       "story/act.fountain:1 (link [[/story/act.fountain|act]]): INT. CELLAR - NIGHT",
     ]);
+  });
+
+  it("refers back to identical grouped searches and shows changed hits in full", async () => {
+    const file = path.join(spaceRoot, "lighthouse-location-report.md");
+    const line = `Beacon: ${"visible from the shore. ".repeat(6).trim()}\n`;
+    await writeFile(file, line.repeat(5));
+    const search = { toolCall: { name: "search_space_files", input: { query: "Beacon" } } };
+    const model = scripted([
+      search,
+      search,
+      { ...search, before: () => writeFile(file, line.repeat(4) + line.replace("shore", "beach")) },
+      { text: "Found it." },
+    ]);
+    await runChatOn(model, spaceRoot, { view: "none" }, [], "Where is the beacon?");
+
+    const first = toolOutput(model, 1);
+    expect(first.length).toBeLessThan(1_024);
+    expect(first).toContain(`\n  5: ${line.trim()}`);
+    expect(toolOutput(model, 2)).toMatch(/same text/i);
+    expect(toolOutput(model, 3)).toBe(
+      first.replace("  5: Beacon: visible from the shore", "  5: Beacon: visible from the beach"),
+    );
   });
 
   it("finds a related passage in one folder without treating the excerpt as a whole file read", async () => {

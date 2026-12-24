@@ -72,7 +72,8 @@ export interface SpaceReaderOptions {
   /** The reads' bound, as the model is told it. */
   where: string;
   limits: ReaderLimits;
-  /** Chat already supplies search and link guidance in its instructions. */
+  /** Chat supplies search and link guidance separately. Shorten tool
+   * descriptions and show each matching file's link once. */
   compactTools?: boolean;
   lineRanges?: boolean;
   /** A list shows folders, and descriptions, besides files. */
@@ -187,7 +188,7 @@ function isPrivateIn(rootDir: string, inside: string) {
 }
 
 export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
-  const { spaceRoot, scope, where, limits } = options;
+  const { spaceRoot, scope, where, limits, compactTools } = options;
   const libraries = options.libraries ?? [];
   const show = (spacePath: string, folder = false) =>
     options.rooted ? fromRoot(spacePath, folder) : folder && spacePath ? `${spacePath}/` : spacePath;
@@ -422,22 +423,26 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     );
   }
 
-  // Matches as the model is shown them, then a note that there are more.
-  function spendMatches(lines: string[], more: boolean): string {
-    if (more) lines.push("(There are more. Search for something narrower to see them.)");
+  type Name = (inside: string, folder?: boolean) => string;
+  function spendMatches(matches: readonly SearchMatch[], shown: Name, note: Name): string {
+    // Keep one entry per hit so a file with many matches can still fit in part.
+    const lines = matches.slice(0, limits.matches).map((match, i) => {
+      if ("type" in match) {
+        const folder = match.type === "directory";
+        return `${shown(match.path, folder)}${note(match.path, folder)}`;
+      }
+      const sameFile = compactTools && matches[i - 1]?.path === match.path;
+      if ("tag" in match) {
+        const prefix = sameFile ? "  " : `${shown(match.path)}${note(match.path)}: `;
+        return `${prefix}tagged ${match.tag}`;
+      }
+      const at = sameFile ? `  ${match.line}` : `${shown(match.path)}:${match.line}${note(match.path)}`;
+      return `${at}: ${limits.line ? oneLine(match.text, limits.line) : match.text}`;
+    });
+    if (matches.length > limits.matches) lines.push("(There are more. Search for something narrower to see them.)");
     const text = spendLines(lines, "(The matches stop here. Search for something narrower to see the rest.)");
     return text === FULL || !options.afterSearch ? text : `${text}\n${options.afterSearch}`;
   }
-
-  const matchLine = (text: string) => (limits.line ? oneLine(text, limits.line) : text);
-  type Name = (inside: string, folder?: boolean) => string;
-  // A match as the model is shown it: the entry, then its link.
-  const shownMatch = (match: SearchMatch, shown: Name, note: Name) => {
-    if ("line" in match) return `${shown(match.path)}:${match.line}${note(match.path)}: ${matchLine(match.text)}`;
-    if ("tag" in match) return `${shown(match.path)}${note(match.path)}: tagged ${match.tag}`;
-    const folder = match.type === "directory";
-    return `${shown(match.path, folder)}${note(match.path, folder)}`;
-  };
 
   async function searchIn(library: ReaderLibrary, inside: string, written: string, wanted: string): Promise<string> {
     const found = await findInLibrary(library, inside, "directory");
@@ -447,8 +452,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     if (matches.length === 0) return `Nothing in ${atLibrary(library, found, true)} matches "${wanted}".`;
     const shown: Name = (entry, folder) => atLibrary(library, entry, folder);
     const note: Name = (entry, folder) => linkNote(libraryAddress(library, entry), folder);
-    const lines = matches.slice(0, limits.matches).map((match) => shownMatch(match, shown, note));
-    return spendMatches(lines, matches.length > limits.matches);
+    return spendMatches(matches, shown, note);
   }
 
   async function search(query: string, folder?: string): Promise<string> {
@@ -473,8 +477,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       withheld: options.withheld,
     });
     if (matches.length === 0) return `Nothing in ${dir === scope ? where : show(dir, true)} matches "${wanted}".`;
-    const lines = matches.slice(0, limits.matches).map((match) => shownMatch(match, show, linkNote));
-    return spendMatches(lines, matches.length > limits.matches);
+    return spendMatches(matches, show, linkNote);
   }
 
   async function passagesOf(query: string, folder?: string) {
@@ -707,7 +710,6 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // Said only where a library can be read, so a surface with none is told
   // nothing of them.
   const inLibraries = libraries.length > 0;
-  const { compactTools } = options;
   const pathHint = compactTools && !options.rooted ? "Space-relative" : `File path ${pathIs}`;
   const pathInput = z.string().describe(pathHint + (inLibraries ? " or `lib:<id>/…`" : ""));
   const each = [options.linkTo && "links", options.descriptions && "available descriptions"];
