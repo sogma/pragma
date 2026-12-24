@@ -614,7 +614,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   await expect(page.getByRole("button", { name: "Pixel view" })).toBeDisabled();
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
-  await expect(page.locator(".context-menu button", { hasText: "Add image…" })).toHaveCount(0);
+  await expect(page.locator(".context-menu button", { hasText: "Add layer" })).toHaveCount(0);
   await page.locator(".context-menu button", { hasText: "Export…" }).click();
   const dialog = page.locator(".dialog-panel");
   await expect(dialog).toContainText('The export will leave out one layer: "Dot" (Pragma can\'t draw it).');
@@ -2480,7 +2480,8 @@ test("sets a blend mode and wraps a layer in a group from the Controls tab", asy
   expectNear(await asPng(request, canvasPath), multiplied, "the PNG");
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
-  await page.locator(".context-menu button", { hasText: "New group" }).click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Add layer" }).hover();
+  await page.getByRole("menuitem", { name: "Group", exact: true }).click();
   await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="group" data-name="Group 1"');
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Group 1", "Dot", "Side"]);
   await expect(rows.nth(1)).toHaveAttribute("aria-level", "2");
@@ -2746,7 +2747,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await expect.poll(text).not.toContain("data-rotation");
 });
 
-test("adds an SVG from Add image… at its own size, and the editor, the file from disk and the PNG agree", async ({
+test("adds an SVG from Add layer at its own size, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
 }) => {
@@ -2763,7 +2764,8 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   const text = fileText(root, canvasPath);
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
-  await page.locator(".context-menu button", { hasText: "Add image…" }).click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Add layer" }).hover();
+  await page.getByRole("menuitem", { name: "Image…", exact: true }).click();
   await page.locator(".tree-picker .context-menu-search").fill("mark");
   await page.getByRole("dialog", { name: "Choose an image to add" }).getByRole("treeitem", { name: "mark" }).click();
   await expect

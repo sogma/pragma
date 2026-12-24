@@ -36,12 +36,20 @@ import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenu
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
+import { createCommands } from "../../../../web/services/commands.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
-import type { MenuItem } from "../../../../web/services/menus.ts";
+import { createKeybindings } from "../../../../web/services/keybindings.ts";
+import { createMenus, type MenuItem } from "../../../../web/services/menus.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
-import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import {
+  type CanvasPane,
+  type CanvasPaneDeps,
+  type CanvasPaneWiring,
+  canvasPane,
+  createCanvasPane,
+} from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -280,6 +288,14 @@ function setup(
     canvasMode,
     views,
   };
+}
+
+// What the ⋮ and the open tab's menu hold for the canvas in `pane`.
+function toolbarMenu(pane: CanvasPane) {
+  const commands = createCommands();
+  const menus = createMenus(commands);
+  canvasPane(commands, menus, { keybindings: createKeybindings(commands) } as unknown as CanvasPaneWiring);
+  return menus.resolve("editor.toolbar", { tab: { kind: "canvas", path: PATH }, pane });
 }
 
 // A 2-point cube that leaves each color as it is.
@@ -723,6 +739,14 @@ describe("a canvas Pragma can't fully draw", () => {
     expect(info()).toContainEqual(["Layers", "1 image, 1 Pragma can't draw"]);
     pane.addImage();
     expect(deps.pickImage).not.toHaveBeenCalled();
+  });
+
+  it("leaves Add layer out of a read-only canvas's toolbar menu", async () => {
+    const { open, pane } = setup(multiply, BOTH);
+    await open();
+    const labels = toolbarMenu(pane).map((item) => item.label);
+    expect(labels).toContain("Export…");
+    expect(labels).not.toContain("Add layer");
   });
 
   it("names the layer an export leaves out before it asks where", async () => {
@@ -1218,6 +1242,19 @@ describe("groups and blend modes", () => {
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Pass through");
     pane.newGroup();
     expect(levels(pane).map(([name]) => name)).toEqual(["Group 2", "Group 1", "Top", "Under"]);
+  });
+
+  it("offers the add menu's own rows under Add layer in the toolbar menu", async () => {
+    const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const added = toolbarMenu(pane).find((item) => item.label === "Add layer")?.submenu ?? [];
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    const items: MenuItem[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
+    expect(added.map((item) => item.label)).toEqual(items.map((item) => item.label));
+
+    const levels = added.find((item) => item.label === "Adjustment")?.submenu?.find((item) => item.label === "Levels");
+    levels?.run?.({} as never, undefined);
+    expect(rows().map(([name]) => name)).toEqual(["Levels", "Top", "Under"]);
   });
 
   it("isolates a group from its Blend list, which starts with Pass through, offered only at full opacity", async () => {

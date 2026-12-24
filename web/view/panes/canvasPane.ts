@@ -634,9 +634,11 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   isOpen(): boolean;
   /** Whether the open canvas can be changed: open, read, and not read-only. */
   canEdit(): boolean;
-  addImage(anchor?: HTMLElement): void;
+  addImage(): void;
   /** Adds a text layer above the selected one and starts typing in it. */
   addText(): void;
+  /** Adds an adjustment layer above the selected one, named by its look. */
+  addAdjustment(kind: LookKind): void;
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
   exportImage(): Promise<void>;
@@ -667,6 +669,33 @@ export type CanvasKeyEdit = "undo" | "redo" | "delete";
 
 export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
   return pane?.kind === "canvas";
+}
+
+// The looks an adjustment applies, as Add layer › Adjustment and a layer's
+// menu list them; `taken` dims one the layer already has.
+function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
+  return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
+    label,
+    glyph,
+    group,
+    run: () => run(kind),
+    ...(taken && { disabled: () => taken(kind) }),
+  }));
+}
+
+// The layers a canvas can be given, for every menu that adds one.
+function addLayerItems(pane: Pick<CanvasPane, "addImage" | "addText" | "addAdjustment" | "newGroup">): MenuItem[] {
+  return [
+    { label: "Image…", glyph: "var(--icon-image)", run: () => pane.addImage(), group: "layer" },
+    { label: "Text", glyph: "var(--icon-text-layer)", run: () => pane.addText(), group: "layer" },
+    {
+      label: "Adjustment",
+      glyph: "var(--icon-adjustment)",
+      group: "layer",
+      submenu: lookItems((kind) => pane.addAdjustment(kind)),
+    },
+    { label: "Group", glyph: "var(--icon-folder)", run: () => pane.newGroup(), group: "group" },
+  ];
 }
 
 const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [], fadeAway: true } as const;
@@ -730,24 +759,6 @@ export function canvasPane(
     when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
     run: (context) => canvasOf(context.pane)?.changeSize(),
   });
-  commands.register({
-    id: "canvas.addImage",
-    label: "Add image…",
-    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
-    run: (context) => canvasOf(context.pane)?.addImage(),
-  });
-  commands.register({
-    id: "canvas.addText",
-    label: "Add text",
-    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
-    run: (context) => canvasOf(context.pane)?.addText(),
-  });
-  commands.register({
-    id: "canvas.newGroup",
-    label: "New group",
-    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
-    run: (context) => canvasOf(context.pane)?.newGroup(),
-  });
   // The Tools column, one setting for every group as the Format column is.
   // A tool's key picks it only while the canvas holds the keyboard; the
   // palette offers it wherever a canvas is open.
@@ -803,9 +814,15 @@ export function canvasPane(
           { command: "canvas.export", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { ...guides, when: (context) => canvasOf(context.pane)?.isOpen() ?? false },
-          { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
-          { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-layer)" },
-          { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
+          {
+            label: "Add layer",
+            group: "canvas-add",
+            glyph: "var(--icon-plus)",
+            submenu: (context) => {
+              const pane = canvasOf(context.pane);
+              return pane?.canEdit() ? addLayerItems(pane) : [];
+            },
+          },
         ]
       : [],
   );
@@ -3702,10 +3719,11 @@ export function createCanvasPane(
   }
 
   // Above the selected layer, so it changes what that layer draws first.
-  function addAdjustment(label: string, look: AdjustmentLook): void {
+  function addAdjustment(kind: LookKind): void {
     if (!canEdit()) return;
+    const look = newLook(kind);
     const at = selected && selectedLayer() ? selected : [0];
-    commit(insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }));
+    commit(insertAt(layers, at, { kind: "adjustment", name: freeName(lookItem(kind).label), opacity: 1, ...look }));
     select(at);
     if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color") revealSettings();
   }
@@ -3717,9 +3735,9 @@ export function createCanvasPane(
     part.scrollIntoView?.({ block: "nearest" });
   }
 
-  function addImage(anchor: HTMLElement = addButton): void {
+  function addImage(): void {
     if (!path || !canEdit()) return;
-    deps.pickImage(anchor, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
+    deps.pickImage(addButton, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
   }
 
   // ---- The Controls tab ----
@@ -3831,17 +3849,7 @@ export function createCanvasPane(
     deps.contextMenu.open({
       anchor: addButton,
       ariaLabel: "Add a layer",
-      items: [
-        { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton), group: "layer" },
-        { label: "Text", glyph: "var(--icon-text-layer)", run: () => addText(), group: "layer" },
-        {
-          label: "Adjustment",
-          glyph: "var(--icon-adjustment)",
-          group: "layer",
-          submenu: lookItems((kind) => addAdjustment(lookItem(kind).label, newLook(kind))),
-        },
-        { label: "Group", glyph: "var(--icon-folder)", run: newGroup, group: "group" },
-      ],
+      items: addLayerItems({ addImage, addText, addAdjustment, newGroup }),
     });
   });
 
@@ -3854,18 +3862,6 @@ export function createCanvasPane(
   function effectsTarget(at: LayerPath): EffectsTarget | undefined {
     const layer = layerAtPath(layers, at);
     return takesEffects(layer) ? { at, layer } : undefined;
-  }
-
-  // The looks an adjustment applies, as + › Adjustment and a layer's menu
-  // list them; `taken` dims one the layer already has.
-  function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
-    return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
-      label,
-      glyph,
-      group,
-      run: () => run(kind),
-      ...(taken && { disabled: () => taken(kind) }),
-    }));
   }
 
   // An adjustment or effect added opens selected, its settings in place of
@@ -6934,6 +6930,7 @@ export function createCanvasPane(
     canEdit,
     addImage,
     addText,
+    addAdjustment,
     newGroup,
     exportImage,
     showCanvasSettings: () => showCanvasSettings(),
