@@ -1228,7 +1228,7 @@ export async function runChatOn(
   });
   const namedReads = await skillReads.named(message);
   const systemNamed = namedReads.length > 0 ? namedSkillsSection(namedReads.map((read) => read.text)) : "";
-  const previous = compactHistory(history, noteStarts, pages?.inHistory);
+  const previous = compactHistory(history, noteStarts, pages?.inHistory, message);
   const web = pages && readWebpageTool({ ...pages, inHistory: previous.fullPages });
 
   // An image made in this thread is the thread's, not the space's, so it is

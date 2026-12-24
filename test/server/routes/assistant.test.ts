@@ -475,6 +475,13 @@ describe("reading earlier chat attachments", () => {
         expect(recent.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain("read_web_result");
       }
       const name = "read_web_result";
+      const named = answering("Here it is.");
+      const quoted = await ask(app, thread, "Quote web result 1.", named);
+      expect(named.doStreamCalls).toHaveLength(1);
+      expect(JSON.stringify(named.doStreamCalls[0].prompt)).toContain("Hidden detail.");
+      expect(named.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain(name);
+      expect(quoted.readPages).toBeUndefined();
+
       const passage = { name, input: { result: 1, query: "Hidden detail.", length: 14 } };
       const model = scriptedAssistant([passage, { name, input: { result: 2 } }]);
       const response = await ask(app, thread, "Find that detail.", model);

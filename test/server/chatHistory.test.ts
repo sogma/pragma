@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ChatMessage, ReadPage } from "../../src/protocol/api.ts";
+import { PASSAGE_CHARS } from "../../src/server/chatAttachments.ts";
 import { runChatOn } from "../../src/server/chatHandler.ts";
 import { compactHistory, replyPassage } from "../../src/server/chatHistory.ts";
 import { pageAnswerText, type WebResult, wholePageText } from "../../src/server/readPages.ts";
@@ -54,6 +55,67 @@ it("previews only generated web blocks and keeps their numbers, user text and du
   expect(history[0].content).not.toContain("read_web_result");
   const later = compactHistory([...history, ...exchange("Next.")], undefined, inHistory);
   expect(later.messages[0]).toEqual(first.messages[0]);
+
+  const named = compactHistory(history, undefined, inHistory, "Quote web result 2.");
+  expect(named.messages).toEqual(history);
+  expect(named.webResults.size).toBe(0);
+  expect(named.fullPages).toEqual(inHistory);
+});
+
+it("keeps only the requested web results whole and their duplicate references valid for this turn", () => {
+  const pages = [page, page, { ...page, readAt: 60_000 }, { ...page, readAt: 120_000 }];
+  const markdown = "Long page. ".repeat(300);
+  const { history, inHistory } = webHistory(pages, markdown, "Quote web result 3.");
+  const compact = (message: string) => compactHistory(history, undefined, inHistory, message);
+  const baseline = compact("Continue.");
+  const named = compact("Compare [Web result 1] with WEB RESULT #2 and web result 1.");
+  expect(named.messages[0].content).toContain(wholePageText(page, markdown));
+  expect(named.messages[0].content).toContain(wholePageText(pages[2], markdown));
+  expect(named.messages[0].content).not.toContain(wholePageText(pages[3], markdown));
+  expect(named.messages[0].content).toContain("[Same as web result 1]");
+  expect(named.messages[0].content).toContain("read_web_result 3");
+  expect([...named.fullPages.values()].map((p) => p.number)).toEqual([1, 2]);
+  expect([...named.webResults.keys()]).toEqual([3]);
+  expect(named.lastPreview).toBeUndefined();
+  expect(compact("Compare web results 1 and 2.")).toEqual(named);
+  expect(compact("Compare web results 1, 2, and 3.")).toEqual(baseline);
+  expect(compact("Quote result 1, web result 10, web result 2nd, web result 3.5 or subweb result 1.")).toEqual(
+    baseline,
+  );
+  expect(compact("Continue.")).toEqual(baseline);
+});
+
+it("keeps oversized or token-dense results on demand even when named", () => {
+  const body = "x".repeat(PASSAGE_CHARS - wholePageText(page, "").length);
+  const compact = (text: string) => {
+    const { history, inHistory } = webHistory([page], text);
+    return compactHistory(history, undefined, inHistory, "Quote web result 1.");
+  };
+  expect(compact(body).webResults.size).toBe(0);
+  const over = `${body}x`;
+  expect(compact(over).webResults.get(1)).toBe(wholePageText(page, over));
+  const table = "7,8,0,9,2,5,0,6,3\n".repeat(300);
+  expect(compact(table).webResults.get(1)).toBe(wholePageText(page, table));
+});
+
+it("includes the original answer and headings for a named result without adding the rest of the page", () => {
+  const source = "## Price\n\nUnquoted source. ".repeat(500);
+  const answer = { ...page, query: "cost", answer: "The price is $9. ".repeat(160) };
+  const { history, inHistory } = webHistory([answer], source);
+  const named = compactHistory(history, undefined, inHistory, "Quote web result 1.");
+  expect(named.messages[0].content).toContain(pageAnswerText(answer, source));
+  expect(named.messages[0].content).not.toContain("Unquoted source.");
+  expect(named.webResults.size).toBe(0);
+});
+
+it("marks the last stable preview before a requested page even when a later reply is shortened", () => {
+  const { history, inHistory } = webHistory([page], "a".repeat(3_000));
+  const shifted = new Map([...inHistory].map(([key, result]) => [key, { ...result, index: 2 }]));
+  const thread = [...exchange("b".repeat(3_000)), ...history, ...exchange("Continue.")];
+  const named = compactHistory(thread, undefined, shifted, "Quote web result 1.");
+  expect(named.messages[2]).toEqual(history[0]);
+  expect(named.messages[5].content).toContain("read_chat_reply 3");
+  expect(named.lastPreview).toBe(1);
 });
 
 it("keeps small web savings in full and avoids caching past a pending reply preview", () => {

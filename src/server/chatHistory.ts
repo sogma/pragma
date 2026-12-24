@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../protocol/api.ts";
-import { characterBoundary, type TextPassage, textPassage } from "./chatAttachments.ts";
+import { characterBoundary, PASSAGE_CHARS, type TextPassage, textPassage } from "./chatAttachments.ts";
 import type { WebResult } from "./readPages.ts";
 
 const RECENT_REPLIES = 4;
@@ -7,11 +7,62 @@ const PREVIEW_START = 160;
 const PREVIEW_END = 80;
 const MIN_PREVIEW_CHARS = 512;
 const MIN_SAVING = 2_000;
+// Roughly one more model call with the chat instructions and tools.
+const MAX_ESTIMATED_WEB_TOKENS = 2_200;
 
 function previewOf(text: string, read: string) {
   const start = text.slice(0, characterBoundary(text, PREVIEW_START));
   const tail = text.slice(characterBoundary(text, text.length - PREVIEW_END));
   return `${start}… [${read}, ${text.length} characters] …${tail}`;
+}
+
+function namedWebResults(message: string) {
+  const named = new Set<number>();
+  const label = /(?<![\p{L}\p{N}_-])web[ \t]+result(s?)[ \t]+/giu;
+  const item = /#?([1-9]\d*)(?![\p{L}\p{N}_-]|\.\d)(,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)?/iuy;
+  for (const match of message.matchAll(label)) {
+    const plural = match[1];
+    item.lastIndex = match.index + match[0].length;
+    for (let part = item.exec(message); part; part = item.exec(message)) {
+      const [, number, separator] = part;
+      named.add(Number(number));
+      if (!plural || !separator) break;
+    }
+  }
+  return named;
+}
+
+interface WebPreview {
+  key: string;
+  page: WebResult;
+  preview: string;
+}
+
+function selectWebPreviews(candidates: WebPreview[], request: string) {
+  const worthShortening = (rows: WebPreview[]) =>
+    rows.reduce((saved, { page, preview }) => saved + page.text.length - preview.length, 0) >= MIN_SAVING;
+  if (!worthShortening(candidates)) return { previews: [], stableUntil: Infinity };
+  const usual = { previews: candidates, stableUntil: Infinity };
+  const named = namedWebResults(request);
+  if (!named.size) return usual;
+  const requested = candidates.filter(({ page }) => named.has(page.number));
+  if (!requested.length) return usual;
+  const others = candidates.filter(({ page }) => !named.has(page.number));
+  const previews = worthShortening(others) ? others : [];
+
+  // Count every page restored if the remaining previews can't pay for the
+  // tool. A partial expansion could still cost a second call. Dense tables
+  // can exceed that call's input cost even within one passage.
+  const kept = previews.length ? requested : candidates;
+  let chars = 0;
+  let estimated = 0;
+  for (const { page } of kept) {
+    chars += page.text.length;
+    if (chars > PASSAGE_CHARS) return usual;
+    estimated += page.text.match(/\p{Lu}?\p{Ll}+|\d{1,3}|\S/gu)?.length ?? 0;
+    if (estimated > MAX_ESTIMATED_WEB_TOKENS) return usual;
+  }
+  return { previews, stableUntil: kept[0].page.index };
 }
 
 // Keep user instructions and the notes appended to each reply verbatim.
@@ -20,12 +71,12 @@ export function compactHistory(
   history: readonly ChatMessage[],
   noteStarts?: ReadonlyMap<number, number>,
   pages?: ReadonlyMap<string, WebResult>,
+  request = "",
 ) {
   const messages = history.slice();
   const replies = new Map<number, string>();
   const older = history.filter((entry) => entry.role === "assistant").length - RECENT_REPLIES;
   const pending: { index: number; reply: number; text: string; preview: string }[] = [];
-  let lastPreview: number | undefined;
   let saved = 0;
   let reply = 0;
   let lastOldReply = -1;
@@ -44,7 +95,6 @@ export function compactHistory(
     // Shorten a batch only when the savings should cover the tool schema.
     // Grouping from the start keeps prior previews stable as replies arrive.
     if (saved < MIN_SAVING) continue;
-    lastPreview = index;
     for (const each of pending) {
       replies.set(each.reply, each.text);
       const notes = history[each.index].content.slice(each.text.length);
@@ -56,8 +106,7 @@ export function compactHistory(
 
   const fullPages = new Map(pages);
   const webResults = new Map<number, string>();
-  const candidates: { key: string; page: WebResult; preview: string }[] = [];
-  let webSaving = 0;
+  const candidates: WebPreview[] = [];
   for (const [key, page] of fullPages) {
     const { index, start, text, number } = page;
     const message = history[index];
@@ -68,25 +117,25 @@ export function compactHistory(
     if (index >= lastOldReply || text.length < MIN_PREVIEW_CHARS) continue;
     const preview = previewOf(text, `read_web_result ${number}`);
     candidates.push({ key, page, preview });
-    webSaving += text.length - preview.length;
   }
-  if (webSaving >= MIN_SAVING) {
-    // Replace right to left so earlier offsets in the same message stay
-    // valid. A live read may refer only to results still shown in full.
-    for (const { key, page, preview } of candidates.reverse()) {
-      const { index, start, text, number } = page;
-      const { content } = messages[index];
-      messages[index] = {
-        role: "user",
-        content: content.slice(0, start) + preview + content.slice(start + text.length),
-      };
-      webResults.set(number, text);
-      fullPages.delete(key);
-      // The next reply batch can still change the prefix from here on.
-      if (index < (pending[0]?.index ?? Infinity) && index > (lastPreview ?? -1)) lastPreview = index;
-    }
+  // Replace right to left so earlier offsets in the same message stay
+  // valid. A live read may refer only to results still shown in full.
+  const { previews, stableUntil } = selectWebPreviews(candidates, request);
+  for (const { key, page, preview } of previews.reverse()) {
+    const { index, start, text, number } = page;
+    const { content } = messages[index];
+    messages[index] = {
+      role: "user",
+      content: content.slice(0, start) + preview + content.slice(start + text.length),
+    };
+    webResults.set(number, text);
+    fullPages.delete(key);
   }
-  return { messages, replies, lastPreview, webResults, fullPages };
+  // Only shortened entries are copied. The next turn can change both a
+  // pending reply batch and any result kept for this request alone.
+  const boundary = Math.min(stableUntil, pending[0]?.index ?? Infinity);
+  const lastPreview = messages.findLastIndex((entry, index) => index < boundary && entry !== history[index]);
+  return { messages, replies, lastPreview: lastPreview < 0 ? undefined : lastPreview, webResults, fullPages };
 }
 
 export function replyPassage(
