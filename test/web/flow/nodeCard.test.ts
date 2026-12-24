@@ -3272,15 +3272,15 @@ describe("a Resolve References card", () => {
     expect(limit(cards.build(refs)).value).toBe("");
   });
 
-  it("keeps the template wire when a filter changes type, and the filters when variants are turned off", async () => {
+  it("keeps every wire when a filter becomes a date's, and the filters when variants are turned off", async () => {
     const { cards, deps, graph } = setup();
     const refs = node("resolveReferences", {
       folderPath: "world/",
       includeChildren: true,
-      filters: [{ id: 3, property: "scene", test: "at-most", values: ["160"], pin: "number" }],
+      filters: [{ id: 3, property: "scene", test: "at-most", values: ["160"] }],
     });
     const template = node("text", { text: "{{media}}" });
-    graph.nodes.push(refs, template, node("int", {}, { label: "Shot" }));
+    graph.nodes.push(refs, template, node("numberToText", {}, { label: "Shot" }));
     const wire = { id: "template", source: template.id, sourcePort: "text", target: refs.id, targetPort: "template" };
     graph.edges.push(wire);
     vi.mocked(deps.referenceFields).mockResolvedValue(fields);
@@ -3294,7 +3294,8 @@ describe("a Resolve References card", () => {
     const chip = card.querySelector(".flow-class-filter") as HTMLButtonElement;
     expect(chip.textContent).toBe("Scene is at most 160");
     expect(chip.parentElement?.querySelector<HTMLElement>(".handle")?.dataset.handleid).toBe("filter_3");
-    graph.edges.push({ id: "filter", source: "int-1", sourcePort: "int", target: refs.id, targetPort: "filter_3" });
+    const cutoff = { ...wire, id: "filter", source: "numberToText-1", targetPort: "filter_3" };
+    graph.edges.push(cutoff);
     cards.updateSourceDependents(refs.id);
     expect(chip.textContent).toBe("Scene is at most from Shot");
     chip.click();
@@ -3305,16 +3306,15 @@ describe("a Resolve References card", () => {
     await flush();
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(graph.edges).toEqual([wire]);
-    expect(refs.config.filters).toMatchObject([{ id: 3, property: "due", pin: "text" }]);
+    expect(graph.edges).toEqual([wire, cutoff]);
+    expect(refs.config.filters).toEqual([{ id: 3, property: "due", test: "at-most", values: ["160"] }]);
     expect(refs.config.sortBy).toBeUndefined();
     card.remove();
 
-    graph.edges.push({ ...wire, id: "filter", targetPort: "filter_3" });
     Object.assign(refs.config, { sortBy: "due", sortOrder: "desc", limit: "2" });
     const next = cards.build(refs);
     await flush();
-    expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before from Text");
+    expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before from Shot");
     const { includeChildren: _on, ...kept } = refs.config;
     variants(next).click();
     expect(refs.config).toEqual(kept);
@@ -3323,38 +3323,6 @@ describe("a Resolve References card", () => {
     expect(off.querySelector(".flow-class-query")).toBeNull();
     variants(off).click();
     expect(refs.config).toEqual({ ...kept, includeChildren: true });
-  });
-
-  it("keeps a date pin wired when adding a numeric filter without source metadata", async () => {
-    const { cards, graph } = setup();
-    const refs = node("resolveReferences", {
-      includeChildren: true,
-      filters: [{ id: 2, property: "due", test: "below", values: [], pin: "text" }],
-    });
-    const date = node("text");
-    graph.nodes.push(refs, date);
-    const wire = { id: "date", source: date.id, sourcePort: "text", target: refs.id, targetPort: "filter_2" };
-    graph.edges.push(wire);
-    const card = cards.build(refs);
-    document.body.appendChild(card);
-    (card.querySelector(".flow-class-add") as HTMLButtonElement).click();
-    const line = document.querySelectorAll(".class-popover .class-filter-line")[1];
-    const property = line.querySelector(".class-filter-property") as HTMLInputElement;
-    property.value = "scene";
-    property.dispatchEvent(new Event("input"));
-    property.dispatchEvent(new Event("change"));
-    const test = line.querySelector("select") as HTMLSelectElement;
-    test.value = "at-most";
-    test.dispatchEvent(new Event("change"));
-    await flush();
-    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(refs.config.filters).toMatchObject([
-      { id: 2, pin: "text" },
-      { id: 3, pin: "number" },
-    ]);
-    expect(graph.edges).toEqual([wire]);
-    card.remove();
   });
 
   it("offers both optional template pins without variants, the entities' format under their folder or Class", () => {
@@ -3760,7 +3728,7 @@ describe("a Load Class card", () => {
     classPath: "world.class.html",
     filters: [
       { id: 1, property: "file.folder", test: "within", values: ["characters/Lina"] },
-      { id: 3, property: "scene", test: "at-most", values: [], pin: "number" },
+      { id: 3, property: "scene", test: "at-most", values: [] },
     ],
     sortBy: "scene",
     sortOrder: "desc",
@@ -3770,11 +3738,11 @@ describe("a Load Class card", () => {
 
   it("reads its query through the grant, a chip per line beside its pin, and says what it keeps", async () => {
     const { cards, deps, graph } = setup([
-      { id: "e1", source: "int-1", sourcePort: "int", target: "loadClass-1", targetPort: "filter_3" },
+      { id: "e1", source: "text-1", sourcePort: "text", target: "loadClass-1", targetPort: "filter_3" },
     ]);
     vi.mocked(deps.classRows).mockResolvedValue(answer);
     const flowNode = node("loadClass", config());
-    graph.nodes.push({ ...node("int"), label: "Scene" }, flowNode);
+    graph.nodes.push({ ...node("text"), label: "Scene" }, flowNode);
     const el = cards.build(flowNode);
     document.body.appendChild(el);
     await flush();
@@ -3807,7 +3775,7 @@ describe("a Load Class card", () => {
     el.remove();
   });
 
-  it("adds a line in the filter editor, its pin typed by its test, and draws the card again on closing", async () => {
+  it("adds a line in the filter editor, and draws the card again on closing", async () => {
     const { cards, deps, graph } = setup();
     vi.mocked(deps.classRows).mockResolvedValue(answer);
     const flowNode = node("loadClass", { classPath: "world.class.html" });
@@ -3828,9 +3796,7 @@ describe("a Load Class card", () => {
     expect(test.selectedOptions[0]?.textContent).toBe("is before");
     values.value = "2026-12-12";
     values.dispatchEvent(new Event("change"));
-    expect(flowNode.config.filters).toEqual([
-      { id: 1, property: "due", test: "below", values: ["2026-12-12"], pin: "text" },
-    ]);
+    expect(flowNode.config.filters).toEqual([{ id: 1, property: "due", test: "below", values: ["2026-12-12"] }]);
     // A click outside closes it, once it is armed.
     await flush();
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));

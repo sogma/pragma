@@ -5,7 +5,6 @@ import {
   classQueryOf,
   classQueryPins,
   classRowRecord,
-  linePinType,
   linePortId,
   nextLineId,
   queryRows,
@@ -32,19 +31,19 @@ const lina = [
 ];
 
 describe("classQueryLines", () => {
-  it("reads each line with its id and pin, numbering a line without one by its place", () => {
+  it("reads each line with its id, numbering a line without one by its place", () => {
     expect(
       classQueryLines({
         filters: [
-          { id: 4, property: "scene", test: "at-most", values: ["160"], pin: "number" },
+          { id: 4, property: "scene", test: "at-most", values: ["160"] },
           { property: "file.folder", test: "within", values: ["characters/Lina", 3] },
           "not a line",
           { property: 5, test: "is" },
         ],
       }),
     ).toEqual([
-      { id: 4, property: "scene", test: "at-most", values: ["160"], pin: "number" },
-      { id: 2, property: "file.folder", test: "within", values: ["characters/Lina"], pin: "text" },
+      { id: 4, property: "scene", test: "at-most", values: ["160"] },
+      { id: 2, property: "file.folder", test: "within", values: ["characters/Lina"] },
     ]);
     expect(classQueryLines({})).toEqual([]);
   });
@@ -56,18 +55,8 @@ describe("classQueryLines", () => {
   });
 });
 
-describe("linePinType", () => {
-  it("takes a number for a comparison, and text for a date's comparison or any other test", () => {
-    expect(linePinType("at-most", undefined)).toBe("number");
-    expect(linePinType("above", "number")).toBe("number");
-    expect(linePinType("at-most", "date")).toBe("text");
-    expect(linePinType("below", "datetime")).toBe("text");
-    expect(linePinType("is", "number")).toBe("text");
-  });
-});
-
 describe("classQueryPins", () => {
-  it("gives each line an optional pin of its stored type, named for its property", () => {
+  it("gives each line an optional text pin named for its property, whatever type the file stores", () => {
     expect(
       classQueryPins({
         filters: [
@@ -76,7 +65,7 @@ describe("classQueryPins", () => {
         ],
       }),
     ).toEqual([
-      { id: "filter_2", type: "number", label: "scene", required: false },
+      { id: "filter_2", type: "text", label: "scene", required: false },
       { id: "filter_5", type: "text", label: "filter_5", required: false },
     ]);
   });
@@ -86,7 +75,7 @@ describe("classQueryOf", () => {
   const config = {
     filters: [
       { id: 1, property: "file.folder", test: "within", values: ["characters/Lina"] },
-      { id: 2, property: "scene", test: "at-most", values: ["100"], pin: "number" },
+      { id: 2, property: "scene", test: "at-most", values: ["100"] },
       { id: 3, property: "", test: "is", values: ["x"] },
       { id: 4, property: "mood", test: "is", values: [] },
       { id: 5, property: "draft", test: "empty", values: ["left over"] },

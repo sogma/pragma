@@ -328,6 +328,29 @@ describe("checkProposal", () => {
     ]);
   });
 
+  it("takes only text into a filter, whatever type the file stores for its pin", async () => {
+    writeFileSync(
+      path.join(space, "cast.class.html"),
+      '<!DOCTYPE html>\n<html data-format="class" data-format-version="1.0" data-id="col_cast">\n' +
+        "<head><title>Cast</title></head>\n<body></body>\n</html>\n",
+    );
+    const graph = (source: FlowNodeInstance, port: string) =>
+      flow({
+        nodes: [
+          source,
+          node("q", "loadClass", {
+            classPath: "cast.class.html",
+            filters: [{ id: 1, property: "scene", test: "at-most", values: ["160"], pin: "number" }],
+          }),
+        ],
+        edges: [wire(source.id, port, "q", "filter_1")],
+      });
+    expect(await problemsOf("story.flow.html", graph(node("t", "text", { text: "160" }), "text"))).toEqual([]);
+    expect(await problemsOf("story.flow.html", graph(node("i", "int", { value: "160" }), "int"))).toEqual([
+      'Load Class "q": Int\'s int is wired into scene, a pin of another type. Wire the number into a Number to Text, and its text here.',
+    ]);
+  });
+
   // A wire may name the Table instead, which only the run can read.
   it("asks an Add Row node for a Table, unless a wire brings one", async () => {
     const unwired = flow({ nodes: [node("r", "addRow")], edges: [] });
@@ -475,7 +498,7 @@ describe("checkProposal", () => {
           .problems;
       expect(await check(APPLET)).toEqual([]);
       expect(await check(APPLET.replace('"type":"text"', '"type":"number"'))).toEqual([
-        'Show Text "s": Story Dials\'s direction is wired into text, a pin of another type.',
+        'Show Text "s": Story Dials\'s direction is wired into text, a pin of another type. Wire the number into a Number to Text, and its text here.',
       ]);
     });
 

@@ -32,7 +32,7 @@ const config = {
   folderPath: "../world",
   text,
   includeChildren: true,
-  filters: [{ ...query.filters[0], id: 1, pin: "number" }],
+  filters: [{ ...query.filters[0], id: 1 }],
   sortBy: "scene",
   sortOrder: "desc",
 };
@@ -207,7 +207,7 @@ it("takes the media in an entity's folder as variants, each read under its own g
     folderPath: "../world/",
     text: "Lina and Kai",
     includeChildren: true,
-    filters: [{ id: 1, property: "file.kind", test: "is", values: ["image"], pin: "text" }],
+    filters: [{ id: 1, property: "file.kind", test: "is", values: ["image"] }],
     limit: "",
   };
   const doc = await flow(config);
@@ -255,7 +255,7 @@ it("names a folder by its index note and keeps the last child on the day", async
   ]);
 });
 
-it("accepts an exposed Int on a filter pin and applies a blank limit to all matching children", async () => {
+it("takes an exposed Int into a filter through a Number to Text, and applies a blank limit to all matching children", async () => {
   write("world/Lina.md", "Main");
   write("world/Lina/look.md", "---\nscene: 150\n---\nRed coat");
   const position = { x: 0, y: 0 };
@@ -266,9 +266,13 @@ it("accepts an exposed Int on a filter pin and applies a blank limit to all matc
       graph: {
         nodes: [
           { id: "scene", type: "int", position, config: { value: "120" }, exposed: ["value"] },
+          { id: "spelled", type: "numberToText", position, config: {} },
           { id: "refs", type: "resolveReferences", position, config: { ...config, text: "Lina", limit: "" } },
         ],
-        edges: [{ id: "cutoff", source: "scene", sourcePort: "int", target: "refs", targetPort: "filter_1" }],
+        edges: [
+          { id: "number", source: "scene", sourcePort: "int", target: "spelled", targetPort: "number" },
+          { id: "cutoff", source: "spelled", sourcePort: "text", target: "refs", targetPort: "filter_1" },
+        ],
       },
     }),
   );
@@ -277,7 +281,7 @@ it("accepts an exposed Int on a filter pin and applies a blank limit to all matc
   const run = async (scene: number) => {
     const outcome = await runFlowHeadless(space, flowPath, { inputs: { "scene.value": scene } });
     expect(outcome.errors).toEqual([]);
-    return outcome.outputs[1].values.notes;
+    return outcome.outputs.find(({ nodeId }) => nodeId === "refs")?.values.notes;
   };
   expect(await run(120)).toMatchObject({ value: [{ children: [{ name: "arrival" }] }] });
   expect(await run(160)).toMatchObject({ value: [{ children: [{ name: "look" }, { name: "arrival" }] }] });

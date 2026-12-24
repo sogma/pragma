@@ -1249,6 +1249,9 @@ export function flowPortTypesCompatible(sourceType: FlowPortType, targetType: Fl
  * `sourceType` into a pin of `targetType`; empty for a mismatch with no
  * node to turn one into the other. */
 export function mismatchHint(sourceType: FlowPortType, targetType: FlowPortType): string {
+  if (sourceType === "number" && targetType === "text") {
+    return " Wire the number into a Number to Text, and its text here.";
+  }
   return sourceType === "text" && targetType === "prompt"
     ? " Wire the text into a Prompt's text, and that Prompt's prompt here."
     : "";

@@ -984,14 +984,14 @@ describe("Load Table and Chart", () => {
           classPath: "tools/world-elements.class.html",
           filters: [
             { id: 1, property: "file.folder", test: "within", values: ["characters/Lina"] },
-            { id: 2, property: "scene", test: "at-most", values: ["100"], pin: "number" },
+            { id: 2, property: "scene", test: "at-most", values: ["100"] },
             { id: 3, property: "mood", test: "is", values: [] },
           ],
           sortBy: "scene",
           sortOrder: "desc",
           limit: "1",
         }),
-        { filter_2: { type: "number", value: 160 }, filter_3: { type: "text", value: "calm, cold ," } },
+        { filter_2: { type: "text", value: " 160 " }, filter_3: { type: "text", value: "calm, cold ," } },
         context({ ensureCapability, access: { ...base.access, classRows } }),
       );
       expect(ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "tools/world-elements.class.html" });
@@ -1009,6 +1009,36 @@ describe("Load Table and Chart", () => {
         row: { type: "object", value: frostbite },
         path: { type: "text", value: "/characters/Lina/frostbite.md" },
         count: { type: "number", value: 2 },
+      });
+    });
+
+    // Left out, the line would let every row pass, and the run hand on the
+    // wrong one with nothing said.
+    it("fails on a comparison wired to anything but one number or date, before it reads the Class", async () => {
+      const classRows = vi.fn(async () => answer);
+      const run = (value: string, line: object = {}) =>
+        NODE_EXECUTORS.loadClass(
+          loadClass({
+            classPath: "world.class.html",
+            filters: [{ id: 1, property: "scene", test: "at-most", values: ["100"], ...line }],
+          }),
+          { filter_1: { type: "text", value } },
+          context({ access: { ...context().access, classRows } }),
+        );
+      for (const [value, said] of [
+        ["", "blank text"],
+        [" \n", "blank text"],
+        ["Scene 160", '"Scene 160"'],
+        ["1,000", '"1,000"'],
+        ["160, 90", '"160, 90"'],
+      ]) {
+        await expect(run(value)).rejects.toThrow(`The "scene" filter needs one number or date, not ${said}`);
+      }
+      expect(classRows).not.toHaveBeenCalled();
+      await run("", { property: " " });
+      await run("2026-12-23", { test: "below" });
+      expect(classRows).toHaveBeenLastCalledWith("flow", "picture.flow.html", "world.class.html", {
+        filters: [{ property: "scene", test: "below", values: ["2026-12-23"] }],
       });
     });
 
@@ -1161,16 +1191,16 @@ describe("Load Table and Chart", () => {
         node({
           includeChildren: true,
           filters: [
-            { id: 2, property: "scene", test: "at-most", values: ["99"], pin: "number" },
-            { id: 5, property: "outfit", test: "is", values: [], pin: "text" },
-            { id: 7, property: "status", test: "is", values: ["Approved"], pin: "text" },
+            { id: 2, property: "scene", test: "at-most", values: ["99"] },
+            { id: 5, property: "outfit", test: "is", values: [] },
+            { id: 7, property: "status", test: "is", values: ["Approved"] },
           ],
           sortBy: "scene",
           sortOrder: "desc",
         }),
         {
           text: { type: "text", value: text },
-          filter_2: { type: "number", value: 160 },
+          filter_2: { type: "text", value: "160" },
           filter_5: { type: "text", value: "Formal, Suit, " },
           template: { type: "text", value: "{{$date}} · {{at}} · {{text}}\n{{media}}" },
         },
@@ -1407,7 +1437,7 @@ describe("Load Table and Chart", () => {
       await NODE_EXECUTORS.resolveReferences(
         node({
           includeChildren: true,
-          filters: [{ id: 1, property: "changed", test: "above", values: [], pin: "text" }],
+          filters: [{ id: 1, property: "changed", test: "above", values: [] }],
           limit: "",
         }),
         { filter_1: { type: "text", value: "2026-11-01" } },

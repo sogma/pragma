@@ -584,8 +584,9 @@ describe("flowPortTypesCompatible", () => {
     }
   });
 
-  it("says what to wire instead of a text into a prompt pin, and nothing for another mismatch", () => {
+  it("says what to wire instead of a text into a prompt pin or a number into a text one, and nothing for another mismatch", () => {
     expect(mismatchHint("text", "prompt")).toBe(" Wire the text into a Prompt's text, and that Prompt's prompt here.");
+    expect(mismatchHint("number", "text")).toBe(" Wire the number into a Number to Text, and its text here.");
     expect(mismatchHint("prompt", "text")).toBe("");
     expect(mismatchHint("object", "text")).toBe("");
   });

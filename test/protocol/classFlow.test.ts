@@ -16,7 +16,7 @@ it("runs Load Class against fresh records with the same prepared Class and Flow"
   const prepared = prepareClass(file, { scope: "", folder: "shots" });
   const config = {
     classPath: "shots/board.class.html",
-    filters: [{ id: 1, property: "status", test: "is", values: ["draft"], pin: "text" }],
+    filters: [{ id: 1, property: "status", test: "is", values: ["draft"] }],
     sortBy: "scene",
     sortOrder: "desc",
     limit: "1",

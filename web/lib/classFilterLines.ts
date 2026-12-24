@@ -51,8 +51,8 @@ export function testLabel(test: string, type: FieldValueType | undefined): strin
   return dated ?? TEST_LABELS[test] ?? test;
 }
 
-/** A key's type where the Class sits: its context's, or a fact's own. */
-export function keyType(key: string, types: readonly TableColumn[]): FieldValueType | undefined {
+// A key's type where the Class sits: its context's, or a fact's own.
+function keyType(key: string, types: readonly TableColumn[]): FieldValueType | undefined {
   const named = (each: TableColumn) => each.id === key;
   return (types.find(named) ?? FILE_FIELDS.find(named))?.type;
 }

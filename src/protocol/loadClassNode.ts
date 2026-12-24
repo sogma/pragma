@@ -4,23 +4,14 @@ import { type ClassPlace, type ClassRow, FILE_FIELDS, rowValue, viewRows } from 
 import type { toSortValue } from "./folderSort.ts";
 import { formatRootPath, readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf } from "./rootedPath.ts";
-import {
-  type ClassRule,
-  type FieldValueType,
-  type FlowPort,
-  holdsPath,
-  isComparisonTest,
-  type TableColumn,
-  testTakesValues,
-} from "./types.ts";
+import { type ClassRule, type FlowPort, holdsPath, type TableColumn, testTakesValues } from "./types.ts";
 
 export const LOAD_CLASS_NODE_TYPE = "loadClass";
 
 /** One of the node's filter lines: a Class rule, with the id its pin is
- * named by, kept when a line above it goes, and the type that pin takes. */
+ * named by, kept when a line above it goes. */
 export interface ClassQueryLine extends ClassRule {
   id: number;
-  pin: "number" | "text";
 }
 
 export interface ClassQuery {
@@ -46,12 +37,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** A comparison's pin takes a number, any other test's text: a date is
- * compared as the text that spells it. */
-export function linePinType(test: string, keyType: FieldValueType | undefined): "number" | "text" {
-  return isComparisonTest(test) && keyType !== "date" && keyType !== "datetime" ? "number" : "text";
-}
-
 /** The node's lines as its config holds them. A line that isn't one is left
  * out, and one with no property filters nothing, as a Class's does. */
 export function classQueryLines(config: Record<string, unknown>): ClassQueryLine[] {
@@ -61,8 +46,7 @@ export function classQueryLines(config: Record<string, unknown>): ClassQueryLine
     if (!isRecord(each) || typeof each.property !== "string" || typeof each.test !== "string") continue;
     const id = typeof each.id === "number" && Number.isInteger(each.id) && each.id > 0 ? each.id : lines.length + 1;
     const values = Array.isArray(each.values) ? each.values.filter((value) => typeof value === "string") : [];
-    const pin = each.pin === "number" ? "number" : "text";
-    lines.push({ id, property: each.property, test: each.test, values, pin });
+    lines.push({ id, property: each.property, test: each.test, values });
   }
   return lines;
 }
@@ -77,12 +61,14 @@ export function linePortId(line: { id: number }): string {
   return `filter_${line.id}`;
 }
 
-/** A pin per line, in the lines' order, typed as its line stores it and
- * named for its property. Each is optional: unwired, the typed value holds. */
+/** A pin per line, in the lines' order, named for its property. Each is
+ * optional: unwired, the typed value holds. Always text, a comparison's too:
+ * a type taken from the property would change with a type set elsewhere, and
+ * leave the wire on the wrong one. */
 export function classQueryPins(config: Record<string, unknown>): FlowPort[] {
   return classQueryLines(config).map((line) => ({
     id: linePortId(line),
-    type: line.pin,
+    type: "text",
     label: line.property.trim() || linePortId(line),
     required: false,
   }));

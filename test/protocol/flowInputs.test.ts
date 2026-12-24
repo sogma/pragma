@@ -32,33 +32,33 @@ const graph: FlowGraph = {
 };
 
 describe("a flow's run inputs", () => {
-  it("takes the exposed Int feeding a child filter, leaving the filter socket out of the form", () => {
+  it("takes the exposed Text feeding a child filter, leaving the filter socket out of the form", () => {
     const refs: FlowGraph = {
       nodes: [
-        { id: "scene", type: "int", position: { x: 0, y: 0 }, config: { value: "99" }, exposed: ["value"] },
+        { id: "scene", type: "text", position: { x: 0, y: 0 }, config: { text: "99" }, exposed: ["text"] },
         {
           id: "refs",
           type: "resolveReferences",
           config: {
             includeChildren: true,
-            filters: [{ id: 2, property: "scene", test: "at-most", values: [], pin: "number" }],
+            filters: [{ id: 2, property: "scene", test: "at-most", values: [] }],
           },
           position: { x: 200, y: 0 },
           exposed: ["filter_2"],
         },
       ],
-      edges: [{ id: "e", source: "scene", sourcePort: "int", target: "refs", targetPort: "filter_2" }],
+      edges: [{ id: "e", source: "scene", sourcePort: "text", target: "refs", targetPort: "filter_2" }],
     };
     expect(nodePorts(refs.nodes[1]).inputs).toContainEqual({
       id: "filter_2",
       label: "scene",
-      type: "number",
+      type: "text",
       required: false,
     });
     expect(flowRunInputs(refs)).toEqual([
-      { name: "scene.value", nodeId: "scene", field: "value", label: "Int · Value", type: "integer" },
+      { name: "scene.text", nodeId: "scene", field: "text", label: "Text · text", type: "text" },
     ]);
-    expect(applyRunInputs(refs, { "scene.value": 160 }).nodes[0].config.value).toBe("160");
+    expect(applyRunInputs(refs, { "scene.text": "160" }).nodes[0].config.text).toBe("160");
     expect(() => applyRunInputs(refs, { "refs.filter_2": "160" })).toThrow(FlowInputError);
   });
 

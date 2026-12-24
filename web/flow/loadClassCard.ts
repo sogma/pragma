@@ -8,19 +8,11 @@ import {
   type ClassQueryResult,
   classQueryLines,
   classQueryOf,
-  linePinType,
   linePortId,
   nextLineId,
 } from "../../src/protocol/loadClassNode.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
-import {
-  createFilterLines,
-  describeRule,
-  type FilterLine,
-  keyType,
-  lineValues,
-  textButton,
-} from "../lib/classFilterLines.ts";
+import { createFilterLines, describeRule, type FilterLine, lineValues, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
 import { type Flyout, openFlyout } from "../lib/flyout.ts";
 import { createSelectControl } from "./controls.ts";
@@ -50,7 +42,6 @@ export interface LoadClassCard {
 // A line as the editor edits it: its values as typed, comma-separated.
 interface EditedLine extends FilterLine {
   id: number;
-  pin: ClassQueryLine["pin"];
 }
 
 const ORDERS = [
@@ -75,16 +66,12 @@ export function createQueryControls(
     return classQueryLines(node.config).map((line) => ({ ...line, values: line.values.join(", ") }));
   }
 
-  // A missing source leaves dates untyped. Recomputing every pin on an
-  // unrelated edit could turn a date into a number and cut its wire.
-  function save(lines: readonly EditedLine[], changed?: EditedLine): void {
-    if (changed) changed.pin = linePinType(changed.test, keyType(changed.property.trim(), known.types));
+  function save(lines: readonly EditedLine[]): void {
     node.config.filters = lines.map((line) => ({
       id: line.id,
       property: line.property,
       test: line.test,
       values: lineValues(line.values),
-      pin: line.pin,
     }));
     deps.persistGraph();
   }
@@ -104,7 +91,7 @@ export function createQueryControls(
     flyout?.close();
     const opened = JSON.stringify(node.config.filters ?? []);
     const lines = edited();
-    if (adding) lines.push({ id: nextLineId(lines), property: "", test: "is", values: "", pin: "text" });
+    if (adding) lines.push({ id: nextLineId(lines), property: "", test: "is", values: "" });
     const panel = el("div", "popover class-popover");
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Filter");
@@ -116,9 +103,9 @@ export function createQueryControls(
       keys: () => known.keys,
       types: () => known.types,
       live: "change",
-      changed: (line) => save(lines, line),
+      changed: () => save(lines),
       redraw: draw,
-      newLine: () => ({ id: nextLineId(lines), property: "", test: "is", values: "", pin: "text" }),
+      newLine: () => ({ id: nextLineId(lines), property: "", test: "is", values: "" }),
       valueFrom: (line) => deps.sourceName(linePortId(line)),
     });
     function draw(): void {

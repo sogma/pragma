@@ -37,6 +37,7 @@ import type {
 } from "./api.ts";
 import { appletNodeConfig } from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
+import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
 import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
 import { fileStemFor } from "./entryName.ts";
@@ -68,7 +69,7 @@ import { activeSlots, slotNumbers } from "./flowSlots.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
 import { canvasReadsForRun, loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
-import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClassNode.ts";
+import { type ClassQuery, type ClassQueryResult, classQueryLines, classQueryOf, linePortId } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
@@ -113,6 +114,7 @@ import {
   type FlowWriteColumnCapability,
   holdsPath,
   isCanvasFile,
+  isComparisonTest,
   isInlineImage,
   isMarkdownFile,
   isPictureFile,
@@ -1001,19 +1003,30 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
   return { rows: { type: "object", value: rows }, path: readPath(context, tablePath) };
 };
 
-// A filter pin's value as its line's values: a number as written, a text split
-// on commas as a typed value is. Only a wired pin is here at all.
-function wiredLineValues(inputs: Record<string, PortValue>): Record<string, string[]> {
+// A wired text as its line's values, split at commas as a typed value is. A
+// comparison takes it whole, and fails on one that is no number or date: a
+// blank would leave the line out and let every row pass.
+function wiredLineValues(config: Record<string, unknown>, inputs: Record<string, PortValue>): Record<string, string[]> {
   const wired: Record<string, string[]> = {};
-  for (const [portId, input] of Object.entries(inputs)) {
-    if (!/^filter_\d+$/.test(portId)) continue;
-    if (input.type === "number") wired[portId] = [String(input.value)];
-    else if (input.type === "text") {
-      wired[portId] = input.value
-        .split(",")
-        .map((value) => value.trim())
-        .filter((value) => value !== "");
+  for (const line of classQueryLines(config)) {
+    const portId = linePortId(line);
+    const input = inputs[portId];
+    if (input?.type !== "text") continue;
+    const text = input.value.trim();
+    const property = line.property.trim();
+    if (property && isComparisonTest(line.test)) {
+      if (!measureOf(text)) {
+        throw new Error(
+          `The "${property}" filter needs one number or date, not ${text ? quotedText(text) : "blank text"}`,
+        );
+      }
+      wired[portId] = [text];
+      continue;
     }
+    wired[portId] = text
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value !== "");
   }
   return wired;
 }
@@ -1024,7 +1037,7 @@ const loadClass: NodeExecutor = async (node, inputs, context) => {
   if (classPath) {
     const asked: FlowCapabilityDeclaration = { type: "readClass", path: classPath, ...(wired ? { wired: true } : {}) };
     if (!(await context.ensureCapability(asked))) throw new Error(`Permission denied to read "${classPath}"`);
-    const query = classQueryOf(node.config, wiredLineValues(inputs));
+    const query = classQueryOf(node.config, wiredLineValues(node.config, inputs));
     found = await context.access.classRows("flow", context.flowPath, classPath, query);
   }
   const first = found.rows[0];
@@ -1073,7 +1086,10 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   if (source) {
     if (!context.access.referenceNotes) throw new Error("This host can't resolve references");
     if (node.config.includeChildren === true) {
-      query.children = classQueryOf({ limit: DEFAULT_CHILD_LIMIT, ...node.config }, wiredLineValues(inputs));
+      query.children = classQueryOf(
+        { limit: DEFAULT_CHILD_LIMIT, ...node.config },
+        wiredLineValues(node.config, inputs),
+      );
     }
     if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
     ({ notes } = await context.access.referenceNotes("flow", context.flowPath, node.id, query));
@@ -1752,6 +1768,11 @@ const mathExpression: NodeExecutor = async (node, inputs) => {
   });
   return { number: { type: "number", value } };
 };
+
+// A text as an error quotes it: its first 40 characters.
+function quotedText(text: string): string {
+  return `"${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
+}
 
 // The sign stays in front of the zeros, so -7 at three digits is -007. Only a
 // whole number pads: a fraction's digits have no count to pad to.
