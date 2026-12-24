@@ -1,5 +1,3 @@
-/// <reference path="./fontkit.d.ts" />
-
 // A text layer's glyphs as an SVG of their outlines, laid out as a browser
 // lays out a canvas's text layer (docs/protocol.md's "Canvas layers"): the
 // one module that imports a font library, reached only through the image
