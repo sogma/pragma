@@ -5596,6 +5596,25 @@ describe("the Tools column", () => {
     expect(button(pane, "lasso")?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("says in the status bar what the Lasso and Alt do", async () => {
+    const { open, pane, group } = setup(newCanvasHtml({ width: 400, height: 200, layers: [UNDER] }, PATH), BOTH);
+    await open();
+    pane.pickTool("lasso");
+    const said = () => group.reportReadout.mock.calls.at(-1)?.[0];
+    const at = (type: string, x: number, y: number, altKey = false) =>
+      new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, altKey });
+    stageOf(pane)?.dispatchEvent(at("pointerdown", 10, 10));
+    expect(said()).toBe("Hold Alt for straight sides");
+    window.dispatchEvent(at("pointermove", 60, 10));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true }));
+    expect(said()).toBe("Let go of Alt to go on freehand");
+    window.dispatchEvent(at("pointermove", 60, 50, true));
+    window.dispatchEvent(at("pointerup", 60, 50, true));
+    expect(said()).toBe("Click to add a point · let go of Alt to close");
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt" }));
+    expect(said()).toBe("Selection 50 × 40 · 400 × 200");
+  });
+
   it("opens shut for a tool picked by its key, and shut again leaves Move", async () => {
     const { open, pane, deps, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();

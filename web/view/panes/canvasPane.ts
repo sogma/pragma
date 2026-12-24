@@ -6314,8 +6314,17 @@ export function createCanvasPane(
     }
     const { width, height } = canvasSize();
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
-    if (area.drawing()) {
-      group.reportReadout("Click to add a point · click the first point or double-click to close");
+    const outline = area.outline();
+    if (outline) {
+      const alt = currentPlatform() === "mac" ? "Option" : "Alt";
+      group.reportReadout(
+        {
+          freehand: `Hold ${alt} for straight sides`,
+          straight: `Let go of ${alt} to go on freehand`,
+          held: `Click to add a point · let go of ${alt} to close`,
+          polygon: "Click to add a point · click the first point or double-click to close",
+        }[outline],
+      );
       return;
     }
     const picked = area.size();

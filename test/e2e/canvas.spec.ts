@@ -950,8 +950,38 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await page.keyboard.press("Escape");
   await expect(readout).toHaveText("2 layers · 20 × 40");
 
-  // A second click on the tool in use, or a right-click, lists its shapes.
+  // Alt pressed partway through a Lasso drag draws a straight side, and let go
+  // draws on freehand; the button stays down.
   await tool("lasso").click();
+  const line = page.locator(".editor-canvas .canvas-area-ants");
+  const sides = async () => ((await line.getAttribute("d")) ?? "").split("L").length - 1;
+  await page.mouse.move(...point(2, 4));
+  await page.mouse.down();
+  await page.mouse.move(...point(8, 5), { steps: 4 });
+  await expect(readout).toHaveText("Hold Alt for straight sides");
+  const before = await sides();
+  await page.keyboard.down("Alt");
+  await expect(readout).toHaveText("Let go of Alt to go on freehand");
+  await page.mouse.move(...point(12, 16), { steps: 4 });
+  await page.mouse.move(...point(18, 6), { steps: 4 });
+  expect(await sides()).toBe(before + 1);
+  await page.keyboard.up("Alt");
+  await expect(readout).toHaveText("Hold Alt for straight sides");
+  await page.mouse.move(...point(18, 20), { steps: 4 });
+  expect(await sides()).toBe(before + 5);
+
+  // Alt held as the button lifts keeps the outline open for clicks.
+  await page.keyboard.down("Alt");
+  await page.mouse.up();
+  await expect(readout).toHaveText("Click to add a point · let go of Alt to close");
+  await page.mouse.click(...point(12, 28));
+  await page.mouse.move(...point(4, 38));
+  await page.keyboard.up("Alt");
+  await expect(readout).toHaveText("Selection 16 × 24 · 20 × 40");
+  await page.keyboard.press("Escape");
+  await expect(readout).toHaveText("2 layers · 20 × 40");
+
+  // A second click on the tool in use, or a right-click, lists its shapes.
   await tool("lasso").click({ button: "right" });
   await page.locator(".context-menu [role^=menuitem]", { hasText: "Polygon lasso" }).click();
   await expect(tool("lasso")).toHaveAttribute("aria-label", "Polygon lasso tool");

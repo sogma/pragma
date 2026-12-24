@@ -22,7 +22,7 @@ export interface CanvasAreaDeps {
   zoom(): number;
   // The fixed canvas's size, or undefined for an infinite one.
   bounds(): { width: number; height: number } | undefined;
-  // The area, or a polygon under way, changed.
+  // The area, or an outline under way, changed.
   changed(): void;
 }
 
@@ -31,21 +31,25 @@ export interface CanvasArea {
   current(): AreaShape | undefined;
   // The area's width and height, in whole canvas pixels.
   size(): { width: number; height: number } | undefined;
-  // A polygon being clicked out, not yet closed.
+  // A Lasso's or Polygon lasso's outline is under way, not yet closed.
   drawing(): boolean;
+  // What draws that outline: the pointer, freehand; a straight side, while Alt
+  // is held with the button down; clicks, while Alt alone holds it open; or
+  // the Polygon lasso's clicks.
+  outline(): "freehand" | "straight" | "held" | "polygon" | undefined;
   // Starts the tool's gesture from a left press on the stage.
   press(event: PointerEvent, tool: AreaTool): void;
-  // Closes a polygon under way, as a click on its first point does.
+  // Closes an outline under way, as a click on its first point does.
   finish(): void;
-  // Drops a polygon under way, else the area; false when there was neither.
+  // Drops an outline under way, else the area; false when there was neither.
   clear(): boolean;
   redraw(): void;
   dispose(): void;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-// Screen pixels a press moves before it counts as a drag, and the reach of a
-// polygon's first point.
+// Screen pixels a press moves before it counts as a drag, and the reach of an
+// outline's first point.
 const CLICK = 4;
 const CLOSE = 8;
 // A freehand point lands once the pointer moves this far, in screen pixels.
@@ -65,10 +69,9 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   element.append(ground, ants, start);
 
   let area: AreaShape | undefined;
-  // A polygon's points so far, and the pointer's place for its next side.
-  let polygon: { points: Point[]; next: Point } | undefined;
-  // A drag's area as it grows, drawn open while freehand.
-  let growing: { points: Point[] } | undefined;
+  // The outline under way: its points so far, and where the straight side that
+  // follows the pointer ends. A Lasso's has that side only while Alt is held.
+  let outline: { points: Point[]; side?: Point; tool: "freehand" | "polygon" } | undefined;
   let stopDrag: (() => void) | undefined;
 
   function clamp(point: Point): Point {
@@ -105,15 +108,16 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
 
   function redraw(): void {
     let d = "";
-    if (polygon) d = `M${[...polygon.points, polygon.next].map(screen).join(" L")}`;
-    else if (growing) d = `M${growing.points.map(screen).join(" L")}`;
-    else if (area) d = pathOf(area);
+    if (outline) {
+      const { points, side } = outline;
+      d = `M${(side ? [...points, side] : points).map(screen).join(" L")}`;
+    } else if (area) d = pathOf(area);
     element.style.display = d === "" ? "none" : "";
     ground.setAttribute("d", d);
     ants.setAttribute("d", d);
-    start.style.display = polygon ? "" : "none";
-    if (polygon) {
-      const first = deps.toStage(polygon.points[0]);
+    start.style.display = outline?.side ? "" : "none";
+    if (outline?.side) {
+      const first = deps.toStage(outline.points[0]);
       start.setAttribute("cx", String(first.x));
       start.setAttribute("cy", String(first.y));
     }
@@ -128,7 +132,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   function drag(
     event: PointerEvent,
     moved: (moveEvent: PointerEvent) => void,
-    ended: (dragged: boolean) => void,
+    ended: (dragged: boolean, alt: boolean) => void,
   ): void {
     stopDrag?.();
     const from = { x: event.clientX, y: event.clientY };
@@ -138,20 +142,22 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
       dragged = true;
       moved(moveEvent);
     };
-    const stop = (finished: boolean) => {
+    const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       stopDrag = undefined;
-      if (finished) ended(dragged);
     };
-    const up = () => stop(true);
+    const up = (upEvent: PointerEvent) => {
+      stop();
+      ended(dragged, upEvent.altKey);
+    };
     const cancel = () => {
-      stop(false);
-      growing = undefined;
+      stop();
+      endOutline();
       set(undefined);
     };
-    stopDrag = () => stop(false);
+    stopDrag = stop;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -187,90 +193,164 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     );
   }
 
+  // While Alt is held the Lasso draws as the Polygon lasso does: a straight
+  // side follows the pointer, button down or not, and a click adds a corner.
+  // Alt let go with the button down goes on freehand from that side's end;
+  // with it up, the outline closes.
   function freehand(event: PointerEvent): void {
-    growing = { points: [pointOf(event)] };
+    watchAlt();
     let last = { x: event.clientX, y: event.clientY };
-    area = undefined;
     drag(
       event,
       (moveEvent) => {
-        if (!growing || Math.hypot(moveEvent.clientX - last.x, moveEvent.clientY - last.y) < STEP) return;
+        straighten(moveEvent.altKey);
+        if (!outline || outline.side) return;
+        if (Math.hypot(moveEvent.clientX - last.x, moveEvent.clientY - last.y) < STEP) return;
         last = { x: moveEvent.clientX, y: moveEvent.clientY };
-        growing.points.push(pointOf(moveEvent));
+        outline.points.push(pointOf(moveEvent));
         redraw();
       },
-      (dragged) => {
-        const points = growing?.points ?? [];
-        growing = undefined;
-        set(dragged && points.length >= 3 ? { kind: "polygon", points } : undefined);
+      (dragged, alt) => {
+        straighten(alt);
+        if (!alt) {
+          unwatchAlt?.();
+          finish();
+          return;
+        }
+        // A side drawn with the button down ends where it lifts.
+        const side = outline?.side;
+        if (dragged && side && !onLast(side)) corner(side);
+        deps.changed();
       },
     );
+  }
+
+  // Starts the Lasso's straight side at its last point, or keeps it as drawn
+  // and goes on without one.
+  function straighten(on: boolean): void {
+    if (outline?.tool !== "freehand" || on === (outline.side !== undefined)) return;
+    const { points, side } = outline;
+    const last = points[points.length - 1];
+    if (side && side !== last) points.push(side);
+    outline.side = on ? last : undefined;
     redraw();
     deps.changed();
   }
 
+  // Another window taking the keyboard counts as letting go of Alt, since the
+  // key's own event goes there.
+  //
+  // On Windows, Alt pressed and let go moves focus to the browser's menu, so
+  // both events are held back until the key is up, even once a click on the
+  // first point has closed the outline.
+  let unwatchAlt: (() => void) | undefined;
+  function watchAlt(): void {
+    if (unwatchAlt) return;
+    const letGo = () => {
+      if (stopDrag) {
+        straighten(false);
+        return;
+      }
+      unwatchAlt?.();
+      if (outline?.tool === "freehand") finish();
+    };
+    const down = (event: KeyboardEvent) => {
+      if (event.key === "Alt") {
+        event.preventDefault();
+        straighten(true);
+      }
+      // The pane's own Escape takes no modifier.
+      if (event.key !== "Escape" || !event.altKey) return;
+      event.preventDefault();
+      clear();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.altKey && event.key !== "Alt") return;
+      event.preventDefault();
+      letGo();
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", letGo);
+    unwatchAlt = () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", letGo);
+      unwatchAlt = undefined;
+    };
+  }
+
+  // How far apart two points lie, in screen pixels.
+  function apart(one: Point, other: Point): number {
+    const a = deps.toStage(one);
+    const b = deps.toStage(other);
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function onLast(point: Point): boolean {
+    return outline !== undefined && apart(point, outline.points[outline.points.length - 1]) < CLICK;
+  }
+
   // Each click adds a corner; a click on the first one closes it.
-  function corner(event: PointerEvent): void {
-    const point = pointOf(event);
-    if (!polygon) {
-      area = undefined;
-      polygon = { points: [point], next: point };
-      watchPolygon();
-      redraw();
-      deps.changed();
-      return;
-    }
-    const first = deps.toStage(polygon.points[0]);
-    const last = deps.toStage(polygon.points[polygon.points.length - 1]);
-    const at = deps.toStage(point);
-    if (polygon.points.length >= 3 && Math.hypot(at.x - first.x, at.y - first.y) <= CLOSE) {
+  function corner(point: Point): void {
+    if (!outline) return;
+    if (outline.points.length >= 3 && apart(point, outline.points[0]) <= CLOSE) {
       finish();
       return;
     }
     // A double click's second press, which closes it, adds no corner.
-    if (Math.hypot(at.x - last.x, at.y - last.y) < CLICK) return;
-    polygon.points.push(point);
-    polygon.next = point;
+    if (onLast(point)) return;
+    outline.points.push(point);
+    outline.side = point;
     redraw();
   }
 
-  // The side under way follows the pointer, pressed or not.
-  let unwatch: (() => void) | undefined;
-  function watchPolygon(): void {
+  // Its straight side follows the pointer, pressed or not.
+  let unfollow: (() => void) | undefined;
+  function startOutline(tool: "freehand" | "polygon", point: Point, straight: boolean): void {
+    area = undefined;
+    outline = { points: [point], side: straight ? point : undefined, tool };
     const move = (event: PointerEvent) => {
-      if (!polygon) return;
-      polygon.next = pointOf(event);
+      // Without Alt a Lasso's side has ended, where the last move left it.
+      if (!outline?.side || (outline.tool === "freehand" && !event.altKey)) return;
+      outline.side = pointOf(event);
       redraw();
     };
     window.addEventListener("pointermove", move);
-    unwatch = () => window.removeEventListener("pointermove", move);
+    unfollow = () => window.removeEventListener("pointermove", move);
   }
 
-  function endPolygon(): Point[] | undefined {
-    const points = polygon?.points;
-    polygon = undefined;
-    unwatch?.();
-    unwatch = undefined;
+  function endOutline(): Point[] {
+    const points = outline?.points ?? [];
+    outline = undefined;
+    unfollow?.();
+    unfollow = undefined;
     return points;
   }
 
   function finish(): void {
-    if (!polygon) return;
-    const points = endPolygon() ?? [];
+    if (!outline) return;
+    const points = endOutline();
     set(points.length >= 3 ? { kind: "polygon", points } : undefined);
   }
 
   function press(event: PointerEvent, tool: AreaTool): void {
-    if (tool === "polygon") corner(event);
-    else {
-      if (polygon) endPolygon();
-      if (tool === "freehand") freehand(event);
-      else marquee(event, tool);
+    // An outline under way goes on only with the tool that draws it.
+    if (outline?.tool !== tool) endOutline();
+    if (tool === "rectangle" || tool === "ellipse") {
+      marquee(event, tool);
+      return;
     }
+    if (outline) corner(pointOf(event));
+    else startOutline(tool, pointOf(event), tool === "polygon" || event.altKey);
+    if (!outline) return;
+    if (tool === "freehand") freehand(event);
+    redraw();
+    deps.changed();
   }
 
   function size(): { width: number; height: number } | undefined {
-    const shape = polygon ? { kind: "polygon" as const, points: polygon.points } : area;
+    const shape = outline ? { kind: "polygon" as const, points: outline.points } : area;
     if (!shape) return undefined;
     if (shape.kind !== "polygon") return { width: Math.round(shape.width), height: Math.round(shape.height) };
     const xs = shape.points.map((point) => point.x);
@@ -282,15 +362,9 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   }
 
   function clear(): boolean {
-    if (polygon) {
-      endPolygon();
-      redraw();
-      deps.changed();
-      return true;
-    }
-    if (!area && !growing) return false;
+    if (!outline && !area) return false;
     stopDrag?.();
-    growing = undefined;
+    endOutline();
     set(undefined);
     return true;
   }
@@ -300,14 +374,20 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     element,
     current: () => area,
     size,
-    drawing: () => polygon !== undefined,
+    drawing: () => outline !== undefined,
+    outline() {
+      if (outline?.tool !== "freehand") return outline?.tool;
+      if (!outline.side) return "freehand";
+      return stopDrag ? "straight" : "held";
+    },
     press,
     finish,
     clear,
     redraw,
     dispose() {
       stopDrag?.();
-      endPolygon();
+      endOutline();
+      unwatchAlt?.();
     },
   };
 }
