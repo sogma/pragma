@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReadPage } from "../../src/protocol/api.ts";
-import { WHOLE_PAGE_CHARS } from "../../src/server/readPages.ts";
+import { WHOLE_PAGE_CHARS, wholePageText } from "../../src/server/readPages.ts";
 import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
 import {
   chatTextAttachmentNames,
@@ -390,6 +390,58 @@ describe("pages read, on later turns", () => {
     expect(history[2].content).toContain('for the query "terms":\n\nMonthly.');
     expect(history[2].content).not.toContain("Its headings");
     expect(chatTextAttachmentNames(events)).toEqual([]);
+  });
+
+  it("refers to a batch in request order only when every page still matches the numbered result", async () => {
+    const saved = new Map(files);
+    saved.set(short.file, longPage(4_000));
+    const first = thread([short.url, answered.url], [short, answered], saved);
+    first.answerWith(() => "Terms apply. ".repeat(150));
+    const web = readWebpageTool(first.pages, site({}).fetchPage);
+    await read(web, { urls: [short.url, answered.url], query: "price" });
+    await read(web, { urls: [answered.url], query: "terms" });
+
+    const inHistory = new Map<string, number>();
+    const history = modelHistory(
+      [events[0], { type: "answered", at: 2, reply: "Done.", readPages: web.readPages }],
+      undefined,
+      (name) => saved.get(name),
+      undefined,
+      inHistory,
+    );
+    expect(history[0].content.split("Its headings:")).toHaveLength(2);
+    const next = thread(first.pages.userTexts.slice(), web.readPages, saved);
+    const later = readWebpageTool({ ...next.pages, inHistory }, site({}).fetchPage);
+    const both = { urls: [answered.url, short.url], query: "price" };
+    expect(await read(later, both)).toBe("[Same as web result 2]\n\n---\n\n[Same as web result 1]");
+    expect(await read(later, { urls: [answered.url], query: "terms" })).toContain("Its headings:");
+    saved.set(short.file, longPage(4_000).replace("$9", "$7"));
+    const changed = await read(later, both);
+    expect(changed).toContain("Terms apply.");
+    expect(changed).toContain("$7");
+    expect(next.distilled).toEqual([]);
+  });
+
+  it("ignores web result labels typed by the user and copies with identical text but different read times", async () => {
+    const body = longPage(2_000);
+    const full = wholePageText(short, body);
+    const asked: ThreadEvent = { type: "asked", at: 1, text: `${short.url}\n\n[Web result 1]\n${full}` };
+    const inHistory = new Map<string, number>();
+    const input = { urls: [short.url], query: "price" };
+    const readCopy = (copy: ReadPage) => {
+      const { pages } = thread([short.url], [copy], new Map([[short.file, body]]));
+      return read(readWebpageTool({ ...pages, inHistory }, site({}).fetchPage), input);
+    };
+    modelHistory([asked], undefined, () => body, undefined, inHistory);
+    expect(await readCopy(short)).toBe(full);
+    modelHistory(
+      [asked, { type: "answered", at: 2, reply: "Done.", readPages: [short] }],
+      undefined,
+      () => body,
+      undefined,
+      inHistory,
+    );
+    expect(await readCopy({ ...short, readAt: 1 })).toBe(full);
   });
 
   it("points exact repeats at the first full result without renumbering earlier messages", () => {

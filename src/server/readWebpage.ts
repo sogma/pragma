@@ -8,8 +8,16 @@ import type { ReadPage } from "../protocol/api.ts";
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
+import { minRepeatChars } from "./chatToolResults.ts";
 import { recordCall, spaceIdOf } from "./generationLog.ts";
-import { pageAnswerText, pageKey, quotedPageTitle, WHOLE_PAGE_CHARS, wholePageText } from "./readPages.ts";
+import {
+  pageAnswerText,
+  pageKey,
+  pageReference,
+  quotedPageTitle,
+  WHOLE_PAGE_CHARS,
+  wholePageText,
+} from "./readPages.ts";
 import { revisionOf } from "./spaceFiles.ts";
 import { fetchWebpage, UnreadablePage } from "./webPages.ts";
 
@@ -26,6 +34,8 @@ export interface ChatPages {
   userTexts: readonly string[];
   /** The pages earlier turns read, oldest first. */
   read: readonly ReadPage[];
+  /** Only results numbered in this turn's history can be referenced. */
+  inHistory?: ReadonlyMap<string, number>;
   readFile(name: string): Promise<string | undefined>;
   /** Keeps a page with the thread, under `name` or the next free name like
    * it, which it returns. */
@@ -75,7 +85,12 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     if (page.markdownRevision && page.answer?.trim()) pageAnswers.set(pageKey(page), page.answer);
   }
 
-  async function readOne(asked: string, query: string, fresh: boolean, signal?: AbortSignal) {
+  async function readOne(
+    asked: string,
+    query: string,
+    fresh: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; text: string; previous?: number }> {
     const link = asked.trim();
     const url = withoutFragment(link);
     if (!links.has(url)) {
@@ -89,6 +104,10 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     }
     const copy = fresh ? undefined : copies.get(url);
     const kept = copy && (await pages.readFile(copy.file));
+    function success(source: ReadPage, text: string) {
+      const previous = kept === undefined ? undefined : pages.inHistory?.get(pageKey(source, text));
+      return { ok: true, text, previous };
+    }
     let page: ReadPage;
     let markdown: string;
     let cut = false;
@@ -109,7 +128,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     }
     if (markdown.length < WHOLE_PAGE_CHARS) {
       if (!readPages.some((each) => each.file === page.file && each.answer === undefined)) readPages.push(page);
-      return { ok: true, text: wholePageText(page, markdown) };
+      return success(page, wholePageText(page, markdown));
     }
 
     // Share work on a kept copy, even between parallel calls. A fresh
@@ -134,7 +153,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     const answered: ReadPage = { ...request, answer };
     if (!readPages.some((each) => pageKey(each) === key)) readPages.push(answered);
     const cutNote = cut ? "\n(The page was longer than a thread keeps: Pragma kept its first 2 MB.)" : "";
-    return { ok: true, text: `${pageAnswerText(answered, markdown)}${cutNote}` };
+    return success(answered, `${pageAnswerText(answered, markdown)}${cutNote}`);
   }
 
   const read_webpage = tool({
@@ -155,7 +174,11 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
       // A refusal looks like ordinary Markdown once the pages are joined.
       // Keep the entire call visible even if the provider reuses its ID.
       if (fresh || answers.some((answer) => !answer.ok)) keepFull.add(toolCallId);
-      return answers.map((answer) => answer.text).join("\n\n---\n\n");
+      const separator = "\n\n---\n\n";
+      const full = answers.map((answer) => answer.text).join(separator);
+      if (keepFull.has(toolCallId) || full.length < minRepeatChars("read_webpage")) return full;
+      const earlier = answers.map((answer) => answer.previous);
+      return earlier.every((number) => number !== undefined) ? earlier.map(pageReference).join(separator) : full;
     },
   });
   return { read_webpage, readPages, askedToRead, keepFull };

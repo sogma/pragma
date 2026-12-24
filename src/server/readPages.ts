@@ -107,11 +107,14 @@ function markdownHeadings(markdown: string): string {
   return "";
 }
 
+export const pageReference = (number: number) => `[Same as web result ${number}]`;
+
 // Number full results as they appear. Looking ahead for duplicates
 // would change the prefix of the next prompt when a page is read again.
-export function pageHistory(fileText: (name: string) => string | undefined) {
+export function pageHistory(fileText: (name: string) => string | undefined, inHistory?: Map<string, number>) {
   const carded = new Set<string>();
   const results = new Map<string, number>();
+  inHistory?.clear();
 
   function block(page: ReadPage): string {
     const markdown = fileText(page.file);
@@ -122,15 +125,18 @@ export function pageHistory(fileText: (name: string) => string | undefined) {
 
     const key = pageKey(page, text);
     const earlier = results.get(key);
-    if (earlier !== undefined) return `[Same as web result ${earlier}]`;
+    if (earlier !== undefined) return pageReference(earlier);
     const number = results.size + 1;
     results.set(key, number);
-    const label = `[Web result ${number}]\n`;
-    if (page.answer === undefined) return label + wholePageText(page, text);
 
-    const card = markdown !== undefined && !carded.has(page.file);
+    const card = page.answer !== undefined && markdown !== undefined && !carded.has(page.file);
     if (card) carded.add(page.file);
-    return label + pageAnswerText(page, card ? markdown : undefined);
+    const body =
+      page.answer === undefined ? wholePageText(page, text) : pageAnswerText(page, card ? markdown : undefined);
+    // A reread can include headings that this result omitted. Match the
+    // complete block we showed, never a label in user or page text.
+    inHistory?.set(pageKey(page, body), number);
+    return `[Web result ${number}]\n${body}`;
   }
 
   return (pages: readonly ReadPage[]) => pages.map(block).join("\n\n");

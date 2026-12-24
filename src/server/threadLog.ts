@@ -740,10 +740,11 @@ export function modelHistory(
   linkTo: (rootedPath: string) => string | undefined = () => undefined,
   fileText: (name: string) => string | undefined = () => undefined,
   noteStarts?: Map<number, number>,
+  webResults?: Map<string, number>,
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
   const writes = spaceWrites(events);
-  const pagesFor = pageHistory(fileText);
+  const pagesFor = pageHistory(fileText, webResults);
   const note = (text: string) => {
     const index = history.length - 1;
     const last = history[index];

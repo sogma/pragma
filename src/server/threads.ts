@@ -483,9 +483,11 @@ export async function runChatTurn(
     for (const name of added) {
       if ((fileText(name)?.length ?? 0) > ATTACHED_TEXT_CHARS) readable.add(name);
     }
+    const inHistory = new Map<string, number>();
     const pages: Omit<ChatPages, "distill"> = {
       userTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
       read,
+      inHistory,
       readFile: async (name) => {
         const kept = await store.readFile(spaceId, thread, name);
         return kept && new TextDecoder().decode(kept.data);
@@ -496,7 +498,7 @@ export async function runChatTurn(
     let response: ChatResponse;
     try {
       const noteStarts = new Map<number, number>();
-      const history = modelHistory(events, linkTo, fileText, noteStarts);
+      const history = modelHistory(events, linkTo, fileText, noteStarts, inHistory);
       response = await run({
         history,
         noteStarts,

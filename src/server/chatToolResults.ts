@@ -5,7 +5,7 @@ import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
 // Compact search results can fit many hits below the usual threshold.
 // Keep short answers where a reference would cost about as much.
-const minRepeatChars = (name: string) =>
+export const minRepeatChars = (name: string) =>
   name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
 const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result"]);

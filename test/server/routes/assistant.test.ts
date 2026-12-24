@@ -420,6 +420,41 @@ describe("reading earlier chat attachments", () => {
     },
   );
 
+  it.each([false, true])(
+    "points repeated page reads to the full result in history with editor sandbox %s",
+    async (editorSandbox) => {
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+      const thread = newThreadId();
+      const url = "https://site.example/guide";
+      const markdown = "The guide covers lodging. ".repeat(100);
+      const download = vi
+        .spyOn(webPages, "fetchWebpage")
+        .mockResolvedValue({ url, title: "Guide", markdown, cut: false });
+      onTestFinished(() => download.mockRestore());
+      const page = { name: "read_webpage", input: { urls: [url], query: "lodging" } };
+      const first = await ask(app, thread, `Read ${url}`, scriptedAssistant([page]));
+      const again = scriptedAssistant([page, page]);
+      const response = await ask(app, thread, "Check it again.", again);
+      expect(response.readPages).toEqual(first.readPages);
+      expect(download).toHaveBeenCalledTimes(1);
+      for (const { prompt } of again.doStreamCalls.slice(1)) {
+        expect(JSON.stringify(prompt)).toContain("[Web result 1]");
+        expect(JSON.stringify(prompt).split(markdown)).toHaveLength(2);
+        expect(prompt.at(-1)).toMatchObject({
+          role: "tool",
+          content: [{ output: { type: "text", value: "[Same as web result 1]" } }],
+        });
+      }
+
+      const refresh = scriptedAssistant([{ ...page, input: { ...page.input, fresh: true } }]);
+      await ask(app, thread, "Fetch a fresh copy.", refresh);
+      expect(download).toHaveBeenCalledTimes(2);
+      expect(refresh.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "text", value: expect.stringContaining(markdown) } }],
+      });
+    },
+  );
+
   it("reuses a saved page answer without downloading it or charging for another distillation", async () => {
     const thread = newThreadId();
     const url = "https://site.example/prices";
