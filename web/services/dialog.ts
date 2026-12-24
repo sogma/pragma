@@ -9,6 +9,7 @@ import { type SetupNeed, withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { EntryIcon } from "../core/paths.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
+import { easeResize } from "../lib/easeResize.ts";
 import { createOutcomeLine, type OutcomeLine } from "../lib/outcomeLine.ts";
 import { createSpaceIcon } from "../lib/spaceIcon.ts";
 import type { CommandRegistry } from "./commands.ts";
@@ -383,6 +384,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
     const handle: DialogHandle = { panel, close: entry.close, closed };
 
     (options.host ?? root).append(backdrop);
+    store.add(easeResize(panel, options.content, backdrop));
     stack.push(entry);
     (options.initialFocus ?? panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel).focus();
     return handle;

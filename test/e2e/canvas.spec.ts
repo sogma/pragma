@@ -478,7 +478,38 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Export…" }).click();
   await expect(dialog.locator(".dialog-field-description")).toBeHidden();
+  // The dialog eases to the height a JPEG's quality needs: slowed right down,
+  // held halfway through the time, then let go.
+  const tall = () => dialog.evaluate((panel) => panel.getBoundingClientRect().height);
+  const slowed = (on: boolean) =>
+    page.evaluate((on) => {
+      const { style } = document.documentElement;
+      if (on) style.setProperty("--panel-slide-duration", "60s");
+      else style.removeProperty("--panel-slide-duration");
+    }, on);
+  const before = await tall();
+  await slowed(true);
   await dialog.getByLabel("Format").selectOption({ label: "JPEG" });
+  await expect(dialog).toHaveClass(/is-resizing/);
+  const halfway = await dialog.evaluate((panel) => {
+    const moves = panel.getAnimations({ subtree: true }).filter((each) => each.effect?.getTiming().duration === 60_000);
+    for (const moving of moves) moving.currentTime = 30_000;
+    const body = panel.querySelector<HTMLElement>(".dialog-body");
+    const { bottom, height } = panel.getBoundingClientRect();
+    const foot = panel.querySelector(".dialog-actions")?.getBoundingClientRect().bottom ?? 0;
+    return { height, foot: bottom - foot, bar: body ? body.offsetWidth - body.clientWidth : undefined };
+  });
+  await slowed(false);
+  await dialog.evaluate((panel) => {
+    const moves = panel.getAnimations({ subtree: true }).filter((each) => each.effect?.getTiming().duration === 60_000);
+    for (const moving of moves) moving.finish();
+  });
+  await expect(dialog).not.toHaveClass(/is-resizing/);
+  const after = await tall();
+  expect(halfway.height).toBeGreaterThan(before + 1);
+  expect(halfway.height).toBeLessThan(after - 1);
+  expect(halfway.foot, "the buttons ride the panel's edge").toBeCloseTo(16, 0);
+  expect(halfway.bar, "no scrollbar on the way").toBe(0);
   await expect(dialog.locator(".dialog-input-suffix")).toHaveText(".jpg");
   await expect(dialog).toContainText("Transparent areas turn white.");
   await expect(dialog.getByRole("switch", { name: "Preserve transparency" })).toBeHidden();

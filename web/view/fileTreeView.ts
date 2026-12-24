@@ -27,6 +27,7 @@ import { DisposableStore, listen } from "../lib/disposable.ts";
 import { countText, pendingDot, renderTreeIcon, renderTreeLoading } from "../lib/dom.ts";
 import { DROP_ZONE_CLASSES, type DropZone, dropZoneClass, dropZoneFor } from "../lib/dropZone.ts";
 import { attachEditInputHandlers, createPlaceholder, type PendingCreate } from "../lib/inlineEdit.ts";
+import { tokenTiming } from "../lib/motion.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { describeSort } from "../services/folderSorts.ts";
 import { currentPlatform } from "../services/keybindings.ts";
@@ -185,14 +186,7 @@ function pinLimit(height: number, pitch: number): number {
 
 // A folder sliding open or shut, in step with its chevron's turn: both take
 // their timing from scale.css, this as each slide starts.
-function slideTiming(): KeyframeAnimationOptions {
-  const tokens = getComputedStyle(document.documentElement);
-  const duration = tokens.getPropertyValue("--folder-slide-duration").trim();
-  return {
-    duration: Number.parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000) || 0,
-    easing: tokens.getPropertyValue("--folder-slide-easing").trim() || "linear",
-  };
-}
+const slideTiming = () => tokenTiming("--folder-slide");
 
 export interface TreeView {
   /** The root list. A host attaches it before rendering, inside the element

@@ -76,6 +76,23 @@
   overflow-y: auto;
 }
 
+/* On the way to a new height (lib/easeResize.ts) the content is held at the
+   size it ends at, and the panel uncovers or closes in on it. What slides up
+   from below the content's own edge is drawn past it, except where the content
+   scrolls. */
+.dialog-panel.is-resizing {
+  overflow: clip;
+}
+
+.dialog-panel.is-resizing > :not(.dialog-header) {
+  flex: none;
+  height: var(--resizing-content);
+}
+
+.dialog-panel.is-resizing:not(.is-scrolling) > :not(.dialog-header) {
+  overflow: clip visible;
+}
+
 .dialog-message {
   margin: 0;
   color: var(--text-muted);
