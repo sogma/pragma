@@ -1,80 +1,66 @@
 // The box a Prompt's card shows in place of its own while a prompt is wired
-// into it: the text that arrived, each media mention drawn as its file.
+// into it, and a Generate's card in its Prompt section: the text that
+// arrived, each media mention drawn as its file, to select and copy.
 //
-// An editor rather than drawn text, so a selection copies the text as it
-// arrived, chips included. It stays editable to the browser and refuses edits
-// itself: a graph shortcut leaves only a field that takes typing alone, and
-// on any other, Copy and Delete would act on the node.
-import { EditorState, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, placeholder, WidgetType } from "@codemirror/view";
-import { minimalSetup } from "codemirror";
-import type { PromptValue } from "../../src/protocol/flowExecutors.ts";
-import { selectedTextMark } from "../lib/selection.ts";
+// Its textbox role is what keeps the graph's Delete, Undo and Copy off the
+// node while focus is in it (flowFocus.ts).
+import type { PreviewedPrompt } from "../../src/protocol/flowExecutors.ts";
+import { el } from "../lib/dom.ts";
 import { createCopyHeader } from "./controls.ts";
-import { type PromptChip, promptChips } from "./promptImages.ts";
+import { renderPromptText } from "./promptImages.ts";
 
 export interface ReceivedPrompt {
   // The Copy button's row and the box under it, for the card to place.
-  parts: readonly HTMLElement[];
+  parts: readonly [copy: HTMLElement, box: HTMLElement];
   // Undefined until a run or a refresh brings one. Never written to the node.
-  show(prompt: PromptValue | undefined): void;
+  show(prompt: PreviewedPrompt | undefined): void;
   dispose(): void;
 }
 
-class MediaChip extends WidgetType {
-  constructor(readonly chip: PromptChip) {
-    super();
-  }
-
-  eq(other: MediaChip): boolean {
-    return other.chip === this.chip;
-  }
-
-  toDOM(): HTMLElement {
-    return this.chip.draw();
-  }
-}
-
-const box: Extension = [
-  minimalSetup,
-  EditorView.lineWrapping,
-  EditorState.readOnly.of(true),
-  selectedTextMark,
-  EditorView.contentAttributes.of({ "aria-label": "Received prompt", "aria-readonly": "true" }),
-  EditorView.editorAttributes.of({ class: "form-input flow-node-textbox-area flow-prompt-received nodrag" }),
-];
-
-export function createReceivedPrompt(openFile: (path: string) => void): ReceivedPrompt {
+/** `waiting` is what the box says while no prompt has come. */
+export function createReceivedPrompt(
+  openFile: (path: string) => void,
+  waiting = "Run the flow to see the prompt",
+): ReceivedPrompt {
   let received = "";
   const header = createCopyHeader(() => received);
-  const view = new EditorView();
+  const box = el("div", "form-input flow-node-textbox-area flow-prompt-received nodrag");
+  box.tabIndex = 0;
+  box.setAttribute("role", "textbox");
+  box.setAttribute("aria-label", "Received prompt");
+  box.setAttribute("aria-multiline", "true");
+  box.setAttribute("aria-readonly", "true");
 
-  function show(prompt: PromptValue | undefined): void {
+  // The browser's own Select all takes in the whole page.
+  box.addEventListener("keydown", (event) => {
+    if (event.key.toLowerCase() !== "a" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    getSelection()?.selectAllChildren(box);
+  });
+
+  // As text alone: the browser would add the page's HTML, each chip's picture
+  // spelled out in it.
+  box.addEventListener("copy", (event) => {
+    const text = getSelection()?.toString();
+    if (!text || !event.clipboardData) return;
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+  });
+
+  function show(prompt: PreviewedPrompt | undefined): void {
     received = prompt?.text ?? "";
-    const chips = prompt ? promptChips(prompt, openFile) : [];
-    const drawn = Decoration.set(
-      chips.map((chip) => Decoration.replace({ widget: new MediaChip(chip) }).range(chip.start, chip.end)),
-    );
-    view.setState(
-      EditorState.create({
-        doc: received.trim() ? received : "",
-        extensions: [
-          box,
-          placeholder(prompt ? "The prompt has no text" : "Run the flow to see the prompt"),
-          EditorView.decorations.of(drawn),
-          EditorView.atomicRanges.of(() => drawn),
-        ],
-      }),
-    );
+    // Drawn by the stylesheet while the box is empty, so it is never copied.
+    box.setAttribute("aria-placeholder", prompt ? "The prompt has no text" : waiting);
+    box.replaceChildren(...(prompt && received.trim() ? renderPromptText(prompt, openFile) : []));
   }
 
   show(undefined);
   return {
-    parts: [header, view.dom],
+    parts: [header, box],
     show,
     dispose() {
       header.remove();
-      view.destroy();
+      box.remove();
     },
   };
 }

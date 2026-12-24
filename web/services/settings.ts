@@ -128,6 +128,11 @@ export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collaps
 export const inspectorTabOrder = createListSetting("pragma:inspector-tab-order");
 export const stackSectionOrder = createListSetting("pragma:stack-section-order");
 
+// The Generate cards whose Prompt section is open, by Flow path and node id.
+// Kept here and not in the Flow: an open one reads files on each edit, which
+// is one user's choice, and a new key would change the file's format.
+export const openPromptSections = createListSetting("pragma:flow-prompts-open");
+
 function createListSetting(key: string): Setting<readonly string[]> {
   let stored: unknown;
   try {

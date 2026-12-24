@@ -2,6 +2,10 @@
 // (docs/protocol.md, Execution). It runs only what planRefresh allows, asks
 // for no grant and logs nothing: what needs either waits for Run.
 //
+// A Generate card's open Prompt section shows what the node's wires bring, so
+// a pass runs the nodes they come from and never the Generate, which would
+// call its model.
+//
 // One pass goes at a time, and an edit made meanwhile starts the next as it
 // ends: a canvas can take longer to draw than the pauses in typing.
 import {
@@ -9,6 +13,7 @@ import {
   type FlowAnalysis,
   planRefresh,
   prepareRun,
+  type RefreshPlan,
   upstreamGraph,
 } from "../../src/protocol/flowCompile.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
@@ -16,12 +21,13 @@ import { type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
-import type { FlowCapabilityDeclaration, FlowGraph } from "../../src/protocol/types.ts";
+import type { FlowCapabilityDeclaration, FlowEdgeInstance, FlowGraph } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";
 import type { FileWork, Work } from "../services/fileWork.ts";
 import { createFlowContext } from "./browserEnvironment.ts";
 import { promptCapability } from "./flowPermissions.ts";
 import type { NodeCards } from "./nodeCard.ts";
+import { promptWires } from "./promptSection.ts";
 import type { FlowRunMemory } from "./runMemory.ts";
 
 /** How long the graph rests before its cards refresh. */
@@ -39,7 +45,10 @@ export interface LiveRefreshDeps {
   flushSave(path: string): Promise<boolean>;
   memory(flowPath: string): FlowRunMemory;
   pickedImages: ReadonlyMap<string, { mediaType: string; data: string; name: string }>;
-  cards: Pick<NodeCards, "refreshes" | "clearRunState" | "showRunResult" | "emptyResults" | "showNote">;
+  cards: Pick<
+    NodeCards,
+    "refreshes" | "showsPrompt" | "clearRunState" | "showRunResult" | "showPrompt" | "emptyResults" | "showNote"
+  >;
   fileWork: Pick<FileWork, "start">;
 }
 
@@ -48,6 +57,9 @@ type OpenFlow = NonNullable<ReturnType<LiveRefreshDeps["flow"]>>;
 // The source of a value the graph may no longer give: it matches none, so the
 // next pass computes the card again.
 const UNKNOWN = "";
+
+// The source of a Prompt section whose prompt has yet to come.
+const NO_PROMPT = "no prompt";
 
 /** A run's hold on the cards it is about to show a result on. */
 export interface RunHold {
@@ -103,8 +115,31 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
 
   function planFor(flowPath: string, graph: FlowGraph) {
     const analysis = analyzeFlow(graph);
+    const prompts = promptsIn(analysis);
     const asked = graph.nodes.map((node) => node.id).filter((id) => deps.cards.refreshes(id));
-    return { analysis, plan: planRefresh(analysis, asked, deps.memory(flowPath).outputs) };
+    const feeding = [...prompts.values()].flat().map((wire) => wire.source);
+    const nodeIds = [...new Set([...asked, ...feeding])];
+    return { analysis, prompts, plan: planRefresh(analysis, nodeIds, deps.memory(flowPath).outputs) };
+  }
+
+  // The open Prompt sections, each by its node with the wires it shows. A
+  // node in a For Each zone keeps the item a run left it, as its card does.
+  function promptsIn({ graph, leftOut, zones }: FlowAnalysis): Map<string, FlowEdgeInstance[]> {
+    const inZone = new Set([...zones.values()].flatMap((zone) => [...zone.members]));
+    const open = graph.nodes.filter(({ id }) => deps.cards.showsPrompt(id) && !leftOut.has(id) && !inZone.has(id));
+    return new Map(open.map((node) => [node.id, promptWires(graph, node)]));
+  }
+
+  // Everything a Prompt section shows comes from, a wire at a time. One that
+  // waits for a run counts as nothing until its node gives something.
+  function promptSource(analysis: FlowAnalysis, plan: RefreshPlan, wires: readonly FlowEdgeInstance[]): string {
+    const came = wires.filter(
+      ({ source, sourcePort }) => plan.ready.includes(source) || plan.given.get(source)?.[sourcePort] !== undefined,
+    );
+    if (!came.some((wire) => wire.targetPort === "prompt")) return NO_PROMPT;
+    return came
+      .map((wire) => `${wire.targetPort} ${wire.sourcePort} ${sourceOf(analysis, plan.given, wire.source)}`)
+      .join("\n");
   }
 
   // Everything a card's value comes from but the files it reads.
@@ -152,13 +187,14 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   // now. With no wire a card has nothing to show, but a Load Canvas whose last
   // wire went draws its saved picture again.
   function workFor(flowPath: string, graph: FlowGraph) {
-    const { analysis, plan } = planFor(flowPath, graph);
+    const { analysis, prompts, plan } = planFor(flowPath, graph);
     const held = new Set([...holds].flatMap((hold) => (hold.flowPath === flowPath ? [...hold.pending] : [])));
     const isCanvas = (id: string) => analysis.nodesById.get(id)?.type === LOAD_CANVAS_NODE_TYPE;
     const wired = new Set(graph.edges.map((edge) => edge.target));
-    const emptied = plan.waiting.filter((id) => shownFrom.has(id) && !held.has(id) && !isCanvas(id));
+    const { refreshes } = deps.cards;
+    const emptied = plan.waiting.filter((id) => refreshes(id) && shownFrom.has(id) && !held.has(id) && !isCanvas(id));
     const targets = new Map<string, string>();
-    for (const id of plan.ready) {
+    for (const id of plan.ready.filter(refreshes)) {
       if (held.has(id) || (!wired.has(id) && !shownFrom.has(id))) continue;
       if (!wired.has(id) && !isCanvas(id)) {
         emptied.push(id);
@@ -167,40 +203,68 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
       const source = sourceOf(analysis, plan.given, id);
       if (shownFrom.get(id) !== source) targets.set(id, source);
     }
-    return { analysis, held, emptied, targets };
+    const duePrompts = [...prompts].flatMap(([id, wires]) => {
+      const source = promptSource(analysis, plan, wires);
+      return held.has(id) || shownFrom.get(id) === source ? [] : [{ id, wires, source }];
+    });
+    return { analysis, plan, held, emptied, targets, duePrompts };
   }
 
   async function refresh(flow: OpenFlow, signal: AbortSignal): Promise<void> {
     const flowPath = flow.file.path;
-    const { emptied, targets: due } = workFor(flowPath, deps.graph());
+    const { emptied, targets: due, duePrompts: promptsDue } = workFor(flowPath, deps.graph());
     for (const id of emptied) shownFrom.delete(id);
     if (emptied.length > 0) deps.cards.clearRunState(emptied);
-    if (due.size === 0) return;
+    for (const { id, source } of promptsDue) {
+      if (source !== NO_PROMPT) continue;
+      deps.cards.showPrompt(id, undefined);
+      shownFrom.set(id, source);
+    }
+    if (due.size === 0 && promptsDue.every((prompt) => prompt.source === NO_PROMPT)) return;
     work ??= deps.fileWork.start("Updating", flowPath);
 
     // The host checks each read against the Flow on disk. An edit made while
     // it is written goes with it, so the graph is read again after.
     if (!(await deps.flushSave(flowPath)) || signal.aborted || deps.paused()) return;
-    const { analysis, held, targets } = workFor(flowPath, structuredClone(deps.graph()));
+    const { analysis, plan, held, targets, duePrompts } = workFor(flowPath, structuredClone(deps.graph()));
     const memory = deps.memory(flowPath);
+    const came = duePrompts.filter(({ source }) => source !== NO_PROMPT);
+    const shown = came.flatMap(({ wires }) => wires);
     const prepared = prepareRun(analysis, {
       flowPath,
-      target: { kind: "refresh", nodeIds: [...targets.keys()], last: memory.outputs },
+      target: {
+        kind: "refresh",
+        nodeIds: [...targets.keys(), ...shown.map((wire) => wire.source)],
+        last: memory.outputs,
+        shown,
+      },
     });
-    if (!prepared) return;
-    const ran = await runPrepared(prepared, contextOf(flow, memory, signal));
+    // Nothing to run where every wire comes from a result already made.
+    const ran = prepared && (await runPrepared(prepared, contextOf(flow, memory, signal)));
     if (signal.aborted) return;
-    memory.record(ran, prepared.given);
+    if (ran) {
+      memory.record(ran, prepared.given);
+      const nodes = prepared.graph.nodes
+        .map((node) => node.id)
+        .filter((id) => !prepared.given.has(id) && !held.has(id));
+      const failed = nodes.filter((id) => !ran.outputs.has(id));
+      deps.cards.showRunResult(
+        ran,
+        nodes.filter((id) => ran.outputs.has(id)),
+      );
+      deps.cards.emptyResults(failed);
+      for (const id of nodes) deps.cards.showNote(id, noteFor(ran, id));
+      for (const [id, source] of targets) shownFrom.set(id, ran.outputs.has(id) ? source : UNKNOWN);
+    }
 
-    const nodes = prepared.graph.nodes.map((node) => node.id).filter((id) => !prepared.given.has(id) && !held.has(id));
-    const failed = nodes.filter((id) => !ran.outputs.has(id));
-    deps.cards.showRunResult(
-      ran,
-      nodes.filter((id) => ran.outputs.has(id)),
-    );
-    deps.cards.emptyResults(failed);
-    for (const id of nodes) deps.cards.showNote(id, noteFor(ran, id));
-    for (const [id, source] of targets) shownFrom.set(id, ran.outputs.has(id) ? source : UNKNOWN);
+    const outputs = new Map([...plan.given, ...(ran?.outputs ?? [])]);
+    const gave = ({ source, sourcePort }: FlowEdgeInstance) => outputs.get(source)?.[sourcePort] !== undefined;
+    for (const { id, wires, source } of came) {
+      const prompt = wires.some((wire) => wire.targetPort === "prompt" && gave(wire));
+      deps.cards.showPrompt(id, prompt ? outputs : undefined);
+      const failed = wires.some((wire) => plan.ready.includes(wire.source) && !gave(wire));
+      shownFrom.set(id, failed ? UNKNOWN : source);
+    }
   }
 
   // Why a node gave nothing, on its own card alone: what it feeds is only
@@ -246,7 +310,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     changed,
     retry: schedule,
     drawn(nodeId) {
-      if (!deps.cards.refreshes(nodeId)) return;
+      if (!deps.cards.refreshes(nodeId) && !deps.cards.showsPrompt(nodeId)) return;
       shownFrom.delete(nodeId);
       for (const hold of holds) hold.shown.delete(nodeId);
       schedule();
@@ -271,10 +335,15 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
           holds.delete(hold);
           if (deps.flow()?.file.path !== flowPath) return;
           // The run's results stand until something they came from changes.
-          const { analysis, plan } = planFor(flowPath, deps.graph());
+          const { analysis, prompts, plan } = planFor(flowPath, deps.graph());
           for (const id of nodeIds.filter((each) => deps.cards.refreshes(each))) {
             const stands = edits === started && hold.shown.has(id) && plan.ready.includes(id);
             shownFrom.set(id, stands ? sourceOf(analysis, plan.given, id) : UNKNOWN);
+          }
+          for (const [id, wires] of prompts) {
+            if (!nodeIds.includes(id)) continue;
+            const stands = edits === started && hold.shown.has(id);
+            shownFrom.set(id, stands ? promptSource(analysis, plan, wires) : UNKNOWN);
           }
           schedule();
         },

@@ -97,13 +97,13 @@
 }
 
 :is(.flow-review-field-changed, .flow-review-field-kept)
-  :is(select, input[type="text"], textarea, .flow-picker, .cm-editor) {
+  :is(select, input[type="text"], textarea, .flow-picker, .flow-node-textbox-area) {
   border-color: var(--field-edge);
   background-color: var(--field-fill);
 }
 
 :is(.flow-review-field-changed, .flow-review-field-kept):not(
-  :has(select, input[type="text"], textarea, .flow-picker, .cm-editor)
+  :has(select, input[type="text"], textarea, .flow-picker, .flow-node-textbox-area)
 ) {
   border-radius: var(--control-radius);
   box-shadow: 0 0 0 2px var(--field-edge);

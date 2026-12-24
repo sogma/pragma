@@ -1,6 +1,6 @@
 // Whether the keyboard is the graph's (flowKeys.ts, nodeClipboard.ts): while
 // focus is on it or on a card's control that takes no typing. A text field
-// keeps its own Undo, Delete and Copy.
+// keeps its own Undo, Delete and Copy, one that only shows its text included.
 import { takesTyping } from "../lib/dom.ts";
 
 export interface FlowFocus {
@@ -12,7 +12,7 @@ export interface FlowFocus {
 export function createFlowFocus(pane: HTMLElement, showing: () => boolean): FlowFocus {
   function focused(): boolean {
     const el = document.activeElement;
-    return showing() && !!el && pane.contains(el) && !takesTyping(el);
+    return showing() && !!el && pane.contains(el) && !takesTyping(el) && !el.closest('[role="textbox"]');
   }
 
   // A control that goes with the focus on it drops the focus to the page,

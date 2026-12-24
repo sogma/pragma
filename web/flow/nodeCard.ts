@@ -157,6 +157,7 @@ import {
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
 import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
+import { createPromptSection, type PromptSection } from "./promptSection.ts";
 import { createReceivedPrompt, type ReceivedPrompt } from "./receivedPrompt.ts";
 import { createReferenceCard } from "./resolveReferencesCard.ts";
 import { textDrop } from "./textDrop.ts";
@@ -473,6 +474,13 @@ export interface NodeCards {
   // Resolve References' preview waits for a run: a refresh would read every
   // picture it attaches again on each edit.
   refreshes(nodeId: string): boolean;
+  // Whether the card's Prompt section is open, so a refresh works out what
+  // feeds the node. Never a reason to run the node itself.
+  showsPrompt(nodeId: string): boolean;
+  // A Generate card's Prompt section, from the outputs of the nodes wired
+  // into it, or none while they have given no prompt. A run's results go to
+  // it as they go to the card, and stay while the next run starts.
+  showPrompt(nodeId: string, outputs: NodeRunOutcome["outputs"] | undefined): void;
   // These cards showing no result, their foot left as it is.
   emptyResults(nodeIds: readonly string[]): void;
   // What a refresh says of a node on its card's foot, muted since nobody ran
@@ -566,6 +574,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const promptImageViews = new Map<string, PromptImages>();
   // The box each Prompt with a prompt wired into it shows for its own.
   const receivedPrompts = new Map<string, ReceivedPrompt>();
+  const promptSections = new Map<string, PromptSection>();
   // Each Add Row's Table chip, by node id, read again when a wire into its
   // path comes or goes: its stat line says what the Table still gives.
   const tablePickers = new Map<string, AddRowPicker>();
@@ -1107,7 +1116,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (table && node) void syncTableColumns(node, table);
       if (node) showConfigPinValues(node);
     }
-    if (portId === "prompt") syncReceivedPrompt(nodeId, connected);
+    if (portId === "prompt") {
+      syncReceivedPrompt(nodeId, connected);
+      promptSections.get(nodeId)?.setWired(connected);
+    }
     // A wired model is unknown until the run, so the "+" stops at the ceiling,
     // and a frame wired or unwired shows or hides with it.
     if (portId === "model" || frameRows.get(nodeId)) followModel(nodeId);
@@ -2986,6 +2998,19 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(clipPicker.el);
     }
 
+    if (definition.category === "AI" && ports.inputs.some((port) => port.type === "prompt")) {
+      const section = createPromptSection(flowNode, {
+        graph: deps.graph,
+        flowPath: deps.flowPath,
+        openChipMenu: deps.menus.openChipMenu,
+        previewResult: deps.previewResult,
+        opened: () => deps.resultBoxAdded(flowNode.id),
+        layoutChanged: () => deps.onLayoutChange(flowNode.id),
+      });
+      promptSections.set(flowNode.id, section);
+      contentEl.appendChild(section.el);
+    }
+
     if (flowNode.type === "loadRow" && selectedPortLabelEl) {
       const picker = pickers.createLoadTablePicker(flowNode, selectedPortLabelEl);
       pathPicker = picker;
@@ -3218,6 +3243,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       chartViews.has(nodeId) ||
       canvasCards.has(nodeId) ||
       (promptImageViews.has(nodeId) && wiresAt(nodeId, "prompt", "target").length > 0),
+    showsPrompt: (nodeId) => promptSections.get(nodeId)?.showing() ?? false,
+    showPrompt: (nodeId, outputs) => promptSections.get(nodeId)?.show(outputs),
     emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
     showNote(nodeId, message) {
       // A loader says in red that its file is gone, in these words.
@@ -3265,6 +3292,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         const { prompt } = runInputs(deps.graph(), outcome, id);
         showReceived(id, prompt && promptOf(prompt));
       }
+      for (const [id, section] of promptSections) {
+        if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) section.show(outcome.outputs);
+      }
       for (const [id, frame] of appletFrames) {
         if (!included(id)) continue;
         const inputs = runInputs(deps.graph(), outcome, id);
@@ -3302,6 +3332,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       clipPickers.get(nodeId)?.dispose();
       clipPickers.delete(nodeId);
       disposePrompt(nodeId);
+      promptSections.get(nodeId)?.dispose();
+      promptSections.delete(nodeId);
       tablePickers.delete(nodeId);
       contextReports.delete(nodeId);
       resultEls.delete(nodeId);
@@ -3341,6 +3373,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const editor of textEditors.values()) editor.dispose();
       textEditors.clear();
       for (const nodeId of [...promptImageViews.keys()]) disposePrompt(nodeId);
+      for (const section of promptSections.values()) section.dispose();
+      promptSections.clear();
       for (const map of [
         resultEls,
         textboxEls,

@@ -139,6 +139,8 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
       showRunResult: vi.fn(),
       showGenerating: vi.fn(),
       refreshes: vi.fn(() => false),
+      showsPrompt: vi.fn(() => false),
+      showPrompt: vi.fn(),
       emptyResults: vi.fn(),
       showNote: vi.fn(),
     },
@@ -216,6 +218,18 @@ describe("flowRun side by side", () => {
     replies[0]("dawn");
     await Promise.all([first, second]);
     expect(lastRuns()).toEqual([]);
+  });
+
+  it("shows a Generate the prompt it starts on, before its result comes", async () => {
+    const { replies, instructions } = heldReplies();
+    const { flowRun, deps } = setUp(promptToText("a kite"));
+    const run = flowRun.run();
+    await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    const [id, outputs] = deps.cards.showPrompt.mock.calls.at(-1) ?? [];
+    expect(id).toBe("generate-2");
+    expect([...outputs.values()].map((each) => each.prompt?.text)).toEqual(["a kite"]);
+    replies[0]("done");
+    await run;
   });
 
   it("shows a card the newest run's result, which an older run finishing later never replaces", async () => {

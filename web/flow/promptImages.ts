@@ -19,7 +19,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import type { PromptClip, PromptValue } from "../../src/protocol/flowExecutors.ts";
+import type { PreviewedPrompt, PromptValue } from "../../src/protocol/flowExecutors.ts";
 import {
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
@@ -150,8 +150,8 @@ function chipOf(mention: string, image: HeldImage, tooltip: string): HTMLElement
   return chip;
 }
 
-/** A media mention of a prompt a run made, and the file drawn in its place. */
-export interface PromptChip {
+// A media mention of a prompt a run made, and the file drawn in its place.
+interface PromptChip {
   start: number;
   end: number;
   draw(): HTMLElement;
@@ -161,16 +161,16 @@ export interface PromptChip {
 const treePath = (path: string): string => path.replace(/^\//, "");
 
 // Where a file a run's prompt carries came from, its path under it.
-function originOf({ path = "", note, pin }: { path?: string; note?: string; pin?: number }): string {
+function originOf(kind: string, { path = "", note, pin }: { path?: string; note?: string; pin?: number }): string {
   if (note) return `From context, in ${basenameOf(note)}\n${path}`;
-  if (path) return `From the prompt\n${path}`;
-  return pin === undefined ? "" : `Wired into ${IMAGE_REFERENCE_SLOTS.portId(pin)}`;
+  if (pin !== undefined) return [`Wired into ${kind}_${pin}`, path].filter(Boolean).join("\n");
+  return path && `From the prompt\n${path}`;
 }
 
-/** A prompt's media mentions in text order, each drawn as the file it names.
- * One that names none stays as written. A clip stays on the host until
- * previewed. */
-export function promptChips(prompt: PromptValue, open?: (path: string) => void): PromptChip[] {
+// A prompt's media mentions in text order, each drawn as the file it names.
+// One that names none stays as written. A clip stays on the host until
+// previewed.
+function promptChips(prompt: PreviewedPrompt, open?: (path: string) => void): PromptChip[] {
   const opens = (path: string | undefined) => (open && path ? () => open(treePath(path)) : undefined);
   return mediaMentions(prompt.text).flatMap(({ start, end, pin, kind }): PromptChip[] => {
     const mention = prompt.text.slice(start, end);
@@ -178,17 +178,65 @@ export function promptChips(prompt: PromptValue, open?: (path: string) => void):
       const clip = (kind === "video" ? prompt.videos : prompt.audio)?.[pin - 1];
       if (!clip) return [];
       const held = { clip: kind, open: opens(clip.path) };
-      return [{ start, end, draw: () => chipOf(mention, held, originOf(clip)) }];
+      return [{ start, end, draw: () => chipOf(mention, held, originOf(kind, clip)) }];
     }
     const image = prompt.images[pin - 1];
     if (!image) return [];
     const held = { src: `data:${image.mediaType};base64,${image.data}`, open: opens(image.path) };
-    return [{ start, end, draw: () => chipOf(mention, held, originOf(image)) }];
+    return [{ start, end, draw: () => chipOf(mention, held, originOf(kind, image)) }];
   });
 }
 
-/** A prompt's text with its chips, as App mode shows a result. */
-export function renderPromptText(prompt: PromptValue, open?: (path: string) => void): Node[] {
+type ThumbDeps = Pick<PromptImagesDeps, "openChipMenu" | "previewResult">;
+
+// One thumbnail. Its hover opens with the mention, since each kind counts
+// from 1 and the number alone doesn't say which is meant. A received image
+// with no file, such as one just generated, offers no preview and no menu.
+function thumbnail(held: HeldImage, index: number, deps: ThumbDeps, menu: { remove?: () => void } = {}): HTMLElement {
+  const { path, src, missing, clip: kind = "image" } = held;
+  const { previewResult } = deps;
+  const thumb = createMediaThumb({
+    kind,
+    index,
+    src,
+    missing: missing !== undefined,
+    name: path && promptImageName(path),
+    open: path !== undefined && previewResult ? () => previewResult(path) : undefined,
+  });
+  thumb.dataset.tooltip = [`@${kind}_${index}`, missing ?? path].filter(Boolean).join("\n");
+  if (path !== undefined && deps.openChipMenu) {
+    thumb.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deps.openChipMenu?.(event.clientX, event.clientY, { file: path, ...menu });
+    });
+  }
+  return thumb;
+}
+
+/** The media a prompt brought, each kind numbered as its mentions are. A gap
+ * draws nothing and keeps its number. */
+export function receivedThumbs({ images, videos = [], audio = [] }: PreviewedPrompt, deps: ThumbDeps) {
+  const clips = (clip: "video" | "audio", files: readonly ({ path: string } | undefined)[]) =>
+    files.flatMap((file, index) => (file ? [thumbnail({ clip, path: treePath(file.path) }, index + 1, deps)] : []));
+  return {
+    images: images.flatMap((image, index) => {
+      if (!image) return [];
+      const { path, mediaType, data } = image;
+      return [
+        thumbnail(
+          { path: path ? treePath(path) : undefined, src: `data:${mediaType};base64,${data}` },
+          index + 1,
+          deps,
+        ),
+      ];
+    }),
+    clips: [...clips("video", videos), ...clips("audio", audio)],
+  };
+}
+
+/** A prompt's text with its chips, for a box that only shows it. */
+export function renderPromptText(prompt: PreviewedPrompt, open?: (path: string) => void): Node[] {
   const nodes: Node[] = [];
   let from = 0;
   for (const { start, end, draw } of promptChips(prompt, open)) {
@@ -280,44 +328,14 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
       open: deps.previewResult ? () => deps.previewResult?.(shown(path)) : undefined,
     }));
 
-  // One thumbnail. Its hover opens with the mention, since each kind counts
-  // from 1 and the number alone doesn't say which is meant. A received image
-  // with no file, such as one just generated, offers no preview and no menu.
-  function thumbnail(held: HeldImage, index: number, menu: { remove?: () => void } = {}): HTMLElement {
-    const { path, src, missing, clip: kind = "image" } = held;
-    const { previewResult } = deps;
-    const thumb = createMediaThumb({
-      kind,
-      index,
-      src,
-      missing: missing !== undefined,
-      name: path && promptImageName(path),
-      open: path !== undefined && previewResult ? () => previewResult(path) : undefined,
-    });
-    thumb.dataset.tooltip = [`@${kind}_${index}`, missing ?? path].filter(Boolean).join("\n");
-    if (path !== undefined && deps.openChipMenu) {
-      thumb.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        deps.openChipMenu?.(event.clientX, event.clientY, { file: path, ...menu });
-      });
-    }
-    return thumb;
-  }
-
-  const receivedClips = (kind: "video" | "audio", clips: readonly PromptClip[] = []): HTMLElement[] =>
-    clips.map(({ path }, index) => thumbnail({ clip: kind, path: treePath(path) }, index + 1));
-
   function render(): void {
     const own = heldImages();
-    const { images = [], videos, audio } = received ?? {};
+    const brought = receivedThumbs(received ?? { text: "", images: [] }, deps);
+    const before = received?.images.length ?? 0;
     strip.replaceChildren(
-      ...images.map(({ path, mediaType, data }, index) =>
-        thumbnail({ path: path ? treePath(path) : undefined, src: `data:${mediaType};base64,${data}` }, index + 1),
-      ),
-      ...own.map((held, index) => thumbnail(held, images.length + index + 1, { remove: () => remove(index + 1) })),
-      ...receivedClips("video", videos),
-      ...receivedClips("audio", audio),
+      ...brought.images,
+      ...own.map((held, index) => thumbnail(held, before + index + 1, deps, { remove: () => remove(index + 1) })),
+      ...brought.clips,
     );
     view?.dispatch({ effects: setHeld.of(own) });
   }

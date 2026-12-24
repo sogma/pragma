@@ -1,0 +1,47 @@
+/* The heading of a fold on a card (web/flow/foldLine.ts). It leads the
+   card's separator line, which runs on from it to the card's edge and keeps
+   a stub when the heading is long. */
+.flow-fold-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 4px 10px;
+}
+
+.flow-fold-line::after {
+  content: "";
+  flex: 1 0 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.flow-fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--small-font-size);
+  cursor: pointer;
+}
+
+.flow-fold-toggle:hover {
+  color: var(--text-primary);
+}
+
+.flow-fold-toggle > .disclosure {
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+}
+
+.flow-fold-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1647,6 +1647,40 @@ describe("an Applet node's card", () => {
   });
 });
 
+describe("a Generate card's Prompt section", () => {
+  const sectionOf = (card: HTMLElement) => card.querySelector<HTMLElement>(".flow-prompt-section");
+
+  it.each(["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"])(
+    "shows on a %s with a prompt wired, open once pressed, and keeps what a run gave as the next starts",
+    (type) => {
+      const id = `${type}-1`;
+      const { cards, deps, graph } = setup([
+        { id: "e1", source: "prompt-1", sourcePort: "prompt", target: id, targetPort: "prompt" },
+      ]);
+      const flowNode = node(type);
+      graph.nodes.push(flowNode);
+      const card = cards.build(flowNode);
+      expect(sectionOf(card)?.hidden).toBe(true);
+      cards.syncWiring(flowNode);
+      expect([sectionOf(card)?.hidden, cards.showsPrompt(id)]).toEqual([false, false]);
+      sectionOf(card)?.querySelector<HTMLElement>(".flow-fold-toggle")?.click();
+      expect([cards.showsPrompt(id), cards.refreshes(id)]).toEqual([true, false]);
+      expect(deps.resultBoxAdded).toHaveBeenCalledWith(id);
+
+      const outputs = new Map([["prompt-1", { prompt: { type: "prompt" as const, text: "a kite", images: [] } }]]);
+      cards.showRunResult({ outputs, errors: new Map([[id, "No model"]]) });
+      cards.clearRunState();
+      expect(sectionOf(card)?.querySelector(".flow-prompt-received")?.textContent).toBe("a kite");
+      sectionOf(card)?.querySelector<HTMLElement>(".flow-fold-toggle")?.click();
+    },
+  );
+
+  it("is on no other card that takes a prompt", () => {
+    const { cards } = setup();
+    expect(sectionOf(cards.build(node("prompt")))).toBeNull();
+  });
+});
+
 describe("a Generate Video card's model settings", () => {
   it("groups the model rows under the toggle, then the settings the picked model offers once its list says", () => {
     const { cards, modelFields } = setup();
@@ -1699,11 +1733,11 @@ describe("a Generate Video card's model settings", () => {
     );
     const section = card.querySelector(".flow-model-settings") as HTMLElement;
     expect(section.classList.contains("folded")).toBe(true);
-    expect(section.querySelector(".flow-model-settings-label")?.textContent).toBe(
+    expect(section.querySelector(".flow-fold-label")?.textContent).toBe(
       "seedance_2_5 · 720p · 5 s · aspect ratio wired",
     );
     expect((section.querySelector(".flow-model-settings-body") as HTMLElement).hidden).toBe(true);
-    expect((section.querySelector(".flow-model-settings-toggle") as HTMLElement).dataset.tooltip?.split("\n")).toEqual([
+    expect((section.querySelector(".flow-fold-toggle") as HTMLElement).dataset.tooltip?.split("\n")).toEqual([
       "model: seedance_2_5",
       "aspect ratio: wired",
       "resolution: 720p",
@@ -1722,7 +1756,7 @@ describe("a Generate Video card's model settings", () => {
     const collapsed = cards.build(node("generateVideo", {}, { settingsFolded: true, collapsed: true }));
     const ids = (root: Element, selector: string) =>
       [...root.querySelectorAll<HTMLElement>(selector)].map((pin) => pin.dataset.handleid);
-    expect(ids(folded, ".flow-model-settings-line .flow-joined-pin")).toEqual(["aspect_ratio"]);
+    expect(ids(folded, ".flow-fold-line .flow-joined-pin")).toEqual(["aspect_ratio"]);
     const title = collapsed.querySelector(".flow-node-title") as HTMLElement;
     expect(ids(title, ".flow-joined-pin.target")).toEqual(["prompt", "aspect_ratio"]);
     expect(ids(title, ".flow-joined-pin.source")).toEqual(["path"]);
@@ -2894,8 +2928,9 @@ describe("what a Prompt's wire brought", () => {
   const wire = { id: "e1", source: "refs", sourcePort: "prompt", target: "prompt-1", targetPort: "prompt" };
   const thumbs = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".flow-prompt-images > .flow-media-thumb")];
   const box = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-prompt-received");
-  const shown = (el: HTMLElement) => box(el)?.querySelector(".cm-content")?.textContent;
-  const hint = (el: HTMLElement) => box(el)?.querySelector(".cm-placeholder")?.textContent;
+  const shown = (el: HTMLElement) => box(el)?.textContent;
+  // Drawn only while the box is empty.
+  const hint = (el: HTMLElement) => (shown(el) ? undefined : box(el)?.getAttribute("aria-placeholder"));
   const editorOf = (el: HTMLElement | null) => (el && EditorView.findFromDOM(el)) as EditorView;
   const ran = () => ({
     outputs: new Map([
@@ -2918,10 +2953,7 @@ describe("what a Prompt's wire brought", () => {
     const { cards, deps, flowNode, el } = build();
     expect(hint(el)).toBe("Run the flow to see the prompt");
     cards.showRunResult(ran());
-    expect([...(box(el)?.querySelectorAll(".cm-line") ?? [])].map((line) => line.textContent)).toEqual([
-      "GOAL: @image_1 walks",
-      "@audio_1",
-    ]);
+    expect([shown(el), hint(el)]).toEqual([prompt.text, undefined]);
     box(el)?.querySelector<HTMLElement>(".flow-prompt-chip")?.click();
     expect(deps.previewResult).toHaveBeenCalledWith("lib:film/boards/160A.png");
     expect(flowNode.config).toEqual({});
@@ -2929,14 +2961,15 @@ describe("what a Prompt's wire brought", () => {
     expect(deps.onLayoutChange).toHaveBeenCalledWith("prompt-1");
   });
 
-  // A selection copies the mentions a chip stands for, as Copy does the whole.
-  it("holds the text as it arrived, to select and copy but not to edit", async () => {
+  it("copies the text as it arrived with Copy, takes focus, and takes no typing", () => {
     const { cards, el } = build();
     cards.showRunResult(ran());
-    const view = editorOf(box(el));
-    expect([view.state.readOnly, view.state.doc.toString()]).toEqual([true, prompt.text]);
-    // Graph shortcuts leave alone only a field that takes typing.
-    expect(takesTyping(view.contentDOM)).toBe(true);
+    const received = box(el) as HTMLElement;
+    expect([received.tabIndex, received.getAttribute("aria-readonly"), takesTyping(received)]).toEqual([
+      0,
+      "true",
+      false,
+    ]);
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     el.querySelector<HTMLElement>(".flow-node-textbox-copy")?.click();

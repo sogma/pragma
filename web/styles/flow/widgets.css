@@ -244,18 +244,18 @@
 }
 
 /* Each mention of one of its files, drawn as that file: its picture beside
-   the mention, one unit the caret steps over. */
+   the mention, one unit the caret steps over. Never a flex box: text copied
+   out of one gains a line break around each child. */
 .flow-prompt-chip {
-  display: inline-flex;
+  display: inline-block;
   max-width: 100%;
   overflow: hidden;
-  align-items: center;
-  gap: 4px;
   height: 19px;
+  line-height: 19px;
   margin: 0 1px;
   padding: 0 6px 0 2px;
   border-radius: var(--control-radius);
-  vertical-align: -4px;
+  vertical-align: -6px;
   white-space: nowrap;
 }
 
@@ -263,14 +263,10 @@
 .flow-prompt-chip > .flow-prompt-picture-glyph {
   width: 15px;
   height: 15px;
+  margin: 2px 4px 0 0;
   border-radius: calc(var(--control-radius) / 2);
   object-fit: cover;
-}
-
-/* A received prompt's box selects and copies but takes no typing, so it
-   shows no caret. */
-.flow-prompt-received .cm-cursorLayer {
-  visibility: hidden;
+  vertical-align: top;
 }
 
 /* A picture not read yet, or gone: the image glyph in its place. */
@@ -316,6 +312,23 @@
   cursor: text;
 }
 
+/* A prompt a wire brought, inset and wrapped as the typed one is: CodeMirror
+   pads each line past the box's own padding, and lets a space at a line's
+   end take room. */
+.flow-prompt-received {
+  padding: 6px 10px 6px 14px;
+  overflow-y: auto;
+  line-height: 1.4;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.flow-prompt-received:empty::before {
+  content: attr(aria-placeholder);
+  color: var(--text-muted);
+}
+
 /* A Prompt or Text resized by hand may come down to two lines: two 16.8px
    lines, the box's 12px of padding and its border. One never resized keeps
    the four lines above, so the cards of a Flow already drawn keep their height. */
@@ -324,8 +337,9 @@
 }
 
 /* An inline box at a node card's size: a run's failure, a chart that can't
-   draw, an Applet that can't load, and, amber, a problem in the graph. */
-.flow-node :is(.inline-error, .flow-node-problem > .inline-warning) {
+   draw, an Applet that can't load, and, amber, a problem in the graph or in
+   a Generate's prompt. */
+.flow-node :is(.inline-error, .flow-node-problem > .inline-warning, .flow-prompt-problem) {
   gap: 3px;
   padding: 6px 8px 7px 7px;
   font-size: 11.5px;
@@ -340,7 +354,7 @@
    copied, past .flow-node's user-select: none. Each also carries `nodrag`;
    without it the card's drag takes the mousedown and the selection never
    starts. */
-.flow-node :is(.flow-node-error, .flow-node-problem),
+.flow-node :is(.flow-node-error, .flow-node-problem, .flow-prompt-problem),
 .flow-node-report,
 .flow-chart.error,
 .flow-applet-status.error {

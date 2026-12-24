@@ -65,7 +65,7 @@ import {
   TEMPLATE_VARIABLE_SLOTS,
   VIDEO_REFERENCE_SLOTS,
 } from "./flowNodes.ts";
-import { activeSlots, slotNumbers } from "./flowSlots.ts";
+import { activeSlots, type SlotSpec, slotNumbers } from "./flowSlots.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
 import { canvasReadsForRun, loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
@@ -281,6 +281,16 @@ export function promptOf(value: PortValue | undefined): PromptValue {
     return prompt;
   }
   return { text: value?.type === "text" ? value.value : "", images: [] };
+}
+
+/** A prompt with each file at the number its mentions count to, and a gap at
+ * a reference pin that brings none. A clip's `pin` is the one it is wired
+ * into, as an image's is. */
+export interface PreviewedPrompt {
+  text: string;
+  images: readonly (PromptImage | undefined)[];
+  videos?: readonly ((PromptClip & { pin?: number }) | undefined)[];
+  audio?: readonly PromptClip[];
 }
 
 export function promptMediaSummary(prompt: PromptValue): string {
@@ -678,6 +688,83 @@ function checkMentions(text: string, kind: MentionKind, references: readonly { p
   }
 }
 
+// The images a call sends, refused where the prompt names one that isn't there.
+function checkedImages(prompt: string, inputs: Record<string, PortValue>): ReferenceImagePayload[] {
+  const { references, brought } = imageReferences(inputs);
+  checkMentions(prompt, "image", references, brought);
+  return references;
+}
+
+// What a video call sends beside its words, refused where a run would fail
+// on it: a mention with no file, or frames beside references.
+function checkedVideoFiles(inputs: Record<string, PortValue>) {
+  const { text: prompt, videos = [], audio = [] } = promptOf(inputs.prompt);
+  const frame = (portId: string) => {
+    const port = inputs[portId];
+    return port?.type === "image" ? { mediaType: port.mediaType, data: port.data } : undefined;
+  };
+  const startFrame = frame("start_frame");
+  const endFrame = frame("end_frame");
+  const { references, brought } = imageReferences(inputs);
+  const videoReferences = videoReferencesFor(inputs, videos);
+  const audioReferences = audio.map((clip, i) => clipPayload(clip, i + 1));
+  // A video model's call takes frames or references, never both, as a model
+  // maker's docs split a first-frame task from a reference task.
+  if ((startFrame || endFrame) && references.length + videoReferences.length + audioReferences.length > 0) {
+    const instead = brought ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
+    throw new Error(
+      `Generate Video sends frames or references, not both. ${instead}, and say what it is in the prompt, such as "@image_1 is the first frame"`,
+    );
+  }
+  checkMentions(prompt, "image", references, brought);
+  checkMentions(prompt, "video", videoReferences, videos.length);
+  checkMentions(prompt, "audio", audioReferences);
+  return { startFrame, endFrame, references, videoReferences, audioReferences };
+}
+
+// The files a prompt carries, then each pin's, up to the last pin that
+// brings one.
+function numbered<T>(
+  carried: readonly T[],
+  slots: SlotSpec,
+  wired: (portId: string, pin: number) => T | undefined,
+): (T | undefined)[] {
+  const pins = slotNumbers(slots).map((pin) => wired(slots.portId(pin), pin));
+  return [...carried, ...pins.slice(0, pins.findLastIndex((each) => each !== undefined) + 1)];
+}
+
+/** What the wires into a Generate node bring, as its call would send it, and
+ * why its run would refuse that, if it would. It calls nothing, so an editor
+ * may show it between runs. A blank prompt is no problem here: it shows. */
+export function previewPrompt(
+  type: string,
+  inputs: Record<string, PortValue>,
+): { prompt: PreviewedPrompt; problem?: string } {
+  const { text, images, videos = [], audio = [] } = promptOf(inputs.prompt);
+  const prompt: PreviewedPrompt = {
+    text,
+    images: numbered<PromptImage>(images, IMAGE_REFERENCE_SLOTS, (portId, pin) => {
+      const port = inputs[portId];
+      return port?.type === "image" ? { mediaType: port.mediaType, data: port.data, pin } : undefined;
+    }),
+    videos: numbered<PromptClip & { pin?: number }>(videos, VIDEO_REFERENCE_SLOTS, (portId, pin) => {
+      const port = inputs[portId];
+      return port?.type === "video"
+        ? { path: port.path, mediaType: port.mediaType, digest: port.digest, pin }
+        : undefined;
+    }),
+    audio,
+  };
+  if (!text.trim()) return { prompt };
+  try {
+    if (type === "generateVideo") checkedVideoFiles(inputs);
+    else checkedImages(imageOnlyPrompt(inputs.prompt, FLOW_NODE_REGISTRY[type].label), inputs);
+    return { prompt };
+  } catch (error) {
+    return { prompt, problem: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 // A Generate node's `details`: its fields as its port lists them, each a
 // text, a number, a boolean or null, so Add Row takes the record whole.
 type Details = Record<string, string | number | boolean | null>;
@@ -695,8 +782,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   if (resolution && !isImageResolution(resolution)) {
     throw new Error(`Resolution "${resolution}" isn't a size name, such as 2k`);
   }
-  const { references, brought } = imageReferences(inputs);
-  checkMentions(prompt, "image", references, brought);
+  const references = checkedImages(prompt, inputs);
 
   const granted = await context.ensureCapability({
     type: "generateImage",
@@ -796,7 +882,7 @@ function takeAsked(node: FlowNodeInstance, context: NodeExecutionContext): TakeA
 
 const generateVideo: NodeExecutor = async (node, inputs, context) => {
   const { folder, wired } = resultsFolder(node, inputs, context);
-  const { text: prompt, videos = [], audio = [] } = promptOf(inputs.prompt);
+  const { text: prompt } = promptOf(inputs.prompt);
   if (!prompt.trim()) throw new Error("Generate Video has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
@@ -808,30 +894,10 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   }
   const duration = videoDuration(inputs, node);
 
-  const frame = (portId: string) => {
-    const port = inputs[portId];
-    return port?.type === "image" ? { mediaType: port.mediaType, data: port.data } : undefined;
-  };
-  const startFrame = frame("start_frame");
-  const endFrame = frame("end_frame");
-  const { references, brought } = imageReferences(inputs);
-  const videoReferences = videoReferencesFor(inputs, videos);
-  const audioReferences = audio.map((clip, i) => clipPayload(clip, i + 1));
-  const hasReferences = references.length + videoReferences.length + audioReferences.length > 0;
-  // A video model's call takes frames or references, never both, as a model
-  // maker's docs split a first-frame task from a reference task.
-  if ((startFrame || endFrame) && hasReferences) {
-    const instead = brought ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
-    throw new Error(
-      `Generate Video sends frames or references, not both. ${instead}, and say what it is in the prompt, such as "@image_1 is the first frame"`,
-    );
-  }
-  checkMentions(prompt, "image", references, brought);
-  checkMentions(prompt, "video", videoReferences, videos.length);
-  checkMentions(prompt, "audio", audioReferences);
+  const { startFrame, endFrame, references, videoReferences, audioReferences } = checkedVideoFiles(inputs);
   const modelSettings = modelSettingValues(node.config.modelSettings);
   const conflict = modeConflict(typeof modelSettings.mode === "string" ? modelSettings.mode : undefined, {
-    references: hasReferences,
+    references: references.length + videoReferences.length + audioReferences.length > 0,
     clips: videoReferences.length > 0,
     frames: startFrame !== undefined || endFrame !== undefined,
   });
@@ -1499,8 +1565,7 @@ async function generationRequest(
 ): Promise<GenerateRequestBody> {
   const prompt = imageOnlyPrompt(inputs.prompt, FLOW_NODE_REGISTRY[node.type].label);
   if (!prompt.trim()) throw new Error(`${node.type} node has no prompt connected`);
-  const { references, brought } = imageReferences(inputs);
-  checkMentions(prompt, "image", references, brought);
+  const references = checkedImages(prompt, inputs);
 
   const { model, effective } = generationModel(node, inputs, context);
   const effort = configString(node, EFFORT_KEY) as EffortLevel;

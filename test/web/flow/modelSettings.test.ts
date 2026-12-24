@@ -62,8 +62,8 @@ const pickerOf = (el: HTMLElement, index: number) =>
 describe("createModelSettings", () => {
   it("reads Model settings open, and its summary folded, and the node keeps the fold", () => {
     const { node, view, persist, layoutChanged } = setUp({ modelSettings: { genre: "noir" } });
-    const toggle = view.el.querySelector(".flow-model-settings-toggle") as HTMLButtonElement;
-    const line = view.el.querySelector(".flow-model-settings-line") as HTMLElement;
+    const toggle = view.el.querySelector(".flow-fold-toggle") as HTMLButtonElement;
+    const line = view.el.querySelector(".flow-fold-line") as HTMLElement;
     expect(toggle.textContent).toBe("Model settings");
     toggle.click();
     expect(node.settingsFolded).toBe(true);
@@ -95,7 +95,7 @@ describe("createModelSettings", () => {
     const model = document.createElement("div");
     model.className = "flow-port-row model-row";
     const { view } = setUp({}, [model]);
-    const header = view.el.querySelector(".flow-model-settings-toggle") as HTMLButtonElement;
+    const header = view.el.querySelector(".flow-fold-toggle") as HTMLButtonElement;
     expect(header.getAttribute("aria-label")).toBe("Fold settings: Model settings");
     expect(header.dataset.tooltip).toBe("Fold settings");
     expect(header.getAttribute("aria-expanded")).toBe("true");
@@ -115,7 +115,7 @@ describe("createModelSettings", () => {
       ?.find((item) => item.label === "edit")
       ?.run?.({ tab: { kind: "empty" }, pane: undefined }, undefined);
     expect(node.config.modelSettings).toEqual({ mode: "edit" });
-    expect(view.el.querySelector(".flow-model-settings-toggle")?.textContent).toBe("Model settings");
+    expect(view.el.querySelector(".flow-fold-toggle")?.textContent).toBe("Model settings");
 
     const audio = view.el.querySelector('input[type="checkbox"]') as HTMLInputElement;
     audio.checked = false;
@@ -166,7 +166,7 @@ describe("createModelSettings", () => {
     expect(labels(view.el)).toContain("speedramp");
     const unused = view.el.querySelector(".flow-model-setting.unused") as HTMLElement;
     expect(unused.textContent).toContain("slowmo · not taken by this model");
-    const toggle = view.el.querySelector(".flow-model-settings-toggle") as HTMLButtonElement;
+    const toggle = view.el.querySelector(".flow-fold-toggle") as HTMLButtonElement;
     toggle.click();
     expect(toggle.dataset.tooltip?.split("\n")).toContain("speedramp: slowmo (not taken by this model)");
     toggle.click();

@@ -4,7 +4,7 @@
 // rules. Neither step reads a file, asks for a grant or starts a node.
 import { compileFlowDependencies, type FlowDependencies } from "./flowDependencies.ts";
 import type { PortValue } from "./flowExecutors.ts";
-import { definitionOf, nodesLeftOut, runRequirements, runUserNeeds, type UserNeed } from "./flowNodes.ts";
+import { definitionOf, nodesLeftOut, runRequirements, runUserNeeds, type UserNeed, wiredOutputs } from "./flowNodes.ts";
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
 import { BUILT_IN_NODES, type FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
@@ -42,12 +42,16 @@ export function analyzeFlow(graph: FlowGraph, registry: FlowNodeRegistry = BUILT
 /** What a run is for. Every node, its outputs taken as given for a node in
  * `given`; a node's Generate, a zone holding it running on the item
  * `remembered` gives for its For Each; a Button's click, the Button first;
- * or an editor's refresh of the nodes it shows (see `planRefresh`). */
+ * or an editor's refresh of the nodes it shows (see `planRefresh`).
+ *
+ * `shown` are wires into nodes the refresh leaves out, whose values the editor
+ * shows. Their outputs count as wired: a Prompt reads its images only for a
+ * wired `prompt`. */
 export type RunTarget =
   | { kind: "all"; given?: ReadonlyMap<string, Outputs> }
   | { kind: "node"; nodeId: string; remembered?: (forEach: string) => Outputs | undefined }
   | { kind: "button"; buttonId: string }
-  | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs };
+  | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs; shown?: readonly FlowEdgeInstance[] };
 
 /** What a node gave in the last run that reached it, from the host's memory. */
 export type LastOutputs = (nodeId: string) => Outputs | undefined;
@@ -267,6 +271,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
   }
 
   const requirements = runRequirements(part, invocation.flowPath, given, invocation.rowsTable, registry);
+  const shown = invocation.target.kind === "refresh" ? (invocation.target.shown ?? []) : [];
   const pathGrants = new Map<string, FlowCapabilityDeclaration>();
   for (const { nodeId, capability, indirect } of requirements.requests) {
     if (indirect) pathGrants.set(nodeId, capability);
@@ -278,7 +283,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     nodesById,
     incoming,
     upstreamOf,
-    wired: requirements.wired,
+    wired: shown.length ? wiredOutputs({ ...part, edges: [...part.edges, ...shown] }) : requirements.wired,
     leftOut: whole ? analysis.leftOut : requirements.leftOut,
     given,
     ...(lead !== undefined ? { lead } : {}),

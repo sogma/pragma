@@ -600,6 +600,9 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           state.running.set(id, (state.running.get(id) ?? 0) + 1);
           glow(id);
           report();
+          // As it starts, so a clip that takes minutes shows what it is
+          // being made from. In a zone the card shows an item once it is done.
+          if (item === undefined && latest && newest(id)) deps.cards.showPrompt(id, latest.outputs);
           if (item === undefined && afterZone.has(id)) {
             waiting(afterZone.get(id), `Waits for every ${itemWord(target, id)}`);
           }

@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
+import { type PortValue, promptOf } from "../../../src/protocol/flowExecutors.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   type FlowFileResponse,
   requestFlowCanvasPicture,
   requestFlowGenerate,
+  requestFlowGenerateImage,
+  requestFlowGenerateObjects,
+  requestFlowGenerateOptions,
+  requestFlowGenerateVideo,
   requestFlowRead,
   requestFlowWrite,
 } from "../../../web/core/apiClient.ts";
@@ -19,6 +23,10 @@ import { fakeFileWork } from "../support/fakeFileWork.ts";
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   requestFlowGenerate: vi.fn(),
+  requestFlowGenerateImage: vi.fn(),
+  requestFlowGenerateObjects: vi.fn(),
+  requestFlowGenerateOptions: vi.fn(),
+  requestFlowGenerateVideo: vi.fn(),
   requestFlowWrite: vi.fn(),
   requestFlowRead: vi.fn(),
   requestFlowCanvasPicture: vi.fn(),
@@ -55,8 +63,16 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
   const notes = new Map<string, string>();
   const REFRESHED = new Set(["showText", "showObject", "chart", "loadCanvas"]);
   const typeOf = (id: string) => state.graph.nodes.find((each) => each.id === id)?.type ?? "";
+  // The Generate cards with their Prompt section open, and what each shows.
+  const sections = new Set<string>();
+  const prompts = new Map<string, string | undefined>();
   const cards = {
     refreshes: (id: string) => REFRESHED.has(typeOf(id)),
+    showsPrompt: (id: string) => sections.has(id),
+    showPrompt: vi.fn((id: string, outputs: ReadonlyMap<string, Record<string, PortValue | undefined>> | undefined) => {
+      const edge = state.graph.edges.find((each) => each.target === id && each.targetPort === "prompt");
+      prompts.set(id, outputs && edge && promptOf(outputs.get(edge.source)?.[edge.sourcePort]).text);
+    }),
     clearRunState: vi.fn((only?: readonly string[]) => {
       for (const id of only ?? [...values.keys()]) {
         if (typeOf(id) !== "loadCanvas") values.delete(id);
@@ -100,6 +116,8 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
     state,
     values,
     notes,
+    sections,
+    prompts,
     cards,
     flushSave,
     pickedImages,
@@ -130,6 +148,13 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
   };
 }
 
+const MODEL_CALLS = [
+  requestFlowGenerate,
+  requestFlowGenerateImage,
+  requestFlowGenerateObjects,
+  requestFlowGenerateOptions,
+  requestFlowGenerateVideo,
+];
 const settle = () => vi.advanceTimersByTimeAsync(REFRESH_DELAY_MS);
 const say = (value: string): Record<string, PortValue> => ({ text: { type: "text", value } });
 const textOf = (graph: FlowGraph, value: string) => {
@@ -138,7 +163,7 @@ const textOf = (graph: FlowGraph, value: string) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  for (const call of [requestFlowGenerate, requestFlowWrite, requestFlowRead, requestFlowCanvasPicture])
+  for (const call of [...MODEL_CALLS, requestFlowWrite, requestFlowRead, requestFlowCanvasPicture])
     vi.mocked(call).mockReset();
   // jsdom loads no picture, so its size never comes.
   vi.stubGlobal(
@@ -407,5 +432,123 @@ describe("a refresh beside a run", () => {
     drawn[1]("left behind");
     await settle();
     expect([...values]).toEqual([["show-2", "another Flow"]]);
+  });
+});
+
+describe("an open Prompt section", () => {
+  const GENERATES = ["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"];
+  // A Generate allowed everything it asks for, so only the refresh's own rule
+  // keeps it from running.
+  const ALLOWED = [
+    "generateText",
+    "generateImage:space:flows/out",
+    "generateVideo:space:flows/out",
+    "readFile:space:flows/a.png",
+  ];
+  const promptTo = (type: string): FlowGraph => ({
+    nodes: [
+      node("text-1", "text", { text: "a kite" }),
+      node("prompt-2", "prompt"),
+      node("gen-3", type, { outputFolderPath: "out" }),
+    ],
+    edges: [wire("text-1", "text", "prompt-2", "text"), wire("prompt-2", "prompt", "gen-3", "prompt")],
+  });
+
+  it.each(GENERATES)("follows what feeds a %s and never calls its model", async (type) => {
+    const { edit, open, prompts, sections } = setUp(promptTo(type), ALLOWED);
+    sections.add("gen-3");
+    await open();
+    expect(prompts.get("gen-3")).toBe("a kite");
+    await edit((graph) => textOf(graph, "a red kite"));
+    expect(prompts.get("gen-3")).toBe("a red kite");
+    for (const call of MODEL_CALLS) expect(call).not.toHaveBeenCalled();
+  });
+
+  // A Prompt reads its images only for a wired `prompt`, and the Generate it
+  // is wired to is left out of the refresh.
+  it("brings the images a Prompt holds, which a run would send with it", async () => {
+    vi.mocked(requestFlowRead).mockResolvedValue({ kind: "image", mediaType: "image/png", data: "AAAA" } as never);
+    const graph = promptTo("generateVideo");
+    graph.nodes[1].config.imagePaths = ["a.png"];
+    const { cards, open, sections } = setUp(graph, ALLOWED);
+    sections.add("gen-3");
+    await open();
+    const outputs = cards.showPrompt.mock.calls.at(-1)?.[1];
+    expect(promptOf(outputs?.get("prompt-2")?.prompt).images.map((image) => image.path)).toEqual(["/flows/a.png"]);
+  });
+
+  it("works nothing out while folded, and fills once opened", async () => {
+    const { cards, open, prompts, refresh, sections } = setUp(promptTo("generateVideo"), ALLOWED);
+    await open();
+    expect(cards.showRunResult).not.toHaveBeenCalled();
+    expect(prompts.size).toBe(0);
+    sections.add("gen-3");
+    refresh.drawn("gen-3");
+    await settle();
+    expect(prompts.get("gen-3")).toBe("a kite");
+  });
+
+  it("does nothing for an edit that changes none of what it shows", async () => {
+    const { cards, edit, open, sections } = setUp(promptTo("generateVideo"), ALLOWED);
+    sections.add("gen-3");
+    await open();
+    cards.showPrompt.mockClear();
+    await edit((graph) => {
+      graph.nodes[2].config.duration = "5";
+      graph.nodes[2].position = { x: 90, y: 40 };
+    });
+    expect(cards.showPrompt).not.toHaveBeenCalled();
+  });
+
+  it("waits for a model's text with no result yet, then shows the last one, still calling nothing", async () => {
+    const graph: FlowGraph = {
+      nodes: [node("gen-1", "generateText"), node("gen-2", "generateVideo", { outputFolderPath: "out" })],
+      edges: [wire("gen-1", "prompt", "gen-2", "prompt")],
+    };
+    const { cards, edit, open, prompts, remember, sections } = setUp(graph, ALLOWED);
+    sections.add("gen-2");
+    await open();
+    expect([prompts.has("gen-2"), prompts.get("gen-2")]).toEqual([true, undefined]);
+    remember({ "gen-1": { prompt: { type: "prompt", text: "A red kite.", images: [] } } });
+    await edit(() => {});
+    expect(prompts.get("gen-2")).toBe("A red kite.");
+    expect(cards.clearRunState).not.toHaveBeenCalled();
+    for (const call of MODEL_CALLS) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("asks for no permission: a file it may not read is a note on that file's card", async () => {
+    const graph = promptTo("generateImage");
+    graph.nodes.push(node("image-4", "loadImage", { imagePath: "b.png" }));
+    graph.edges.push(wire("image-4", "image", "gen-3", "image_1"));
+    const { notes, open, prompts, sections } = setUp(graph, ALLOWED);
+    sections.add("gen-3");
+    await open();
+    expect(notes.get("image-4")).toBe("Needs permission. Run asks for it.");
+    expect(prompts.get("gen-3")).toBe("a kite");
+    expect(requestFlowRead).not.toHaveBeenCalled();
+  });
+
+  it("leaves a node in a For Each zone the item its run left it", async () => {
+    const graph: FlowGraph = {
+      nodes: [node("list-1", "forEach"), node("prompt-2", "prompt"), node("gen-3", "generateText")],
+      edges: [wire("list-1", "item", "prompt-2", "text"), wire("prompt-2", "prompt", "gen-3", "prompt")],
+    };
+    const { cards, edit, open, sections } = setUp(graph, ALLOWED);
+    sections.add("gen-3");
+    await open();
+    await edit(() => {});
+    expect(cards.showPrompt).not.toHaveBeenCalled();
+  });
+
+  it("gives way to a run, and works it out again if the run stops short", async () => {
+    const { edit, open, prompts, refresh, sections } = setUp(promptTo("generateVideo"), ALLOWED);
+    sections.add("gen-3");
+    await open();
+    const hold = refresh.runStarting(PATH, ["text-1", "prompt-2", "gen-3"]);
+    await edit((graph) => textOf(graph, "a boat"));
+    expect(prompts.get("gen-3")).toBe("a kite");
+    hold.ended();
+    await settle();
+    expect(prompts.get("gen-3")).toBe("a boat");
   });
 });

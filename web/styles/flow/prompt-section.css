@@ -1,0 +1,28 @@
+/* A Generate card's Prompt section (web/flow/promptSection.ts), laid out as a
+   Prompt's own box is. Open, it takes the room a resized card gives. */
+.flow-prompt-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-prompt-section:not(.folded) {
+  flex: 1 1 auto;
+}
+
+/* The thumbnails, with Copy at the end of their row. */
+.flow-prompt-files {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.flow-prompt-files > .flow-node-textbox-header {
+  margin-left: auto;
+}
+
+/* The section is already inset, unlike the input column the strip sits in on
+   a Prompt's card. */
+.flow-prompt-section .flow-prompt-images {
+  padding: 0;
+}

@@ -31,12 +31,20 @@
   --selection-fg: currentcolor;
 }
 
-/* Reading view, a title and a preview's locked editor draw the browser's own
-   selection, which already paints over a code span's fill. */
+/* Reading view, a title, a prompt a wire brought and a preview's locked
+   editor draw the browser's own selection, which already paints over a code
+   span's fill. */
 .editor-reading-content::selection,
 .editor-reading-content ::selection,
 :is(.editor-document-pane, .note-page) .editor-title-input::selection,
+.flow-prompt-received::selection,
+.flow-prompt-received ::selection,
 .preview-page .cm-content ::selection {
   background: var(--selection-editor-bg);
   color: var(--selection-editor-ink, currentcolor);
+}
+
+/* The browser lays the fill over a selected picture, hiding it. */
+.flow-prompt-received img::selection {
+  background: transparent;
 }

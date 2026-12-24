@@ -104,7 +104,9 @@
 @import "./styles/flow/media-thumb.css" layer(components);
 @import "./styles/flow/resolve-references.css" layer(components);
 @import "./styles/flow/class-query.css" layer(components);
+@import "./styles/flow/fold-line.css" layer(components);
 @import "./styles/flow/model-settings.css" layer(components);
+@import "./styles/flow/prompt-section.css" layer(components);
 @import "./styles/flow/widgets.css" layer(components);
 @import "./styles/flow/card-foot.css" layer(components);
 @import "./styles/flow/toolbar.css" layer(components);

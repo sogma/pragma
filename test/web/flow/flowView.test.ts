@@ -411,7 +411,8 @@ describe("flowView live cards", () => {
     const inCard = (id: string, selector: string) =>
       elements.pane.querySelector<HTMLElement>(`[data-node-id="${id}"] ${selector}`) as HTMLElement;
     const shown = () => (inCard("show-2", "textarea") as HTMLTextAreaElement).value;
-    const received = () => inCard("ask-3", ".flow-prompt-received")?.textContent;
+    const box = () => inCard("ask-3", ".flow-prompt-received");
+    const received = () => box()?.textContent;
     await vi.waitFor(() => expect([shown(), received()]).toEqual(["one", "one"]));
     expect(scheduleSave).not.toHaveBeenCalled();
 
@@ -433,7 +434,7 @@ describe("flowView live cards", () => {
       expect(received()).toBeUndefined();
       await new Promise((resolve) => setTimeout(resolve, wait));
       view.edit("undo");
-      expect(received()).toContain("Run the flow");
+      expect([received(), box().getAttribute("aria-placeholder")]).toEqual(["", "Run the flow to see the prompt"]);
       await vi.waitFor(() => expect(received()).toBe("two"));
     }
   });

@@ -16,6 +16,7 @@ import { isTaskModes, modeConflict, taskMode, type WiredInputs } from "../../src
 import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { formLabel } from "./controls.ts";
+import { createFoldLine } from "./foldLine.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 
 export interface ModelSettingsDeps {
@@ -51,30 +52,18 @@ const AUTO = "";
 export function createModelSettings(node: FlowNodeInstance, deps: ModelSettingsDeps): ModelSettingsView {
   const el = document.createElement("div");
   el.className = "flow-model-settings";
-  const line = document.createElement("div");
-  line.className = "flow-model-settings-line";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "flow-model-settings-toggle nodrag";
-  const chevron = document.createElement("span");
-  chevron.className = "disclosure";
-  chevron.setAttribute("aria-hidden", "true");
-  const label = document.createElement("span");
-  label.className = "flow-model-settings-label";
-  toggle.append(chevron, label);
-  line.appendChild(toggle);
-  const problem = document.createElement("div");
-  problem.className = "inline-warning flow-model-settings-problem";
-  const body = document.createElement("div");
-  body.className = "flow-model-settings-body";
-  toggle.addEventListener("click", () => {
+  const heading = createFoldLine(() => {
     if (node.settingsFolded) delete node.settingsFolded;
     else node.settingsFolded = true;
     deps.persist();
     render();
     deps.layoutChanged();
   });
-  el.append(line, problem, body);
+  const problem = document.createElement("div");
+  problem.className = "inline-warning flow-model-settings-problem";
+  const body = document.createElement("div");
+  body.className = "flow-model-settings-body";
+  el.append(heading.el, problem, body);
 
   const stored = () => modelSettingValues(node.config.modelSettings);
   const save = (name: string, value: ModelSettingValue | undefined) => {
@@ -223,16 +212,19 @@ export function createModelSettings(node: FlowNodeInstance, deps: ModelSettingsD
     const folded = node.settingsFolded === true;
     body.hidden = folded;
     el.classList.toggle("folded", folded);
-    toggle.setAttribute("aria-expanded", String(!folded));
     const mode = typeof values.mode === "string" ? values.mode : undefined;
     const conflict = modeConflict(mode, deps.inputs());
     problem.hidden = conflict === undefined;
     problem.textContent = conflict?.message ?? "";
-    label.textContent = folded ? deps.summary() || "Model settings" : "Model settings";
-    toggle.setAttribute("aria-label", `${folded ? "Show" : "Fold"} settings: ${label.textContent}`);
-    toggle.dataset.tooltip = folded ? everySetting(offered ?? [], values).join("\n") : "Fold settings";
-    for (const pin of line.querySelectorAll(".flow-joined-pin")) pin.remove();
-    if (folded) line.append(...joinedPins(deps.joined(), "target"));
+    const label = folded ? deps.summary() || "Model settings" : "Model settings";
+    heading.show({
+      label,
+      folded,
+      name: `${folded ? "Show" : "Fold"} settings: ${label}`,
+      tooltip: folded ? everySetting(offered ?? [], values).join("\n") : "Fold settings",
+    });
+    for (const pin of heading.el.querySelectorAll(".flow-joined-pin")) pin.remove();
+    if (folded) heading.el.append(...joinedPins(deps.joined(), "target"));
   }
 
   render();

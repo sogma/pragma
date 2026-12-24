@@ -96,7 +96,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   deps.pane.addEventListener("contextmenu", (event) => {
     // Text that selects, a config field's or a Prompt/Note box's, is left to
     // the text menu (lib/textMenu.ts) rather than suppressed below.
-    if ((event.target as HTMLElement).closest("input, textarea, .cm-content")) return;
+    if ((event.target as HTMLElement).closest("input, textarea, .cm-content, .flow-prompt-received")) return;
     // Suppress the browser's own menu everywhere else in the pane, node
     // cards included — a native menu over a card reads as a bug.
     event.preventDefault();

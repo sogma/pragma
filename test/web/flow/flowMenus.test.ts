@@ -52,12 +52,16 @@ describe("flowMenus: the pane's own right-click", () => {
     const card = document.createElement("div");
     card.className = "flow-node";
     const field = document.createElement("input");
+    // Its text selects, though it takes no typing.
+    const received = document.createElement("div");
+    received.className = "flow-prompt-received";
+    card.append(received);
     deps.pane.append(card, field);
     const click = (target: Element) =>
       target.dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }),
       );
-    expect(click(field)).toBe(true);
+    expect([click(field), click(received)]).toEqual([true, true]);
     expect(click(card)).toBe(false);
     expect(opened).toHaveLength(0);
     expect(click(deps.pane)).toBe(false);

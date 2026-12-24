@@ -352,7 +352,7 @@
   --exposed-fill: color-mix(in srgb, var(--type-text) 6%, var(--bg-primary));
 }
 
-.flow-text-field:where(:has(> .output > .exposed)) > .cm-editor {
+.flow-text-field:where(:has(> .output > .exposed)) > .flow-node-textbox-area {
   border-color: var(--type-text);
   background: var(--exposed-fill);
 }
@@ -375,8 +375,8 @@
 
 /* CodeMirror's own sheet sets `.cm-editor { display: flex !important }`, so
    neither [hidden] nor a plain display hides the field; only this does. */
-.flow-text-field.wired > .cm-editor,
-.flow-text-field.receives > .cm-editor:not(.flow-prompt-received) {
+.flow-text-field.wired > :is(.cm-editor, .flow-prompt-received),
+.flow-text-field.receives > .cm-editor {
   /* biome-ignore lint/complexity/noImportantStyles: see the CodeMirror note above. */
   display: none !important;
 }
