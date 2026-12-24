@@ -36,6 +36,7 @@ import {
   saveChatImage,
   ThreadBusyError,
   TurnSentError,
+  TurnStoppedError,
   threadNamed,
 } from "../../src/server/threads.ts";
 import { avif, decoded } from "../support/avif.ts";
@@ -283,6 +284,23 @@ describe("a thread's turns", () => {
       { kind: "failed", message: "No model selected.", need: { kind: "defaultModel", output: "text" } },
       { kind: "asked", text: "three" },
       { kind: "answered", reply: "Three." },
+    ]);
+  });
+
+  it("keeps that a reply used every step, and that a turn was stopped, apart from a failure", async () => {
+    const root = space();
+    const cut = { reply: "Two left.", stepLimit: 25 };
+    await runChatTurn(root, { thread: A, scope: "", message: "one" }, answering(cut), { title: untitled });
+    const stopped = async () => Promise.reject(new TurnStoppedError());
+    await expect(
+      runChatTurn(root, { thread: A, scope: "", message: "two" }, stopped, { title: untitled }),
+    ).rejects.toBeInstanceOf(TurnStoppedError);
+
+    expect((await openThread(root, A))?.entries).toEqual([
+      { kind: "asked", text: "one" },
+      { kind: "answered", reply: "Two left.", stepLimit: 25 },
+      { kind: "asked", text: "two" },
+      { kind: "failed", message: "You stopped the assistant.", stopped: true },
     ]);
   });
 

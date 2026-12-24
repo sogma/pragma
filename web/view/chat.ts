@@ -16,6 +16,7 @@ import type {
   ChatMode,
   ChatResponse,
   ChatSentence,
+  ChatStopRequestBody,
   ChatTurnProgress,
   CreateEntryResponse,
   LibraryRow,
@@ -251,6 +252,9 @@ interface Thread {
   // The folders the user let it change besides its own, as the host last
   // said.
   allowed: ThreadAllowance[];
+  // The offer to go on after a turn that used all its steps, at the
+  // transcript's end and hidden once another message follows it.
+  continuing?: { row: HTMLElement; button: HTMLButtonElement };
 }
 
 function newThread(scope: string, reopens = false): Thread {
@@ -559,7 +563,9 @@ export function wireChat(deps: ChatDeps): Chat {
   let showing = threadOf("");
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
-  let waiting: { thread: Thread; controller?: AbortController; draft?: string } | undefined;
+  // An agent's turn stops by its controller, the assistant's by the id it was
+  // sent under.
+  let waiting: { thread: Thread; controller?: AbortController; turn?: string; draft?: string } | undefined;
   // The dots belong to the visible thread, which may be running in another
   // window. Keep one animation across polls and changes of phase.
   let stopJuggle: (() => void) | undefined;
@@ -830,6 +836,9 @@ export function wireChat(deps: ChatDeps): Chat {
     const transcript = document.createElement("div");
     transcript.className = "chat-thread";
     transcript.append(...entries.flatMap((entry) => entryElements(summary, entry)));
+    const last = entries.findLast(({ kind }) => kind === "asked" || kind === "answered" || kind === "failed");
+    const continuing = last?.kind === "answered" ? continueOffer(last) : undefined;
+    if (continuing) transcript.append(continuing.row);
     // Past the end, which the browser takes as the end.
     const thread: Thread = {
       scope: summary.scope,
@@ -848,6 +857,7 @@ export function wireChat(deps: ChatDeps): Chat {
       held: false,
       changeSets: [],
       allowed: summary.allowed ?? [],
+      continuing,
     };
     observeOwner(thread, log);
     return thread;
@@ -1086,6 +1096,23 @@ export function wireChat(deps: ChatDeps): Chat {
     return showing.agent && deps.turns?.busy(showing.id);
   }
 
+  function answererName() {
+    return showing.agent ? agentName(showing.agent) : "the assistant";
+  }
+
+  async function stopTurn(target: ChatStopRequestBody): Promise<void> {
+    stops.set(target.turn, "pending");
+    syncTyping();
+    try {
+      await postChatStop(target);
+    } catch {
+      if (!stops.has(target.turn)) return;
+      stops.set(target.turn, "failed");
+      syncTyping();
+    }
+    deps.reviews?.refresh();
+  }
+
   function syncObserverStop(target: ChatTurnProgress | undefined, stopping: boolean) {
     if (observerStop && observerStop.turn !== target?.turn) {
       observerStop.button.remove();
@@ -1098,19 +1125,9 @@ export function wireChat(deps: ChatDeps): Chat {
       // between a pointer press and the click reaching the panel.
       const button = el("button", "btn chat-turn-stop", "Stop");
       button.type = "button";
-      button.setAttribute("aria-label", `Stop ${agentName(showing.agent)}`);
-      button.addEventListener("click", async () => {
-        if (observerStop?.button !== button || button.disabled) return;
-        stops.set(turn, "pending");
-        syncTyping();
-        try {
-          await postChatStop({ thread, turn });
-        } catch {
-          if (!stops.has(turn)) return;
-          stops.set(turn, "failed");
-          syncTyping();
-        }
-        deps.reviews?.refresh();
+      button.setAttribute("aria-label", `Stop ${answererName()}`);
+      button.addEventListener("click", () => {
+        if (observerStop?.button === button && !button.disabled) void stopTurn({ thread, turn });
       });
       status.append(button);
       observerStop = { turn, button };
@@ -1124,12 +1141,12 @@ export function wireChat(deps: ChatDeps): Chat {
     // Only ACP threads can follow a turn started in another window.
     const turn = !stopped && (local || showing.agent) ? deps.turns?.get(showing.id) : undefined;
     const observed = turn && !local && offeredAgents(showing) ? turn : undefined;
-    const stop = observed && stops.get(observed.turn);
+    const stop = stops.get(local?.turn ?? observed?.turn ?? "");
     const stopping = stop === "pending" || turn?.phase === "stopping";
     syncObserverStop(observed, stopping);
     const counts = turn && turnCounts(turn);
     const text = [
-      stopping && `Stopping ${agentName(showing.agent)}`,
+      stopping && `Stopping ${answererName()}`,
       stop === "failed" && !stopping && "Could not stop the turn. Try again.",
       counts,
       !turn && !local && threadBusy() && "This thread is busy in another window.",
@@ -1470,11 +1487,29 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // What the turn had said before it failed, then why it did.
-  function failedElements({ message, need, reply, usage }: Omit<Extract<ThreadEntry, { kind: "failed" }>, "kind">) {
-    const error = createInlineError({ message, need });
+  function failedElements({
+    message,
+    need,
+    reply,
+    usage,
+    stopped,
+  }: Omit<Extract<ThreadEntry, { kind: "failed" }>, "kind">) {
+    const error = stopped ? noteCard([message]) : createInlineError({ message, need });
     const elements = reply ? [messageElement({ role: "assistant", content: reply }), error] : [error];
     if (usage) elements.push(usageCaption(usage));
     return elements;
+  }
+
+  // Only a click goes on: the limit is there to end a model that loops.
+  function continueOffer({ stepLimit, unanswered }: Pick<ChatResponse, "stepLimit" | "unanswered">) {
+    if (!stepLimit) return undefined;
+    const row = el("div", "chat-continue");
+    if (!unanswered) row.append(el("span", "caption", `Stopped after ${stepLimit} steps.`));
+    const button = el("button", "btn", "Continue");
+    button.type = "button";
+    button.addEventListener("click", () => void send("Continue"));
+    row.append(button);
+    return { row, button };
   }
 
   // An asked-for link goes into the message as text, so once sent it is the
@@ -1622,10 +1657,16 @@ export function wireChat(deps: ChatDeps): Chat {
     return deps.handed && writes(mode) ? deps.handed.during((page) => post({ page })) : post({});
   }
 
-  async function send(): Promise<void> {
+  function cannotSend() {
+    return input.disabled || !!form.hidden || !!threadBusy() || awaitingDefault();
+  }
+
+  // `said` goes in place of the composer's message, which stays as it is, its
+  // attachments with it.
+  async function send(said?: string): Promise<void> {
     const draft = input.value;
-    const text = draft.trim();
-    if (!text || input.disabled || form.hidden || threadBusy() || awaitingDefault()) return;
+    const text = said ?? draft.trim();
+    if (!text || cannotSend()) return;
     if (deps.chatPick.needsPick()) {
       model.click();
       return;
@@ -1646,15 +1687,19 @@ export function wireChat(deps: ChatDeps): Chat {
           editor: agentEditorHint(deps.screen()),
         }
       : { screen: deps.screen(), pick: deps.chatPick.request(), keepModel: thread.model !== undefined };
-    if (!attachments.canSend(text)) return;
+    const carries = said === undefined && !attachments.empty();
+    if (said === undefined && !attachments.canSend(text)) return;
     input.disabled = true;
     model.disabled = true;
     newHere.disabled = true;
     syncSendButton();
     function showQuestion(attached: ChatAttachment[]) {
-      input.value = "";
-      if (agentImages) attachedChips.hidden = true;
-      else attachments.clear();
+      if (said === undefined) {
+        input.value = "";
+        if (agentImages) attachedChips.hidden = true;
+        else attachments.clear();
+      }
+      if (thread.continuing) thread.continuing.row.hidden = true;
       thread.reopens = false;
       thread.held = true;
       const question = userMessage(thread.id, text, attached);
@@ -1668,7 +1713,7 @@ export function wireChat(deps: ChatDeps): Chat {
     let agentImages: AgentChatImage[] | undefined;
     let question: HTMLElement | undefined;
     try {
-      if (attachments.empty()) question = showQuestion(attached);
+      if (!carries) question = showQuestion(attached);
       else if (!turn.controller) {
         attached = await attachments.sendWith(thread.id);
         if (ticket !== view) return;
@@ -1679,7 +1724,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (ticket !== view) return;
       if (turn.controller && turn.agentModel && !hasAgentModel(deps.agentModels?.get()?.[turn.agent], turn.agentModel))
         throw new Error("This model is unavailable. Choose another model before sending.");
-      if (turn.controller && !attachments.empty()) {
+      if (turn.controller && carries) {
         preparingImages = turn.controller;
         agentImages = await attachments.agentImages(
           { thread: thread.id, scope: thread.scope, agent: turn.agent },
@@ -1692,6 +1737,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (question) {
         stopWaiting();
         question.remove();
+        if (thread.continuing) thread.continuing.row.hidden = false;
         input.value = draft;
         void readThreads();
       }
@@ -1707,7 +1753,12 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     question ??= showQuestion(attached);
     thread.bound = true;
-    if (waiting) waiting.draft = undefined;
+    const turnId = randomId();
+    if (waiting) {
+      waiting.draft = undefined;
+      if (!turn.controller) waiting.turn = turnId;
+      syncTyping();
+    }
 
     function restoreDraft() {
       if (showing !== thread || input.value) return false;
@@ -1737,7 +1788,7 @@ export function wireChat(deps: ChatDeps): Chat {
             {
               ...named,
               thread: thread.id,
-              turn: randomId(),
+              turn: turnId,
               scope: thread.scope,
               message: text,
               mode: turn.mode,
@@ -1764,7 +1815,7 @@ export function wireChat(deps: ChatDeps): Chat {
           {
             ...named,
             thread: thread.id,
-            turn: randomId(),
+            turn: turnId,
             scope: thread.scope,
             message: text,
             ...(turn.screen.tabs.length > 0 && { tabs: [...turn.screen.tabs] }),
@@ -1785,6 +1836,9 @@ export function wireChat(deps: ChatDeps): Chat {
       if (changes.length > 0)
         await appendChangeSet(thread, changes, pick.mode === "editing" ? "editing" : "suggesting");
       if (proposedImage) appendImageCard(thread, proposedImage);
+      thread.continuing?.row.remove();
+      thread.continuing = continueOffer(response);
+      if (thread.continuing) append(thread, thread.continuing.row);
       suggestionId = response.suggestionId;
     } catch (error) {
       if (ticket !== view) return;
@@ -1807,9 +1861,11 @@ export function wireChat(deps: ChatDeps): Chat {
       const message = error instanceof Error ? error.message : "Chat request failed.";
       const said = error instanceof ApiError ? error.body?.reply : undefined;
       const reply = typeof said === "string" ? said : undefined;
-      for (const el of failedElements({ message, need: setupNeedOf(error), reply, usage })) append(thread, el);
+      const stopped = error instanceof ApiError && error.body?.stopped === true ? true : undefined;
+      for (const el of failedElements({ message, need: setupNeedOf(error), reply, usage, stopped })) append(thread, el);
       if (!busyElsewhere && writes(turn.controller ? turn.mode : turn.pick.mode)) void showWritten(thread);
     } finally {
+      stops.delete(turnId);
       if (ticket === view) {
         if (agentImages && attachedChips.hidden) attachments.clear();
         if (thread !== showing) knownThreads.markUnread(thread.id);
@@ -1832,20 +1888,30 @@ export function wireChat(deps: ChatDeps): Chat {
     }
   }
 
+  // The turn this window sent in the thread shown, once it can be stopped.
+  function stoppable() {
+    return waiting?.thread === showing && (waiting.controller || waiting.turn !== undefined) ? waiting : undefined;
+  }
+
   function syncSendButton(): void {
-    const stop = waiting?.thread === showing ? waiting.controller : undefined;
-    sendButton.classList.toggle("chat-stop", !!stop);
-    sendButton.setAttribute("aria-label", stop ? `Stop ${agentName(showing.agent)}` : "Send");
-    sendButton.disabled = stop
-      ? stop.signal.aborted
-      : input.disabled || awaitingDefault() || !!threadBusy() || input.value.trim() === "";
+    const running = stoppable();
+    sendButton.classList.toggle("chat-stop", !!running);
+    sendButton.setAttribute("aria-label", running ? `Stop ${answererName()}` : "Send");
+    sendButton.disabled = running
+      ? !!running.controller?.signal.aborted || stops.get(running.turn ?? "") === "pending"
+      : cannotSend() || input.value.trim() === "";
+    if (showing.continuing) showing.continuing.button.disabled = cannotSend();
   }
 
   sendButton.addEventListener("click", (event) => {
-    if (waiting?.thread !== showing || !waiting.controller) return;
+    const running = stoppable();
+    if (!running) return;
     event.preventDefault();
-    waiting.controller.abort();
-    syncTyping();
+    if (running.turn !== undefined) void stopTurn({ thread: running.thread.id, turn: running.turn });
+    else {
+      running.controller?.abort();
+      syncTyping();
+    }
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();

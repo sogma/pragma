@@ -2062,6 +2062,9 @@ export interface ChatResponse {
   askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
+  // Set when the turn used every step it may take, to how many that is: its
+  // work may be unfinished, so the user is offered to continue it.
+  stepLimit?: number;
   // The files the assistant changed in the space during the turn, each made
   // as its tool ran.
   written?: WrittenChange[];
@@ -2291,8 +2294,9 @@ export interface ChatImage {
 }
 
 /** What a reopened thread shows, in order: each message, each reply or why
- * there was none, each turn that failed, with any `reply` it had begun, and
- * each card in its last words, with the images made from it. */
+ * there was none, each turn that failed, with any `reply` it had begun, or
+ * that the user `stopped`, and each card in its last words, with the images
+ * made from it. */
 export type ThreadEntry =
   | { kind: "asked"; text: string; attached?: ChatAttachment[]; interrupted?: true }
   | ({ kind: "answered" } & Pick<
@@ -2300,6 +2304,7 @@ export type ThreadEntry =
       | "reply"
       | "usage"
       | "unanswered"
+      | "stepLimit"
       | "lookedAt"
       | "lookedAtGallery"
       | "lookedAtChatImages"
@@ -2307,7 +2312,7 @@ export type ThreadEntry =
       | "readPages"
       | "askedToRead"
     >)
-  | { kind: "failed"; message: string; need?: SetupNeed; reply?: string; usage?: TokenUsage }
+  | { kind: "failed"; message: string; need?: SetupNeed; reply?: string; usage?: TokenUsage; stopped?: true }
   | { kind: "written"; changes: WrittenChange[] }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 

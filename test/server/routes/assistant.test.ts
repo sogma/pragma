@@ -207,6 +207,71 @@ describe("built-in chat activity in space changes", () => {
   });
 });
 
+describe("stopping a built-in turn", () => {
+  const post = (app: SpaceApp, url: string, body: object, headers: Record<string, string> = {}) =>
+    app.request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+  it.each([
+    { editorSandbox: true, ownMachine: true },
+    { editorSandbox: false, ownMachine: true },
+    { editorSandbox: false, ownMachine: false },
+  ])("ends it between steps, keeps what it cost and frees the thread: %o", async (host) => {
+    const app = createSpaceApiRoutes(spaceRoot, undefined, host);
+    const thread = newThreadId();
+    const turn = newThreadId();
+    const list = { name: "list_space_files", input: {} };
+    // A remote host answers plain HTTP behind an https address of its own.
+    const from: Record<string, string> = host.ownMachine ? {} : { origin: "https://pragma.example" };
+    const stop = async () => {
+      expect((await post(app, "/api/threads/stop", { thread, turn: newThreadId() }, from)).status).toBe(409);
+      expect((await post(app, "/api/threads/stop", { thread, turn }, from)).status).toBe(204);
+    };
+    const model = scriptedAssistant([list, { ...list, before: stop }, list]);
+    resolvedTo.model = model;
+    const asked = { thread, turn, scope: "", message: "List it", model: "mock/model", mode: "suggesting" };
+
+    const response = await post(app, "/api/chat", asked);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      message: "You stopped the assistant.",
+      stopped: true,
+      usage: { partial: true },
+    });
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect((await post(app, "/api/threads/stop", { thread, turn }, from)).status).toBe(409);
+    const log = (await (await app.request(`/api/threads/open?id=${thread}`)).json()) as ThreadLogResponse;
+    expect(log.entries).toMatchObject([{ kind: "asked" }, { kind: "failed", stopped: true }]);
+
+    resolvedTo.model = answering("Listed.");
+    const next = await post(app, "/api/chat", { ...asked, turn: newThreadId(), message: "Go on" });
+    expect(await next.json()).toMatchObject({ reply: "Listed." });
+  });
+
+  it.each(["suggesting", "editing"])("leaves what it had changed by then, in %s", async (mode) => {
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox: true });
+    const thread = newThreadId();
+    const turn = newThreadId();
+    const card = { name: "propose_create_document", input: { path: "Card.md", content: "# Card\n" } };
+    const stop = async () => {
+      expect((await post(app, "/api/threads/stop", { thread, turn })).status).toBe(204);
+    };
+    resolvedTo.model = scriptedAssistant([card, { name: "list_space_files", input: {}, before: stop }]);
+    const asked = { thread, turn, scope: "", message: "Make a card", model: "mock/model", mode };
+    expect((await post(app, "/api/chat", asked)).status).toBe(409);
+
+    const review = (await (await app.request(`/api/threads/review?id=${thread}`)).json()) as ThreadReviewResponse;
+    const log = (await (await app.request(`/api/threads/open?id=${thread}`)).json()) as ThreadLogResponse;
+    const written = log.entries.flatMap((entry) => (entry.kind === "written" ? entry.changes : []));
+    const change = { path: "Card.md" };
+    expect(review.changes ?? []).toMatchObject(mode === "suggesting" ? [change] : []);
+    expect(written).toMatchObject(mode === "editing" ? [{ ...change, state: "made" }] : []);
+  });
+});
+
 describe("next prompt suggestions", () => {
   function conversation() {
     const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });

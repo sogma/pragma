@@ -63,6 +63,7 @@ export type ThreadEvent =
       | "reply"
       | "usage"
       | "unanswered"
+      | "stepLimit"
       | "lookedAt"
       | "lookedAtGallery"
       | "lookedAtChatImages"
@@ -70,7 +71,16 @@ export type ThreadEvent =
       | "readPages"
       | "askedToRead"
     >)
-  | { type: "failed"; at: number; turn?: string; message: string; need?: SetupNeed; reply?: string; usage?: TokenUsage }
+  | {
+      type: "failed";
+      at: number;
+      turn?: string;
+      message: string;
+      need?: SetupNeed;
+      reply?: string;
+      usage?: TokenUsage;
+      stopped?: true;
+    }
   | ({ type: "writing"; at: number } & DirectWrite)
   | { type: "wrote" | "unwritten"; at: number; operation: string }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
@@ -293,6 +303,7 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
         reply: value.reply,
         ...(isTokenUsage(value.usage) && { usage: value.usage }),
         ...(isUnanswered(unanswered) && { unanswered }),
+        ...(typeof value.stepLimit === "number" && { stepLimit: value.stepLimit }),
         ...(isStrings(lookedAt) && { lookedAt }),
         ...(isRecord(gallery) &&
           typeof gallery.folder === "string" &&
@@ -316,6 +327,7 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
         ...(isTokenUsage(value.usage) && { usage: value.usage }),
         ...(isSetupNeed(need) && { need }),
         ...(typeof reply === "string" && reply && { reply }),
+        ...(value.stopped === true && { stopped: true }),
       };
     }
     case "writing": {
@@ -576,6 +588,7 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
           ...(event.usage && { usage: event.usage }),
           ...(event.need && { need: event.need }),
           ...(event.reply && { reply: event.reply }),
+          ...(event.stopped && { stopped: true }),
         });
         written();
         break;

@@ -28,15 +28,17 @@ export function chatTurns(root: string, view: View | undefined, includeAcp: bool
   return turns;
 }
 
-export function stopAcpActivity(
+/** Stops the turn if it can still be stopped here. An agent's turn also
+ * needs its agent `available`. */
+export function stopChatTurn(
   root: string,
-  view: View,
+  view: View | undefined,
   { thread, turn }: ChatStopRequestBody,
   available: (agent: AcpAgent) => boolean,
 ) {
   for (const { progress, agent, stop } of activities(root, view)) {
     if (progress.thread !== thread || progress.turn !== turn) continue;
-    if (!agent || !stop || !available(agent)) return false;
+    if (!stop || (agent && !available(agent))) return false;
     if (progress.phase !== "stopping") stop();
     return true;
   }

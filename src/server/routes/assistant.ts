@@ -89,13 +89,14 @@ import {
   saveChatImage,
   ThreadBusyError,
   TurnSentError,
+  TurnStoppedError,
   threadNamed,
   titleWith,
   UnfinishedReplyError,
 } from "../threads.ts";
 import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
-import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
+import { type ChatActivity, startChatActivity, stopChatTurn } from "../workArea/chatProgress.ts";
 import { documentWriter } from "../workArea/directWrites.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
 import { openScreen } from "../workArea/screen.ts";
@@ -452,20 +453,22 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         return c.text("This agent is unavailable.", 403);
       return chatPicture(c, spaceRoot, editorSandbox, agent, canvasPictures);
     });
-    app.post("/api/threads/stop", async (c) => {
-      const rejected = checkAgentRequest(c, "Stopping a turn");
-      if (rejected) return rejected;
-      const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
-      if (!parsed.success) return c.text("Stop needs a thread and a turn ID.", 400);
-      const stopped = stopAcpActivity(
-        spaceRoot,
-        editorSandbox,
-        parsed.data,
-        (agent) => !!acpHost(routes, agent)?.available(spaceRoot, editorSandbox),
-      );
-      return stopped ? c.body(null, 204) : c.text("This turn can no longer be stopped.", 409);
-    });
   }
+  app.post("/api/threads/stop", async (c) => {
+    // A remote host's own address can be https in front of plain HTTP, which
+    // only the check every request passes knows.
+    const rejected = routes.ownMachine ? checkAgentRequest(c, "Stopping a turn") : undefined;
+    if (rejected) return rejected;
+    const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.text("Stop needs a thread and a turn ID.", 400);
+    const stopped = stopChatTurn(
+      spaceRoot,
+      editorSandbox,
+      parsed.data,
+      (agent) => !!editorSandbox && !!acpHost(routes, agent)?.available(spaceRoot, editorSandbox),
+    );
+    return stopped ? c.body(null, 204) : c.text("This turn can no longer be stopped.", 409);
+  });
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
@@ -511,13 +514,19 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         return links(rootedPath);
       };
       let activity: ChatActivity | undefined;
+      // Losing the page ends a turn in the sandbox alone. Stop ends either.
+      const stopping = new AbortController();
+      const signal = AbortSignal.any([c.req.raw.signal, stopping.signal]);
       const answer = () =>
         runChatTurn(
           spaceRoot,
           { ...body, turn, attached },
           async ({ history, images, addedPictures, attachmentNames, fileText, pages, scope, allowed }) => {
             const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
-            activity = startChatActivity(spaceRoot, editorSandbox, { thread: body.thread, turn }, c.req.raw.signal);
+            const place = { thread: body.thread, turn };
+            activity = startChatActivity(spaceRoot, editorSandbox, place, signal, undefined, () =>
+              stopping.abort(new TurnStoppedError()),
+            );
             let counts: TurnCounts | undefined;
             const pageCalls: (TokenUsage | undefined)[] = [];
             const answering = runChat(spaceRoot, context, history, body.message, model, {
@@ -527,7 +536,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
                     backend: managed.backend,
                     thread: managed.thread,
                     turn,
-                    signal: c.req.raw.signal,
+                    signal,
                     grants: managed.grants,
                     viewing: editorSandbox.assistantViewing,
                     open: (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
@@ -537,7 +546,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
                       backend: managed.backend,
                       thread: managed.thread,
                       turn,
-                      signal: c.req.raw.signal,
+                      signal,
                       page: body.page,
                       model,
                     }),
@@ -545,6 +554,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
                   }),
                 }),
               activity,
+              signal: stopping.signal,
               effort,
               mode: body.mode,
               scope,
@@ -570,14 +580,22 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
                 counts = given;
               },
             });
-            return model === undefined
-              ? answering
-              : loggedTurn(spaceRoot, answering, () => counts, pageCalls, {
-                  thread: body.thread,
-                  scope,
-                  model,
-                  effort,
-                });
+            try {
+              return await (model === undefined
+                ? answering
+                : loggedTurn(spaceRoot, answering, () => counts, pageCalls, {
+                    thread: body.thread,
+                    scope,
+                    model,
+                    effort,
+                  }));
+            } catch (error) {
+              // A provider or a tool words a stop in its own way.
+              if (stopping.signal.aborted) throw withUsage(new TurnStoppedError(), usageOf(error));
+              throw error;
+            } finally {
+              activity.settle();
+            }
           },
           { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
         );
@@ -594,6 +612,8 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (error instanceof UnresolvedModelError) return c.text(error.message, 400);
       if (error instanceof EffortLevelError) return c.text(error.message, 400);
       if (error instanceof ThreadBusyError || error instanceof TurnSentError) return c.text(error.message, 409);
+      if (error instanceof TurnStoppedError)
+        return c.json({ message: error.message, usage: usageOf(error), stopped: true }, 409);
       throw error;
     }
   });

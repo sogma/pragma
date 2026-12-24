@@ -7,7 +7,7 @@ import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts"
 import { threadStore } from "../../src/server/threadStore.ts";
 import { newTurnId, registeredSpaceId } from "../../src/server/threads.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
-import { chatTurns, startChatActivity, stopAcpActivity } from "../../src/server/workArea/chatProgress.ts";
+import { chatTurns, startChatActivity, stopChatTurn } from "../../src/server/workArea/chatProgress.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const thread = "a".repeat(32);
@@ -227,7 +227,7 @@ describe("local Claude activity in space changes", () => {
       expect(await stop(app, target, "", { "sec-fetch-site": site })).toBe(403);
     for (const restricted of [{ ownMachine: false }, { editorSandbox: false }]) {
       const remote = createSpaceApiRoutes(root, undefined, { ...local, claudeCode, ...restricted });
-      expect(await stop(remote, target)).toBe(404);
+      expect(await stop(remote, target)).toBe(409);
     }
     const other = createSpaceApiRoutes(root, undefined, {
       ...local,
@@ -282,9 +282,9 @@ describe("local Claude activity in space changes", () => {
       expect(chatTurns("root", { ...view, spaceId: "other" }, true)).toEqual([]);
       expect(chatTurns("root", { ...view, sandboxId: "other" }, true)).toEqual([]);
       const target = { thread, turn: captured[0].turn };
-      expect(stopAcpActivity("other", view, target, () => true)).toBe(false);
-      expect(stopAcpActivity("root", { ...view, spaceId: "other" }, target, () => true)).toBe(false);
-      expect(stopAcpActivity("root", { ...view, sandboxId: "other" }, target, () => true)).toBe(false);
+      expect(stopChatTurn("other", view, target, () => true)).toBe(false);
+      expect(stopChatTurn("root", { ...view, spaceId: "other" }, target, () => true)).toBe(false);
+      expect(stopChatTurn("root", { ...view, sandboxId: "other" }, target, () => true)).toBe(false);
       expect(cancel).not.toHaveBeenCalled();
       expect(chatTurns("root", view, true)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
     } finally {

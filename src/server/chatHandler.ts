@@ -202,7 +202,7 @@ async function howToSeeCanvas(filePath: string, address: string): Promise<string
 // so a model that loops on a tool can't spend the user's budget
 // indefinitely. The last step can call no tool, so a turn that reaches it
 // still ends in an answer rather than on a tool call.
-const MAX_CHAT_STEPS = 20;
+const MAX_CHAT_STEPS = 25;
 
 // The most one model call in a turn may write. Thinking spends it before the
 // reply does, so a model that reasons gets room for a high effort level and
@@ -978,6 +978,8 @@ export interface ChatTurn {
   pages?: ChatPages;
   /** Told what the turn's calls came to, once its model has answered. */
   counted?: (counts: TurnCounts) => void;
+  /** Ends a turn outside the sandbox, whose own turns bring their signal. */
+  signal?: AbortSignal;
 }
 
 /** Read/write scoped to the open document, plus read-only navigation across
@@ -1068,6 +1070,7 @@ export async function runChatOn(
     fileText = () => undefined,
     pages,
     counted,
+    signal,
     contextSources,
     thumbnails,
     canvasPictures = createDiskCanvasPictureStore(),
@@ -2236,6 +2239,7 @@ export async function runChatOn(
     },
     askedWith(added),
     looks,
+    signal,
   );
 
   const proposed = staged.ordered();
@@ -2525,6 +2529,11 @@ export async function runChatOn(
           ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
           : { reason: "empty" };
 
-    return { reply, unanswered, ...(usage && { usage }) };
+    return {
+      reply,
+      unanswered,
+      ...(steps.length >= MAX_CHAT_STEPS && { stepLimit: MAX_CHAT_STEPS }),
+      ...(usage && { usage }),
+    };
   }
 }

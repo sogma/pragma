@@ -208,6 +208,20 @@
   flex: none;
 }
 
+/* The offer at the transcript's end to go on, sending in the composer's place.
+   It starts where a reply's text does. */
+.chat-continue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-inline-start: calc(1px + 8px);
+}
+
+.chat-continue[hidden] {
+  display: none;
+}
+
 .chat-agent-settings {
   flex: none;
 }

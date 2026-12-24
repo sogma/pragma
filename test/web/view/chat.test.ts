@@ -2925,6 +2925,114 @@ describe("a turn that ends without a reply", () => {
   });
 });
 
+describe("a turn that used every step it may take", () => {
+  const cut = { reply: "Two scenes left.", stepLimit: 25 };
+  const row = () => [...document.querySelectorAll<HTMLElement>(".chat-continue")].find(({ hidden }) => !hidden);
+  const more = () => row()?.querySelector("button");
+
+  it("offers to continue under its reply, and sends that in the picked mode without the draft", async () => {
+    setup("editing");
+    vi.mocked(postChat).mockResolvedValueOnce(cut);
+    await sendTurn();
+    expect(row()?.textContent).toBe("Stopped after 25 steps.Continue");
+    expect(row()?.nextElementSibling).toBeNull();
+
+    type("My draft");
+    const next = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postChat).mockReturnValueOnce(next.promise);
+    more()?.click();
+    expect(more()).toBeUndefined();
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(2));
+    const [first, second] = vi.mocked(postChat).mock.calls;
+    expect(second[1]).toMatchObject({ thread: first[1].thread, message: "Continue" });
+    expect(second[2]).toMatchObject({ mode: "editing" });
+    next.resolve({ reply: "All done." });
+    await vi.waitFor(() => expect(transcript()).toEqual(["go", "Two scenes left.", "Continue", "All done."]));
+    expect(more()).toBeUndefined();
+    expect(input().value).toBe("My draft");
+  });
+
+  it("comes back when a save keeps Continue from being sent", async () => {
+    const flushPendingSave = vi.fn<ChatDeps["flushPendingSave"]>(async () => undefined);
+    setup("suggesting", { flushPendingSave });
+    vi.mocked(postChat).mockResolvedValueOnce(cut);
+    await sendTurn();
+    flushPendingSave.mockRejectedValueOnce(new Error("Disk full"));
+    more()?.click();
+    expect(more()).toBeUndefined();
+    await vi.waitFor(() => expect(more()?.disabled).toBe(false));
+    expect(postChat).toHaveBeenCalledOnce();
+    expect(transcript()).toEqual(["go", "Two scenes left."]);
+  });
+
+  it("offers it again in a reopened thread, only on the last exchange", async () => {
+    const answered = { kind: "answered" as const, ...cut };
+    const asked = { kind: "asked" as const, text: "Continue" };
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: kept("a", "Scenes"), entries: [asked, answered] });
+    await chat.open(kept("a", "Scenes"));
+    expect(more()?.textContent).toBe("Continue");
+    const failed = { kind: "failed" as const, message: "Offline" };
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: kept("b", "Cards"), entries: [answered, asked, failed] });
+    await chat.open(kept("b", "Cards"));
+    expect(more()).toBeUndefined();
+  });
+
+  it("says why once when the last step wrote nothing", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "",
+      unanswered: { reason: "stepLimit", steps: 25 },
+      stepLimit: 25,
+    });
+    await sendTurn();
+    expect(document.querySelector("#chat-messages .inline-error")?.textContent).toContain("after 25 steps");
+    expect(row()?.textContent).toBe("Continue");
+  });
+});
+
+describe("stopping the assistant's own turn", () => {
+  const refused = (body: Record<string, unknown>) =>
+    new ApiError("You stopped the assistant.", 409, { message: "You stopped the assistant.", ...body });
+
+  it("turns Send into Stop once the turn is sent, and says it stopped without an error", async () => {
+    const answer = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postChat).mockReturnValueOnce(answer.promise);
+    type("go");
+    press({});
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    await vi.waitFor(() => expect(sendButton().getAttribute("aria-label")).toBe("Stop the assistant"));
+    expect(sendButton().disabled).toBe(false);
+    sendButton().click();
+    const { thread, turn } = vi.mocked(postChat).mock.calls[0][1];
+    expect(postChatStop).toHaveBeenCalledWith({ thread, turn });
+    expect(sendButton().disabled).toBe(true);
+    expect(turnProgress().textContent).toBe("Stopping the assistant");
+    expect(dots().hidden).toBe(true);
+    answer.reject(refused({ stopped: true }));
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(transcript()).toEqual(["go", "You stopped the assistant."]);
+    expect(document.querySelector("#chat-messages .inline-error")).toBeNull();
+    expect(turnProgress().hidden).toBe(true);
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+  });
+
+  it("lets Stop be tried again when it didn't reach the turn, and keeps a reply that came first", async () => {
+    const answer = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postChat).mockReturnValueOnce(answer.promise);
+    vi.mocked(postChatStop).mockRejectedValueOnce(new Error("Offline"));
+    type("go");
+    press({});
+    await vi.waitFor(() => expect(sendButton().getAttribute("aria-label")).toBe("Stop the assistant"));
+    sendButton().click();
+    await vi.waitFor(() => expect(turnProgress().textContent).toBe("Could not stop the turn. Try again."));
+    expect(sendButton().disabled).toBe(false);
+    sendButton().click();
+    expect(postChatStop).toHaveBeenCalledTimes(2);
+    answer.resolve({ reply: "Done already." });
+    await vi.waitFor(() => expect(transcript()).toEqual(["go", "Done already."]));
+    expect(turnProgress().hidden).toBe(true);
+  });
+});
+
 describe("a turn about the screen", () => {
   it("sends the tab the other group shows along with the focused one", async () => {
     screen = { ...screen, focused: { view: "document", path: "a.md" }, beside: { view: "flow", path: "b.flow.html" } };
@@ -3435,10 +3543,11 @@ describe("a thread per scope", () => {
     expect(turnProgress().hidden).toBe(false);
     expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
     expect(observerStop()).toBeUndefined();
-    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(sendButton().getAttribute("aria-label")).toBe("Stop the assistant");
 
     await threadsList(deps, "About b");
     await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
     expect(dots().hidden).toBe(true);
     expect(turnProgress().hidden).toBe(true);
     await threadsList(deps, "about a");

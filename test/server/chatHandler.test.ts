@@ -495,7 +495,7 @@ describe("runChatOn", () => {
   describe("a turn that ends without a reply", () => {
     // Nineteen steps that each call a tool, leaving the turn one last step.
     const looping = (): Step[] =>
-      Array.from({ length: 19 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      Array.from({ length: 24 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
 
     it("says a call spent its whole output limit, and how large it was", async () => {
       const reasoned = await runChatOn(
@@ -561,21 +561,31 @@ describe("runChatOn", () => {
       const model = scripted([...looping(), { text: "Listed the folder; the cards are still to make." }]);
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make cards");
 
-      expect(model.doStreamCalls).toHaveLength(20);
-      expect(model.doStreamCalls[18].toolChoice).not.toEqual({ type: "none" });
-      expect(JSON.stringify(model.doStreamCalls[18].prompt)).not.toContain("last step");
-      expect(model.doStreamCalls[19].toolChoice).toEqual({ type: "none" });
-      expect(model.doStreamCalls[19].prompt.at(-1)).toMatchObject({
+      expect(model.doStreamCalls).toHaveLength(25);
+      expect(model.doStreamCalls[23].toolChoice).not.toEqual({ type: "none" });
+      expect(JSON.stringify(model.doStreamCalls[23].prompt)).not.toContain("last step");
+      expect(model.doStreamCalls[24].toolChoice).toEqual({ type: "none" });
+      expect(model.doStreamCalls[24].prompt.at(-1)).toMatchObject({
         role: "user",
         content: [{ type: "text", text: expect.stringContaining("this is the turn's last step") }],
       });
       expect(result.reply).toBe("Listed the folder; the cards are still to make.");
       expect(result.unanswered).toBeUndefined();
+      expect(result.stepLimit).toBe(25);
     });
 
     it("says the turn stopped at its step limit when even the last step wrote nothing", async () => {
       const result = await runChatOn(scripted(looping()), spaceRoot, { view: "none" }, [], "make cards");
-      expect(result.unanswered).toEqual({ reason: "stepLimit", steps: 20 });
+      expect(result.unanswered).toEqual({ reason: "stepLimit", steps: 25 });
+      expect(result.stepLimit).toBe(25);
+    });
+
+    it("leaves the limit out of a turn that ended by itself one step short of it", async () => {
+      const model = scripted([...looping().slice(1), { text: "All made." }]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make cards");
+      expect(model.doStreamCalls).toHaveLength(24);
+      expect(result.reply).toBe("All made.");
+      expect(result).not.toHaveProperty("stepLimit");
     });
 
     it("says the model wrote nothing, counting blank text as nothing", async () => {
@@ -610,11 +620,11 @@ describe("runChatOn", () => {
     });
 
     it("keeps the instructions and tools the same for the last step, and marks no message", async () => {
-      const looping = Array.from({ length: 19 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const looping = Array.from({ length: 24 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
       const model = scripted([...looping, { text: "Done." }]);
       await runChatOn(model, spaceRoot, { view: "none" }, [], "look around");
 
-      const [before, last] = model.doStreamCalls.slice(18);
+      const [before, last] = model.doStreamCalls.slice(23);
       expect(last.prompt[0]).toEqual(before.prompt[0]);
       expect(last.tools).toEqual(before.tools);
       expect(bare(last.prompt).slice(0, before.prompt.length)).toEqual(bare(before.prompt));
@@ -622,11 +632,11 @@ describe("runChatOn", () => {
     });
 
     it("skips a reload that would take effect only on the final answer", async () => {
-      const reads = Array.from({ length: 18 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const reads = Array.from({ length: 23 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
       const model = scripted([...reads, { toolCall: { name: "load_more_tools", input: {} } }, { text: "Done." }]);
       await runChatOn(model, spaceRoot, { view: "none" }, [], "Review the documents.");
-      const [before, last] = model.doStreamCalls.slice(18);
-      expect(offeredTools(model, 18)).toContain("load_more_tools");
+      const [before, last] = model.doStreamCalls.slice(23);
+      expect(offeredTools(model, 23)).toContain("load_more_tools");
       expect(last.toolChoice).toEqual({ type: "none" });
       expect(last.prompt[0]).toEqual(before.prompt[0]);
       expect(last.tools).toEqual(before.tools);

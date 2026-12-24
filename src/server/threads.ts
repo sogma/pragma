@@ -95,6 +95,14 @@ export class TurnSentError extends Error {
 
 export class ChatUploadError extends Error {}
 
+/** Why a turn the user stopped has no reply. */
+export class TurnStoppedError extends Error {
+  constructor() {
+    super("You stopped the assistant.");
+    this.name = "TurnStoppedError";
+  }
+}
+
 /** A turn that failed partway through answering. `reply` is what had
  * arrived, which the thread keeps beside the reason. */
 export class UnfinishedReplyError extends WorkAreaError {
@@ -509,12 +517,13 @@ export async function runChatTurn(
           ...(usage && { usage }),
           ...(need && { need }),
           ...(said && { reply: said }),
+          ...(error instanceof TurnStoppedError && { stopped: true }),
         },
       ]);
       throw error;
     }
-    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages, usedSkills, readPages, askedToRead } =
-      response;
+    const { reply, unanswered, stepLimit } = response;
+    const { lookedAt, lookedAtGallery, lookedAtChatImages, usedSkills, readPages, askedToRead } = response;
     const answered: ThreadEvent = {
       type: "answered",
       at: Date.now(),
@@ -522,6 +531,7 @@ export async function runChatTurn(
       reply,
       ...(response.usage && { usage: response.usage }),
       ...(unanswered && { unanswered }),
+      ...(stepLimit && { stepLimit }),
       ...(lookedAt && { lookedAt }),
       ...(lookedAtGallery && { lookedAtGallery }),
       ...(lookedAtChatImages && { lookedAtChatImages }),
