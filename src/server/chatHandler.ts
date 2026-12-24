@@ -1228,9 +1228,8 @@ export async function runChatOn(
   });
   const namedReads = await skillReads.named(message);
   const systemNamed = namedReads.length > 0 ? namedSkillsSection(namedReads.map((read) => read.text)) : "";
-  // Offered in every mode: a page read is kept with the thread, never in the
-  // space.
-  const web = pages && readWebpageTool(pages);
+  const previous = compactHistory(history, noteStarts, pages?.inHistory);
+  const web = pages && readWebpageTool({ ...pages, inHistory: previous.fullPages });
 
   // An image made in this thread is the thread's, not the space's, so it is
   // seen by the name the thread keeps it under rather than by a path.
@@ -1286,7 +1285,22 @@ export async function runChatOn(
     });
   }
 
-  const previous = compactHistory(history, noteStarts);
+  if (previous.webResults.size) {
+    threadTools.read_web_result = tool({
+      description:
+        "Read a previewed web result by number as shown earlier. No download. Query is literal and case-sensitive. " +
+        "Continue at next without query.",
+      inputSchema: z.object({ result: z.number().int().positive(), ...passageInputs }),
+      execute: async ({ result, ...passage }) => {
+        const text = previous.webResults.get(result);
+        if (text === undefined) throw new Error("Use the number on a web result preview in this thread.");
+        const found = textPassage(text, passage);
+        readerActivity?.read();
+        return { result, ...found };
+      },
+    });
+  }
+
   if (previous.replies.size) {
     threadTools.read_chat_reply = tool({
       description:

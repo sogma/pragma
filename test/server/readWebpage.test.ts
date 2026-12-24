@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReadPage } from "../../src/protocol/api.ts";
-import { WHOLE_PAGE_CHARS, wholePageText } from "../../src/server/readPages.ts";
+import { type WebResult, WHOLE_PAGE_CHARS, wholePageText } from "../../src/server/readPages.ts";
 import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
 import {
   chatTextAttachmentNames,
@@ -401,7 +401,7 @@ describe("pages read, on later turns", () => {
     await read(web, { urls: [short.url, answered.url], query: "price" });
     await read(web, { urls: [answered.url], query: "terms" });
 
-    const inHistory = new Map<string, number>();
+    const inHistory = new Map<string, WebResult>();
     const history = modelHistory(
       [events[0], { type: "answered", at: 2, reply: "Done.", readPages: web.readPages }],
       undefined,
@@ -426,7 +426,7 @@ describe("pages read, on later turns", () => {
     const body = longPage(2_000);
     const full = wholePageText(short, body);
     const asked: ThreadEvent = { type: "asked", at: 1, text: `${short.url}\n\n[Web result 1]\n${full}` };
-    const inHistory = new Map<string, number>();
+    const inHistory = new Map<string, WebResult>();
     const input = { urls: [short.url], query: "price" };
     const readCopy = (copy: ReadPage) => {
       const { pages } = thread([short.url], [copy], new Map([[short.file, body]]));

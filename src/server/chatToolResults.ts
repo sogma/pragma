@@ -8,7 +8,7 @@ import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 export const minRepeatChars = (name: string) =>
   name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
-const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result"]);
+const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result", "read_web_result"]);
 const READS = new Set([
   ...PASSAGE_READS,
   "read_current_document",
@@ -40,7 +40,7 @@ function largeRead({ toolName, output }: ToolResultPart) {
   if (typeof value.text !== "string" || value.text.length < minimum || typeof value.offset !== "number") return;
   if (value.next !== undefined && typeof value.next !== "number") return;
   if (toolName === "read_chat_reply" && typeof value.reply !== "number") return;
-  if (toolName === "read_mcp_result" && typeof value.result !== "number") return;
+  if ((toolName === "read_mcp_result" || toolName === "read_web_result") && typeof value.result !== "number") return;
   return { ...output, value };
 }
 

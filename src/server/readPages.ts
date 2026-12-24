@@ -109,14 +109,21 @@ function markdownHeadings(markdown: string): string {
 
 export const pageReference = (number: number) => `[Same as web result ${number}]`;
 
+export interface WebResult {
+  number: number;
+  index: number;
+  start: number;
+  text: string;
+}
+
 // Number full results as they appear. Looking ahead for duplicates
 // would change the prefix of the next prompt when a page is read again.
-export function pageHistory(fileText: (name: string) => string | undefined, inHistory?: Map<string, number>) {
+export function pageHistory(fileText: (name: string) => string | undefined, inHistory?: Map<string, WebResult>) {
   const carded = new Set<string>();
   const results = new Map<string, number>();
   inHistory?.clear();
 
-  function block(page: ReadPage): string {
+  function block(page: ReadPage, index: number, offset: number): string {
     const markdown = fileText(page.file);
     const text = page.answer ?? markdown;
     if (text === undefined) {
@@ -133,11 +140,15 @@ export function pageHistory(fileText: (name: string) => string | undefined, inHi
     if (card) carded.add(page.file);
     const body =
       page.answer === undefined ? wholePageText(page, text) : pageAnswerText(page, card ? markdown : undefined);
-    // A reread can include headings that this result omitted. Match the
-    // complete block we showed, never a label in user or page text.
-    inHistory?.set(pageKey(page, body), number);
-    return `[Web result ${number}]\n${body}`;
+    // Record the exact body and its position. User text and page content
+    // can both contain labels indistinguishable from the ones we add.
+    const label = `[Web result ${number}]\n`;
+    inHistory?.set(pageKey(page, body), { number, index, start: offset + label.length, text: body });
+    return label + body;
   }
 
-  return (pages: readonly ReadPage[]) => pages.map(block).join("\n\n");
+  return (content: string, index: number, pages: readonly ReadPage[]) => {
+    for (const page of pages) content += `\n\n${block(page, index, content.length + 2)}`;
+    return content;
+  };
 }

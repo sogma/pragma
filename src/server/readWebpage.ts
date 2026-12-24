@@ -15,6 +15,7 @@ import {
   pageKey,
   pageReference,
   quotedPageTitle,
+  type WebResult,
   WHOLE_PAGE_CHARS,
   wholePageText,
 } from "./readPages.ts";
@@ -35,7 +36,7 @@ export interface ChatPages {
   /** The pages earlier turns read, oldest first. */
   read: readonly ReadPage[];
   /** Only results numbered in this turn's history can be referenced. */
-  inHistory?: ReadonlyMap<string, number>;
+  inHistory?: ReadonlyMap<string, WebResult>;
   readFile(name: string): Promise<string | undefined>;
   /** Keeps a page with the thread, under `name` or the next free name like
    * it, which it returns. */
@@ -105,7 +106,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     const copy = fresh ? undefined : copies.get(url);
     const kept = copy && (await pages.readFile(copy.file));
     function success(source: ReadPage, text: string) {
-      const previous = kept === undefined ? undefined : pages.inHistory?.get(pageKey(source, text));
+      const previous = kept === undefined ? undefined : pages.inHistory?.get(pageKey(source, text))?.number;
       return { ok: true, text, previous };
     }
     let page: ReadPage;

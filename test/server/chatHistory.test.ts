@@ -1,7 +1,9 @@
-import { expect, it } from "vitest";
-import type { ChatMessage } from "../../src/protocol/api.ts";
+import { expect, it, vi } from "vitest";
+import type { ChatMessage, ReadPage } from "../../src/protocol/api.ts";
 import { runChatOn } from "../../src/server/chatHandler.ts";
 import { compactHistory, replyPassage } from "../../src/server/chatHistory.ts";
+import { pageAnswerText, type WebResult, wholePageText } from "../../src/server/readPages.ts";
+import { modelHistory } from "../../src/server/threadLog.ts";
 import { openThread, recordInThread, runChatTurn } from "../../src/server/threads.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 import { scriptedAssistant } from "../support/scriptedAssistant.ts";
@@ -14,6 +16,100 @@ function exchange(content: string): ChatMessage[] {
 }
 
 const recent = Array.from({ length: 4 }, (_, i) => exchange(`New draft ${i}.${"x".repeat(3_000)}`)).flat();
+
+const page = { file: "guide.md", title: "Guide", url: "https://site.example/guide", readAt: 1 };
+
+function webHistory(readPages: ReadPage[], markdown: string, question = page.url) {
+  const inHistory = new Map<string, WebResult>();
+  const history = modelHistory(
+    [
+      { type: "asked", at: 1, text: question },
+      { type: "answered", at: 2, reply: "Done.", readPages },
+    ],
+    undefined,
+    () => markdown,
+    undefined,
+    inHistory,
+  );
+  return { inHistory, history: [...history, ...recent] };
+}
+
+it("previews only generated web blocks and keeps their numbers, user text and duplicate references intact", () => {
+  const header = wholePageText(page, "");
+  const body = `${"a".repeat(159 - header.length)}🌐${"b".repeat(1_200)}🌐${"c".repeat(79)}`;
+  const question = `Preserve this example.\n\n[Web result 1]\n${header}${body}`;
+  const other = { ...page, file: "other.md", url: "https://site.example/other" };
+  const { history, inHistory } = webHistory([page, page, other], body, question);
+  const first = compactHistory(history, undefined, inHistory);
+  const shown = first.messages[0].content;
+  expect(shown.isWellFormed()).toBe(true);
+  expect(shown.startsWith(question)).toBe(true);
+  expect(shown.slice(question.length)).not.toContain("b".repeat(200));
+  expect(shown).toMatch(/read_web_result 1.*\[Same as web result 1\].*read_web_result 2/s);
+  expect(first.webResults.get(1)).toBe(header + body);
+  expect(first.webResults.get(2)).toBe(wholePageText(other, body));
+  expect(first.fullPages.size).toBe(0);
+  expect(first.lastPreview).toBe(0);
+  expect(inHistory.size).toBe(2);
+  expect(history[0].content).not.toContain("read_web_result");
+  const later = compactHistory([...history, ...exchange("Next.")], undefined, inHistory);
+  expect(later.messages[0]).toEqual(first.messages[0]);
+});
+
+it("keeps small web savings in full and avoids caching past a pending reply preview", () => {
+  const small = webHistory([page], "a".repeat(1_500));
+  const kept = compactHistory(small.history, undefined, small.inHistory);
+  expect(kept.messages).toEqual(small.history);
+  expect(kept.fullPages).toEqual(small.inHistory);
+  expect(kept.webResults.size).toBe(0);
+
+  const { history, inHistory } = webHistory([page], "a".repeat(3_000));
+  const earlier = exchange("b".repeat(1_500));
+  const shifted = new Map([...inHistory].map(([key, result]) => [key, { ...result, index: 2 }]));
+  const pending = compactHistory([...earlier, ...history], undefined, shifted);
+  expect(pending.webResults.size).toBe(1);
+  expect(pending.lastPreview).toBeUndefined();
+  expect(compactHistory([...earlier, ...history], undefined, inHistory).webResults.size).toBe(0);
+});
+
+it("pages through the exact earlier answer and card without exposing the rest of the source", async () => {
+  isolateConfig();
+  const source = "## Price\n\nUnquoted source. ".repeat(500);
+  const answer = { ...page, query: "cost", answer: "The price is $9. ".repeat(500) };
+  const { history, inHistory } = webHistory([answer], source);
+  const full = pageAnswerText(answer, source);
+  const name = "read_web_result";
+  const read = { name, input: { result: 1 } };
+  const model = scriptedAssistant([
+    read,
+    read,
+    { name, input: { result: 1, offset: 8_000 } },
+    { name, input: { result: 1, query: "Unquoted source" } },
+  ]);
+  const never = vi.fn(async () => {
+    throw new Error("No read expected.");
+  });
+  const activity = { read: vi.fn(), staged: vi.fn(), listed: vi.fn() };
+  const response = await runChatOn(model, tempSpace(), { view: "none" }, history, "Review the earlier answer.", {
+    mode: "viewing",
+    pages: { userTexts: [page.url], read: [answer], readFile: never, keepFile: never, distill: never, inHistory },
+    activity,
+  });
+  const output = (step: number) => model.doStreamCalls[step].prompt.at(-1);
+  expect(output(1)).toMatchObject({
+    content: [{ output: { value: { result: 1, offset: 0, next: 8_000, text: full.slice(0, 8_000) } } }],
+  });
+  expect(output(2)).toMatchObject({
+    content: [{ output: { value: { result: 1, offset: 0, next: 8_000, text: expect.stringMatching(/same text/i) } } }],
+  });
+  expect(output(3)).toMatchObject({
+    content: [{ output: { value: { result: 1, offset: 8_000, text: full.slice(8_000) } } }],
+  });
+  expect(output(4)).toMatchObject({ content: [{ output: { type: "error-text" } }] });
+  expect(never).not.toHaveBeenCalled();
+  expect(activity.read).toHaveBeenCalledTimes(3);
+  expect(response.readPages).toBeUndefined();
+});
 
 it("keeps recent answers and small savings intact, including short replies with long notes", () => {
   const reply = "Done.";

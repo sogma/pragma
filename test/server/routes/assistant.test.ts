@@ -455,6 +455,48 @@ describe("reading earlier chat attachments", () => {
     },
   );
 
+  it.each([false, true])(
+    "reads an older web result locally by number with editor sandbox %s",
+    async (editorSandbox) => {
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+      const thread = newThreadId();
+      const url = "https://site.example/guide";
+      const markdown = `${"First. ".repeat(500)}Hidden detail.${"Last. ".repeat(500)}`;
+      const download = vi
+        .spyOn(webPages, "fetchWebpage")
+        .mockResolvedValue({ url, title: "Guide", markdown, cut: false });
+      onTestFinished(() => download.mockRestore());
+      const page = { name: "read_webpage", input: { urls: [url], query: "lodging" } };
+      await ask(app, thread, `Read ${url}`, scriptedAssistant([page]));
+      for (let i = 0; i < 4; i++) {
+        const recent = answering("OK.");
+        await ask(app, thread, "Continue.", recent);
+        expect(JSON.stringify(recent.doStreamCalls[0].prompt)).toContain("Hidden detail.");
+        expect(recent.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain("read_web_result");
+      }
+      const name = "read_web_result";
+      const passage = { name, input: { result: 1, query: "Hidden detail.", length: 14 } };
+      const model = scriptedAssistant([passage, { name, input: { result: 2 } }]);
+      const response = await ask(app, thread, "Find that detail.", model);
+      const [before, found, missing] = model.doStreamCalls;
+      expect(before.tools?.map((tool) => tool.name)).toContain(name);
+      expect(JSON.stringify(before.prompt)).toContain("read_web_result 1");
+      expect(JSON.stringify(before.prompt)).not.toContain("Hidden detail.");
+      expect(found.prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "json", value: { result: 1, text: "Hidden detail." } } }],
+      });
+      expect(missing.prompt.at(-1)).toMatchObject({ content: [{ output: { type: "error-text" } }] });
+      expect(response.readPages).toBeUndefined();
+
+      const again = scriptedAssistant([page]);
+      await ask(app, thread, "Read the whole page.", again);
+      expect(again.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "text", value: expect.stringContaining(markdown) } }],
+      });
+      expect(download).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("reuses a saved page answer without downloading it or charging for another distillation", async () => {
     const thread = newThreadId();
     const url = "https://site.example/prices";

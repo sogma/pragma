@@ -33,6 +33,7 @@ import { contentFiles } from "./contentFiles.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import { readLibraries } from "./libraries.ts";
+import type { WebResult } from "./readPages.ts";
 import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
@@ -483,7 +484,7 @@ export async function runChatTurn(
     for (const name of added) {
       if ((fileText(name)?.length ?? 0) > ATTACHED_TEXT_CHARS) readable.add(name);
     }
-    const inHistory = new Map<string, number>();
+    const inHistory = new Map<string, WebResult>();
     const pages: Omit<ChatPages, "distill"> = {
       userTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
       read,
