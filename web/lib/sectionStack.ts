@@ -81,7 +81,7 @@ export function createSectionStack(
   const parts = specs.map((spec) => {
     const section = el("section", "stack-section");
     const handle = el("div", "resize-handle ns");
-    spec.body.classList.add("stack-section-body");
+    spec.body.classList.add("stack-section-body", "scroll-end-fade");
     spec.body.setAttribute("role", "region");
     spec.body.setAttribute("aria-label", spec.title);
     const clip = el("div", "stack-section-clip");

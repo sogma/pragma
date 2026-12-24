@@ -218,7 +218,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   titleRow.append(el("h2", "sidebar-title", "Bookmarks"), newGroup);
   const message = el("p", "sidebar-panel-empty");
   message.hidden = true;
-  const list = el("ul", "bookmarks-list");
+  const list = el("ul", "bookmarks-list scroll-end-fade");
   // Its rows' hints wait their delay, as the tree's do.
   list.dataset.tooltipWait = "";
   list.hidden = true;

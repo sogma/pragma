@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SpaceTreeNode, ThreadSummary } from "../../../../src/protocol/api.ts";
 import { basenameOf } from "../../../../src/protocol/rootedPath.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
@@ -95,6 +95,17 @@ describe("the Threads view", () => {
     expect(toggle("a").getAttribute("aria-label")).toBe("a, 2 threads");
     expect(toggle("a").dataset.tooltip).toBe("projects/a");
     expect(group("a").querySelector(".threads-group-count")?.textContent).toBe("2");
+  });
+
+  it("hands a redrawn thread's row its focus back without scrolling the list to it", () => {
+    const { list } = shown([summary("a", "Loglines", ""), summary("b", "Titles", "", 1)]);
+    opener("Titles").focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+
+    list.setShowing("b");
+    expect(document.activeElement).toBe(opener("Titles"));
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   });
 
   it("shows five threads of a context, the rest a click away", () => {

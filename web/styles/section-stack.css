@@ -59,6 +59,11 @@
   outline-offset: -1px;
 }
 
+/* The fade's fill is the panel's, a dark patch on the tint. */
+.stack-section.drag-over .stack-section-body::after {
+  visibility: hidden;
+}
+
 /* While a section is carried, those it passes step aside on the tab drag's
    curve. Only then: dropping the class with the transforms, as it lands,
    slides nothing back. */
@@ -235,13 +240,17 @@
   overflow: clip;
 }
 
-/* Its padding clears the header lying over it. */
+/* Its padding clears the header lying over it. The fade at its foot is about
+   a row tall, not the tree's 40px, which would dim most of the rows in a
+   section at its minimum height. */
 .stack-section-body {
   --frost-header-height: var(--section-header-height);
+  --scroll-end-fade-height: 24px;
+  --scroll-end-padding: 4px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--section-header-height) 8px 4px;
+  padding: var(--section-header-height) 8px var(--scroll-end-padding);
 }
 
 /* Shutting, the body stays drawn until the slide ends. */

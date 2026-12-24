@@ -32,11 +32,17 @@
    sidebar's left padding, so each context's line runs edge to edge. The
    Closed section below it sits on the panel's foot. */
 .threads-list {
+  --scroll-end-padding: 8px;
   flex: 1;
   min-height: var(--stack-scroller-min-height);
   overflow-y: auto;
   margin-left: -8px;
-  padding-bottom: 8px;
+  padding-bottom: var(--scroll-end-padding);
+}
+
+/* The fade at its foot, over the context headers too, which are layered. */
+.threads-list::after {
+  z-index: 1;
 }
 
 .threads-list > .sidebar-panel-empty {
@@ -49,6 +55,10 @@
   background: var(--color-accent-bg);
   outline: 1px dashed var(--color-accent);
   outline-offset: -1px;
+}
+
+.threads-list.drag-over::after {
+  visibility: hidden;
 }
 
 /* A context's header is drawn as a section stack header is (section-stack.css),

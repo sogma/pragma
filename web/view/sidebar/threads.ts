@@ -103,7 +103,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   search.type = "search";
   search.placeholder = "Search threads";
   search.setAttribute("aria-label", "Search threads");
-  const list = el("div", "threads-list");
+  const list = el("div", "threads-list scroll-end-fade");
   // Its rows' hints wait their delay, as the tree's do.
   list.dataset.tooltipWait = "";
   const empty = el("p", "sidebar-panel-empty");
@@ -177,9 +177,12 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     closedSection.setCount(closedListed.length > 0 ? closedListed.length.toLocaleString() : "");
     collapse.disabled = typed !== "" || allFolded();
     if (focusKey) {
+      // A thread's row takes focus back where it lies: opening one redraws the
+      // list, and the scroll to clear the fade at its foot would move the row
+      // from under the pointer. A button a redraw moves is still followed.
       [...panel.querySelectorAll<HTMLElement>("[data-focus-key]")]
         .find((each) => each.dataset.focusKey === focusKey)
-        ?.focus();
+        ?.focus({ preventScroll: focusKey.startsWith("thread:") });
     }
 
     clock.show(times);
