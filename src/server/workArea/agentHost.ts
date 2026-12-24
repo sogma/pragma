@@ -6,6 +6,8 @@ import type { PassageResults, SpaceTreeNode } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { illegalEntryNameReason, isHiddenName, isNamed } from "../../protocol/entryName.ts";
+import { withRecordedPageKeys } from "../../protocol/frontmatter.ts";
+import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
 import { isHiddenPath, resolveFileReference } from "../../protocol/relativeReference.ts";
@@ -219,11 +221,26 @@ export const RULES_NOT_IN_FORCE =
   "[This is the text you proposed, which the user hasn't kept. Change it if asked, but go on following the " +
   "instructions as the space has them.]";
 
-/** What to do about a refusal that gave no problems, for the model it was
- * given to. */
-export const REFUSED_NEXT: Partial<Record<WorkAreaFailure, string>> = {
+/** What a thread is told of a site's pages. */
+export const SITE_PAGE_GUIDE =
+  "A Markdown page inside a publishing site can be changed like any note. Only the user publishes it. Pragma keeps a " +
+  "page's `id`, `pushed`, `created` and `updated` itself, so what you write there doesn't count.";
+
+// A model told only that a request was refused has said the user declined it.
+const TELL =
+  "Pragma refused this, not the user. In your reply say so and why, and give the text you prepared, if any, so it isn't lost.";
+
+/** What a refusal that gave no problems means and what to do about it, for
+ * the model it was given to. */
+export const REFUSED_NEXT: Record<WorkAreaFailure, string> = {
   conflict: "The document changed. Read it again before editing.",
   invalid: "Check the document format and read the whole file before editing.",
+  unavailable: "The requested entry is unavailable. Check the path.",
+  denied: `This thread isn't allowed to do that. ${TELL}`,
+  owned: `Another thread's waiting changes hold this. ${TELL}`,
+  busy: `Something else is using this right now. Try once more. If that fails too: ${TELL}`,
+  closed: `This turn can't change files any more. ${TELL}`,
+  storage: `Pragma couldn't read or write its files on this computer. ${TELL}`,
 };
 
 function address(input: string, folder = false): string {
@@ -429,6 +446,14 @@ export function flowAccess(access: AgentGrants, path: string): AgentGrants {
 function checkText(target: string, content: string) {
   if (content.includes("\0") || !content.isWellFormed() || isPrivateContent(target, content)) {
     throw new WorkAreaError("invalid", "Unsupported document");
+  }
+}
+
+function isSitePage(kept: SpaceFS, path: string): boolean {
+  if (!isMarkdownFile(path) || isSpaceSkillAddress(path)) return false;
+  for (let folder = dirnameOf(path); ; folder = dirnameOf(folder)) {
+    if (kept.stat(folder ? `${folder}/${SITE_FILENAME}` : SITE_FILENAME)?.kind === "file") return true;
+    if (!folder) return false;
   }
 }
 
@@ -893,8 +918,9 @@ function editorTools(
       if (table && "problem" in table) return refused([table.problem]);
       const canvas = isCanvasFile(target) ? await canvasText(target, written.text, file?.content) : undefined;
       if (canvas?.problems.length) return refused(canvas.problems);
-      const text = table?.text ?? canvas?.content ?? written.text;
       const { view, kept, access } = current();
+      const page = isSitePage(kept, target) ? withRecordedPageKeys(written.text, file?.content) : undefined;
+      const text = table?.text ?? canvas?.content ?? page ?? written.text;
       const source = await checkSourceInView(importsIn(view, access), target, text, file?.content);
       if (source.length) return refused(source);
       const named = checkNamed(target, table?.named ?? newLinks(target, text, file?.content));

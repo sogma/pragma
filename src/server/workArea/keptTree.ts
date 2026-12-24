@@ -19,6 +19,19 @@ export interface KeepStep {
   readonly path: string;
   readonly before: string | null;
   readonly after: string | null;
+  /** For a page of a site, whose `after` has the dates in it. */
+  readonly page?: KeptPage;
+}
+
+/** What keeping a page of a site does besides writing the text reviewed. */
+export interface KeptPage {
+  readonly reviewed: string;
+  /** The site's folder, whose queue gets the page. */
+  readonly site: string;
+  /** The page's own ID, once it has been published. */
+  readonly id?: string;
+  /** The queue already held the page, so an undone Keep leaves it there. */
+  readonly queued?: true;
 }
 
 // An entry as the space spells it. What starts with a dot is outside the

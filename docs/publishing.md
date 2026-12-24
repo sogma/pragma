@@ -71,7 +71,7 @@ A duplicate, or a copy made from a template, drops `id` and `pushed`, so its fir
 
 ## Publishing a document
 
-A document is **eligible** when it is markdown, not `private`, and anywhere inside a site's folder. Location is not a way to hold a markdown document back: everything under the site offers the control, and keeping one out means moving it above the site root or marking it `private`. An eligible open document shows a **Publish** control in the context panel of the right sidebar's Tools tab, labeled **Update** once the document carries an `id`. Nothing publishes on save; a push is always this explicit action.
+A document is **eligible** when it is markdown, not `private`, and anywhere inside a site's folder. Location is not a way to hold a markdown document back: everything under the site offers the control, and keeping one out means moving it above the site root or marking it `private`. An eligible open document shows a **Publish** control in the context panel of the right sidebar's Tools tab, labeled **Update** once the document carries an `id`. Nothing publishes on save; a push is always this explicit action. A document refuses to publish while an assistant's changes to it, or to a parent that has to be published first, wait for review.
 
 **Every publish** resolves, in this order:
 
@@ -144,7 +144,7 @@ An entry is keyed by `id` whenever the document has one, and by `path` only for 
 
 What adds an entry:
 
-- Saving an eligible document adds a `publish` entry — every save, no diffing. Any write to the document counts as a save, not only one a human typed: an assistant's edit and a granted `writeDocument` from a Flow queue it and refresh `updated` the same way. A link rewrite after a move is the one exception, below.
+- Saving an eligible document adds a `publish` entry — every save, no diffing. Any write to the document counts as a save, not only one a human typed: an assistant's edit and a granted `writeDocument` from a Flow queue it and refresh `updated` the same way. A change waiting for review counts once it is kept. A link rewrite after a move is the one exception, below.
 - Deleting a published document adds a `delete` entry, captured before the local delete runs (the last moment the `id` exists). A deleted folder does this for every published markdown file under it. Pragma then attempts the remote delete immediately; whatever fails stays queued, and the delete's result reports how many remain. The local delete always proceeds.
 - Moving or renaming a published document adds a `publish` entry for it, since its slug or its parent changed. A moved or renamed folder does this for its own `index.md`; the pages under it follow their parent on the service. The links other documents hold to what moved are rewritten too, and each rewritten document in a site gets a `publish` entry, since its text changed. Unlike a save, a rewrite leaves the document's dates alone: the user didn't edit it. A moved folder also queues each page under it that links to another page moved with it: the move left those links alone, but the site paths they were sent as changed.
 

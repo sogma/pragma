@@ -49,6 +49,12 @@ const operation = {
 };
 const job = z.strictObject({ jobId: id, path: id, inputs: z.string(), step: z.strictObject(step) });
 const target = z.union([z.null(), z.literal("directory"), digest]);
+const page = z.strictObject({
+  reviewed: digest,
+  site: z.string(),
+  id: id.optional(),
+  queued: z.literal(true).optional(),
+});
 const body = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("change"), ...operation }),
   z.strictObject({ kind: z.literal("reserved"), job }),
@@ -56,7 +62,7 @@ const body = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("intent"),
     decisionId: id,
-    steps: z.array(z.strictObject({ path: id, before: target, after: target })),
+    steps: z.array(z.strictObject({ path: id, before: target, after: target, page: page.optional() })),
   }),
   z.strictObject({ kind: z.literal("progress"), decisionId: id, index: counter }),
   z.strictObject({ kind: z.literal("undone"), decisionId: id }),
@@ -198,8 +204,12 @@ function verifySteps(steps: readonly KeepStep[], changes: ReadonlyMap<string, En
     if (!change && isImpliedFolder(step, changes)) continue;
     valid(change);
     const before = targets.has(step.path) ? targets.get(step.path) : targetOf(change.base);
-    valid(before === step.before && (step.after === null || step.after === targetOf(change.after)));
-    targets.set(step.path, step.after);
+    // Nobody reviewed the dates a site's page is kept with.
+    const { page, after } = step;
+    valid(!page || (after !== null && after !== "directory"));
+    const reviewed = page?.reviewed ?? after;
+    valid(before === step.before && (reviewed === null || reviewed === targetOf(change.after)));
+    targets.set(step.path, reviewed);
   }
   for (const [path, change] of changes) {
     const final = targets.has(path) ? targets.get(path) : targetOf(change.base);

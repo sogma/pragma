@@ -929,6 +929,13 @@ export function withConfigMutationLock<T>(run: () => Promise<T>): Promise<T> {
   return withFileLock(path.join(globalConfigDir(), ".config.lock"), run);
 }
 
+/** Runs `run` holding the lock changes to a space's publish queues take
+ * across processes. The queues lie in the space, where a lock file would be
+ * synced along with them. */
+export function withQueueLock<T>(spaceId: string, run: () => Promise<T>): Promise<T> {
+  return withFileLock(path.join(globalSpaceStorageDir(spaceId), ".queues.lock"), run);
+}
+
 // ── API tokens ──────────────────────────────────────────────────────────
 
 /** Whether the agent endpoint should be listening at all. */

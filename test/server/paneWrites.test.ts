@@ -12,7 +12,9 @@ const write = (operation = "one", path = "Cast.md"): HandedWrite => ({
   before: "Mara",
   content: "Mira",
 });
-const wrote = { undo: true };
+// What a site page's save answers with: more than its window sent.
+const dates = { created: "2026-01-01T00:00:00.000Z", updated: "2026-01-02T00:00:00.000Z" };
+const wrote = { undo: true, saved: { revision: revisionOf("Mira, dated"), dates } };
 
 function setup(timing: Parameters<typeof createPaneWrites>[0] = {}) {
   const panes = createPaneWrites(timing);
@@ -58,11 +60,10 @@ describe("handing a change to the window with the file open", () => {
     await panes.answer("one", "take");
     expect(check).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
-    const revision = revisionOf("Mira\n");
-    expect(await panes.save("one", "Cast.md", "Mira\n")).toEqual({ revision });
+    expect(await panes.save("one", "Cast.md", "Mira\n")).toEqual(wrote.saved);
     expect(await handed).toBe(wrote);
     // Its answer was lost on the way.
-    expect(await panes.save("one", "Cast.md", "Mira\n")).toEqual({ revision });
+    expect(await panes.save("one", "Cast.md", "Mira\n")).toEqual(wrote.saved);
     expect(save).toHaveBeenCalledExactlyOnceWith("Mira\n");
     await expect(panes.save("one", "Cast.md", "Moira")).rejects.toMatchObject({ code: "conflict" });
   });

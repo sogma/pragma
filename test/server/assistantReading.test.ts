@@ -141,7 +141,11 @@ describe("finding and reading files", () => {
         call("read_generations"),
       ]);
       expect(answers[0]).toContain("kept");
-      for (const answer of answers.slice(1)) expect(answer).toContain("Request refused (denied)");
+      for (const answer of answers.slice(1)) {
+        expect(answer).toContain("Request refused (denied)");
+        // Told no more than that, a model has said the user declined.
+        expect(answer).toContain("Pragma refused this, not the user.");
+      }
     }
   });
 

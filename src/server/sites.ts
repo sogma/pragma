@@ -4,6 +4,7 @@
 import { unlinkSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { findSpaceId, loadGlobalConfig, withQueueLock } from "../config/loadConfig.ts";
 import type { SpaceSiteEntry } from "../protocol/api.ts";
 import { isHiddenName, isNamed } from "../protocol/entryName.ts";
 import { isPrivateDocument, readFrontmatter } from "../protocol/frontmatter.ts";
@@ -178,10 +179,8 @@ export function parentIndexPath(relativeFilePath: string, siteDir: string): stri
   return `${hierarchyDir}/index.md`;
 }
 
-/** A document that just had a `delete` entry queued — `siteDir` is
- * space-relative (`SitePublishTarget.siteDir`'s own contract), so a caller
- * attempting the remote unpublish needs `path.join(spaceRoot, siteDir)`
- * before touching `_queue.json` again. */
+/** A document that just had a `delete` entry queued. `siteDir` is
+ * space-relative, as `SitePublishTarget.siteDir` is. */
 
 export interface QueuedPendingDelete {
   siteDir: string;
@@ -216,7 +215,7 @@ async function queuePendingDeleteOf(spaceRoot: string, absolutePath: string): Pr
   const target = resolveSiteForPath(spaceRoot, relativeFilePath);
   if (!target) return [];
 
-  addPendingEntry(contentFiles.path(spaceRoot, target.siteDir), { op: "delete", id: data.id });
+  await addPendingEntry(spaceRoot, target.siteDir, { op: "delete", id: data.id });
   return [{ siteDir: target.siteDir, id: data.id, publisherId: target.site.publisherId }];
 }
 
@@ -315,36 +314,72 @@ function pendingEntryKey(entry: Pick<PendingEntry, "op" | "id" | "path">): strin
   return `${entry.op}:${entry.id ?? entry.path}`;
 }
 
-/** Adds `entry` to `<siteAbsoluteDir>/_queue.json` if an equivalent entry
+// A change to a queue reads the whole list and writes it back, and a second
+// process can have the space open. Each public function below takes this once:
+// it doesn't nest, so `change` calls none of them. A folder that is no
+// registered space is open in no other process.
+function changingQueues<T>(spaceRoot: string, change: () => T): Promise<T> {
+  const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
+  const run = async () => change();
+  return spaceId ? withQueueLock(spaceId, run) : run();
+}
+
+function addEntry(siteAbsoluteDir: string, entry: PendingEntry): void {
+  const entries = loadPendingQueue(siteAbsoluteDir);
+  if (!holds(entries, entry)) writePendingQueue(siteAbsoluteDir, [...entries, entry]);
+}
+
+function holds(entries: readonly PendingEntry[], entry: PendingEntry): boolean {
+  const key = pendingEntryKey(entry);
+  return entries.some((existing) => pendingEntryKey(existing) === key);
+}
+
+/** Adds `entry` to the queue of the site at `siteDir` if an equivalent entry
  * (same op, same id-or-path) isn't already queued — every save of an
  * eligible document calls this, so this dedup is what keeps repeated saves
- * from piling up duplicate entries. Same absolute-directory contract as the
- * reader above.
+ * from piling up duplicate entries.
  *
  * A queue that can't be read is an error: taken as empty, it would be
  * written over. */
-
-export function addPendingEntry(siteAbsoluteDir: string, entry: PendingEntry): void {
-  const entries = loadPendingQueue(siteAbsoluteDir);
-  const newKey = pendingEntryKey(entry);
-  if (entries.some((existing) => pendingEntryKey(existing) === newKey)) return;
-  writePendingQueue(siteAbsoluteDir, [...entries, entry]);
+export function addPendingEntry(spaceRoot: string, siteDir: string, entry: PendingEntry): Promise<void> {
+  return changingQueues(spaceRoot, () => addEntry(contentFiles.path(spaceRoot, siteDir), entry));
 }
 
-/** Removes every entry matching `id` or `path` from
- * `<siteAbsoluteDir>/_queue.json`, once a document's current state has
- * reached Sogma. Either key matches, since a document published for the
- * first time may have been queued by `path` before it had an `id`. Same
- * absolute-directory contract as the reader above. */
+/** Whether the queue of the site at `siteDir` holds `entry`. Throws for a
+ * queue that can't be read, as adding to it would. */
+export function hasPendingEntry(spaceRoot: string, siteDir: string, entry: PendingEntry): boolean {
+  return holds(loadPendingQueue(contentFiles.path(spaceRoot, siteDir)), entry);
+}
 
-export function removePendingEntry(siteAbsoluteDir: string, match: { id?: string; path?: string }): void {
-  const entries = readPendingQueue(siteAbsoluteDir);
-  const filtered = entries.filter((entry) => {
-    if (match.id !== undefined && entry.id === match.id) return false;
-    if (match.path !== undefined && entry.path === match.path) return false;
-    return true;
+/** Takes back one entry just added, for a change that was never made. */
+export function withdrawPendingEntry(spaceRoot: string, siteDir: string, entry: PendingEntry): Promise<void> {
+  const key = pendingEntryKey(entry);
+  return dropEntries(spaceRoot, siteDir, (existing) => pendingEntryKey(existing) === key);
+}
+
+/** Removes every entry matching `id` or `path` from the queue of the site at
+ * `siteDir`, once a document's current state has reached Sogma. Either key
+ * matches, since a document published for the first time may have been queued
+ * by `path` before it had an `id`. */
+export function removePendingEntry(
+  spaceRoot: string,
+  siteDir: string,
+  match: { id?: string; path?: string },
+): Promise<void> {
+  return dropEntries(
+    spaceRoot,
+    siteDir,
+    ({ id, path }) => (match.id !== undefined && id === match.id) || (match.path !== undefined && path === match.path),
+  );
+}
+
+function dropEntries(spaceRoot: string, siteDir: string, drops: (entry: PendingEntry) => boolean): Promise<void> {
+  const queueDir = contentFiles.path(spaceRoot, siteDir);
+  return changingQueues(spaceRoot, () => {
+    const entries = readPendingQueue(queueDir);
+    const kept = entries.filter((entry) => !drops(entry));
+    if (kept.length !== entries.length) writePendingQueue(queueDir, kept);
   });
-  if (filtered.length !== entries.length) writePendingQueue(siteAbsoluteDir, filtered);
 }
 
 /** After `from` moved to `to`, both space-relative: each `path` entry on or
@@ -367,35 +402,34 @@ export async function movePendingPaths(spaceRoot: string, from: string, to: stri
     for (const site of await listSites(movedDir, spaceRoot)) siteDirs.add(site.path);
   }
 
-  for (const siteDir of siteDirs) {
-    const queueDir = contentFiles.path(spaceRoot, siteDir);
-    const entries = readPendingQueue(queueDir);
-    if (!entries.some(isMoved)) continue;
-    // Keyed, so a rename onto a path a stale entry names leaves one entry.
-    const kept = new Map<string, PendingEntry>();
-    for (const entry of entries) {
-      if (!isMoved(entry)) {
-        kept.set(pendingEntryKey(entry), entry);
-        continue;
+  await changingQueues(spaceRoot, () => {
+    for (const siteDir of siteDirs) {
+      const queueDir = contentFiles.path(spaceRoot, siteDir);
+      const entries = readPendingQueue(queueDir);
+      if (!entries.some(isMoved)) continue;
+      // Keyed, so a rename onto a path a stale entry names leaves one entry.
+      const kept = new Map<string, PendingEntry>();
+      for (const entry of entries) {
+        if (!isMoved(entry)) {
+          kept.set(pendingEntryKey(entry), entry);
+          continue;
+        }
+        const followed = { ...entry, path: to + entry.path.slice(from.length) };
+        const site = resolveSiteForPath(spaceRoot, followed.path);
+        if (site?.siteDir === siteDir) kept.set(pendingEntryKey(followed), followed);
+        else if (site) addEntry(contentFiles.path(spaceRoot, site.siteDir), followed);
       }
-      const followed = { ...entry, path: to + entry.path.slice(from.length) };
-      const site = resolveSiteForPath(spaceRoot, followed.path);
-      if (site?.siteDir === siteDir) kept.set(pendingEntryKey(followed), followed);
-      else if (site) addPendingEntry(contentFiles.path(spaceRoot, site.siteDir), followed);
+      writePendingQueue(queueDir, [...kept.values()]);
     }
-    writePendingQueue(queueDir, [...kept.values()]);
-  }
+  });
 }
 
 /** After `removed` (space-relative) was deleted: each `path` entry on or
  * under it goes from the queue of the site it sat in, since a page never
  * published leaves nothing on the service to delete. A site deleted with it
  * took its own queue along. */
-export function forgetPendingPaths(spaceRoot: string, removed: string): void {
+export async function forgetPendingPaths(spaceRoot: string, removed: string): Promise<void> {
   const site = resolveSiteForPath(spaceRoot, removed);
   if (!site) return;
-  const queueDir = contentFiles.path(spaceRoot, site.siteDir);
-  const entries = readPendingQueue(queueDir);
-  const kept = entries.filter((entry) => typeof entry.path !== "string" || !isWithin(removed, entry.path));
-  if (kept.length !== entries.length) writePendingQueue(queueDir, kept);
+  await dropEntries(spaceRoot, site.siteDir, ({ path }) => typeof path === "string" && isWithin(removed, path));
 }

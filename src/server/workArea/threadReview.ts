@@ -63,13 +63,14 @@ export function threadOriginal(
   log: Journal,
   id: string,
   path: string,
-): { setId: string; base?: SpaceEntry; written?: SpaceEntry } {
+): { setId: string; base?: SpaceEntry; written?: string } {
   const state = log.tree.pending.get(id);
   const change = state?.set.sandboxId === DEFAULT_SANDBOX ? state.changes.get(path) : undefined;
   check(state && change && isTextDocument(path), "unavailable", "No such pending document");
   const file = (entry?: SpaceEntry) => (entry?.kind === "file" ? entry : undefined);
   const { setId } = state.set;
-  return { setId, base: file(change.base), written: log.intent?.set.setId === setId ? file(change.after) : undefined };
+  const written = log.intent?.set.setId === setId && log.intent.steps.findLast((step) => step.path === path)?.after;
+  return { setId, base: file(change.base), written: written || undefined };
 }
 
 export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) => Uint8Array): ThreadReviewResponse {

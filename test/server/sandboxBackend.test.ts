@@ -8,6 +8,7 @@ import fs, {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -201,30 +202,118 @@ describe("registered space decisions", () => {
     await expect(area.refresh()).rejects.toMatchObject({ code: "storage" });
   });
 
-  it("rejects site pages at staging and rechecks a newly added site before Keep", async () => {
-    const options = registered();
-    const site = path.join(options.spaceRoot, "Site");
-    mkdirSync(site);
-    const area = await openSandboxBackend(options);
-    const set = area.begin(area.thread("A"));
-    await area.stage(
-      call(set),
-      [replace(area.working(), "A.md", "draft"), { kind: "create", path: "Site/New.md", content: "new" }],
-      allow,
-    );
-    const review = area.review(set);
-    writeFileSync(path.join(site, "_site.json"), JSON.stringify({ id: "site", name: "Site", slug: "site" }));
-    await expect(
-      area.stage(call(set, "next"), [{ kind: "create", path: "Site/Next.md", content: "next" }], allow),
-    ).rejects.toMatchObject({ code: "denied" });
-    expect(area.review(set)).toEqual(review);
-    await expect(area.decide(review, "keep", allow)).rejects.toMatchObject({ code: "denied" });
-    const reopened = await openSandboxBackend(options);
-    expect(reopened.pendingReview("A")).toEqual(review);
-    expect(reopened.kept().readText("A.md")).toBe("original");
-    expect(await historyVersions(options.spaceRoot, "A.md")).toEqual([]);
-    expect(existsSync(path.join(site, "_queue.json"))).toBe(false);
-    await reopened.decide(review, "discard", allow);
+  describe("a Keep of a site's pages", () => {
+    const published = "---\nid: doc_1\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\nLong\n";
+    const short = published.replace("Long", "Short");
+    const other = { op: "publish", id: "doc_2" };
+    const queued = [other, { op: "publish", path: "Site/New.md" }, { op: "publish", id: "doc_1" }];
+
+    // The site is added once its pages are waiting, unless a test needs one.
+    async function pages(before: object[] = [other]) {
+      const options = registered();
+      const { spaceRoot } = options;
+      const site = path.join(spaceRoot, "Site");
+      mkdirSync(site);
+      writeFileSync(path.join(site, "Page.md"), published);
+      const area = await openSandboxBackend(options);
+      const set = area.begin(area.thread("A"));
+      const edits = [
+        replace(area.working(), "Site/Page.md", short),
+        { kind: "create", path: "Site/New.md", content: "new" },
+      ] as const;
+      await area.stage(call(set), edits, allow);
+      writeFileSync(path.join(site, "_site.json"), JSON.stringify({ id: "site", name: "Site", slug: "site" }));
+      writeFileSync(path.join(site, "_queue.json"), JSON.stringify(before));
+      const disk = (name: string) => readFileSync(path.join(site, name), "utf8");
+      const queue = () => JSON.parse(disk("_queue.json"));
+      return { options, area, set, review: area.review(set), site, disk, queue };
+    }
+    const updatedIn = (content: string) => /^updated: (.+)$/m.exec(content)?.[1] ?? "";
+
+    it("dates and queues each page once, and shows no change from outside", async () => {
+      const { options, area, review, disk, queue } = await pages();
+      await area.decide(review, "keep", allow);
+      const updated = updatedIn(disk("Page.md"));
+      expect(Date.now() - Date.parse(updated)).toBeLessThan(60_000);
+      expect(disk("Page.md")).toBe(short.replace("2026-01-02", updated));
+      expect(disk("New.md")).toBe(`---\ncreated: ${updated}\nupdated: ${updated}\n---\n\nnew`);
+      expect(queue()).toEqual(queued);
+      const { spaceRoot } = options;
+      noticeRevision(spaceRoot, path.join(spaceRoot, "Site/Page.md"), revisionOf(disk("Page.md")));
+      expect(await historyVersions(spaceRoot, "Site/Page.md")).toMatchObject([{ source: "assistant" }]);
+      expect((await openSandboxBackend(options)).pendingReview("A")).toBeUndefined();
+    });
+
+    it("leaves a private page and one outside a site as reviewed", async () => {
+      const { options, area, site, disk, queue } = await pages();
+      const set = area.begin(area.thread("B"));
+      const hidden = "---\nvisibility: private\n---\n\nMine\n";
+      const edits = [
+        replace(area.working(), "A.md", "draft"),
+        { kind: "create", path: "Site/Hidden.md", content: hidden },
+      ] as const;
+      await area.stage(call(set), edits, allow);
+      await area.decide(area.review(set), "keep", allow);
+      expect(readFileSync(path.join(options.spaceRoot, "A.md"), "utf8")).toBe("draft");
+      expect([disk("Hidden.md"), queue()]).toEqual([hidden, [other]]);
+      expect(existsSync(path.join(site, "New.md"))).toBe(false);
+    });
+
+    it.each(
+      (["intent", "queued", "applied", "progress"] as const).flatMap((boundary) =>
+        (boundary === "intent" ? [1] : [1, 2]).map((step) => [boundary, step] as const),
+      ),
+    )("ends with one date and one entry a page after a crash at %s, page %i", async (boundary, step) => {
+      const { options, review, disk, queue } = await pages();
+      expect(await worker(options, { action: "keep", boundary, step, review }).exited).toBe(0);
+      const crashed = Date.now();
+      const reopened = await openSandboxBackend(options);
+      expect(reopened.pendingReview("A")).toBeUndefined();
+      const updated = updatedIn(disk("Page.md"));
+      // Fixed by the Keep that crashed, not by the one that finished it.
+      expect(Date.parse(updated)).toBeLessThanOrEqual(crashed);
+      expect(updatedIn(disk("New.md"))).toBe(updated);
+      expect(queue()).toEqual(queued);
+      expect(disk("Page.md")).toBe(short.replace("2026-01-02", updated));
+    });
+
+    it.each(
+      (["queued", "applied", "progress"] as const).flatMap((boundary) =>
+        [1, 2].map((step) => [boundary, step] as const),
+      ),
+    )("puts the pages and the queue back when undone after %s, page %i", async (boundary, step) => {
+      // The published page was already waiting to go out again.
+      const before = [other, { op: "publish", id: "doc_1" }];
+      const { options, review, site, disk, queue } = await pages(before);
+      expect(await worker(options, { action: "keep", boundary, step, review }).exited).toBe(0);
+      const deciding = await openSandboxBackend({ ...options, redeciding: "A" });
+      expect(deciding.pendingReview("A")).toEqual(review);
+      expect([disk("Page.md"), queue()]).toEqual([published, before]);
+      expect(existsSync(path.join(site, "New.md"))).toBe(false);
+      await deciding.decide(review, "keep", allow);
+      expect(queue()).toEqual([...before, { op: "publish", path: "Site/New.md" }]);
+    });
+
+    it("keeps nothing while the queue can't be read, and never moves or deletes a page", async () => {
+      const { options, area, set, review, site, disk } = await pages();
+      const queueFile = path.join(site, "_queue.json");
+      const held = readFileSync(queueFile, "utf8");
+      rmSync(queueFile);
+      mkdirSync(queueFile);
+      await expect(area.decide(review, "keep", allow)).rejects.toThrow();
+      expect(disk("Page.md")).toBe(published);
+      rmSync(queueFile, { recursive: true });
+      writeFileSync(queueFile, held);
+      await area.decide(area.review(set), "discard", allow);
+      const next = area.begin(area.thread("A"));
+      const gone = [
+        { kind: "delete", path: "Site/Page.md", expected: revision(area.working(), "Site/Page.md") },
+      ] as const;
+      await area.stage(call(next), gone, allow);
+      await expect(area.decide(area.review(next), "keep", allow)).rejects.toMatchObject({ code: "denied" });
+      expect(disk("Page.md")).toBe(published);
+      expect((await openSandboxBackend(options)).pendingReview("A")).toBeDefined();
+    });
   });
 
   it("awaits fresh access on opening, refreshing and mutating", async () => {

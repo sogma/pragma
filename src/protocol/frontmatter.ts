@@ -417,6 +417,23 @@ export function withoutPublishState(content: string): string | undefined {
   }
 }
 
+const RECORDED_PAGE_KEYS = ["id", "pushed", "created", "updated"];
+
+/** A site page's text as an assistant's edit leaves it, with the keys that
+ * publishing and saving record as `before` held them, and none in a new
+ * page. A page that lost its `id` would be published a second time, its first
+ * copy left on the site. Throws when a block doesn't parse. */
+export function withRecordedPageKeys(content: string, before = ""): string {
+  const { data } = parseFrontmatter(content);
+  const held = parseFrontmatter(before).data;
+  const next = { ...data };
+  for (const key of RECORDED_PAGE_KEYS) {
+    if (key in held) next[key] = held[key];
+    else delete next[key];
+  }
+  return editFrontmatter(content, next);
+}
+
 // The keys a publish writes back into a document's frontmatter, given what
 // that frontmatter holds by the time it writes: `id` and `pushed` always, a
 // first push's seeded `date` only where no date has been set meanwhile.

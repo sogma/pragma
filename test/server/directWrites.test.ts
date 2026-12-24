@@ -6,6 +6,7 @@ import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/confi
 import type { ChatMode, ChatResponse, HandedWrite, ThreadLogResponse, WrittenChange } from "../../src/protocol/api.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { readFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { grantCapability, isCapabilityGranted } from "../../src/server/grants.ts";
 import { historyVersions } from "../../src/server/history.ts";
@@ -54,6 +55,17 @@ const create = (target: string, content?: string): AgentCommand => ({
   name: "propose_create_document",
   arguments: { path: target, content },
 });
+
+const sitePage = "Notes/Site/Page.md";
+const published =
+  "---\nid: doc_1\npushed: 2026-01-03\ncreated: 2026-01-01\nupdated: 2026-01-02\n# kept\ntags: [essay]\n---\n\nLong text\n";
+function addSite(root: string, files: Record<string, string>) {
+  mkdirSync(path.join(root, "Notes/Site"));
+  const site = { "_site.json": JSON.stringify({ id: "site", name: "Site", slug: "site" }), ...files };
+  for (const [name, content] of Object.entries(site)) writeFileSync(path.join(root, "Notes/Site", name), content);
+}
+const queueOf = (root: string) => JSON.parse(readFileSync(path.join(root, "Notes/Site/_queue.json"), "utf8"));
+const datesOf = (content: string) => readFrontmatter(content).data as { created: string; updated: string };
 
 beforeEach(() => {
   isolateConfig();
@@ -172,22 +184,14 @@ describe("where a change goes", () => {
     expect(written).toMatchObject([{ created: true, undo: true }, { undo: true }]);
   });
 
-  it("refuses a file changed since it was read, and a site's page", async () => {
+  it("refuses a file changed since it was read", async () => {
     const { root, turn, text } = fixture();
-    mkdirSync(path.join(root, "Notes", "Site"));
-    writeFileSync(
-      path.join(root, "Notes", "Site", "_site.json"),
-      JSON.stringify({ id: "site", name: "Site", slug: "site" }),
-    );
-    writeFileSync(path.join(root, "Notes", "Site", "Page.md"), "Page");
     await turn("editing", async (invoke) => {
       await invoke(read(note));
       writeFileSync(path.join(root, note), "Mine");
       expect(await invoke(replace(note, "Mira"))).toEqual({ kind: "refused", code: "conflict" });
-      await invoke(read("Notes/Site/Page.md"));
-      expect(await invoke(replace("Notes/Site/Page.md", "x"))).toEqual({ kind: "refused", code: "denied" });
     });
-    expect([text(note), text("Notes/Site/Page.md")]).toEqual(["Mine", "Page"]);
+    expect(text(note)).toBe("Mine");
   });
 
   it("makes a change to instructions, a skill or a file outside the thread's folders wait in Editing too", async () => {
@@ -397,21 +401,100 @@ describe("a file open in the window that sent the turn", () => {
     expect([text(note), await written()]).toEqual(["Mine", []]);
   });
 
-  it("refuses to hand over a site's page, and any save the host knows nothing of", async () => {
-    const page = "Notes/Page.md";
-    const answers: number[] = [];
-    const { root, during, text, save } = openWindow(async (write, { answer }) => {
-      answers.push(await answer(write.operation, "take"));
+  it("tells the window the dates its save of a site's page got", async () => {
+    const answers: unknown[] = [];
+    const { root, during, text, log } = openWindow(async (write, { answer, save }) => {
+      await answer(write.operation, "take");
+      answers.push(await (await save(write.operation, write.content, sitePage)).json());
+      answers.push(await (await save(write.operation, write.content, sitePage)).json());
     });
-    writeFileSync(path.join(root, "Notes/_site.json"), JSON.stringify({ id: "site", name: "Site", slug: "site" }));
-    writeFileSync(path.join(root, page), "Page");
+    addSite(root, { "Page.md": published });
     await during(async (invoke) => {
-      await invoke(read(page));
-      expect(await invoke(replace(page, "x"))).toEqual({ kind: "refused", code: "denied" });
+      await invoke(read(sitePage));
+      expect(await invoke(change(sitePage, "Long text", "Short"))).toMatchObject({ kind: "written" });
+      expect(await invoke(change(sitePage, "Short", "Shorter"))).toMatchObject({ kind: "written" });
     });
-    expect(answers).toEqual([403]);
-    expect((await save("unknown", "x", page)).status).toBe(409);
-    expect(text(page)).toBe("Page");
+    const { updated } = datesOf(text(sitePage));
+    const last = { revision: revisionOf(text(sitePage)), dates: { created: "2026-01-01", updated } };
+    expect(answers.slice(2)).toEqual([last, last]);
+    expect((await log()).findLast(({ type }) => type === "writing")).toMatchObject({ after: last.revision });
+  });
+
+  it("refuses a save the host knows nothing of", async () => {
+    const { text, save } = openWindow(async () => {});
+    expect((await save("unknown", "x")).status).toBe(409);
+    expect(text(note)).toBe("Mara");
+  });
+});
+
+describe("a page of a publishing site", () => {
+  it("gets its dates and its place in the queue, and an Undo puts back its text as it was", async () => {
+    const { root, turn, text, undo } = fixture();
+    addSite(root, { "Page.md": published });
+    const { written } = await turn("editing", async (invoke) => {
+      await invoke(read(sitePage));
+      expect(await invoke(change(sitePage, "Long text", "Short"))).toMatchObject({ kind: "written", undo: true });
+    });
+    const { created, updated } = datesOf(text(sitePage));
+    expect(created).toBe("2026-01-01");
+    expect(Date.now() - Date.parse(updated)).toBeLessThan(60_000);
+    expect(text(sitePage)).toBe(published.replace("2026-01-02", updated).replace("Long text", "Short"));
+    expect(queueOf(root)).toEqual([{ op: "publish", id: "doc_1" }]);
+    assert(written);
+    expect(await undo(written[0].operation)).toMatchObject([{ state: "undone" }]);
+    expect(text(sitePage)).toBe(published);
+  });
+
+  it("keeps the ID and dates an edit drops or makes up", async () => {
+    const { root, turn, text, waiting, host } = fixture();
+    addSite(root, { "Page.md": published });
+    const fake = "---\nid: doc_9\npushed: 2030-01-01\ntags: [new]\n---\n\nNew\n";
+    await turn("editing", async (invoke) => {
+      await invoke(read(sitePage));
+      expect(await invoke(replace(sitePage, "Short\n"))).toMatchObject({ kind: "written" });
+      expect(await invoke(create("Notes/Site/New.md", fake))).toMatchObject({ kind: "written" });
+      // The same keys are the user's own anywhere else.
+      expect(await invoke(create("Notes/Fake.md", fake))).toMatchObject({ kind: "written" });
+    });
+    const page = readFrontmatter(text(sitePage));
+    expect(page.body).toBe("Short\n");
+    expect(page.data).toMatchObject({ id: "doc_1", pushed: "2026-01-03", created: "2026-01-01" });
+    const made = readFrontmatter(text("Notes/Site/New.md")).data;
+    expect(Object.keys(made)).toEqual(["tags", "created", "updated"]);
+    expect(text("Notes/Fake.md")).toBe(fake);
+    await turn("suggesting", async (invoke) => {
+      await invoke(read(sitePage));
+      expect(await invoke(replace(sitePage, "Shorter\n"))).toMatchObject({ kind: "staged" });
+    });
+    expect(await waiting()).toEqual([sitePage]);
+    expect((await host.review(A)).changes[0].after).toContain("id: doc_1");
+  });
+
+  it("leaves the queue once an Undo takes a new page away, and other pages stay in it", async () => {
+    const { root, turn, undo } = fixture();
+    addSite(root, { "_queue.json": JSON.stringify([{ op: "publish", id: "doc_2" }]) });
+    const { written } = await turn("editing", async (invoke) => {
+      expect(await invoke(create("Notes/Site/New.md", "New"))).toMatchObject({ kind: "written" });
+    });
+    expect(queueOf(root)).toEqual([
+      { op: "publish", id: "doc_2" },
+      { op: "publish", path: "Notes/Site/New.md" },
+    ]);
+    assert(written);
+    await undo(written[0].operation);
+    expect(queueOf(root)).toEqual([{ op: "publish", id: "doc_2" }]);
+  });
+
+  it("holds back a publish only while a change to it waits", async () => {
+    const { root, host, turn } = fixture();
+    addSite(root, { "Page.md": published });
+    expect(await host.waits(sitePage)).toBe(false);
+    await turn("suggesting", async (invoke) => {
+      await invoke(read(sitePage));
+      await invoke(change(sitePage, "Long text", "Short"));
+    });
+    expect([await host.waits(sitePage), await host.waits("notes/site/page.md")]).toEqual([true, true]);
+    expect(await host.waits(note)).toBe(false);
   });
 });
 

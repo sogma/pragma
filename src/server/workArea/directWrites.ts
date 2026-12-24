@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { WrittenChange } from "../../protocol/api.ts";
+import type { PutFileResponse, WrittenChange } from "../../protocol/api.ts";
 import { basenameOf, dirnameOf, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { type HistoryChange, historyVersion, keepVersion, noteKnown } from "../history.ts";
-import { carryingGrants } from "../saveDocument.ts";
+import { carryingGrants, savedPage } from "../saveDocument.ts";
+import { addPendingEntry, forgetPendingPaths } from "../sites.ts";
 import { currentRevision, moveEntryToTrash, revisionOf } from "../spaceFiles.ts";
 import {
   type DirectWrite,
@@ -104,14 +105,21 @@ async function recorded({ root, spaceId, thread }: Space, write: DirectWrite, ch
   await finish({ type: "wrote", at: Date.now(), operation: write.operation });
 }
 
+// A page of a site takes its dates here, so the thread's line names the text
+// the file ends with. An Undo puts back a text with dates of its own.
+//
+// The queue goes first. Left out by a crash, a changed page would never be
+// offered for publishing. One queued with no change is only sent again as it is.
 async function writeText(
   space: Space,
   write: Omit<DirectWrite, "after" | "history">,
-  content: string,
+  text: string,
   change: HistoryChange,
-): Promise<{ undo: boolean }> {
+): Promise<{ undo: boolean; saved: PutFileResponse }> {
   const { root } = space;
   const { path, before } = write;
+  const page = write.undoes ? undefined : savedPage(root, path, text);
+  const content = page?.content ?? text;
   const file = contentFiles.path(root, path);
   const after = revisionOf(content);
   const folders = before ? [] : missingAbove(root, path);
@@ -119,11 +127,12 @@ async function writeText(
   await recorded(space, { ...write, after, ...(history && { history }), ...(folders.length && { folders }) }, () =>
     carryingGrants(root, file, async () => {
       makeFolders(root, folders);
+      if (page) await addPendingEntry(root, page.site, page.entry);
       noteKnown(root, file, content);
       applyStep(root, { path, before: before ?? null, after }, () => Buffer.from(content));
     }),
   );
-  return { undo: !before || history !== undefined };
+  return { undo: !before || history !== undefined, saved: { revision: after, dates: page?.dates } };
 }
 
 async function writeFolder(space: Space, write: Pick<DirectWrite, "operation" | "turn" | "path">) {
@@ -227,6 +236,7 @@ async function undoing(
     async () => {
       if (!before) {
         await recorded(space, undo, () => moveEntryToTrash(root, contentFiles.path(root, path)));
+        await forgetPendingPaths(root, path).catch(() => undefined);
         return removeEmpty(root, made);
       }
       const kept = history && (await historyVersion(root, path, history));

@@ -18,6 +18,7 @@ import {
   NEW_ENTRY_GUIDE,
   REFUSED_NEXT,
   type Reading,
+  SITE_PAGE_GUIDE,
 } from "./agentHost.ts";
 import type { ChatActivity } from "./chatProgress.ts";
 import type { WriteDocument } from "./directWrites.ts";
@@ -25,7 +26,7 @@ import { type EditorNotes, readEditorContext, type SandboxEditor } from "./edito
 import type { EditorSandbox } from "./editorSandbox.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import type { AgentScreen } from "./screen.ts";
-import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
+import { WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 
 export interface AssistantTurn {
   run(
@@ -78,7 +79,8 @@ const TABLE_GUIDE =
 const orList = (items: readonly string[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : items.join("");
 
-const refusal = (code: string) => `Request refused (${code}). No change was made.`;
+const refusal = (code: WorkAreaFailure, problems?: readonly string[]) =>
+  [`Request refused (${code}). No change was made.`, ...(problems ?? [REFUSED_NEXT[code]])].join("\n");
 
 export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
   const { backend, thread, turn, signal, activity, viewing } = deps;
@@ -101,9 +103,7 @@ export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
             activity?.tool(result);
             switch (result.kind) {
               case "refused":
-                return [refusal(result.code), ...(result.problems ?? [REFUSED_NEXT[result.code]])]
-                  .filter(Boolean)
-                  .join("\n");
+                return refusal(result.code, result.problems);
               case "staged": {
                 const rules = result.outside ? await notes?.rules(result.receipt.paths[0]) : "";
                 return changeOutcome(result) + (rules ?? "");
@@ -184,7 +184,7 @@ export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
                   write
                     ? "Each change there is made in the space as you call the tool, and the user can undo it. One on a file this thread already has changes waiting on waits with them for review. Each tool's answer says which: report what it says."
                     : "Changes wait for whole-thread review. Report what was staged, never claim to have kept or published it."
-                } Only the user can Keep or Discard. Markdown pages in publishing sites are read-only.`
+                } Only the user can Keep or Discard. ${SITE_PAGE_GUIDE}`
               : "This turn is read-only.",
             canEdit &&
               `Whatever the mode, a change to ${orList(waiting)} waits for the user to keep it. Propose one when they ask for it, and say in your reply that it waits. Until they keep a change to your instructions, follow them as the space has them.`,

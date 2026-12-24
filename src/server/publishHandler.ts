@@ -80,6 +80,18 @@ function refusalMessage(
   return key === undefined ? refusal.message : `The publisher refused the ${key} property. ${refusal.message}`;
 }
 
+/** What a publish needs to know of the changes waiting for review, since it
+ * writes to the page. */
+export interface WaitingChanges {
+  /** Whether one holds `path`. */
+  waits(path: string): Promise<boolean>;
+  /** Runs a write that no Keep or assistant's change can land in the middle
+   * of. It doesn't nest, and `waits` isn't asked inside it. */
+  alone<T>(write: () => Promise<T>): Promise<T>;
+}
+
+const NOTHING_WAITS: WaitingChanges = { waits: async () => false, alone: (write) => write() };
+
 type ParentResult =
   | { ok: true; id?: string; writeBacks?: PublishWriteBack[] }
   | { ok: false; message: string; status: 400 | 403 | 404 | 502 };
@@ -99,6 +111,7 @@ async function ensurePublishedParent(
   relativeFilePath: string,
   siteDir: string,
   canvasPictures: CanvasPictureStore,
+  waiting: WaitingChanges,
 ): Promise<ParentResult> {
   const parentPath = parentIndexPath(relativeFilePath, siteDir);
   if (!parentPath) return { ok: true };
@@ -112,11 +125,17 @@ async function ensurePublishedParent(
   if (contentFiles.exists(absolute)) {
     const { data } = readFrontmatter(contentFiles.readTextSync(absolute));
     if (typeof data.id === "string") return { ok: true, id: data.id };
+  } else if (await waiting.waits(sectionIndex)) {
+    return {
+      ok: false,
+      message: `Its section ${sectionIndex} waits for review. Keep or discard it first.`,
+      status: 400,
+    };
   } else {
     await writeFileAtomic(absolute, `# ${path.posix.basename(path.posix.dirname(parentPath))}\n`);
   }
 
-  const published = await runPublish(spaceRoot, publisher, sectionIndex, canvasPictures);
+  const published = await runPublish(spaceRoot, publisher, sectionIndex, canvasPictures, waiting);
   if (!published.ok) {
     return {
       ok: false,
@@ -139,6 +158,7 @@ export async function runPublish(
   publisher: PublisherConnection,
   relativeFilePath: string,
   canvasPictures: CanvasPictureStore,
+  waiting: WaitingChanges = NOTHING_WAITS,
 ): Promise<PublishResult> {
   // A publish writes the document's id back into it, so its path goes
   // through the write doorway, which refuses one under a dot-prefixed folder.
@@ -171,6 +191,15 @@ export async function runPublish(
   const target = resolveSiteForPath(spaceRoot, relativeFilePath);
   if (!target) {
     return { ok: false, message: "This document isn't inside a published site.", status: 400 };
+  }
+  // The write-back below would change the file the review was made against,
+  // and nobody could keep it any more.
+  if (await waiting.waits(relativeFilePath)) {
+    return {
+      ok: false,
+      message: "This page has changes waiting for review. Keep or discard them before publishing it.",
+      status: 400,
+    };
   }
 
   const isIndex = isNamed(path.posix.basename(relativeFilePath), "index.md");
@@ -213,7 +242,7 @@ export async function runPublish(
 
   const parent: ParentResult = isHomePage
     ? { ok: true }
-    : await ensurePublishedParent(spaceRoot, publisher, relativeFilePath, target.siteDir, canvasPictures);
+    : await ensurePublishedParent(spaceRoot, publisher, relativeFilePath, target.siteDir, canvasPictures, waiting);
   if (!parent.ok) return parent;
 
   // Images travel first, and the document carries references to them. A
@@ -274,24 +303,27 @@ export async function runPublish(
   //
   // Written over the file as it is now, not as it was read: the service
   // round trip takes seconds, and a save that landed meanwhile must survive.
-  const current = readCurrentDocument(filePath, raw);
   const writeBack = { id: result.document.id, pushed: result.document.updatedAt, date: seededDate };
-  const written = editFrontmatter(current.raw, { ...current.data, ...publishWriteBackKeys(current.data, writeBack) });
-  // Atomic, and deliberately not through the document-change bookkeeping:
-  // this write *is* the result of publishing, and queuing it would re-add
-  // the pending entry cleared just below, leaving the document permanently
-  // dirty. A torn write here is the costly one — `id` is the only link back
-  // to the published copy and cannot be recomputed locally.
-  await writeDocument(spaceRoot, filePath, written, { source: "published" });
+  const written = await waiting.alone(async () => {
+    const current = readCurrentDocument(filePath, raw);
+    const next = editFrontmatter(current.raw, { ...current.data, ...publishWriteBackKeys(current.data, writeBack) });
+    // Atomic, and deliberately not through the document-change bookkeeping:
+    // this write *is* the result of publishing, and queuing it would re-add
+    // the pending entry cleared just below, leaving the document permanently
+    // dirty. A torn write here is the costly one — `id` is the only link back
+    // to the published copy and cannot be recomputed locally.
+    await writeDocument(spaceRoot, filePath, next, { source: "published" });
 
-  // Clears whatever _queue.json entry got this document here — by `id`
-  // (an already-published document that was edited again) and by `path`
-  // (its first-ever publish, queued before it had an `id` to be keyed by).
-  // A file that changed during the publish is already ahead of what the
-  // service holds, so it stays pending, under the `id` it now has.
-  const siteRoot = contentFiles.path(spaceRoot, target.siteDir);
-  removePendingEntry(siteRoot, { id: existingId, path: relativeFilePath });
-  if (current.raw !== raw) addPendingEntry(siteRoot, { op: "publish", id: result.document.id });
+    // Clears whatever _queue.json entry got this document here — by `id`
+    // (an already-published document that was edited again) and by `path`
+    // (its first-ever publish, queued before it had an `id` to be keyed by).
+    // A file that changed during the publish is already ahead of what the
+    // service holds, so it stays pending, under the `id` it now has.
+    await removePendingEntry(spaceRoot, target.siteDir, { id: existingId, path: relativeFilePath });
+    if (current.raw !== raw)
+      await addPendingEntry(spaceRoot, target.siteDir, { op: "publish", id: result.document.id });
+    return next;
+  });
 
   return {
     ok: true,

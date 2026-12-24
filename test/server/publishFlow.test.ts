@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -228,6 +229,41 @@ async function space(files: Record<string, string | Buffer>): Promise<string> {
 }
 
 const siteFile = JSON.stringify({ id: "ste_1", slug: "blog", name: "Blog" });
+
+describe("publishing while changes wait for review", () => {
+  const files = { "blog/_site.json": siteFile, "blog/news/post.md": "# A post\n\nText\n" };
+  const holding = (held: string) => ({
+    waits: async (page: string) => page === held,
+    alone: <T>(write: () => Promise<T>) => write(),
+  });
+
+  it("refuses the page they hold, and a section page they make", async () => {
+    for (const held of ["blog/news/post.md", "blog/news/index.md"]) {
+      const root = await space(files);
+      const result = await runPublish(root, publisher(), "blog/news/post.md", pictures, holding(held));
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("review") });
+      expect(stub.documents).toEqual([]);
+      expect(existsSync(path.join(root, "blog/news/index.md"))).toBe(false);
+    }
+  });
+
+  it("writes back what the service answered with nothing else changing the space", async () => {
+    const root = await space(files);
+    const seen: boolean[] = [];
+    const page = path.join(root, "blog/news/post.md");
+    const waiting = {
+      waits: async () => false,
+      async alone<T>(write: () => Promise<T>) {
+        seen.push(readFileSync(page, "utf8").includes("pushed"));
+        return write();
+      },
+    };
+    expect((await runPublish(root, publisher(), "blog/news/post.md", pictures, waiting)).ok).toBe(true);
+    // Once for the section made on the way, once for the page.
+    expect(seen).toEqual([false, false]);
+    expect(readFileSync(page, "utf8")).toContain("pushed");
+  });
+});
 
 describe("publishing a document that embeds images", () => {
   it("uploads the images and sends a body naming where they landed", async () => {

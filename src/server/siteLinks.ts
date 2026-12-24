@@ -192,8 +192,9 @@ export async function queuePagesLinkingWithin(spaceRoot: string, folder: string)
     }
     if (!linksWithin) continue;
     const { data } = readFrontmatter(text);
-    addPendingEntry(
-      contentFiles.path(spaceRoot, target.siteDir),
+    await addPendingEntry(
+      spaceRoot,
+      target.siteDir,
       typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: page },
     );
   }

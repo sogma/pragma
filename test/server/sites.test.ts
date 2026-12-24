@@ -1,3 +1,5 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -13,7 +15,7 @@ import {
   resolveSiteForPath,
   updateSiteFile,
 } from "../../src/server/sites.ts";
-import { tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 
 // Site resolution over a real directory, since both resolvers read
@@ -277,7 +279,7 @@ describe("a damaged queue", () => {
   const written = (...ids: string[]) => `${JSON.stringify(entries(...ids), null, 2)}\n`;
   const saveOver = async (damaged: string) => {
     const root = await space({ "s/_queue.json": damaged });
-    addPendingEntry(path.join(root, "s"), { op: "publish", id: "doc_new" });
+    await addPendingEntry(root, "s", { op: "publish", id: "doc_new" });
     return queueIn(root, "s");
   };
 
@@ -305,9 +307,28 @@ describe("a damaged queue", () => {
     const root = await space({ "s/_queue.json": written("doc_a") });
     const file = path.join(root, "s/_queue.json");
     await chmod(file, 0);
-    expect(() => addPendingEntry(path.join(root, "s"), { op: "publish", id: "doc_new" })).toThrow();
+    await expect(addPendingEntry(root, "s", { op: "publish", id: "doc_new" })).rejects.toThrow();
     await chmod(file, 0o600);
     expect(await queueIn(root, "s")).toEqual(entries("doc_a"));
+  });
+});
+
+describe("a queue two processes change at once", () => {
+  it("loses no entry of either", async () => {
+    isolateConfig();
+    const root = tempSpace();
+    await mkdir(path.join(root, "s"));
+    const names = ["one", "two"];
+    const script = new URL("../support/queueWorker.ts", import.meta.url);
+    const workers = names.map((name) => fork(script, [root, "s", name, "20"], { execArgv: [] }));
+    const exited = workers.map((child) => once(child, "exit").then(([code]) => code));
+    await Promise.all(workers.map((child) => once(child, "message")));
+    for (const child of workers) child.send("start");
+    expect(await Promise.all(exited)).toEqual([0, 0]);
+    const ids = (await queueIn(root, "s")).map(({ id }: { id: string }) => id);
+    expect(ids.toSorted()).toEqual(
+      names.flatMap((name) => Array.from({ length: 20 }, (_, at) => `${name}-${at}`)).toSorted(),
+    );
   });
 });
 
@@ -325,7 +346,7 @@ describe("a queued path whose page was deleted", () => {
     });
 
     await rm(path.join(root, "s/posts"), { recursive: true });
-    forgetPendingPaths(root, "s/posts");
+    await forgetPendingPaths(root, "s/posts");
 
     expect(await queueIn(root, "s")).toEqual([
       { op: "publish", path: "s/posts-2/y.md" },
@@ -341,7 +362,7 @@ describe("a queued path whose page was deleted", () => {
     });
 
     await rm(path.join(root, "s/draft.md"));
-    forgetPendingPaths(root, "s/draft.md");
+    await forgetPendingPaths(root, "s/draft.md");
 
     expect(existsSync(path.join(root, "s/_queue.json"))).toBe(false);
   });

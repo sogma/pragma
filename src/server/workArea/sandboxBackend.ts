@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
-import { isHiddenName, isNamed } from "../../protocol/entryName.ts";
-import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
-import { basenameOf, dirnameOf, formatRootedPath, isLibraryId, isWithin } from "../../protocol/rootedPath.ts";
+import { isHiddenName } from "../../protocol/entryName.ts";
+import { formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { noteKept, recordKeptChange } from "../history.ts";
-import { resolveSiteForPath } from "../sites.ts";
+import { savedPage } from "../saveDocument.ts";
+import {
+  addPendingEntry,
+  hasPendingEntry,
+  type PendingEntry,
+  resolveSiteForPath,
+  withdrawPendingEntry,
+} from "../sites.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
 import { withoutContentView } from "./contentView.ts";
-import { applyStep, type KeepStep, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
+import { applyStep, type KeepStep, type KeptPage, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
 import { fileHash, type Intent, type Journal, type JournalEvent, openJournal } from "./sandboxJournal.ts";
 import { assertSandboxId, assertSandboxPath, createSandboxStore, validateSandboxFiles } from "./sandboxStore.ts";
 import { type PendingSet, type SpaceEntry, type SpaceFS, WorkAreaError } from "./spaceFS.ts";
@@ -78,24 +84,36 @@ function eachFile(operation: Operation, visit: (entry: SpaceEntry) => void) {
   }
 }
 
-// A site save stamps dates into the final bytes and changes the publish
-// queue. Recheck at Keep since a site can appear during review.
-function checkSitePage(spaceRoot: string, path: string, sites: readonly string[] = []) {
-  if (!isMarkdownFile(path)) return;
-  check(
-    !sites.some((site) => isWithin(site, path)) && !resolveSiteForPath(spaceRoot, path),
-    "denied",
-    "Site documents require publishing support",
-  );
+const isHash = (state: string | null): state is string => state !== null && state !== "directory";
+
+function queueEntry({ path }: KeepStep, { id }: KeptPage): PendingEntry {
+  return id === undefined ? { op: "publish", path } : { op: "publish", id };
 }
 
-function checkPublishing(spaceRoot: string, steps: readonly KeepStep[]) {
-  const sites = steps
-    .filter(({ path, after }) => after && after !== "directory" && isNamed(basenameOf(path), SITE_FILENAME))
-    .map(({ path }) => dirnameOf(path));
-  for (const { path, before, after } of steps) {
-    if (before !== "directory" && after !== "directory") checkSitePage(spaceRoot, path, sites);
-  }
+// Each page of a site gets its dates now, as text the store holds, so a Keep
+// finished after a crash writes the same ones. Which site it is in is asked
+// here too, since one can appear during review.
+//
+// A page that goes would have to be taken off the site as well.
+function withPages(spaceRoot: string, steps: readonly KeepStep[], store: Store, sandboxId: string): KeepStep[] {
+  const now = new Date();
+  return steps.map((step) => {
+    const { path, before, after } = step;
+    if (after === null && isHash(before) && isMarkdownFile(path))
+      check(!resolveSiteForPath(spaceRoot, path), "denied", "A site's page can't be moved or deleted from a review");
+    if (!isHash(after) || !isMarkdownFile(path)) return step;
+    const text = Buffer.from(store.read(sandboxId, after)).toString("utf8");
+    const saved = savedPage(spaceRoot, path, text, now);
+    if (!saved) return step;
+    const { content, site, entry } = saved;
+    const page: KeptPage = {
+      reviewed: after,
+      site,
+      ...(entry.id !== undefined && { id: entry.id }),
+      ...(hasPendingEntry(spaceRoot, site, entry) && { queued: true }),
+    };
+    return { path, before, after: store.install(sandboxId, Buffer.from(content)), page };
+  });
 }
 
 function loadVersions(store: Store, journal: Journal) {
@@ -201,7 +219,12 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     if (intent.completed) verifyProgress(scanKept(spaceRoot, true), intent);
     for (let index = intent.completed; index < steps.length; index++) {
       verifyRoot();
-      applyStep(spaceRoot, steps[index], (hash) => store.source(set.sandboxId, hash));
+      const step = steps[index];
+      if (step.page) {
+        await addPendingEntry(spaceRoot, step.page.site, queueEntry(step, step.page));
+        onBoundary?.("queued");
+      }
+      applyStep(spaceRoot, step, (hash) => store.source(set.sandboxId, hash));
       onBoundary?.("applied");
       append(journal, set, previous, { kind: "progress", decisionId, index });
       intent.completed++;
@@ -219,10 +242,14 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     const data = (file?: SpaceEntry) => (file?.kind === "file" ? fileData(journal.tree, file) : undefined);
     const files = steps
       .filter(({ before, after }) => before !== "directory" && after !== "directory")
-      .map(({ path }) => {
+      .map(({ path, after, page }) => {
         const change = journal.tree.pending.get(set.threadId)?.changes.get(path);
         check(change, "storage", "Missing Keep entry");
-        return { file: contentFiles.path(spaceRoot, path), before: data(change.base), after: data(change.after) };
+        return {
+          file: contentFiles.path(spaceRoot, path),
+          before: data(change.base),
+          after: page && after ? store.source(set.sandboxId, after) : data(change.after),
+        };
       });
     for (const { file, after } of files) noteKept(spaceRoot, file, after);
     for (const { file, before, after } of files) {
@@ -235,16 +262,20 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   // where the Keep stopped. Returns false for one that had finished.
   //
   // Each step takes back only what the Keep itself wrote. A file changed
-  // since by anything else keeps that change.
-  function undoKeep(): boolean {
+  // since by anything else keeps that change, and a page its place in the queue.
+  async function undoKeep(): Promise<boolean> {
     const journal = replay();
     const { intent } = journal;
     if (!intent) return false;
     const { set, previous, decisionId, steps, completed } = intent;
-    for (const { path, before, after } of steps.slice(0, completed + 1).reverse()) {
+    for (const step of steps.slice(0, completed + 1).reverse()) {
+      const { path, before, after, page } = step;
       verifyRoot();
       try {
         applyStep(spaceRoot, { path, before: after, after: before }, (hash) => store.source(set.sandboxId, hash));
+        // A page left in the queue is only sent again as it is.
+        if (page && !page.queued)
+          await withdrawPendingEntry(spaceRoot, page.site, queueEntry(step, page)).catch(() => undefined);
       } catch (error) {
         if (!(error instanceof WorkAreaError)) throw error;
         check(error.code !== "storage", "conflict", `An interrupted Keep can't be undone: can't write "${path}"`);
@@ -259,7 +290,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       await finish(journal, intent);
     } catch {
       const path = intent.steps[intent.completed]?.path;
-      if (!undoKeep()) return;
+      if (!(await undoKeep())) return;
       throw new WorkAreaError("conflict", `Couldn't write ${path ? `"${path}"` : "every file"}, so nothing was kept`);
     }
   }
@@ -274,7 +305,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         // Undone below.
       }
     }
-    undoKeep();
+    await undoKeep();
   }
 
   function replay() {
@@ -402,10 +433,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       const op = state.operations[prior.operations.length];
       let event: JournalEvent;
       if (op) {
-        for (const { path, after } of op.changes) {
-          assertSandboxPath(path);
-          if (!hostDir && op.by.kind !== "user" && after?.kind === "file") checkSitePage(spaceRoot, path);
-        }
+        for (const { path } of op.changes) assertSandboxPath(path);
         validateSandboxFiles(pendingFiles(tree, set.sandboxId));
         eachFile(op, (file) => {
           const installed = store.install(set.sandboxId, fileData(tree, file));
@@ -446,7 +474,6 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         check(!holder || holder === set.threadId, "owned", "Another thread owns this path");
         check(!holder, "conflict", "This file has changes waiting for review");
         assertSandboxPath(path);
-        if (!hostDir) checkSitePage(spaceRoot, path);
         const entry = current.backend.kept().stat(path, expected === undefined ? "as-spelled" : "literal");
         check(entry?.revision === expected, "conflict", "The file changed");
         try {
@@ -506,9 +533,9 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         const { set, version } = review;
         const decisionId = randomUUID();
         if (action === "keep") {
-          const steps = planSteps(kept, contents(draft.kept(), tree));
-          preflightSteps(spaceRoot, steps);
-          if (!hostDir) checkPublishing(spaceRoot, steps);
+          const planned = planSteps(kept, contents(draft.kept(), tree));
+          preflightSteps(spaceRoot, planned);
+          const steps = withPages(spaceRoot, planned, store, set.sandboxId);
           append(journal, set, version, { kind: "intent", decisionId, steps });
           onBoundary?.("intent");
           await keep(journal, { set, previous: version, decisionId, steps, completed: 0 });

@@ -1,16 +1,16 @@
 // Writing a document, and the publishing bookkeeping every write of one
 // owes the site it sits in.
 
+import { isSpaceSkillAddress } from "../protocol/agentsAddress.ts";
 import type { PutFileResponse, SavedDocumentDates } from "../protocol/api.ts";
 import { appletCodeChanged } from "../protocol/appletNode.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
-import { editFrontmatter, isPrivate, parseFrontmatter } from "../protocol/frontmatter.ts";
+import { editFrontmatter, isPrivate, readFrontmatter } from "../protocol/frontmatter.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
-import { contentFiles } from "./contentFiles.ts";
 import { grantPath, remapGrantHash } from "./grants.ts";
 import { type HistoryChange, noteKnown, writeDocument } from "./history.ts";
 import { readFlowFile } from "./readFlowFile.ts";
-import { addPendingEntry, resolveSiteForPath } from "./sites.ts";
+import { addPendingEntry, type PendingEntry, resolveSiteForPath } from "./sites.ts";
 import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
 
 /** Writes `content` over the document at `filePath`, carrying a flow's
@@ -54,11 +54,46 @@ export async function carryingGrants(spaceRoot: string, filePath: string, write:
   await remapGrantHash(spaceRoot, grantPath(spaceRoot, filePath), from, to);
 }
 
+/** What saving a page of a site comes to: its text with the dates in it, and
+ * the entry its site's queue owes it. */
+export interface SavedPage {
+  content: string;
+  dates: SavedDocumentDates;
+  /** The site's folder, space-relative. */
+  site: string;
+  entry: PendingEntry;
+}
+
 /** The publishing bookkeeping a changed document owes: an eligible `.md`
- * (not private, inside a site) is queued for republish and its
- * `created`/`updated` dates stamped in place; best-effort. Every path that
- * changes a document calls it, except the post-publish frontmatter
- * write-back (publishHandler.ts), which would re-queue what it just cleared.
+ * (not private, inside a site) is queued for republish and has its
+ * `created`/`updated` dates set. Undefined for any other document, one whose
+ * frontmatter doesn't parse among them. Changes nothing itself, so a caller
+ * can record what it is about to write. */
+export function savedPage(
+  spaceRoot: string,
+  relativePath: string,
+  content: string,
+  now = new Date(),
+): SavedPage | undefined {
+  if (!isMarkdownFile(relativePath) || isSpaceSkillAddress(relativePath)) return undefined;
+  const { data, error } = readFrontmatter(content);
+  if (error !== undefined || isPrivate(data)) return undefined;
+  const target = resolveSiteForPath(spaceRoot, relativePath);
+  if (!target) return undefined;
+  const updated = now.toISOString();
+  const dates = { created: typeof data.created === "string" ? data.created : updated, updated };
+  return {
+    content: editFrontmatter(content, { ...data, ...dates }),
+    dates,
+    site: target.siteDir,
+    entry: typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: relativePath },
+  };
+}
+
+/** Does that bookkeeping for a document just written, best-effort. Every path
+ * that changes a document calls it, except one that writes the dates along
+ * with its own text, and the post-publish frontmatter write-back
+ * (publishHandler.ts), which would re-queue what it just cleared.
  *
  * The dates and stamped content come back so a caller's working copy folds
  * them in — or its next autosave erases them — and so the revision names the
@@ -68,26 +103,13 @@ export async function recordDocumentChange(
   { filePath, relativePath }: { filePath: string; relativePath: string },
   content: string,
 ): Promise<{ dates: SavedDocumentDates; content: string } | undefined> {
-  if (!isMarkdownFile(filePath)) return undefined;
-
   try {
-    const { data } = parseFrontmatter(content);
-    if (isPrivate(data)) return undefined;
-
-    const target = resolveSiteForPath(spaceRoot, relativePath);
-    if (!target) return undefined;
-
-    addPendingEntry(
-      contentFiles.path(spaceRoot, target.siteDir),
-      typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: relativePath },
-    );
-
-    const now = new Date().toISOString();
-    const created = typeof data.created === "string" ? data.created : now;
-    const stamped = editFrontmatter(content, { ...data, created, updated: now });
-    noteKnown(spaceRoot, filePath, stamped);
-    await writeFileAtomic(filePath, stamped);
-    return { dates: { created, updated: now }, content: stamped };
+    const page = savedPage(spaceRoot, relativePath, content);
+    if (!page) return undefined;
+    await addPendingEntry(spaceRoot, page.site, page.entry);
+    noteKnown(spaceRoot, filePath, page.content);
+    await writeFileAtomic(filePath, page.content);
+    return { dates: page.dates, content: page.content };
   } catch {
     // best-effort only — the write this follows already succeeded
     return undefined;

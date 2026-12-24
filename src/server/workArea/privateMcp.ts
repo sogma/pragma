@@ -28,6 +28,7 @@ import {
   NEW_ENTRY_GUIDE,
   REFUSED_NEXT,
   RULES_NOT_IN_FORCE,
+  SITE_PAGE_GUIDE,
   workingPassages,
 } from "./agentHost.ts";
 
@@ -97,11 +98,7 @@ function answer(result: CommandResult, shown: readonly string[]) {
       return [result.path, ...(result.needs ?? [])].every(relative) ? refuse(changeOutcome(result)) : failed();
     case "refused": {
       if (result.problems?.length) return refuse(result.problems.join("\n"));
-      const next = REFUSED_NEXT[result.code];
-      if (next) return refuse(next);
-      if (result.code === "unavailable") return refuse("The requested entry is unavailable.");
-      if (result.code === "storage") return failed();
-      return refuse("The editor does not allow this action.");
+      return result.code === "storage" ? failed() : refuse(REFUSED_NEXT[result.code]);
     }
   }
 }
@@ -222,7 +219,7 @@ function tools(
     mcp.registerTool(
       "propose_edits",
       {
-        description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${CANVAS_GUIDE} ${running}`,
+        description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${SITE_PAGE_GUIDE} ${CANVAS_GUIDE} ${running}`,
         inputSchema: inputs.propose_edits,
       },
       (args, { signal }) => run({ name: "propose_edits", arguments: args }, signal),
@@ -230,7 +227,7 @@ function tools(
     mcp.registerTool(
       "propose_edit_file",
       {
-        description: `Replace a whole document, ${place}, to rewrite most of it; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${running}`,
+        description: `Replace a whole document, ${place}, to rewrite most of it; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${SITE_PAGE_GUIDE} ${running}`,
         inputSchema: inputs.propose_edit_file,
       },
       (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),

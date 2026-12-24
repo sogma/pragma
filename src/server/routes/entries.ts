@@ -497,7 +497,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
           if (!isPrivate(data) && typeof data.id === "string") {
             const relativePagePath = path.relative(spaceRoot, movedPage).split(path.sep).join("/");
             const target = resolveSiteForPath(spaceRoot, relativePagePath);
-            if (target) addPendingEntry(contentFiles.path(spaceRoot, target.siteDir), { op: "publish", id: data.id });
+            if (target) await addPendingEntry(spaceRoot, target.siteDir, { op: "publish", id: data.id });
           }
         }
       } catch {
@@ -538,8 +538,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
         if (isPrivate(data)) continue;
         const target = resolveSiteForPath(spaceRoot, rewrittenPath);
         if (!target) continue;
-        addPendingEntry(
-          contentFiles.path(spaceRoot, target.siteDir),
+        await addPendingEntry(
+          spaceRoot,
+          target.siteDir,
           typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: rewrittenPath },
         );
       } catch {
@@ -625,7 +626,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
       // reaches both.
       const resolved = await requirePublisher(publisherId);
       const unpublished = resolved.ok ? (await deleteSogmaDocument(resolved.publisher, id)).ok : false;
-      if (unpublished) removePendingEntry(contentFiles.path(spaceRoot, siteDir), { id });
+      if (unpublished) await removePendingEntry(spaceRoot, siteDir, { id });
       else pendingUnpublish++;
     }
 

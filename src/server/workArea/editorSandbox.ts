@@ -337,6 +337,14 @@ export function createEditorSandbox(spaceRoot: string) {
     writeKept,
     settleKeep,
     wholeKeeps,
+    /** Whether a change waiting for review holds `path`. */
+    waits(path: string): Promise<boolean> {
+      return store.locked(async () => [...selection(journal().tree).keys()].some((held) => overlaps(held, path)));
+    },
+    /** Runs a write of the host's own with the space's lock held. */
+    alone<T>(write: () => Promise<T>): Promise<T> {
+      return store.locked(write);
+    },
     backend,
     spaceId,
     sandboxId: selected,
@@ -355,7 +363,7 @@ export function createEditorSandbox(spaceRoot: string) {
         return {
           setId,
           text: base ? new TextDecoder().decode(store.read(selected, fileHash(base))) : null,
-          outdated: hash !== (base && fileHash(base)) && !(written && hash === fileHash(written)),
+          outdated: hash !== (base && fileHash(base)) && !(written && hash === written),
         };
       });
     },

@@ -11,8 +11,9 @@ const ASK_MS = 25_000;
 const REMEMBERED = 100;
 
 /** What a write means to the host: its checks, and the write itself with the
- * text the window's own copy of the file came to. */
-export interface PaneWrite<T> {
+ * text the window's own copy of the file came to. `saved` answers the window,
+ * since the file can hold more than it sent: a site page's dates. */
+export interface PaneWrite<T extends { saved: PutFileResponse }> {
   check(): Promise<void>;
   save(content: string): Promise<T>;
 }
@@ -23,7 +24,7 @@ interface Handed {
   /** The window is making the change, and is not asked again. */
   taken: boolean;
   answer(said: HandedAnswer): Promise<void>;
-  save(content: string): Promise<void>;
+  save(content: string): Promise<PutFileResponse>;
 }
 
 export type PaneWrites = ReturnType<typeof createPaneWrites>;
@@ -39,14 +40,14 @@ const refusal = (code: "busy" | "conflict" | "closed", message: string) => new W
 export function createPaneWrites({ answerMs = ANSWER_MS, askMs = ASK_MS } = {}) {
   const waiting = new Map<string, Handed>();
   const asks = new Map<string, () => void>();
-  const saved = new Map<string, string>();
+  const saved = new Map<string, { sent: string; answer: PutFileResponse }>();
 
   const nextFor = (page: string) =>
     [...waiting.values()].find((handed) => handed.page === page && !handed.taken)?.write;
 
   /** Answers what `write.save` did, or undefined when the window doesn't have
    * the file open. Never call it holding the space's lock. */
-  async function hand<T>(
+  async function hand<T extends { saved: PutFileResponse }>(
     page: string,
     write: HandedWrite,
     { check: allowed, save }: PaneWrite<T>,
@@ -85,9 +86,10 @@ export function createPaneWrites({ answerMs = ANSWER_MS, askMs = ASK_MS } = {}) 
         clearTimeout(timer);
         try {
           const result = await save(content);
-          saved.set(operation, revisionOf(content));
+          saved.set(operation, { sent: revisionOf(content), answer: result.saved });
           for (const old of saved.keys()) if (saved.size > REMEMBERED) saved.delete(old);
           resolve(result);
+          return result.saved;
         } catch (error) {
           reject(error);
           throw error;
@@ -134,18 +136,17 @@ export function createPaneWrites({ answerMs = ANSWER_MS, askMs = ASK_MS } = {}) 
     /** Saves what a pane made of a write it took. The same save sent again,
      * its answer lost on the way, gets the same answer. */
     async save(operation: string, path: string, content: string): Promise<PutFileResponse> {
-      const revision = revisionOf(content);
-      if (saved.get(operation) === revision) return { revision };
+      const before = saved.get(operation);
+      if (before?.sent === revisionOf(content)) return before.answer;
       const handed = waiting.get(operation);
       check(handed?.write.path === path, "conflict", "This change is no longer waiting to be saved");
       try {
-        await handed.save(content);
+        return await handed.save(content);
       } catch {
         // The window takes a conflict as final, and anything else as a save
         // to send again.
         throw refusal("conflict", "The change wasn't saved");
       }
-      return { revision };
     },
   };
 }
