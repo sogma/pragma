@@ -87,6 +87,7 @@ import {
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachmentPassage, PASSAGE_CHARS } from "./chatAttachments.ts";
+import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { deferredChatTools } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
@@ -217,6 +218,12 @@ const REASONING_OUTPUT_TOKENS = 64_000;
 // themselves, never on the whole request: some servers that speak that
 // provider's API refuse the request-wide field.
 const CACHE_TO_HERE = { anthropic: { cacheControl: { type: "ephemeral" } } } satisfies ModelMessage["providerOptions"];
+
+const passageInputs = {
+  query: z.string().optional(),
+  offset: z.number().int().nonnegative().optional(),
+  length: z.number().int().positive().max(PASSAGE_CHARS).optional(),
+};
 
 // A step's messages carry into the next step, so the mark moves with the last
 // one: a request takes four, and marks left behind would crowd out the newest.
@@ -972,6 +979,8 @@ export interface ChatTurn {
   chatImages?: ChatImages;
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
+  /** First appended note in each history message, by message index and character offset. */
+  noteStarts?: ReadonlyMap<number, number>;
   attachmentNames?: readonly string[];
   fileText?: (name: string) => string | undefined;
   /** The thread's web pages; without them the assistant reads none. */
@@ -1066,6 +1075,7 @@ export async function runChatOn(
     chatImages,
     addedPictures = [],
     attached = [],
+    noteStarts,
     attachmentNames = [],
     fileText = () => undefined,
     pages,
@@ -1203,10 +1213,10 @@ export async function runChatOn(
   // seen by the name the thread keeps it under rather than by a path.
   const lookedAtChatImages: string[] = [];
   const chatImageNames = chatImages?.names ?? [];
-  const attachmentTools: ToolSet = {};
+  const threadTools: ToolSet = {};
   if (chatImages && chatImageNames.length > 0) {
     const kept = chatImages;
-    attachmentTools.look_at_chat_image = tool({
+    threadTools.look_at_chat_image = tool({
       description: "View a whole thread image only when its contents matter. Look again on later turns if needed.",
       inputSchema: z.object({
         name: z.enum(chatImageNames as [string, ...string[]]).describe("Exact thread image name"),
@@ -1235,22 +1245,38 @@ export async function runChatOn(
   }
 
   if (attachmentNames.length) {
-    attachmentTools.read_chat_attachment = tool({
+    threadTools.read_chat_attachment = tool({
       description:
         "Read a thread attachment by name and optional heading or anchor. Query is literal and case-sensitive. " +
         "Character offsets start at zero in the file or section. Continue at next without query.",
       inputSchema: z.object({
         name: z.string(),
         section: z.string().optional(),
-        query: z.string().optional(),
-        offset: z.number().int().nonnegative().optional(),
-        length: z.number().int().positive().max(PASSAGE_CHARS).optional(),
+        ...passageInputs,
       }),
       execute: async ({ name, ...passage }) => {
         const text = attachmentNames.includes(name) ? fileText(name) : undefined;
         if (text === undefined) throw new Error("No readable attachment by that name in this thread.");
         readerActivity?.read();
         return attachmentPassage(name, text, passage);
+      },
+    });
+  }
+
+  const previous = compactHistory(history, noteStarts);
+  if (previous.replies.size) {
+    threadTools.read_chat_reply = tool({
+      description:
+        "Read a previewed reply by number or search the full replies with an exact, case-sensitive query. " +
+        "Check omitted details before quoting. To continue, pass reply and set offset to next without query.",
+      inputSchema: z.object({
+        reply: z.number().int().positive().optional(),
+        ...passageInputs,
+      }),
+      execute: async (input) => {
+        const result = replyPassage(previous.replies, input);
+        readerActivity?.read();
+        return result;
       },
     });
   }
@@ -2374,7 +2400,10 @@ export async function runChatOn(
       { type: "text" as const, text: caption },
       { type: "file" as const, mediaType, data },
     ]);
-    return [...history, { role: "user", content: content.length > 0 ? [{ type: "text", text }, ...content] : text }];
+    return [
+      ...previous.messages,
+      { role: "user", content: content.length > 0 ? [{ type: "text", text }, ...content] : text },
+    ];
   }
 
   // The reply, and what it read for the thread to show. The connected tools
@@ -2396,7 +2425,7 @@ export async function runChatOn(
         (offered) => prompt(connected, offered),
         {
           ...reading,
-          ...attachmentTools,
+          ...threadTools,
           ...specTools,
           ...(web && { read_webpage: web.read_webpage }),
           ...writing,

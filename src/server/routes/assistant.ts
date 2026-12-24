@@ -521,7 +521,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         runChatTurn(
           spaceRoot,
           { ...body, turn, attached },
-          async ({ history, images, addedPictures, attachmentNames, fileText, pages, scope, allowed }) => {
+          async ({ history, noteStarts, images, addedPictures, attachmentNames, fileText, pages, scope, allowed }) => {
             const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
             const place = { thread: body.thread, turn };
             activity = startChatActivity(spaceRoot, editorSandbox, place, signal, undefined, () =>
@@ -564,6 +564,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
               tabs: parseOpenTabs(spaceRoot, body.tabs),
               chatImages: images,
               addedPictures,
+              noteStarts,
               attachmentNames,
               attached,
               fileText,

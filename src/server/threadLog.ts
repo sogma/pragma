@@ -728,13 +728,19 @@ export function modelHistory(
   events: readonly ThreadEvent[],
   linkTo: (rootedPath: string) => string | undefined = () => undefined,
   fileText: (name: string) => string | undefined = () => undefined,
+  noteStarts?: Map<number, number>,
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
   const writes = spaceWrites(events);
   const carded = new Set<string>();
   const note = (text: string) => {
-    const last = history[history.length - 1];
-    if (last?.role === "assistant") history[history.length - 1] = { ...last, content: `${last.content}\n\n${text}` };
+    const index = history.length - 1;
+    const last = history[index];
+    if (last?.role !== "assistant") return;
+    // Keep every outcome visible even if the reply gets a preview. The
+    // model can write parenthesized text too, so record the first boundary.
+    if (noteStarts && !noteStarts.has(index)) noteStarts.set(index, last.content.length);
+    history[index] = { ...last, content: `${last.content}\n\n${text}` };
   };
   for (const event of events) {
     switch (event.type) {

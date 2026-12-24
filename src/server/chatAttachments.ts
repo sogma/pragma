@@ -44,8 +44,7 @@ export function attachmentReference(name: string, text: string): string {
   return `Thread attachment "${name}" (${text.length} characters).${sectionIndex(name, text)}`;
 }
 
-interface Passage {
-  section?: string;
+export interface TextPassage {
   query?: string;
   offset?: number;
   length?: number;
@@ -54,7 +53,7 @@ interface Passage {
 export function attachmentPassage(
   name: string,
   text: string,
-  { section, query, offset = 0, length = query ? 2_000 : PASSAGE_CHARS }: Passage,
+  { section, ...passage }: TextPassage & { section?: string },
 ) {
   if (section) {
     const outline = attachmentOutline(name, text);
@@ -62,6 +61,10 @@ export function attachmentPassage(
     if (!part) throw new Error("No such section. Try a literal query or a character offset.");
     text = sectionText(outline, part);
   }
+  return textPassage(text, passage);
+}
+
+export function textPassage(text: string, { query, offset = 0, length = query ? 2_000 : PASSAGE_CHARS }: TextPassage) {
   if (offset > text.length) throw new Error(`This text is only ${text.length} characters long.`);
   if (query && query.length > length) throw new Error("The query must fit within the requested passage.");
   const match = query ? text.indexOf(query, offset) : offset;

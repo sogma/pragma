@@ -89,6 +89,8 @@ In the local editor, **Generate Text** can use Claude Code and Codex with a sepa
 
 To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted tools. The assistant can load omitted tools during the reply, which can add a model call.
 
+In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
+
 Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups, including in existing threads, the assistant gets a reference and can request passages by heading, page, exact text or character range. Each read can add a model call. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
 
 For Flows, turn on **Settings → Advanced → Show Console** to see token counts by generation and run. Totals include model calls made to search for context. For a final request with text alone, the Console also estimates how the input divides among instructions, prompt and context by their share of the text. The estimate never adds to the total.

@@ -334,6 +334,7 @@ export interface ChatImages {
  * turn names them, so a client can't widen what a thread may change. */
 export interface ChatTurnLog {
   history: ChatMessage[];
+  noteStarts: ReadonlyMap<number, number>;
   images: ChatImages;
   addedPictures: string[];
   attachmentNames: string[];
@@ -493,8 +494,11 @@ export async function runChatTurn(
     const currentScope = threadScope([...events, ...started]);
     let response: ChatResponse;
     try {
+      const noteStarts = new Map<number, number>();
+      const history = modelHistory(events, linkTo, fileText, noteStarts);
       response = await run({
-        history: modelHistory(events, linkTo, fileText),
+        history,
+        noteStarts,
         images,
         addedPictures: chatAddedPictures([...events, asked]),
         attachmentNames: [...readable].filter((name) => texts.has(name)),
