@@ -99,6 +99,36 @@ describe("finding and reading files", () => {
     expect(denied).not.toContain("Zoom.md");
   });
 
+  it("returns a fresh root listing after a denied request with explicit page defaults", async () => {
+    const fixture = await assistantFixture(
+      Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`Scene ${i} ${"x".repeat(60)}.md`, "Draft."])),
+    );
+    const grants = fixture.grants.current;
+    const list = call("list_space_files");
+    const first = call("list_space_files", { folder: "", from: 1, inventory: false });
+    const { answers } = await ask(fixture, [
+      list,
+      first,
+      {
+        ...first,
+        before: () => {
+          fixture.grants.current = undefined;
+        },
+      },
+      {
+        ...list,
+        before: () => {
+          fixture.grants.current = grants;
+        },
+      },
+    ]);
+    expect(answers[0]).toContain("Scene 0");
+    expect(answers[1]).toMatch(/same text.*for this page/i);
+    expect(answers[2]).toContain("Request refused (denied)");
+    expect(answers[3]).toBe(answers[0]);
+    expect(fixture.activity.listed).toHaveBeenCalledTimes(3);
+  });
+
   it("previews an open folder and numbers the remaining names after rechecking privacy", async () => {
     const shot = (n: number) => `Shot ${n} ${"x".repeat(100)}.md`;
     const fixture = await assistantFixture({

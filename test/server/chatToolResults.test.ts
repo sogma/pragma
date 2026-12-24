@@ -30,6 +30,34 @@ it("keeps parallel results paired with their calls and only shortens identical r
   expect(results[2].output).toEqual({ type: "text", value: text });
 });
 
+it("matches listing defaults only for the same folder, entry position and inventory mode", () => {
+  const inputs = [
+    { folder: "Notes", from: 4, inventory: false },
+    { folder: "Notes" },
+    { folder: "Notes", from: 4, inventory: true },
+    { folder: "lib:notes/", from: 4 },
+    { from: 4, folder: "Notes" },
+  ];
+  const calls: ToolCallPart[] = inputs.map((input, i) => ({
+    type: "tool-call",
+    toolCallId: String(i),
+    toolName: "list_space_files",
+    input,
+  }));
+  const results = calls.map(result);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const original = structuredClone(messages);
+  const [, reply] = compactToolResults(messages, messages);
+  expect(reply.content).toEqual([
+    ...results.slice(0, -1),
+    { ...results.at(-1), output: { type: "text", value: expect.stringMatching(/same text.*for this page/i) } },
+  ]);
+  expect(messages).toEqual(original);
+});
+
 it("shares whole reads and matching ranges of the open file in the order parallel results appear", () => {
   const current: ToolCallPart = { type: "tool-call", toolCallId: "a", toolName: "read_current_document", input: {} };
   const file = call("b", "one.md");

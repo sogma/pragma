@@ -2999,6 +2999,8 @@ describe("runChatOn", () => {
             tail.from = Number(/same folder, from (\d+), inventory=true/.exec(toolOutput(model, 2))?.[1]);
           },
         },
+        { toolCall: { name: "list_space_files", input: { folder, inventory: true, from: 1 } } },
+        { toolCall: { name: "list_space_files", input: { folder, inventory: false } } },
         { text: "Done." },
       ]);
       await runChatOn(model, spaceRoot, { view: "none" }, [], "Show the reports.", {
@@ -3020,6 +3022,7 @@ describe("runChatOn", () => {
       const all = [inventory, toolOutput(model, 3)].join("\n");
       expect(all).not.toContain("hidden.md");
       expect([...all.matchAll(/^Reports\/(.+?\.md) \(link /gm)].map(([, name]) => name)).toEqual(names);
+      for (const step of [4, 5]) expect(toolOutput(model, step)).toMatch(/same text.*for this page/i);
     });
 
     it("hands the model a document, a folder's list, a thread's text file and each image with the message", async () => {

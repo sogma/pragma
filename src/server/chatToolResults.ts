@@ -50,6 +50,9 @@ function skillRequest(skill: string, file?: string) {
 
 function readRequest({ toolName: name, input }: ToolCallPart, documents: ReturnType<typeof createDocumentReads>) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { key: readKey(name, input) };
+  if (name === "list_space_files") {
+    return { key: readKey(name, { folder: "", from: 1, inventory: false, ...input }), target: "page" };
+  }
   if (name === "read_skill" && "skill" in input && typeof input.skill === "string") {
     const file = "file" in input ? input.file : undefined;
     const fields = Object.keys(input).length;
