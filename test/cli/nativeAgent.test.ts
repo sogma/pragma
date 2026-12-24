@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { nativeAgent } from "../../src/cli/nativeAgent.ts";
@@ -76,18 +76,18 @@ describe.skipIf(process.platform !== "linux")("AppImage agent approval", () => {
     expect(second.fingerprint).toBe(first.fingerprint);
     expect(second.command.env.PATH).toBe(bin);
     expect(second.launch(home)).toMatchObject({ executable: node, args: [adapter], env: { PATH: bin } });
-    vi.stubEnv("PATH", [process.env.PATH, home].join(delimiter));
-    expect(find().fingerprint).not.toBe(second.fingerprint);
+    expect(second.build).toBe(first.build);
   });
 
-  it("requires approval again if the image, executable, adapter or CLI changes", () => {
+  it("keeps the approval across updates to the image, executable, adapter and CLI", () => {
     const { mount, image, bin } = appImageFixture();
     const { find, node, adapter } = mount("app");
-    for (const file of [image, node, adapter, join(bin, "codex")]) {
-      const before = find().fingerprint;
-      writeFileSync(file, "replacement");
-      expect(find().fingerprint).not.toBe(before);
-    }
+    const before = find();
+    for (const file of [image, node, adapter]) writeFileSync(file, "replacement");
+    expect(find()).toMatchObject({ fingerprint: before.fingerprint, build: before.build });
+    writeFileSync(join(bin, "codex"), "replacement");
+    expect(find().fingerprint).toBe(before.fingerprint);
+    expect(find().build).not.toBe(before.build);
   });
 
   it("rejects an image inside a registered space even when the mount is outside", () => {
@@ -108,15 +108,12 @@ describe.skipIf(process.platform !== "linux")("AppImage agent approval", () => {
     expect(find).toThrow("The AppImage adapter moved");
   });
 
-  it("keeps the usual path checks when an unrelated installation inherits AppRun's environment", () => {
+  it("keeps an unrelated installation's own search path when it inherits AppRun's environment", () => {
     const { mount, home } = appImageFixture();
     vi.stubEnv("APPIMAGE", join(home, "unrelated.AppImage"));
-    const first = mount("one");
+    const { find } = mount("one");
     vi.stubEnv("APPDIR", home);
-    const before = first.find();
-    const second = mount("two");
-    vi.stubEnv("APPDIR", home);
-    expect(second.find().fingerprint).not.toBe(before.fingerprint);
+    expect(find().command.env.PATH.split(delimiter)[0]).toBe(join(home, "one"));
   });
 });
 
@@ -166,17 +163,57 @@ describe("native agent launch", () => {
           web_search: "disabled",
           features: { hooks: false, shell_tool: false, plugins: false, apps: false },
         });
-      expect(find(agent)?.fingerprint).toBe(native.fingerprint);
-      writeFileSync(cli, "second program");
-      const changed = find(agent)?.fingerprint;
-      expect(changed).not.toBe(native.fingerprint);
+      expect(find(agent)).toMatchObject({ location: cli, fingerprint: native.fingerprint, build: native.build });
       writeFileSync(join(home, `${agent}.mjs`), "another adapter");
-      const revised = find(agent)?.fingerprint;
-      expect(revised).not.toBe(changed);
+      vi.stubEnv("PATH", [join(home, "editor-1.2"), bin].join(delimiter));
+      expect(find(agent)).toMatchObject({ fingerprint: native.fingerprint, build: native.build });
       vi.stubEnv(agent === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME", join(home, "separate login"));
-      expect(find(agent)?.fingerprint).not.toBe(revised);
+      expect(find(agent)?.fingerprint).not.toBe(native.fingerprint);
     },
   );
+
+  it.skipIf(process.platform === "win32")("keeps the approval when an update repoints the command's link", () => {
+    const { home, bin, find } = fixture();
+    const install = (version: string) => {
+      const file = join(home, version);
+      writeFileSync(file, version, { mode: 0o755 });
+      rmSync(join(bin, "claude"), { force: true });
+      symlinkSync(file, join(bin, "claude"));
+      const found = find("claude");
+      assert(found);
+      expect(found).toMatchObject({ location: join(bin, "claude"), command: { executable: file } });
+      return found;
+    };
+    const before = install("2.1.354");
+    const after = install("2.1.355");
+    expect(after.fingerprint).toBe(before.fingerprint);
+    expect(after.build).not.toBe(before.build);
+    // A terminal's own link to the same folder is the same place.
+    const shell = join(home, "shell-1");
+    symlinkSync(bin, shell);
+    vi.stubEnv("PATH", shell);
+    expect(find("claude")?.fingerprint).toBe(before.fingerprint);
+  });
+
+  it("asks again for a program found somewhere else", () => {
+    const { home, bin, find } = fixture();
+    writeFileSync(join(bin, `claude${ext}`), "program", { mode: 0o755 });
+    const before = find("claude");
+    const other = join(home, "other");
+    mkdirSync(other);
+    writeFileSync(join(other, `claude${ext}`), "program", { mode: 0o755 });
+    vi.stubEnv("PATH", [other, bin].join(delimiter));
+    expect(find("claude")?.fingerprint).not.toBe(before?.fingerprint);
+  });
+
+  it.skipIf(process.platform === "win32")("rejects a link in a space to a program outside it", () => {
+    const { home, find } = fixture();
+    const root = realpathSync.native(tempSpace());
+    writeFileSync(join(home, "claude"), "", { mode: 0o755 });
+    symlinkSync(join(home, "claude"), join(root, "claude"));
+    vi.stubEnv("PATH", root);
+    expect(() => find("claude")).toThrow(/outside the space/);
+  });
 
   it("rejects space-owned executables and profiles", () => {
     const { bin, find } = fixture();
@@ -208,6 +245,9 @@ describe("native agent launch", () => {
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `codex${ext}`);
     writeFileSync(file, "", { mode: 0o755 });
-    expect(find("codex")?.command.executable).toBe(file);
+    expect(find("codex")).toMatchObject({
+      command: { executable: file },
+      location: join(bin, platform === "win32" ? "codex.cmd" : "codex"),
+    });
   });
 });

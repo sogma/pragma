@@ -318,6 +318,12 @@ export function assertAgentRuntime(sources: readonly string[], roots: readonly s
   });
 }
 
+// A command on PATH is usually a link. One kept in a space could be
+// repointed by that space's files, whatever it leads to when checked.
+export function assertAgentCommand(command: string, roots: readonly string[]) {
+  storage(() => checkAgentLocations([command], [globalConfigDir(), globalCacheDir(), ...roots]));
+}
+
 function lockHost<T>(host: string, run: () => Promise<T>) {
   storage(() => {
     const parent = directory(path.dirname(host), true);

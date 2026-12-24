@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { SetupAgent } from "../protocol/agentSetup.ts";
+import { pragmaVersion } from "../server/version.ts";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
-import { assertAgentLocation, assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
+import { assertAgentCommand, assertAgentLocation, assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { registeredAgentRoots } from "./acpSetup.ts";
 import type { AgentCommand } from "./agentLogin.ts";
-import { agentSdkVersion } from "./agentSdk.ts";
 
 const architecture = process.arch === "arm64" ? "aarch64" : "x86_64";
 const targets = { linux: "unknown-linux-musl", darwin: "apple-darwin", win32: "pc-windows-msvc" };
@@ -63,14 +63,20 @@ function findCli(agent: SetupAgent, paths: string[]) {
   const name = platform === "win32" ? `${agent}.exe` : agent;
   for (const dir of paths) {
     const file = executable(join(dir, name));
-    if (file && !/\.[cm]?js$/i.test(file)) return file;
+    // The directory's real path: a version manager can give every terminal
+    // its own link to one folder.
+    const found = (binary: string) => ({
+      binary,
+      location: join(realpathSync.native(dir), file ? name : `${agent}.cmd`),
+    });
+    if (file && !/\.[cm]?js$/i.test(file)) return found(file);
     if (agent !== "codex" || (!file && platform !== "win32")) continue;
     const pkg = file ? dirname(dirname(file)) : join(dir, "node_modules", "@openai", "codex");
     const native = `codex-${platform}-${process.arch}`;
     const target = `${architecture}-${targets[platform]}`;
     for (const root of [join(pkg, "node_modules", "@openai", native), join(dirname(pkg), native), pkg]) {
       const binary = executable(join(root, "vendor", target, "bin", name));
-      if (binary) return binary;
+      if (binary) return found(binary);
     }
   }
 }
@@ -109,15 +115,13 @@ function environment(agent: SetupAgent, paths: string[]) {
   return env;
 }
 
-function identity(file: string) {
-  const stat = statSync(file, { bigint: true });
-  if (!stat.isFile()) throw new Error("The agent runtime requires regular files.");
-  return [file, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String);
+function digest(parts: string[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
-// AppRun gives Electron and its adapters a fresh mount on each launch.
-// Only the bundled pair can use the image's identity. A child process
-// started from a different installation may inherit the same variables.
+// AppRun gives Electron and its adapters a fresh mount on each launch. A
+// child process started from a different installation may inherit the same
+// variables, so only the bundled pair counts as running from the image.
 function appImage(node: string, adapters: string) {
   const { APPDIR, APPIMAGE } = process.env;
   if (
@@ -131,31 +135,6 @@ function appImage(node: string, adapters: string) {
   )
     return;
   return { dir: APPDIR, file: realpathSync.native(APPIMAGE) };
-}
-
-// An extracted image can change independently of its archive. Bind the
-// approval to the mounted bytes too, rereading the large executable only
-// when its file identity changes.
-const mountedFiles = new Map<string, { key: string; digest: string }>();
-function mountedDigest(file: string) {
-  const key = JSON.stringify(identity(file));
-  const cached = mountedFiles.get(file);
-  if (cached?.key === key) return cached.digest;
-  const hash = createHash("sha256");
-  const buffer = Buffer.allocUnsafe(1024 * 1024);
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    for (;;) {
-      const count = readSync(fd, buffer);
-      if (!count) break;
-      hash.update(buffer.subarray(0, count));
-    }
-  } finally {
-    closeSync(fd);
-  }
-  const digest = hash.digest("hex");
-  mountedFiles.set(file, { key, digest });
-  return digest;
 }
 
 function bundledAdapters() {
@@ -174,8 +153,9 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
   // CLI can lag the user's installation and lack isolated text sessions.
   const local = paths.indexOf(resolve(import.meta.dirname, "../../node_modules/.bin"));
   if (agent === "codex" && local !== -1) paths.push(...paths.splice(local, 1));
-  const cli = findCli(agent, paths);
-  if (!cli) return;
+  const found = findCli(agent, paths);
+  if (!found) return;
+  const cli = found.binary;
   const bundled = join(adapters, `${agent}.mjs`);
   const adapter = realpathSync.native(bundled);
   if (image && adapter !== bundled) throw new Error("The AppImage adapter moved.");
@@ -190,6 +170,7 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
   if (lstatSync(profile, { throwIfNoEntry: false })) assertAgentRuntime([profile], roots);
   else assertAgentLocation(profile, roots);
   assertAgentRuntime(image ? [node, cli, adapter, image.file] : [node, cli, adapter], roots);
+  assertAgentCommand(found.location, roots);
   const command: AgentCommand = { executable: cli, cwd, env };
   const options: Record<string, string> =
     agent === "claude"
@@ -203,23 +184,12 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
         }
       : { CODEX_PATH: cli, CODEX_CONFIG: codexConfig, INITIAL_AGENT_MODE: "read-only", NO_BROWSER: "1" };
   if (process.versions.electron) options.ELECTRON_RUN_AS_NODE = "1";
-  const fingerprint = createHash("sha256")
-    .update(
-      JSON.stringify([
-        agent,
-        identity(cli),
-        image ? [identity(image.file), basename(node), mountedDigest(node)] : identity(node),
-        image ? [basename(adapter), mountedDigest(adapter)] : identity(adapter),
-        cwd,
-        options,
-        env.HOME,
-        env.PATH,
-        config,
-        profile,
-        agent === "claude" && agentSdkVersion,
-      ]),
-    )
-    .digest("hex");
+  // The approval names the command and its settings folder. Updates to the
+  // app, Pragma or Node replace files, and PATH differs between terminals,
+  // so an approval bound to any of those would expire on its own.
+  const fingerprint = digest([agent, found.location, profile]);
+  const { ino, size, mtimeNs } = statSync(cli, { bigint: true });
+  const build = digest([pragmaVersion, cli, String(ino), String(size), String(mtimeNs)]);
   function launch(session: string, sdk?: string): AcpLaunch {
     return {
       executable: node,
@@ -229,5 +199,5 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
       env: { ...env, ...options, ...(sdk && { PRAGMA_CLAUDE_SDK: sdk }) },
     };
   }
-  return { command, fingerprint, launch };
+  return { command, location: found.location, fingerprint, build, launch };
 }

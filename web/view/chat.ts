@@ -149,6 +149,7 @@ export interface ChatDeps {
   chatPick: ChatPick;
   onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
+  expiredAgents?: SpaceChanges["expiredAgents"];
   agentModels?: SpaceChanges["agentModels"];
   agentSetup?: SpaceChanges["agentSetup"];
   openConnections?(): void;
@@ -488,13 +489,14 @@ export function wireChat(deps: ChatDeps): Chat {
     followModels(showing);
     input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the assistant");
     const disconnected = showing.agent && !deps.chatAgents?.get().includes(showing.agent);
+    const connect = showing.agent && deps.expiredAgents?.get().includes(showing.agent) ? "Reconnect" : "Connect";
     const blocked = !offeredAgents(showing);
     unavailable.hidden = !selected || (!blocked && !disconnected) || waiting?.thread === showing;
     if (selected && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
       reason.textContent = blocked
         ? `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another model.`
-        : `Connect ${selected.name} (${selected.billing}) in AI Models or choose another model.`;
+        : `${connect} ${selected.name} (${selected.billing}) in AI Models or choose another model.`;
     }
     manage.hidden = !deps.agentSetup?.get() || !deps.openConnections;
     unseen.hidden = row === undefined;
@@ -665,6 +667,7 @@ export function wireChat(deps: ChatDeps): Chat {
   threadCollapsed.subscribe(setFolded);
   knownThreads.subscribe(syncFoldedMarks);
   deps.agentSetup?.subscribe(syncComposer);
+  deps.expiredAgents?.subscribe(syncComposer);
   deps.onViewChange?.(() => {
     view++;
     preparingImages?.abort();

@@ -32,6 +32,8 @@ export class AgentModelUnavailableError extends Error {}
 export interface AcpHost {
   completeText?: AgentFlowCompletion;
   available(root: string, host: EditorSandbox): boolean;
+  /** Whether the user connected it before and has to again. */
+  expired?(): boolean;
   modelList?(): AgentModelList | undefined;
   run(root: string, host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal): Promise<ChatResponse>;
 }

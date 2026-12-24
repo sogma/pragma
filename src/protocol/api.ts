@@ -202,6 +202,8 @@ export interface SpaceChangesResponse {
   claudeSubscription?: true;
   flowAgents?: FlowAgent[];
   codex?: true;
+  /** Connected before, and unavailable until the user reconnects. */
+  expiredAgents?: FlowAgent[];
   agentModels?: Partial<Record<NonNullable<ThreadSummary["agent"]>, AgentModelList>>;
   agentSpace?: string;
   textDefault?: string | null;

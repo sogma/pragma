@@ -930,6 +930,18 @@ describe("a thread's agent", () => {
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
+  it("asks to reconnect an agent whose approval expired, and to connect one never set up", () => {
+    const expiredAgents = availableAgents();
+    const textDefault = new Emitter(agentModelRef("claude-subscription", "opus"));
+    setup("viewing", { chatAgents: availableAgents(), expiredAgents, textDefault });
+    const notice = () => document.querySelector(".chat-agent-unavailable span")?.textContent;
+    expect(notice()).toMatch(/^Connect Claude Code \(Claude account\) in AI Models/);
+    expiredAgents.set(["codex"]);
+    expect(notice()).toMatch(/^Connect Claude Code/);
+    expiredAgents.set(["claude-subscription"]);
+    expect(notice()).toMatch(/^Reconnect Claude Code \(Claude account\) in AI Models/);
+  });
+
   it("keeps settings reachable when a bound thread loses its connection", async () => {
     const chatAgents = availableAgents("codex");
     const openConnections = vi.fn();

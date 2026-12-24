@@ -127,6 +127,22 @@ describe("following the space", () => {
     expect(turns.get("thread")).toBeUndefined();
     stop();
   });
+  it("follows the agents that need reconnecting", async () => {
+    const { chatAgents, expiredAgents, followSpace } = changes();
+    const update = vi.fn();
+    expiredAgents.subscribe(update);
+    const stop = followSpace(vi.fn());
+    answer.expiredAgents = ["claude-subscription"];
+    await tick(0);
+    await tick();
+    expect(chatAgents.get()).toEqual([]);
+    delete answer.expiredAgents;
+    answer.claudeSubscription = true;
+    await tick();
+    expect(update.mock.calls).toEqual([[[]], [["claude-subscription"]], [[]]]);
+    stop();
+  });
+
   it("offers Codex independently of Claude billing and keeps the same choices between unchanged polls", async () => {
     const { chatAgents, followSpace } = changes();
     const update = vi.fn();

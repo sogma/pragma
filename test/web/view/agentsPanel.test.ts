@@ -401,7 +401,7 @@ describe("Settings → AI Models, local apps", () => {
       find('[role="dialog"] summary').click();
       expect(details?.open).toBe(true);
       expect(details?.textContent).toContain(available.agents[key].executable);
-      expect(details?.textContent).toContain("asks again if the program or its launch settings change");
+      expect(details?.textContent).toContain("asks again if the program moves");
       expect(details?.textContent).toContain("doesn’t store your credentials");
       expect(details?.textContent).toContain("other network requests");
       expect(details?.textContent?.includes("Claude Agent SDK")).toBe(key === "claude");

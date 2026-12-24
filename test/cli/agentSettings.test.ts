@@ -46,7 +46,7 @@ function fixture() {
   const root = tempSpace();
   const space = findSpaceId(loadGlobalConfig(), root);
   assert(space);
-  const binary = { fingerprint: "original", missing: false, claudeMode: "normal", record: false };
+  const binary = { fingerprint: "original", build: "1", missing: false, claudeMode: "normal", record: false };
   const launch = vi.fn((agent: SetupAgent, cwd: string) => ({
     executable: process.execPath,
     args: [
@@ -64,12 +64,14 @@ function fixture() {
       ? undefined
       : {
           command: { executable: join(home, agent), cwd, env: {} },
+          location: join(home, agent),
           fingerprint: binary.fingerprint,
+          build: binary.build,
           launch: (session) => launch(agent, session),
         },
   );
   const install = vi.spyOn(sdk, "ensureAgentSdk").mockResolvedValue("file:///example/sdk.mjs");
-  vi.spyOn(sdk, "installedAgentSdk").mockReturnValue("file:///example/sdk.mjs");
+  const installed = vi.spyOn(sdk, "installedAgentSdk").mockReturnValue("file:///example/sdk.mjs");
   const verify = vi.spyOn(login, "agentAccount").mockResolvedValue(account);
   const allow = Promise.withResolvers<void>();
   onTestFinished(() => allow.resolve());
@@ -148,6 +150,7 @@ function fixture() {
     send,
     binary,
     install,
+    installed,
     sign,
     allow,
     verify,
@@ -343,6 +346,19 @@ describe("Claude Code in Generate Text", () => {
       expect.arrayContaining([expect.objectContaining({ flow: f.path, node: "gen", outcome: "answered", model })]),
     );
     expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("keeps running after an update, and starts nothing before its permission", async () => {
+    const f = await flowFixture();
+    f.binary.build = "2";
+    await f.grant("generateText");
+    expect((await f.generate()).status).toBe(403);
+    expect(f.launch).not.toHaveBeenCalled();
+    await f.grant("useClaudeCode");
+    expect((await f.generate()).status).toBe(200);
+    expect(f.launch).toHaveBeenCalledTimes(2);
+    expect((await f.generate()).status).toBe(200);
+    expect(f.launch).toHaveBeenCalledTimes(3);
   });
 
   it("refuses an undeclared Claude choice even with a generation grant", async () => {
@@ -556,26 +572,98 @@ describe("local agent setup", () => {
     expect((await f.settings()).agents.claude.modelList).toMatchObject({ models: [{ id: "sonnet" }], enabled: [] });
   });
 
-  it("keeps the enabled choices across a CLI upgrade only for the same login", async () => {
+  it.each([
+    ["claude", "claude-subscription", "sonnet"],
+    ["codex", "codex", "gpt-6-luna"],
+  ] as const)("keeps %s connected across an update and reads its models again once", async (agent, tag, pick) => {
+    const f = fixture();
+    await f.ready(agent);
+    await f.run({ action: "select-models", agent, enabled: [pick] });
+    f.binary.build = "2";
+    expect((await f.settings()).agents[agent]).toMatchObject({ state: "connected" });
+    expect((await f.settings()).agents[agent].modelList).toBeUndefined();
+    expect(await f.changes()).toMatchObject({ agentModels: { [tag]: { enabled: [pick] } } });
+    expect(await f.changes()).not.toHaveProperty("expiredAgents");
+    expect((await f.send(tag, "First", pick)).status).toBe(200);
+    expect(f.launch).toHaveBeenCalledTimes(2);
+    expect((await f.settings()).agents[agent].modelList).toMatchObject({ enabled: [pick] });
+    expect((await f.send(tag, "Second", pick)).status).toBe(200);
+    expect(f.launch).toHaveBeenCalledTimes(3);
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a model an update retired before starting a session, and drops it from the list", async () => {
+    const f = fixture();
+    await f.ready();
+    f.binary.build = "2";
+    f.binary.claudeMode = "retired";
+    const refused = await f.send("claude-subscription");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ modelUnavailable: true });
+    const [[, cwd]] = f.launch.mock.calls;
+    expect(f.launch).toHaveBeenCalledOnce();
+    expect(readFileSync(join(cwd, "events"), "utf8")).not.toMatch(/session\/(new|prompt)/);
+    expect(await threadStore().read(f.space, thread)).toBeUndefined();
+    expect((await f.changes()).agentModels?.["claude-subscription"]?.models).toMatchObject([{ id: "sonnet" }]);
+    expect((await f.send("claude-subscription", "First", "sonnet")).status).toBe(200);
+  });
+
+  it("fetches a newer SDK at the next use without another approval", async () => {
+    const f = fixture();
+    await f.ready();
+    f.install.mockClear();
+    f.installed.mockReturnValue(undefined);
+    expect((await f.settings()).agents.claude.state).toBe("connected");
+    expect(f.install).not.toHaveBeenCalled();
+    f.install.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const offline = await f.send("claude-subscription");
+    expect(offline.status).toBe(500);
+    expect(await offline.text()).toContain("Could not download the Claude Agent SDK");
+    expect(f.launch).not.toHaveBeenCalled();
+    expect((await f.send("claude-subscription")).status).toBe(200);
+    expect(f.install).toHaveBeenCalledTimes(2);
+    expect((await f.settings()).agents.claude.state).toBe("connected");
+  });
+
+  it("tells an expired connection from one never made or ended by the user", async () => {
+    const f = fixture();
+    const expired = async () => (await f.changes()).expiredAgents;
+    expect(await expired()).toBeUndefined();
+    await f.ready();
+    expect(await expired()).toBeUndefined();
+    f.binary.fingerprint = "another place";
+    expect((await f.send("claude-subscription")).status).toBe(403);
+    expect(await expired()).toEqual(["claude-subscription"]);
+    await f.ready();
+    expect(await expired()).toBeUndefined();
+    f.verify.mockResolvedValue("2".repeat(64));
+    expect((await f.send("claude-subscription")).status).toBe(403);
+    expect(await expired()).toEqual(["claude-subscription"]);
+    await f.settings();
+    expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("done");
+    expect(await expired()).toBeUndefined();
+  });
+
+  it("keeps the enabled choices across a reconnection only for the same login", async () => {
     const f = fixture();
     const discover = () => f.run({ action: "discover-models", agent: "claude" });
     await (await f.connect()).finish();
     await discover();
     await f.run({ action: "select-models", agent: "claude", enabled: ["sonnet"] });
-    f.binary.fingerprint = "updated";
+    f.binary.fingerprint = "moved";
     expect((await f.send("claude-subscription", "Blocked", "sonnet")).status).toBe(403);
     expect(f.launch).toHaveBeenCalledOnce();
     await (await f.connect()).finish();
     expect((await f.settings()).agents.claude.modelList).toBeUndefined();
     expect((await discover()).modelList?.enabled).toEqual(["sonnet"]);
-    f.binary.fingerprint = "updated again";
+    f.binary.fingerprint = "moved again";
     f.verify.mockResolvedValue("2".repeat(64));
     await (await f.connect()).finish();
     expect(await discover()).toMatchObject({ phase: "done", modelList: { models: expect.any(Array) } });
     expect((await f.settings()).agents.claude.modelList?.enabled).toBeUndefined();
   });
 
-  it("keeps catalog discovery bound to the approved account and executable", async () => {
+  it("keeps catalog discovery bound to the approved account and command", async () => {
     const f = fixture();
     await (await f.connect()).finish();
     f.verify.mockResolvedValue("2".repeat(64));
@@ -671,6 +759,7 @@ describe("local agent setup", () => {
     const receipt = agentFiles(f.space, agent, [f.root]).trust;
     expect(Object.keys(JSON.parse(readFileSync(receipt, "utf8"))).sort()).toEqual([
       "account",
+      "build",
       "catalog",
       "launch",
       "revision",
@@ -817,6 +906,40 @@ describe("local agent setup", () => {
     expect((await f.send("claude-subscription")).status).toBe(409);
     const session = f.launch.mock.calls[0][1];
     expect(readFileSync(join(session, "events"), "utf8")).not.toContain("session/prompt");
+    expect((await f.settings()).agents.claude.state).toBe("expired");
+  });
+
+  it.each([
+    ["claude", "claude-subscription", "before the agent starts", 0],
+    ["claude", "claude-subscription", "just before the prompt", 1],
+    ["codex", "codex", "before the agent starts", 0],
+    ["codex", "codex", "just before the prompt", 2],
+  ] as const)("keeps %s connected as %s when the account can't be checked %s", async (agent, tag, _when, passed) => {
+    const f = fixture();
+    await f.ready(agent);
+    f.verify.mockClear();
+    for (let i = 0; i < passed; i++) f.verify.mockResolvedValueOnce(account);
+    f.verify.mockRejectedValueOnce(new Error("PRIVATE-ACCOUNT"));
+    const failed = await f.send(tag);
+    expect(failed.ok).toBe(false);
+    expect(await failed.text()).toMatch(/Could not check your (Claude Code|Codex) account/);
+    expect(f.verify).toHaveBeenCalledTimes(passed + 1);
+    expect(f.launch).toHaveBeenCalledTimes(passed ? 1 : 0);
+    if (passed) expect(readFileSync(join(f.launch.mock.calls[0][1], "events"), "utf8")).not.toContain("session/prompt");
+    expect((await f.changes()).agentModels).toHaveProperty(tag);
+    expect((await f.settings()).agents[agent].state).toBe("connected");
+    expect(
+      (await f.chat({ thread: "b".repeat(32), agent: tag, agentModel: agent === "codex" ? "gpt-6.3-astra" : "opus" }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("asks to reconnect once the agent reports it is signed out", async () => {
+    const f = fixture();
+    await f.ready();
+    f.verify.mockResolvedValueOnce(undefined);
+    expect((await f.send("claude-subscription")).status).toBe(403);
+    expect((await f.changes()).expiredAgents).toEqual(["claude-subscription"]);
     expect((await f.settings()).agents.claude.state).toBe("expired");
   });
 

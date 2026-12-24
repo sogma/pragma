@@ -56,10 +56,14 @@ function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus)
   if (state !== "managed") {
     add(
       "Approval",
-      "Pragma remembers your choice for this space on this computer and asks again if the program or its launch settings change.",
+      "Pragma remembers your choice for this space on this computer and asks again if the program moves, or its settings folder or your account changes.",
     );
     add("Sign-in", "The command-line app manages your sign-in. Pragma doesn’t store your credentials.");
-    if (agent === "claude") add("Setup", "Connecting may download the Claude Agent SDK from npm.");
+    if (agent === "claude")
+      add(
+        "Setup",
+        "Connecting may download the Claude Agent SDK from npm. So may the first use after a Pragma update.",
+      );
   }
   add("Network", "The app may make other network requests based on its settings.");
   details.append(el("summary", "", "Technical details"), facts);

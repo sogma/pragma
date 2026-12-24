@@ -22,6 +22,7 @@ import type { AgentAdapter, AgentImage, AgentOutcome, AgentRequest } from "./age
 import type { ChatActivity } from "./chatProgress.ts";
 import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
+import { WorkAreaError } from "./spaceFS.ts";
 
 export type AcpAgent = NonNullable<ChatRequestBody["agent"]>;
 
@@ -418,6 +419,7 @@ async function run(
     if (silence.signal.aborted)
       return failed(editor ? "The agent stopped responding. Review any pending edits." : `${name} stopped responding.`);
     if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
+    if (error instanceof WorkAreaError && error.code === "denied") return failed(error.message);
     if (
       images.length &&
       error instanceof RequestError &&

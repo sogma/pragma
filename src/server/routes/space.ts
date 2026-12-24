@@ -10,6 +10,7 @@ import {
   showsAllFileTypes,
   spaceIdsByRecency,
 } from "../../config/loadConfig.ts";
+import type { FlowAgent } from "../../protocol/agentSetup.ts";
 import { isSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AddLibraryRequestBody,
@@ -506,6 +507,7 @@ export function mountSpaceRoutes(
     const files = c.req.queries("file");
     if (files) response.files = await fileRevisions(spaceRoot, files, view);
     if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
+    const expired: FlowAgent[] = [];
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
       if (claudeCode.subscription) {
         response.claudeSubscription = true;
@@ -513,13 +515,14 @@ export function mountSpaceRoutes(
       } else response.claudeCode = true;
       const models = agentModels(claudeCode);
       if (models) response.agentModels = { [claudeCode.subscription ? "claude-subscription" : "claude-code"]: models };
-    }
+    } else if (claudeCode?.expired?.()) expired.push("claude-subscription");
     if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) {
       response.codex = true;
       if (codex.completeText) response.flowAgents = [...(response.flowAgents ?? []), "codex"];
       const models = agentModels(codex);
       if (models) response.agentModels = { ...response.agentModels, codex: models };
-    }
+    } else if (codex?.expired?.()) expired.push("codex");
+    if (expired.length) response.expiredAgents = expired;
     const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);
     if (includeAcp) response.agentSpace = editorSandbox?.spaceId;
     const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);

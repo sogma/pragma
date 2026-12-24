@@ -24,6 +24,7 @@ export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
   onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  readonly expiredAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
   readonly flowAgents: Pick<Emitter<readonly FlowAgent[]>, "get" | "subscribe">;
   readonly agentSpace: Pick<Emitter<string | undefined>, "get" | "subscribe">;
   readonly textDefault: Pick<Emitter<TextDefault | undefined>, "subscribe">;
@@ -76,11 +77,17 @@ function tell(follower: Follower, version: string | undefined): void {
   follower.onChanged();
 }
 
+function setAgents<T>(agents: Emitter<readonly T[]>, next: readonly T[]): void {
+  const previous = agents.get();
+  if (next.length !== previous.length || next.some((agent, i) => agent !== previous[i])) agents.set(next);
+}
+
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
   const viewChanges = new Set<() => void>();
   let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
+  const expiredAgents = new Emitter<readonly ChatAgent[]>([]);
   const flowAgents = new Emitter<readonly FlowAgent[]>([]);
   const agentSpace = new Emitter<string | undefined>(undefined);
   const textDefault = new Emitter<TextDefault | undefined>(undefined);
@@ -126,13 +133,11 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (versions.claudeCode && !versions.claudeSubscription) agents.push("claude-code");
       if (versions.claudeSubscription && !versions.claudeCode) agents.push("claude-subscription");
       if (versions.codex) agents.push("codex");
-      const previous = chatAgents.get();
-      if (agents.length !== previous.length || agents.some((agent, i) => agent !== previous[i])) chatAgents.set(agents);
+      setAgents(expiredAgents, versions.expiredAgents ?? []);
+      setAgents(chatAgents, agents);
       if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))
         agentModels.set(versions.agentModels);
-      const flows = versions.flowAgents ?? [];
-      if (flows.length !== flowAgents.get().length || flows.some((agent, i) => agent !== flowAgents.get()[i]))
-        flowAgents.set(flows);
+      setAgents(flowAgents, versions.flowAgents ?? []);
       if (versions.agentSpace !== agentSpace.get()) agentSpace.set(versions.agentSpace);
       const model = versions.textDefault;
       const effort = versions.textDefaultEffort ?? null;
@@ -206,6 +211,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       return () => viewChanges.delete(listener);
     },
     chatAgents,
+    expiredAgents,
     flowAgents,
     agentModels,
     agentSpace,
