@@ -34,6 +34,7 @@ export interface AssistantTurn {
     input: { message: string; mode: ChatMode; editor?: SandboxEditor; notes?: EditorNotes },
     reply: (turn: {
       instructions: string;
+      formatInstructions?: string;
       /** The tools that change something: none in Viewing. */
       tools: ToolSet;
       signal: AbortSignal;
@@ -192,14 +193,15 @@ export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
               "You may propose Flow changes. Preserve the Flow's title, version and metadata when editing its graph. Never run it: only the user can, and a change that waits must be kept first. The same goes for an Applet.",
             canEdit &&
               "Make what a file names before the file itself: a Table before the Flow that uses it, an Applet before the Flow that shows it.",
-            canEdit && `For Tables use the exact format below. ${TABLE_GUIDE}\n${tableExample}`,
-            canEdit &&
-              `${CANVAS_GUIDE} Keep a canvas's title. ${write ? "" : " The user sees each layer you change marked for review."}`,
           ]
             .filter(Boolean)
             .join("\n");
           response = await reply({
             instructions,
+            formatInstructions: canEdit
+              ? `For Tables use the exact format below. ${TABLE_GUIDE}\n${tableExample}\n` +
+                `${CANVAS_GUIDE} Keep a canvas's title. ${write ? "" : " The user sees each layer you change marked for review."}`
+              : undefined,
             tools,
             signal,
             context,

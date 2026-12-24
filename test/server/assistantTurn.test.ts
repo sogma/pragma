@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { MetadataEntry, TableFile } from "../../src/protocol/types.ts";
+import * as protocol from "../../src/server/protocolSpec.ts";
 import { readEditorContext } from "../../src/server/workArea/editorContext.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import {
@@ -45,6 +46,73 @@ function flow(text: string, name = "Scene", metadata?: MetadataEntry[], label?: 
 }
 
 describe("the built-in assistant on a host-selected sandbox", () => {
+  it.each([
+    { mode: "suggesting", edit: true },
+    { mode: "editing", edit: true },
+    { mode: "viewing", edit: true },
+    { mode: "suggesting", edit: false },
+  ] as const)("loads only permitted tools in $mode with edit access $edit", async ({ mode, edit }) => {
+    const { run, grants } = await assistantFixture();
+    if (!edit) grants.current = { read: [""] };
+    const { model, answers, instructions } = await run(
+      [read(plan), { name: "load_more_tools", input: {} }, spec("flows")],
+      mode,
+      undefined,
+      undefined,
+      { message: "Summarize this document." },
+    );
+    const writable = edit && mode !== "viewing";
+    const allowed = writable ? [...READING, ...CHANGING] : READING;
+    const hidden = ["read_generations", "read_pragma_spec", "propose_image"];
+    const initial = [...allowed.filter((name) => !hidden.includes(name)), "load_more_tools"];
+    const offered = model.doStreamCalls.map(({ tools }) => tools?.map((tool) => tool.name).toSorted());
+    expect(offered).toEqual([initial, initial, allowed, allowed].map((names) => names.toSorted()));
+    expect(instructions).not.toContain("read_pragma_spec");
+    expect(instructions).not.toContain("For Tables use the exact format");
+    const loaded = String(model.doStreamCalls[2].prompt[0].content);
+    expect(loaded).toContain("read_pragma_spec");
+    expect(loaded.includes("For Tables use the exact format")).toBe(writable);
+    expect(answers[0]).toContain("kept");
+    expect(answers[2]).toContain("### Flows");
+  });
+
+  it("keeps the built-in format guidance when no protocol docs are installed", async () => {
+    const { run } = await assistantFixture();
+    const unavailable = vi.spyOn(protocol, "loadProtocolSpec").mockResolvedValueOnce(undefined);
+    onTestFinished(() => unavailable.mockRestore());
+    const { instructions, offered, model } = await run(
+      [{ name: "load_more_tools", input: {} }],
+      "suggesting",
+      undefined,
+      undefined,
+      { message: "Create a Table of scenes." },
+    );
+    expect(instructions).toContain("For Tables use the exact format");
+    expect(offered).not.toContain("read_pragma_spec");
+    expect(model.doStreamCalls[1].tools?.map((tool) => tool.name)).not.toContain("read_pragma_spec");
+  });
+
+  it("rechecks access to the generation log after loading more tools", async () => {
+    const { run, grants } = await assistantFixture();
+    const { answers } = await run(
+      [
+        { name: "load_more_tools", input: {} },
+        {
+          name: "read_generations",
+          input: {},
+          before: () => {
+            grants.current = { read: ["Notes"] };
+          },
+        },
+      ],
+      "viewing",
+      undefined,
+      undefined,
+      { message: "Summarize this document." },
+    );
+    expect(answers[1]).toContain("Request refused (denied)");
+  });
+
   it("reports each read and each change before the next model step", async () => {
     const { run, activity } = await assistantFixture();
     await run([

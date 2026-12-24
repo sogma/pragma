@@ -88,6 +88,7 @@ import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachmentPassage, PASSAGE_CHARS } from "./chatAttachments.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
+import { deferredChatTools } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
@@ -2179,23 +2180,22 @@ export async function runChatOn(
       (editing
         ? ` They apply as your reply arrives, and the user can undo each. ${RULES_WAIT}`
         : " The user reviews them once you reply instead of their being written immediately, so " +
-          "treat each change as not yet made until they accept it.") +
-      " If the user asks for an image, call propose_image: they pick the model on its card and " +
-      "generate it there." +
-      (scope === ""
-        ? ""
-        : ` This thread belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
-          (libraryThread && !mayChange(scope)
-            ? "Its library lets you read its files but not change them. "
-            : "You can create and change files inside it. ") +
-          allowedWords +
-          "You may read the whole space." +
-          (allowed.includes("")
-            ? ""
-            : ` A change anywhere else in the space waits for the user${editing ? ", in Editing too" : ""}: ` +
-              "propose it all the same, rather than asking first, and say in your reply that it waits. The user " +
-              "may accept it, and may let this thread change that scope from now on.") +
-          (changesSkills ? " Any thread may propose a new skill, or a change to one of yours." : ""));
+          "treat each change as not yet made until they accept it.");
+  const systemScope =
+    !changes || scope === ""
+      ? ""
+      : ` This thread belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
+        (libraryThread && !mayChange(scope)
+          ? "Its library lets you read its files but not change them. "
+          : "You can create and change files inside it. ") +
+        allowedWords +
+        "You may read the whole space." +
+        (allowed.includes("")
+          ? ""
+          : ` A change anywhere else in the space waits for the user${editing ? ", in Editing too" : ""}: ` +
+            "propose it all the same, rather than asking first, and say in your reply that it waits. The user " +
+            "may accept it, and may let this thread change that scope from now on.") +
+        (changesSkills ? " Any thread may propose a new skill, or a change to one of yours." : "");
 
   // The mode the user picked, stated once so a refusal or an applied change
   // doesn't surprise them.
@@ -2209,9 +2209,15 @@ export async function runChatOn(
           "only the ones they asked for, and say what you changed."
         : "";
 
-  const instructions = `${systemForView} ${SEARCH_GUIDE} ${LINKS_GUIDE}${systemCreation}${systemMode}${systemSpec && ` ${systemSpec}`}`;
   const result = await answered(
-    (connected) => `${instructions}${web ? ` ${WEB_GUIDE}` : ""}${connected}\n\n${spaceContext}${systemNamed}`,
+    (connected, offered) => {
+      const image = offered.includes("propose_image")
+        ? " If the user asks for an image, call propose_image: they pick the model on its card and generate it there."
+        : "";
+      const format = offered.includes("read_pragma_spec") ? ` ${systemSpec}` : "";
+      const instructions = `${systemForView} ${SEARCH_GUIDE} ${LINKS_GUIDE}${systemCreation}${image}${systemScope}${systemMode}${format}`;
+      return `${instructions}${web ? ` ${WEB_GUIDE}` : ""}${connected}\n\n${spaceContext}${systemNamed}`;
+    },
     {
       reading: {
         ...documentTools,
@@ -2265,7 +2271,18 @@ export async function runChatOn(
     const rules = (path: string) => scopedRules.more(rootedScopeOf(rootScopesOnDisk(spaceRoot, path), path));
     return sandbox.run(
       { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote, rules } },
-      async ({ instructions, tools, signal, context, looks, pictures, consult, viewing, waitingRules }) => {
+      async ({
+        instructions,
+        formatInstructions,
+        tools,
+        signal,
+        context,
+        looks,
+        pictures,
+        consult,
+        viewing,
+        waitingRules,
+      }) => {
         const readWith = (name: string, input: Record<string, unknown>) => {
           const written = String(input.path ?? "").trim();
           return consult(async () => {
@@ -2316,7 +2333,6 @@ export async function runChatOn(
           viewing,
           looks: pictures,
         });
-        const guides = [instructions, SEARCH_GUIDE, LINKS_GUIDE, systemSpec, web && WEB_GUIDE];
         const around = [
           context,
           ...openSkills,
@@ -2325,7 +2341,12 @@ export async function runChatOn(
           ...place,
         ];
         return answered(
-          (connected) => [...guides, connected.trim(), ...around, systemNamed.trim()].filter(Boolean).join("\n\n"),
+          (connected, offered) => {
+            const format = !spec || offered.includes("read_pragma_spec");
+            const rules = format && formatInstructions ? `${instructions}\n${formatInstructions}` : instructions;
+            const guides = [rules, SEARCH_GUIDE, LINKS_GUIDE, format && systemSpec, web && WEB_GUIDE];
+            return [...guides, connected.trim(), ...around, systemNamed.trim()].filter(Boolean).join("\n\n");
+          },
           {
             reading: {
               ...toolSet(readers().tools.map((each) => ({ ...each, run: (input) => readWith(each.name, input) }))),
@@ -2357,7 +2378,7 @@ export async function runChatOn(
   // be reached is dropped for the turn with a note in the prompt, never a
   // failed turn.
   async function answered(
-    prompt: (connected: string) => string,
+    prompt: (connected: string, offered: readonly string[]) => string,
     { reading, writing }: { reading: ToolSet; writing: ToolSet },
     messages: ModelMessage[],
     looks: Pick<Looks, "sent">,
@@ -2366,8 +2387,9 @@ export async function runChatOn(
     readerActivity = activity;
     const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
     try {
+      const connected = describeExternalTools(mcp.described, mcp.failures, !changes);
       const result = await streamReply(
-        prompt(describeExternalTools(mcp.described, mcp.failures, !changes)),
+        (offered) => prompt(connected, offered),
         {
           ...reading,
           ...attachmentTools,
@@ -2395,7 +2417,7 @@ export async function runChatOn(
   }
 
   async function streamReply(
-    instructions: string,
+    prompt: (offered: readonly string[]) => string,
     tools: ToolSet,
     messages: ModelMessage[],
     signal?: AbortSignal,
@@ -2404,19 +2426,39 @@ export async function runChatOn(
       "A note from Pragma, not from the user: this is the turn's last step, so no tool can run now. " +
       "Answer the user: say what you did this turn and what's left to do.";
 
+    // Filter the tools this turn already permits. Loading more can never
+    // expose an absent write tool or bypass the sandbox's checks.
+    const permitted = Object.keys(tools);
+    const deferred = deferredChatTools(message, history, { shown, beside: shownBeside, selected, attached });
+    const missing = permitted.flatMap((name) => deferred.get(name) ?? []);
+    const initial = permitted.filter((name) => !deferred.has(name));
+    const offer = (activeTools: string[]) => ({
+      activeTools,
+      instructions: { role: "system" as const, content: prompt(activeTools), providerOptions: CACHE_TO_HERE },
+    });
+    let expanded: ReturnType<typeof offer> | undefined;
+    if (missing.length) {
+      tools.load_more_tools = tool({
+        description: `Call if you need tools for ${missing.join(", ")}.`,
+        inputSchema: z.object({}),
+        execute: async () => "The additional tools are available for the rest of this turn.",
+      });
+      initial.push("load_more_tools");
+    }
+
     // A long unstreamed response can hit the host's idle timeout and cause
     // the SDK to repeat a call. Drain the stream even for a single reply.
     const turn = streamText({
       model: languageModel,
       maxOutputTokens: outputTokens,
       reasoning: effort,
-      instructions: { role: "system", content: instructions, providerOptions: CACHE_TO_HERE },
+      ...offer(initial),
       tools,
       abortSignal: signal,
       stopWhen: isStepCount(MAX_CHAT_STEPS),
       messages,
       // An override carries forward, so each image is added once.
-      prepareStep: ({ messages: stepMessages, stepNumber }) => {
+      prepareStep: ({ messages: stepMessages, stepNumber, steps }) => {
         const images = imagesForNextStep;
         imagesForNextStep = [];
         const content = images.flatMap((image) => [
@@ -2429,13 +2471,18 @@ export async function runChatOn(
           },
         ]);
         const next: ModelMessage[] = content.length > 0 ? [...stepMessages, { role: "user", content }] : stepMessages;
-        if (stepNumber < MAX_CHAT_STEPS - 1) return { messages: cachedToLast(next) };
+        if (stepNumber < MAX_CHAT_STEPS - 1) {
+          if (steps.at(-1)?.toolResults.some((result) => result.toolName === "load_more_tools")) {
+            expanded = offer(permitted);
+          }
+          return { ...expanded, messages: cachedToLast(next) };
+        }
         // The note goes after the conversation, never into the instructions:
         // a change there makes the provider read the tools and them afresh.
         // Turning the tools off already does that to the messages, and no step
         // follows to reread them, so they carry no mark.
         const unmarked = next.map((message) => ({ ...message, providerOptions: undefined }));
-        return { toolChoice: "none", messages: [...unmarked, { role: "user", content: lastStepNote }] };
+        return { ...expanded, toolChoice: "none", messages: [...unmarked, { role: "user", content: lastStepNote }] };
       },
       // A managed tool might have committed before the stream failed.
       streamRetries: sandbox ? 0 : 2,

@@ -173,6 +173,98 @@ describe("runChatOn", () => {
     expect(offeredTools(onFolder)).not.toContain("edit_current_document");
   });
 
+  describe("tools offered for a turn", () => {
+    const spec = "read_pragma_spec";
+    const runs = "read_generations";
+    const image = "propose_image";
+    const all = [spec, runs, image];
+
+    it.each([
+      { message: "Summarize Notes/Plan.md.", expected: [] },
+      { message: "Improve the flow of the second paragraph.", expected: [] },
+      { message: "Is there a photo in the project folder?", expected: [] },
+      { message: "Find the photo and create a new image like it.", expected: [image] },
+      { message: "Read the Pragma Table spec.", expected: [spec] },
+      { message: "How many tokens did my last model call use?", expected: [runs] },
+      { message: "How much did I spend on model requests for this document?", expected: [runs] },
+      { message: "Draw a fox.", expected: [image] },
+      { message: "Propose a watercolor cover for my draft.", expected: [image] },
+      { message: "Why did this Flow fail?", expected: [spec, runs] },
+      { message: "Check the Flow run and draw a picture.", expected: all },
+      { message: "What about the other one?", expected: all },
+      { message: "続きをお願いします", expected: all },
+    ])("selects tools and matching instructions for “$message”", async ({ message, expected }) => {
+      const model = scripted([{ text: "ok" }]);
+      await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], message);
+      const names = offeredTools(model);
+      expect(names).toEqual(expect.arrayContaining(["read_current_document", "read_space_file", "propose_edits"]));
+      expect(all.filter((name) => names.includes(name))).toEqual(expected);
+      expect(names.includes("load_more_tools")).toBe(expected.length < all.length);
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      for (const tool of [spec, image]) expect(system.includes(tool)).toBe(names.includes(tool));
+    });
+
+    it("follows the last request across continuations and lets a new topic replace it", async () => {
+      const history = [
+        { role: "user", content: "Explain the last Flow run." },
+        { role: "assistant", content: "It succeeded." },
+        { role: "user", content: "Review the draft.\n\nThen draw a fox." },
+        { role: "assistant", content: "Here are my notes." },
+        { role: "user", content: "Go on." },
+      ] as const;
+      const model = scripted([{ text: "ok" }, { text: "ok" }, { text: "ok" }]);
+      for (const message of ["What else?", "Summarize the draft.", "Yes, please."]) {
+        await runChatOn(model, spaceRoot, { view: "none" }, [...history], message);
+      }
+      const offered = (call: number) => all.filter((name) => offeredTools(model, call).includes(name));
+      expect(offered(0)).toEqual([image]);
+      expect(offered(1)).toEqual([]);
+      expect(offered(2)).toEqual(all);
+    });
+
+    it("keeps the tools for a selected Flow and an attached picture available during a review", async () => {
+      const model = scripted([{ text: "ok" }]);
+      const file = "Outline.flow.html";
+      await writeFile(path.join(spaceRoot, file), "Draft");
+      await writeFile(path.join(spaceRoot, "fox.png"), PNG);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Review the draft.", {
+        selected: { filePath: path.join(spaceRoot, file), path: file, previewing: false },
+        attached: [{ path: "fox.png" }],
+      });
+      expect(offeredTools(model)).toEqual(expect.arrayContaining(all));
+      expect(offeredTools(model)).not.toContain("load_more_tools");
+    });
+
+    it("restores tools and instructions only after a reload and counts the extra call", async () => {
+      const model = scripted([
+        { toolCall: { name: "read_current_document", input: {} } },
+        { toolCall: { name: "load_more_tools", input: {} } },
+        { toolCall: { name: spec, input: { section: "flows" } } },
+        { text: "Done." },
+      ]);
+      const response = await runChatOn(
+        model,
+        spaceRoot,
+        { view: "document", filePath: notePath },
+        [],
+        "Review the note.",
+      );
+      expect(offeredTools(model, 0)).toContain("load_more_tools");
+      expect(offeredTools(model, 1)).toEqual(offeredTools(model, 0));
+      expect(offeredTools(model, 2)).toEqual(expect.arrayContaining(all));
+      expect(offeredTools(model, 2)).not.toContain("load_more_tools");
+      expect(offeredTools(model, 3)).toEqual(offeredTools(model, 2));
+      const systems = model.doStreamCalls.map((call) => call.prompt[0]);
+      expect(systems[0]).toEqual(systems[1]);
+      expect(systems[0].content).not.toContain(spec);
+      expect(systems[2].content).toContain(spec);
+      expect(systems[2].content).toContain(image);
+      expect(systems[2]).toEqual(systems[3]);
+      expect(toolOutput(model, 3)).toContain("### Flows");
+      expect(response.usage).toEqual({ input: 4, output: 4 });
+    });
+  });
+
   it.each(["suggesting", "editing"] as const)(
     "keeps the edit tools' read and review guidance in %s mode",
     async (mode) => {
@@ -527,6 +619,17 @@ describe("runChatOn", () => {
       expect(last.tools).toEqual(before.tools);
       expect(bare(last.prompt).slice(0, before.prompt.length)).toEqual(bare(before.prompt));
       expect(marked(last)).toEqual([0]);
+    });
+
+    it("skips a reload that would take effect only on the final answer", async () => {
+      const reads = Array.from({ length: 18 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const model = scripted([...reads, { toolCall: { name: "load_more_tools", input: {} } }, { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Review the documents.");
+      const [before, last] = model.doStreamCalls.slice(18);
+      expect(offeredTools(model, 18)).toContain("load_more_tools");
+      expect(last.toolChoice).toEqual({ type: "none" });
+      expect(last.prompt[0]).toEqual(before.prompt[0]);
+      expect(last.tools).toEqual(before.tools);
     });
   });
 
