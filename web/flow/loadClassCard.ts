@@ -12,7 +12,7 @@ import {
   nextLineId,
 } from "../../src/protocol/loadClassNode.ts";
 import { type FlowCapabilityDeclaration, type FlowNodeInstance, testTakesValues } from "../../src/protocol/types.ts";
-import { createFilterLines, describeRule, type FilterLine, lineValues, textButton } from "../lib/classFilterLines.ts";
+import { createFilterLines, type FilterLine, lineValues, ruleLabel, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
 import { type Flyout, openFlyout } from "../lib/flyout.ts";
 import { createSelectControl } from "./controls.ts";
@@ -120,18 +120,19 @@ export function createQueryControls(
   // A chip reads as its rule does, a wired line's value by its name alone,
   // since the pin beside it shows the wire; a line that says nothing yet
   // reads as far as it goes.
-  function chipText(line: ClassQueryLine): string {
+  function label(chip: HTMLElement, line: ClassQueryLine): void {
     const from = testTakesValues(line.test) ? deps.sourceName(linePortId(line)) : undefined;
     const values = from === undefined ? line.values : [from];
     const property = line.property.trim() || "Property";
-    return describeRule({ property, test: line.test, values }, known.fields, known.types);
+    chip.replaceChildren(...ruleLabel({ property, test: line.test, values }, known.fields, known.types));
   }
 
   // Lines change only through the editor, which draws the card again, so
   // the chips are made once and only their words change after a read.
   const lines = classQueryLines(node.config);
   for (const line of lines) {
-    const chip = el("button", "flow-class-filter nodrag", chipText(line));
+    const chip = el("button", "flow-class-filter nodrag");
+    label(chip, line);
     chip.type = "button";
     chip.dataset.tooltipOverflow = "";
     chip.addEventListener("click", () => openEditor(chip, false));
@@ -143,7 +144,7 @@ export function createQueryControls(
   function relabel(): void {
     for (const line of lines) {
       const chip = chips.get(linePortId(line));
-      if (chip) chip.textContent = chipText(line);
+      if (chip) label(chip, line);
     }
   }
   deps.attachChips(chips, relabel);

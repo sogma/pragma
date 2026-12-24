@@ -57,21 +57,23 @@ function keyType(key: string, types: readonly TableColumn[]): FieldValueType | u
   return (types.find(named) ?? FILE_FIELDS.find(named))?.type;
 }
 
-/** A rule as a user reads it, for a chip: "status is approved". A file's
- * own fact is named as its field is, field or not; `types` are the ones the
- * Class's context gives its keys. */
-export function describeRule(
+/** A rule as a user reads it, for a chip: "status is approved", each part in
+ * its own color. A file's own fact is named as its field is, field or not;
+ * `types` are the ones the Class's context gives its keys. */
+export function ruleLabel(
   rule: ClassRule,
   fields: readonly TableColumn[],
   types: readonly TableColumn[] = [],
-): string {
+): (HTMLElement | string)[] {
   const named = (each: TableColumn) => each.id === rule.property;
   const property = fields.find(named)?.label ?? FILE_FIELDS.find(named)?.label ?? rule.property;
   const test = testLabel(rule.test, keyType(rule.property, types));
   const values = rule.values.map((value) =>
     rule.property === "file.folder" ? (folderWordLabel(value) ?? value) : value,
   );
-  return values.length > 0 ? `${property} ${test} ${values.join(" or ")}` : `${property} ${test}`;
+  const label = [el("span", "class-rule-property", property), " ", el("span", "class-rule-test", test)];
+  if (values.length > 0) label.push(" ", el("span", "class-rule-value", values.join(" or ")));
+  return label;
 }
 
 /** What a Folder value that is a word, not a path, reads as. */

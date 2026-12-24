@@ -88,7 +88,7 @@ import {
   servedPreviewSources,
 } from "../../filePreview.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
-import { describeRule } from "../../lib/classFilterLines.ts";
+import { ruleLabel } from "../../lib/classFilterLines.ts";
 import { type ChangeScope, type ClassTool, createClassToolbar } from "../../lib/classToolbar.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import {
@@ -1443,26 +1443,24 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     return bar;
   }
 
-  function chip(text: string, onOpen: (() => void) | undefined, onRemove: (() => void) | undefined): HTMLElement {
+  function chip(
+    text: readonly (Node | string)[],
+    onOpen: (() => void) | undefined,
+    onRemove: (() => void) | undefined,
+  ): HTMLElement {
     const each = document.createElement("span");
     each.className = "class-chip";
-    if (onOpen) {
-      const label = document.createElement("button");
-      label.type = "button";
-      label.className = "class-chip-label";
-      label.textContent = text;
-      label.addEventListener("click", onOpen);
-      each.appendChild(label);
-    } else {
-      each.appendChild(
-        Object.assign(document.createElement("span"), { className: "class-chip-label", textContent: text }),
-      );
-    }
+    const label = document.createElement(onOpen ? "button" : "span");
+    if (label instanceof HTMLButtonElement) label.type = "button";
+    label.className = "class-chip-label";
+    label.append(...text);
+    if (onOpen) label.addEventListener("click", onOpen);
+    each.appendChild(label);
     if (onRemove) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "icon-button class-chip-remove";
-      remove.setAttribute("aria-label", `Remove: ${text}`);
+      remove.setAttribute("aria-label", `Remove: ${label.textContent}`);
       remove.appendChild(Object.assign(document.createElement("span"), { className: "class-icon class-icon-x" }));
       remove.addEventListener("click", onRemove);
       each.appendChild(remove);
@@ -1481,7 +1479,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     view.filter.forEach((rule, index) => {
       chips.appendChild(
         chip(
-          describeRule(rule, file.fields, open?.file.propertyTypes ?? []),
+          ruleLabel(rule, file.fields, open?.file.propertyTypes ?? []),
           canChange ? () => toolbar.openFilter() : undefined,
           canChange ? () => change((_file, target) => target.filter.splice(index, 1), "view") : undefined,
         ),
@@ -1492,7 +1490,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       const text = `Sorted by ${field}, ${view.sort.order === "desc" ? "descending" : "ascending"}`;
       chips.appendChild(
         chip(
-          text,
+          [text],
           undefined,
           canChange
             ? () =>

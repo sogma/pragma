@@ -97,6 +97,21 @@
   flex-shrink: 0;
 }
 
+/* A filter's words, on a Flow node's card and over a Class's rows. The value
+   wears the color of the pin that can supply it, wired or typed, so the
+   property takes one far from that blue. */
+.class-rule-property {
+  color: var(--syntax-string);
+}
+
+.class-rule-test {
+  color: var(--syntax-control);
+}
+
+.class-rule-value {
+  color: var(--type-text);
+}
+
 .class-filter-line {
   display: flex;
   align-items: center;

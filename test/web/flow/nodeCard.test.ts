@@ -3813,6 +3813,11 @@ describe("a Load Class card", () => {
   ])("names a wired filter's value by %s", async (_by, source, port, name) => {
     const { chip } = await wiredFrom(source, port);
     expect(chip.textContent).toBe(`Scene is at most ${name}`);
+    expect([...chip.children].map((part) => [part.className, part.textContent])).toEqual([
+      ["class-rule-property", "Scene"],
+      ["class-rule-test", "is at most"],
+      ["class-rule-value", name],
+    ]);
   });
 
   it.each([

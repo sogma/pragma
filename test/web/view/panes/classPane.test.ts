@@ -544,7 +544,10 @@ describe("classPane: changed where it shows", () => {
     expect(badge?.hidden).toBe(false);
     expect(badge?.textContent).toBe("2");
 
-    pane.element.querySelector<HTMLButtonElement>(".class-chip-remove")?.click();
+    expect(texts(pane.element, ".class-chip-label > span")).toEqual(["Status", "is", "approved"]);
+    const remove = pane.element.querySelector<HTMLButtonElement>(".class-chip-remove");
+    expect(remove?.getAttribute("aria-label")).toBe("Remove: Status is approved");
+    remove?.click();
     expect(badge?.textContent).toBe("1");
     expect(saved()?.views[0].filter).toEqual([]);
     expect(texts(pane.element, "tbody .class-row-title")).toEqual(["Wide", "Close", "Insert"]);
