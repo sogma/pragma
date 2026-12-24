@@ -2971,6 +2971,41 @@ describe("runChatOn", () => {
       ]);
     });
 
+    it("rereads a thread attachment and shows the passage again if its text or continuation changes", async () => {
+      const name = "dates.txt";
+      const first = "a".repeat(1_024);
+      const changed = "b".repeat(1_024);
+      let body = first;
+      const read = { toolCall: { name: "read_chat_attachment", input: { name, length: first.length } } };
+      const replace = (text: string) => ({
+        ...read,
+        before: async () => {
+          body = text;
+        },
+      });
+      const model = scripted([read, read, replace(`${first}More`), replace(`${changed}More`), read, { text: "Done." }]);
+      const activity = trackActivity();
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Check the dates.", {
+        attachmentNames: [name],
+        fileText: () => body,
+        activity,
+      });
+      const reference = expect.stringMatching(/same text/i);
+      const values = model.doStreamCalls.slice(1).map(({ prompt }) => {
+        const last = prompt.at(-1);
+        const part = last?.role === "tool" ? last.content[0] : undefined;
+        return part?.type === "tool-result" && part.output.type === "json" ? part.output.value : undefined;
+      });
+      expect(values).toEqual([
+        { offset: 0, text: first },
+        { offset: 0, text: reference },
+        { offset: 0, text: first, next: first.length },
+        { offset: 0, text: changed, next: first.length },
+        { offset: 0, text: reference, next: first.length },
+      ]);
+      expect(activity.read).toHaveBeenCalledTimes(5);
+    });
+
     it("lets the model read past a PDF's initial cut by the snapshot's exact name", async () => {
       const name = "terms.pdf 2.md";
       const snapshot = `## Page 1\n\n${"x".repeat(ATTACHED_TEXT_CHARS)}\n\n## Page 2\n\nLast clause`;

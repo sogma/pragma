@@ -53,7 +53,41 @@ it("shares only whole reads of the open file in the order parallel results appea
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
-it("keeps tool errors, structured outputs, external tools and write receipts intact", () => {
+it("keeps matching passages separate by input and stops referring back after an error", () => {
+  const read = (toolCallId: string, name: string): ToolCallPart => ({
+    type: "tool-call",
+    toolCallId,
+    toolName: "read_chat_attachment",
+    input: { name },
+  });
+  const calls = [
+    read("a", "one.md"),
+    read("b", "two.md"),
+    read("c", "one.md"),
+    read("d", "one.md"),
+    read("e", "one.md"),
+  ];
+  const results: ToolResultPart[] = calls.map((call) => ({
+    ...result(call),
+    output: { type: "json", value: { text, offset: 0 } },
+  }));
+  results[3].output = { type: "error-text", value: "File unavailable." };
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const [, reply] = compactToolResults(messages, messages);
+  expect(reply.content).toEqual([
+    results[0],
+    results[1],
+    { ...results[2], output: { type: "json", value: { offset: 0, text: expect.stringMatching(/same text/i) } } },
+    results[3],
+    results[4],
+  ]);
+  expect(results[2].output).toEqual({ type: "json", value: { offset: 0, text } });
+});
+
+it("keeps tool errors, other structured outputs, external tools and write receipts intact", () => {
   const calls = [
     call("a", "one.md"),
     call("b", "one.md"),

@@ -61,6 +61,33 @@ it("previews the MCP text and searches across parts without repeating the action
   expect(JSON.stringify(results)).not.toMatch(/private-token|private-details/);
 });
 
+it("shortens only repeated local passages and keeps the result number and next offset", async () => {
+  const body = "Dates and places. ".repeat(1_500);
+  const read = { result: 1, offset: 2_000 };
+  const tail = { result: 1, offset: body.length - 1_023 };
+  const { results } = await ask({ content: [text(body)] }, [
+    read,
+    read,
+    read,
+    { result: 1, offset: 10_000 },
+    tail,
+    tail,
+  ]);
+  expect(results[1]).toEqual({ type: "json", value: { ...read, text: body.slice(2_000, 10_000), next: 10_000 } });
+  for (const result of results.slice(2, 4)) {
+    expect(result).toEqual({
+      type: "json",
+      value: { ...read, text: expect.stringMatching(/same text/i), next: 10_000 },
+    });
+  }
+  expect(results[4]).toEqual({
+    type: "json",
+    value: { result: 1, offset: 10_000, text: body.slice(10_000, 18_000), next: 18_000 },
+  });
+  expect(results[5]).toEqual({ type: "json", value: { ...tail, text: body.slice(tail.offset) } });
+  expect(results[6]).toEqual(results[5]);
+});
+
 it("leaves text at the limit, MCP errors and mixed media in the SDK's original format", async () => {
   const content = [text("a".repeat(20_000))];
   const full = await ask({ content });

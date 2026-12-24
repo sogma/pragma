@@ -1,4 +1,5 @@
-import type { ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
+import { isDeepStrictEqual } from "node:util";
+import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { characterBoundary } from "./chatAttachments.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
@@ -7,7 +8,9 @@ import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 const minRepeatChars = (name: string) =>
   name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
+const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result"]);
 const READS = new Set([
+  ...PASSAGE_READS,
   "read_current_document",
   "read_space_file",
   "list_space_files",
@@ -22,6 +25,23 @@ const READS = new Set([
 
 const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
 const currentDocument = readKey("read_current_document", {});
+
+// Only the local passage readers return JSON we can shorten. The text
+// alone determines whether a reference saves enough to be worth sending.
+function largeRead({ toolName, output }: ToolResultPart) {
+  const minimum = minRepeatChars(toolName);
+  if (!PASSAGE_READS.has(toolName)) {
+    return output.type === "text" && output.value.length >= minimum ? output : undefined;
+  }
+  if (output.type !== "json") return;
+  const { value } = output;
+  if (!value || typeof value !== "object" || !("text" in value)) return;
+  if (typeof value.text !== "string" || value.text.length < minimum || typeof value.offset !== "number") return;
+  if (value.next !== undefined && typeof value.next !== "number") return;
+  if (toolName === "read_chat_reply" && typeof value.reply !== "number") return;
+  if (toolName === "read_mcp_result" && typeof value.result !== "number") return;
+  return { ...output, value };
+}
 
 export function createDocumentReads(current?: string) {
   const attached = new Map<string, string>();
@@ -46,17 +66,12 @@ export function compactToolResults(
 ): ModelMessage[] {
   const last = messages.at(-1);
   if (last?.role !== "tool") return messages;
-  const largeRead = last.content.some(
-    (part) =>
-      part.type === "tool-result" &&
-      READS.has(part.toolName) &&
-      part.output.type === "text" &&
-      part.output.value.length >= minRepeatChars(part.toolName),
-  );
-  if (!largeRead) return messages;
+  if (!last.content.some((part) => part.type === "tool-result" && READS.has(part.toolName) && largeRead(part))) {
+    return messages;
+  }
 
   const calls = new Map<string, ToolCallPart>();
-  const latest = new Map<string, { text: string; tool: string }>();
+  const latest = new Map<string, { value: JSONValue; tool: string }>();
 
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
@@ -65,13 +80,17 @@ export function compactToolResults(
     // to contain the entire file without counting as a whole read.
     const request = readKey(call.toolName, call.input);
     const key = request === currentDocument && documents.currentFile ? documents.currentFile : request;
-    const previous = latest.get(key);
-    // A repeat through the other tool must not become the source of the text.
-    if (part.output.type !== "text") latest.delete(key);
-    else if (previous?.text !== part.output.value) {
-      latest.set(key, { text: part.output.value, tool: part.toolName });
+    const output = largeRead(part);
+    if (!output) {
+      latest.delete(key);
+      return;
     }
-    return { key, previous };
+    // Equal text can have a different continuation. Keep the tool that
+    // supplied the last full result even when another tool repeats it.
+    const previous = latest.get(key);
+    if (previous && isDeepStrictEqual(previous.value, output.value)) return { key, output, source: previous.tool };
+    latest.set(key, { value: output.value, tool: part.toolName });
+    return { key, output };
   }
 
   for (const message of responses.slice(0, -1)) {
@@ -90,17 +109,20 @@ export function compactToolResults(
   const content = last.content.map((part) => {
     if (part.type !== "tool-result") return part;
     const read = record(part);
-    if (!read || part.output.type !== "text" || part.output.value.length < minRepeatChars(part.toolName)) return part;
-    let value: string;
-    if (documents.attached.get(read.key) === part.output.value) {
-      value = "Same text as the complete attachment for this file in the user's message.";
-    } else if (read.previous?.text === part.output.value) {
-      value =
-        read.previous.tool === part.toolName
+    if (!read) return part;
+    const { key, output, source } = read;
+    let text: string;
+    if (documents.attached.get(key) === output.value) {
+      text = "Same text as the complete attachment for this file in the user's message.";
+    } else if (source) {
+      text =
+        source === part.toolName
           ? `Same text as the last full response to ${part.toolName} with these arguments.`
           : "Same text as the last full read of the open document.";
     } else return part;
-    return { ...part, output: { ...part.output, value } };
+    return output.type === "text"
+      ? { ...part, output: { ...output, value: text } }
+      : { ...part, output: { ...output, value: { ...output.value, text } } };
   });
   return [...messages.slice(0, -1), { ...last, content }];
 }

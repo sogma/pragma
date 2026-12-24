@@ -88,6 +88,24 @@ it("allows reading previews in Viewing before and after loading other permitted 
   expect(result.usage).toEqual({ input: 4, output: 4 });
 });
 
+it("keeps the reply number and continuation when the same query finds a long passage again", async () => {
+  isolateConfig();
+  const body = `${"a".repeat(600)}Only here${"b".repeat(2_400)}`;
+  const query = { name: "read_chat_reply", input: { query: "Only here" } };
+  const model = scriptedAssistant([query, query, { name: "read_chat_reply", input: { reply: 1, offset: 2_300 } }]);
+  await runChatOn(model, tempSpace(), { view: "none" }, [...exchange(body), ...recent], "Find the rest.");
+  const passage = { reply: 1, offset: 300, next: 2_300 };
+  expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+    content: [{ output: { type: "json", value: { ...passage, text: body.slice(300, 2_300) } } }],
+  });
+  expect(model.doStreamCalls[2].prompt.at(-1)).toMatchObject({
+    content: [{ output: { type: "json", value: { ...passage, text: expect.stringMatching(/same text/i) } } }],
+  });
+  expect(model.doStreamCalls[3].prompt.at(-1)).toMatchObject({
+    content: [{ output: { value: { reply: 1, offset: 2_300, text: body.slice(2_300) } } }],
+  });
+});
+
 it("previews older replies, keeps the user's decisions visible and reads the exact original on demand", async () => {
   isolateConfig();
   const root = tempSpace();
