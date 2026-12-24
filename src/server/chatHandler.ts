@@ -90,7 +90,7 @@ import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, text
 import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
-import { compactToolResults, createAttachedReads, previewMcpResults } from "./chatToolResults.ts";
+import { compactToolResults, createDocumentReads, previewMcpResults } from "./chatToolResults.ts";
 import { chatToolSelection } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -1304,7 +1304,7 @@ export async function runChatOn(
     });
   }
 
-  const attachedDocuments = createAttachedReads(shown.view === "document" ? addressOf(spaceRoot, shown) : undefined);
+  const documentReads = createDocumentReads(shown.view === "document" ? addressOf(spaceRoot, shown) : undefined);
   const attachedReads = {
     spaceRoot,
     linkTo,
@@ -2161,7 +2161,7 @@ export async function runChatOn(
     read: async (path) => {
       const took = reader.taken().length;
       const text = (await readTool?.run({ path })) ?? "";
-      attachedDocuments.remember(path, text, reader.taken()[took]?.content);
+      documentReads.rememberAttachment(path, text, reader.taken()[took]?.content);
       return text;
     },
     list: (folder) => reader.list(folder),
@@ -2347,7 +2347,7 @@ export async function runChatOn(
             document = whole?.content;
             return { text, whole };
           });
-          if (attaching) attachedDocuments.remember(written, answer, document);
+          if (attaching) documentReads.rememberAttachment(written, answer, document);
           return answer;
         };
         // A skill the user named was read before the turn could count it as
@@ -2527,7 +2527,7 @@ export async function runChatOn(
       // An override carries forward, so each image is added once.
       prepareStep: ({ messages, responseMessages, stepNumber, steps }) => {
         const canRead = stepNumber < MAX_CHAT_STEPS - 1;
-        const compact = compactToolResults(messages, responseMessages, attachedDocuments.results);
+        const compact = compactToolResults(messages, responseMessages, documentReads);
         // A new preview on the last step would leave no way to read its middle.
         const stepMessages = canRead ? previewMcpResults(compact, mcp.tools, results) : compact;
         const images = imagesForNextStep;

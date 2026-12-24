@@ -1,6 +1,6 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import { expect, it } from "vitest";
-import { compactToolResults } from "../../src/server/chatToolResults.ts";
+import { compactToolResults, createDocumentReads } from "../../src/server/chatToolResults.ts";
 
 const text = "An exact copy.\n".repeat(200);
 
@@ -27,6 +27,30 @@ it("keeps parallel results paired with their calls and only shortens identical r
     { ...results[2], output: { type: "text", value: expect.stringMatching(/same text/i) } },
   ]);
   expect(results[2].output).toEqual({ type: "text", value: text });
+});
+
+it("shares only whole reads of the open file in the order parallel results appear", () => {
+  const current: ToolCallPart = { type: "tool-call", toolCallId: "a", toolName: "read_current_document", input: {} };
+  const file = call("b", "one.md");
+  const calls = [
+    current,
+    file,
+    call("c", "two.md"),
+    { ...current, toolCallId: "d", input: { startLine: 1 } },
+    { ...file, toolCallId: "e", input: { path: "one.md", section: "Draft" } },
+  ];
+  const results = [file, current, ...calls.slice(2)].map(result);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const [, reply] = compactToolResults(messages, messages, createDocumentReads("one.md"));
+  expect(reply.content).toEqual([
+    results[0],
+    { ...results[1], output: { type: "text", value: expect.stringMatching(/same text.*open document/i) } },
+    ...results.slice(2),
+  ]);
+  expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
 it("keeps tool errors, structured outputs, external tools and write receipts intact", () => {

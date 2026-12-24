@@ -2010,6 +2010,37 @@ describe("runChatOn", () => {
     );
   });
 
+  it("compares both whole-document tools with the last read, even when the text changes back", async () => {
+    const first = "Low tide. ".repeat(160);
+    const second = "High tide. ".repeat(160);
+    await writeFile(notePath, first);
+    const current = { toolCall: { name: "read_current_document", input: {} } };
+    const file = { toolCall: { name: "read_space_file", input: { path: "note.md" } } };
+    const model = scripted([
+      current,
+      file,
+      file,
+      { ...file, before: () => writeFile(notePath, second) },
+      { ...current, before: () => writeFile(notePath, first) },
+      { ...file, before: () => writeFile(notePath, second) },
+      current,
+      { toolCall: { name: "edit_current_document", input: { newContent: "Done." } } },
+      { text: "Done." },
+    ]);
+    const activity = trackActivity();
+    const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Edit it.", {
+      activity,
+    });
+
+    expect(toolOutput(model, 1)).toBe(first);
+    for (const step of [2, 3, 7]) expect(toolOutput(model, step)).toMatch(/same text.*open document/i);
+    expect(toolOutput(model, 4)).toBe(second);
+    expect(toolOutput(model, 5)).toBe(first);
+    expect(toolOutput(model, 6)).toBe(second);
+    expect(activity.read).toHaveBeenCalledTimes(7);
+    expect(result.changes).toMatchObject([{ kind: "edit", before: second, revision: revisionOf(second) }]);
+  });
+
   it("distinguishes a repeated line range from a whole read and shows each changed revision in full", async () => {
     const first = `June. ${"A long line. ".repeat(200)}`;
     const second = first.replace("June", "July");

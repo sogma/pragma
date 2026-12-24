@@ -21,17 +21,16 @@ const READS = new Set([
 ]);
 
 const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
+const currentDocument = readKey("read_current_document", {});
 
-// Only the exact whole-file calls can refer to an attachment. A range or
-// section can happen to have the same text without being a whole read.
-export function createAttachedReads(current?: string) {
-  const results = new Map<string, string>();
+export function createDocumentReads(current?: string) {
+  const attached = new Map<string, string>();
   return {
-    results,
-    remember(path: string, text: string, whole: string | undefined) {
+    currentFile: current === undefined ? undefined : readKey("read_space_file", { path: current }),
+    attached,
+    rememberAttachment(path: string, text: string, whole: string | undefined) {
       if (text !== whole || text.length > ATTACHED_TEXT_CHARS) return;
-      results.set(readKey("read_space_file", { path }), text);
-      if (path === current) results.set(readKey("read_current_document", {}), text);
+      attached.set(readKey("read_space_file", { path }), text);
     },
   };
 }
@@ -43,7 +42,7 @@ export function createAttachedReads(current?: string) {
 export function compactToolResults(
   messages: ModelMessage[],
   responses: readonly ModelMessage[],
-  attached?: ReadonlyMap<string, string>,
+  documents = createDocumentReads(),
 ): ModelMessage[] {
   const last = messages.at(-1);
   if (last?.role !== "tool") return messages;
@@ -57,15 +56,21 @@ export function compactToolResults(
   if (!largeRead) return messages;
 
   const calls = new Map<string, ToolCallPart>();
-  const latest = new Map<string, string>();
+  const latest = new Map<string, { text: string; tool: string }>();
 
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
     if (call?.toolName !== part.toolName) return;
-    const key = readKey(call.toolName, call.input);
+    // Only exact whole reads share a key. A section or range can happen
+    // to contain the entire file without counting as a whole read.
+    const request = readKey(call.toolName, call.input);
+    const key = request === currentDocument && documents.currentFile ? documents.currentFile : request;
     const previous = latest.get(key);
-    if (part.output.type === "text") latest.set(key, part.output.value);
-    else latest.delete(key);
+    // A repeat through the other tool must not become the source of the text.
+    if (part.output.type !== "text") latest.delete(key);
+    else if (previous?.text !== part.output.value) {
+      latest.set(key, { text: part.output.value, tool: part.toolName });
+    }
     return { key, previous };
   }
 
@@ -86,12 +91,15 @@ export function compactToolResults(
     if (part.type !== "tool-result") return part;
     const read = record(part);
     if (!read || part.output.type !== "text" || part.output.value.length < minRepeatChars(part.toolName)) return part;
-    // No full tool response was shown if every call matched the attachment.
-    const inMessage = attached?.get(read.key) === part.output.value;
-    if (!inMessage && read.previous !== part.output.value) return part;
-    const value = inMessage
-      ? "Same text as the complete attachment for this file in the user's message."
-      : `Same text as the last full response to ${part.toolName} with these arguments.`;
+    let value: string;
+    if (documents.attached.get(read.key) === part.output.value) {
+      value = "Same text as the complete attachment for this file in the user's message.";
+    } else if (read.previous?.text === part.output.value) {
+      value =
+        read.previous.tool === part.toolName
+          ? `Same text as the last full response to ${part.toolName} with these arguments.`
+          : "Same text as the last full read of the open document.";
+    } else return part;
     return { ...part, output: { ...part.output, value } };
   });
   return [...messages.slice(0, -1), { ...last, content }];
