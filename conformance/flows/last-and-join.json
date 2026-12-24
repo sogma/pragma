@@ -1,0 +1,256 @@
+{
+  "description": "An End's slot set to last gives the text of the last item that finished, passing over a failed one after it, and a slot set to join gives the finished items' texts end to end.",
+  "nodeTypes": ["forEach", "forEachEnd", "getField", "loadNote", "loadTableRows", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "rows",
+        "type": "loadTableRows",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "tablePath": "notes.table.html"
+        }
+      },
+      {
+        "id": "each",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "field",
+        "type": "getField",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "field1Key": "note"
+        }
+      },
+      {
+        "id": "load",
+        "type": "loadNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "end",
+        "type": "forEachEnd",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "forEach": "each",
+          "value1Collect": "last",
+          "value2Collect": "join"
+        }
+      },
+      {
+        "id": "final",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "joined",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "rows",
+        "sourcePort": "rows",
+        "target": "each",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "each",
+        "sourcePort": "item",
+        "target": "field",
+        "targetPort": "object"
+      },
+      {
+        "id": "e3",
+        "source": "field",
+        "sourcePort": "field_1",
+        "target": "load",
+        "targetPort": "path"
+      },
+      {
+        "id": "e4",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "end",
+        "targetPort": "value_1"
+      },
+      {
+        "id": "e5",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "end",
+        "targetPort": "value_2"
+      },
+      {
+        "id": "e6",
+        "source": "end",
+        "sourcePort": "list_1",
+        "target": "final",
+        "targetPort": "text"
+      },
+      {
+        "id": "e7",
+        "source": "end",
+        "sourcePort": "list_2",
+        "target": "joined",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "files": {
+      "notes.table.html": "<!DOCTYPE html>\n<html data-format=\"table\" data-format-version=\"1.0\">\n<body>\n<table data-role=\"data\"><thead><tr><th data-field=\"note\" data-type=\"text\">note</th></tr></thead><tbody><tr data-id=\"r1\"><td>a.md</td></tr><tr data-id=\"r2\"><td>b.md</td></tr><tr data-id=\"r3\"><td>missing.md</td></tr></tbody></table>\n</body>\n</html>\n",
+      "a.md": "one",
+      "b.md": "two"
+    }
+  },
+  "expect": {
+    "nodes": {
+      "rows": {
+        "outputs": {}
+      },
+      "each": {
+        "outputs": {}
+      },
+      "end": {
+        "outputs": {
+          "list_1": {
+            "type": "text",
+            "value": "two"
+          },
+          "list_2": {
+            "type": "text",
+            "value": "onetwo"
+          }
+        }
+      },
+      "final": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "two"
+          }
+        }
+      },
+      "joined": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "onetwo"
+          }
+        }
+      }
+    },
+    "items": {
+      "each": [
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "a.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "one"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "b.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "two"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "missing.md"
+              }
+            }
+          },
+          "load": {
+            "failed": "node"
+          }
+        }
+      ]
+    },
+    "calls": [
+      {
+        "id": "table",
+        "call": "readFile",
+        "path": "notes.table.html"
+      },
+      {
+        "id": "a.md",
+        "call": "readFile",
+        "path": "a.md",
+        "after": ["table"]
+      },
+      {
+        "id": "b.md",
+        "call": "readFile",
+        "path": "b.md",
+        "after": ["table"]
+      },
+      {
+        "id": "missing.md",
+        "call": "readFile",
+        "path": "missing.md",
+        "after": ["table"]
+      }
+    ]
+  }
+}

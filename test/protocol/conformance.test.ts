@@ -297,7 +297,7 @@ describe("a case's inFlight", () => {
 
 describe("the Flow conformance vectors", () => {
   it("are listed in their index, each with a version the runner reads", () => {
-    expect(index.version).toBe("2.0");
+    expect(index.version).toBe("1.0");
     expect(index.flowFormat).toBe("1.0");
     expect(index.cases.length).toBeGreaterThan(0);
   });
