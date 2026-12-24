@@ -161,6 +161,64 @@ describe("read_webpage", () => {
     expect(distilled[0].system).toContain('begin it with "Summary:"');
   });
 
+  it("bounds the title in every request and the heading in live and replayed results, keeping the source intact", async () => {
+    const url = "https://site.example/guide";
+    const title = `${"T".repeat(198)}🌍${"title".repeat(1_000)}`;
+    const heading = `${"H".repeat(118)}🌍${"heading".repeat(8_000)}`;
+    const markdown = `# ${heading}\n\n~~~\n# Code\n~~~\n## Prices ###\n\nPro is $9 a month.`;
+    const { pages, files, distilled } = thread([url]);
+    const web = readWebpageTool(pages, site({ [url]: { title, markdown } }).fetchPage);
+    const result = await read(web, { urls: [url], query: "price" });
+    const shown = `The page "${"T".repeat(198)}…"`;
+    expect(distilled).toHaveLength(2);
+    for (const part of distilled) expect(part.content.startsWith(`Query: price\n\n${shown} at ${url}`)).toBe(true);
+    expect(distilled[0].content).toContain(markdown.slice(0, 50_000));
+    expect(result).toContain(shown);
+    expect(result).toContain('for the query "price":\n\n## Prices\n\nPro is $9 a month.');
+    expect(result.split("Its headings:\n")[1]).toBe(`- ${"H".repeat(118)}…\n  - Prices`);
+    expect(web.readPages[0].title).toBe(title);
+    expect(files.get(web.readPages[0].file)).toBe(markdown);
+    const history = modelHistory(
+      [
+        { type: "asked", at: 1, text: url },
+        { type: "answered", at: 2, reply: "Done.", readPages: web.readPages },
+      ],
+      undefined,
+      (name) => files.get(name),
+    );
+    expect(history[0].content).toBe(`${url}\n\n[Web result 1]\n${result}`);
+  });
+
+  it.each([
+    { length: 8, shown: 50 },
+    { length: 100, shown: 14 },
+  ])("counts omitted headings when each heading has $length characters", async ({ length, shown }) => {
+    const url = "https://site.example/guide";
+    const rows = Array.from({ length: 80 }, (_, i) => `## ${String(i).padStart(length, "x")}`);
+    const markdown = ["```\n## Code\n```", ...rows, "body".repeat(3_000)].join("\n");
+    const web = readWebpageTool(thread([url]).pages, site({ [url]: { markdown } }).fetchPage);
+    const result = await read(web, { urls: [url], query: "price" });
+    const list = result.split("Its headings:\n")[1];
+    expect(list.length).toBeLessThanOrEqual(1_500);
+    expect(list.split("\n")).toEqual([
+      ...rows.slice(0, shown).map((row) => row.replace("## ", "  - ")),
+      `(and ${rows.length - shown} more)`,
+    ]);
+  });
+
+  it("keeps an exact-fit title and list when the last heading is shorter than an omission notice", async () => {
+    const url = "https://site.example/guide";
+    const title = "T".repeat(200);
+    const labels = [...Array(12).fill("H".repeat(120)), "H".repeat(18), "X"];
+    const markdown = [...labels.map((label) => `# ${label}`), "body".repeat(3_000)].join("\n");
+    const web = readWebpageTool(thread([url]).pages, site({ [url]: { title, markdown } }).fetchPage);
+    const result = await read(web, { urls: [url], query: "price" });
+    const list = labels.map((label) => `- ${label}`).join("\n");
+    expect(list).toHaveLength(1_500);
+    expect(result).toContain(`The page "${title}"`);
+    expect(result.split("Its headings:\n")[1]).toBe(list);
+  });
+
   it("reads a page past one call in parts, joining summaries but not passages that fit", async () => {
     const { pages, answerWith, distilled } = thread(["https://site.example/huge"]);
     const { fetchPage } = site({ "https://site.example/huge": { title: "Huge", markdown: longPage(120_000) } });

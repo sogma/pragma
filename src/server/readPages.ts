@@ -1,12 +1,16 @@
 // Replay a page from the thread's copy and recorded answer. A later
 // download must never change what an earlier turn read.
 import type { ReadPage } from "../protocol/api.ts";
+import { characterBoundary } from "./chatAttachments.ts";
 
 /** A page shorter than this goes to the assistant whole; from a longer one it
  * gets the answer to its query. */
 export const WHOLE_PAGE_CHARS = 10_000;
 
 const CARD_HEADINGS = 50;
+const TITLE_CHARS = 200;
+const HEADING_CHARS = 120;
+const HEADING_LIST_CHARS = 1_500;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -33,6 +37,16 @@ function readWhen(readAt: number): string {
   return `${new Date(readAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
+function clipped(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, characterBoundary(text, limit - 1)).trimEnd()}…`;
+}
+
+// The title travels with every part of a long page. Keep the full title
+// on the saved copy so shortening the prompt can't change its identity.
+export function quotedPageTitle(page: ReadPage): string {
+  return page.title ? ` "${clipped(page.title, TITLE_CHARS)}"` : "";
+}
+
 // A file can change in place and one query can yield different answers.
 // Match the revision on each read and the result text when replaying history.
 export function pageKey(page: ReadPage, result?: string): string {
@@ -54,17 +68,16 @@ export function pageAnswerText(page: ReadPage, markdown?: string): string {
 
 // Enough of a long page for the assistant to know what else it could ask of it.
 function pageCard(page: ReadPage, markdown: string): string {
-  const title = page.title ? `"${page.title}" ` : "";
-  const facts = `The page ${title}is ${markdown.length.toLocaleString("en-US")} characters, kept with this thread as "${page.file}". To learn more from it, read it again with another query.`;
+  const facts = `The page${quotedPageTitle(page)} is ${markdown.length.toLocaleString("en-US")} characters, kept with this thread as "${page.file}". To learn more from it, read it again with another query.`;
   const headings = markdownHeadings(markdown);
-  if (headings.length === 0) return facts;
-  const more = headings.length > CARD_HEADINGS ? `\n(and ${headings.length - CARD_HEADINGS} more)` : "";
-  return `${facts} Its headings:\n${headings.slice(0, CARD_HEADINGS).join("\n")}${more}`;
+  return headings ? `${facts} Its headings:\n${headings}` : facts;
 }
 
-// Each heading as a list item, indented by its level, outside code blocks.
-function markdownHeadings(markdown: string): string[] {
+// A single heading can be most of the page. Clip it separately so
+// later sections stay discoverable, and count omissions outside fences.
+function markdownHeadings(markdown: string): string {
   const headings: string[] = [];
+  let total = 0;
   let fence: string | undefined;
   for (const line of markdown.split("\n")) {
     const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -72,10 +85,26 @@ function markdownHeadings(markdown: string): string[] {
       fence = fence === undefined ? marker : undefined;
       continue;
     }
-    const heading = fence === undefined && /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) headings.push(`${"  ".repeat(heading[1].length - 1)}- ${heading[2]}`);
+    const heading = fence === undefined && /^(#{1,6})\s+/.exec(line);
+    if (!heading || heading[0].length === line.length) continue;
+    total++;
+    if (total > CARD_HEADINGS) continue;
+    const text = line.slice(heading[0].length).trimEnd();
+    let end = text.length;
+    while (end > 1 && text[end - 1] === "#") end--;
+    const label = clipped(text.slice(0, end).trimEnd(), HEADING_CHARS);
+    headings.push(`${"  ".repeat(heading[1].length - 1)}- ${label}`);
   }
-  return headings;
+
+  // The final heading can be shorter than the notice that replaces it.
+  const list = headings.join("\n");
+  let end = list.length;
+  for (let shown = headings.length; shown > 0; shown--) {
+    const more = total > shown ? `\n(and ${total - shown} more)` : "";
+    if (end + more.length <= HEADING_LIST_CHARS) return list.slice(0, end) + more;
+    end = list.lastIndexOf("\n", end - 1);
+  }
+  return "";
 }
 
 // Number full results as they appear. Looking ahead for duplicates

@@ -93,7 +93,9 @@ For focused questions, chat can read a section by heading or just the lines arou
 
 If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
 
-For long web pages, chat reuses an answer within the same thread when the query and saved page match exactly. A different query or a fresh download triggers a new analysis. In the history sent to the model, exact repeats of a web result point to its first occurrence. The saved thread keeps every result.
+For long web pages, chat limits the title sent to the model to 200 characters. The heading list accompanying an answer fits within 1,500 characters, with up to 50 headings of 120 characters each. The thread keeps the full title and saved page text.
+
+Chat reuses a web page answer within the same thread when the query and saved page match exactly. A different query or a fresh download triggers a new analysis. In the history sent to the model, exact repeats of a web result point to its first occurrence. The saved thread keeps every result.
 
 To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted built-in tools. The assistant can load omitted tools during the reply, which can add a model call.
 

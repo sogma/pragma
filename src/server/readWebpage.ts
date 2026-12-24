@@ -9,7 +9,7 @@ import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
 import { recordCall, spaceIdOf } from "./generationLog.ts";
-import { pageAnswerText, pageKey, WHOLE_PAGE_CHARS, wholePageText } from "./readPages.ts";
+import { pageAnswerText, pageKey, quotedPageTitle, WHOLE_PAGE_CHARS, wholePageText } from "./readPages.ts";
 import { revisionOf } from "./spaceFiles.ts";
 import { fetchWebpage, UnreadablePage } from "./webPages.ts";
 
@@ -195,10 +195,10 @@ async function distilled(
 ): Promise<string> {
   const parts = inParts(markdown);
   const about = `read_webpage ${page.url}`;
+  const title = quotedPageTitle(page);
   const answers = await Promise.all(
     parts.map(async (part, index) => {
       const which = parts.length > 1 ? `, part ${index + 1} of ${parts.length}` : "";
-      const title = page.title ? ` "${page.title}"` : "";
       const content = `Query: ${query}\n\nThe page${title} at ${page.url}${which}:\n\n${part}`;
       return (await distill({ system: DISTILL_SYSTEM, content, about }, signal)).trim();
     }),
