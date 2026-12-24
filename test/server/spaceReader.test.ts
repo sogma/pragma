@@ -230,6 +230,36 @@ describe("a search", () => {
 });
 
 describe("passage search", () => {
+  it("omits redundant section anchors only in chat, including on possible references", async () => {
+    for (let i = 0; i < 7; i++) write(`lab/${i}.md`, "## First steps\nCopper.\n");
+    write("lab/index.md", "## Further reading\nSet aside the copper design. [Original](0.md)\n");
+    const regular = reader();
+    const chat = reader({ compactTools: true });
+    const search = (files: ReturnType<typeof reader>) =>
+      files.tools.find((tool) => tool.name === "search_space_passages")?.run({ query: "copper", folder: "lab" });
+    const full = await search(regular);
+    expect(full).toContain('lab/0.md:1 › First steps (section "first-steps")');
+    expect(full).toContain('› Further reading (section "further-reading") (possible reference to lab/0.md)');
+    expect(await search(chat)).toBe(full?.replaceAll(/ \(section "[^"]+"\)/g, ""));
+    expect(await chat.passagesOf("copper", "lab")).toEqual(await regular.passagesOf("copper", "lab"));
+    expect(await chat.read("lab/0.md", "First steps")).toBe("## First steps\nCopper.");
+  });
+
+  it("keeps anchors when a repeated, shortened or fragment-bearing heading cannot retrieve the hit", async () => {
+    write("lab/repeat.md", "## Light\nWrong section.\n## Light\nCopper lamp.\n");
+    write("lab/short.md", `## Long${".".repeat(160)}title\nCopper plate.\n`);
+    write("lab/hash.md", "## Examples\nWrong section.\n## C# examples\nCopper wire.\n");
+    const files = reader({ compactTools: true });
+    const tool = files.tools.find((each) => each.name === "search_space_passages");
+    const found = await tool?.run({ query: "copper", folder: "lab" });
+    expect(found).toContain('› Light (section "light-1"): Copper lamp.');
+    expect(found).toContain('… (section "longtitle"): Copper plate.');
+    expect(found).toContain('› C# examples (section "c-examples"): Copper wire.');
+    expect(await files.read("lab/repeat.md", "light-1")).toBe("## Light\nCopper lamp.");
+    expect(await files.read("lab/short.md", "longtitle")).toContain("Copper plate.");
+    expect(await files.read("lab/hash.md", "c-examples")).toBe("## C# examples\nCopper wire.");
+  });
+
   it("derives scores and possible references only from notes the search may use", async () => {
     for (let i = 0; i < 7; i++) write(`lab/${i}.md`, "copper");
     write("lab/index.md", "Set aside the copper design. [Original](0.md)");

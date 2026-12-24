@@ -74,10 +74,16 @@ export function outlineOf(markdown: string): MarkdownOutline {
   return { lines, sections };
 }
 
+// A request can include a path and fragment. A literal # in the heading
+// can therefore make the title resolve differently from its anchor.
+export function requestedAnchor(name: string): string {
+  return anchorKey(name.slice(name.lastIndexOf("#") + 1));
+}
+
 /** The section `name` names, by its anchor or its title, a `#` before it
  * allowed; undefined when none does. */
 export function findSection(outline: MarkdownOutline, name: string): MarkdownSection | undefined {
-  const wanted = anchorKey(name.slice(name.lastIndexOf("#") + 1));
+  const wanted = requestedAnchor(name);
   return outline.sections.find((section) => section.anchor === wanted);
 }
 

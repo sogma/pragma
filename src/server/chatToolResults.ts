@@ -1,9 +1,10 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { characterBoundary } from "./chatAttachments.ts";
 
-// Grouped search hits can fit many lines below the usual threshold.
+// Compact search results can fit many hits below the usual threshold.
 // Keep short answers where a reference would cost about as much.
-const minRepeatChars = (name: string) => (name === "search_space_files" ? 256 : 1_024);
+const minRepeatChars = (name: string) =>
+  name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
 const READS = new Set([
   "read_current_document",

@@ -506,6 +506,25 @@ describe("runChatOn", () => {
     );
   });
 
+  it("refers back to repeated passage results after shortening their section labels", async () => {
+    const notes = path.join(spaceRoot, "Notes");
+    await mkdir(notes);
+    for (let i = 1; i <= 7; i++) {
+      await writeFile(
+        path.join(notes, `Plan ${i}.md`),
+        "# Plan\n\n## Work schedule\nBridge repairs start Monday. Bring the new permits and safety gear.\n",
+      );
+    }
+    const search = { toolCall: { name: "search_space_passages", input: { query: "bridge" } } };
+    const model = scripted([search, search, { text: "Monday." }]);
+    await runChatOn(model, spaceRoot, { view: "none" }, [], "When are the repairs?");
+
+    const first = toolOutput(model, 1);
+    expect(first).toContain(" › Work schedule: Bridge repairs start Monday.");
+    expect(first.length).toBeLessThan(1_024);
+    expect(toolOutput(model, 2)).toMatch(/same text/i);
+  });
+
   it("finds a related passage in one folder without treating the excerpt as a whole file read", async () => {
     await mkdir(path.join(spaceRoot, "story"));
     await writeFile(path.join(spaceRoot, "story", "notes.md"), "# Notes\n\n## Ending\nLina goes home.\n");

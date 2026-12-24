@@ -14,6 +14,7 @@ import {
   type MarkdownOutline,
   type MarkdownSection,
   outlineOf,
+  requestedAnchor,
   sectionText,
 } from "../protocol/markdownSections.ts";
 import { type EntryType, findEntry } from "../protocol/pathIndex.ts";
@@ -540,7 +541,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     const format = (hit: Passage) => {
       const file = `${show(hit.path)}:${hit.line}${linkNote(hit.path)}`;
       const heading = hit.heading ? ` › ${hit.heading}` : "";
-      const anchor = hit.anchor ? ` (section "${hit.anchor}")` : "";
+      const byHeading = compactTools && hit.heading && requestedAnchor(hit.heading) === hit.anchor;
+      const anchor = hit.anchor && !byHeading ? ` (section "${hit.anchor}")` : "";
       const target = hit.linksTo ? ` (possible reference to ${linked(hit.linksTo)})` : "";
       return `${file}${heading}${anchor}${target}${hit.passage ? `: ${hit.passage}` : ""}`;
     };
