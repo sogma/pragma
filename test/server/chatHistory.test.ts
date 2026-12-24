@@ -99,7 +99,7 @@ it("keeps oversized or token-dense results on demand even when named", () => {
 });
 
 function attachments(texts: string[]) {
-  return texts.map((text, i) => ({ name: `file${i}.md`, text }));
+  return texts.map((text, i) => ({ name: `file${i}.md`, body: text, text }));
 }
 
 it("shares one expansion budget across named attachments and web results", () => {
@@ -126,9 +126,10 @@ it("keeps expensive attachment requests on demand even in short threads", () => 
 });
 
 it("leaves room for the reader when supplying only part of an attachment", () => {
-  const file = { name: "draft.md", text: "word ".repeat(1_200) };
+  const text = "word ".repeat(1_200);
+  const file = { name: "draft.md", body: text, text };
   expect(compactHistory([], undefined, undefined, "Read draft.md.", [file]).attachments).toEqual([file]);
-  const section = { ...file, section: { anchor: "pricing", text: file.text } };
+  const section = { ...file, section: "pricing" };
   expect(compactHistory([], undefined, undefined, "Read draft.md#pricing.", [section]).attachments).toEqual([]);
 });
 

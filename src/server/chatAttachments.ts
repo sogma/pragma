@@ -44,14 +44,10 @@ export function attachmentReference(name: string, text: string): string {
   return `Thread attachment "${name}" (${text.length} characters).${sectionIndex(name, text)}`;
 }
 
-interface AttachmentSection {
-  anchor: string;
-  text: string;
-}
-
 export interface AttachmentBlock {
   name: string;
-  section?: AttachmentSection;
+  section?: string;
+  body: string;
   text: string;
 }
 
@@ -62,7 +58,7 @@ export function attachmentSections(name: string, text: string, anchors: Readonly
   if (!isMarkdownFile(name)) return;
   const outline = attachmentOutline(name, text);
   const found = new Set<string>();
-  const selected: AttachmentSection[] = [];
+  const selected: { anchor: string; text: string }[] = [];
   let end = 0;
   for (const section of outline.sections) {
     const { anchor, start } = section;

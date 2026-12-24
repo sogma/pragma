@@ -694,6 +694,7 @@ describe("what the user attached", () => {
     );
     expect(fileText.mock.calls.flat()).toEqual(names.slice(1));
     expect(blocks).toHaveLength(4);
+    expect(blocks[0].body).toBe("Content of last draft.md");
     expect(blocks[0].text).toContain("<attached>\nContent of last draft.md\n</attached>");
   });
 
@@ -709,12 +710,12 @@ describe("what the user attached", () => {
       new Set(),
     );
     expect(fileText.mock.calls.flat()).toEqual(names.slice(1));
-    expect(blocks.map(({ name, section }) => [name, section?.anchor])).toEqual([
+    expect(blocks.map(({ name, section }) => [name, section])).toEqual([
       ["brief.md#v2.md", "price"],
       ["client brief.md", "café"],
       ["terms.pdf 2.md", "page-2"],
     ]);
-    expect(blocks[1].section?.text).toBe("## Café\nWelcome");
+    expect(blocks[1].body).toBe("## Café\nWelcome");
     expect(blocks[1].text).toContain("## Café\nWelcome");
     expect(blocks[1].text).not.toContain("$9");
     expect(blocks[2].text).not.toContain("Intro");

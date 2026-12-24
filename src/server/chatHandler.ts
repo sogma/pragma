@@ -1303,21 +1303,19 @@ export async function runChatOn(
         return attachmentPassage(name, text, passage);
       },
       toModelOutput: ({ input, output }) => {
-        const anchor = input.section && requestedAnchor(input.section);
-        // Only reference a complete section that fit in this turn's prompt.
+        const anchor = input.section ? requestedAnchor(input.section) : undefined;
+        // Only reference a complete file or section that fit in this turn's prompt.
         // An identical prefix can have more text after it.
         const supplied =
-          anchor &&
           output.offset === 0 &&
           output.next === undefined &&
           output.text.length >= minRepeatChars("read_chat_attachment") &&
           previous.attachments.some(
-            ({ name, section }) => name === input.name && section?.anchor === anchor && section.text === output.text,
+            ({ name, section, body }) => name === input.name && section === anchor && body === output.text,
           );
-        return {
-          type: "json",
-          value: supplied ? { ...output, text: "Same text as the attachment section in the user's message." } : output,
-        };
+        if (!supplied) return { type: "json", value: output };
+        const source = anchor ? "attachment section" : "complete attachment";
+        return { type: "json", value: { ...output, text: `Same text as the ${source} in the user's message.` } };
       },
     });
   }

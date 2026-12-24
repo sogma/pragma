@@ -431,6 +431,48 @@ describe("reading earlier chat attachments", () => {
   );
 
   it.each([false, true])(
+    "refers back to a supplied file while keeping other attachments readable with editor sandbox %s",
+    async (editorSandbox) => {
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+      const thread = newThreadId();
+      const body = `Orchard in spring\n${"Keep the new trees watered. ".repeat(50)}`;
+      await upload(app, thread, "notes.md", body);
+      await ask(app, thread, "Read this.", answering("Seen."), "notes.md");
+      await upload(app, thread, "dates.txt", "Tuesday after lunch");
+      await ask(app, thread, "And this.", answering("Seen."), "dates.txt");
+
+      const reread = { name: "read_chat_attachment", input: { name: "notes.md" } };
+      const quote = scriptedAssistant([reread, reread, read("dates.txt")]);
+      await ask(app, thread, "Quote notes.md.", quote);
+      const [first, second, third, fourth] = quote.doStreamCalls;
+      expect(first.prompt.at(-1)).toMatchObject({
+        role: "user",
+        content: [{ text: expect.stringContaining(`<attached>\n${body}\n</attached>`) }],
+      });
+      expect(JSON.stringify(first.prompt)).not.toContain("Tuesday");
+      const reference = expect.stringMatching(/same text.*complete attachment/i);
+      for (const { prompt } of [second, third]) {
+        expect(prompt.at(-1)).toMatchObject({
+          content: [{ output: { type: "json", value: { offset: 0, text: reference } } }],
+        });
+        expect(JSON.stringify(prompt).split("Orchard in spring")).toHaveLength(2);
+      }
+      expect(fourth.prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "json", value: { offset: 0, text: "Tuesday", next: 7 } } }],
+      });
+
+      const later = scriptedAssistant([reread]);
+      await ask(app, thread, "Check again.", later);
+      expect(JSON.stringify(later.doStreamCalls[0].prompt)).not.toMatch(
+        /Orchard in spring|same text.*complete attachment/i,
+      );
+      expect(later.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "json", value: { offset: 0, text: body } } }],
+      });
+    },
+  );
+
+  it.each([false, true])(
     "includes just the named section of an earlier attachment with editor sandbox %s",
     async (editorSandbox) => {
       const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });

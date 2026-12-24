@@ -3086,7 +3086,10 @@ describe("runChatOn", () => {
       expect(activity.read).toHaveBeenCalledTimes(5);
     });
 
-    it("only refers back to the supplied section while the complete passage still matches", async () => {
+    it.each([
+      { source: "file", section: undefined, pattern: /same text.*complete attachment/i },
+      { source: "section", section: "#pricing", pattern: /same text.*attachment section/i },
+    ])("only refers to the supplied $source on a complete match", async ({ section, pattern }) => {
       const name = "brief.md";
       const original = `## Pricing\n${"a".repeat(1_024)}`;
       const changed = `## Pricing\n${"b".repeat(1_024)}`;
@@ -3095,7 +3098,7 @@ describe("runChatOn", () => {
       const read = (text: string | undefined, offset = 0) => ({
         toolCall: {
           name: "read_chat_attachment",
-          input: { name, section: "#pricing", offset, length: original.length },
+          input: { name, section, offset, length: original.length },
         },
         before: async () => {
           body = text;
@@ -3111,12 +3114,12 @@ describe("runChatOn", () => {
         { text: "Done." },
       ]);
       const activity = trackActivity();
-      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md#pricing.", {
-        attachmentNames: [name],
-        fileText: () => body,
+      await runChatOn(model, spaceRoot, { view: "none" }, [], `Quote ${name}${section ?? ""}.`, {
+        attachmentNames: [name, "other.md"],
+        fileText: (file) => (file === name ? body : "Other content."),
         activity,
       });
-      const reference = expect.stringMatching(/same text.*attachment section/i);
+      const reference = expect.stringMatching(pattern);
       expect(attachmentResults(model).slice(0, 5)).toEqual([
         { offset: 0, text: reference },
         { offset: 0, text: original, next: original.length },
@@ -3128,6 +3131,23 @@ describe("runChatOn", () => {
         content: [{ output: { type: "error-text", value: expect.stringContaining("No readable attachment") } }],
       });
       expect(activity.read).toHaveBeenCalledTimes(5);
+    });
+
+    it("keeps identical text from another file or a section distinct from a supplied file", async () => {
+      const text = `## !!!\n${"a".repeat(1_024)}`;
+      const read = (name: string, section?: string) => ({
+        toolCall: { name: "read_chat_attachment", input: { name, section } },
+      });
+      const model = scripted([read("other.md"), read("brief.md", "!!!"), read("brief.md", ""), { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md.", {
+        attachmentNames: ["brief.md", "other.md"],
+        fileText: () => text,
+      });
+      expect(attachmentResults(model)).toEqual([
+        { offset: 0, text },
+        { offset: 0, text },
+        { offset: 0, text: expect.stringMatching(/same text.*complete attachment/i) },
+      ]);
     });
 
     it("distinguishes identical sections by attachment name and anchor", async () => {
@@ -3153,14 +3173,17 @@ describe("runChatOn", () => {
     });
 
     it.each([
-      ["too short to shorten", "A pass costs $35."],
-      ["over the prompt budget", "1,2,3,".repeat(250)],
-    ])("returns the full section when it is %s", async (_, body) => {
+      ["short section", "pricing", "A pass costs $35."],
+      ["short file", undefined, "A pass costs $35."],
+      ["section over budget", "pricing", "1,2,3,".repeat(250)],
+      ["file over budget", undefined, "1,2,3,".repeat(250)],
+    ])("returns the full passage for a %s", async (_, section, body) => {
       const text = `## Pricing\n${body}`;
-      const input = { name: "brief.md", section: "pricing" };
+      const input = { name: "brief.md", section };
       const model = scripted([{ toolCall: { name: "read_chat_attachment", input } }, { text: "Done." }]);
-      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md#pricing.", {
-        attachmentNames: [input.name],
+      const request = section ? "Quote brief.md#pricing." : "Quote brief.md.";
+      await runChatOn(model, spaceRoot, { view: "none" }, [], request, {
+        attachmentNames: [input.name, "other.md"],
         fileText: () => text,
       });
       expect(attachmentResults(model)).toEqual([{ offset: 0, text }]);
