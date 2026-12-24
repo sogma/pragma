@@ -7,6 +7,7 @@ const READS = new Set([
   "read_current_document",
   "read_space_file",
   "list_space_files",
+  "list_open_folder",
   "list_space_file_links",
   "search_space_files",
   "search_space_passages",

@@ -49,7 +49,7 @@ export interface ScreenPictures {
 
 export function openScreen(
   root: string,
-  sandbox: Pick<EditorSandbox, "viewing">,
+  sandbox: Pick<EditorSandbox, "viewing" | "assistantViewing">,
   { focused, beside, selectedFile, selection, node, tabs }: SandboxEditor,
   { thumbnails, canvasPictures = createDiskCanvasPictureStore() }: ScreenPictures = {},
 ): AgentScreen {
@@ -90,11 +90,16 @@ export function openScreen(
         return undefined;
       }
     },
-    entries: (folder, listed) =>
-      sandbox.viewing(async () => {
+    entries: (folder, listed) => {
+      // A library can point inside the space, where a pending edit could
+      // hide a kept file's privacy from a library-relative listing.
+      const library = isLibraryPath(folder);
+      const viewing = library ? sandbox.assistantViewing : sandbox.viewing;
+      return viewing(async () => {
         const { rootDir, filePath } = resolveRootedPath(root, folder, "read");
-        return listed(await folderEntries(rootDir, filePath, isLibraryPath(folder)));
-      }),
+        return listed(await folderEntries(rootDir, filePath, library));
+      });
+    },
     picture: (address) => sandbox.viewing(() => looks.image(address)),
     thumbnails:
       gallery &&

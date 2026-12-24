@@ -2,6 +2,7 @@ import type { ChatEditorHint, SelectedRange } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { type FileKind, fileKindForPath, vectorImageMediaTypeForPath } from "../../protocol/types.ts";
+import type { FolderPreview } from "../chatFolders.ts";
 import { describeSandboxSelection } from "../chatSelection.ts";
 import { isLookable } from "../shownPictures.ts";
 import { type AgentGrants, isOutside, listedInGallery, openedEntry, supportedDocument } from "./agentHost.ts";
@@ -13,6 +14,7 @@ export type SandboxEditor = Omit<ChatEditorHint, "selection"> & { selection?: Se
 
 /** What the built-in assistant is told besides. */
 export interface EditorNotes {
+  previewFolder: FolderPreview;
   /** The link its reply names an entry by. */
   link(path: string, folder: boolean): string | undefined;
   /** More on the Flow in front, by its address and the node selected in it. */
@@ -111,19 +113,27 @@ export async function readEditorContext(
     return content === undefined ? undefined : { kind, content };
   }
 
-  async function folderShown(path: string) {
+  async function folderShown(path: string, pane: "focused" | "beside") {
     const library = isLibraryPath(path);
-    const listed = await screen
-      .entries(path, async (entries) => (library ? entries : listedInGallery(view, kept, entries)))
-      .catch(() => []);
-    const { names, more } = capped(
-      listed.map((entry) => entry.name + (entry.type === "directory" ? "/" : "")),
-      ENTRIES_CHARS,
-    );
+    // A later page must see privacy changes in both kept and pending files.
+    const read = async () => {
+      if (screen.closed(path)) throw new WorkAreaError("unavailable", "Folder unavailable.");
+      const entries = await screen.entries(path, async (items) =>
+        library ? items : listedInGallery(backend.working(thread.sandboxId), backend.kept(), items),
+      );
+      return { address: path, entries };
+    };
+    const { entries: listed } = await read().catch(() => ({ entries: [] }));
     const looks =
       !library && listed.some((entry) => entry.type === "file" && isLookable(entry.path))
         ? `${screen.thumbnails ? "look_at_gallery shows its pictures as thumbnails, and " : ""}look_at_image shows one whole.`
         : undefined;
+    const preview = notes?.previewFolder(pane, { address: path, entries: listed }, read);
+    if (preview) return { preview, note: looks };
+    const { names, more } = capped(
+      listed.map((entry) => entry.name + (entry.type === "directory" ? "/" : "")),
+      ENTRIES_CHARS,
+    );
     return { entries: names, ...(more > 0 && { notListed: more }), note: looks };
   }
 
@@ -133,7 +143,7 @@ export async function readEditorContext(
     if (!entry) return;
     const link = path === "" ? undefined : notes?.link(path, entry.kind === "folder");
     if (entry.kind === "folder")
-      return { kind: "folder", path, link, ...(place !== "selected" && (await folderShown(path))) };
+      return { kind: "folder", path, link, ...(place !== "selected" && (await folderShown(path, place))) };
     const content = "content" in entry ? entry.content : undefined;
     const kind = fileKindForPath(path);
     // The tab shows the other thread's text, which this one can't read, so a

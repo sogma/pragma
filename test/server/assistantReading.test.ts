@@ -51,6 +51,53 @@ function sent({ model }: Awaited<ReturnType<Fixture["run"]>>) {
 }
 
 describe("finding and reading files", () => {
+  it("previews an open folder and numbers the remaining names after rechecking privacy", async () => {
+    const shot = (n: number) => `Shot ${n} ${"x".repeat(100)}.md`;
+    const fixture = await assistantFixture({
+      ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`Reel/${shot(i + 10)}`, "Draft."])),
+      "Reel/Diary.md": hidden("Private."),
+      "Reel/Yard.md": "Visible at first.",
+      "Reel/Zoom.md": "Closing shot.",
+    });
+    const shown: EditorContext = { view: "folder", dirPath: path.join(fixture.spaceRoot, "Reel") };
+    const { instructions, offered, answers } = await ask(
+      fixture,
+      [
+        {
+          ...call("list_open_folder", { pane: "focused", from: 41 }),
+          before: () => fixture.put("Reel/Yard.md", hidden("Now private.")),
+        },
+      ],
+      { mode: "viewing", shown },
+    );
+    expect(offered).toContain("list_open_folder");
+    expect(instructions).toContain(shot(10));
+    expect(instructions).not.toMatch(/Diary\.md|Yard\.md|Zoom\.md/);
+    expect(answers[0]).toContain("41. `Zoom.md`");
+    expect(answers[0]).not.toMatch(/Diary\.md|Yard\.md|Shot /);
+  });
+
+  it("shows a small open folder in full without offering another listing tool", async () => {
+    const fixture = await assistantFixture({ "Cast/Ada.md": "Ada", "Cast/Bo.md": "Bo" });
+    const shown: EditorContext = { view: "folder", dirPath: path.join(fixture.spaceRoot, "Cast") };
+    const { instructions, offered } = await ask(fixture, [], { shown });
+    expect(instructions).toContain('"entries":["Ada.md","Bo.md"]');
+    expect(offered).not.toContain("list_open_folder");
+  });
+
+  it("hides a private note in an open library inside the space while a public revision awaits review", async () => {
+    const fixture = await assistantFixture({ "Notes/Diary.md": hidden("Private.") });
+    const dirPath = path.join(fixture.spaceRoot, "Notes");
+    giveSpaceLibraries(fixture.configDir, fixture.spaceRoot, [
+      { id: "notes", label: "Notes", path: dirPath, access: "read-only", assistant: "read-only" },
+    ]);
+    await fixture.stage("Notes/Diary.md", "Public draft.");
+    const shown: EditorContext = { view: "folder", dirPath, path: "lib:notes" };
+    const { instructions } = await ask(fixture, [], { shown, mode: "viewing" });
+    expect(instructions).toContain("Plan.md");
+    expect(instructions).not.toContain("Diary.md");
+  });
+
   it("searches the whole space by text, by tag and by meaning, seeing what waits for review", async () => {
     const fixture = await assistantFixture({
       "Cast/Ada.md": "---\ntags: [hero]\n---\nAda finds the lighthouse.\n",

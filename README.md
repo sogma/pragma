@@ -91,6 +91,8 @@ Built-in chat sends space rules and project context before the editor selection 
 
 For focused questions, chat can read a section by heading or just the lines around a match. Editing an existing file still requires a whole-file read, even if a requested range happens to cover every line.
 
+When a large folder is open in either editor group, built-in chat sends a numbered preview. The assistant can request more entries in gallery order, which can add a model call. Pragma checks access again on each request.
+
 If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
 
 For long web pages, chat limits the title sent to the model to 200 characters. The heading list accompanying an answer fits within 1,500 characters, with up to 50 headings of 120 characters each. The thread keeps the full title and saved page text.

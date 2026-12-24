@@ -87,6 +87,7 @@ import {
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, textPassage } from "./chatAttachments.ts";
+import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
 import { compactToolResults, previewMcpResults } from "./chatToolResults.ts";
@@ -97,7 +98,7 @@ import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
 import { pictureForModel } from "./imageProcessor.ts";
-import { libraryRows } from "./libraries.ts";
+import { isClosedLibraryPath, libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector, type McpToolSurface } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
@@ -445,36 +446,37 @@ async function describeOpenSkills(
   return open;
 }
 
-/** Describes the folder a gallery shows, for the assistant: its entries in
- * the folder's own order, each with its description where the folder keeps
- * a manual order, so the assistant's picture of "what's showing" matches what
- * the user is looking at. A private document is left out, as it is from
- * every tree a model is handed.
- *
- * A library's folder, under the library's `rootDir`, keeps no order. */
-async function describeFolder(rootDir: string, dirPath: string, library = false): Promise<string> {
-  const entries = await folderEntries(rootDir, dirPath, library);
+async function describeShownFolder(
+  spaceRoot: string,
+  dirPath: string,
+  address: string,
+  pane: "focused" | "beside",
+  preview: FolderPreview,
+): Promise<string> {
+  const library = isLibraryPath(address);
+  const read = async () => {
+    if (isClosedLibraryPath(spaceRoot, address)) throw new Error("Folder unavailable.");
+    const { rootDir, filePath } = resolveRootedPath(spaceRoot, address, "read");
+    if (filePath !== path.resolve(dirPath)) throw new Error("Folder unavailable.");
+    const entries = await folderEntries(rootDir, filePath, library);
+    return { address, entries, descriptions: !library && !!readStructure(filePath) };
+  };
+  const listing = await read().catch(() => undefined);
+  if (!listing) return "The folder is unavailable.";
+  const { entries, descriptions } = listing;
   if (entries.length === 0) return "The folder is empty.";
-  if (library) return `Its entries are: ${entries.map((node) => node.name).join(", ")}.`;
-  if (readStructure(dirPath)) {
+  const excerpt = preview(pane, listing, read);
+  if (library) return excerpt ?? `Its entries are: ${entries.map((node) => node.name).join(", ")}.`;
+  if (descriptions) {
+    if (excerpt) return `It keeps a manual order (\`_structure.json\`). ${excerpt}`;
     const listed = entries
       .map((node, index) => `${index + 1}. \`${node.name}\`${node.description ? `: ${node.description}` : ""}`)
       .join("\n");
     return `It keeps a manual order (\`_structure.json\`); its entries, in order, are:\n${listed}`;
   }
+  if (excerpt) return `It has no \`_structure.json\`. ${excerpt}`;
   const names = entries.map((node) => node.name).join(", ");
   return `It has no \`_structure.json\`, so its entries come in the folder's own order: ${names}.`;
-}
-
-// A gallery on screen, its folder in the space or a library.
-function describeShownFolder(
-  spaceRoot: string,
-  dirPath: string,
-  address: string,
-  libraries: readonly LibraryRow[],
-): Promise<string> {
-  const library = libraryRowOf(libraries, address);
-  return library?.path ? describeFolder(library.path, dirPath, true) : describeFolder(spaceRoot, dirPath);
 }
 
 /** The other tabs open in the editor, named and never read here: a private
@@ -507,7 +509,7 @@ async function describeBeside(
   beside: EditorContext,
   linkTo: LinkTo,
   mode: ChatMode,
-  libraries: readonly LibraryRow[],
+  previewFolder: FolderPreview,
 ): Promise<string | undefined> {
   if (beside.view === "none") return undefined;
   const relative = addressOf(spaceRoot, beside);
@@ -530,7 +532,7 @@ async function describeBeside(
     `The user's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
   ];
   if (beside.view === "folder")
-    sentences.push(await describeShownFolder(spaceRoot, beside.dirPath, relative, libraries));
+    sentences.push(await describeShownFolder(spaceRoot, beside.dirPath, relative, "beside", previewFolder));
   if (beside.view === "image") sentences.push(howToSee(beside));
   const canvas = beside.view === "canvas";
   if (canvas) sentences.push(await howToSeeCanvas(beside.filePath, relative));
@@ -712,6 +714,7 @@ async function buildSpaceContext(
   scopedRules: readonly ScopeRules[],
   outside: (address: string) => boolean,
   tabs: readonly OpenTab[],
+  previewFolder: FolderPreview,
 ): Promise<ChatInstructions> {
   const sections: string[] = [];
   const paneMode = (view: EditorContext): ChatMode =>
@@ -731,7 +734,7 @@ async function buildSpaceContext(
     }
   } else if (context.view === "folder") {
     const address = addressOf(spaceRoot, context);
-    const description = await describeShownFolder(spaceRoot, context.dirPath, address, libraries);
+    const description = await describeShownFolder(spaceRoot, context.dirPath, address, "focused", previewFolder);
     sections.push(
       `The user is viewing the folder \`${address || "."}\` in the gallery.${itsLink(linkTo, address, true)} ${description}` +
         libraryNote(libraries, address),
@@ -803,7 +806,8 @@ async function buildSpaceContext(
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
 
-  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, paneMode(beside), libraries));
+  const besideDescription =
+    beside && (await describeBeside(spaceRoot, beside, linkTo, paneMode(beside), previewFolder));
   if (besideDescription) sections.push(besideDescription);
 
   const openTabs = await describeOpenTabs(tabs, linkTo);
@@ -1212,6 +1216,7 @@ export async function runChatOn(
   // The same readers prepare named skills and attachments. Count only
   // the calls the model makes once it has that context.
   let readerActivity: ChatTurn["activity"];
+  const openFolders = createFolderPreviews(linkTo, () => readerActivity?.listed());
   // What an edit is based on: each file the model read whole this turn, as
   // it read it, by address, with the revision read before the text, so a
   // change landing after the read is refused at the write.
@@ -2158,6 +2163,7 @@ export async function runChatOn(
     scopedRules.around,
     (address) => outsideOf(address) !== undefined,
     tabs,
+    openFolders.preview,
   );
 
   const systemForView =
@@ -2241,6 +2247,7 @@ export async function runChatOn(
       reading: {
         ...documentTools,
         ...imageTools,
+        ...openFolders.tools(),
         ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT })]),
         ...skillReads.tools(),
       },
@@ -2290,7 +2297,7 @@ export async function runChatOn(
     const scopedRules = await toldRules(spaceRoot, [scope, ...allowances]);
     const rules = (path: string) => scopedRules.more(rootedScopeOf(rootScopesOnDisk(spaceRoot, path), path));
     return sandbox.run(
-      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote, rules } },
+      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote, rules, previewFolder: openFolders.preview } },
       async ({
         instructions,
         formatInstructions,
@@ -2375,6 +2382,7 @@ export async function runChatOn(
           },
           {
             reading: {
+              ...openFolders.tools(consult),
               ...toolSet(readers().tools.map((each) => ({ ...each, run: (input) => readWith(each.name, input) }))),
               ...skillReads.tools(consult),
               ...(looks && lookTools(looks)),

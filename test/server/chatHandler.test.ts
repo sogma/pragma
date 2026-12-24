@@ -368,6 +368,73 @@ describe("runChatOn", () => {
     expect(system).not.toContain("hidden.md");
     expect(system).not.toContain("Not for the model");
     expect(system).not.toContain("A secret act");
+    expect(offeredTools(model)).not.toContain("list_open_folder");
+  });
+
+  it("pages both visible folders independently and refuses a library closed during the turn", async () => {
+    const config = isolateConfig();
+    const library = tempDir("pragma-folder-library-");
+    const access = (assistant: AssistantAccess) =>
+      giveSpaceLibraries(config, spaceRoot, [
+        { id: "cast", label: "Cast", path: library, access: "read-only", assistant },
+      ]);
+    access("read-only");
+    const name = (kind: string, index: number) => `${kind}-${index}-${"x".repeat(110)}.md`;
+    for (const index of Array.from({ length: 40 }, (_, i) => i + 10)) {
+      await writeFile(path.join(spaceRoot, name("chapter", index)), "Text.");
+      await writeFile(path.join(library, name("actor", index)), "Text.");
+    }
+    const page = (pane: string) => ({ name: "list_open_folder", input: { pane, from: 40 } });
+    const model = scripted([
+      { toolCall: page("beside") },
+      { toolCall: page("focused") },
+      { toolCall: page("beside"), before: async () => access("none") },
+      { text: "Done." },
+    ]);
+    const activity = trackActivity();
+    await runChatOn(model, spaceRoot, { view: "folder", dirPath: spaceRoot }, [], "What else?", {
+      beside: { view: "folder", path: "lib:cast/", dirPath: library },
+      mode: "viewing",
+      activity,
+    });
+    const system = String(model.doStreamCalls[0].prompt[0].content);
+    expect(system).toContain('pane "focused"');
+    expect(system).toContain('pane "beside"');
+    expect(system).not.toMatch(/chapter-49|actor-49|secret\.md/);
+    expect(toolOutput(model, 1)).toContain(`40. \`${name("actor", 49)}\``);
+    expect(toolOutput(model, 1)).toContain("lib:cast/actor-49-");
+    expect(toolOutput(model, 2)).toContain(`40. \`${name("chapter", 49)}\``);
+    expect(model.doStreamCalls[3].prompt.at(-1)).toMatchObject({
+      content: [
+        { output: { type: "error-text", value: expect.stringContaining("The open folder is no longer available.") } },
+      ],
+    });
+    expect(activity.listed).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows the preview and page continuations without skipping or repeating entries", async () => {
+    const folder = path.join(spaceRoot, "Drafts");
+    await mkdir(folder);
+    const names = Array.from({ length: 36 }, (_, i) => `Scene-${i + 10}-${"x".repeat(110)}.md`);
+    await Promise.all(names.map((name) => writeFile(path.join(folder, name), "Draft.")));
+    const next = { pane: "focused", from: 1 };
+    const toolCall = { name: "list_open_folder", input: next };
+    const preview = (): string => String(model.doStreamCalls[0].prompt[0].content);
+    const continueFrom = (text: string) => {
+      next.from = Number(/pane "focused", from (\d+)/.exec(text)?.[1]);
+    };
+    const model = scripted([
+      { toolCall, before: async () => continueFrom(preview()) },
+      { toolCall, before: async () => continueFrom(toolOutput(model, 1)) },
+      { text: "Done." },
+    ]);
+    await runChatOn(model, spaceRoot, { view: "folder", dirPath: folder }, [], "List everything.");
+    const pages = [preview(), toolOutput(model, 1), toolOutput(model, 2)];
+    const listed = pages.flatMap((text) =>
+      [...text.matchAll(/^(\d+)\. `([^`]+)`/gm)].map(([, i, name]) => [Number(i), name]),
+    );
+    expect(listed).toEqual(names.map((name, i) => [i + 1, name]));
+    expect(pages[2]).not.toContain("Continue with");
   });
 
   // Written by the protocol's own rule and handed over to copy, so a change
@@ -1552,6 +1619,31 @@ describe("runChatOn", () => {
         thumbnails: store,
       });
       expect(offeredTools(model)).not.toContain("look_at_gallery");
+    });
+
+    it("keeps manual order and thumbnail positions when a single description overflows the preview", async () => {
+      const description = `${"a".repeat(159)}🌐${"b".repeat(2838)}🌐${"c".repeat(1500)}`;
+      await writeFile(path.join(shots, "notes.md"), `---\ndescription: ${description}\n---\n`);
+      await writeFile(path.join(shots, "diary.md"), "---\nvisibility: private\n---\n");
+      await writeFile(path.join(shots, "a.png"), PNG);
+      await keep("shots/a.png", { width: 100, height: 100 });
+      const order = ["notes.md", "diary.md", "a.png"].map((name) => ({ name }));
+      await writeFile(path.join(shots, "_structure.json"), JSON.stringify({ order }));
+      const model = scripted([
+        { toolCall: { name: "list_open_folder", input: { pane: "focused", from: 1 } } },
+        { toolCall: { name: "look_at_gallery", input: { from: 2 } } },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, gallery(), [], "What is second?", {
+        thumbnails: store,
+        imagesInToolResults: true,
+      });
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      expect(system).toContain(`1. \`notes.md\` (link [[shots/notes]]): ${"a".repeat(159)}…\n2. \`a.png\``);
+      expect(system).not.toContain("diary.md");
+      expect(toolOutput(model, 1)).toContain(`${"b".repeat(2838)}…\n2. \`a.png\``);
+      expect(toolOutput(model, 1)).not.toContain("diary.md");
+      expect(texts(lookOutput(model, 2))[0]).toContain("2. `shots/a.png`");
     });
 
     it("sends each thumbnail after its position and path, at low detail, naming what it can't show", async () => {
