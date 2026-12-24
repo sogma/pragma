@@ -21,9 +21,9 @@ export const BRUSH_LIMITS = {
 } as const;
 
 export const BRUSH_DEFAULTS: BrushSettings = {
-  size: 60,
-  hardness: 40,
-  opacity: 70,
+  size: 10,
+  hardness: 80,
+  opacity: 100,
   pressure: true,
   color: "#ffffff",
 };
