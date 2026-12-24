@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { isSkillAddress } from "../protocol/agentsAddress.ts";
 import { requestedAnchor } from "../protocol/markdownSections.ts";
+import type { SkillReads } from "./assistantReading.ts";
 import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
 import { hasLineBounds } from "./fileLines.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
@@ -43,10 +44,30 @@ function documentRequest(
   return { key: JSON.stringify([key, startLine ?? 1, endLine]), target: "line range" };
 }
 
-function readRequest({ toolName: name, input }: ToolCallPart, currentFile?: string) {
+function skillRequest(skill: string, file?: string) {
+  return { key: readKey("read_skill", { skill, file }), target: file === undefined ? "skill" : "skill file" };
+}
+
+function readRequest({ toolName: name, input }: ToolCallPart, documents: ReturnType<typeof createDocumentReads>) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { key: readKey(name, input) };
+  if (name === "read_skill" && "skill" in input && typeof input.skill === "string") {
+    const file = "file" in input ? input.file : undefined;
+    const fields = Object.keys(input).length;
+    if (fields === 1) return skillRequest(input.skill);
+    if (fields === 2 && typeof file === "string") return skillRequest(input.skill, file);
+  }
+  if (
+    name === "read_space_file" &&
+    "path" in input &&
+    typeof input.path === "string" &&
+    Object.keys(input).length === 1
+  ) {
+    const path = input.path.trim();
+    const target = isSkillAddress(path) && documents.resolveSkill?.(path);
+    if (target) return skillRequest(target.skill.folder, target.file);
+  }
   if ((name === "read_current_document" || name === "read_space_file") && !("section" in input)) {
-    return documentRequest(name, input, currentFile);
+    return documentRequest(name, input, documents.currentFile);
   }
   const passage = PASSAGE_READS.has(name);
   const args = passage ? passageWithDefaults(input) : input;
@@ -80,21 +101,15 @@ function largeRead({ toolName, output }: ToolResultPart) {
   return { ...output, value };
 }
 
-function skillRead({ toolName, input }: ToolCallPart) {
-  if (!input || typeof input !== "object" || Object.keys(input).length !== 1) return false;
-  if (toolName === "read_skill") return "skill" in input;
-  return (
-    toolName === "read_space_file" &&
-    "path" in input &&
-    typeof input.path === "string" &&
-    isSkillAddress(input.path.trim())
-  );
-}
-
-export function createDocumentReads(current?: string, namedSkills: readonly string[] = []) {
+export function createDocumentReads(
+  current?: string,
+  namedSkills: readonly string[] = [],
+  resolveSkill?: SkillReads["resolve"],
+) {
   const attached = new Map<string, string>();
   return {
     currentFile: current === undefined ? undefined : readKey("read_space_file", { path: current }),
+    resolveSkill,
     namedSkills: new Set(namedSkills),
     attached,
     rememberAttachment(path: string, text: string, whole: string | undefined) {
@@ -126,18 +141,13 @@ export function compactToolResults(
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
     if (call?.toolName !== part.toolName) return;
-    const { key, target } = readRequest(call, documents.currentFile);
+    const { key, target } = readRequest(call, documents);
     const output = largeRead(part);
     if (!output || (part.toolName === "read_webpage" && keepFullWebReads?.has(part.toolCallId))) {
       latest.delete(key);
       return;
     }
-    if (
-      documents.namedSkills.size &&
-      output.type === "text" &&
-      skillRead(call) &&
-      documents.namedSkills.has(output.value)
-    ) {
+    if (target === "skill" && output.type === "text" && documents.namedSkills.has(output.value)) {
       latest.delete(key);
       return { key, output, named: true };
     }
@@ -178,6 +188,8 @@ export function compactToolResults(
     } else if (source === part.toolName) {
       const request = alias ? `for this ${alias}` : "with these arguments";
       text = `Same text as the last full response to ${part.toolName} ${request}.`;
+    } else if (alias === "skill" || alias === "skill file") {
+      text = `Same text as the last full response for this ${alias}.`;
     } else if (source) {
       text =
         alias === "line range"

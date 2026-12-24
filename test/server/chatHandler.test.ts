@@ -4705,11 +4705,15 @@ describe("runChatOn", () => {
       await mkdir(path.join(home, "outline"), { recursive: true });
       await writeFile(
         path.join(home, "outline", "SKILL.md"),
-        "---\nname: outline\ndescription: Outlines a draft.\n---\n\nPangolin steps.\n",
+        `---\nname: outline\ndescription: Outlines a draft.\n---\n\n${"Pangolin steps.\n".repeat(80)}`,
       );
       installUserFolder(() => root);
       saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
-      const model = scripted([{ toolCall: { name: "read_skill", input: { skill: "outline" } } }, { text: "Done." }]);
+      const model = scripted([
+        { toolCall: { name: "read_skill", input: { skill: "outline" } } },
+        { toolCall: { name: "read_space_file", input: { path: "user:.agents/skills/outline/SKILL.md" } } },
+        { text: "Done." },
+      ]);
 
       const result = await runChatOn(model, spaceRoot, folder(), [], "outline this");
 
@@ -4717,6 +4721,7 @@ describe("runChatOn", () => {
       expect(instructions).toContain("- `outline`: Outlines a draft.");
       expect(instructions).not.toContain("- `review`");
       expect(toolOutput(model, 1)).toContain("Pangolin steps.");
+      expect(toolOutput(model, 2)).toMatch(/same text.*for this skill\./i);
       expect(result.usedSkills).toEqual(["outline"]);
     });
 
@@ -4744,6 +4749,40 @@ describe("runChatOn", () => {
       for (const step of [1, 3]) expect(toolOutput(model, step)).toContain("Quokka steps.");
       expect(activity.read).toHaveBeenCalledTimes(2);
       expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    it("compares both readers with the latest skill response, including its file list", async () => {
+      trust(true);
+      const directory = ".agents/skills/review";
+      const skill = `${directory}/SKILL.md`;
+      const file = path.join(spaceRoot, skill);
+      const original = (await readFile(file, "utf8")) + "Check the verbs. ".repeat(100);
+      const changed = original.replace("Quokka", "Numbat");
+      await writeFile(file, original);
+      const read = { toolCall: { name: "read_skill", input: { skill: "review" } } };
+      const byPath = { toolCall: { name: "read_space_file", input: { path: skill } } };
+      const model = scripted([
+        byPath,
+        read,
+        { toolCall: { name: "read_skill", input: { skill: "review", file: "SKILL.md" } } },
+        { ...read, before: () => writeFile(file, changed) },
+        { ...byPath, before: () => writeFile(file, original) },
+        { ...read, before: () => writeFile(path.join(spaceRoot, directory, "tips.md"), "Tips.") },
+        { toolCall: { name: "read_space_file", input: { path: `space:${directory}/` } } },
+        { toolCall: { name: "propose_edit_file", input: { path: skill, newContent: changed } } },
+        { text: "Done." },
+      ]);
+      const activity = trackActivity();
+      const result = await runChatOn(model, spaceRoot, folder(), [], "Update the review skill", { activity });
+      expect(toolOutput(model, 1)).toContain(original);
+      for (const step of [2, 7]) expect(toolOutput(model, step)).toMatch(/same text.*for this skill\./i);
+      expect(toolOutput(model, 3)).toContain("`SKILL.md` from the skill");
+      expect(toolOutput(model, 4)).toContain(changed);
+      expect(toolOutput(model, 5)).toBe(toolOutput(model, 1));
+      expect(toolOutput(model, 6)).toContain("tips.md");
+      expect(activity.read).toHaveBeenCalledTimes(7);
+      expect(result.usedSkills).toEqual(["review"]);
+      expect(result.changes).toMatchObject([{ path: skill, before: original, revision: revisionOf(original) }]);
     });
 
     it("refers back to a named skill and bases edits on the latest read", async () => {

@@ -1,5 +1,6 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import { expect, it } from "vitest";
+import { createSkillReads } from "../../src/server/assistantReading.ts";
 import { compactToolResults, createDocumentReads } from "../../src/server/chatToolResults.ts";
 
 const text = "An exact copy.\n".repeat(200);
@@ -61,6 +62,32 @@ it("shares whole reads and matching ranges of the open file in the order paralle
   ]);
   expect(compactToolResults(messages, messages)).toEqual(messages);
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
+});
+
+it("shares parallel skill reads only for the listed origin, file and response format", () => {
+  const skills = createSkillReads("", [{ folder: "review", user: false }]);
+  const documents = createDocumentReads(undefined, [], skills.resolve);
+  const main: ToolCallPart = { type: "tool-call", toolCallId: "a", toolName: "read_skill", input: { skill: "review" } };
+  const path = ".agents/skills/review/SKILL.md";
+  const calls = [
+    main,
+    call("b", `user:${path}`),
+    { ...main, toolCallId: "c", input: { skill: "review", file: "SKILL.md" } },
+    { ...call("d", path), input: { path, section: "Draft" } },
+    { ...call("e", path), input: { path, startLine: 1 } },
+    call("f", ".agents/skills/review/more.md"),
+    call("g", path),
+  ];
+  const results = [...calls.slice(1), main].map(result);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const [, reply] = compactToolResults(messages, messages, documents);
+  expect(reply.content).toEqual([
+    ...results.slice(0, -1),
+    { ...results.at(-1), output: { type: "text", value: expect.stringMatching(/same text.*for this skill\./i) } },
+  ]);
 });
 
 it("matches parallel space-file reads only for the same path and line range or heading", () => {

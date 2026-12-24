@@ -111,6 +111,7 @@ export interface SkillReads {
   /** The tool that reads one, `through` running each read. Empty when there is
    * no skill to read. */
   tools(through?: (read: () => Promise<Reading>) => Promise<string>): ToolSet;
+  resolve(written: string): { skill: AssistantSkill; file?: string } | undefined;
   /** A skill's file by its address, answered as read_skill answers.
    * Undefined for any other path. */
   at(written: string): Promise<Reading | undefined>;
@@ -130,6 +131,21 @@ export function createSkillReads(
   }: { onRead?(): void; onWhole?(address: string, file: { content: string; revision: string }): void } = {},
 ): SkillReads {
   const used: string[] = [];
+  function resolve(written: string) {
+    let parsed: ReturnType<typeof parseSkillAddress>;
+    try {
+      parsed = parseSkillAddress(written);
+    } catch {
+      return undefined;
+    }
+    const skill = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
+    if (!skill) return undefined;
+    // The main file's address requests the skill with its file list.
+    // An explicit file argument to the skill tool omits that list.
+    const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
+    return { skill, file };
+  }
+
   async function read(skill: AssistantSkill, file?: string): Promise<Reading & { read: boolean }> {
     const { text, read, whole } = await readSkillForAssistant(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
     if (!read) return { text, read };
@@ -160,17 +176,10 @@ export function createSkillReads(
       if (skills.length > 0) tools.read_skill = readSkill(through);
       return tools;
     },
+    resolve,
     async at(written) {
-      let parsed: ReturnType<typeof parseSkillAddress>;
-      try {
-        parsed = parseSkillAddress(written);
-      } catch {
-        return undefined;
-      }
-      const listed = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
-      if (!listed) return undefined;
-      const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
-      return read(listed, file);
+      const target = resolve(written);
+      if (target) return read(target.skill, target.file);
     },
     async named(message) {
       const reads: Reading[] = [];

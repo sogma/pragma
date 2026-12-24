@@ -1243,6 +1243,7 @@ export async function runChatOn(
   const documentReads = createDocumentReads(
     shown.view === "document" ? addressOf(spaceRoot, shown) : undefined,
     systemNamed === namedBlock ? namedTexts : namedTexts.slice(0, -1),
+    skillReads.resolve,
   );
 
   // A bare filename can also mean a live document or this turn's upload.

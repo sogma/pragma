@@ -498,6 +498,49 @@ describe("skills", () => {
     expect((await ask(fixture, [])).response.usedSkills).toBeUndefined();
   });
 
+  it("shows a supporting file in full after the other skill reader loses access", async () => {
+    const path = ".agents/skills/review/refs/checklist.md";
+    const text = "Review the draft. ".repeat(90);
+    const fixture = await assistantFixture({ ...files, [path]: text });
+    trust(fixture);
+    const read = call("read_skill", { file: "refs/checklist.md", skill: "review" });
+    const grants = fixture.grants.current;
+    const { answers } = await ask(fixture, [
+      read,
+      readFile(path),
+      {
+        ...readFile(path),
+        before: () => {
+          fixture.grants.current = undefined;
+        },
+      },
+      {
+        ...read,
+        before: () => {
+          fixture.grants.current = grants;
+        },
+      },
+    ]);
+    expect(answers[0]).toContain(text);
+    expect(answers[1]).toMatch(/same text.*for this skill file/i);
+    expect(answers[2]).toContain("Request refused (denied)");
+    expect(answers[3]).toBe(answers[0]);
+    expect(fixture.activity.read).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the kept skill again after a file read shows pending instructions", async () => {
+    const kept = files[SKILL] + "Review the draft. ".repeat(90);
+    const fixture = await assistantFixture({ ...files, [SKILL]: kept });
+    trust(fixture);
+    await fixture.stage(SKILL, kept.replace("Quokka", "Numbat"));
+    const read = call("read_skill", { skill: "review" });
+    const { answers } = await ask(fixture, [read, readFile(SKILL), read]);
+    expect(answers[0]).toContain(kept);
+    expect(answers[1]).toContain("Numbat steps.");
+    expect(answers[1]).toContain("which the user hasn't kept");
+    expect(answers[2]).toBe(answers[0]);
+  });
+
   it("checks access again before referring to a named skill by name or address", async () => {
     const fixture = await assistantFixture({ ...files, [SKILL]: files[SKILL] + "Review the draft. ".repeat(90) });
     trust(fixture);
