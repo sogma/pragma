@@ -12,9 +12,10 @@ import {
   type NodeExecutionContext,
   type NodeExecutor,
   type PortValue,
+  quotedText,
   rowsTableOf,
 } from "./flowExecutors.ts";
-import { definitionOf, type FlowNodeTypeDefinition, nodePorts } from "./flowNodes.ts";
+import { decimalValue, definitionOf, type FlowNodeTypeDefinition, nodePorts } from "./flowNodes.ts";
 import type { FlowNodeRegistry } from "./flowRegistry.ts";
 import { forEachEndCollect, slotNumber } from "./flowSlots.ts";
 import { type FlowZone, itemWord } from "./flowZones.ts";
@@ -233,10 +234,6 @@ function itemsLine(word: string, total: number, failed: readonly number[]): stri
   return `${total - failed.length} of ${total} ${noun(total)}; ${itemsNamed(word, failed)} failed`;
 }
 
-// A number as an End's sum reads one: decimal, signed or not, with white
-// space around it allowed.
-const SUMMED_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*$/;
-
 // A slot's sum over its finished items, or why it has none. A failed item
 // would leave it short, which a sum must never be read as.
 function sumOf(
@@ -249,11 +246,11 @@ function sumOf(
   if (failed.length > 0) return `${itemsNamed(word, failed)} failed, so ${name} isn't summed`;
   let sum = 0;
   for (const [at, text] of values.entries()) {
-    if (!SUMMED_NUMBER.test(text)) {
-      const shown = text.length > 40 ? `${text.slice(0, 40)}…` : text;
-      return `${itemsNamed(word, [finished[at] as number])}'s ${name} is "${shown}", not a number, so ${name} isn't summed`;
+    const value = decimalValue(text);
+    if (value === undefined) {
+      return `${itemsNamed(word, [finished[at] as number])}'s ${name} is ${quotedText(text)}, not a number, so ${name} isn't summed`;
     }
-    sum += Number(text);
+    sum += value;
   }
   return { type: "number", value: sum };
 }

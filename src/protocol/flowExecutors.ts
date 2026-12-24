@@ -47,6 +47,7 @@ import {
   affixModeOf,
   blankAsDefault,
   choiceOptions,
+  decimalValue,
   EFFORT_KEY,
   FLOW_NODE_REGISTRY,
   type FlowNodeType,
@@ -1834,10 +1835,20 @@ const mathExpression: NodeExecutor = async (node, inputs) => {
   return { number: { type: "number", value } };
 };
 
-// A text as an error quotes it: its first 40 characters.
-function quotedText(text: string): string {
+/** A text as an error quotes it: its first 40 characters. */
+export function quotedText(text: string): string {
   return `"${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
 }
+
+// A text that is no number fails rather than reading as 0, which a Math
+// Expression would take for a real one.
+const textToNumber: NodeExecutor = async (_node, inputs) => {
+  const input = inputs.text;
+  if (input?.type !== "text") throw new Error("Text to Number has no text connected");
+  const value = decimalValue(input.value);
+  if (value === undefined) throw new Error(`${quotedText(input.value)} isn't a number`);
+  return { number: { type: "number", value } };
+};
 
 // The sign stays in front of the zeros, so -7 at three digits is -007. Only a
 // whole number pads: a fraction's digits have no count to pad to.
@@ -2356,6 +2367,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   choice,
   int,
   mathExpression,
+  textToNumber,
   numberToText,
   comment,
   writeNote,

@@ -127,6 +127,12 @@
   --node-glyph: var(--icon-parentheses-x);
 }
 
+/* The decimal a number column shows, against Int's hash: any number a text
+   can write. */
+[data-node-type="textToNumber"] {
+  --node-glyph: var(--icon-decimal);
+}
+
 /* Letters, against Int's hash: a number written as text. */
 [data-node-type="numberToText"] {
   --node-glyph: var(--icon-case-sensitive);

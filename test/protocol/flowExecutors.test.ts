@@ -4139,6 +4139,40 @@ describe("Math Expression", () => {
   });
 });
 
+describe("Text to Number", () => {
+  const run = (text: string) =>
+    NODE_EXECUTORS.textToNumber(nodeOf("textToNumber", {}), { text: textOf(text) }, context());
+
+  it("reads a decimal, with any whitespace around it", async () => {
+    for (const [text, value] of [
+      ["160", 160],
+      [" -2\n", -2],
+      ["+2.5", 2.5],
+      [".5", 0.5],
+      ["007", 7],
+      [`1${"0".repeat(308)}`, 1e308],
+    ] as const) {
+      expect(await run(text)).toEqual({ number: { type: "number", value } });
+    }
+  });
+
+  it("fails when a decimal overflows in either direction", async () => {
+    const huge = "9".repeat(309);
+    await expect(run(huge)).rejects.toThrow("isn't a number");
+    await expect(run(`-${huge}`)).rejects.toThrow("isn't a number");
+  });
+
+  it("fails on any other text, a blank one included, and with none connected", async () => {
+    for (const text of ["", " ", "160A", "1,000", "1e3", "0x10", "Infinity", "2026-12-23"]) {
+      await expect(run(text)).rejects.toThrow(`"${text}" isn't a number`);
+    }
+    await expect(run("x".repeat(50))).rejects.toThrow(`"${"x".repeat(40)}…" isn't a number`);
+    await expect(NODE_EXECUTORS.textToNumber(nodeOf("textToNumber", {}), {}, context())).rejects.toThrow(
+      "Text to Number has no text connected",
+    );
+  });
+});
+
 describe("Number to Text", () => {
   const run = (value: number, digits?: string) =>
     NODE_EXECUTORS.numberToText(

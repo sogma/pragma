@@ -1454,6 +1454,17 @@ export function intValue(text: string): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+// Decimal, signed or not, with white space around it allowed.
+const DECIMAL = /^\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*$/;
+
+/** A text as the number it writes, for a For Each End's sum and Text to
+ * Number alike. Blank is none, where an Int's blank is 0. */
+export function decimalValue(text: string): number | undefined {
+  if (!DECIMAL.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
 /** `value` moved by `by`, held inside the range `intValue` reads. */
 export function stepInt(value: number, by: number): number {
   return Math.min(Number.MAX_SAFE_INTEGER, Math.max(Number.MIN_SAFE_INTEGER, value + by));
@@ -1520,6 +1531,23 @@ const mathExpression: FlowNodeTypeDefinition = {
     },
   ],
   configKeys: ["expression"],
+};
+
+/** A text's number on a number wire, so a Table's cell or a loop's last value
+ * can reach a Math Expression: edges never convert a type themselves
+ * (protocol.md, Ports and types). */
+const textToNumber: FlowNodeTypeDefinition = {
+  type: "textToNumber",
+  label: "Text to Number",
+  description: "A number, read from a text.",
+  category: "Data",
+  keywords: ["convert", "parse", "string", "integer", "int", "decimal", "cast"],
+  version: "1.0",
+  live: true,
+  inputs: [textPort("text")],
+  outputs: [numberPort("number")],
+  configFields: [],
+  configKeys: [],
 };
 
 /** The count of digits Number to Text pads a whole number to: a whole number
@@ -2056,6 +2084,7 @@ const REGISTERED = {
   choice,
   int,
   mathExpression,
+  textToNumber,
   numberToText,
   comment,
   writeNote,

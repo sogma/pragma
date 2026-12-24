@@ -1252,9 +1252,9 @@ export function mismatchHint(sourceType: FlowPortType, targetType: FlowPortType)
   if (sourceType === "number" && targetType === "text") {
     return " Wire the number into a Number to Text, and its text here.";
   }
-  return sourceType === "text" && targetType === "prompt"
-    ? " Wire the text into a Prompt's text, and that Prompt's prompt here."
-    : "";
+  if (sourceType !== "text") return "";
+  if (targetType === "prompt") return " Wire the text into a Prompt's text, and that Prompt's prompt here.";
+  return targetType === "number" ? " Wire the text into a Text to Number, and its number here." : "";
 }
 
 export interface FlowPort {

@@ -12,7 +12,7 @@ Copyright © 2026 SGM DevNet LLC and contributors. This catalog, like the [proto
 
 Editors and runs use each active slot once, in ascending order. Slot 1 is always active for Get Field, Template Variables and For Each End. Join Text starts with slots 1 and 2 always active, image and video references with none. Each `…Slots` array lists additional slot numbers to keep active, even for empty slots. Only integers in the declared range count.
 
-A wire or exposure on any pin activates its slot even if unlisted. So does a nonblank name or key, a `join` or `sum` setting, or any nonempty Join Text value. Removing a slot clears its wires, exposure and settings and leaves a gap. Other pin ids stay fixed.
+A wired or exposed pin activates its slot even if unlisted. So does a nonblank name or key, a `join`, `last` or `sum` setting, or a nonempty Join Text value. Removing a slot clears its wires, exposure and settings and leaves a gap. Other pin ids stay fixed.
 
 ## Data
 
@@ -120,7 +120,7 @@ Opens a [zone](protocol.md#for-each-zones): the nodes between it and the [`forEa
 
 Closes the [zone](protocol.md#for-each-zones) of the For Each named by `forEach`. A missing or already paired For Each fails the node. In each [slot](#numbered-slots), `value{N}Name` labels both pins. `list_{N}` collects the wired `value_{N}` in item order, skipping failed items across all lists. If all fail it gives nothing.
 
-Setting `value{N}Collect` to `join` concatenates the texts into one `text`. `last` gives only the last text, `sum` their total as a `number`. Any failed item or nondecimal text fails that sum alone. A node wired to it fails and says why. Decimals like `3`, `-2` and `2.5` allow surrounding whitespace.
+Setting `value{N}Collect` to `join` concatenates the texts into one `text`. `last` gives the last text. `sum` reads each as [Text to Number](#texttonumber) does and gives the total as a `number`. A failed item or invalid input fails only that sum. A node wired to it fails and says why.
 
 ### `showObject`
 
@@ -202,6 +202,15 @@ Gives `value`, a whole number written as text, `0` when blank; any other text, o
 - **Config:** `expression`
 
 Works out `expression` in double precision, with each of `a`, `b` and `c` it names standing for the number wired into it; a blank expression, or one naming a variable with nothing wired, fails the node. An expression holds numbers written in decimal (`2`, `0.5`, `.5`), the lowercase names `a`, `b` and `c`, parentheses, function calls and these operators, the tightest first: `^` for a power, a sign (`-` or `+`) in front of a value, then `*`, `/` and `%`, then `+` and `-`. A power groups from the right and its exponent may carry a sign, so `2^3^2` is `2^9`, `2^-1` is `0.5` and `-2^2` is `-4`; the other operators group from the left. `x % y` is the remainder of `x / y` with the sign of `y`: `-7 % 3` is `2`. The functions, lowercase, are `abs`, `sqrt`, `floor`, `ceil` and `round` of one number, and `min` and `max` of two or more, separated by commas; `round` takes a half away from zero, so `round(-2.5)` is `-3`. White space may go between any two of these, and anything else fails the node, as does a step whose result isn't a finite number, a division by zero included.
+
+### `textToNumber`
+
+**Text to Number**: a number, read from a text.
+
+- **Inputs:** `text: text`
+- **Outputs:** `number: number`
+
+Reads a decimal such as `3`, `-2`, `+2.5` or `.5`, allowing surrounding whitespace. Missing, blank or invalid input and double-precision overflow fail the node.
 
 ## Text
 

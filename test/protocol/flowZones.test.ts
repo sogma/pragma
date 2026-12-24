@@ -419,6 +419,14 @@ describe("For Each End's ways", () => {
     );
     expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "# 3.md, # 2s.md, # 4.md" });
   });
+
+  it("fails only the sum when a decimal input overflows", async () => {
+    const graph = collected("sum", node("number", "numberToText"), "number");
+    const result = await runFlow(graph, context(reads(["3", "9".repeat(309)])));
+    expect(result.outputs.get("end")?.list_1).toBeUndefined();
+    expect(result.outputFailures?.get("end")).toContain("Row 2's duration");
+    expect(result.outputs.has("join")).toBe(true);
+  });
 });
 
 describe("a zone with a Generate node", () => {
