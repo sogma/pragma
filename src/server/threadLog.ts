@@ -26,7 +26,7 @@ import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 import { isTokenUsage, type TokenUsage } from "../protocol/tokenUsage.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { attachmentReference, characterBoundary } from "./chatAttachments.ts";
-import { isReadPages, pagesHandedBack } from "./readPages.ts";
+import { isReadPages, pageHistory } from "./readPages.ts";
 
 /** One line of a thread's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
@@ -732,7 +732,7 @@ export function modelHistory(
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
   const writes = spaceWrites(events);
-  const carded = new Set<string>();
+  const pagesFor = pageHistory(fileText);
   const note = (text: string) => {
     const index = history.length - 1;
     const last = history[index];
@@ -754,7 +754,7 @@ export function modelHistory(
         // what it carried does: a reply follows the words it answered.
         const asked = history[history.length - 1];
         if (event.readPages?.length && asked?.role === "user") {
-          const pages = pagesHandedBack(event.readPages, fileText, carded);
+          const pages = pagesFor(event.readPages);
           history[history.length - 1] = { ...asked, content: `${asked.content}\n\n${pages}` };
         }
         history.push({

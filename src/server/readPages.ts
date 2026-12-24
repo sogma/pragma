@@ -1,6 +1,5 @@
-// What the assistant is handed of the web pages it read: the same words on the
-// turn that read a page and on every later turn, which gets them from the
-// thread's log, so the thread reads the same text all its life.
+// Replay a page from the thread's copy and recorded answer. A later
+// download must never change what an earlier turn read.
 import type { ReadPage } from "../protocol/api.ts";
 
 /** A page shorter than this goes to the assistant whole; from a longer one it
@@ -32,6 +31,13 @@ export function isReadPages(value: unknown): value is ReadPage[] {
 
 function readWhen(readAt: number): string {
   return `${new Date(readAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+// A file can change in place and one query can yield different answers.
+// Match the revision on each read and the result text when replaying history.
+export function pageKey(page: ReadPage, result?: string): string {
+  const { url, file, readAt, title, markdownRevision, query } = page;
+  return JSON.stringify([url, file, readAt, title, markdownRevision, query, result]);
 }
 
 /** A short page, whole. */
@@ -72,23 +78,31 @@ function markdownHeadings(markdown: string): string[] {
   return headings;
 }
 
-/** A turn's pages as a later turn is handed them, each long page's card once
- * in the thread: `carded` holds the files already given one. */
-export function pagesHandedBack(
-  pages: readonly ReadPage[],
-  fileText: (name: string) => string | undefined,
-  carded: Set<string>,
-): string {
-  const blocks = pages.map((page) => {
+// Number full results as they appear. Looking ahead for duplicates
+// would change the prefix of the next prompt when a page is read again.
+export function pageHistory(fileText: (name: string) => string | undefined) {
+  const carded = new Set<string>();
+  const results = new Map<string, number>();
+
+  function block(page: ReadPage): string {
     const markdown = fileText(page.file);
-    if (page.answer === undefined) {
-      return markdown === undefined
-        ? `(The page at ${page.url} was read here, but the thread no longer keeps it.)`
-        : wholePageText(page, markdown);
+    const text = page.answer ?? markdown;
+    if (text === undefined) {
+      return `(The page at ${page.url} was read here, but the thread no longer keeps it.)`;
     }
+
+    const key = pageKey(page, text);
+    const earlier = results.get(key);
+    if (earlier !== undefined) return `[Same as web result ${earlier}]`;
+    const number = results.size + 1;
+    results.set(key, number);
+    const label = `[Web result ${number}]\n`;
+    if (page.answer === undefined) return label + wholePageText(page, text);
+
     const card = markdown !== undefined && !carded.has(page.file);
     if (card) carded.add(page.file);
-    return pageAnswerText(page, card ? markdown : undefined);
-  });
-  return `(The web pages you read for this message:)\n\n${blocks.join("\n\n")}`;
+    return label + pageAnswerText(page, card ? markdown : undefined);
+  }
+
+  return (pages: readonly ReadPage[]) => pages.map(block).join("\n\n");
 }

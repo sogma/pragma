@@ -330,6 +330,56 @@ describe("pages read, on later turns", () => {
     expect(chatTextAttachmentNames(events)).toEqual([]);
   });
 
+  it("points exact repeats at the first full result without renumbering earlier messages", () => {
+    const again: ThreadEvent[] = [
+      { type: "asked", at: 5, text: "Check both again." },
+      { type: "answered", at: 6, reply: "Checked.", readPages: [answered, short, answered] },
+    ];
+    const fileText = (name: string) => files.get(name);
+    const history = modelHistory([...events, ...again], undefined, fileText);
+    expect(history.slice(0, 4)).toEqual(modelHistory(events, undefined, fileText));
+    expect(history[0].content).toContain("[Web result 1]\nThe page at https://site.example/pricing");
+    expect(history[0].content).toContain("[Web result 2]\nFrom the page at https://site.example/long");
+    expect(history[2].content).toContain("[Web result 3]\nFrom the page at https://site.example/long");
+    expect(history[4].content).toBe(
+      "Check both again.\n\n[Same as web result 2]\n\n[Same as web result 1]\n\n[Same as web result 2]",
+    );
+    expect(history[5]).toEqual({ role: "assistant", content: "Checked." });
+  });
+
+  it("distinguishes changed answers, questions and saved copies even when their text overlaps", () => {
+    const changed = { ...answered, answer: "Pro is $12." };
+    const pages = [
+      answered,
+      { ...answered, query: "cost" },
+      changed,
+      { ...answered, readAt: 1 },
+      { ...answered, markdownRevision: "a".repeat(64) },
+      { ...answered, file: "Other.md" },
+      { ...answered, url: "https://site.example/other" },
+      changed,
+      answered,
+    ];
+    const [asked] = modelHistory([events[0], { type: "answered", at: 2, reply: "Done.", readPages: pages }]);
+    expect(asked.content.match(/\[Web result \d+\]/g)).toHaveLength(7);
+    expect(asked.content).toContain('for the query "cost":\n\nPro is $9.');
+    expect(asked.content).toContain("Pro is $12.");
+    expect(asked.content).toMatch(/\[Same as web result 3\]\n\n\[Same as web result 1\]$/);
+  });
+
+  it("keeps missing-page notices and compares the actual text of whole pages", () => {
+    const reads = [undefined, undefined, "Original.", "Updated.", "Original."];
+    const [asked] = modelHistory(
+      [events[0], { type: "answered", at: 2, reply: "Done.", readPages: reads.map(() => short) }],
+      undefined,
+      () => reads.shift(),
+    );
+    expect(asked.content.match(/no longer keeps it/g)).toHaveLength(2);
+    expect(asked.content).toContain("Original.");
+    expect(asked.content).toContain("Updated.");
+    expect(asked.content).toMatch(/\[Same as web result 1\]$/);
+  });
+
   it("are kept by the log's parser, which drops a list it can't read and keeps the reply", () => {
     const line = JSON.stringify({ ...events[1], askedToRead: ["https://other.example/"] });
     expect(parseThreadEvent(line)).toEqual({ ...events[1], askedToRead: ["https://other.example/"] });

@@ -453,6 +453,14 @@ describe("reading earlier chat attachments", () => {
     const again = await readPage("Check that price again.");
     expect(again.readPages).toEqual(first.readPages);
     expect(again.usage).toEqual({ input: 2, output: 2 });
+
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+    const later = answering("Done.");
+    await ask(app, thread, "What next?", later);
+    const history = JSON.stringify(later.doStreamCalls[0].prompt);
+    expect(history.split(answer)).toHaveLength(2);
+    expect(history).toContain("[Web result 1]");
+    expect(history).toContain("[Same as web result 1]");
     expect(distill).toHaveBeenCalledTimes(1);
     expect(download).toHaveBeenCalledTimes(1);
   });
