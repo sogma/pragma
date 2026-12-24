@@ -1,6 +1,6 @@
 // A canvas's Export…: its flattened picture, drawn and encoded on the server
-// from the saved file, written as a new image and never over a file, or
-// downloaded to the device Pragma is open on. Before it asks where, it names
+// from the saved file, written to the space or a library as a new image and
+// never over a file, or downloaded to the device Pragma is open on. Before it asks where, it names
 // every layer the picture leaves out.
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
 import {
@@ -11,11 +11,17 @@ import {
   isCanvasExport,
   takesQuality,
 } from "../../src/protocol/canvasExports.ts";
-import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
+import {
+  basenameOf,
+  dirnameOf,
+  formatRootedPath,
+  isLibraryRoot,
+  parseRootedPath,
+} from "../../src/protocol/rootedPath.ts";
 import { stripExtension } from "../core/paths.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import { createQualityField, keepLastPicture } from "./canvasExportQuality.ts";
-import type { DialogService } from "./dialog.ts";
+import type { DialogService, FormField } from "./dialog.ts";
 import { frameFileName, frameNameRefusal } from "./saveFrame.ts";
 import { createFolderField } from "./treePicker.ts";
 
@@ -27,7 +33,11 @@ export interface CanvasExportDeps {
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
   /** Hands the picture to the device, which says nothing back. */
   download(name: string, picture: Blob): void;
-  roots(): Promise<SpaceTreeNode[]>;
+  /** Each of the space's libraries, and whether an export can go to it. */
+  libraries(): Promise<readonly { id: string; writable: boolean }[]>;
+  /** The folders an export can go to, as a picker's rows: the space's, or
+   * those of its libraries that can be written to. */
+  roots(target: "space" | "library"): Promise<SpaceTreeNode[]>;
   namesIn(folder: string): Promise<string[]>;
 }
 
@@ -71,16 +81,24 @@ function descriptionOf(values: Record<string, string>): string {
   return white ? `A smaller file. ${white}` : "A smaller file that keeps transparency.";
 }
 
-/** Where an export goes: a folder of the space or a library, or the device
+/** Where an export goes: a folder of the space or of a library, or the device
  * Pragma is open on, which may not be the computer it runs on. */
-export type ExportTarget = "space" | "device";
+export type ExportTarget = "space" | "library" | "device";
 
-function createTargetField(): { element: HTMLElement; value(): ExportTarget } {
-  let target: ExportTarget = "space";
+// Library is offered in a space that has one, and says why while none of them
+// can be written to.
+function createTargetField(
+  start: ExportTarget,
+  libraries: "none" | "unwritable" | "writable",
+): { element: HTMLElement; value(): ExportTarget } {
+  let target = start;
   const choice = createSegmented<ExportTarget>(
     "Save to",
     [
       { value: "space", label: "Space", className: "export-to-space" },
+      ...(libraries === "none"
+        ? []
+        : [{ value: "library", label: "Library", className: "export-to-library" } as const]),
       { value: "device", label: "This device", className: "export-to-device" },
     ],
     (picked) => {
@@ -90,11 +108,14 @@ function createTargetField(): { element: HTMLElement; value(): ExportTarget } {
     },
   );
   choice.select(target);
+  if (libraries === "unwritable") choice.setUnavailable("library", "Pragma can't save to any library on this computer");
   choice.element.classList.add("export-target");
   return { element: choice.element, value: () => target };
 }
 
-const toDevice = (values: Record<string, string>) => values.target === "device";
+/** The rooted folder the values name, or undefined for the device. */
+const folderOf = ({ target, folder, library }: Record<string, string>): string | undefined =>
+  target === "device" ? undefined : target === "library" ? library : folder;
 
 /** What the confirmation says of the layers left out. */
 export function leftOutText(layers: readonly LeftOutLayer[]): string {
@@ -119,7 +140,25 @@ export async function exportCanvas(
     });
     if (!go) return undefined;
   }
-  const field = createFolderField({ value: dirnameOf(path), roots: deps.roots, label: "Choose a folder" });
+  // It starts beside the canvas, or in the space for one in a library that
+  // can't be written to. Each place keeps its own folder, so going from one to
+  // another and back loses nothing.
+  const libraries = await deps.libraries();
+  const writable = libraries.filter((library) => library.writable).map(({ id }) => id);
+  const { root } = parseRootedPath(path);
+  const home = isLibraryRoot(root) ? root.library : undefined;
+  const beside = home !== undefined && writable.includes(home);
+  const folders = {
+    space: home === undefined ? dirnameOf(path) : "",
+    library: beside ? dirnameOf(path) : writable[0] && formatRootedPath({ root: { library: writable[0] }, path: "" }),
+  };
+  const folderField = (id: string, target: "space" | "library", value: string): FormField => ({
+    id,
+    label: "Folder",
+    labelHidden: true,
+    control: createFolderField({ value, roots: () => deps.roots(target), label: "Choose a folder" }),
+    when: (values) => values.target === target,
+  });
   const pictureFor = keepLastPicture((settings) => deps.fetchPicture(path, settings));
   const quality = createQualityField(pictureFor);
   let exported: { name: string; target: ExportTarget } | undefined;
@@ -146,14 +185,15 @@ export async function exportCanvas(
         when: (values) => holdsTransparency(typeOf(values)),
       },
       { id: "quality", control: quality, when: (values) => takesQuality(typeOf(values)) },
-      { id: "target", control: createTargetField() },
       {
-        id: "folder",
-        label: "Folder",
-        labelHidden: true,
-        control: field,
-        when: (values) => !toDevice(values),
+        id: "target",
+        control: createTargetField(
+          beside ? "library" : "space",
+          writable.length ? "writable" : libraries.length ? "unwritable" : "none",
+        ),
       },
+      folderField("folder", "space", folders.space),
+      ...(folders.library === undefined ? [] : [folderField("library", "library", folders.library)]),
     ],
     onChange: (values) => quality.showSize(takesQuality(typeOf(values)) ? settingsOf(values) : undefined),
     submitLabel: "Export",
@@ -161,7 +201,8 @@ export async function exportCanvas(
     submit: async (values) => {
       const name = frameFileName(values.name, TYPES[typeOf(values)].extension);
       // What the device's own folder holds is for it to look after.
-      const refusal = frameNameRefusal(name, toDevice(values) ? [] : await deps.namesIn(values.folder));
+      const folder = folderOf(values);
+      const refusal = frameNameRefusal(name, folder === undefined ? [] : await deps.namesIn(folder));
       if (refusal) return refusal;
       let picture: Blob;
       try {
@@ -169,9 +210,9 @@ export async function exportCanvas(
       } catch (error) {
         return error instanceof Error ? error.message : String(error);
       }
-      if (toDevice(values)) deps.download(name, picture);
-      else await deps.upload(values.folder, name, picture);
-      exported = { name, target: toDevice(values) ? "device" : "space" };
+      if (folder === undefined) deps.download(name, picture);
+      else await deps.upload(folder, name, picture);
+      exported = { name, target: values.target as ExportTarget };
       return undefined;
     },
   });

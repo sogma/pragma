@@ -20,6 +20,9 @@ export interface Segmented<T extends string> {
   setCompact(compact: boolean): void;
   /** Says more than the name in `value`'s tooltip. Its accessible name stays. */
   setTooltip(value: T, tooltip: string): void;
+  /** Shows `value` faint and lets no click pick it, with why in its tooltip.
+   * It keeps focus and the pointer, which reading why takes. */
+  setUnavailable(value: T, why: string): void;
 }
 
 /** A group named `label` of `options`; a click on one calls `onPick` with
@@ -39,10 +42,13 @@ export function createSegmented<T extends string>(
     const icon = el("span", "segmented-icon");
     icon.setAttribute("aria-hidden", "true");
     button.append(icon, el("span", "segmented-label", option.label));
-    button.addEventListener("click", () => onPick(option.value));
+    button.addEventListener("click", () => {
+      if (button.getAttribute("aria-disabled") !== "true") onPick(option.value);
+    });
     return button;
   });
   element.append(...buttons);
+  const buttonOf = (value: T) => buttons[options.findIndex((option) => option.value === value)];
   return {
     element,
     select(value) {
@@ -64,7 +70,11 @@ export function createSegmented<T extends string>(
       });
     },
     setTooltip(value, tooltip) {
-      buttons[options.findIndex((option) => option.value === value)].dataset.tooltip = tooltip;
+      buttonOf(value).dataset.tooltip = tooltip;
+    },
+    setUnavailable(value, why) {
+      buttonOf(value).setAttribute("aria-disabled", "true");
+      buttonOf(value).dataset.tooltip = why;
     },
   };
 }

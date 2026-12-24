@@ -151,8 +151,8 @@
   border-top: 1px solid var(--border-color);
 }
 
-/* Where Export saves: two segments that share the field's width, each with
-   its glyph beside its name. */
+/* Where Export saves: segments that share the field's width, each with its
+   glyph beside its name. */
 .export-target .segmented-option {
   flex: 1;
   gap: 6px;
@@ -166,6 +166,10 @@
 
 .export-to-space {
   --segmented-icon: var(--icon-space);
+}
+
+.export-to-library {
+  --segmented-icon: var(--icon-library);
 }
 
 .export-to-device {

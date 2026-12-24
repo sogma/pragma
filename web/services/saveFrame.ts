@@ -53,13 +53,22 @@ export async function namesIn(folder: string): Promise<string[]> {
   return (entries ?? []).map((entry) => entry.name);
 }
 
-/** The roots a picture can go to: the space, then each library this
- * computer has and Pragma may write to. */
-export async function writableRoots(): Promise<SpaceTreeNode[]> {
+/** Each of the space's libraries, and whether a picture can go to it: this
+ * computer has its folder, and Pragma may write there. */
+export async function pictureLibraries(): Promise<{ id: string; writable: boolean }[]> {
   await ensureLibraryPermissions();
-  const libraries = libraryIds().filter((id) => isLibraryLocated(id) && isWritableRoot({ library: id }));
-  const rows = await Promise.all(libraries.map(async (id) => libraryRow(id, await loadLibraryTree(id))));
-  return [spaceRow(), ...rows];
+  return libraryIds().map((id) => ({ id, writable: isLibraryLocated(id) && isWritableRoot({ library: id }) }));
+}
+
+/** The libraries a picture can go to, as a picker's rows. */
+export async function writableLibraryRows(): Promise<SpaceTreeNode[]> {
+  const libraries = (await pictureLibraries()).filter(({ writable }) => writable);
+  return Promise.all(libraries.map(async ({ id }) => libraryRow(id, await loadLibraryTree(id))));
+}
+
+/** The roots a picture can go to: the space, then those libraries. */
+export async function writableRoots(): Promise<SpaceTreeNode[]> {
+  return [spaceRow(), ...(await writableLibraryRows())];
 }
 
 function pngOf(canvas: HTMLCanvasElement): Promise<Blob> {

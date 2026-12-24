@@ -222,12 +222,12 @@ import {
   presetSearch,
   presetSources,
 } from "../../services/presetMenu.ts";
-import { namesIn, writableRoots } from "../../services/saveFrame.ts";
+import { namesIn, pictureLibraries, writableLibraryRows } from "../../services/saveFrame.ts";
 import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import { canvasToolsColumn, lastCanvasSize, type Setting } from "../../services/settings.ts";
 import type { PlacedOpenOptions, Tabs } from "../../services/tabs.ts";
 import type { PendingKind, ThreadReviews } from "../../services/threadReviews.ts";
-import { openTreePicker } from "../../services/treePicker.ts";
+import { openTreePicker, spaceRow } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
 import type { createLinksList, LinksListDeps } from "../linksList.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
@@ -6098,7 +6098,15 @@ export function createCanvasPane(
     if (at !== path) return;
     const fetchPicture = (from: string, settings: CanvasExportSettings) => deps.fetchPicture(from, undefined, settings);
     const exported = await exportCanvas(
-      { dialog, fetchPicture, upload: deps.upload, download: deps.download, roots: writableRoots, namesIn },
+      {
+        dialog,
+        fetchPicture,
+        upload: deps.upload,
+        download: deps.download,
+        libraries: pictureLibraries,
+        roots: async (target) => (target === "library" ? writableLibraryRows() : [spaceRow()]),
+        namesIn,
+      },
       at,
       left,
     );

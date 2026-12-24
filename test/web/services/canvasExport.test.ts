@@ -22,8 +22,17 @@ describe("leftOutText", () => {
 
 // A dialog whose form submits `typed`, and the deps an export reaches.
 function setup(
-  typed: { name: string; type?: string; folder?: string; transparency?: string; quality?: string; target?: string },
+  typed: {
+    name: string;
+    type?: string;
+    folder?: string;
+    library?: string;
+    transparency?: string;
+    quality?: string;
+    target?: string;
+  },
   taken: string[] = [],
+  libraries: { id: string; writable: boolean }[] = [],
 ) {
   const answers: unknown[] = [];
   const dialog = {
@@ -40,6 +49,7 @@ function setup(
     fetchPicture: vi.fn(async () => picture),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
+    libraries: vi.fn(async () => libraries),
     roots: vi.fn(async () => []),
     namesIn: vi.fn(async () => taken),
   } satisfies CanvasExportDeps;
@@ -173,6 +183,80 @@ describe("exportCanvas", () => {
     expect(told).toHaveBeenCalledTimes(1);
     expect(target?.value()).toBe("device");
     expect(folder?.when?.({ target: "device" })).toBe(false);
+  });
+
+  // What the dialog opens with: its segments, the one picked, and the folder
+  // each place starts at, as its path label says it.
+  async function opened(path: string, libraries: { id: string; writable: boolean }[]) {
+    const { dialog, deps } = setup({ name: "poster" }, [], libraries);
+    await exportCanvas(deps, path, []);
+    const [{ fields }] = dialog.form.mock.calls[0] as [FormOptions];
+    const control = (id: string) => fields.find((field) => field.id === id)?.control;
+    const target = control("target");
+    return {
+      deps,
+      fields,
+      target,
+      segments: [...(target?.element.querySelectorAll("button") ?? [])],
+      folders: { space: control("folder")?.value(), library: control("library")?.value() },
+    };
+  }
+
+  it("offers Library between the two others only in a space that has one", async () => {
+    const none = await opened("art/poster.canvas.html", []);
+    expect(none.segments.map((segment) => segment.textContent)).toEqual(["Space", "This device"]);
+    const some = await opened("art/poster.canvas.html", [
+      { id: "locked", writable: false },
+      { id: "footage", writable: true },
+    ]);
+    expect(some.segments.map((segment) => segment.textContent)).toEqual(["Space", "Library", "This device"]);
+    expect(some.target?.value()).toBe("space");
+    expect(some.folders).toEqual({ space: "art", library: "lib:footage" });
+    some.segments[1].click();
+    expect(some.target?.value()).toBe("library");
+    const shown = (target: string) =>
+      some.fields.filter(({ id, when }) => id !== "quality" && id !== "transparency" && when?.({ target }));
+    expect(["space", "library", "device"].map((target) => shown(target).map(({ id }) => id))).toEqual([
+      ["folder"],
+      ["library"],
+      [],
+    ]);
+  });
+
+  it("says why no library can be picked where none can be written to", async () => {
+    const { segments, target, folders } = await opened("art/poster.canvas.html", [{ id: "locked", writable: false }]);
+    expect(segments[1].getAttribute("aria-disabled")).toBe("true");
+    expect(segments[1].dataset.tooltip).toBe("Pragma can't save to any library on this computer");
+    segments[1].click();
+    expect(target?.value()).toBe("space");
+    expect(folders.library).toBeUndefined();
+  });
+
+  it("starts beside a canvas in a library, or in the space when that library is read only", async () => {
+    const at = "lib:footage/posters/poster.canvas.html";
+    const other = { id: "other", writable: true };
+    const beside = await opened(at, [other, { id: "footage", writable: true }]);
+    expect(beside.target?.value()).toBe("library");
+    expect(beside.folders).toEqual({ space: "", library: "lib:footage/posters" });
+    const locked = await opened(at, [{ id: "footage", writable: false }, other]);
+    expect(locked.target?.value()).toBe("space");
+    expect(locked.folders).toEqual({ space: "", library: "lib:other" });
+  });
+
+  it("writes to the library's folder, never over a file there, and leaves the space's alone", async () => {
+    const libraries = [{ id: "footage", writable: true }];
+    const typed = { name: "poster", target: "library", library: "lib:footage/stills" };
+    const free = setup(typed, [], libraries);
+    expect(await exportCanvas(free.deps, "art/poster.canvas.html", [])).toEqual({
+      name: "poster.png",
+      target: "library",
+    });
+    expect(free.deps.namesIn).toHaveBeenCalledWith("lib:footage/stills");
+    expect(free.deps.upload).toHaveBeenCalledWith("lib:footage/stills", "poster.png", free.picture);
+    const taken = setup(typed, ["poster.png"], libraries);
+    expect(await exportCanvas(taken.deps, "art/poster.canvas.html", [])).toBeUndefined();
+    expect(taken.answers).toEqual(['"poster.png" is already in that folder.']);
+    expect(taken.deps.upload).not.toHaveBeenCalled();
   });
 
   it("stops when the user won't leave a layer out", async () => {

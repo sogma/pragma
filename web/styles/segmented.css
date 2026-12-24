@@ -57,7 +57,7 @@
   border-end-end-radius: var(--box-radius);
 }
 
-.segmented-option:hover:not(:disabled) {
+.segmented-option:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--text-primary);
 }
 
@@ -68,7 +68,7 @@
 }
 
 /* Faint as an icon button that can't act, the chosen one included. */
-.segmented-option:disabled {
+.segmented-option:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.4;
   cursor: default;
 }
