@@ -4045,6 +4045,14 @@ describe("a layer's label color", () => {
     expect(worn(setUp, "Beneath")).toEqual(["#0189d2", false]);
   });
 
+  it("joins all a colored group holds to it, a layer with its own color included", async () => {
+    const held = [OVER, { ...BENEATH, labelColor: "#0189d2" }];
+    const joined = (setUp: SetUp) =>
+      ["Things", "Over", "Beneath"].map((name) => blockOf(setUp, name).classList.contains("joined"));
+    expect(joined(await opened([things(held, "#0db14c")]))).toEqual([false, true, true]);
+    expect(joined(await opened([things(held)]))).toEqual([false, false, false]);
+  });
+
   it("tints a group's layers as its color is typed, and Escape puts back the first", async () => {
     const setUp = await opened([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c")]);
     pickColor(setUp, "Things");

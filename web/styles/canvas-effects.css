@@ -143,8 +143,12 @@
 
 /* What follows a list stands off it, a second list's label the further, so
    the label reads with the rows under it. */
-.canvas-layer-block:has(> .canvas-layer-part) + .canvas-layer-block {
+.canvas-layer-block:has(> .canvas-layer-part) + .canvas-layer-block:not(.joined) {
   margin-top: 2px;
+}
+
+.canvas-layer-block:has(> .canvas-layer-part) + .joined {
+  padding-top: 3px;
 }
 
 .canvas-layer-part + .canvas-layer-parts-label {

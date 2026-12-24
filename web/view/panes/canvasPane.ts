@@ -3598,9 +3598,10 @@ export function createCanvasPane(
   // plain, so a solid color always marks the layer to change it on.
   function paintBlock(block: HTMLElement, at: LayerPath, tree: readonly CanvasLayer[]): void {
     const own = layerAtPath(tree, at)?.labelColor;
-    const fromGroup = own ? undefined : groupLabelColor(tree, at);
-    paintLabel(block, own || fromGroup);
-    block.classList.toggle("from-group", Boolean(fromGroup));
+    const around = groupLabelColor(tree, at);
+    paintLabel(block, own || around);
+    block.classList.toggle("from-group", !own && Boolean(around));
+    block.classList.toggle("joined", Boolean(around));
   }
 
   const eyeAt = (at: LayerPath) =>

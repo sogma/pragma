@@ -173,6 +173,21 @@
   --canvas-row-fill: color-mix(in srgb, var(--label-color) var(--canvas-row-tint), var(--canvas-row-state));
 }
 
+/* A layer inside a colored group, so the group and all it holds read as one
+   block. Its tint covers the list's gap instead of closing it: the rows keep
+   their places, and two filled rows still don't touch. */
+.canvas-layer-block.joined {
+  margin-top: -1px;
+  padding-top: 1px;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.canvas-layer-block:has(+ .joined) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
 /* --indent is set per row: how many groups hold the layer. */
 .canvas-layer-row {
   display: flex;
