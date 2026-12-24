@@ -447,6 +447,28 @@ describe.each(workAreas)("a Flow over what it uses, in $storage", ({ create: set
     expect(await keep()).toMatchObject({ outcome: "kept" });
   });
 
+  it("follows a canvas changed after it", async () => {
+    const poster = (...names: string[]) =>
+      `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="1.0"><body><ol data-role="layers" data-width="4" data-height="4">${names
+        .map(
+          (name) =>
+            `<li data-id="l_${name}" data-name="${name}" data-kind="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
+        )
+        .join("\n")}</ol></body></html>`;
+    const { turn, now, keep } = await fixture(setup, { ...files, "Notes/Poster.canvas.html": poster("title") });
+    const layers = () => node(now("Notes/Show.flow.html"))?.config.layers;
+    await turn(async ({ invoke }) => {
+      const show = flow([{ id: "one", type: "loadCanvas", config: { canvasPath: "Poster.canvas.html" } }]);
+      expect(await invoke(create("Notes/Show.flow.html", show))).toMatchObject(staged);
+      expect(layers()).toEqual([{ id: "l_title", name: "title", kind: "text" }]);
+      await invoke(read("Notes/Poster.canvas.html"));
+      const renamed = await invoke(change("Notes/Poster.canvas.html", 'data-name="title"', 'data-name="Heading"'));
+      expect(renamed, said(renamed)).toMatchObject(staged);
+      expect(layers()).toEqual([{ id: "l_title", name: "Heading", kind: "text" }]);
+    });
+    expect(await keep()).toMatchObject({ outcome: "kept" });
+  });
+
   it("waits with a folder that waits, and never writes to one only another thread adds", async () => {
     const write = vi.fn<WriteDocument>(async () => ({ undo: true }));
     const { grants, turn, keep, backend } = await fixture(setup);

@@ -500,8 +500,9 @@ export async function prepareFlow(
 }
 
 /** This thread's waiting Flows, each checked and filled in again over the
- * files as its review has them. A Flow copies its Tables' columns and its
- * Applets' ports, so a later change to one leaves the copy behind. */
+ * files as its review has them. A Flow copies its Tables' columns, its
+ * Applets' ports and its canvases' layers, so a later change to one leaves
+ * the copy behind. */
 export async function waitingFlows(backend: StagingBackend, set: PendingSet, access: AgentGrants) {
   const changed = backend.review(set).operations.flatMap(({ changes }) => changes.map(({ path }) => path));
   const view = backend.reviewView(set);
@@ -743,10 +744,11 @@ function editorTools(
     return { ...checked, needs: [...needs] };
   }
 
-  // This thread's own Flows that wait, brought up to date with a Table or an
-  // Applet just changed. One it no longer fits is the model's to mend.
+  // This thread's own Flows that wait, brought up to date with a Table, an
+  // Applet or a canvas just changed. One it no longer fits is the model's to
+  // mend.
   async function refit(target: string): Promise<{ unfit?: UnfitFlow[] }> {
-    if (!isTableFile(target) && !isAppletFile(target)) return {};
+    if (!isTableFile(target) && !isAppletFile(target) && !isCanvasFile(target)) return {};
     const unfit: UnfitFlow[] = [];
     for (const waiting of await waitingFlows(backend, set, current().access)) {
       if (waiting.stale) await refitFlow(backend, set, waiting, grants);

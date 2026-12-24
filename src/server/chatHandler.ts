@@ -79,7 +79,7 @@ import { type AssistantSkill, assistantSkills, namedSkillsSection, skillsSection
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
-import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
+import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
@@ -1095,7 +1095,7 @@ export async function runChatOn(
   const systemSpec = spec
     ? "Flows, Tables, Classes, canvases and Applets have exact file formats: read the kind's section with " +
       "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
-      "describing a change to one, rather than inferring the format from an existing file."
+      `describing a change to one, rather than inferring the format from an existing file. ${RECORDED_GUIDE}`
     : "";
 
   // Both looks, for a turn in the sandbox and one outside it. A provider

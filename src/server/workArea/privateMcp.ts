@@ -7,6 +7,7 @@ import { z } from "zod";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { parseRootedPath } from "../../protocol/rootedPath.ts";
 import { CANVAS_GUIDE } from "../canvasChange.ts";
+import { RECORDED_GUIDE } from "../checkProposal.ts";
 import { CHANGES_DESCRIPTION } from "../findReplace.ts";
 import {
   loadProtocolSpec,
@@ -221,7 +222,7 @@ function tools(
     mcp.registerTool(
       "propose_edits",
       {
-        description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${CANVAS_GUIDE} ${running}`,
+        description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${CANVAS_GUIDE} ${running}`,
         inputSchema: inputs.propose_edits,
       },
       (args, { signal }) => run({ name: "propose_edits", arguments: args }, signal),
@@ -229,7 +230,7 @@ function tools(
     mcp.registerTool(
       "propose_edit_file",
       {
-        description: `Replace a whole document, ${place}, to rewrite most of it; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${running}`,
+        description: `Replace a whole document, ${place}, to rewrite most of it; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${RECORDED_GUIDE} ${running}`,
         inputSchema: inputs.propose_edit_file,
       },
       (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),

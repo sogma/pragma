@@ -351,6 +351,101 @@ describe("checkProposal", () => {
     ]);
   });
 
+  // Nothing here has a control on its card, so a model can't set it either.
+  describe("what a node records for itself", () => {
+    const canvas = (...names: string[]) =>
+      `<html data-format="canvas" data-format-version="1.0"><body><ol data-role="layers" data-width="4" data-height="4">${names
+        .map(
+          (name) =>
+            `<li data-id="l_${name}" data-name="${name}" data-kind="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
+        )
+        .join("")}</ol></body></html>`;
+    const last = node("t", "text", { text: "160" });
+
+    beforeEach(() => {
+      writeFileSync(path.join(space, "poster.canvas.html"), canvas("title", "credit"));
+    });
+
+    async function configOf(id: string, content: string, before?: string): Promise<Record<string, unknown>> {
+      const checked = await checkProposal(space, "story.flow.html", content, before);
+      expect(checked.problems).toEqual([]);
+      return parseFlowFile(checked.content)?.graph.nodes.find((each) => each.id === id)?.config ?? {};
+    }
+
+    it("gives Load Canvas the layers its canvas has, and no pin for one it doesn't", async () => {
+      const made = [{ id: "l_made", name: "Made up", kind: "text" }];
+      const load = (config: object) => node("c", "loadCanvas", { canvasPath: "poster.canvas.html", ...config });
+      const graph = (port: string) =>
+        flow({ nodes: [last, load({ layers: made })], edges: [wire("t", "text", "c", port)] });
+      expect((await configOf("c", graph("l_title.text"))).layers).toEqual([
+        { id: "l_title", name: "title", kind: "text" },
+        { id: "l_credit", name: "credit", kind: "text" },
+      ]);
+      expect(await problemsOf("story.flow.html", graph("l_made.text"))).toEqual([
+        'Load Canvas "c": a wire goes into "l_made.text", a pin it doesn\'t have.',
+      ]);
+
+      // A layer the user deleted keeps its name on the wire it left.
+      const before = flow({
+        nodes: [last, load({ layers: [{ id: "l_old", name: "Old", kind: "text" }] })],
+        edges: [wire("t", "text", "c", "l_old.text")],
+      });
+      expect((await configOf("c", before, before)).layers).toContainEqual({
+        id: "l_old",
+        name: "Old",
+        kind: "text",
+        gone: true,
+      });
+    });
+
+    it("gives Write Table its Table's columns and layout, and a row writer with a wired path none of its own", async () => {
+      const columns = [{ id: "made", type: "number", label: "Made" }];
+      const proposal = flow({
+        nodes: [
+          node("w", "writeTable", { folderPath: "renders", tablePath: "cast.table.html", columns, layout: "cards" }),
+          node("p", "text", { text: "log.table.html" }),
+          node("r", "addRow", { columns }),
+        ],
+        edges: [wire("p", "text", "r", "path")],
+      });
+      const written = await configOf("w", proposal);
+      expect((written.columns as { id: string }[]).map(({ id }) => id)).toEqual(["name", "lead"]);
+      expect(written).not.toHaveProperty("layout");
+      expect(await configOf("r", proposal)).not.toHaveProperty("columns");
+    });
+
+    it("keeps the outputs an Applet reported, and takes none a proposal makes up", async () => {
+      const said = (value: string) => ({ outputs: { direction: { type: "text", value } } });
+      const dials = (config: object, appletPath = "dials.applet.html") =>
+        flow({ nodes: [node("d", "applet", { appletPath, ...config })], edges: [] });
+      const before = dials(said("north"));
+      expect(await configOf("d", dials(said("south")), before)).toMatchObject(said("north"));
+      expect(await configOf("d", dials({}), before)).toMatchObject(said("north"));
+      expect(await configOf("d", dials(said("south")))).not.toHaveProperty("outputs");
+
+      writeFileSync(path.join(space, "other.applet.html"), APPLET);
+      expect(await configOf("d", dials(said("north"), "other.applet.html"), before)).not.toHaveProperty("outputs");
+    });
+
+    // The problems were there before, the wire's too, so they refuse nothing:
+    // what the edit wrote must not stand in for the file.
+    it("keeps what a node recorded of a file that is gone, not what an edit writes there", async () => {
+      const port = (type: string) => ({ inputs: [], outputs: [{ id: "tone", type, label: "tone" }] });
+      const gone = (type: string) =>
+        flow({
+          nodes: [
+            node("a", "applet", { appletPath: "gone.applet.html", ports: port(type) }),
+            node("m", "makeObject", { tablePath: "gone.table.html", columns: [{ id: "n", type, label: "N" }] }),
+            last,
+          ],
+          edges: [wire("t", "text", "m", "n")],
+        });
+      const { content, problems } = await checkProposal(space, "story.flow.html", gone("text"), gone("number"));
+      expect(problems).toEqual([]);
+      expect(content).toBe(gone("number"));
+    });
+  });
+
   // A wire may name the Table instead, which only the run can read.
   it("asks an Add Row node for a Table, unless a wire brings one", async () => {
     const unwired = flow({ nodes: [node("r", "addRow")], edges: [] });

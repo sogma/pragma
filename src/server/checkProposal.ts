@@ -9,6 +9,7 @@ import { type HTMLElement, parse } from "node-html-parser";
 import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";
 import { contentHashFor, parseAppletFile } from "../protocol/appletFile.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig, appletNodeProblem } from "../protocol/appletNode.ts";
+import { parseCanvasFile } from "../protocol/canvasFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { columnPinsConfig, recordColumns } from "../protocol/columnPins.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
@@ -16,6 +17,12 @@ import { serializeFlowFile } from "../protocol/flowHtml.ts";
 import { definitionOf, FLOW_NODE_REGISTRY, nodeCapabilities } from "../protocol/flowNodes.ts";
 import { flowAuthoringProblems, nodeName, problemKey, problemLine } from "../protocol/flowProblems.ts";
 import { graphSlots } from "../protocol/flowSlots.ts";
+import {
+  canvasPinLayers,
+  LOAD_CANVAS_NODE_TYPE,
+  loadCanvasConfig,
+  recordCanvasLayers,
+} from "../protocol/loadCanvasNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
@@ -25,6 +32,7 @@ import { serializeTableFile } from "../protocol/tableHtml.ts";
 import {
   type AppletManifest,
   FIELD_VALUE_TYPES,
+  type FlowFile,
   type FlowGraph,
   type FlowNodeInstance,
   isAppletFile,
@@ -39,6 +47,7 @@ import {
   vectorImageMediaTypeForPath,
 } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
+import { TABLE_SHAPE_KEYS, tableShapeOf, WRITE_TABLE_NODE_TYPE } from "../protocol/writeTableNode.ts";
 import { gatherAppletImports, type ImportReader, readAppletImports } from "./appletImports.ts";
 import { checkCanvas } from "./canvasChange.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -96,6 +105,24 @@ export interface FlowReferences {
 }
 type FlowLookup = Lookup | FlowReferences;
 
+/** What the model is told of the settings below: writing one changes nothing. */
+export const RECORDED_GUIDE =
+  "Some of a Flow node's settings are Pragma's to write, and what you put there is replaced: what the node records " +
+  "of the Applet, Table or canvas it names, such as `ports`, `outputs`, `columns` and `layers`. Where a wire doesn't " +
+  "fit a pin, convert its value with a node between them.";
+
+// What a node records of the file it names, by the setting that names it.
+// The user has no control for any of it, so what a proposal writes there
+// never counts: each is as the Flow had it, then as the file gives it now.
+const RECORDED: Record<string, { source: string; keys: readonly string[] }> = {
+  [APPLET_NODE_TYPE]: { source: "appletPath", keys: ["appletHash", "ports", "outputs"] },
+  [MAKE_OBJECT_NODE_TYPE]: { source: "tablePath", keys: ["columns"] },
+  [ADD_ROW_NODE_TYPE]: { source: "tablePath", keys: ["columns"] },
+  [UPDATE_ROW_NODE_TYPE]: { source: "tablePath", keys: ["columns"] },
+  [WRITE_TABLE_NODE_TYPE]: { source: "tablePath", keys: TABLE_SHAPE_KEYS },
+  [LOAD_CANVAS_NODE_TYPE]: { source: "canvasPath", keys: ["layers"] },
+};
+
 /** `before` is the file a proposal replaces, when it replaces one. An edit
  * answers only for the problems it adds: what the file already had is the
  * user's to fix, and no reason to refuse the change they asked for. */
@@ -112,7 +139,9 @@ export async function checkProposal(
   if (before === undefined || checked.problems.length === 0) {
     return { content: checked.content, problems: lines(checked.problems), needs };
   }
-  const was = await checkKind({ ...lookup, needs: new Set() }, relativePath, before);
+  // A Flow is its own past here, or what it records would read as proposed.
+  const past = isFlowFile(relativePath) ? before : undefined;
+  const was = await checkKind({ ...lookup, needs: new Set() }, relativePath, before, past);
   return { content: checked.content, problems: lines(addedProblems(checked.problems, was.problems)), needs };
 }
 
@@ -126,7 +155,10 @@ function addedProblems(found: readonly Found[], had: readonly Found[]): Found[] 
 // it would take the locked layers with the rest.
 async function checkKind(lookup: Lookup, relativePath: string, content: string, before?: string): Promise<Checked> {
   if (!content.trim() && !(isCanvasFile(relativePath) && before?.trim())) return { content, problems: [] };
-  if (isFlowFile(relativePath)) return checkFlow(lookup, relativePath, content);
+  if (isFlowFile(relativePath)) {
+    const prior = before === undefined ? undefined : parseFlowFile(before);
+    return checkFlow(lookup, relativePath, content, parseFlowFile(content), prior?.graph);
+  }
   if (isTableFile(relativePath)) {
     const table = checkTable(content, before);
     return { content: table.content, problems: said(table.problems) };
@@ -168,12 +200,14 @@ export async function checkSourceInView(
 
 // A Flow is written as its editor writes one, filled in or not: a model's own
 // layout would show an edit of one setting as a rewrite of the whole graph,
-// and the editor's next save would rewrite it again.
+// and the editor's next save would rewrite it again. `prior` is the graph the
+// Flow had, for one that changes.
 async function checkFlow(
   lookup: FlowLookup,
   relativePath: string,
   content: string,
-  file = parseFlowFile(content),
+  file: FlowFile | undefined,
+  prior?: FlowGraph,
 ): Promise<Checked> {
   if (!file) {
     return {
@@ -186,10 +220,16 @@ async function checkFlow(
   const flowDir = dirnameOf(relativePath);
   const graph = structuredClone(file.graph);
   const problems: string[] = [];
+  const priorNodes = new Map(prior?.nodes.map((node) => [node.id, node]));
   for (const node of graph.nodes) {
+    const named = priorNodes.get(node.id);
+    const had = named?.type === node.type ? named.config : {};
+    keepRecorded(node, had);
     if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(lookup, flowDir, node)));
     if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(lookup, flowDir, node)));
     if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(lookup, flowDir, node, graph)));
+    if (node.type === WRITE_TABLE_NODE_TYPE) problems.push(...(await fillWriteTable(lookup, flowDir, node)));
+    if (node.type === LOAD_CANVAS_NODE_TYPE) problems.push(...(await fillLoadCanvas(lookup, flowDir, node, graph)));
     fillSlots(node, graph);
   }
   problems.push(...(await pathProblems(lookup, flowDir, graph)));
@@ -235,10 +275,10 @@ export async function checkFlowInView(
     raw.edges.length !== file.graph.edges.length
   )
     return refuse("Include every node and wire with its required fields.");
-  const checked = await checkFlow(files, target, content, file);
+  const checked = await checkFlow(files, target, content, file, prior?.graph);
   if (!checked.problems.length || !prior || before === undefined)
     return { content: checked.content, problems: lines(checked.problems) };
-  const was = await checkFlow(priorFiles, target, before, prior);
+  const was = await checkFlow(priorFiles, target, before, prior, prior.graph);
   return { content: checked.content, problems: lines(addedProblems(checked.problems, was.problems)) };
 }
 
@@ -309,6 +349,16 @@ const proposedSource =
     return entry.text;
   };
 
+function keepRecorded(node: FlowNodeInstance, had: Record<string, unknown>): void {
+  if (!Object.hasOwn(RECORDED, node.type)) return;
+  const { source, keys } = RECORDED[node.type];
+  for (const key of keys) {
+    const kept = had[source] === node.config[source] ? had[key] : undefined;
+    if (kept === undefined) delete node.config[key];
+    else node.config[key] = kept;
+  }
+}
+
 // What an Applet node records of its Applet: its hash and ports, and its name
 // for an untitled node. One it can't read whole leaves the node as it is, or
 // the hash of part of its code would stand for it.
@@ -378,7 +428,58 @@ async function fillRowWriter(
   return [];
 }
 
-async function flowEntry(lookup: FlowLookup, flowDir: string, declared: string, access: Access, folderOnly = false) {
+// A Write Table node's columns and layout, from the Table it is shaped by.
+async function fillWriteTable(lookup: FlowLookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
+  const { tablePath } = columnPinsConfig(node.config);
+  if (!tablePath) return [];
+  const table = await readTable(lookup, flowDir, tablePath, "read");
+  if (typeof table === "string") return [`${nodeName(node, FLOW_NODE_REGISTRY[WRITE_TABLE_NODE_TYPE])}: ${table}`];
+  const shape = tableShapeOf(table);
+  for (const key of TABLE_SHAPE_KEYS) {
+    if (shape[key] === undefined) delete node.config[key];
+    else node.config[key] = shape[key];
+  }
+  return [];
+}
+
+// A Load Canvas node's pins, from its canvas. A layer gone from it keeps its
+// name while a wire still goes there, as on the node's card.
+async function fillLoadCanvas(
+  lookup: FlowLookup,
+  flowDir: string,
+  node: FlowNodeInstance,
+  graph: FlowGraph,
+): Promise<string[]> {
+  const { canvasPath, layers: saved } = loadCanvasConfig(node.config);
+  if (!canvasPath) return [];
+  const found = await flowEntry(lookup, flowDir, canvasPath, "read");
+  // Reported with every other path that leads nowhere (pathProblems).
+  if (typeof found === "string") return [];
+  const canvas =
+    !found.isDirectory && isCanvasFile(found.filePath) ? parseCanvasFile(await entryText(found)) : undefined;
+  if (!canvas) {
+    const name = nodeName(node, FLOW_NODE_REGISTRY[LOAD_CANVAS_NODE_TYPE]);
+    return [`${name}: "${canvasPath}" isn't a canvas Pragma can read.`];
+  }
+  const wired = new Set(graph.edges.filter((edge) => edge.target === node.id).map((edge) => edge.targetPort));
+  const layers = recordCanvasLayers(canvasPinLayers(canvas.layers), saved, wired);
+  if (JSON.stringify(layers) !== JSON.stringify(saved)) node.config.layers = layers;
+  return [];
+}
+
+type FlowEntry = FoundEntry | { isDirectory: boolean; filePath: string; text: string };
+
+async function entryText(found: FlowEntry): Promise<string> {
+  return "rooted" in found ? (found.text ?? (await contentFiles.readText(found.filePath))) : found.text;
+}
+
+async function flowEntry(
+  lookup: FlowLookup,
+  flowDir: string,
+  declared: string,
+  access: Access,
+  folderOnly = false,
+): Promise<FlowEntry | string> {
   if ("spaceRoot" in lookup) return findEntry(lookup, flowDir, declared, access, folderOnly);
   try {
     const address = formatRootedPath(resolveDeclaredPath(flowDir, declared));
@@ -400,8 +501,7 @@ async function readTable(
   const found = await flowEntry(lookup, flowDir, tablePath, use);
   if (typeof found === "string") return found;
   if (!found.isDirectory && isTableFile(found.filePath)) {
-    const text = "rooted" in found ? (found.text ?? (await contentFiles.readText(found.filePath))) : found.text;
-    const table = parseTableFile(text);
+    const table = parseTableFile(await entryText(found));
     if (table) return table;
   }
   return `"${tablePath}" isn't a Table Pragma can read.`;
