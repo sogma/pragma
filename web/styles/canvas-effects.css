@@ -213,18 +213,6 @@
   white-space: nowrap;
 }
 
-.canvas-layer-part:hover .canvas-layer-eye {
-  color: var(--text-muted);
-}
-
-.canvas-layer-part.concealed .canvas-layer-eye {
-  color: var(--text-secondary);
-}
-
-.canvas-layer-part.concealed .canvas-layer-eye-glyph {
-  mask-image: var(--icon-eye-off);
-}
-
 .canvas-layer-part.concealed
   :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail, .canvas-layer-opacity) {
   opacity: 0.45;

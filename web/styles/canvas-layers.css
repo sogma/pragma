@@ -308,7 +308,7 @@
   color: var(--text-faint);
 }
 
-.canvas-layer-row:hover .canvas-layer-eye {
+:is(.canvas-layer-row, .canvas-layer-part):is(:hover, [aria-selected="true"]) .canvas-layer-eye {
   color: var(--text-muted);
 }
 
@@ -332,13 +332,13 @@
   mask: var(--icon-lock) center / contain no-repeat;
 }
 
-/* A hidden layer's row stays readable, its eye shut and drawn stronger so
-   the one hidden layer in a long list stands out. */
-.canvas-layer-row.concealed .canvas-layer-eye {
+/* A hidden row stays readable, its eye shut and drawn stronger so
+   the one hidden in a long list stands out. */
+:is(.canvas-layer-row, .canvas-layer-part).concealed .canvas-layer-eye {
   color: var(--text-secondary);
 }
 
-.canvas-layer-row.concealed .canvas-layer-eye-glyph {
+:is(.canvas-layer-row, .canvas-layer-part).concealed .canvas-layer-eye-glyph {
   mask-image: var(--icon-eye-off);
 }
 
