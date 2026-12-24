@@ -36,6 +36,7 @@ import {
 import { CHATGPT_RESOURCE, needsSignIn } from "./chatgptAuth.ts";
 import { chatGptPlanFetch, listChatGptModels } from "./chatgptPlan.ts";
 import { type ProviderImageModel, withListedAspectRatios, withOptions } from "./imageGeneration.ts";
+import { withMaskedEdits } from "./maskedEdit.ts";
 import { SetupError, type SetupNeed } from "./setupNeed.ts";
 import { sumUsage, type TokenUsage, withUsage } from "./tokenUsage.ts";
 import type { InlineImageMediaType } from "./types.ts";
@@ -335,8 +336,9 @@ export function imageModelFor(
   assertMakesImages(provider);
   if (!apiKey && requiresKey(provider)) throw missingKey(provider);
   if (provider.kind === "google") {
-    const model = createGoogleGenerativeAI({ apiKey, baseURL: baseURLOf(provider) });
-    return withListedAspectRatios(model.imageModel(wireModel), GEMINI_IMAGE_RATIOS);
+    const google = createGoogleGenerativeAI({ apiKey, baseURL: baseURLOf(provider) });
+    const model = withMaskedEdits(google.imageModel(wireModel), () => google.interactions(wireModel));
+    return withListedAspectRatios(model, GEMINI_IMAGE_RATIOS);
   }
   if (provider.kind === "vercel") {
     // The gateway hands a model its maker's own parameters, and drops a ratio
@@ -353,6 +355,12 @@ export function imageModelFor(
     seed: undefined,
   }));
   return /^gpt-image/.test(wireModel) ? withListedAspectRatios(model, GPT_IMAGE_SIZES) : model;
+}
+
+/** Whether Pragma can send a provider of this kind a mask with a picture: the
+ * model must take one too, which the model support file says. */
+export function takesMasks(provider: Pick<ResolvedProvider, "kind">): boolean {
+  return provider.kind === "google";
 }
 
 /** Whether a provider's kind makes videos Pragma can call. */

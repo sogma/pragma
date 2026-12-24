@@ -1,17 +1,11 @@
 // The area a canvas's Marquee or Lasso tool selects, in canvas pixels, for a
-// tool to act inside later. Drawn over the stage at screen size, so its
-// dashes stay one pixel at any zoom: each pan or zoom draws it again.
+// tool to act inside. Drawn over the stage at screen size, so its dashes stay
+// one pixel at any zoom: each pan or zoom draws it again.
 //
 // A fixed canvas holds the area inside its edges; an infinite one doesn't.
+import type { AreaShape, AreaPoint as Point } from "../../src/protocol/canvasArea.ts";
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export type AreaShape =
-  | { kind: "rectangle" | "ellipse"; x: number; y: number; width: number; height: number }
-  | { kind: "polygon"; points: Point[] };
+export type { Point };
 
 export type AreaTool = "rectangle" | "ellipse" | "freehand" | "polygon";
 
@@ -22,7 +16,8 @@ export interface CanvasAreaDeps {
   zoom(): number;
   // The fixed canvas's size, or undefined for an infinite one.
   bounds(): { width: number; height: number } | undefined;
-  // The area, or an outline under way, changed.
+  // The area, or an outline under way, changed: at each step of a Marquee's
+  // drag too.
   changed(): void;
   // Whether the Lasso waits for a press, which Alt would start straight.
   hearsAlt(): boolean;
@@ -33,6 +28,10 @@ export interface CanvasAreaDeps {
 export interface CanvasArea {
   readonly element: SVGSVGElement;
   current(): AreaShape | undefined;
+  // Selects `shape`, or nothing, in place of the area.
+  set(shape: AreaShape | undefined): void;
+  // `shape` as an SVG path in the stage's own pixels, where it lies now.
+  pathOf(shape: AreaShape): string;
   // The area's width and height, in whole canvas pixels.
   size(): { width: number; height: number } | undefined;
   // A Lasso's or Polygon lasso's outline is under way, not yet closed.
@@ -41,6 +40,8 @@ export interface CanvasArea {
   // is held with the button down; clicks, while Alt alone holds it open; or
   // the Polygon lasso's clicks.
   outline(): "freehand" | "straight" | "held" | "polygon" | undefined;
+  // The area is still being drawn: a press held down, or an outline under way.
+  busy(): boolean;
   // Starts the tool's gesture from a left press on the stage.
   press(event: PointerEvent, tool: AreaTool): void;
   // Closes an outline under way, as a click on its first point does.
@@ -373,8 +374,11 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   return {
     element,
     current: () => area,
+    set,
+    pathOf,
     size,
     drawing: () => outline !== undefined,
+    busy: () => stopDrag !== undefined || outline !== undefined,
     outline() {
       if (outline?.tool !== "freehand") return outline?.tool;
       if (!outline.side) return "freehand";

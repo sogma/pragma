@@ -1,6 +1,6 @@
 // A painted image on screen and as a file: the <canvas> a stroke draws into,
 // its thumbnail, its PNG, and the image it starts from.
-import type { AreaShape } from "./canvasArea.ts";
+import type { AreaShape } from "../../src/protocol/canvasArea.ts";
 import { el } from "./dom.ts";
 import {
   boxHeight,

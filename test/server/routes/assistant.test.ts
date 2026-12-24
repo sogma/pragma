@@ -887,6 +887,8 @@ describe("the chat route", () => {
       fit: async (_picture, longest) => named(`fit ${longest}`),
       convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
       flatten: async () => named("flattened"),
+      readPixels: () => Promise.reject(new Error("not asked for")),
+      writePng: () => Promise.reject(new Error("not asked for")),
     };
     installImageProcessor(fakeProcessor);
     try {

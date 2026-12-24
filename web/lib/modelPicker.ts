@@ -2,9 +2,9 @@
 // name, and the searchable menu it opens, grouped by provider. The chat
 // composer, Settings and a Flow's model fields each draw one.
 import type { EffortLevel, GroupedModelOption, ModelProviderSummary } from "../core/apiClient.ts";
-import type { ContextMenuService, MenuItem, MenuSlider } from "../services/menus.ts";
+import type { MenuItem, MenuSlider } from "../services/menus.ts";
 import { EFFORT_LABEL, effortName } from "./effort.ts";
-import { createPickerButton, setPickerName, togglePickerMenu } from "./picker.ts";
+import { createPickerButton, type PickerMenus, setPickerName, togglePickerMenu } from "./picker.ts";
 import { providerLabel } from "./providerLabel.ts";
 import { goToSettingsLabel } from "./settingLink.ts";
 
@@ -247,7 +247,7 @@ export function renderModelLabel(
 
 /** Opens `menu` under `button`, or closes it when it is open there already. */
 export function toggleModelMenu(
-  contextMenu: ContextMenuService,
+  contextMenu: PickerMenus,
   button: HTMLElement,
   list: ModelList,
   menu: ModelMenu,

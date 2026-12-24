@@ -88,6 +88,16 @@
       ],
       "checked": "2026-11-11"
     },
+    "Nano Banana 3": {
+      "ids": ["gemini-nano-banana-3"],
+      "references": { "image": 14 },
+      "fill": { "shortest": 512, "pixels": 4194304, "ratio": 8 },
+      "source": [
+        "https://ai.google.dev/gemini-api/docs/image-generation",
+        "https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3"
+      ],
+      "checked": "2026-12-24"
+    },
     "Nano Banana 2": {
       "ids": ["nano_banana_2", "gemini-3.1-flash-image*"],
       "references": { "image": 14 },

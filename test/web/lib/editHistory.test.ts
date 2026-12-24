@@ -47,6 +47,16 @@ describe("an edit history", () => {
     expect(edits.undo("")?.text).toBe("a");
   });
 
+  it("gives a change that ends work begun earlier a step of its own", () => {
+    const edits = opened("a");
+    press();
+    edits.changed(step("a"), step("b"));
+    edits.begin();
+    edits.changed(step("b"), step("c"));
+    expect(edits.undo("")?.text).toBe("b");
+    expect(edits.undo("")?.text).toBe("a");
+  });
+
   it("keeps 100 steps", () => {
     const edits = opened("0");
     for (let n = 0; n < 120; n++) {

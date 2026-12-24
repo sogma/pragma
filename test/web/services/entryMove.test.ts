@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { canvasFills } from "../../../web/services/canvasFills.ts";
 import { type EntryMoveDeps, moveSpaceEntries, type TakenMove } from "../../../web/services/entryMove.ts";
 
 function deps(overrides: Partial<EntryMoveDeps> = {}): EntryMoveDeps {
@@ -39,6 +40,21 @@ describe("a lone move", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0][0]).toContain("/api/space/linked-from");
     expect(moveDeps.documents.move).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("takes a canvas's fills to its new name", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ files: [], links: 0 }))
+      .mockResolvedValueOnce(Response.json({ path: "art/title.canvas.html" }));
+    const area = { kind: "rectangle" as const, x: 0, y: 0, width: 1, height: 1 };
+    const ask = { prompt: "A sun", model: "", references: [], area, origin: { x: 0, y: 0 }, above: { at: [0] } };
+    const id = canvasFills().start("poster.canvas.html", ask, () => new Promise(() => {}));
+    await moveSpaceEntries([{ from: "poster.canvas.html", to: "art/title.canvas.html" }], deps());
+    expect(canvasFills().of("poster.canvas.html")).toEqual([]);
+    expect(canvasFills().get(id)?.path).toBe("art/title.canvas.html");
+    canvasFills().cancel(id);
     fetchSpy.mockRestore();
   });
 

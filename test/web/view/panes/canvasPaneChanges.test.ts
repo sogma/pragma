@@ -20,7 +20,9 @@ import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
+import { fakeFileWork } from "../../support/fakeFileWork.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 
 vi.mock("../../../../web/lib/panZoom.ts", () => ({
@@ -146,6 +148,7 @@ function setup(content = NOW) {
     focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
+    fill: fakeCanvasFill().deps,
     fetchFonts: vi.fn(async () => ({ families: [] })),
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
@@ -175,6 +178,7 @@ function setup(content = NOW) {
     announce: vi.fn(),
     rendered: vi.fn(),
     showControls: vi.fn(),
+    fileWork: fakeFileWork(),
   };
   const pane = createCanvasPane(groupDeps, deps);
   const controls = pane.controls as HTMLElement;

@@ -12,18 +12,30 @@ import type { DeclaredVideoInputs } from "../protocol/videoGeneration.ts";
 const KINDS = ["image", "video", "audio"] as const;
 type ReferenceKind = (typeof KINDS)[number];
 
+/** The pictures a model takes to fill part of: at least `shortest` pixels a
+ * side, at most `pixels` in all and `ratio` times as long as wide. */
+export interface FillLimits {
+  shortest: number;
+  pixels: number;
+  ratio: number;
+}
+
+const FILL_LIMITS = ["shortest", "pixels", "ratio"] as const;
+
 /** What the file says about one model as one host serves it. A kind with no
  * mention takes the host's default words for a reference; no `frames` means
- * nobody says which frames it takes. */
+ * nobody says which frames it takes, and no `fill` that it takes no mask. */
 export interface ModelSupport {
   references: ReferenceCounts;
   mention: Partial<Record<ReferenceKind, string>>;
   frames?: FrameKind[];
+  fill?: FillLimits;
 }
 
 interface Facts {
   references?: ReferenceCounts;
   frames?: FrameKind[];
+  fill?: FillLimits;
   // null in a host's exception: the default words, whatever the model's are.
   mention?: Partial<Record<ReferenceKind, string | null>>;
 }
@@ -61,7 +73,12 @@ export function supportIn(list: readonly Entry[], modelId: string, host?: string
     const words = exception?.mention && kind in exception.mention ? exception.mention[kind] : entry.mention?.[kind];
     if (words) mention[kind] = words;
   }
-  return { references: { ...entry.references, ...exception?.references }, mention, ...(frames ? { frames } : {}) };
+  return {
+    references: { ...entry.references, ...exception?.references },
+    mention,
+    ...(frames ? { frames } : {}),
+    ...(entry.fill ? { fill: entry.fill } : {}),
+  };
 }
 
 /** What a model takes: the file's counts and frames, and where the file says
@@ -115,7 +132,7 @@ export function parseModelSupport(text: string): Entry[] {
   const seen = new Map<string, string>();
   return Object.entries(models).map(([name, value]) => {
     const raw = record(value) ?? fail(name, "isn't an object");
-    onlyKeys(raw, ["ids", "references", "frames", "mention", "source", "checked", "hosts"], name, fail);
+    onlyKeys(raw, ["ids", "references", "frames", "fill", "mention", "source", "checked", "hosts"], name, fail);
     const ids = Array.isArray(raw.ids) ? raw.ids : fail(name, "has no ids list");
     if (ids.length === 0) fail(name, "lists no ids");
     for (const id of ids) {
@@ -164,6 +181,16 @@ function readFacts(raw: Record<string, unknown>, where: string, fail: Fail, exce
     }
     if (new Set(frames).size !== frames.length) fail(where, "frames names a frame twice");
     facts.frames = frames as FrameKind[];
+  }
+  if (raw.fill !== undefined) {
+    const limits = record(raw.fill) ?? fail(where, "fill isn't an object");
+    onlyKeys(limits, FILL_LIMITS, `${where}, fill`, fail);
+    for (const limit of FILL_LIMITS) {
+      if (!Number.isInteger(limits[limit]) || (limits[limit] as number) < 1) {
+        fail(where, `fill.${limit} isn't a whole number`);
+      }
+    }
+    facts.fill = limits as unknown as FillLimits;
   }
   if (raw.mention !== undefined) {
     const words = record(raw.mention) ?? fail(where, "mention isn't an object");

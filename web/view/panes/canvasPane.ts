@@ -13,11 +13,13 @@
 // writer reads with an HTML parser, loaded with the first canvas opened.
 import type {
   CanvasFileResponse,
+  CanvasImportResponse,
   CanvasLayerFont,
   CanvasLayerImage,
   CanvasLayerLut,
 } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
+import { areaBox } from "../../../src/protocol/canvasArea.ts";
 import { type CanvasExportSettings, canvasExportQuery } from "../../../src/protocol/canvasExports.ts";
 import type {
   AdjustmentLook,
@@ -67,8 +69,10 @@ import {
   imageMediaTypeForPath,
   isLutFile,
   type MetadataEntry,
+  rasterImageMediaTypeForPath,
 } from "../../../src/protocol/types.ts";
 import { plainVignette, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
+import { type CanvasFillDeps, createCanvasFill, type FillLanding } from "../../canvasFill.ts";
 import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
 import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
@@ -91,6 +95,7 @@ import {
 } from "../../core/apiClient.ts";
 import { DEFAULT_FONT_NAME, stageFontFamily } from "../../core/canvasFonts.ts";
 import {
+  afterInsertion,
   BLEND_GROUPS,
   blendName,
   freshCopy,
@@ -215,7 +220,7 @@ import {
   paintedThumb,
   readPicture,
 } from "../../lib/paintedCanvas.ts";
-import { areaRect, boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
+import { boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import {
@@ -234,6 +239,7 @@ import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts";
+import type { LayerSpot } from "../../services/canvasFills.ts";
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
@@ -242,6 +248,7 @@ import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from ".
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
+import type { ModelLists } from "../../services/modelLists.ts";
 import { type PaintedImages, paintedImages } from "../../services/paintedImages.ts";
 import {
   MANAGE_PRESETS,
@@ -258,6 +265,7 @@ import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import {
   canvasBrush,
   canvasEraser,
+  canvasFillModel,
   canvasToolsColumn,
   lastCanvasSize,
   penPressure,
@@ -580,6 +588,8 @@ export interface CanvasPaneDeps {
   focusedDocumentPane(): Pick<DocumentPane, "path" | "revealLine"> | undefined;
   /** Opens a picker of the space's images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
+  /** What Generative fill takes besides the canvas. */
+  fill: Omit<CanvasFillDeps, "contextMenu" | "fileWork">;
   /** Opens a picker of the space's font files under `anchor`. */
   pickFont(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** The installed font families a picture can be drawn in. */
@@ -677,6 +687,7 @@ export interface CanvasPaneWiring {
   describe: CanvasPaneDeps["describe"];
   treeOrder: CanvasPaneDeps["treeOrder"];
   focusedDocumentPane: CanvasPaneDeps["focusedDocumentPane"];
+  modelLists: ModelLists;
 }
 
 export function canvasPane(
@@ -798,6 +809,10 @@ export function canvasPane(
         ]
       : [],
   );
+  const pickImage =
+    (takes: (path: string) => boolean): CanvasPaneDeps["pickImage"] =>
+    (anchor, label, reveal, onPick) =>
+      openTreePicker({ anchor, picks: "files", offers: takes, reveal, label, onPick });
   return {
     kind: "canvas",
     chrome: CHROME,
@@ -822,15 +837,13 @@ export function canvasPane(
         fetchImages: fetchCanvasImages,
         importImage: postCanvasImport,
         writeImport: saveQueue.writeImport,
-        pickImage: (anchor, label, reveal, onPick) =>
-          openTreePicker({
-            anchor,
-            picks: "files",
-            offers: (path) => imageMediaTypeForPath(path) !== undefined,
-            reveal,
-            label,
-            onPick,
-          }),
+        pickImage: pickImage((path) => imageMediaTypeForPath(path) !== undefined),
+        fill: {
+          models: wiring.modelLists,
+          model: canvasFillModel,
+          // A model takes a raster image, never an SVG.
+          pickImage: pickImage((path) => rasterImageMediaTypeForPath(path) !== undefined),
+        },
         pickFont: (anchor, label, reveal, onPick) =>
           openTreePicker({
             anchor,
@@ -893,7 +906,7 @@ interface ShownEdit {
 }
 
 export function createCanvasPane(
-  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showControls">,
+  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showControls" | "fileWork">,
   deps: CanvasPaneDeps,
 ): CanvasPane {
   let format: CanvasFormat | undefined;
@@ -1037,7 +1050,10 @@ export function createCanvasPane(
     toStage: stagePoint,
     zoom: () => view.zoom,
     bounds: () => (isInfinite() ? undefined : canvasSize()),
-    changed: () => drawReadout(),
+    changed() {
+      drawReadout();
+      fill.update();
+    },
     hearsAlt: lassoWaits,
     altHeld: (held) => toolColumn.straighten(held),
   });
@@ -1090,7 +1106,40 @@ export function createCanvasPane(
     corner: zoom.element,
     panTo: (next, duration) => void panZoom.setViewport(next, duration ? { duration } : undefined),
   });
-  element.append(sheet, filters, stage, hint, notice, ...scrollbars.elements, zoom.element);
+  const fill = createCanvasFill(
+    {
+      shown: () => (parsed ? path : undefined),
+      canEdit: () => canEdit(),
+      area,
+      toStage: stagePoint,
+      origin: () => origin,
+      above() {
+        const at = above();
+        return { id: layerAtPath(layers, at)?.id, at };
+      },
+      find: placeOf,
+      has: (layer) => nodeOf(layer) !== undefined,
+      selected: () => selectedLayer()?.id,
+      select(layer) {
+        const node = nodeOf(layer);
+        if (node) select(node.path);
+        return node !== undefined;
+      },
+      boxOf(layer) {
+        const node = nodeOf(layer);
+        return node && boundsOf(node.layer, node.path);
+      },
+      save: savedRevision,
+      land: landFill,
+      focus: () => stage.focus({ preventScroll: true }),
+      announce: (text) => void group.announce(text),
+    },
+    { ...deps.fill, contextMenu: deps.contextMenu, fileWork: group.fileWork },
+    { corner: zoom.element, column: toolColumn.element },
+  );
+  // Under the area's line, which says what a press would select next.
+  area.element.before(fill.marks);
+  element.append(sheet, filters, stage, hint, notice, ...scrollbars.elements, zoom.element, ...fill.elements);
 
   const reading = createCanvasReader({
     host: element,
@@ -1132,6 +1181,7 @@ export function createCanvasPane(
     scrollbars.show(next);
     area.redraw();
     drawRing();
+    fill.moved();
     changeSaid.redraw();
     reading.moved();
   }
@@ -1209,6 +1259,7 @@ export function createCanvasPane(
   const resizes = new ResizeObserver(() => {
     if (fitted) fitCanvas();
     else changeSaid.redraw();
+    fill.moved();
     reading.moved();
   });
   resizes.observe(stage);
@@ -2479,7 +2530,7 @@ export function createCanvasPane(
       const whole = isInfinite()
         ? { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }
         : boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
-      const allowed = selection ? clipBox(whole, boxOnImage(place, areaRect(selection))) : whole;
+      const allowed = selection ? clipBox(whole, boxOnImage(place, areaBox(selection))) : whole;
       return beginStroke(from, {
         erase: tool === "eraser",
         color: hexChannels(deps.brushes.brush.get().color),
@@ -3097,6 +3148,7 @@ export function createCanvasPane(
     const changed = content !== parsed.html;
     return {
       content,
+      layers: read.layers,
       apply() {
         parsed = read;
         layers = [...read.layers];
@@ -3327,6 +3379,7 @@ export function createCanvasPane(
     drawSelection();
     // The Gradient tool's says whether it redraws the selected layer's.
     drawReadout();
+    fill.update();
   }
 
   function openGroupsTo(at: LayerPath | undefined): void {
@@ -3358,6 +3411,20 @@ export function createCanvasPane(
   function changeLater(at: LayerPath, asked: CanvasLayer, change: LayerChange): void {
     const now = layerAtPath(layers, at);
     if (now && sameLayer(now, asked)) changeLayer(at, change);
+  }
+
+  function nodeOf(id: string): LayerNode | undefined {
+    return layerNodes(layers).find(({ layer }) => layer.id === id);
+  }
+
+  // Where `spot`'s layer lies now. For one gone, the place it had while its
+  // list still reaches that far, else the top.
+  function placeOf({ id, at }: LayerSpot): LayerPath {
+    const node = id === undefined ? undefined : nodeOf(id);
+    if (node) return node.path;
+    const group = at.length > 1 ? layerAtPath(layers, at.slice(0, -1)) : undefined;
+    const list = at.length === 1 ? layers : group?.kind === "group" ? group.layers : undefined;
+    return list && at[at.length - 1] <= list.length ? at : [0];
   }
 
   function takenNames(): Set<string> {
@@ -3466,51 +3533,123 @@ export function createCanvasPane(
     select(at);
   }
 
-  async function addDesktopImages(files: File[]): Promise<void> {
+  // An image the app holds, written into the canvas's own folder and drawn by
+  // a layer of the canvas, in one save. `added` gives that layer and the layers
+  // with it in; `landed` applies the change once it's on disk, and shows it.
+  //
+  // It gives the layers written, though another canvas may be shown by then;
+  // else why nothing was: a save still owed, a canvas edited meanwhile, or one
+  // that can't take a change at all.
+  async function importLayer(
+    file: File,
+    added: (staged: CanvasImportResponse) => { layer: CanvasImageLayer; layers: CanvasLayer[] },
+    landed: (apply: () => void) => void,
+  ): Promise<readonly CanvasLayer[] | "unsaved" | "changed" | "closed"> {
     const opened = path;
     const load = loads;
-    if (!opened) return;
+    const original = parsed;
+    if (!opened || !canEdit()) return "closed";
+    const saved = await deps.flush(opened);
+    if (load !== loads || !canEdit()) return "closed";
+    const revision = deps.settledRevision(opened);
+    if (!saved || revision === undefined || original !== parsed) return "unsaved";
+    const staged = await deps.importImage(opened, file, revision);
+    if (load !== loads || !canEdit()) return "closed";
+    if (original !== parsed || dropDrawn || dragging || editing) return "changed";
+    const { layer: imported, layers: next } = added(staged);
+    const change = prepareChange(next, canvasSize(), { imported });
+    if (!change) return "closed";
+    writingImport = load;
+    try {
+      await deps.writeImport(opened, change.content, revision, staged.token);
+    } finally {
+      if (writingImport === load) writingImport = undefined;
+    }
+    if (load !== loads) return change.layers;
+    const shown = standIn;
+    swap(undefined);
+    if (original === parsed) landed(change.apply);
+    if (shown) proposals.shownChanged();
+    await refreshImages();
+    return change.layers;
+  }
+
+  async function addDesktopImages(files: File[]): Promise<void> {
+    const load = loads;
     for (const file of files) {
-      if (load !== loads || !canEdit()) return;
-      const original = parsed;
-      const at = selected && selectedLayer() ? selected : [0];
+      const at = above();
       try {
-        const saved = await deps.flush(opened);
-        if (load !== loads || !canEdit()) return;
-        const revision = deps.settledRevision(opened);
-        if (!saved || revision === undefined || original !== parsed) {
-          group.announce("Save the canvas before dropping an image.");
-          return;
-        }
-        const staged = await deps.importImage(opened, file, revision);
-        if (load !== loads || !canEdit()) return;
-        if (original !== parsed || dragging || editing) {
-          group.announce("The canvas changed. Drop the image again.");
-          return;
-        }
-        const imported = newImage(uploadedFileName(file.name), staged.src, staged.size);
-        const change = prepareChange(insertAt(layers, at, imported), canvasSize(), { imported });
-        if (!change) return;
-        writingImport = load;
-        try {
-          await deps.writeImport(opened, change.content, revision, staged.token);
-        } finally {
-          if (writingImport === load) writingImport = undefined;
-        }
-        if (load !== loads) return;
-        const shown = standIn;
-        swap(undefined);
-        if (original === parsed) {
-          change.apply();
-          select(at);
-        }
-        if (shown) proposals.shownChanged();
-        await refreshImages();
+        const done = await importLayer(
+          file,
+          ({ src, size }) => {
+            const layer = newImage(uploadedFileName(file.name), src, size);
+            return { layer, layers: insertAt(layers, at, layer) };
+          },
+          (apply) => {
+            apply();
+            select(at);
+          },
+        );
+        if (load !== loads || done === "closed") return;
+        if (typeof done !== "string") continue;
+        group.announce(
+          done === "unsaved"
+            ? "Save the canvas before dropping an image."
+            : "The canvas changed. Drop the image again.",
+        );
+        return;
       } catch (error) {
         if (load !== loads) return;
         group.announce(error instanceof Error ? error.message : `Couldn't import "${file.name}".`);
       }
     }
+  }
+
+  // The revision on disk of the canvas as it is shown, what is unsaved written
+  // first, a blank one's size too: the host fills the file, not the stage.
+  async function savedRevision(): Promise<string> {
+    if (isBlank() && parsed) setMetadata(parsed.metadata);
+    const opened = path;
+    for (let tries = 0; opened && tries < 5; tries++) {
+      const original = parsed;
+      const saved = await deps.flush(opened);
+      if (path !== opened || !saved) break;
+      const revision = deps.settledRevision(opened);
+      if (revision !== undefined && original === parsed) return revision;
+    }
+    throw new Error("The canvas couldn't be saved, so it wasn't sent.");
+  }
+
+  // A finished fill's layer, in one Undo step of its own. The layer it
+  // replaces is hidden under it, so an earlier try is never lost.
+  async function landFill({ picture, name, place, above: spot, replaces, select: picks }: FillLanding) {
+    const opened = path;
+    if (!opened || dropDrawn || dragging || editing) return undefined;
+    let at: LayerPath = [0];
+    const written = await importLayer(
+      picture,
+      ({ src }) => {
+        const layer: CanvasImageLayer = { name: freeName(name), src, ...place, opacity: 1 };
+        const last = replaces === undefined ? undefined : nodeOf(replaces);
+        at = last?.path ?? placeOf(spot);
+        const rest = last ? replaceAt(layers, at, { ...last.layer, hidden: true }) : layers;
+        return { layer, layers: insertAt(rest, at, layer) };
+      },
+      (apply) => {
+        history.begin();
+        if (selected) selected = afterInsertion(selected, at);
+        if (selectedPart) selectedPart = { ...selectedPart, at: afterInsertion(selectedPart.at, at) };
+        apply();
+        if (picks) select(at);
+      },
+    );
+    if (typeof written === "string") return undefined;
+    const layer = layerAtPath(written, at);
+    if (!layer?.id || !isImage(layer)) throw new Error("The layer couldn't be added.");
+    // Asked for rather than read from the canvas's own look-up, which a save's
+    // announcement may have started over.
+    const found = await deps.fetchImages(opened, [layer.src]).catch(() => undefined);
+    return { layer: layer.id, name: layer.name, file: found?.images[layer.src]?.path };
   }
 
   async function relink(at: LayerPath, target: string): Promise<void> {
@@ -6404,6 +6543,7 @@ export function createCanvasPane(
     drawReadout();
     showTools(false);
     readyBasis();
+    fill.update();
   }
 
   // Each LUT layer's file path, in groups too.
@@ -6719,6 +6859,7 @@ export function createCanvasPane(
     inspector: info.section,
     controls: layersPart,
     links: links.element,
+    tools: fill.tools,
     properties: properties.section,
     async setInput(tab: Tab, ctx: OpenContext, prefetched?: FileResponse) {
       if (tab.kind !== "canvas") return;
@@ -6778,8 +6919,12 @@ export function createCanvasPane(
     },
     toolbarChange: proposals.controls,
     toolbarBelow: toolColumn.element,
-    hasTransient: () => dropDrawn !== undefined || area.drawing() || area.current() !== undefined,
-    dismissTransient: () => (dropDrawn ? dropDrawn() : void area.clear()),
+    hasTransient: () => dropDrawn !== undefined || fill.isOpen() || area.drawing() || area.current() !== undefined,
+    dismissTransient() {
+      if (dropDrawn) dropDrawn();
+      else if (fill.isOpen()) fill.close();
+      else area.clear();
+    },
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);
@@ -6816,6 +6961,7 @@ export function createCanvasPane(
       offToolsColumn();
       toolColumn.dispose();
       area.dispose();
+      fill.dispose();
       offLibraries();
       offPresets();
       offGone();

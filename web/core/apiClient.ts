@@ -22,6 +22,8 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
+  CanvasFillRequestBody,
+  CanvasFillResponse,
   CanvasFontsResponse,
   CanvasImagesResponse,
   CanvasImportResponse,
@@ -1577,6 +1579,17 @@ export async function postPaintedImage(path: string, name: string, image: Blob):
   const query = new URLSearchParams({ path, name });
   const response = await fetch(`/api/canvas/pixels?${query}`, { method: "POST", body: image });
   if (!response.ok) throw await readError(response, { fallback: "The painted layer couldn't be saved" });
+}
+
+/** The area of a canvas painted anew, as the picture of a layer of its own.
+ * `signal` stops the model too, where its provider can be stopped. */
+export async function postCanvasFill(body: CanvasFillRequestBody, signal: AbortSignal): Promise<CanvasFillResponse> {
+  return request<CanvasFillResponse>("/api/canvas/fill", {
+    method: "POST",
+    body,
+    signal,
+    fallback: "Failed to fill the selection",
+  });
 }
 
 // The installed font families a canvas's text can be set in.

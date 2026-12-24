@@ -3022,3 +3022,127 @@ test("lists a canvas's linked files and the notes naming it, reveals a file's la
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster.canvas.html");
   await expect(links.locator(".inspector-link-name:visible")).toHaveText(["dot", "poster"]);
 });
+
+const FILL_MODELS = {
+  models: [{ id: "studio/painter", label: "Studio · Painter", provider: "studio", model: "Painter", fills: true }],
+  providers: [{ id: "studio", label: "Studio" }],
+  defaultModel: "studio/painter",
+  failures: [],
+};
+
+// Only the model's answer is made up: the layer it lands as goes through the
+// host, as the file and the PNG then show.
+test("a generative fill lands as a layer of its own over the selected area", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.route("**/api/image-models", (route) => route.fulfill({ json: FILL_MODELS }));
+  const asked: Record<string, unknown>[] = [];
+  const answer = Promise.withResolvers<void>();
+  await page.route("**/api/canvas/fill", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await answer.promise;
+    const data = (await solid("#0000ff", 10, 10)).toString("base64");
+    await route.fulfill({ json: { data, place: { x: 5, y: 8, width: 10, height: 10 }, warnings: [] } });
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("m");
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  await page.mouse.move(at.x + at.width * 0.25, at.y + at.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width * 0.75, at.y + at.height * 0.45, { steps: 4 });
+  await page.mouse.up();
+  await page.locator(".canvas-fill-button").click();
+  await page.keyboard.type("A blue door");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".canvas-fill-mark")).toHaveCount(1);
+  await expect(page.locator(".canvas-fill-stop")).toBeVisible();
+  expect(asked).toMatchObject([{ path: canvasPath, prompt: "A blue door", model: FILL_MODELS.defaultModel }]);
+
+  answer.resolve();
+  await expect(box.locator(":scope > li")).toHaveCount(3);
+  await expect(page.locator(".canvas-fill-ask")).toHaveText("Try again");
+  await expect(page.locator(".canvas-fill-mark")).toHaveCount(0);
+  await page.locator(".canvas-fill-close").click();
+  const html = await fileText(root, canvasPath)();
+  expect(parseCanvasFile(html)?.layers.map(({ name }) => name)).toEqual(["A blue door", "Dot", "Side"]);
+  importedSrc(html);
+  expectNear(await asPng(request, canvasPath), [RED, BLUE, RED, BLUE], "the PNG");
+});
+
+// The fill is asked for right after the stroke, whose image is still on its
+// way: the host has to draw the stroke for the model all the same.
+test("a generative fill covers a stroke just painted, takes a stroke itself, and Undo takes each back", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "pragma:canvas-brush",
+      JSON.stringify({ size: 8, hardness: 100, opacity: 100, color: "#ffff00", pressure: true }),
+    ),
+  );
+  const stroke = [[10.5 / 20, 20.5 / 40]] as const;
+  const sent: Rgb[][] = [];
+  await page.route("**/api/image-models", (route) => route.fulfill({ json: FILL_MODELS }));
+  await page.route("**/api/canvas/fill", async (route) => {
+    sent.push(await asPng(request, canvasPath, stroke));
+    const data = (await solid("#0000ff", 10, 10)).toString("base64");
+    await route.fulfill({ json: { data, place: { x: 5, y: 15, width: 10, height: 10 }, warnings: [] } });
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const files = async () =>
+    (await readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => []))
+      .filter((name) => name !== "_manifest.json")
+      .sort();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const drag = async (key: string, [left, top]: [number, number], [right, bottom]: [number, number]) => {
+    const zoom = at.width / SIZE.width;
+    await stage.focus();
+    await page.keyboard.press(key);
+    await page.mouse.move(at.x + left * zoom, at.y + top * zoom);
+    await page.mouse.down();
+    await page.mouse.move(at.x + right * zoom, at.y + bottom * zoom, { steps: 5 });
+    await page.mouse.up();
+  };
+
+  await drag("b", [4, 20], [16, 20]);
+  await drag("m", [5, 15], [15, 25]);
+  await page.locator(".canvas-fill-button").click();
+  await page.keyboard.type("A blue door");
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveText(["A blue door", "Paint", "Dot", "Side"]);
+  expectNear(sent[0], [[255, 255, 0]], "the picture beneath the fill");
+  await page.locator(".canvas-fill-close").click();
+  await expect.poll(text).toContain('data-name="A blue door"');
+  const filled = importedSrc(await text());
+  const paint = importedSrc(await text(), 1);
+  expect(await files()).toEqual([filled, paint].map((src) => path.basename(src)).sort());
+  expectNear(await asPng(request, canvasPath, stroke), [BLUE], "the filled PNG");
+
+  await drag("b", [8, 20], [13, 20]);
+  await expect.poll(text).not.toContain(filled);
+  await expect(names).toHaveText(["A blue door", "Paint", "Dot", "Side"]);
+  expectNear(await asPng(request, canvasPath, stroke), [[255, 255, 0]], "the PNG painted on");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(filled);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(names).toHaveText(["Paint", "Dot", "Side"]);
+  await expect.poll(files).toEqual([path.basename(paint)]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await expect.poll(files).toEqual([]);
+});

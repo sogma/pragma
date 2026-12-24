@@ -660,6 +660,7 @@ async function main(): Promise<void> {
   // Table and Class share a field vocabulary and its editing, so share wiring too.
   const dataPaneDeps = {
     ...paneDeps,
+    modelLists,
     noteRevision: saveQueue.noteRevision,
     pendingContent: saveQueue.pendingContent,
     scheduleSave: saveQueue.schedule,
@@ -673,7 +674,6 @@ async function main(): Promise<void> {
     flowPane({
       ...dataPaneDeps,
       spaceChanges,
-      modelLists,
       saveQueue,
       documentWritten: (path) => void tabs.reloadPath(path),
       modelConsole,

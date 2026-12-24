@@ -1,6 +1,7 @@
-// The rows the Tools tab lists paid work in, a Flow's runs and jobs and a
-// note's toolkit runs alike: what is going, with Cancel and the dialog that
-// asks before credits already spent are given up, and how each job ended.
+// The rows the Tools tab lists paid work in, a Flow's runs and jobs, a note's
+// toolkit runs and a canvas's fills alike: what is going, with Cancel and the
+// dialog that asks before credits already spent are given up, and how each
+// ended.
 import type { JobSettings, JobView } from "../../src/protocol/api.ts";
 import { aspectRatioValue } from "../../src/protocol/aspectRatio.ts";
 import { describeCost } from "../../src/protocol/flowExecutors.ts";
@@ -39,7 +40,8 @@ export interface LiveParts {
 /** The model lists a row names a job's model from, as its picker does. */
 export type JobModels = Pick<ModelLists, "get" | "load">;
 
-function elapsed(ms: number): string {
+/** How long something has gone, as a clock: 0:07. */
+export function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const clock = (n: number) => String(n).padStart(2, "0");
   const hours = Math.floor(seconds / 3600);
@@ -221,59 +223,84 @@ export function finishedSection(
   const saved = jobs.filter(isSaved);
   const paths = saved.map((job) => job.file as string);
   const rows = jobs.map((job) =>
-    endedRow(job, () => opens.preview(paths, saved.indexOf(job)), opens.open, models, pictures),
+    endedRow(
+      endedParts(job, () => opens.preview(paths, saved.indexOf(job)), opens.open, models),
+      pictures,
+    ),
   );
   return section("Finished", rows);
 }
 
-// How a job ended: what it saved, pictured, as a button that shows it; a
-// cancel, with what it spent; or why it failed.
-function endedRow(
-  job: JobView,
-  preview: () => void,
-  open: FinishedOpens["open"],
-  models: JobModels,
-  pictures: JobPictures,
-): HTMLElement {
-  const saved = isSaved(job);
-  const el = document.createElement(saved ? "button" : "div");
+/** What a row of something ended says. */
+export interface EndedParts {
+  kind: JobView["kind"];
+  look: "saved" | "failed" | "cancelled" | "interrupted";
+  title: string;
+  settings: string;
+  stage: string;
+  // The `W:H` shape asked for, and the file made, pictured in that box.
+  aspectRatio?: string;
+  file?: string;
+  // What a click on the row does, by its tooltip; a row with none is no button.
+  opens?: { tooltip: string; run(place: OpenPlace | undefined): void };
+}
+
+/** A row of something ended: what it made, pictured, as a button that shows
+ * it; a cancel; or why it failed, read whole. */
+export function endedRow(parts: EndedParts, pictures: JobPictures): HTMLElement {
+  const { kind, look, opens } = parts;
+  const el = document.createElement(opens ? "button" : "div");
   el.className = "flow-jobs-row";
-  if (saved) {
+  if (opens) {
     (el as HTMLButtonElement).type = "button";
-    el.setAttribute("data-tooltip", `Preview the ${madeBy[job.kind].noun}`);
-    const file = job.file as string;
+    el.setAttribute("data-tooltip", opens.tooltip);
     listenForOpens(
       el,
       () => el,
-      (_, place) => (place ? open(file, place) : preview()),
+      (_, place) => opens.run(place),
     );
   }
   const thumb = document.createElement("span");
-  thumb.className = `flow-jobs-thumb is-${job.interrupted ? "interrupted" : job.stage}`;
-  thumb.dataset.kind = job.kind;
-  shape(thumb, askedShape(job.settings?.aspectRatio));
-  if (saved) showPicture(thumb, job.file as string, pictures);
+  thumb.className = `flow-jobs-thumb is-${look}`;
+  thumb.dataset.kind = kind;
+  shape(thumb, askedShape(parts.aspectRatio));
+  if (parts.file !== undefined) showPicture(thumb, parts.file, pictures);
   const text = document.createElement("span");
   text.className = "flow-jobs-text";
-  const title = document.createElement("span");
-  title.className = "flow-jobs-title";
-  const stage = document.createElement("span");
-  stage.className = "flow-jobs-stage";
-  if (saved) {
-    const quote = job.quote ? ` · quoted ${describeCost(job.quote)}` : "";
-    title.textContent = basenameOf(job.file as string);
-    stage.textContent = `Saved at ${versionWhen(job.endedAt ?? job.startedAt)}${quote}`;
-  } else if (job.stage === "cancelled") {
-    title.textContent = startedTitle(job);
-    stage.textContent = job.quote ? `Cancelled · ${describeCost(job.quote)} spent` : "Cancelled";
-  } else {
-    title.textContent = startedTitle(job);
-    stage.textContent = job.error ?? madeBy[job.kind].without;
-    stage.classList.add(job.interrupted ? "is-problem" : "is-failed");
-  }
-  text.append(title, line("flow-jobs-settings", settingsLine(job, models)), stage);
+  const stage = line("flow-jobs-stage", parts.stage);
+  if (look === "interrupted") stage.classList.add("is-problem");
+  if (look === "failed") stage.classList.add("is-failed");
+  text.append(line("flow-jobs-title", parts.title), line("flow-jobs-settings", parts.settings), stage);
   el.append(thumb, text);
   return el;
+}
+
+// How a job ended: what it saved, a cancel with what it spent, or why it
+// failed.
+function endedParts(job: JobView, preview: () => void, open: FinishedOpens["open"], models: JobModels): EndedParts {
+  const parts = { kind: job.kind, settings: settingsLine(job, models), aspectRatio: job.settings?.aspectRatio };
+  if (isSaved(job)) {
+    const file = job.file as string;
+    const quote = job.quote ? ` · quoted ${describeCost(job.quote)}` : "";
+    return {
+      ...parts,
+      look: "saved",
+      title: basenameOf(file),
+      stage: `Saved at ${versionWhen(job.endedAt ?? job.startedAt)}${quote}`,
+      file,
+      opens: {
+        tooltip: `Preview the ${madeBy[job.kind].noun}`,
+        run: (place) => (place ? open(file, place) : preview()),
+      },
+    };
+  }
+  const title = startedTitle(job);
+  if (job.stage === "cancelled") {
+    const stage = job.quote ? `Cancelled · ${describeCost(job.quote)} spent` : "Cancelled";
+    return { ...parts, look: "cancelled", title, stage };
+  }
+  const look = job.interrupted ? "interrupted" : "failed";
+  return { ...parts, look, title, stage: job.error ?? madeBy[job.kind].without };
 }
 
 export function section(heading: string, rows: readonly HTMLElement[]): HTMLElement {

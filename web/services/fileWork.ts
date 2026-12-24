@@ -1,6 +1,6 @@
 // The work going on in each file, which a status bar shows as a spinner for
-// the files open in its group: a Flow's run or refresh, and a toolkit's run on
-// the document it reads.
+// the files open in its group: a Flow's run or refresh, a toolkit's run on the
+// document it reads, and a canvas's generative fill.
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { stripExtension } from "../core/paths.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -23,9 +23,9 @@ export interface Work {
 }
 
 export interface FileWork {
-  /** `flowPath` runs or refreshes, shown on the file at `path`: the Flow
-   * itself, unless it runs on a document. */
-  start(verb: "Running" | "Updating", flowPath: string, path?: string): Work;
+  /** The file at `worker` runs, refreshes or is filled, shown on the file at
+   * `path`: the same one, unless a Flow runs on a document. */
+  start(verb: "Running" | "Updating" | "Filling", worker: string, path?: string): Work;
   subscribe(listener: (work: WorkByPath) => void): () => void;
 }
 
@@ -89,9 +89,9 @@ export function createFileWork(deps: { modelLabel(model: string): string }): Fil
   }
 
   return {
-    start(verb, flowPath, path = flowPath) {
+    start(verb, worker, path = worker) {
       const entry = entryFor(path);
-      const work: Going = { title: `${verb} ${stripExtension(basenameOf(flowPath))}`, models: [] };
+      const work: Going = { title: `${verb} ${stripExtension(basenameOf(worker))}`, models: [] };
       entry.going.add(work);
       changed(path, entry);
       const calls = (change: () => void) => {

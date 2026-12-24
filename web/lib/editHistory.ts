@@ -31,6 +31,10 @@ export interface EditHistory<T> {
    * comes back; any other text starts it over. */
   opened(path: string, text: string): T | undefined;
   closed(): void;
+  /** The next change opens a step of its own though no press or key came
+   * before it, as work that ends by itself does: it would otherwise join
+   * the user's last action, and one Undo take both back. */
+  begin(): void;
   /** After every change the user made: the file and view before it, and after. */
   changed(before: EditStep<T>, after: EditStep<T>): void;
   /** The file was changed by an edit that takes no step: the text it holds
@@ -83,6 +87,7 @@ export function createEditHistory<T>(): EditHistory<T> {
     closed() {
       track = undefined;
     },
+    begin,
     changed(before, after) {
       if (!track || before.text === after.text) return;
       // A change from a text this history never recorded starts it over:

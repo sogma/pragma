@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaRect, boxOnImage, NEW_PAINT, placePaint, regrown } from "../../../web/lib/paintPlace.ts";
+import { boxOnImage, NEW_PAINT, placePaint, regrown } from "../../../web/lib/paintPlace.ts";
 
 const frame = (width: number, height: number, left = 0, top = 0) => ({
   left,
@@ -50,14 +50,5 @@ describe("where a brush lands on an image", () => {
       width: 40,
       height: 30,
     });
-  });
-
-  it("names the part of the canvas an area lies in", () => {
-    const points = [
-      { x: 10, y: 40 },
-      { x: 60, y: 5 },
-      { x: 30, y: 80 },
-    ];
-    expect(areaRect({ kind: "polygon", points })).toEqual({ x: 10, y: 5, width: 50, height: 75 });
   });
 });

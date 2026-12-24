@@ -43,7 +43,9 @@ import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
+import { fakeFileWork } from "../../support/fakeFileWork.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 
 // A canvas from before ids, so a check compares what a save wrote: the
@@ -195,6 +197,7 @@ function setup(
     focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
+    fill: fakeCanvasFill().deps,
     fetchFonts: vi.fn(async () => ({ families })),
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
@@ -231,6 +234,7 @@ function setup(
     announce: vi.fn(),
     rendered: vi.fn(),
     showControls: vi.fn(),
+    fileWork: fakeFileWork(),
   };
   const pane = createCanvasPane(group, deps);
   document.body.replaceChildren(pane.element, pane.controls as HTMLElement, pane.inspector as HTMLElement);
@@ -957,11 +961,10 @@ describe("adding an image", () => {
     await vi.waitFor(() => expect(deps.importImage).toHaveBeenCalledOnce());
     pane.keyEdit("delete");
     resolve(imported);
-    await promise;
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("The canvas changed. Drop the image again."));
     expect(rows()).toEqual([]);
     expect(deps.scheduleSave).toHaveBeenCalledOnce();
     expect(deps.writeImport).not.toHaveBeenCalled();
-    expect(group.announce).toHaveBeenCalledWith("The canvas changed. Drop the image again.");
   });
 
   it("centers each image above the selected layer, a blank canvas's first at the size it shows", async () => {

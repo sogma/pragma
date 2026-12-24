@@ -6,6 +6,8 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type {
+  CanvasFillRequestBody,
+  CanvasFillResponse,
   CanvasFontsResponse,
   CanvasImagesResponse,
   CanvasLayersResponse,
@@ -16,8 +18,10 @@ import type {
 import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
+import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
+import { CanvasFillError, fillCanvas } from "../canvasFill.ts";
 import { recentCanvases } from "../canvasListing.ts";
 import {
   canvasCopy,
@@ -31,7 +35,7 @@ import {
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import { revisionOf } from "../spaceFiles.ts";
 import { systemFonts } from "../systemFonts.ts";
-import type { RouteContext } from "./shared.ts";
+import { type RouteContext, sendTextError } from "./shared.ts";
 
 // A live layer bypasses the saved canvas parser. Its colors go directly
 // into SVG attributes, and a preview must bound the work per request.
@@ -63,6 +67,29 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
   }),
 });
 
+const place = z.number().min(-1e6).max(1e6);
+const side = z.number().positive().max(1e6);
+const box = { x: place, y: place, width: side, height: side };
+const fillRequest: z.ZodType<CanvasFillRequestBody> = z.object({
+  path: z.string().min(1).max(4096),
+  revision: z.string().min(1).max(256),
+  area: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("rectangle"), ...box }),
+    z.object({ kind: z.literal("ellipse"), ...box }),
+    z.object({
+      kind: z.literal("polygon"),
+      points: z
+        .array(z.object({ x: place, y: place }))
+        .min(3)
+        .max(20_000),
+    }),
+  ]),
+  above: z.array(z.number().int().nonnegative()).min(1).max(64),
+  prompt: z.string().trim().min(1).max(20_000),
+  model: z.string().max(512).optional(),
+  references: z.array(z.string().min(1).max(4096)).max(16).optional(),
+});
+
 // A picture's version, as a listing names one (canvasPicture.ts).
 const PICTURE_VERSION = /^[0-9a-f]{32}$/;
 
@@ -90,6 +117,24 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     },
   );
 
+  // A masked edit of the canvas as it is saved, for a layer the editor then
+  // adds. A caller that stops waiting ends the provider's work where it can.
+  app.post(
+    "/api/canvas/fill",
+    bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.text("That selection has too many points.", 413) }),
+    async (c) => {
+      const request = fillRequest.safeParse(await c.req.json().catch(() => undefined));
+      if (!request.success) return c.text("Invalid canvas fill", 400);
+      if (!isCanvasFile(request.data.path)) return c.text("Not a canvas", 400);
+      try {
+        return c.json<CanvasFillResponse>(await fillCanvas(spaceRoot, request.data, c.req.raw.signal));
+      } catch (error) {
+        if (error instanceof CanvasFillError) return c.text(error.message, error.status);
+        if (setupNeedOf(error)) return sendTextError(c, error);
+        throw error;
+      }
+    },
+  );
   // Where each layer path `src` lands, read from the canvas at `path`, the
   // canvas's own unsaved layers among them: what an open canvas asks again
   // when the space changes, so a replaced image draws anew.

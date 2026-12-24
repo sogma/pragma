@@ -98,12 +98,22 @@ export function insertAt(layers: readonly CanvasLayer[], path: LayerPath, layer:
   });
 }
 
+// `path` with its step in the list holding `changed` moved by `by`, where it
+// passes through that list at all.
+function stepped(path: LayerPath, changed: LayerPath, by: 1 | -1, moves: (step: number) => boolean): LayerPath {
+  const last = changed.length - 1;
+  if (path.length <= last || !isWithin(path, changed.slice(0, last)) || !moves(path[last])) return path;
+  return path.map((index, at) => (at === last ? index + by : index));
+}
+
 /** Where the place `path` names is once the layer at `removed` is taken out. */
 export function afterRemoval(path: LayerPath, removed: LayerPath): LayerPath {
-  const last = removed.length - 1;
-  const sameList = path.length > last && removed.slice(0, last).every((index, at) => index === path[at]);
-  if (!sameList || path[last] <= removed[last]) return path;
-  return path.map((index, at) => (at === last ? index - 1 : index));
+  return stepped(path, removed, -1, (step) => step > removed[removed.length - 1]);
+}
+
+/** Where the layer at `path` is once another is put at `added`. */
+export function afterInsertion(path: LayerPath, added: LayerPath): LayerPath {
+  return stepped(path, added, 1, (step) => step >= added[added.length - 1]);
 }
 
 /** The layer at `from` moved to `to`, a place counted before it was taken

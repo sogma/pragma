@@ -1,7 +1,7 @@
 // Where a layer draws its image on the canvas, for a brush that moves in
 // canvas pixels over an image that may be scaled, stretched or turned.
 import { rotatePoint } from "../../src/protocol/canvasTransform.ts";
-import type { AreaShape, Point } from "./canvasArea.ts";
+import type { Point } from "./canvasArea.ts";
 import { boxHeight, boxWidth, type PaintBox } from "./paint.ts";
 
 export interface CanvasRect extends Point {
@@ -101,13 +101,4 @@ export function regrown(drawn: CanvasRect, { pitch }: PaintPlace, before: PaintB
     width: Math.round(boxWidth(after) * pitch.x),
     height: Math.round(boxHeight(after) * pitch.y),
   };
-}
-
-/** The part of the canvas a selected area lies in. */
-export function areaRect(area: AreaShape): CanvasRect {
-  if (area.kind !== "polygon") return area;
-  const across = area.points.map(({ x }) => x);
-  const down = area.points.map(({ y }) => y);
-  const [x, y] = [Math.min(...across), Math.min(...down)];
-  return { x, y, width: Math.max(...across) - x, height: Math.max(...down) - y };
 }

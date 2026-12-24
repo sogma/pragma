@@ -21,6 +21,9 @@ export type ImageCallResult = Awaited<ReturnType<ProviderImageModel["doGenerate"
 export interface ImageRequest {
   prompt: string;
   references: Array<{ mediaType: string; data: Uint8Array }>;
+  // A PNG of the first reference's size, white where the model may paint, which
+  // makes the call an edit of that picture alone. Only for a model that takes one.
+  mask?: Uint8Array;
   aspectRatio?: `${number}:${number}`;
   // A size in the model's own name, as its list gives it (`2k`). Only a
   // provider that makes each image as a job reads one.
@@ -45,7 +48,11 @@ export async function callImageModel(model: ProviderImageModel, request: ImageRe
   const result = await generateImage({
     model,
     prompt: request.references.length
-      ? { text: request.prompt, images: request.references.map((reference) => reference.data) }
+      ? {
+          text: request.prompt,
+          images: request.references.map((reference) => reference.data),
+          ...(request.mask ? { mask: request.mask } : {}),
+        }
       : request.prompt,
     aspectRatio: request.aspectRatio,
     seed: request.seed,

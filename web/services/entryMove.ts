@@ -12,6 +12,7 @@ import { flattenTreeFilePaths } from "../core/paths.ts";
 import { findDirectoryNode, pathNames } from "../core/spaceTree.ts";
 import { countText } from "../lib/dom.ts";
 import { dialogFileLabels } from "../lib/pathLabel.ts";
+import { canvasFills } from "./canvasFills.ts";
 import type { ConfirmOptions } from "./dialog.ts";
 import type { DocumentsService } from "./documents.ts";
 import type { ModelConsole } from "./modelConsole.ts";
@@ -169,6 +170,7 @@ export async function moveSpaceEntries(
       if (active !== undefined && movedWith(active, entry.from)) {
         deps.onActivePathMoved(repath(active, entry.from, entry.to));
       }
+      canvasFills().move(entry.from, entry.to);
       if (deps.tabs.repath(entry.from, entry.to)) followed.push(entry.to);
       deps.documents.move(entry.from, entry.to);
     }

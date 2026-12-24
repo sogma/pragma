@@ -404,6 +404,20 @@ export const chatImageModel: Setting<string> = {
   subscribe: (listener) => chatImageModelEmitter.subscribe(listener),
 };
 
+// The image model a canvas's Generative fill was last switched to: a
+// "<providerId>/<model>" ref, or "" for the default image model where it can
+// fill an area, else the first that can.
+const CANVAS_FILL_MODEL_KEY = "pragma:canvas-fill-model";
+const canvasFillModelEmitter = new Emitter<string>(localStorage.getItem(CANVAS_FILL_MODEL_KEY) ?? "");
+export const canvasFillModel: Setting<string> = {
+  get: () => canvasFillModelEmitter.get(),
+  set(value: string): void {
+    localStorage.setItem(CANVAS_FILL_MODEL_KEY, value);
+    canvasFillModelEmitter.set(value);
+  },
+  subscribe: (listener) => canvasFillModelEmitter.subscribe(listener),
+};
+
 // What the assistant may do in a turn, Suggesting by default. A stored value
 // this build doesn't know reads as Suggesting, never as a mode that grants
 // more.

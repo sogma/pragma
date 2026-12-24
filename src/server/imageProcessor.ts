@@ -6,6 +6,7 @@ import type { CanvasTextOutlinesResponse } from "../protocol/api.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import type { CanvasRenderer, Picture, StackTextSetting, VectorPicture } from "../protocol/pictureStack.ts";
 import { type InlineImageMediaType, isInlineImageMediaType } from "../protocol/types.ts";
+import type { Pixels } from "./compositing.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
@@ -39,6 +40,14 @@ export interface NamedBox {
   box: RegionBox;
 }
 
+/** A part of a picture, in its own whole pixels. */
+export interface PixelWindow {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /** Each call rejects when the picture can't be read or the work can't be
  * done, as when no image library loads; a caller falls back on the picture
  * as it is. */
@@ -58,6 +67,15 @@ export interface ImageProcessor extends CanvasRenderer {
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. Clear parts turn white in a JPEG. */
   convert(picture: Picture, mediaType: InlineImageMediaType, options?: EncodeOptions): Promise<InlinePicture>;
+  /** The picture's pixels, its orientation applied: those in `window`, else
+   * all of them, scaled to `size`, else as they are. */
+  readPixels(
+    picture: Picture,
+    part?: { window?: PixelWindow; size?: { width: number; height: number } },
+  ): Promise<Pixels>;
+  /** The pixels as a PNG, which holds no alpha channel when `as` says what
+   * they are: an `opaque` picture, or a black and white `mask`. */
+  writePng(pixels: Pixels, as?: "opaque" | "mask"): Promise<Picture<"image/png">>;
   /** A preview of a single text layer, when the host can supply its glyph paths. */
   outlineText?(layer: StackTextSetting): Promise<CanvasTextOutlinesResponse>;
 }

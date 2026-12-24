@@ -231,6 +231,21 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(image, mediaType, options);
     },
 
+    async readPixels(picture, { window, size } = {}) {
+      const { image, width, height } = await open(picture);
+      const part = window ?? { left: 0, top: 0, width, height };
+      const scaled = size ? image.extract(part).resize({ ...size, fit: "fill" }) : image;
+      return extract(scaled, size ? { left: 0, top: 0, ...size } : part);
+    },
+
+    async writePng({ width, height, data }, as) {
+      const sharp = await load();
+      const image = sharp(data, { raw: { width, height, channels: 4 } });
+      if (as) image.removeAlpha();
+      if (as === "mask") image.toColourspace("b-w");
+      return { mediaType: "image/png", data: await image.png().toBuffer() };
+    },
+
     async outlineText(layer) {
       const drawn = await outline(layer, true);
       return drawn ? { ...drawn, svg: drawn.svg() } : null;

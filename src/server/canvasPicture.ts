@@ -36,6 +36,7 @@ import {
   type CanvasLayer,
   type CanvasTextLayer,
   everyLayer,
+  isIsolated,
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
@@ -511,6 +512,26 @@ export async function canvasExport(
   const data = await canvasPicture(found, root, file, store);
   if (type === "png" && !opaque) return data;
   return (await imageProcessor().convert({ mediaType: "image/png", data }, `image/${type}`, { quality, opaque })).data;
+}
+
+/** What the found canvas shows beneath a layer placed at the path `above`,
+ * drawn now and never kept. A group the layer would join is drawn without its
+ * own opacity, blending, effects and adjustments, which apply to the new layer
+ * too. Undefined for a path the canvas doesn't have. */
+export async function pictureBeneath(found: FoundCanvas, above: readonly number[]): Promise<Uint8Array | undefined> {
+  const layers = layersBeneath(found.canvas.layers, above);
+  return layers && flattenFound({ ...found, canvas: { ...found.canvas, layers } });
+}
+
+function layersBeneath(layers: readonly CanvasLayer[], [index, ...rest]: readonly number[]): CanvasLayer[] | undefined {
+  if (index === undefined || index > layers.length) return undefined;
+  if (!rest.length) return layers.slice(index);
+  const group = layers[index];
+  const inner = group?.kind === "group" ? layersBeneath(group.layers, rest) : undefined;
+  if (group?.kind !== "group" || !inner) return undefined;
+  const { name, hidden } = group;
+  const isolation = isIsolated(group) ? "isolate" : "pass-through";
+  return [{ kind: "group", name, hidden, opacity: 1, isolation, layers: inner }, ...layers.slice(index + 1)];
 }
 
 async function drawPicture(

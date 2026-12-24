@@ -9,6 +9,7 @@
 
 import type { AgentModelList, FlowAgent } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
+import type { AreaBox, AreaShape } from "./canvasArea.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
@@ -1155,6 +1156,28 @@ export interface CanvasImportResponse {
   size: { width: number; height: number };
 }
 
+// POST /api/canvas/fill — the area of the canvas at `path` painted anew from a
+// prompt, for a layer above the one at `above`, or an empty canvas's first.
+// `area` is in the canvas's pixels and `revision` the saved text it lies on.
+// `references` are images of the space, by path.
+export interface CanvasFillRequestBody {
+  path: string;
+  revision: string;
+  area: AreaShape;
+  above: number[];
+  prompt: string;
+  model?: string;
+  references?: string[];
+}
+
+/** The layer's picture, a PNG in base64 that is clear outside the area, and
+ * the box it is drawn in, in whole canvas pixels. */
+export interface CanvasFillResponse {
+  data: string;
+  place: AreaBox;
+  warnings: string[];
+}
+
 // A Canvas (docs/protocol.md's "Canvases"): its text, which the editor
 // reads and patches as any save does, and where its layers' images are now.
 export interface CanvasFileResponse {
@@ -1624,6 +1647,8 @@ export interface GroupedModelOption extends ModelOption {
   effortLevels?: EffortLevel[];
   references?: ReferenceCounts;
   frames?: FrameKind[];
+  // An image model that can fill part of a picture and leave the rest.
+  fills?: true;
   // A model's sizes in its catalog's own names; empty for one that takes no
   // size.
   resolutions?: string[];

@@ -16,6 +16,7 @@ import {
   makesVideos,
   modelProviderSummary,
   providerApiKey,
+  takesMasks,
   videoModelFor,
 } from "../protocol/modelProvider.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
@@ -28,7 +29,7 @@ import {
   higgsfieldVideoModel,
   type ModelChoice,
 } from "./higgsfieldMcp.ts";
-import { modelSupport, supportWith } from "./modelSupport.ts";
+import { type FillLimits, modelSupport, supportWith } from "./modelSupport.ts";
 import { linkSharing } from "./sharing.ts";
 import { gatewayVideoCatalog, gatewayVideoModel } from "./vercelGateway.ts";
 
@@ -88,6 +89,8 @@ export interface ResolvedImageModel {
   jobs?: ProviderImageJobs;
   // Who serves it, as the model support file names a host.
   host?: string;
+  // Set for one that can fill part of a picture.
+  fill?: FillLimits;
 }
 
 export interface ResolvedVideoModel {
@@ -139,6 +142,9 @@ function noModelError(kind: MediaKind, config: PragmaGlobalConfig): SetupError {
       : `No ${kind} model. Pick one on the node, or set a default ${kind} model in Settings.`;
   return new SetupError(message, { kind: "defaultModel", output: kind });
 }
+
+const fillOf = (provider: ResolvedProvider, modelId: string): FillLimits | undefined =>
+  takesMasks(provider) ? modelSupport(modelId, hostOf(provider)).fill : undefined;
 
 // A provider's image model that reads its key when it is called and builds
 // the client with it then, so resolving a ref reads no key. A missing or
@@ -197,7 +203,16 @@ export function resolveImageModel(
   if (provider && server) {
     throw new Error(`"${providerId}" names both a model provider and an MCP server in config.json; rename one.`);
   }
-  if (provider) return { model: keyedImageModel(provider, modelId), providerId, modelId, host: hostOf(provider) };
+  if (provider) {
+    const fill = fillOf(provider, modelId);
+    return {
+      model: keyedImageModel(provider, modelId),
+      providerId,
+      modelId,
+      host: hostOf(provider),
+      ...(fill ? { fill } : {}),
+    };
+  }
   if (!server) throw new Error(`No provider "${providerId}" is configured for image model "${chosen}".`);
   const adapter = serverAdapter(server, "image");
   const jobs = adapter.jobs?.(server, modelId);
@@ -320,6 +335,7 @@ async function listMediaModels(kind: MediaKind, config: PragmaGlobalConfig): Pro
               provider: provider.id,
               model,
               ...supportOf(model, hostOf(provider)),
+              ...(fillOf(provider, model) ? { fills: true as const } : {}),
             })),
           )
         : (await Promise.all(providers.map((provider) => providerVideoModels(provider, failures)))).flat(),

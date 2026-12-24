@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasGroup, CanvasImageLayer, CanvasLayer } from "../../../src/protocol/canvasFile.ts";
 import {
+  afterInsertion,
   afterRemoval,
   blendName,
   freshCopy,
@@ -111,6 +112,15 @@ describe("a canvas's layer tree", () => {
     expect(afterRemoval([1, 2], [0])).toEqual([0, 2]);
     expect(afterRemoval([1, 2], [0, 0])).toEqual([1, 2]);
     expect(afterRemoval([0], [1])).toEqual([0]);
+  });
+
+  it("counts a place again once a layer is put at it, above it, or above a group holding it", () => {
+    expect(afterInsertion([1], [1])).toEqual([2]);
+    expect(afterInsertion([3], [1])).toEqual([4]);
+    expect(afterInsertion([1, 2], [1, 0])).toEqual([1, 3]);
+    expect(afterInsertion([1, 2], [0])).toEqual([2, 2]);
+    expect(afterInsertion([1, 2], [0, 0])).toEqual([1, 2]);
+    expect(afterInsertion([0], [1])).toEqual([0]);
   });
 
   it("copies a layer without its keys, so the copy is written as new elements", () => {

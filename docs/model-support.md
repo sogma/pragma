@@ -8,6 +8,7 @@
 - **A run sends no more than the count.** References past it are left out and reported on the node, and a prompt naming one of them fails the node. A thread's image card says so before Generate, and leaves them out the same way.
 - **A Generate Video node shows the frames the model takes.** Its `start_frame` and `end_frame` pins show for the frames in the model's `frames`, both for a model the file says nothing of, and always a wired one. A frame the node removed comes back from the "+".
 - **A mention goes in the model's own words.** Each `@image_N`, `@video_N` or `@audio_N` uses the model's `mention` for that kind, with `{n}` its place among those of that kind sent. The default is `reference image {n}`, `reference video {n}` or `reference audio {n}`.
+- **A canvas fills an area only with a model that takes a mask.** Generative fill lists the models with a `fill`, on a provider whose masked edits Pragma can call, and sends each a picture within its limits.
 - **The pin ceiling covers every count.** The Generate nodes declare their reference pins up to a fixed number, so no `references.image` here may exceed it; the unit suite checks this, and a model taking more needs the ceiling raised in the same change.
 
 ## Where a fact comes from
@@ -52,6 +53,7 @@ Each key under `models` is a model's name as its maker writes it, one entry per 
 | `ids` | The ids hosts call the model by, such as a host's machine name (`seedance_2_5`) and the maker's API id (`gpt-image-2`). An id ending in `*` covers every id that starts with the rest (`gpt-image-*`). An exact id wins over a `*` one, and a longer `*` one over a shorter. Ids fold case, and no two entries share one. |
 | `references` | For `image`, `video` and `audio`, the most of that kind one request takes, as a whole number. The Generate nodes send images. Generate Video can also take video and audio references through its prompt. |
 | `frames` | The frames a video model takes as frames, `start` and `end`, which its docs offer as a first- and last-frame setting rather than as a reference. `[]` for none. |
+| `fill` | For a model that edits only what a mask marks, the pictures it takes for that: `shortest`, the fewest pixels a side; `pixels`, the most in all; and `ratio`, how many times as long as wide. Left out for a model that takes no mask. |
 | `mention` | For each kind, the words the model's docs use for one reference, with `{n}` where its place among those of its kind goes (`@Image{n}`). |
 | `source` | The official page each fact was read from, or a list of them. Required. |
 | `checked` | The day the facts were read, as `YYYY-MM-DD`. Required. |
