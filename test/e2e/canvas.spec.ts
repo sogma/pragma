@@ -2742,22 +2742,24 @@ test("switches to Infinite in Canvas Size, grows as a layer is dragged past its 
   expect(await text()).toContain('data-width="35" data-height="40"');
 });
 
-test("lists a canvas's linked files and the notes linking to it, reveals a file's layer and opens a note at its link", async ({
+test("lists a canvas's linked files and the notes naming it, reveals a file's layer and opens a note at its link or embed", async ({
   page,
   request,
 }) => {
   const { root, folder, canvasPath } = await made(request);
   await put(root, `${folder}/notes/plan.md`, `# Plan\n\nThe [[/${canvasPath}|poster]] is due.\n`);
+  await put(root, `${folder}/notes/wall.md`, `# Wall\n\n![](../art/dot.png)\n\nUp now:\n\n![Poster](/${canvasPath})\n`);
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
   await page.locator("#inspector-tab-links").click();
   const links = page.locator("#inspector-links");
   const names = links.locator(".inspector-link-name");
-  await expect(names).toHaveText(["dot", "side", "plan"]);
+  await expect(names).toHaveText(["dot", "side", "plan", "wall"]);
   await expect(links.locator(".inspector-link-place")).toHaveText([
     `/${folder}/art/`,
     `/${folder}/art/`,
+    `/${folder}/notes/`,
     `/${folder}/notes/`,
   ]);
 
@@ -2768,7 +2770,15 @@ test("lists a canvas's linked files and the notes linking to it, reveals a file'
   await expect(links).toBeVisible();
 
   await links.locator(".inspector-link-item", { hasText: "plan" }).locator(".inspector-link-toggle").click();
-  await links.locator(".inspector-link-mention").click();
+  await links.locator(".inspector-link-mention:visible").click();
   await expect(page.locator(".editor-group-tabs .editor-tab.active")).toContainText("plan");
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster");
+
+  await (await treeRow(page, canvasPath)).click();
+  await page.locator("#inspector-tab-links").click();
+  await links.locator(".inspector-link-item", { hasText: "wall" }).locator(".inspector-link-toggle").click();
+  await links.locator(".inspector-link-mention:visible", { hasText: "![Poster]" }).click();
+  await expect(page.locator(".editor-group-tabs .editor-tab.active")).toContainText("wall");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster.canvas.html");
+  await expect(links.locator(".inspector-link-name:visible")).toHaveText(["dot", "poster"]);
 });

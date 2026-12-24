@@ -196,11 +196,36 @@ describe("backlinks", () => {
     ]);
   });
 
-  it("counts no embed, web link, folder link, or link in code or frontmatter", async () => {
+  it("lists the notes embedding an image or a canvas, each at the embed's path, beside the ones linking to it", async () => {
+    const index = createDocumentIndex();
+    const space = folder();
+    await write(space, "art/sky.png", "png");
+    await write(space, "art/poster.canvas.html", "<html></html>");
+    await write(space, "a.md", "![Sky](art/sky.png) and [the file](art/sky.png)\n\n![](art/poster.canvas.html)\n");
+    await write(space, "x/b.md", '<img src="../art/sky.png" width="300">\n');
+    expect(await index.backlinks("art/sky.png", [spaceAt(space)])).toEqual([
+      {
+        path: "a.md",
+        mentions: [
+          { line: 1, text: "![Sky](art/sky.png) and [the file](art/sky.png)", at: 7, length: 11 },
+          { line: 1, text: "![Sky](art/sky.png) and [the file](art/sky.png)", at: 35, length: 11 },
+        ],
+      },
+      { path: "x/b.md", mentions: [{ line: 1, text: '<img src="../art/sky.png" width="300">', at: 10, length: 14 }] },
+    ]);
+    expect(await index.backlinks("art/poster.canvas.html", [spaceAt(space)])).toEqual([
+      { path: "a.md", mentions: [{ line: 3, text: "![](art/poster.canvas.html)", at: 4, length: 22 }] },
+    ]);
+    expect(index.notePaths(path.join(space, "a.md"))).toEqual({
+      links: [{ form: "markdown", raw: "art/sky.png" }],
+      embeds: ["art/sky.png", "art/poster.canvas.html"],
+    });
+  });
+
+  it("counts no web link, folder link, or link in code or frontmatter", async () => {
     const index = createDocumentIndex();
     const space = folder();
     await write(space, "plan.md", "# Plan\n");
-    await write(space, "embed.md", "![](plan.md)\n");
     await write(space, "web.md", "[plan](https://example.com/plan.md) and [mail](mailto:plan.md)\n");
     await write(space, "folder.md", "[[plan/]]\n");
     await write(space, "code.md", "`[[plan]]`\n\n```\n[[plan]]\n```\n");

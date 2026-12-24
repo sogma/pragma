@@ -21,7 +21,7 @@ import { parseClassFile } from "../protocol/classFile.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { opensFrontmatter, readFrontmatterYaml, splitFrontmatter } from "../protocol/frontmatter.ts";
 import { leadingCommentsEnd } from "../protocol/markdownComments.ts";
-import { noteLinksAndTags } from "../protocol/markdownLinks.ts";
+import { linksEmbedsAndTags } from "../protocol/markdownLinks.ts";
 import { splitNoteTitle } from "../protocol/markdownTitle.ts";
 import { hasMetadataBlock, isPrivateMetadata } from "../protocol/metadata.ts";
 import { createPathIndex, findEntry, type PathIndex, resolveWrittenPath } from "../protocol/pathIndex.ts";
@@ -121,10 +121,10 @@ export interface DocumentIndex {
    * (docs/protocol.md's Descriptions). One path is always read by the same
    * `describe`, since its kind comes from its name. */
   description(file: string, describe: (text: string) => string | undefined): string | undefined;
-  /** The notes of `roots` whose own text links to the file at the rooted path
-   * `target`, each with its mentions, the file's own links and a preset's
-   * links to a file outside the presets left out. A library file's come
-   * from its library and the space, which may name it as `lib:<id>/…`. */
+  /** The notes of `roots` whose own text links to or embeds the file at the
+   * rooted path `target`, each with its mentions, the file's own links and a
+   * preset's links to a file outside the presets left out. A library file's
+   * come from its library and the space, which may name it as `lib:<id>/…`. */
   backlinks(target: string, roots: readonly IndexRoot[], isPreset?: (path: string) => boolean): Promise<Backlink[]>;
   /** Every Class under `root` whose file reads as one, after listing the
    * root afresh and checking its Classes alone, in no set order. */
@@ -132,7 +132,7 @@ export interface DocumentIndex {
   /** The tags a note writes in its text, in source order. */
   inlineTags(file: string): string[];
   /** The paths a note's own text names, as written, in source order: what
-   * it links to, as backlinks read it, and the images it embeds. */
+   * it links to, and the images it embeds. */
   notePaths(file: string): { links: readonly WrittenLink[]; embeds: readonly string[] };
   /** Every document under `root` carrying a tag, after checking the root, in
    * no set order: a note by its frontmatter `tags` and the tags written in
@@ -153,14 +153,16 @@ export interface MemoryDocumentIndex extends DocumentIndex {
   readonly size: number;
 }
 
-// A link as the note writes it, and where it sits: its line, counted from 1
-// over the whole file, the line as written, and where on it the path starts.
+// A link or embed as the note writes it, and where it sits: its line,
+// counted from 1 over the whole file, the line as written, and where on it
+// the path starts.
 interface IndexedLink {
   form: PathForm;
   raw: string;
   line: number;
   text: string;
   at: number;
+  embed?: true;
 }
 
 // One file's stamp when it was first read, and each fact read from it since.
@@ -177,7 +179,6 @@ interface Entry {
   // Read together, from one parse of the note.
   links?: readonly IndexedLink[];
   inlineTags?: readonly IndexedTag[];
-  embeds?: readonly string[];
   // A Table's, Class's or Flow's.
   metadataTags?: { value: readonly string[] | undefined };
   tableHead?: { value: TableHead | undefined };
@@ -272,13 +273,12 @@ function placesIn(text: string): (offset: number) => { line: number; text: strin
   };
 }
 
-function readNote(text: string): { links: IndexedLink[]; tags: IndexedTag[]; embeds: string[] } {
+function readNote(text: string): { links: IndexedLink[]; tags: IndexedTag[] } {
   const place = placesIn(text);
-  const { links, embeds, tags } = noteLinksAndTags(text);
+  const { links, tags } = linksEmbedsAndTags(text);
   return {
-    links: links.map((link) => ({ form: link.form, raw: link.raw, ...place(link.from) })),
+    links: links.map(({ form, raw, from, embed }) => ({ form, raw, ...place(from), ...(embed && { embed }) })),
     tags: tags.map((tag) => ({ name: tag.name, ...place(tag.from) })),
-    embeds,
   };
 }
 
@@ -426,10 +426,9 @@ export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentInd
       entries.set(file, entry);
     }
     if (!entry.links) {
-      const read = text === undefined ? { links: [], tags: [], embeds: [] } : readNote(text);
+      const read = text === undefined ? { links: [], tags: [] } : readNote(text);
       entry.links = read.links;
       entry.inlineTags = read.tags;
-      entry.embeds = read.embeds;
       if (text !== undefined) entry.frontmatter ??= attempt(() => frontmatterIn(text)).value ?? { data: {} };
     }
     fileLinks(state, file, relative, entry);
@@ -574,7 +573,6 @@ export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentInd
       if (!entry.inlineTags) {
         const read = attempt(() => readNote(readText(file))).value;
         entry.links ??= read?.links ?? [];
-        entry.embeds ??= read?.embeds ?? [];
         entry.inlineTags = read?.tags ?? [];
       }
       return entry.inlineTags.map((tag) => tag.name);
@@ -582,13 +580,15 @@ export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentInd
     notePaths(file) {
       const entry = entryFor(file);
       if (!entry) return { links: [], embeds: [] };
-      if (!entry.links || !entry.embeds) {
+      if (!entry.links) {
         const read = attempt(() => readNote(readText(file))).value;
-        entry.links ??= read?.links ?? [];
+        entry.links = read?.links ?? [];
         entry.inlineTags ??= read?.tags ?? [];
-        entry.embeds ??= read?.embeds ?? [];
       }
-      return { links: entry.links.map(({ form, raw }) => ({ form, raw })), embeds: entry.embeds ?? [] };
+      return {
+        links: entry.links.filter((link) => !link.embed).map(({ form, raw }) => ({ form, raw })),
+        embeds: entry.links.filter((link) => link.embed).map(({ raw }) => raw),
+      };
     },
     // A note's entry is as the check just read it; a Table's, Class's,
     // Flow's or Canvas's tags are read here, as no other question needs them.

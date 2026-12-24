@@ -4,6 +4,7 @@ import {
   destinationText,
   findMarkdownReferences,
   isPathDestination,
+  linksAndEmbeds,
   noteLinks,
 } from "../../src/protocol/markdownLinks.ts";
 
@@ -169,6 +170,25 @@ describe("what a note links to", () => {
 
   it("keeps the link around a thumbnail but not the thumbnail", () => {
     expect(links("[![thumb](small.png)](big.md)")).toEqual(["markdown:big.md"]);
+  });
+
+  it("names the files it embeds beside its links, in source order, and no web image or video", () => {
+    const named = (text: string) =>
+      linksAndEmbeds(text).map((link) => `${link.embed ? "embed" : link.form}:${link.raw}`);
+    expect(
+      named('![a](a.png) [[plan]]\n\n[![thumb](small.png)](big.md)\n\n<img src="b.png">\n\n![c](lib:refs/c.png)'),
+    ).toEqual([
+      "embed:a.png",
+      "wikilink:plan",
+      "embed:small.png",
+      "markdown:big.md",
+      "embed:b.png",
+      "embed:lib:refs/c.png",
+    ]);
+    expect(named("![w](https://x.com/a.png) ![v](https://youtu.be/dQw4w9WgXcQ) `![d](d.png)`")).toEqual([]);
+    expect(linksAndEmbeds("An ![x](x.png)")).toEqual([
+      { form: "markdown", raw: "x.png", from: 8, to: 13, embed: true },
+    ]);
   });
 
   it("reads a destination in angle brackets as the text inside them", () => {

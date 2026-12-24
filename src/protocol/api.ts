@@ -1260,9 +1260,9 @@ export interface FileDescriptionResponse {
   description?: string;
 }
 
-/** Where a note links to a document: the line, counted from 1 over the whole
- * file, as written, and where on it the link's path starts and how long it
- * is. */
+/** Where a note links to a document or embeds it: the line, counted from 1
+ * over the whole file, as written, and where on it the path starts and how
+ * long it is. */
 export interface BacklinkMention {
   line: number;
   text: string;
@@ -1270,7 +1270,8 @@ export interface BacklinkMention {
   length: number;
 }
 
-/** A note whose own text links to a document, by its rooted path. */
+/** A note whose own text links to a document or embeds it, by its rooted
+ * path. */
 export interface Backlink {
   path: string;
   mentions: BacklinkMention[];

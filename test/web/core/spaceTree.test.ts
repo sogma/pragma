@@ -784,7 +784,8 @@ describe("markdownLinks", () => {
     vi.unstubAllGlobals();
   });
 
-  it("lists each linked file once, in order of first mention, with where it is named, then the targets that name nothing", async () => {
+  it("lists each linked or embedded file once, in order of first mention, with where it is named, then the targets that name nothing", async () => {
+    vi.stubGlobal("fetch", serve([...SAMPLE_TREE, { name: "shot.png", path: "projects/shot.png", type: "file" }]));
     const spaceTree = await freshSpaceTree();
     await spaceTree.refresh();
     const note = [
@@ -793,7 +794,8 @@ describe("markdownLinks", () => {
       "---",
       "See [[nested/b]], then [a](a.md) and [[nested/b|again]], and [its folder](nested/).",
       "Gone: [[b]] and [lost](lost.md).",
-      "Skipped: ![shot](a.png), [site](https://example.com), [top](#top).",
+      "Shown: ![shot](shot.png), ![gone](gone.png).",
+      "Skipped: ![web](https://example.com/a.png), [site](https://example.com), [top](#top).",
       "`[[in code]]`",
     ].join("\n");
     const span = (before: string, text: string) => {
@@ -804,8 +806,9 @@ describe("markdownLinks", () => {
       found: [
         { path: "projects/nested/b.md", mentions: [span("See [[", "nested/b"), span("and [[", "nested/b")] },
         { path: "projects/a.md", mentions: [span("[a](", "a.md")] },
+        { path: "projects/shot.png", mentions: [span("![shot](", "shot.png")] },
       ],
-      missing: ["b", "lost.md"],
+      missing: ["b", "lost.md", "gone.png"],
       pending: [],
     });
   });

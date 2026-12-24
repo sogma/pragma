@@ -1,5 +1,5 @@
 import { createGlossaryIndex, resolveGlossaryName } from "../../src/protocol/glossaryNames.ts";
-import { isPathDestination, noteLinks } from "../../src/protocol/markdownLinks.ts";
+import { isPathDestination, linksAndEmbeds } from "../../src/protocol/markdownLinks.ts";
 import type { NameIndex } from "../../src/protocol/nameIndex.ts";
 import {
   createPathIndex,
@@ -709,13 +709,13 @@ export interface DocumentLinks extends ListedLinks {
   found: { path: string; count?: number; mentions: { from: number; to: number }[] }[];
 }
 
-/** A Markdown document's links, as the protocol reads a note's, mentions as
- * offsets into `content`; a link to a folder is left out. */
+/** A Markdown document's links and embeds, as the protocol reads a note's,
+ * mentions as offsets into `content`; a link to a folder is left out. */
 export function markdownLinks(docPath: string, content: string): DocumentLinks {
   const found = new Map<string, { from: number; to: number }[]>();
   const missing = new Set<string>();
   const pending = new Set<string>();
-  for (const link of noteLinks(content)) {
+  for (const link of linksAndEmbeds(content)) {
     const hit = resolvePathFrom(docPath, link.raw, link.form);
     if (hit === undefined) {
       (pendingFrom(dirnameOf(docPath), link.raw, link.form) ? pending : missing).add(link.raw.trim());

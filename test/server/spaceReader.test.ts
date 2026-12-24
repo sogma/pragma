@@ -337,6 +337,13 @@ it("names a file's links, each with the link to name it by, and none it may not 
   expect(await reader({ linkTo }).links("cast/notes.md")).toBe("Links to:\ncast/lina.md (link [[cast/lina.md]])");
 });
 
+it("names the notes embedding an image, and none it may not show", async () => {
+  write("cast/lina.png", "png");
+  write("cast/wall.md", "![Lina](lina.png)\n");
+  write("cast/hidden.md", `${PRIVATE}![Lina](lina.png)\n`);
+  expect(await reader().links("cast/lina.png")).toBe("Linked from:\ncast/wall.md");
+});
+
 // A library the assistant may read, by its address: the same reads, inside
 // the library's own folder, and only one the reader was handed.
 describe("a library", () => {

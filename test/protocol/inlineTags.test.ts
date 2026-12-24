@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { tagsInProse } from "../../src/protocol/inlineTags.ts";
-import { noteLinksAndTags } from "../../src/protocol/markdownLinks.ts";
+import { linksEmbedsAndTags } from "../../src/protocol/markdownLinks.ts";
 
 // docs/protocol.md's Tags: the rule a note's `#tags` are read by, as the
 // index, reading view and the editor all read them.
-const tags = (text: string) => noteLinksAndTags(text).tags.map((tag) => tag.name);
+const tags = (text: string) => linksEmbedsAndTags(text).tags.map((tag) => tag.name);
 
 describe("a tag written in a note", () => {
   it("is `#` and a name, at the start of a line or after whitespace", () => {
@@ -68,8 +68,8 @@ describe("a tag written in a note", () => {
 
   it("is never in frontmatter, and sits at its offset in the whole file", () => {
     const text = "---\ntags: [a]\n# a comment\n---\nSee #one\n";
-    const [tag] = noteLinksAndTags(text).tags;
-    expect(noteLinksAndTags(text).tags).toHaveLength(1);
+    const [tag] = linksEmbedsAndTags(text).tags;
+    expect(linksEmbedsAndTags(text).tags).toHaveLength(1);
     expect(text.slice(tag.from, tag.to)).toBe("#one");
   });
 
@@ -84,10 +84,10 @@ describe("a tag written in a note", () => {
 });
 
 describe("a note's links and tags", () => {
-  it("come from one reading, as the links alone read", () => {
-    const text = "See [[plan]] #todo and [x](notes/x.md).";
-    const read = noteLinksAndTags(text);
-    expect(read.links.map((link) => link.raw)).toEqual(["plan", "notes/x.md"]);
+  it("come from one reading, embeds among the links", () => {
+    const text = "See [[plan]] #todo and [x](notes/x.md) and ![y](y.png).";
+    const read = linksEmbedsAndTags(text);
+    expect(read.links.map((link) => link.raw)).toEqual(["plan", "notes/x.md", "y.png"]);
     expect(read.tags.map((tag) => tag.name)).toEqual(["todo"]);
   });
 });

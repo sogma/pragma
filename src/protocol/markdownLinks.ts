@@ -185,13 +185,14 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
   return references;
 }
 
-/** One link a note makes to a file, as its Links tab lists it. */
+/** One place a note names a file: a link to it, or an embed of it. */
 export interface NoteLink {
   form: PathForm;
   /** The path as written, between `from` and `to`. */
   raw: string;
   from: number;
   to: number;
+  embed?: true;
 }
 
 const NOT_A_PATH = /^(?!(?:lib|space):)[A-Za-z][A-Za-z0-9+.-]*:|^\/\/|^#/;
@@ -202,29 +203,33 @@ export function isPathDestination(destination: string): boolean {
   return !NOT_A_PATH.test(destination.trim());
 }
 
-/** What a note links to: its wikilinks and its Markdown links to paths, in
- * source order. An embed is left out, since the page shows it, and so are a
- * web link and a bare `#anchor`. The Links tab and the host's backlinks both
- * read a note this way, so the two can't disagree. */
+/** Every path a note names, in source order: its wikilinks, its Markdown
+ * links and its image embeds. A web link and a bare `#anchor` are left out.
+ * The Links tab and the host's backlinks both read a note this way, so the
+ * two can't disagree. */
+export function linksAndEmbeds(text: string): NoteLink[] {
+  return namedIn(findMarkdownReferences(text));
+}
+
+/** The files a note leads to, its embeds left out: what a reader following
+ * the text goes on to, as a model's context does. */
 export function noteLinks(text: string): NoteLink[] {
-  return linksIn(findMarkdownReferences(text));
+  return linksAndEmbeds(text).filter((link) => !link.embed);
 }
 
-function linksIn(references: readonly MarkdownReference[]): NoteLink[] {
-  const links: NoteLink[] = [];
-  for (const reference of references) {
-    if (reference.isImage) continue;
-    const form = reference.kind === "wikilink" ? "wikilink" : "markdown";
-    if (form === "markdown" && !isPathDestination(reference.raw)) continue;
-    links.push({ form, raw: reference.raw, from: reference.from, to: reference.to });
+function namedIn(references: readonly MarkdownReference[]): NoteLink[] {
+  const named: NoteLink[] = [];
+  for (const { kind, raw, from, to, isImage } of references) {
+    const form = kind === "wikilink" ? "wikilink" : "markdown";
+    if (form === "markdown" && !isPathDestination(raw)) continue;
+    named.push({ form, raw, from, to, ...(isImage ? { embed: true } : {}) });
   }
-  return links;
+  return named;
 }
 
-/** A note's links, as noteLinks reads them, the paths of the images it
- * embeds, and the tags written in its text, from one parse, each link and
- * tag at its offset in the whole file. */
-export function noteLinksAndTags(text: string): { links: NoteLink[]; embeds: string[]; tags: InlineTag[] } {
+/** Every path a note names and the tags written in its text, from one parse,
+ * each at its offset in the whole file. */
+export function linksEmbedsAndTags(text: string): { links: NoteLink[]; tags: InlineTag[] } {
   const parsed = parseBody(text);
   const { body, offset } = parsed;
   const tags = tagsInTree(parsed.tree, (from, to) => body.slice(from, to)).map((tag) => ({
@@ -232,11 +237,7 @@ export function noteLinksAndTags(text: string): { links: NoteLink[]; embeds: str
     from: tag.from + offset,
     to: tag.to + offset,
   }));
-  const references = referencesIn(parsed);
-  const embeds = references.flatMap((reference) =>
-    reference.isImage && isPathDestination(reference.raw) ? [reference.raw] : [],
-  );
-  return { links: linksIn(references), embeds, tags };
+  return { links: namedIn(referencesIn(parsed)), tags };
 }
 
 /** Applies `edits` to `text`. Each is a located reference's span and its
