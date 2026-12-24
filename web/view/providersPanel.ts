@@ -584,7 +584,12 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
           ];
           const status = connectionStatus(row);
           const summary = offered.join(" · ") || (status ? "no models" : "No models");
-          const sub = el("span", "providers-row-sub", status ? `${status} · ${summary}` : summary);
+          const sub = el("span", "providers-row-sub");
+          if (status) {
+            const waiting = row.signIn?.state === "pending";
+            sub.append(waiting ? status : el("span", "provider-attention", status), " · ");
+          }
+          sub.append(summary);
           const lead = providerLead(row.label, row.vendor, providerConnection(row), sub);
           return buildOpenRow(row.id, [lead], () => openForm(row));
         }),

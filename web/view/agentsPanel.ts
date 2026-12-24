@@ -344,9 +344,11 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     const { name, vendor } = agents[agent];
     const billing = billingFor(agent, settings.agents[agent]);
     const status = state === "managed" ? "Managed at startup" : "Connected in this space";
-    const text =
-      state === "expired" ? (approval ? "Reconnect required" : "Installation required") : `${status} · ${billing}`;
-    const lead = providerLead(name, vendor, "acp", el("span", "providers-row-sub", text));
+    const sub = el("span", "providers-row-sub");
+    if (state === "expired")
+      sub.append(el("span", "provider-attention", approval ? "Reconnect required" : "Installation required"));
+    else sub.textContent = `${status} · ${billing}`;
+    const lead = providerLead(name, vendor, "acp", sub);
     const entry = buildOpenRow(`agent/${agent}`, [lead], () => open(agent));
     entry.dataset.agent = agent;
     return entry;
@@ -376,7 +378,9 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       expired: "Reconnect to renew access",
     }[state];
     account.hidden = usage.hidden = !billing;
-    must("#agent-billing", page).textContent = billing ? `${billing} · ${access}` : "";
+    must("#agent-billing", page).replaceChildren(
+      ...(billing ? [`${billing} · `, state === "expired" ? el("span", "provider-attention", access) : access] : []),
+    );
     usage.textContent = usageNotice(agent);
     models.hidden = state !== "connected";
     renderModels(status.modelList);

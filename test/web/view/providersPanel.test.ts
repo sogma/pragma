@@ -99,7 +99,7 @@ describe("Settings → AI Models, provider list", () => {
     expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("No models");
   });
 
-  it("shows a status only on a provider that needs the user", async () => {
+  it("shows a status only on a provider that needs the user, and warns with it", async () => {
     const listed: [Partial<ProviderRow>, string][] = [
       [{ keySource: "stored" }, "1 text model"],
       [{ keySource: "env" }, "1 text model"],
@@ -122,6 +122,12 @@ describe("Settings → AI Models, provider list", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(listed.length));
     expect(rows().map((el) => el.querySelector(".providers-row-sub")?.textContent)).toEqual(
       listed.map(([, shown]) => shown),
+    );
+    // A sign-in under way asks nothing of the user, and a count is no problem.
+    expect(rows().map((el) => el.querySelector(".provider-attention")?.textContent)).toEqual(
+      listed.map(([, shown]) =>
+        shown.includes(" · ") && !shown.startsWith("Signing in") ? shown.split(" · ")[0] : undefined,
+      ),
     );
   });
 

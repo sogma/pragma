@@ -445,8 +445,9 @@ describe("Settings → AI Models, local apps", () => {
     });
     const { dialog, addChoices } = await panel("claude");
     expect(addChoices()).toEqual([]);
-    expect(row("claude").textContent).toContain("Installation required");
-    expect(row("codex").textContent).toContain("Reconnect required");
+    const warned = (el: Element) => el.querySelector(".provider-attention")?.textContent;
+    expect(warned(row("claude"))).toBe("Installation required");
+    expect(warned(row("codex"))).toBe("Reconnect required");
     expect(find("#agent-installation").textContent).toContain("Install Claude Code first.");
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(false);
@@ -455,6 +456,8 @@ describe("Settings → AI Models, local apps", () => {
     );
     row("codex").click();
     expect(start().textContent).toBe("Reconnect");
+    expect(find("#agent-billing").textContent).toBe("ChatGPT account · Reconnect to renew access");
+    expect(warned(find("#agent-billing"))).toBe("Reconnect to renew access");
     find('[aria-label="Disconnect Codex"]').focus();
     find('[aria-label="Disconnect Codex"]').click();
     dialog.escape();
@@ -624,6 +627,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(true);
     expect(find("#agent-billing").textContent).toContain("Setup in progress");
+    expect(find("#agent-billing .provider-attention")).toBeNull();
     row("claude").click();
     expect(start().textContent).toBe("Reconnect");
     setup.mockResolvedValueOnce({
