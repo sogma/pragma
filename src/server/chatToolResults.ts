@@ -21,6 +21,7 @@ const READS = new Set([
   "read_skill",
   "read_pragma_spec",
   "read_generations",
+  "read_webpage",
 ]);
 
 const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
@@ -63,6 +64,7 @@ export function compactToolResults(
   messages: ModelMessage[],
   responses: readonly ModelMessage[],
   documents = createDocumentReads(),
+  keepFullWebReads?: ReadonlySet<string>,
 ): ModelMessage[] {
   const last = messages.at(-1);
   if (last?.role !== "tool") return messages;
@@ -81,7 +83,7 @@ export function compactToolResults(
     const request = readKey(call.toolName, call.input);
     const key = request === currentDocument && documents.currentFile ? documents.currentFile : request;
     const output = largeRead(part);
-    if (!output) {
+    if (!output || (part.toolName === "read_webpage" && keepFullWebReads?.has(part.toolCallId))) {
       latest.delete(key);
       return;
     }

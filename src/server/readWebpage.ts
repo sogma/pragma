@@ -65,6 +65,7 @@ const JOIN_SYSTEM = [
 export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
   const readPages: ReadPage[] = [];
   const askedToRead: string[] = [];
+  const keepFull = new Set<string>();
   const links = userLinks(pages.userTexts);
   // The newest copy the thread keeps of each page, by its link.
   const copies = new Map<string, ReadPage>();
@@ -74,15 +75,17 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     if (page.markdownRevision && page.answer?.trim()) pageAnswers.set(pageKey(page), page.answer);
   }
 
-  async function readOne(asked: string, query: string, fresh: boolean, signal?: AbortSignal): Promise<string> {
+  async function readOne(asked: string, query: string, fresh: boolean, signal?: AbortSignal) {
     const link = asked.trim();
     const url = withoutFragment(link);
     if (!links.has(url)) {
       if (!askedToRead.includes(link)) askedToRead.push(link);
-      return (
-        `Pragma didn't read ${link}: without asking, the assistant reads only links the user wrote in this thread. ` +
-        "The user is shown this link with a button that adds it to their message: if you need the page, say so."
-      );
+      return {
+        ok: false,
+        text:
+          `Pragma didn't read ${link}: without asking, the assistant reads only links the user wrote in this thread. ` +
+          "The user is shown this link with a button that adds it to their message: if you need the page, say so.",
+      };
     }
     const copy = fresh ? undefined : copies.get(url);
     const kept = copy && (await pages.readFile(copy.file));
@@ -101,12 +104,12 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
         copies.set(url, page);
       } catch (error) {
         if (signal?.aborted || !(error instanceof UnreadablePage)) throw error;
-        return `Couldn't read ${link}: ${error.message}`;
+        return { ok: false, text: `Couldn't read ${link}: ${error.message}` };
       }
     }
     if (markdown.length < WHOLE_PAGE_CHARS) {
       if (!readPages.some((each) => each.file === page.file && each.answer === undefined)) readPages.push(page);
-      return wholePageText(page, markdown);
+      return { ok: true, text: wholePageText(page, markdown) };
     }
 
     // Share work on a kept copy, even between parallel calls. A fresh
@@ -126,12 +129,12 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
       if (saved === undefined && pageAnswers.get(key) === result) pageAnswers.delete(key);
       if (signal?.aborted) throw error;
       const why = error instanceof Error ? error.message : String(error);
-      return `Pragma read ${link} but couldn't draw an answer from it: ${why}`;
+      return { ok: false, text: `Pragma read ${link} but couldn't draw an answer from it: ${why}` };
     }
     const answered: ReadPage = { ...request, answer };
     if (!readPages.some((each) => pageKey(each) === key)) readPages.push(answered);
     const cutNote = cut ? "\n(The page was longer than a thread keeps: Pragma kept its first 2 MB.)" : "";
-    return `${pageAnswerText(answered, markdown)}${cutNote}`;
+    return { ok: true, text: `${pageAnswerText(answered, markdown)}${cutNote}` };
   }
 
   const read_webpage = tool({
@@ -143,16 +146,19 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
       query: z.string().describe("Question or summary request"),
       fresh: z.boolean().optional().describe("Download again when the user wants current content"),
     }),
-    execute: async ({ urls, query, fresh }, { abortSignal }) => {
+    execute: async ({ urls, query, fresh }, { abortSignal, toolCallId }) => {
       // One read a page, however many fragments name it, so it's kept once.
       const each = new Map(urls.map((url) => [withoutFragment(url.trim()), url]));
       const answers = await Promise.all(
         [...each.values()].map((url) => readOne(url, query, fresh === true, abortSignal)),
       );
-      return answers.join("\n\n---\n\n");
+      // A refusal looks like ordinary Markdown once the pages are joined.
+      // Keep the entire call visible even if the provider reuses its ID.
+      if (fresh || answers.some((answer) => !answer.ok)) keepFull.add(toolCallId);
+      return answers.map((answer) => answer.text).join("\n\n---\n\n");
     },
   });
-  return { read_webpage, readPages, askedToRead };
+  return { read_webpage, readPages, askedToRead, keepFull };
 }
 
 /** Each link in the user's words, without its `#fragment`, as written and

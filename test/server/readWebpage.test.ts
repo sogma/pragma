@@ -305,6 +305,7 @@ describe("read_webpage", () => {
     answerWith(() => "  ");
     expect(await read(web, input)).toContain("empty answer");
     expect(web.readPages).toEqual([]);
+    expect(web.keepFull.has("call")).toBe(true);
     answerWith(() => "Recovered.");
     expect(await read(web, input)).toContain("Recovered.");
     expect(await read(web, input)).toContain("Recovered.");
@@ -333,10 +334,12 @@ describe("read_webpage", () => {
     expect(await read(web, { urls: ["https://site.example/pricing"], query: "plans" })).toContain(SHORT);
     expect(fetched).toEqual([]);
     expect(web.readPages).toEqual([kept]);
+    expect(web.keepFull.has("call")).toBe(false);
 
     expect(await read(web, { urls: ["https://site.example/pricing"], query: "plans", fresh: true })).toContain(
       "Changed.",
     );
+    expect(web.keepFull.has("call")).toBe(true);
     expect(fetched).toEqual(["https://site.example/pricing"]);
     expect(files.get("Plans.md")).toBe(SHORT);
     expect(files.get("Plans 2.md")).toBe("Changed.");
@@ -349,6 +352,7 @@ describe("read_webpage", () => {
       "Couldn't read https://site.example/gone: The site has no page at this address (it answered 404).",
     );
     expect(web.readPages).toEqual([]);
+    expect(web.keepFull.has("call")).toBe(true);
   });
 });
 

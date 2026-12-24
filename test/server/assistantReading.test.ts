@@ -492,6 +492,37 @@ describe("what lies outside the space's files", () => {
     expect(response.askedToRead).toEqual(["https://other.example/"]);
   });
 
+  it("keeps a repeated batch of web results in full if even one link was refused", async () => {
+    const fixture = await assistantFixture();
+    const kept = { file: "Plans.md", url: "https://site.example/plans", title: "Plans", readAt: 1 };
+    const other = "https://other.example/";
+    const page = (...urls: string[]) => call("read_webpage", { urls, query: "price" });
+    const single = page(kept.url);
+    const mixed = page(kept.url, other);
+    const answer = "The price includes support. ".repeat(60);
+    const distill = vi.fn(async () => answer);
+    const { answers, response } = await ask(fixture, [single, single, mixed, mixed], {
+      mode: "viewing",
+      pages: {
+        userTexts: [kept.url],
+        read: [kept],
+        readFile: async () => "Terms. ".repeat(2_000),
+        keepFile: async () => {
+          throw new Error("No download expected.");
+        },
+        distill,
+      },
+    });
+    expect(answers[0]).toContain(answer.trim());
+    expect(answers[1]).toMatch(/same text.*read_webpage/i);
+    expect(answers[2]).toContain(answers[0]);
+    expect(answers[2]).toContain(`Pragma didn't read ${other}`);
+    expect(answers[3]).toBe(answers[2]);
+    expect(response.askedToRead).toEqual([other]);
+    expect(response.readPages).toMatchObject([{ ...kept, query: "price", answer: answer.trim() }]);
+    expect(distill).toHaveBeenCalledTimes(1);
+  });
+
   it("uses the user's connected tools, only those that read in Viewing, and closes them whatever happens", async () => {
     const fixture = await assistantFixture();
     const close = vi.fn(async () => undefined);

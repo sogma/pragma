@@ -2527,7 +2527,7 @@ export async function runChatOn(
       // An override carries forward, so each image is added once.
       prepareStep: ({ messages, responseMessages, stepNumber, steps }) => {
         const canRead = stepNumber < MAX_CHAT_STEPS - 1;
-        const compact = compactToolResults(messages, responseMessages, documentReads);
+        const compact = compactToolResults(messages, responseMessages, documentReads, web?.keepFull);
         // A new preview on the last step would leave no way to read its middle.
         const stepMessages = canRead ? previewMcpResults(compact, mcp.tools, results) : compact;
         const images = imagesForNextStep;

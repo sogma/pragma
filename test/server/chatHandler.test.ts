@@ -331,6 +331,42 @@ describe("runChatOn", () => {
     expect(counted).toHaveBeenCalledExactlyOnceWith({ steps: 3, usage: response.usage, finish: "stop" });
   });
 
+  it("shortens unchanged page reads only for the same request and still checks the saved copy", async () => {
+    const kept = { file: "Plans.md", url: "https://site.example/plans", title: "Plans", readAt: 1 };
+    const original = `## Plans\n${"Details. ".repeat(200)}\n\n---\n\nCouldn't read the fine print.`;
+    const changed = original.replace("fine", "tiny");
+    const readFile = vi.fn(async () => original);
+    const page = (query: string) => ({ toolCall: { name: "read_webpage", input: { urls: [kept.url], query } } });
+    const read = page("price");
+    const model = scripted([
+      read,
+      read,
+      page("terms"),
+      read,
+      {
+        ...read,
+        before: async () => {
+          readFile.mockResolvedValue(changed);
+        },
+      },
+      read,
+      { text: "Done." },
+    ]);
+    const never = async () => {
+      throw new Error("A short saved page needs no download or summary.");
+    };
+    const response = await runChatOn(model, spaceRoot, { view: "none" }, [], "Check the plans.", {
+      mode: "viewing",
+      pages: { userTexts: [kept.url], read: [kept], readFile, keepFile: never, distill: never },
+    });
+    expect(toolOutput(model, 1)).toContain(original);
+    expect(toolOutput(model, 3)).toBe(toolOutput(model, 1));
+    expect(toolOutput(model, 5)).toContain(changed);
+    for (const step of [2, 4, 6]) expect(toolOutput(model, step)).toMatch(/same text.*read_webpage/i);
+    expect(readFile).toHaveBeenCalledTimes(6);
+    expect(response.readPages).toEqual([kept]);
+  });
+
   it("counts completed steps even when a later request fails", async () => {
     const counted = vi.fn();
     const model = scripted([
