@@ -447,6 +447,62 @@ describe("runChatOn", () => {
     );
   });
 
+  it("keeps long rules intact and offers a section read for the middle of a long project README", async () => {
+    const project = path.join(spaceRoot, "project");
+    await mkdir(project);
+    const name = "project/README.md";
+    const rules = `# Rules\n${"Always keep the original names.\n".repeat(300)}Last instruction.`;
+    const middle = "## Earlier decisions\nDo not move the orchard.";
+    const text = [
+      `${"Project start".padEnd(1_999, "a")}🌐`,
+      "## Overview",
+      "a".repeat(4_000),
+      middle,
+      "## Log",
+      "b".repeat(4_000),
+      `🌐${"Latest entry".padStart(999, "c")}`,
+    ].join("\n\n");
+    await writeFile(path.join(spaceRoot, name), text);
+    await writeFile(path.join(spaceRoot, "AGENTS.md"), rules);
+    const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: name, section: "earlier-decisions" } } },
+      { toolCall: { name: "propose_edit_file", input: { path: name, newContent: "Replaced." } } },
+      { toolCall: { name: "read_space_file", input: { path: name } } },
+      { text: "Done." },
+    ]);
+    const reply = await runChatOn(model, spaceRoot, { view: "folder", dirPath: project }, [], "Review the notes.");
+    const system = String(model.doStreamCalls[0].prompt[0].content);
+    expect(system).toContain(rules);
+    expect(system).toContain(`Preview of \`${name}\`. Its link is [[`);
+    expect(system).toContain("Project start");
+    expect(system).toContain("Latest entry");
+    expect(system).toContain("earlier-decisions");
+    expect(system).toContain("[Middle omitted]");
+    expect(system).not.toContain("Do not move the orchard.");
+    expect(system.isWellFormed()).toBe(true);
+    expect(toolOutput(model, 1)).toBe(middle);
+    expect(toolOutput(model, 2)).toContain("read `project/README.md` whole first");
+    expect(reply.changes).toBeUndefined();
+    expect(toolOutput(model, 3)).toBe(text);
+  });
+
+  it("keeps a private project README and its parent's context out of the prompt", async () => {
+    const outer = path.join(spaceRoot, "parent");
+    const inner = path.join(outer, "private");
+    await mkdir(inner, { recursive: true });
+    await writeFile(path.join(outer, "README.md"), "Outside project.");
+    await writeFile(
+      path.join(inner, "README.md"),
+      `---\nvisibility: private\n---\n## Secret heading\n${"x".repeat(9_000)}`,
+    );
+    const filePath = path.join(inner, "note.md");
+    await writeFile(filePath, "A public note.");
+    const model = scripted([{ text: "ok" }]);
+    await runChatOn(model, spaceRoot, { view: "document", filePath }, [], "Review the note.");
+    const system = String(model.doStreamCalls[0].prompt[0].content);
+    expect(system).not.toMatch(/Project context|Outside project|Secret heading|secret-heading|Middle omitted/);
+  });
+
   it("tells the model the types the open note's contexts give its keys, and nothing where none are", async () => {
     const films = path.join(spaceRoot, "films");
     await mkdir(films);
@@ -1973,7 +2029,13 @@ describe("runChatOn", () => {
     const system = model.doStreamCalls[0].prompt[0];
     expect(system.role).toBe("system");
     expect(String(system.content)).toContain("External tools");
-    expect(String(system.content)).toContain("`mcp_linear_search`: Search issues");
+    expect(String(system.content)).toContain("Server `linear` offers `mcp_linear_search`");
+    expect(String(system.content)).toContain("Say what you'll do before calling one.");
+    expect(String(system.content)).toContain("Never send space file contents unless the user explicitly asks");
+    expect(String(system.content)).not.toContain("Search issues");
+    expect(model.doStreamCalls[0].tools).toContainEqual(
+      expect.objectContaining({ name: "mcp_linear_search", description: "Search issues" }),
+    );
     // The tool result reached the second step.
     const secondPrompt = JSON.stringify(model.doStreamCalls[1].prompt);
     expect(secondPrompt).toContain("issue for aria");

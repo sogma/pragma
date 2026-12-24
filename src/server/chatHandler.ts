@@ -86,7 +86,7 @@ import {
 } from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
-import { attachmentPassage, PASSAGE_CHARS } from "./chatAttachments.ts";
+import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex } from "./chatAttachments.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { deferredChatTools } from "./chatToolSelection.ts";
@@ -127,6 +127,7 @@ import {
   findNameCollision,
   findNearestReadme,
   foldersToMake,
+  type NearestReadme,
   readRevision,
   readRootedFile,
   readScopeRulesFile,
@@ -714,9 +715,7 @@ async function buildSpaceContext(
     const address = addressOf(spaceRoot, context);
     const description = await describeShownFolder(spaceRoot, context.dirPath, address, libraries);
     sections.push(
-      `The user is currently viewing the folder \`${address || "."}\` in the gallery, as tiles or cards, ` +
-        `not a single document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, address, true)} ${description}` +
+      `The user is viewing the folder \`${address || "."}\` in the gallery.${itsLink(linkTo, address, true)} ${description}` +
         libraryNote(libraries, address),
     );
   } else if (
@@ -735,9 +734,7 @@ async function buildSpaceContext(
       pdf: `the PDF \`${address}\` open in a read-only viewer, ${PDF_UNREAD}`,
     }[context.view];
     sections.push(
-      `The user currently has ${surface}, not a text ` +
-        `document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, address)}` +
+      `The user has ${surface}.${itsLink(linkTo, address)}` +
         (context.view === "image" ? ` ${howToSee(context)}` : "") +
         libraryNote(libraries, address),
     );
@@ -767,9 +764,7 @@ async function buildSpaceContext(
     }
     const runs = context.view === "flow" && !openDocumentIsPrivate ? flowRunsNote(address, node && context.node) : "";
     sections.push(
-      `The user currently has ${surface} — not a text document — so there is no "current document" ` +
-        `open, and read_current_document and edit_current_document aren't available this turn.` +
-        `${itsLink(linkTo, address)} ${read} ${change}${runs}${libraryNote(libraries, address)}`,
+      `The user currently has ${surface}.${itsLink(linkTo, address)} ${read} ${change}${runs}${libraryNote(libraries, address)}`,
     );
     if (node) sections.push(node);
   } else if (context.view === "class") {
@@ -779,22 +774,13 @@ async function buildSpaceContext(
       : "Its file holds which notes it takes and how it shows them: read it with read_space_file when answering " +
         "needs that.";
     sections.push(
-      `The user currently has the Class \`${address}\` open as its notes, not a text document: there is no ` +
-        `"current document" open, so read_current_document and edit_current_document aren't available this ` +
-        `turn.${itsLink(linkTo, address)} ${read}${libraryNote(libraries, address)}`,
+      `The user currently has the Class \`${address}\` open as its notes.${itsLink(linkTo, address)} ${read}${libraryNote(libraries, address)}`,
     );
   } else if (context.view === "applet") {
     const address = addressOf(spaceRoot, context);
-    sections.push(
-      `The user currently has the applet \`${address}\` open, running in its own sandboxed pane — not ` +
-        `a text document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, address)}`,
-    );
+    sections.push(`The user has the applet \`${address}\` running in its sandboxed pane.${itsLink(linkTo, address)}`);
   } else {
-    sections.push(
-      `The user has no file open in the editor right now — there is no "current document", so ` +
-        `read_current_document and edit_current_document aren't available this turn.`,
-    );
+    sections.push("The user has no file open in the editor.");
   }
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
@@ -827,6 +813,21 @@ async function buildSpaceContext(
   return sections.join("\n\n");
 }
 
+// Project logs can grow with every entry. Keep both ends since projects
+// can put new entries first or last. A preview cannot authorize an edit.
+function projectContext({ path, content }: NearestReadme, linkTo: LinkTo): string {
+  const heading = `## Project context (${path})\n\n`;
+  if (content.length <= CONTEXT_SECTION_LIMIT) return heading + content;
+  const intro = content.slice(0, characterBoundary(content, 2_000));
+  const tail = content.slice(characterBoundary(content, content.length - 1_000));
+  return (
+    "## Project context\n\n" +
+    `Preview of \`${path}\`.${itsLink(linkTo, path)}${sectionIndex(path, content)} ` +
+    "Use read_space_file for missing details, with section for a heading or without it for the whole file.\n\n" +
+    `${intro}\n\n[Middle omitted]\n\n${tail}`
+  );
+}
+
 /** What the place the user is in adds to a turn's prompt, however the turn's
  * changes go: the nearest project README, the types its properties take, the
  * space's libraries, the skills, and what each module adds. A library's file
@@ -857,7 +858,7 @@ async function placeSections(
         ? view.dirPath
         : path.dirname(view.filePath);
   const readme = await findNearestReadme(spaceRoot, startDir);
-  if (readme) sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
+  if (readme) sections.push(projectContext(readme, linkTo));
 
   const typed = propertyTypesSection(spaceRoot, address);
   if (typed) sections.push(typed);
@@ -909,7 +910,7 @@ function propertyTypesSection(spaceRoot: string, address: string): string | unde
 // configured servers are missing this turn. Empty when nothing is
 // configured, so the base prompt is byte-identical to the no-MCP case.
 function describeExternalTools(
-  described: Array<{ name: string; server: string; description?: string }>,
+  described: Array<{ name: string; server: string }>,
   failures: Array<{ server: string; message: string }>,
   readOnly: boolean,
 ): string {
@@ -917,20 +918,21 @@ function describeExternalTools(
   const lines = [
     "",
     "",
-    "## External tools (MCP servers the user connected)",
+    "## External tools (MCP)",
     "",
-    "Tools named `mcp_<server>_<tool>` come from MCP servers the user configured, not from Pragma. " +
-      "They run outside the space with whatever access that server has, and their effects are immediate — " +
-      "there is no confirm card — so say what you're about to do with one before calling it, and never " +
-      "pass the contents of a space file to one unless the user asked for exactly that." +
-      (readOnly ? " In Viewing mode only the tools that say they change nothing are offered." : ""),
+    "The user's MCP tools run immediately outside the space with the server's access, without confirmation. " +
+      "Say what you'll do before calling one. Never send space file contents unless the user explicitly asks for that." +
+      (readOnly ? " Viewing offers only tools that claim to be read-only." : ""),
   ];
+  // The schemas carry the descriptions. Keep server ownership explicit
+  // even when server IDs and tool names both contain underscores.
   const byServer = new Map<string, string[]>();
-  for (const tool of described) {
-    const entry = `- \`${tool.name}\`${tool.description ? `: ${tool.description}` : ""}`;
-    byServer.set(tool.server, [...(byServer.get(tool.server) ?? []), entry]);
+  for (const { name, server } of described) {
+    const entries = byServer.get(server) ?? [];
+    entries.push(`\`${name}\``);
+    byServer.set(server, entries);
   }
-  for (const [server, entries] of byServer) lines.push("", `Server \`${server}\`:`, ...entries);
+  for (const [server, entries] of byServer) lines.push(`Server \`${server}\` offers ${entries.join(", ")}.`);
   for (const failure of failures) {
     lines.push(
       "",
@@ -1113,9 +1115,8 @@ export async function runChatOn(
     });
   }
   const systemSpec = spec
-    ? "Flows, Tables, Classes, canvases and Applets have exact file formats: read the kind's section with " +
-      "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
-      `describing a change to one, rather than inferring the format from an existing file. ${RECORDED_GUIDE}`
+    ? "Before proposing or describing changes to Flows, Tables, Classes, canvases or Applets, read the format " +
+      `with read_pragma_spec. For a Flow, also read the section for each node type it uses. ${RECORDED_GUIDE}`
     : "";
 
   // Both looks, for a turn in the sandbox and one outside it. A provider
@@ -2139,49 +2140,22 @@ export async function runChatOn(
   );
 
   const systemForView =
-    context.view === "document"
+    "You are Pragma's writing assistant. Consult other space files as needed with list_space_files and read_space_file. " +
+    (context.view === "document"
       ? openDocumentIsPrivate
-        ? "You are a writing collaborator embedded in a text editor. The user currently has a " +
-          "document open that's marked `visibility: private` in its frontmatter, so its content " +
-          "must never reach you — read_current_document and edit_current_document aren't available " +
-          "this turn, and you have no way to see what the document contains. Say so plainly if asked " +
-          "about it. Use list_space_files, search_space_files, and read_space_file to help with " +
-          "anything else in the space (private files are already excluded from those too)."
-        : "You are a writing collaborator embedded in a text editor, scoped to a single open " +
-          (!changesOpen
-            ? "document, which you can read with read_current_document." +
-              (openOutsideScope
-                ? " It's outside what this thread may change, so edit_current_document isn't offered: propose a " +
-                  "change to it with propose_edits or propose_edit_file, and it waits for the user."
-                : "")
-            : editing
-              ? "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and make the changes the user asks for with propose_edits, or with " +
-                "edit_current_document when they rewrite most of it: they're " +
-                "applied to the document at once, and the user can undo them."
-              : "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and propose the changes the user asks for with propose_edits, or with " +
-                "edit_current_document when they rewrite most of it — they review " +
-                "each change in the editor, so treat it as not yet made until they accept.") +
-          " You may also " +
-          "consult the rest of the space — with list_space_files, search_space_files, and " +
-          "read_space_file — when answering needs information beyond the open document (e.g. a " +
-          "character's backstory living in a sibling file, or a related project's notes)."
-      : context.view === "folder"
-        ? "You are a writing collaborator embedded in a text editor. The user currently has a " +
-          "folder open in the gallery rather than a single document — there is nothing open to " +
-          "edit right now. Use list_space_files, search_space_files, and read_space_file to look " +
-          "at its entries (or anything else in the space) when answering needs more than the " +
-          "entries and descriptions already given to you below." +
-          (seesThumbnails
-            ? " You know its images' names, not what they depict: call look_at_gallery when the answer " +
-              "depends on what they show, and then without asking first."
-            : "")
-        : "You are a writing collaborator embedded in a text editor. The user doesn't have a text " +
-          "document open right now — what they're looking at is described below — so there is " +
-          "nothing open to edit. Use list_space_files, search_space_files, and read_space_file to " +
-          "look at files in the space when answering needs more than what's already given to you " +
-          "below (read_space_file reads text only, never a raster image, video, or PDF).";
+        ? "The open document is marked `visibility: private`. Never access its contents. Explain this if asked."
+        : changesOpen
+          ? "Read the open document whole with read_current_document before editing. " +
+            "Use edit_current_document for a full rewrite."
+          : "The user has an open document, which you can read with read_current_document." +
+            (openOutsideScope
+              ? " It's outside what this thread may change, so edit_current_document isn't offered: propose a " +
+                "change to it with propose_edits or propose_edit_file, and it waits for the user."
+              : "")
+      : "No text document is open. read_space_file reads text only, never a raster image, video, or PDF." +
+        (context.view === "folder" && seesThumbnails
+          ? " You know its images' names, not what they depict: call look_at_gallery when their contents matter, without asking first."
+          : ""));
 
   // The whole space's allowance holds every other folder of the space, and
   // no library's.
@@ -2200,16 +2174,9 @@ export async function runChatOn(
       : "";
   const systemCreation = !changes
     ? ""
-    : " If the user wants a new file or directory added to the space, call propose_create_document " +
-      "(pass `content` when the new file should start with text, e.g. scaffolding an Applet) " +
-      "rather than trying to create one through edit_current_document. To change parts of an existing " +
-      "file, the open one included, call propose_edits; to rewrite most of one that isn't open, call " +
-      "propose_edit_file. When a request needs several files " +
-      "created or changed, call the tool once for each, one call at a time." +
-      (editing
-        ? ` They apply as your reply arrives, and the user can undo each. ${RULES_WAIT}`
-        : " The user reviews them once you reply instead of their being written immediately, so " +
-          "treat each change as not yet made until they accept it.");
+    : " Use propose_create_document for new files or folders, with `content` for initial text. " +
+      "Use propose_edits for partial changes and propose_edit_file for full rewrites of other files. " +
+      "For multiple files, call the tool once for each, in sequence.";
   const systemScope =
     !changes || scope === ""
       ? ""
@@ -2230,13 +2197,11 @@ export async function runChatOn(
   // doesn't surprise them.
   const systemMode =
     mode === "viewing"
-      ? " The user has you in Viewing mode: you can read and answer, but nothing you can call " +
-        "changes a file. If they ask for a change, write it out in your reply and tell them that " +
-        "switching the composer to Suggesting or Editing lets you make it."
+      ? " Viewing mode is read-only. Write requested changes in your reply and explain that switching " +
+        "to Suggesting or Editing lets you make them."
       : editing
-        ? " The user has you in Editing mode: your changes land without a confirm step, so make " +
-          "only the ones they asked for, and say what you changed."
-        : "";
+        ? ` Editing mode applies changes on reply with undo. Make only requested changes and report them. ${RULES_WAIT}`
+        : " Propose only requested changes. They remain unwritten until the user accepts.";
 
   const result = await answered(
     (connected, offered) => {

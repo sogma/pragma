@@ -24,7 +24,7 @@ function attachmentOutline(name: string, text: string): MarkdownOutline {
 
 // The reference travels with every follow-up. A heading can itself be a
 // whole paragraph, so bound the index by characters and keep anchors intact.
-function sectionIndex(name: string, text: string): string {
+export function sectionIndex(name: string, text: string): string {
   if (!isMarkdownFile(name) || !/^#{1,6}\s/m.test(text)) return "";
   const { sections } = attachmentOutline(name, text);
   if (!sections.length) return "";

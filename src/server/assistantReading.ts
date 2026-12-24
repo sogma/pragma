@@ -68,19 +68,15 @@ const CHAT_SEARCH_MATCHES = 50;
 const CHAT_LINE_CHARS = 200;
 
 export const SEARCH_GUIDE =
-  "Use search_space_files for exact wording. To find earlier decisions, give search_space_passages " +
-  "the question or passage and, when useful, the project folder. Check the relevant notes before " +
-  "concluding an idea is new.";
+  "Use search_space_files for exact wording and search_space_passages for earlier decisions. " +
+  "Check relevant notes before calling an idea new.";
 
 // Names no link syntax: the links given are the format's only source.
 export const LINKS_GUIDE =
-  "When your reply names a file or folder in the space, write its link so the user can open it " +
-  "from the thread: copy it exactly as a tool result gives it after `link`, or as this prompt gives it, " +
-  "and never write a link yourself. Name anything you have no link for by its path in backticks.";
+  "For space files and folders, use the link in this prompt or copy it exactly as a tool result gives it " +
+  "after `link`. If absent, put the path in backticks. Never invent links.";
 
-export const WEB_GUIDE =
-  "When the user's message holds a web link and your answer depends on that page, read it with " +
-  "read_webpage before answering about it.";
+export const WEB_GUIDE = "If you rely on a page the user linked, read it with read_webpage before answering.";
 
 /** The whole space, and each library the user lets the assistant see. */
 export function assistantReader(

@@ -484,3 +484,26 @@ it("tells the assistant of the place it is in: the project's README and each sco
   expect(instructions).toContain("Root guidelines.");
   expect(instructions).not.toContain("Waiting rules.");
 });
+
+it("previews and reads the same pending project README in Viewing", async () => {
+  const name = "Notes/README.md";
+  const fixture = await assistantFixture({ [name]: "Kept version." });
+  const section = "## Schedule\nThe launch moved to July.";
+  await fixture.stage(
+    name,
+    `Pending version.\n${"a".repeat(5_000)}\n\n${section}\n\n## Log\n${"b".repeat(5_000)}\nLatest.`,
+  );
+  const shown: EditorContext = { view: "document", filePath: path.join(fixture.spaceRoot, plan) };
+  const { instructions, answers, offered } = await ask(
+    fixture,
+    [call("read_space_file", { path: name, section: "schedule" })],
+    { shown, mode: "viewing", message: "What do the project notes say about the launch?" },
+  );
+  expect(instructions).toContain("Pending version.");
+  expect(instructions).toContain("Latest.");
+  expect(instructions).toContain("schedule");
+  expect(instructions).not.toContain("Kept version.");
+  expect(instructions).not.toContain("The launch moved to July.");
+  expect(answers[0]).toBe(section);
+  expect(offered).not.toContain("propose_edits");
+});

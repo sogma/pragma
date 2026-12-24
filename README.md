@@ -91,6 +91,8 @@ To save input tokens, built-in chat uses your request, recent conversation and o
 
 In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
 
+When the nearest project `README.md` exceeds 8,000 characters, chat includes its beginning and end with a short list of headings when available. The assistant can read a section or the complete file as needed. This limit leaves the instructions in `AGENTS.md` intact.
+
 Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups, including in existing threads, the assistant gets a reference and can request passages by heading, page, exact text or character range. Each read can add a model call. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
 
 For Flows, turn on **Settings → Advanced → Show Console** to see token counts by generation and run. Totals include model calls made to search for context. For a final request with text alone, the Console also estimates how the input divides among instructions, prompt and context by their share of the text. The estimate never adds to the total.
