@@ -284,9 +284,11 @@
         </section>
         <div id="right-sidebar-split-handle" class="resize-handle ns"></div>
         <section id="right-sidebar-chat">
-          <div id="chat-messages" class="scrollbar-room"></div>
-          <div id="chat-messages-end">
-            <div id="chat-typing" class="typing-juggle" role="status" aria-label="Waiting for a reply" hidden><span></span><span></span><span></span></div>
+          <div class="chat-transcript">
+            <div id="chat-messages" class="scrollbar-room"></div>
+            <div id="chat-messages-end">
+              <div id="chat-typing" class="typing-juggle" role="status" aria-label="Waiting for a reply" hidden><span></span><span></span><span></span></div>
+            </div>
           </div>
           <form id="chat-form" class="form-input">
             <textarea id="chat-input" rows="1" aria-label="Message the assistant" placeholder="Ask anything" autocomplete="off"></textarea>

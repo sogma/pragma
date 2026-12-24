@@ -28,6 +28,7 @@
   font-size: var(--small-font-size);
   color: var(--text-muted);
   white-space: nowrap;
+  cursor: default;
 }
 
 #right-sidebar-chat:has(.thread-allowed:not([hidden])) {

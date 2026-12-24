@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfoResponse, Tab } from "../../../web/core/apiClient.ts";
+import { Emitter } from "../../../web/lib/emitter.ts";
 import { createCommands } from "../../../web/services/commands.ts";
 import type { EditorPane } from "../../../web/services/editorPanes.ts";
 import {
@@ -93,12 +94,14 @@ function setup(
   contributed: InspectorTabsService = createInspectorTabs(),
   remembered = "",
   saved: readonly string[] = [],
+  threadFolded = false,
 ) {
   const fileInfo = vi.fn(info);
   const fileSha256 = vi.fn(sha256);
   const folderTotals = vi.fn((_path: string): string | undefined => "12 files, 3 folders");
   const view = fakeSetting(remembered);
   const collapsed = fakeSetting(false);
+  const threadCollapsed = new Emitter(threadFolded);
   const showRightSidebar = vi.fn();
   const height = fakeSetting<number | undefined>(undefined);
   const order = fakeSetting(saved);
@@ -109,13 +112,25 @@ function setup(
     folderTotals,
     view,
     collapsed,
+    threadCollapsed,
     order,
     height,
     showRightSidebar,
     contributed,
     contextMenu,
   });
-  return { inspector, fileInfo, fileSha256, folderTotals, view, collapsed, order, showRightSidebar, contextMenu };
+  return {
+    inspector,
+    fileInfo,
+    fileSha256,
+    folderTotals,
+    view,
+    collapsed,
+    threadCollapsed,
+    order,
+    showRightSidebar,
+    contextMenu,
+  };
 }
 
 describe("the inspector's Info tab", () => {
@@ -371,6 +386,7 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("links"),
       collapsed: fakeSetting(false),
+      threadCollapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showRightSidebar: vi.fn(),
@@ -424,6 +440,7 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("properties"),
       collapsed: fakeSetting(false),
+      threadCollapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showRightSidebar: vi.fn(),
@@ -442,6 +459,7 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("links"),
       collapsed: fakeSetting(false),
+      threadCollapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showRightSidebar: vi.fn(),
@@ -459,6 +477,7 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("tools"),
       collapsed: fakeSetting(true),
+      threadCollapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showRightSidebar: vi.fn(),
@@ -479,6 +498,7 @@ describe("the inspector's tabs", () => {
         rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(true),
+        threadCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
@@ -494,6 +514,82 @@ describe("the inspector's tabs", () => {
     expect(hidden.get()).toBe(false);
     expect(el("#inspector-tools").hidden).toBe(false);
     expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(false);
+  });
+});
+
+describe("the inspector over a folded thread", () => {
+  const inspector = () => el("#right-sidebar-inspector").classList;
+
+  it("takes the thread's room, with no split to drag, and gives it back", () => {
+    const { threadCollapsed } = setup();
+    expect(inspector().contains("fills")).toBe(false);
+    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
+
+    threadCollapsed.set(true);
+    expect(inspector().contains("fills")).toBe(true);
+    expect(el("#right-sidebar-split-handle").hidden).toBe(true);
+
+    threadCollapsed.set(false);
+    expect(inspector().contains("fills")).toBe(false);
+    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
+  });
+
+  it("opens when the thread folds, and opens the thread when it folds, on the tab it was on", () => {
+    const { collapsed, threadCollapsed } = setup();
+    el("#inspector-tab-links").click();
+    el("#inspector-tab-links").click();
+    expect(collapsed.get()).toBe(true);
+
+    threadCollapsed.set(true);
+    expect(collapsed.get()).toBe(false);
+    expect(inspector().contains("collapsed")).toBe(false);
+    expect(el("#inspector-links").hidden).toBe(false);
+
+    el("#inspector-tab-links").click();
+    expect(collapsed.get()).toBe(true);
+    expect(threadCollapsed.get()).toBe(false);
+    expect(inspector().contains("collapsed")).toBe(true);
+  });
+
+  it("slides as the thread folds and opens, not at startup nor for its own fold", () => {
+    const slides = () => el("#right-sidebar").classList.contains("thread-slides");
+    const endSlide = () => {
+      const end = Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "flex-grow" });
+      el("#right-sidebar-chat").dispatchEvent(end);
+    };
+    const { threadCollapsed } = setup(undefined, undefined, undefined, undefined, undefined, true);
+    expect(slides()).toBe(false);
+    threadCollapsed.set(false);
+    expect(slides()).toBe(true);
+    endSlide();
+    expect(slides()).toBe(false);
+
+    el("#inspector-tab-info").click();
+    threadCollapsed.set(true);
+    expect(slides()).toBe(true);
+    endSlide();
+    el("#inspector-tab-info").click();
+    expect(threadCollapsed.get()).toBe(false);
+    expect(slides()).toBe(false);
+  });
+
+  it("starts open over a thread saved folded, even with its own fold saved too", () => {
+    const collapsed = fakeSetting(true);
+    createInspector({
+      fileInfo: vi.fn(),
+      fileSha256: vi.fn(),
+      folderTotals: vi.fn(),
+      view: fakeSetting("tools"),
+      collapsed,
+      threadCollapsed: new Emitter(true),
+      order: fakeSetting<readonly string[]>([]),
+      height: fakeSetting<number | undefined>(undefined),
+      showRightSidebar: vi.fn(),
+      contributed: createInspectorTabs(),
+      contextMenu: { open: vi.fn() },
+    });
+    expect(collapsed.get()).toBe(false);
+    expect(el("#inspector-tools").hidden).toBe(false);
   });
 });
 
@@ -776,6 +872,7 @@ describe("the right sidebar's slide", () => {
         rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        threadCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
@@ -807,6 +904,7 @@ describe("Toggle Right Sidebar", () => {
         rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        threadCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
@@ -851,6 +949,7 @@ describe("the right sidebar's sizes", () => {
         rightSidebarWidth: sizes.width,
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        threadCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: sizes.inspectorHeight,
       },

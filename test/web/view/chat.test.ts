@@ -48,7 +48,7 @@ import { createChatTurns } from "../../../web/services/chatTurns.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
-import { rightSidebarHidden } from "../../../web/services/settings.ts";
+import { rightSidebarHidden, threadCollapsed } from "../../../web/services/settings.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
 import { createThreadList, THREAD_ROW_MENU } from "../../../web/services/threadList.ts";
 import { createThreadReviews } from "../../../web/services/threadReviews.ts";
@@ -252,6 +252,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { t
 
 beforeEach(() => {
   scopes.clear();
+  threadCollapsed.set(false);
   menus = new Map();
   vi.mocked(postChat).mockClear();
   vi.mocked(postAgentChat).mockReset().mockResolvedValue({ reply: "Ready for review." });
@@ -331,6 +332,185 @@ function withViews(overrides: Partial<ChatDeps> = {}) {
   setup("editing", { ...overrides, onViewChange, list });
   return { list, switchView: onViewChange.mock.calls[0][0] };
 }
+
+describe("a folded thread", () => {
+  const panel = () => document.querySelector("#right-sidebar-chat") as HTMLElement;
+  const foldButton = () => document.querySelector(".thread-scope") as HTMLButtonElement;
+  const workingMark = () => document.querySelector(".thread-working") as HTMLElement;
+  const unreadMark = () => document.querySelector(".chat-header > .unread-dot") as HTMLElement;
+  const folded = () => {
+    expect(panel().classList.contains("thread-folded")).toBe(threadCollapsed.get());
+    expect(foldButton().getAttribute("aria-expanded")).toBe(String(!threadCollapsed.get()));
+    return threadCollapsed.get();
+  };
+  const heldReply = () => {
+    const reply = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postChat).mockReturnValueOnce(reply.promise);
+    return reply;
+  };
+  const sendAndFold = async (text: string) => {
+    type(text);
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalled());
+    foldButton().click();
+  };
+
+  it("folds and opens from the button naming its scope, and starts as it was left", () => {
+    expect(foldButton().getAttribute("aria-label")).toBe("Space thread");
+    expect(folded()).toBe(false);
+    foldButton().click();
+    expect(folded()).toBe(true);
+    setup();
+    expect(folded()).toBe(true);
+    foldButton().click();
+    expect(folded()).toBe(false);
+  });
+
+  it("opens from anywhere on the header but its actions, and folds only from the button", async () => {
+    const thread = { ...kept("b", "About b"), allowed: [{ folder: "projects/c" }] };
+    vi.mocked(fetchThreads).mockResolvedValue([thread]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread, entries: [{ kind: "asked", text: "b?" }] });
+    setup();
+    await chat.open(thread);
+    const part = (selector: string) => document.querySelector(`.chat-header ${selector}`) as HTMLElement;
+    await vi.waitFor(() => expect(part(".thread-title-text").textContent).toBe("About b"));
+    const header = document.querySelector(".chat-header") as HTMLElement;
+    for (const spot of [part(".thread-title-text"), header]) {
+      spot.click();
+      expect(folded()).toBe(false);
+      part(".thread-scope-name").click();
+      expect(folded()).toBe(true);
+      spot.click();
+      expect(folded()).toBe(false);
+    }
+
+    part(".disclosure").click();
+    part(".thread-list-icon").click();
+    part(".thread-allowed-name").click();
+    expect(folded()).toBe(true);
+  });
+
+  it("stays folded while a draft is typed and the tabs change", () => {
+    foldButton().click();
+    look("projects/a", "projects/a");
+    expect(scopeName()).toBe("a");
+    type("A draft");
+    expect(folded()).toBe(true);
+  });
+
+  it("opens when the user sends", async () => {
+    foldButton().click();
+    type("Hello");
+    press({});
+    expect(folded()).toBe(false);
+    await vi.waitFor(() => expect(transcript()).toEqual(["Hello", "Noted."]));
+    expect(unreadMark().hidden).toBe(true);
+  });
+
+  it("opens for New thread and for a thread picked from the Threads list or view", async () => {
+    const other = kept("b", "About b", "projects/b");
+    vi.mocked(fetchThreads).mockResolvedValue([other]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
+    const deps = setup();
+    foldButton().click();
+    await threadsList(deps, "About b");
+    await vi.waitFor(() => expect(folded()).toBe(false));
+    expect(transcript()).toEqual(["b?"]);
+
+    foldButton().click();
+    newThreadButton().click();
+    expect(folded()).toBe(false);
+
+    foldButton().click();
+    await chat.open(other);
+    expect(folded()).toBe(false);
+
+    foldButton().click();
+    chat.start("projects/c");
+    expect(folded()).toBe(false);
+  });
+
+  it("marks a turn under way, then its reply, without opening", async () => {
+    const list = createThreadList();
+    setup("suggesting", { list });
+    const reply = heldReply();
+    await sendAndFold("Hello");
+    expect(workingMark().hidden).toBe(false);
+    expect(workingMark().getAttribute("aria-label")).toBe("Working");
+    expect(unreadMark().hidden).toBe(true);
+
+    reply.resolve({ reply: "Done." });
+    await vi.waitFor(() => expect(unreadMark().hidden).toBe(false));
+    expect(folded()).toBe(true);
+    expect(workingMark().hidden).toBe(true);
+    // The Threads view marks it too, though it's the thread showing.
+    expect([...list.get().unread]).toEqual([list.get().showing]);
+
+    foldButton().click();
+    expect(unreadMark().hidden).toBe(true);
+    expect(list.get().unread.size).toBe(0);
+    expect(transcript()).toEqual(["Hello", "Done."]);
+  });
+
+  it("marks a turn that failed", async () => {
+    const reply = heldReply();
+    await sendAndFold("Hello");
+    reply.reject(new Error("The provider is down."));
+    await vi.waitFor(() => expect(unreadMark().hidden).toBe(false));
+    expect(folded()).toBe(true);
+  });
+
+  it("keeps the mark while the tabs change, and leaves another thread's alone when it opens", async () => {
+    const other = kept("b", "About b", "projects/b");
+    vi.mocked(fetchThreads).mockImplementation(async () => [other, ...sentThreads()]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
+    const list = createThreadList();
+    const deps = setup("suggesting", { list });
+    const reply = heldReply();
+    await sendAndFold("Hello");
+    const sentFrom = list.get().showing;
+    reply.resolve({ reply: "Done." });
+    await vi.waitFor(() => expect(unreadMark().hidden).toBe(false));
+    chat.follow();
+    expect(unreadMark().hidden).toBe(false);
+
+    await threadsList(deps, "About b");
+    await vi.waitFor(() => expect(list.get().showing).toBe(other.id));
+    expect(folded()).toBe(false);
+    expect(unreadMark().hidden).toBe(true);
+    expect([...list.get().unread]).toEqual([sentFrom]);
+  });
+
+  it("opens where the user had scrolled to, or at the end once a reply has landed", async () => {
+    const other = kept("b", "About b");
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
+    await chat.open(other);
+    const messages = document.querySelector("#chat-messages") as HTMLElement;
+    // jsdom lays nothing out: a 100px view of 500px, nothing at all when folded.
+    const laidOut = (height: number) => () => (panel().classList.contains("thread-folded") ? 0 : height);
+    Object.defineProperty(messages, "scrollHeight", { get: laidOut(500) });
+    Object.defineProperty(messages, "clientHeight", { get: laidOut(100) });
+    let top = 120;
+    Object.defineProperty(messages, "scrollTop", {
+      get: () => (panel().classList.contains("thread-folded") ? 0 : top),
+      set: (next: number) => {
+        if (!panel().classList.contains("thread-folded")) top = Math.min(next, 400);
+      },
+    });
+    foldButton().click();
+    top = 0;
+    foldButton().click();
+    expect(top).toBe(120);
+
+    const reply = heldReply();
+    await sendAndFold("Hello");
+    top = 0;
+    reply.resolve({ reply: "Done." });
+    await vi.waitFor(() => expect(unreadMark().hidden).toBe(false));
+    foldButton().click();
+    expect(top).toBe(400);
+  });
+});
 
 describe("changing the workspace view", () => {
   it("starts fresh and preserves plain text without restoring a cached thread or sending it", async () => {
@@ -3877,7 +4057,7 @@ describe("a kept thread", () => {
     ]);
   });
 
-  it("gives the space's root and a library's top their own icons, in the header and the Threads list", async () => {
+  it("gives the space's root and a library's top their own icons in the Threads list", async () => {
     const today = kept("a", "Act two");
     vi.mocked(fetchThreads).mockResolvedValue([
       today,
@@ -3888,7 +4068,6 @@ describe("a kept thread", () => {
     vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup("suggesting");
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    expect(document.querySelector<HTMLElement>(".thread-scope > span")?.dataset.entryIcon).toBe("space-color");
 
     document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());

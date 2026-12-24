@@ -57,6 +57,8 @@ export interface InspectorDeps {
   // The tab the user last picked, by id; never Controls.
   view: Setting<string>;
   collapsed: Setting<boolean>;
+  // Whether the thread below is folded, which gives the inspector its room.
+  threadCollapsed: Setting<boolean>;
   // The tabs' order as the user left it, by id; empty for the default.
   order: Setting<readonly string[]>;
   // Where the inspector/chat split was left, as the inspector's height.
@@ -150,7 +152,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
     const visible = order.filter((each) => !tabs[each].hidden);
     bar.style.transform = `translateX(${visible.indexOf(view) * 100}%)`;
     container.classList.toggle("collapsed", collapsed);
-    resizeHandle.hidden = collapsed;
+    container.classList.toggle("fills", deps.threadCollapsed.get());
+    resizeHandle.hidden = collapsed || deps.threadCollapsed.get();
   }
 
   // For a change that moves the selected tab itself: sliding after it, the
@@ -168,6 +171,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     collapsed = fold;
     awaited = undefined;
     deps.collapsed.set(collapsed);
+    if (collapsed && deps.threadCollapsed.get()) deps.threadCollapsed.set(false);
     bar.classList.add("animated");
     apply();
   }
@@ -548,6 +552,28 @@ export function createInspector(deps: InspectorDeps): Inspector {
     commit: (px) => deps.height.set(px),
   });
 
+  // Folding the thread or the inspector opens the other, so the column never
+  // stands empty. Two windows can each save one fold: the thread's wins.
+  //
+  // The fold slides (web/styles/thread-fold.css), but not as it is restored,
+  // nor where the inspector's own fold opens the thread, which is at once.
+  // The class comes off as the slide ends: left on, the inspector would grow
+  // from nothing each time the whole column shows again.
+  const column = must<HTMLElement>("#right-sidebar");
+  let restored = false;
+  deps.threadCollapsed.subscribe((folded) => {
+    column.classList.toggle("thread-slides", restored && (folded || !collapsed));
+    if (folded && collapsed) {
+      collapsed = false;
+      deps.collapsed.set(false);
+    }
+    apply();
+  });
+  restored = true;
+  column.addEventListener("transitionend", (event) => {
+    if (event.propertyName === "flex-grow") column.classList.remove("thread-slides");
+  });
+
   // Last, so the tabs registered before the inspector mount into a strip
   // whose own state is already set up.
   deps.contributed.subscribe((list) => {
@@ -590,6 +616,7 @@ export interface RightSidebarSettings {
   rightSidebarWidth: Setting<number | undefined>;
   inspectorView: Setting<string>;
   inspectorCollapsed: Setting<boolean>;
+  threadCollapsed: Setting<boolean>;
   inspectorTabOrder: Setting<readonly string[]>;
   inspectorHeight: Setting<number | undefined>;
 }
@@ -617,6 +644,7 @@ export function wireRightSidebar(
     folderTotals: folderTotalsAt,
     view: settings.inspectorView,
     collapsed: settings.inspectorCollapsed,
+    threadCollapsed: settings.threadCollapsed,
     order: settings.inspectorTabOrder,
     height: settings.inspectorHeight,
     showRightSidebar: () => setHidden(false),

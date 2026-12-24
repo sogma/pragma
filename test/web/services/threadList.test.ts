@@ -48,4 +48,18 @@ describe("the thread list", () => {
     expect(list.get().showing).toBe("b");
     expect(list.get().unread.size).toBe(0);
   });
+
+  it("keeps a thread that shows folded unread until it opens", () => {
+    const list = createThreadList();
+    list.markUnread("a");
+    list.setShowing("a", true);
+    expect(list.get().showing).toBe("a");
+    expect([...list.get().unread]).toEqual(["a"]);
+
+    list.setShowing("a");
+    expect(list.get().unread.size).toBe(0);
+    list.setShowing("a", true);
+    list.markUnread("a");
+    expect([...list.get().unread]).toEqual(["a"]);
+  });
 });

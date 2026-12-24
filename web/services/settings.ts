@@ -126,6 +126,9 @@ export const rightSidebarHidden = createBooleanSetting("pragma:right-sidebar-hid
 export const inspectorView = createStringSetting("pragma:inspector-view");
 export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collapsed", (stored) => stored === "true");
 
+// Whether the assistant's thread is folded down to its header and composer.
+export const threadCollapsed = createBooleanSetting("pragma:thread-collapsed", (stored) => stored === "true");
+
 // The inspector's tabs as the user ordered them, by id: empty until one is
 // moved. Ids of tabs not registered now stay listed, so a tab that comes
 // back takes its place again. A stored value of another shape reads as empty.

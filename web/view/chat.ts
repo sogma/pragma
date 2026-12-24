@@ -59,7 +59,7 @@ import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/l
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import { listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { timeSince } from "../lib/dateText.ts";
-import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
+import { addCodeBlockCopyButtons, buildCopyButton, buildSpinner, el, iconButton, must } from "../lib/dom.ts";
 import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
 import { openChipMenu } from "../lib/fileChip.ts";
 import { flash } from "../lib/flash.ts";
@@ -94,7 +94,7 @@ import type { FormatRegistry } from "../services/formats.ts";
 import type { HandedWrites } from "../services/handedWrites.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../services/saveQueue.ts";
-import { rightSidebarHidden, type Setting } from "../services/settings.ts";
+import { rightSidebarHidden, type Setting, threadCollapsed } from "../services/settings.ts";
 import type { SpaceChanges } from "../services/spaceChanges.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
@@ -138,6 +138,9 @@ const MENU_THREADS = 10;
 // The transcript's glide to a message that lands: the Find card's curve
 // (--card-slide, find-card.css) over a longer run.
 const GLIDE: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+
+// A scroll position past the end, which the browser takes as the end.
+const AT_END = Number.MAX_SAFE_INTEGER;
 
 export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
@@ -300,11 +303,15 @@ function usageCaption(usage: TokenUsage): HTMLElement {
 }
 
 export function wireChat(deps: ChatDeps): Chat {
+  const panel = must<HTMLElement>("#right-sidebar-chat");
   const messages = must<HTMLDivElement>("#chat-messages");
   const form = must<HTMLFormElement>("#chat-form");
   const input = must<HTMLTextAreaElement>("#chat-input");
   const sendButton = must<HTMLButtonElement>("#chat-send");
   const typing = must<HTMLElement>("#chat-typing");
+  // Folded to its header and composer, the transcript is out of the layout
+  // and has no scroll position to read: the thread's own stands for it.
+  let folded = false;
   const attachedChips = el("div", "chat-attached");
   const attachedNote = el("div", "caption chat-attached-note");
   attachedChips.hidden = true;
@@ -354,7 +361,8 @@ export function wireChat(deps: ChatDeps): Chat {
     () => form.getBoundingClientRect(),
     () => showing.agent && agentName(showing.agent),
   );
-  const atEnd = (height = messages.clientHeight) => messages.scrollHeight - height - messages.scrollTop <= 1;
+  const atEnd = (height = messages.clientHeight) =>
+    folded ? showing.scrollTop === AT_END : messages.scrollHeight - height - messages.scrollTop <= 1;
   function keepEnd(following: boolean) {
     if (glide) glide.to = messages.scrollHeight - messages.clientHeight;
     else if (following) messages.scrollTop = messages.scrollHeight;
@@ -498,12 +506,12 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   const header = createFrostHeader(messages, "chat-header");
-  const scopeLabel = document.createElement("span");
-  scopeLabel.className = "thread-scope";
-  const scopeIcon = document.createElement("span");
-  const scopeName = document.createElement("span");
-  scopeName.className = "thread-scope-name";
-  scopeLabel.append(scopeIcon, scopeName);
+  const foldButton = el("button", "thread-scope");
+  foldButton.type = "button";
+  foldButton.setAttribute("aria-expanded", "true");
+  foldButton.setAttribute("aria-controls", messages.id);
+  const scopeName = el("span", "thread-scope-name");
+  foldButton.append(el("span", "disclosure"), scopeName);
   // The thread's title after its scope's name, once it has one.
   const threadTitle = el("span", "thread-title");
   const titleSeparator = el("span", "thread-title-separator");
@@ -511,6 +519,15 @@ export function wireChat(deps: ChatDeps): Chat {
   titleSeparator.setAttribute("aria-hidden", "true");
   const titleText = el("span", "thread-title-text");
   threadTitle.append(titleSeparator, titleText);
+  // What a folded thread's transcript would show: a turn under way, and a
+  // reply the user hasn't seen.
+  const workingMark = el("span", "thread-working");
+  workingMark.setAttribute("role", "img");
+  workingMark.append(buildSpinner());
+  const unreadMark = el("span", "unread-dot");
+  unreadMark.setAttribute("role", "img");
+  unreadMark.setAttribute("aria-label", "Unread reply");
+  unreadMark.dataset.tooltip = "Unread reply";
   const threadsButton = document.createElement("button");
   threadsButton.type = "button";
   threadsButton.className = "icon-button thread-list";
@@ -529,7 +546,15 @@ export function wireChat(deps: ChatDeps): Chat {
   newThreadButton.append(newThreadIcon);
   // A line under the rest, while the thread may change folders besides its own.
   const allowedLine = el("div", "thread-allowed");
-  header.append(scopeLabel, threadTitle, threadsButton, newThreadButton, allowedLine);
+  header.append(foldButton, threadTitle, workingMark, unreadMark, threadsButton, newThreadButton, allowedLine);
+  // Folded, a click anywhere on the header but its actions opens the thread.
+  // Only the chevron and the scope's name fold it: a click on an open thread's
+  // title does nothing.
+  const headerActions = [threadsButton, newThreadButton, allowedLine];
+  header.addEventListener("click", (event) => {
+    const on = (part: HTMLElement) => part.contains(event.target as Node);
+    if (on(foldButton) || (folded && !headerActions.some(on))) threadCollapsed.set(!folded);
+  });
 
   // An empty thread's list of the scope's latest threads, under the transcript.
   const recent = document.createElement("div");
@@ -636,6 +661,8 @@ export function wireChat(deps: ChatDeps): Chat {
     else if (deps.chatAgents?.get().length) void readThreads();
   });
   renderHeader();
+  threadCollapsed.subscribe(setFolded);
+  knownThreads.subscribe(syncFoldedMarks);
   deps.agentSetup?.subscribe(syncComposer);
   deps.onViewChange?.(() => {
     view++;
@@ -730,6 +757,7 @@ export function wireChat(deps: ChatDeps): Chat {
       error.append(retry);
       ticket.retry = error;
       append(thread, error);
+      knownThreads.markUnread(thread.id);
       return;
     }
     thread.catchingUp = undefined;
@@ -747,11 +775,49 @@ export function wireChat(deps: ChatDeps): Chat {
     const following = thread === showing && (atEnd() || messages.scrollTop === end);
     thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.thread, entry)));
     thread.usage = turnUsage(log.entries);
-    if (thread !== showing) knownThreads.markUnread(thread.id);
-    else {
+    knownThreads.markUnread(thread.id);
+    if (thread === showing) {
       renderUsage();
       if (following) glideToEnd();
     }
+  }
+
+  function setFolded(next: boolean): void {
+    if (next === folded) return;
+    if (next) {
+      leaveScroll();
+      if (atEnd()) showing.scrollTop = AT_END;
+    }
+    folded = next;
+    foldButton.setAttribute("aria-expanded", String(!folded));
+    panel.classList.toggle("thread-folded", folded);
+    if (!folded) messages.scrollTop = showing.scrollTop;
+    knownThreads.setShowing(showing.id, folded);
+    syncFoldedMarks();
+  }
+
+  // Only what the user does opens a folded thread: a turn's own steps and its
+  // reply mark the header, or the inspector would move under the pointer.
+  // Called with the thread to read already showing, as opening reads it.
+  function unfold(): void {
+    if (folded) threadCollapsed.set(false);
+  }
+
+  function syncFoldedMarks(): void {
+    workingMark.hidden = !folded || (typing.hidden && progress.hidden);
+    const doing = progress.textContent || "Working";
+    workingMark.setAttribute("aria-label", doing);
+    workingMark.dataset.tooltip = doing;
+    unreadMark.hidden = !knownThreads.get().unread.has(showing.id);
+  }
+
+  // The showing thread keeps its scroll position. A glide cut short leaves it
+  // where it was going.
+  function leaveScroll(): void {
+    if (folded) return;
+    if (glide) messages.scrollTop = glide.to;
+    stopGlide();
+    showing.scrollTop = messages.scrollTop;
   }
 
   function show(thread: Thread): void {
@@ -759,17 +825,14 @@ export function wireChat(deps: ChatDeps): Chat {
       suggestion.dismiss();
       if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
     }
-    // A glide cut short by the switch leaves its thread where it was going.
-    if (glide) messages.scrollTop = glide.to;
-    stopGlide();
-    showing.scrollTop = messages.scrollTop;
+    leaveScroll();
     // Another scope's list is read again: a folder deleted or moved since
     // has taken its threads elsewhere.
     if (thread.scope !== showing.scope) void readThreads();
     showing = thread;
     threads.set(thread.scope, thread);
     opened.set(thread.id, thread);
-    knownThreads.setShowing(thread.id);
+    knownThreads.setShowing(thread.id, folded);
     messages.replaceChildren(thread.transcript, threadUsage, recent);
     renderUsage();
     messages.scrollTop = thread.scrollTop;
@@ -839,7 +902,6 @@ export function wireChat(deps: ChatDeps): Chat {
     const last = entries.findLast(({ kind }) => kind === "asked" || kind === "answered" || kind === "failed");
     const continuing = last?.kind === "answered" ? continueOffer(last) : undefined;
     if (continuing) transcript.append(continuing.row);
-    // Past the end, which the browser takes as the end.
     const thread: Thread = {
       scope: summary.scope,
       readScope: summary.formerScope ?? summary.scope,
@@ -851,7 +913,7 @@ export function wireChat(deps: ChatDeps): Chat {
       savedEntries: entries.length,
       transcript,
       usage: turnUsage(entries),
-      scrollTop: Number.MAX_SAFE_INTEGER,
+      scrollTop: AT_END,
       kept: Promise.resolve(),
       reopens: false,
       held: false,
@@ -895,6 +957,7 @@ export function wireChat(deps: ChatDeps): Chat {
       open.scope = summary.scope;
       open.held = true;
       show(open);
+      unfold();
       if (open.agent && !open.catchingUp && !threadBusy() && waiting?.thread !== open) void catchUp(open);
       return follow();
     }
@@ -905,6 +968,7 @@ export function wireChat(deps: ChatDeps): Chat {
       const picked = restored(log);
       picked.held = true;
       show(picked);
+      unfold();
       follow();
     } catch (error) {
       if (ticket === view) window.alert(error instanceof Error ? error.message : "Couldn't open the thread.");
@@ -1162,6 +1226,7 @@ export function wireChat(deps: ChatDeps): Chat {
       stopJuggle?.();
       stopJuggle = undefined;
     } else stopJuggle ??= startJuggle(typing);
+    syncFoldedMarks();
     syncSendButton();
   }
 
@@ -1206,10 +1271,10 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function renderHeader(): void {
     syncComposer();
-    setEntryIcon(scopeIcon, scopeIconAt(showing.scope));
     scopeName.textContent = folderTitle(showing.scope);
-    if (showing.scope) scopeLabel.dataset.tooltip = showing.scope;
-    else delete scopeLabel.dataset.tooltip;
+    foldButton.setAttribute("aria-label", `${folderTitle(showing.scope)} thread`);
+    if (showing.scope) foldButton.dataset.tooltip = showing.scope;
+    else delete foldButton.dataset.tooltip;
     const title = summaries?.find((summary) => summary.id === showing.id)?.title ?? "";
     threadTitle.hidden = title === "";
     titleText.textContent = title;
@@ -1306,6 +1371,7 @@ export function wireChat(deps: ChatDeps): Chat {
       show(thread);
     }
     if (scope !== undefined) showing.held = true;
+    unfold();
     input.focus();
   }
   newThreadButton.addEventListener("click", () => start());
@@ -1336,6 +1402,10 @@ export function wireChat(deps: ChatDeps): Chat {
   // its progress on the same curve CSS would. A wheel or a press on the
   // transcript stops it, so it never fights the user's own scrolling.
   function glideToEnd(): void {
+    if (folded) {
+      showing.scrollTop = AT_END;
+      return;
+    }
     stopGlide();
     const from = messages.scrollTop;
     const to = messages.scrollHeight - messages.clientHeight;
@@ -1395,7 +1465,7 @@ export function wireChat(deps: ChatDeps): Chat {
     formats: deps.formats,
     openPath: openBeside,
     openBeside,
-    area: must<HTMLElement>("#right-sidebar-chat"),
+    area: panel,
     runs: "left",
     contextMenu: deps.contextMenu,
     dialog: deps.dialog,
@@ -1689,6 +1759,7 @@ export function wireChat(deps: ChatDeps): Chat {
       : { screen: deps.screen(), pick: deps.chatPick.request(), keepModel: thread.model !== undefined };
     const carries = said === undefined && !attachments.empty();
     if (said === undefined && !attachments.canSend(text)) return;
+    unfold();
     input.disabled = true;
     model.disabled = true;
     newHere.disabled = true;
@@ -1868,7 +1939,7 @@ export function wireChat(deps: ChatDeps): Chat {
       stops.delete(turnId);
       if (ticket === view) {
         if (agentImages && attachedChips.hidden) attachments.clear();
-        if (thread !== showing) knownThreads.markUnread(thread.id);
+        knownThreads.markUnread(thread.id);
         if (deps.reviews?.enabled()) deps.reviews.refresh();
         input.disabled = false;
         syncComposer();
@@ -1938,6 +2009,7 @@ export function wireChat(deps: ChatDeps): Chat {
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {
           const message = error instanceof Error ? error.message : "Couldn't trust the space.";
           append(showing, createInlineError({ message }));
+          knownThreads.markUnread(showing.id);
         }),
     },
     () => form.getBoundingClientRect(),

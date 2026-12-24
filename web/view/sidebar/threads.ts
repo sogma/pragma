@@ -302,7 +302,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     }
     if (state.unread.has(row.id)) {
       element.classList.add("is-unread");
-      const dot = el("span", "threads-row-unread");
+      const dot = el("span", "unread-dot");
       dot.setAttribute("role", "img");
       dot.setAttribute("aria-label", "Unread reply");
       button.append(dot);

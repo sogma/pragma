@@ -22,10 +22,11 @@
 
 /* The inspector over the chat; its tabs are in the app header. Its height is
    the split drag's output, written to --inspector-height on the element; it
-   may still shrink in a short window, so the chat's own floor holds. Folded,
-   it is gone and the chat has the column. */
+   may still shrink in a short window, so the chat's own floor holds, and it
+   gives way long before a folded thread's composer does. Folded, it is gone
+   and the chat has the column. */
 #right-sidebar-inspector {
-  flex: 0 1 var(--inspector-height, 45%);
+  flex: 0 1000 var(--inspector-height, 45%);
   min-height: var(--inspector-min-height);
   display: flex;
   flex-direction: column;
@@ -34,6 +35,12 @@
 
 #right-sidebar-inspector.collapsed {
   display: none;
+}
+
+/* The thread below is folded (thread-fold.css): it takes the room past its own
+   height, which the thread gets back. */
+#right-sidebar-inspector.fills {
+  flex-grow: 1;
 }
 
 .inspector-panel {

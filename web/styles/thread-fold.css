@@ -1,0 +1,87 @@
+/* The transcript with its header over it. Folding shrinks it to the header, so
+   its height never counts its messages. It cuts them off as they slide under,
+   3px out to spare the focus ring of the header's fold button. */
+.chat-transcript {
+  flex: 1 1 0;
+  min-height: var(--chat-header-height);
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+}
+
+/* The thread folded to its header and what is about the next message, the
+   inspector taking the rest (right-sidebar.css). */
+#right-sidebar-chat.thread-folded {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* The folded panel is as tall as its content, which the list's own percentage
+   can't measure: uncapped, a long one would push the inspector out. */
+.thread-folded > .thread-review {
+  max-height: 30vh;
+}
+
+.thread-folded :is(#chat-messages, #chat-messages-end) {
+  display: none;
+}
+
+/* A click anywhere on the folded header but its actions opens the thread. */
+.thread-folded .chat-header {
+  cursor: pointer;
+}
+
+/* The fold slides on the side panels' timing: the thread and the inspector
+   trade room, their flex-grow adding up to 1 all the way. The column wears
+   .thread-slides for the slide alone (rightSidebar.ts).
+
+   What sizes the folded panel by its content holds until an opening slide
+   ends: let go at the start, the panel would drop to its floor and grow from
+   there. It waits on a step, not a delay, which reduced motion wouldn't cut. */
+.thread-slides > :is(#right-sidebar-chat, #right-sidebar-inspector) {
+  transition:
+    flex-grow var(--panel-slide-duration) var(--panel-slide-easing),
+    min-height var(--panel-slide-duration) var(--panel-slide-easing);
+}
+
+.thread-slides > #right-sidebar-chat:not(.thread-folded) {
+  transition:
+    flex-grow var(--panel-slide-duration) var(--panel-slide-easing),
+    min-height var(--panel-slide-duration) var(--panel-slide-easing),
+    flex-basis var(--panel-slide-duration) step-end allow-discrete;
+}
+
+.thread-slides > :not(.thread-folded) > .thread-review {
+  transition: max-height var(--panel-slide-duration) step-end;
+}
+
+.thread-slides .thread-folded :is(#chat-messages, #chat-messages-end) {
+  transition: display var(--panel-slide-duration) allow-discrete;
+}
+
+/* An inspector the fold brings back grows from nothing. */
+.thread-slides > #right-sidebar-inspector.fills {
+  transition:
+    flex var(--panel-slide-duration) var(--panel-slide-easing),
+    min-height var(--panel-slide-duration) var(--panel-slide-easing);
+}
+
+@starting-style {
+  .thread-slides > #right-sidebar-inspector.fills {
+    flex-grow: 0;
+    flex-basis: 0;
+    min-height: 0;
+  }
+}
+
+/* The header's marks for what the folded transcript would show. */
+.thread-working {
+  flex: none;
+  display: flex;
+  color: var(--color-accent);
+}
+
+.chat-header > .unread-dot {
+  margin-inline: 4px;
+}

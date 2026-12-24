@@ -1,0 +1,8 @@
+/* A thread's unread reply is a notice, so the accent. */
+.unread-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}

@@ -153,11 +153,11 @@ describe("the Threads view", () => {
 
     expect(row("Cold open").classList.contains("is-showing")).toBe(true);
     expect(opener("Cold open").getAttribute("aria-current")).toBe("true");
-    expect(row("Loglines").querySelector(".threads-row-unread")?.getAttribute("aria-label")).toBe("Unread reply");
+    expect(row("Loglines").querySelector(".unread-dot")?.getAttribute("aria-label")).toBe("Unread reply");
     expect(statuses.at(-1)).toEqual({ badge: { text: "1", tone: "count" }, detail: "1 unread thread" });
 
     list.setShowing("a2");
-    expect(row("Loglines").querySelector(".threads-row-unread")).toBeNull();
+    expect(row("Loglines").querySelector(".unread-dot")).toBeNull();
     expect(statuses.at(-1)).toEqual({});
   });
 

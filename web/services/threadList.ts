@@ -45,7 +45,7 @@ export interface ThreadListState {
   /** The thread the right sidebar shows. */
   readonly showing: string;
   readonly working: ThreadPlace | undefined;
-  /** Threads a reply reached while another showed, this session. */
+  /** Threads a reply reached while out of sight, this session. */
   readonly unread: ReadonlySet<string>;
 }
 
@@ -57,10 +57,12 @@ export interface ThreadList {
    * only while its reply is on the way: a turn that failed before the host
    * kept it leaves no thread behind. */
   setThreads(threads: readonly ThreadSummary[]): void;
-  /** Showing a thread reads it. */
-  setShowing(thread: string): void;
+  /** Showing a thread reads it, unless it shows folded, its replies out of
+   * sight. */
+  setShowing(thread: string, folded?: boolean): void;
   /** A turn sent from `place`, its reply on the way until `setWorking(undefined)`. */
   setWorking(place: ThreadPlace | undefined): void;
+  /** Does nothing for a thread in sight. */
   markUnread(thread: string): void;
 }
 
@@ -75,6 +77,7 @@ export function createThreadList(now: () => number = Date.now): ThreadList {
   const state = new Emitter(empty);
   const update = (patch: Partial<ThreadListState>) => state.set({ ...state.get(), ...patch });
   const kept = (thread: string) => state.get().threads.some((summary) => summary.id === thread);
+  let inSight = true;
 
   return {
     get: () => state.get(),
@@ -88,10 +91,12 @@ export function createThreadList(now: () => number = Date.now): ThreadList {
         started: started.filter((place) => !ids.has(place.thread) && place.thread === working?.thread),
       });
     },
-    setShowing(thread) {
+    setShowing(thread, folded = false) {
+      inSight = !folded;
       const { showing, unread } = state.get();
-      if (thread === showing && !unread.has(thread)) return;
-      update({ showing: thread, unread: new Set([...unread].filter((id) => id !== thread)) });
+      const reads = inSight && unread.has(thread);
+      if (thread === showing && !reads) return;
+      update({ showing: thread, unread: reads ? new Set([...unread].filter((id) => id !== thread)) : unread });
     },
     setWorking(place) {
       if (!place) return update({ working: undefined });
@@ -103,7 +108,7 @@ export function createThreadList(now: () => number = Date.now): ThreadList {
     },
     markUnread(thread) {
       const { showing, unread } = state.get();
-      if (thread === showing || unread.has(thread)) return;
+      if ((inSight && thread === showing) || unread.has(thread)) return;
       update({ unread: new Set([...unread, thread]) });
     },
   };

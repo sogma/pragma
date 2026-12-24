@@ -157,6 +157,7 @@
 @import "./styles/thread-review.css" layer(components);
 @import "./styles/pending.css" layer(components);
 @import "./styles/thread-allow.css" layer(components);
+@import "./styles/thread-fold.css" layer(components);
 @import "./styles/line-diff.css" layer(components);
 @import "./styles/chat-composer.css" layer(components);
 @import "./styles/picker.css" layer(components);
@@ -181,6 +182,7 @@
 @import "./styles/folder-crumbs.css" layer(primitives);
 @import "./styles/count-badge.css" layer(primitives);
 @import "./styles/spinner.css" layer(primitives);
+@import "./styles/unread-dot.css" layer(primitives);
 @import "./styles/pill.css" layer(primitives);
 @import "./styles/popover.css" layer(primitives);
 @import "./styles/color-picker.css" layer(primitives);
