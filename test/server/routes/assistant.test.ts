@@ -477,7 +477,8 @@ describe("reading earlier chat attachments", () => {
     async (editorSandbox) => {
       const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
       const thread = newThreadId();
-      const pricing = `## Pricing\n${"A pass costs $35. ".repeat(70)}\n\n### Discounts\nMembers save $5.`;
+      const discounts = `### Discounts\nMembers save $5.\n${"Bring your card. ".repeat(70).trim()}`;
+      const pricing = `## Pricing\nA pass costs $35.\n\n${discounts}`;
       const terms = "## Terms\nRefunds until May.";
       const body = `# Brief\n\n${"Earlier notes. ".repeat(800)}\n\n${pricing}\n\n${terms}`;
       await upload(app, thread, "brief.md", body);
@@ -485,35 +486,43 @@ describe("reading earlier chat attachments", () => {
 
       const name = "read_chat_attachment";
       const reread = { name, input: { name: "brief.md", section: "Pricing" } };
-      const quote = scriptedAssistant([reread, reread, { name, input: { name: "brief.md", section: "terms" } }]);
+      const nested = { name, input: { name: "brief.md", section: "Discounts" } };
+      const quote = scriptedAssistant([
+        reread,
+        reread,
+        nested,
+        { name, input: { name: "brief.md", section: "terms" } },
+      ]);
       await ask(app, thread, "Quote brief.md#pricing.", quote);
-      const [first, second, third, fourth] = quote.doStreamCalls;
+      const [first, second, third, fourth, fifth] = quote.doStreamCalls;
       expect(first.prompt.at(-1)).toMatchObject({
         role: "user",
         content: [{ text: expect.stringContaining(`<attached>\n${pricing}\n</attached>`) }],
       });
       expect(JSON.stringify(first.prompt)).not.toMatch(/Earlier notes|Refunds until May/);
       expect(first.tools?.map((tool) => tool.name)).toContain(name);
-      for (const { prompt } of [second, third]) {
+      const section = /same text.*attachment section/i;
+      for (const [{ prompt }, pattern] of [
+        [second, section],
+        [third, section],
+        [fourth, /same text.*#pricing/i],
+      ] as const) {
+        const reference = expect.stringMatching(pattern);
         expect(prompt.at(-1)).toMatchObject({
-          content: [
-            {
-              output: {
-                type: "json",
-                value: { offset: 0, text: expect.stringMatching(/same text.*attachment section/i) },
-              },
-            },
-          ],
+          content: [{ output: { type: "json", value: { offset: 0, text: reference } } }],
         });
         expect(JSON.stringify(prompt).split("Members save $5.")).toHaveLength(2);
       }
-      expect(fourth.prompt.at(-1)).toMatchObject({
+      expect(fifth.prompt.at(-1)).toMatchObject({
         content: [{ output: { type: "json", value: { offset: 0, text: terms } } }],
       });
 
-      const later = answering("OK.");
+      const later = scriptedAssistant([nested]);
       await ask(app, thread, "Continue.", later);
-      expect(JSON.stringify(later.doStreamCalls[0].prompt)).not.toMatch(/A pass costs|Refunds until May/);
+      expect(JSON.stringify(later.doStreamCalls[0].prompt)).not.toMatch(/A pass costs|Members save|Refunds until May/);
+      expect(later.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "json", value: { offset: 0, text: discounts } } }],
+      });
     },
   );
 

@@ -50,6 +50,12 @@ describe("thread attachment references", () => {
     expect(attachmentReference(name, body)).toContain("page-1 through page-2");
     expect(attachmentPassage(name, body, { section: "page-1" }).text).toBe(first);
     expect(attachmentPassage(name, body, { section: "Page 2" }).text).toBe(second);
+    expect(attachmentSections(name, body, "whole")?.[0].subsections).toEqual(
+      new Map([
+        ["page-1", first],
+        ["page-2", second],
+      ]),
+    );
     expect(attachmentSections(name, body, new Set(["page-2"]))).toEqual([{ anchor: "page-2", text: second }]);
     expect(attachmentSections(name, body, new Set(["details"]))).toBeUndefined();
   });
@@ -59,7 +65,7 @@ describe("thread attachment references", () => {
     const second = "## Rates\nRevised";
     const body = `# Title\n~~~\n## Rates\nExample\n~~~\n${first}\n\n## Terms\nOther details\n${second}`;
     expect(attachmentSections("guide.md", body, new Set(["rates-1", "fees", "rates"]))).toEqual([
-      { anchor: "rates", text: first },
+      { anchor: "rates", text: first, subsections: new Map([["fees", "### Fees\nTax included."]]) },
       { anchor: "rates-1", text: second },
     ]);
   });
@@ -70,6 +76,30 @@ describe("thread attachment references", () => {
       expect(attachmentSections("guide.md", body, new Set(anchors))).toBeUndefined();
     }
     expect(attachmentSections("guide.txt", body, new Set(["price"]))).toBeUndefined();
+  });
+
+  it("excludes ambiguous descendants even when the conflicting heading is outside the supplied parent", () => {
+    const first = "### Price\nFirst";
+    const deep = "#### Fees\nFurther details";
+    const body = `## Rates\n${first}\n### Price\nSecond\n${deep}\n## Price 1\nThird`;
+    const rates = attachmentSections("guide.md", body, new Set(["rates"]));
+    expect(rates?.[0].subsections).toEqual(
+      new Map([
+        ["price", first],
+        ["fees", deep],
+      ]),
+    );
+    expect(attachmentSections("guide.md", body, new Set(["rates", "price-1"]))).toBeUndefined();
+    expect(attachmentSections("guide.md", body, "whole")?.[0].subsections?.has("price-1")).toBe(false);
+  });
+
+  it("skips the subsection index for blocks too large to supply", () => {
+    const body = `## Rates\n### Fees\n${"a".repeat(PASSAGE_CHARS)}`;
+    for (const anchors of ["whole", new Set(["rates"])] as const) {
+      const blocks = attachmentSections("guide.md", body, anchors);
+      expect(blocks?.[0].text).toBe(body);
+      expect(blocks?.[0].subsections).toBeUndefined();
+    }
   });
 });
 

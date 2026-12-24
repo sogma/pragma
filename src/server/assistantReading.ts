@@ -260,15 +260,13 @@ export function namedAttachmentTexts(
   for (const [name, anchors] of requestedAttachments(message, names, present)) {
     const body = fileText(name);
     if (body === undefined) return [];
-    if (anchors === "whole") {
-      blocks.push({ name, body, text: attachedText(`Earlier thread attachment "${name}"`, body) });
-      continue;
-    }
     const sections = attachmentSections(name, body, anchors);
     if (!sections) return [];
-    for (const { anchor, text } of sections) {
-      const heading = `Section #${anchor} of earlier thread attachment "${name}"`;
-      blocks.push({ name, section: anchor, body: text, text: attachedText(heading, text) });
+    for (const { anchor, text, subsections } of sections) {
+      const heading = anchor
+        ? `Section #${anchor} of earlier thread attachment "${name}"`
+        : `Earlier thread attachment "${name}"`;
+      blocks.push({ name, section: anchor, body: text, subsections, text: attachedText(heading, text) });
     }
   }
   return blocks;

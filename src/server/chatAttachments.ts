@@ -1,7 +1,14 @@
-import { findSection, type MarkdownOutline, outlineOf, sectionText } from "../protocol/markdownSections.ts";
+import {
+  findSection,
+  type MarkdownOutline,
+  outlineOf,
+  requestedAnchor,
+  sectionText,
+} from "../protocol/markdownSections.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
 
 const INDEX_CHARS = 480;
+const MAX_ANCHOR_CHARS = 100;
 export const PASSAGE_CHARS = 8_000;
 
 // Extracted pages can contain literal headings and unmatched code fences.
@@ -33,7 +40,7 @@ export function sectionIndex(name: string, text: string): string {
   }
   let index = "";
   for (const { anchor } of sections) {
-    if (!anchor || anchor.length > 100) continue;
+    if (!anchor || anchor.length > MAX_ANCHOR_CHARS) continue;
     if (index.length + anchor.length + 2 > INDEX_CHARS) return ` Sections include ${index}…`;
     index += `${index ? ", " : ""}${anchor}`;
   }
@@ -49,27 +56,63 @@ export interface AttachmentBlock {
   section?: string;
   body: string;
   text: string;
+  subsections?: ReadonlyMap<string, string>;
 }
 
-// Automatically include only unambiguous, literal anchors. A numbered
-// repeat can collide with another heading's own anchor. A parent already
-// includes its children, even if the request names a child first.
-export function attachmentSections(name: string, text: string, anchors: ReadonlySet<string>) {
-  if (!isMarkdownFile(name)) return;
+interface IncludedSection {
+  anchor?: string;
+  text: string;
+  subsections?: Map<string, string>;
+}
+
+export function attachmentSections(name: string, text: string, anchors: ReadonlySet<string> | "whole") {
+  const selected: IncludedSection[] = [];
+  if (anchors === "whole") {
+    selected.push({ text });
+    if (text.length > PASSAGE_CHARS || !/^#{1,6}\s/m.test(text)) return selected;
+  } else if (!isMarkdownFile(name)) return;
+
+  // Resolve against the entire file. A heading outside the supplied parent
+  // can change a child's suffix or collide with its numbered anchor.
   const outline = attachmentOutline(name, text);
-  const found = new Set<string>();
-  const selected: { anchor: string; text: string }[] = [];
-  let end = 0;
+  const counts = new Map<string, number>();
+  for (const { anchor } of outline.sections) counts.set(anchor, (counts.get(anchor) ?? 0) + 1);
+  if (anchors !== "whole") {
+    for (const anchor of anchors) if (!anchor || counts.get(anchor) !== 1) return;
+  }
+
+  let end = anchors === "whole" ? outline.lines.length : 0;
   for (const section of outline.sections) {
     const { anchor, start } = section;
-    if (!anchors.has(anchor)) continue;
-    if (!anchor || found.has(anchor)) return;
-    found.add(anchor);
-    if (start < end) continue;
-    selected.push({ anchor, text: sectionText(outline, section) });
-    end = section.end;
+    if (start < end) {
+      const parent = selected.at(-1);
+      if (!parent || parent.text.length > PASSAGE_CHARS || !anchor || counts.get(anchor) !== 1) continue;
+      parent.subsections ??= new Map();
+      parent.subsections.set(anchor, sectionText(outline, section));
+    } else if (anchors !== "whole" && anchors.has(anchor)) {
+      selected.push({ anchor, text: sectionText(outline, section) });
+      end = section.end;
+    }
   }
-  if (found.size === anchors.size) return selected;
+  return selected;
+}
+
+// Match only a complete passage in a block that fit this turn's prompt.
+// An identical prefix can have more text after it.
+export function suppliedAttachmentSource(
+  blocks: readonly AttachmentBlock[],
+  input: { name: string; section?: string },
+  output: ReturnType<typeof attachmentPassage>,
+) {
+  if (output.offset !== 0 || output.next !== undefined) return;
+  const anchor = input.section ? requestedAnchor(input.section) : undefined;
+  for (const { name, section, body, subsections } of blocks) {
+    if (name !== input.name) continue;
+    if (section === anchor && body === output.text) return anchor ? "attachment section" : "complete attachment";
+    if (!anchor || subsections?.get(anchor) !== output.text) continue;
+    if (!section) return "section of the complete attachment";
+    return section.length <= MAX_ANCHOR_CHARS ? `subsection under #${section}` : "matching subsection";
+  }
 }
 
 export interface TextPassage {

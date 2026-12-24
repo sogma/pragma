@@ -32,7 +32,6 @@ import { isAssistantRulesFile, waitReasons } from "../protocol/assistantRules.ts
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
-import { requestedAnchor } from "../protocol/markdownSections.ts";
 import {
   credentialRefusal,
   noTextModelError,
@@ -88,7 +87,14 @@ import {
 } from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
-import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, textPassage } from "./chatAttachments.ts";
+import {
+  attachmentPassage,
+  characterBoundary,
+  PASSAGE_CHARS,
+  sectionIndex,
+  suppliedAttachmentSource,
+  textPassage,
+} from "./chatAttachments.ts";
 import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
@@ -1303,19 +1309,13 @@ export async function runChatOn(
         return attachmentPassage(name, text, passage);
       },
       toModelOutput: ({ input, output }) => {
-        const anchor = input.section ? requestedAnchor(input.section) : undefined;
-        // Only reference a complete file or section that fit in this turn's prompt.
-        // An identical prefix can have more text after it.
-        const supplied =
-          output.offset === 0 &&
-          output.next === undefined &&
+        const source =
           output.text.length >= minRepeatChars("read_chat_attachment") &&
-          previous.attachments.some(
-            ({ name, section, body }) => name === input.name && section === anchor && body === output.text,
-          );
-        if (!supplied) return { type: "json", value: output };
-        const source = anchor ? "attachment section" : "complete attachment";
-        return { type: "json", value: { ...output, text: `Same text as the ${source} in the user's message.` } };
+          suppliedAttachmentSource(previous.attachments, input, output);
+        return {
+          type: "json",
+          value: source ? { ...output, text: `Same text as the ${source} in the user's message.` } : output,
+        };
       },
     });
   }

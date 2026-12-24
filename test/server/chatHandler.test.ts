@@ -3172,6 +3172,58 @@ describe("runChatOn", () => {
       ]);
     });
 
+    it("refers to sections already covered by a whole attachment or a parent in the prompt", async () => {
+      const fees = `### Fees\n${"The price includes tax. ".repeat(50).trim()}`;
+      const body = `## Intro\n${fees}\n\n## Pricing\n${fees}\n\n## Terms\n${fees}`;
+      const read = (name: string, section: string) => ({
+        toolCall: { name: "read_chat_attachment", input: { name, section } },
+      });
+      const model = scripted([
+        read("brief.md", "Fees"),
+        read("brief.md", "#fees-1"),
+        read("brief.md", "fees-2"),
+        read("full.md", "Fees"),
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Compare brief.md#pricing and full.md.", {
+        attachmentNames: ["brief.md", "full.md"],
+        fileText: () => body,
+      });
+      expect(attachmentResults(model)).toEqual([
+        { offset: 0, text: fees },
+        { offset: 0, text: expect.stringMatching(/same text.*#pricing/i) },
+        { offset: 0, text: fees },
+        { offset: 0, text: expect.stringMatching(/same text.*complete attachment/i) },
+      ]);
+    });
+
+    it("keeps a subsection reference short and returns the passage again if it changes", async () => {
+      const name = "brief.md";
+      const parent = "qwtixjvkz".repeat(100);
+      const original = `### Fees\n${"a".repeat(1_100)}`;
+      const changed = `### Fees\n${"b".repeat(1_100)}`;
+      let fees = original;
+      const toolCall = { name: "read_chat_attachment", input: { name, section: "Fees" } };
+      const model = scripted([
+        { toolCall },
+        {
+          toolCall,
+          before: async () => {
+            fees = changed;
+          },
+        },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], `Quote ${name}#${parent}.`, {
+        attachmentNames: [name],
+        fileText: () => `## ${parent}\n${fees}`,
+      });
+      expect(attachmentResults(model)).toEqual([
+        { offset: 0, text: expect.stringMatching(/^Same text.{1,100}$/) },
+        { offset: 0, text: changed },
+      ]);
+    });
+
     it.each([
       ["short section", "pricing", "A pass costs $35."],
       ["short file", undefined, "A pass costs $35."],
