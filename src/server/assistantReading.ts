@@ -207,6 +207,42 @@ export interface CaptionedPicture {
   data: Uint8Array;
 }
 
+// Only names from the attachment reader grant access. The thread's file
+// store also holds unsent uploads and web pages. Match longer names first
+// so "last draft.md" cannot also pull in "draft.md".
+export function namedAttachmentTexts(
+  message: string,
+  names: readonly string[],
+  fileText: AttachedReads["fileText"],
+  present: ReadonlySet<string>,
+): string[] {
+  const candidates = [...names, ...present]
+    .filter((name) => name && message.includes(name))
+    .sort((a, b) => b.length - a.length);
+  if (!candidates.length) return [];
+  const named = new Set<string>();
+  const quoted = /"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|“[^”\n]+”|‘[^’\n]+’/uy;
+  const end = /^(?:$|\s|[.,?!:;](?:\s|$))/u;
+  for (let at = 0; at < message.length; at++) {
+    const start = !at || /\s/u.test(message[at - 1]);
+    quoted.lastIndex = at;
+    const phrase = start ? quoted.exec(message)?.[0] : undefined;
+    const match = phrase ?? candidates.find((name) => message.startsWith(name, at));
+    if (!match) continue;
+    at += match.length - 1;
+    if (!start || !end.test(message.slice(at + 1))) continue;
+    const name = phrase ? phrase.slice(1, -1) : match;
+    if (names.includes(name) && !present.has(name)) named.add(name);
+  }
+  const texts: string[] = [];
+  for (const name of named) {
+    const text = fileText(name);
+    if (text === undefined) return [];
+    texts.push(attachedText(`Earlier thread attachment "${name}"`, text));
+  }
+  return texts;
+}
+
 /** What the user added to the turn, read before it starts, so the model never
  * has to choose to: a document whole, as read_space_file reads it, which an
  * edit to it is then based on; a folder as its list; an image with the

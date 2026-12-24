@@ -7,7 +7,9 @@ const PREVIEW_START = 160;
 const PREVIEW_END = 80;
 const MIN_PREVIEW_CHARS = 512;
 const MIN_SAVING = 2_000;
-// Roughly one more model call with the chat instructions and tools.
+// An attachment can be named on the first follow-up. A previewed web
+// result has at least four newer replies to replay on a second call.
+const MAX_ESTIMATED_ATTACHMENT_TOKENS = 1_350;
 const MAX_ESTIMATED_WEB_TOKENS = 2_200;
 
 function previewOf(text: string, read: string) {
@@ -38,31 +40,30 @@ interface WebPreview {
   preview: string;
 }
 
-function selectWebPreviews(candidates: WebPreview[], request: string) {
+function selectPreviews(candidates: WebPreview[], request: string, attachments: readonly string[]) {
   const worthShortening = (rows: WebPreview[]) =>
     rows.reduce((saved, { page, preview }) => saved + page.text.length - preview.length, 0) >= MIN_SAVING;
-  if (!worthShortening(candidates)) return { previews: [], stableUntil: Infinity };
-  const usual = { previews: candidates, stableUntil: Infinity };
-  const named = namedWebResults(request);
-  if (!named.size) return usual;
-  const requested = candidates.filter(({ page }) => named.has(page.number));
-  if (!requested.length) return usual;
-  const others = candidates.filter(({ page }) => !named.has(page.number));
+  const ordinary = worthShortening(candidates) ? candidates : [];
+  const usual = { previews: ordinary, stableUntil: Infinity, attachments: [] };
+  const named = ordinary.length ? namedWebResults(request) : new Set<number>();
+  if (!named.size && !attachments.length) return usual;
+  const others = ordinary.filter(({ page }) => !named.has(page.number));
   const previews = worthShortening(others) ? others : [];
 
-  // Count every page restored if the remaining previews can't pay for the
-  // tool. A partial expansion could still cost a second call. Dense tables
-  // can exceed that call's input cost even within one passage.
-  const kept = previews.length ? requested : candidates;
+  // A single model call can request all the passages together. Count the
+  // attachment blocks and every page restored if the remaining previews
+  // can't pay for the tool. Dense tables can cost more than a second call.
+  const kept = previews.length ? ordinary.filter(({ page }) => named.has(page.number)) : ordinary;
+  const limit = kept.length ? MAX_ESTIMATED_WEB_TOKENS : MAX_ESTIMATED_ATTACHMENT_TOKENS;
   let chars = 0;
   let estimated = 0;
-  for (const { page } of kept) {
-    chars += page.text.length;
+  for (const text of [...attachments, ...kept.map(({ page }) => page.text)]) {
+    chars += text.length;
     if (chars > PASSAGE_CHARS) return usual;
-    estimated += page.text.match(/\p{Lu}?\p{Ll}+|\d{1,3}|\S/gu)?.length ?? 0;
-    if (estimated > MAX_ESTIMATED_WEB_TOKENS) return usual;
+    estimated += text.match(/\p{Lu}?\p{Ll}+|\d{1,3}|\S/gu)?.length ?? 0;
+    if (estimated > limit) return usual;
   }
-  return { previews, stableUntil: kept[0].page.index };
+  return { previews, stableUntil: kept[0]?.page.index ?? Infinity, attachments };
 }
 
 // Keep user instructions and the notes appended to each reply verbatim.
@@ -72,6 +73,7 @@ export function compactHistory(
   noteStarts?: ReadonlyMap<number, number>,
   pages?: ReadonlyMap<string, WebResult>,
   request = "",
+  namedAttachments: readonly string[] = [],
 ) {
   const messages = history.slice();
   const replies = new Map<number, string>();
@@ -120,7 +122,7 @@ export function compactHistory(
   }
   // Replace right to left so earlier offsets in the same message stay
   // valid. A live read may refer only to results still shown in full.
-  const { previews, stableUntil } = selectWebPreviews(candidates, request);
+  const { previews, stableUntil, attachments } = selectPreviews(candidates, request, namedAttachments);
   for (const { key, page, preview } of previews.reverse()) {
     const { index, start, text, number } = page;
     const { content } = messages[index];
@@ -135,7 +137,14 @@ export function compactHistory(
   // pending reply batch and any result kept for this request alone.
   const boundary = Math.min(stableUntil, pending[0]?.index ?? Infinity);
   const lastPreview = messages.findLastIndex((entry, index) => index < boundary && entry !== history[index]);
-  return { messages, replies, lastPreview: lastPreview < 0 ? undefined : lastPreview, webResults, fullPages };
+  return {
+    messages,
+    replies,
+    lastPreview: lastPreview < 0 ? undefined : lastPreview,
+    webResults,
+    fullPages,
+    attachments,
+  };
 }
 
 export function replyPassage(

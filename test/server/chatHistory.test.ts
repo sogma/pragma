@@ -98,6 +98,29 @@ it("keeps oversized or token-dense results on demand even when named", () => {
   expect(compact(table).webResults.get(1)).toBe(wholePageText(page, table));
 });
 
+it("shares one expansion budget across named attachments and web results", () => {
+  const { history, inHistory } = webHistory([page], "a".repeat(4_000));
+  const compact = (texts: string[]) =>
+    compactHistory(history, undefined, inHistory, "Compare web result 1 and draft.md.", texts);
+  const small = ["draft.md", "b".repeat(3_000)];
+  const fits = compact(small);
+  expect(fits.attachments).toEqual(small);
+  expect(fits.webResults.size).toBe(0);
+  for (const extra of ["c".repeat(1_000), "1,2,3,".repeat(500)]) {
+    const over = compact([...small, extra]);
+    expect(over.attachments).toEqual([]);
+    expect(over.webResults.size).toBe(1);
+  }
+});
+
+it("keeps expensive attachment requests on demand even in short threads", () => {
+  const compact = (texts: string[]) => compactHistory([], undefined, undefined, "Read both files.", texts);
+  const short = ["Short notes.", "More notes."];
+  expect(compact(short).attachments).toEqual(short);
+  expect(compact(["a".repeat(4_000), "b".repeat(4_001)]).attachments).toEqual([]);
+  expect(compact(["1,2,3,".repeat(250)]).attachments).toEqual([]);
+});
+
 it("includes the original answer and headings for a named result without adding the rest of the page", () => {
   const source = "## Price\n\nUnquoted source. ".repeat(500);
   const answer = { ...page, query: "cost", answer: "The price is $9. ".repeat(160) };

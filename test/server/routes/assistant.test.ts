@@ -401,6 +401,16 @@ describe("reading earlier chat attachments", () => {
       expect(JSON.stringify(first.doStreamCalls[0].prompt)).toContain(body);
       expect(first.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain("read_chat_attachment");
 
+      const named = answering("Seen again.");
+      await ask(app, thread, "Quote notes.md.", named);
+      const call = named.doStreamCalls[0];
+      expect(call.prompt.at(-1)).toMatchObject({
+        role: "user",
+        content: [{ text: expect.stringContaining(`<attached>\n${body}\n</attached>`) }],
+      });
+      expect(JSON.stringify(call.prompt.slice(0, -1))).not.toContain(body);
+      expect(call.tools?.map((tool) => tool.name)).not.toContain("read_chat_attachment");
+
       const followUp = scriptedAssistant([read("notes.md")]);
       await ask(app, thread, "What was the first word?", followUp);
       const { prompt, tools } = followUp.doStreamCalls[0];
@@ -567,7 +577,9 @@ describe("reading earlier chat attachments", () => {
     expect(result.readPages).toMatchObject([{ file: "Plans.md" }]);
 
     const followUp = scriptedAssistant([read("other.md"), read("unsent.md"), read("Plans.md")]);
-    await ask(app, thread, "Read them again.", followUp);
+    await ask(app, thread, "Read other.md, unsent.md and Plans.md.", followUp);
+    const current = JSON.stringify(followUp.doStreamCalls[0].prompt.at(-1));
+    expect(current).not.toMatch(/Other thread\.|Unsent draft\.|Web page\.|Shared with this thread\./);
     expect(followUp.doStreamCalls[0].tools?.map((tool) => tool.name)).toContain("read_chat_attachment");
     expect(followUp.doStreamCalls).toHaveLength(4);
     for (const { prompt } of followUp.doStreamCalls.slice(1)) {

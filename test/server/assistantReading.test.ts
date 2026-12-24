@@ -8,6 +8,7 @@ import type { AssistantAccess, ChatMode } from "../../src/protocol/api.ts";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
+import { namedAttachmentTexts } from "../../src/server/assistantReading.ts";
 import type { EditorContext } from "../../src/server/chatHandler.ts";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import { recordCall, recordRun } from "../../src/server/generationLog.ts";
@@ -682,6 +683,37 @@ describe("what lies outside the space's files", () => {
 });
 
 describe("what the user attached", () => {
+  it("matches exact thread filenames once, including overlapping names and PDF snapshots", () => {
+    const names = ["draft.md", "last draft.md", "café (2).txt", "terms.pdf 2.md", "cost[1].csv"];
+    const fileText = vi.fn((name: string) => `Content of ${name}`);
+    const blocks = namedAttachmentTexts(
+      "What's in last draft.md, 'café (2).txt' and `terms.pdf 2.md`? Compare cost[1].csv with “last draft.md”.",
+      names,
+      fileText,
+      new Set(),
+    );
+    expect(fileText.mock.calls.flat()).toEqual(names.slice(1));
+    expect(blocks).toHaveLength(4);
+    expect(blocks[0]).toContain("<attached>\nContent of last draft.md\n</attached>");
+  });
+
+  it("ignores other names, paths and files already present before consulting the thread store", () => {
+    const fileText = vi.fn(() => "Hidden");
+    const texts = namedAttachmentTexts(
+      [
+        'DRAFT.md, "another draft.md", [[draft.md]], older-draft.md, draft.md.bak and draft.md?view=1.',
+        "archive/draft.md, archive/last draft.md, https://site.example/draft.md and C:\\archive\\draft.md.",
+        'See [doc](draft.md), https://site.example/(draft.md) and report(draft.md).txt or "archive/my draft.md".',
+        "Use terms.pdf, unsent.md, page.md, open.txt and new draft.md.",
+      ].join(" "),
+      ["draft.md", "last draft.md", "terms.pdf.md", "open.txt"],
+      fileText,
+      new Set(["open.txt", "new draft.md"]),
+    );
+    expect(texts).toEqual([]);
+    expect(fileText).not.toHaveBeenCalled();
+  });
+
   it("goes with the message as it waits for review, and a document is ready to edit", async () => {
     const poster = "Art/Poster.canvas.html";
     const canvas = (name: string) =>

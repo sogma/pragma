@@ -3007,6 +3007,47 @@ describe("runChatOn", () => {
       ]);
     });
 
+    it("supplies only the named snapshots and keeps the attachment reader for the others", async () => {
+      const files = new Map([
+        ["notes.md", "Old notes."],
+        ["terms.pdf 2.md", "## Page 1\n\nOld terms."],
+        ["other.txt", "Another file."],
+      ]);
+      const read = { name: "read_chat_attachment", input: { name: "other.txt" } };
+      const model = scripted([{ toolCall: read }, { text: "Done." }]);
+      const activity = trackActivity();
+      await runChatOn(model, spaceRoot, { view: "none" }, [], 'Compare "terms.pdf 2.md" and notes.md.', {
+        attachmentNames: [...files.keys()],
+        fileText: (name) => files.get(name),
+        activity,
+      });
+      const [first, second] = model.doStreamCalls;
+      expect(first.tools?.map((tool) => tool.name)).toContain("read_chat_attachment");
+      const text = JSON.stringify(first.prompt.at(-1));
+      expect(text).toContain("Old terms.");
+      expect(text).toContain("Old notes.");
+      expect(text).not.toContain("Another file.");
+      expect(second.prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "json", value: { text: "Another file." } } }],
+      });
+      expect(activity.read).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves an open document's namesake on demand and sends a reattached file only once", async () => {
+      const fileText = vi.fn((name: string) => (name === "note.md" ? "Old version." : "Uploaded notes."));
+      const model = scripted([{ text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Compare note.md and new.txt.", {
+        attached: [{ file: "new.txt" }],
+        attachmentNames: ["note.md", "new.txt"],
+        fileText,
+      });
+      const [call] = model.doStreamCalls;
+      expect(call.tools?.map((tool) => tool.name)).toContain("read_chat_attachment");
+      expect(fileText.mock.calls).toEqual([["new.txt"]]);
+      expect(JSON.stringify(call.prompt)).not.toContain("Old version.");
+      expect(JSON.stringify(call.prompt).split("Uploaded notes.")).toHaveLength(2);
+    });
+
     it("rereads a thread attachment and shows the passage again if its text or continuation changes", async () => {
       const name = "dates.txt";
       const first = "a".repeat(1_024);

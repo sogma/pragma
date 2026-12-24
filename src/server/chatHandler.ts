@@ -73,6 +73,7 @@ import {
   LINKS_GUIDE,
   type LinkTo,
   linksFrom,
+  namedAttachmentTexts,
   readAttached,
   SEARCH_GUIDE,
   WEB_GUIDE,
@@ -1228,7 +1229,24 @@ export async function runChatOn(
   });
   const namedReads = await skillReads.named(message);
   const systemNamed = namedReads.length > 0 ? namedSkillsSection(namedReads.map((read) => read.text)) : "";
-  const previous = compactHistory(history, noteStarts, pages?.inHistory, message);
+  // A bare filename can also mean a live document or this turn's upload.
+  // Leave those choices to the model with the original attachment reader.
+  function earlierAttachments() {
+    if (!attachmentNames.length) return [];
+    const present = new Set<string>();
+    for (const view of [shown, shownBeside, selected, ...tabs]) {
+      if (view && "filePath" in view) present.add(path.basename(view.filePath));
+    }
+    for (const each of attached) {
+      if ("file" in each) present.add(each.file);
+      else {
+        present.add(path.posix.basename(each.path));
+        if (each.text) present.add(each.text);
+      }
+    }
+    return namedAttachmentTexts(message, attachmentNames, fileText, present);
+  }
+  const previous = compactHistory(history, noteStarts, pages?.inHistory, message, earlierAttachments());
   const web = pages && readWebpageTool({ ...pages, inHistory: previous.fullPages });
 
   // An image made in this thread is the thread's, not the space's, so it is
@@ -1266,7 +1284,7 @@ export async function runChatOn(
     });
   }
 
-  if (attachmentNames.length) {
+  if (attachmentNames.length > previous.attachments.length) {
     threadTools.read_chat_attachment = tool({
       description:
         "Read a thread attachment by name and optional heading or anchor. Query is literal and case-sensitive. " +
@@ -2432,7 +2450,7 @@ export async function runChatOn(
 
   // The user's message with what they attached to it, after the history.
   function askedWith({ texts, pictures }: Awaited<ReturnType<typeof readAttached>>): ModelMessage[] {
-    const text = [message, ...texts].join("\n\n");
+    const text = [message, ...texts, ...previous.attachments].join("\n\n");
     const content = pictures.flatMap(({ caption, mediaType, data }) => [
       { type: "text" as const, text: caption },
       { type: "file" as const, mediaType, data },
