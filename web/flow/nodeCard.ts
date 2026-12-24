@@ -12,7 +12,6 @@ import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
 import { type PortValue, type PromptValue, promptOf } from "../../src/protocol/flowExecutors.ts";
-import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   affixModeOf,
   blankAsDefault,
@@ -147,6 +146,7 @@ import {
   type PathPicker,
   type PickerDeps,
   sourceIn,
+  sourceValueName,
 } from "./pickers.ts";
 import {
   attachPlaceholderSuggestions,
@@ -529,6 +529,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // getField's field list and chart's column lists, re-read whenever an edge
   // into the node changes.
   const sourceRefreshers = new Map<string, () => void>();
+  // What names a node's filter chips again when a value wired into it is
+  // renamed. Kept apart from the refreshers above, which read files, since a
+  // name changes on every key typed.
+  const chipRelabelers = new Map<string, () => void>();
+  // The name an output shows in place of its port's label, keyed as
+  // outputHandleEls.
+  const outputNames = new Map<string, string>();
   // Per node, what sets its title's tooltip to its Applet's description.
   const titleDescribers = new Map<string, (appletDescription: string | undefined) => void>();
   const chartViews = new Map<string, ChartView>();
@@ -647,6 +654,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     sourceOf: (nodeId, portId) => sourceIn(deps.graph(), nodeId, portId),
     sourceLoaded: (nodeId) => {
       for (const edge of deps.graph().edges) if (edge.source === nodeId) sourceRefreshers.get(edge.target)?.();
+    },
+    nameOutput: (nodeId, portId, name) => {
+      outputNames.set(`${nodeId}:${portId}`, name);
+      outputRenamed(nodeId);
     },
     openChipMenu: deps.menus.openChipMenu,
     remount: deps.remount,
@@ -1597,17 +1608,23 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const edge of dropped) updateOutputHandleVisibility(edge.source, edge.sourcePort);
   }
 
+  function outputRenamed(nodeId: string): void {
+    for (const edge of deps.graph().edges) if (edge.source === nodeId) chipRelabelers.get(edge.target)?.();
+  }
+
   function queryControlDeps(node: FlowNodeInstance, pins: ReadonlyMap<string, PlacedPin>): QueryControlDeps {
     sourceRefreshers.delete(node.id);
+    chipRelabelers.delete(node.id);
     return {
       persistGraph,
       pinsChanged: () => redrawPins(node, pins),
       sourceName: (portId) => {
         const source = sourceIn(deps.graph(), node.id, portId);
-        return source && nodeLabel(source.node);
+        return source && sourceValueName(source, outputNames.get(`${source.node.id}:${source.portId}`));
       },
       attachChips: (chips, relabel) => {
         sourceRefreshers.set(node.id, relabel);
+        chipRelabelers.set(node.id, relabel);
         for (const [portId, chip] of chips) {
           const pin = pins.get(portId);
           if (!pin) continue;
@@ -1830,6 +1847,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       named();
       node.config[nameKey] = input.value;
       persistGraph();
+      outputRenamed(node.id);
     });
     describePin(
       nodePorts(node).inputs.find((port) => port.id === portId),
@@ -2739,6 +2757,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       nameEl.textContent = flowNode.label || definition.label;
       describeTitle();
       persistGraph();
+      outputRenamed(flowNode.id);
       deps.onLayoutChange(flowNode.id);
     }
 
@@ -3171,6 +3190,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const port of nodePorts(flowNode).inputs) updateInputWidgetVisibility(flowNode.id, port.id);
       for (const port of nodePorts(flowNode).outputs) updateOutputHandleVisibility(flowNode.id, port.id);
       updateSourceDependents(flowNode.id);
+      outputRenamed(flowNode.id);
     },
     syncButtonIcons() {
       // A wire anywhere downstream can change a Button's automatic icon.
@@ -3290,12 +3310,21 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textboxEls.delete(nodeId);
       sourceDependentEls.delete(nodeId);
       sourceRefreshers.delete(nodeId);
+      chipRelabelers.delete(nodeId);
       slotAddRefreshers.delete(nodeId);
       frameRows.delete(nodeId);
       frameSyncers.delete(nodeId);
       titleDescribers.delete(nodeId);
       unusedSyncers.delete(nodeId);
-      for (const map of [inputWidgetEls, pathPickerEls, optionalHandleEls, outputHandleEls, missingPinEls, addPins]) {
+      for (const map of [
+        inputWidgetEls,
+        pathPickerEls,
+        optionalHandleEls,
+        outputHandleEls,
+        outputNames,
+        missingPinEls,
+        addPins,
+      ]) {
         for (const key of Array.from(map.keys())) {
           if (key.startsWith(`${nodeId}:`)) map.delete(key);
         }
@@ -3319,10 +3348,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         pathPickerEls,
         optionalHandleEls,
         outputHandleEls,
+        outputNames,
         missingPinEls,
         addPins,
         sourceDependentEls,
         sourceRefreshers,
+        chipRelabelers,
         slotAddRefreshers,
         frameRows,
         frameSyncers,

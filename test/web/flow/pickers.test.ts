@@ -67,6 +67,7 @@ function setup(overrides: Partial<PickerDeps> = {}) {
     bindExposeToggle: vi.fn(),
     sourceOf: vi.fn(() => undefined),
     sourceLoaded: vi.fn(),
+    nameOutput: vi.fn(),
     openChipMenu: vi.fn(),
     fileMissing: vi.fn(),
     layoutChanged: vi.fn(),

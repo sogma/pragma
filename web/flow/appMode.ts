@@ -638,6 +638,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
         }),
       sourceOf: (nodeId, portId) => sourceIn(deps.graph(), nodeId, portId),
       sourceLoaded: () => {},
+      nameOutput: () => {},
       openChipMenu: deps.openChipMenu,
       remount,
       // The chip says so, and the card counts it.

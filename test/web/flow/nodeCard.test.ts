@@ -3297,7 +3297,7 @@ describe("a Resolve References card", () => {
     const cutoff = { ...wire, id: "filter", source: "numberToText-1", targetPort: "filter_3" };
     graph.edges.push(cutoff);
     cards.updateSourceDependents(refs.id);
-    expect(chip.textContent).toBe("Scene is at most from Shot");
+    expect(chip.textContent).toBe("Scene is at most Shot");
     chip.click();
     const property = document.querySelector(".class-popover .class-filter-property") as HTMLInputElement;
     property.value = "due";
@@ -3314,7 +3314,7 @@ describe("a Resolve References card", () => {
     Object.assign(refs.config, { sortBy: "due", sortOrder: "desc", limit: "2" });
     const next = cards.build(refs);
     await flush();
-    expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before from Shot");
+    expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before Shot");
     const { includeChildren: _on, ...kept } = refs.config;
     variants(next).click();
     expect(refs.config).toEqual(kept);
@@ -3755,7 +3755,7 @@ describe("a Load Class card", () => {
     const chips = [...el.querySelectorAll<HTMLElement>(".flow-class-filter")];
     expect(chips.map((chip) => chip.textContent)).toEqual([
       "Folder is within characters/Lina",
-      "Scene is at most from Scene",
+      "Scene is at most Scene",
     ]);
     expect(chips.map((chip) => chip.parentElement?.querySelector<HTMLElement>(".handle")?.dataset.handleid)).toEqual([
       "filter_1",
@@ -3773,6 +3773,115 @@ describe("a Load Class card", () => {
     expect((el.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement).value).toBe("scene");
     expect((el.querySelector('input[aria-label="Limit"]') as HTMLInputElement).value).toBe("1");
     el.remove();
+  });
+
+  // A Load Class with one line, "Scene is at most", wired from `source`.
+  const wiredFrom = async (source: FlowNodeInstance, sourcePort: string, test = "at-most") => {
+    const wire = { id: "e1", source: source.id, sourcePort, target: "loadClass-1", targetPort: "filter_3" };
+    const made = setup([wire]);
+    vi.mocked(made.deps.classRows).mockResolvedValue(answer);
+    vi.mocked(made.deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "scene_no", label: "Scene number", type: "text" }],
+      rows: [{ id: "r1", values: { scene_no: "145" } }],
+    } as never);
+    const flowNode = node("loadClass", { ...config(), filters: [{ id: 3, property: "scene", test, values: [] }] });
+    made.graph.nodes.push(source, flowNode);
+    const el = made.cards.build(flowNode);
+    const chip = el.querySelector(".flow-class-filter") as HTMLButtonElement;
+    await flush();
+    return { ...made, el, chip };
+  };
+
+  it.each([
+    [
+      "the name given a For Each End value",
+      node("forEachEnd", { value2Name: "scene number", value2Collect: "last" }),
+      "list_2",
+      "scene number",
+    ],
+    [
+      "the node, for a For Each End value with no name",
+      node("forEachEnd", { value2Collect: "last" }),
+      "list_2",
+      "For Each End",
+    ],
+    ["the pin, of a node with several", node("loadNote", {}, { label: "Shot" }), "title", "title"],
+    ["the node, when it has one pin", node("text", {}, { label: "Shot" }), "text", "Shot"],
+    ["the node, for a Prompt's text", node("prompt", {}, { label: "Shot" }), "text", "Shot"],
+    ["the node, for a Generate Text's text", node("generateText", {}, { label: "Shot" }), "text", "Shot"],
+  ])("names a wired filter's value by %s", async (_by, source, port, name) => {
+    const { chip } = await wiredFrom(source, port);
+    expect(chip.textContent).toBe(`Scene is at most ${name}`);
+  });
+
+  it.each([
+    ["a Load Row's pick", node("loadRow", { tablePath: "t.table.html" }), "selected"],
+    ["a Load Random Row's pick", node("loadRandomRow", { tablePath: "t.table.html" }), "selected"],
+  ])("names %s by the column its pin shows", async (_what, source, port) => {
+    const { cards, chip } = await wiredFrom(source, port);
+    expect(chip.textContent).toBe("Scene is at most selected");
+    cards.build(source);
+    await flush();
+    expect(chip.textContent).toBe("Scene is at most Scene number");
+  });
+
+  it("names a Get Field's field by its column, and follows another pick", async () => {
+    const source = node("getField", { field1Key: "scene_no" });
+    const { cards, graph, chip } = await wiredFrom(source, "field_1");
+    expect(chip.textContent).toBe("Scene is at most scene_no");
+    graph.nodes.push(node("loadRow", { tablePath: "t.table.html" }));
+    graph.edges.push({ id: "e2", source: "loadRow-1", sourcePort: "row", target: source.id, targetPort: "object" });
+    const card = cards.build(source);
+    await flush();
+    expect(chip.textContent).toBe("Scene is at most Scene number");
+    const select = card.querySelector(".flow-field-key select") as HTMLSelectElement;
+    select.value = "";
+    select.append(Object.assign(document.createElement("option"), { value: "act" }));
+    select.value = "act";
+    select.dispatchEvent(new Event("change"));
+    expect(chip.textContent).toBe("Scene is at most act");
+  });
+
+  it("follows a For Each End value's name as it is typed, and a node's once it is renamed", async () => {
+    const source = node("forEachEnd", { value1Name: "scene", value1Collect: "last" });
+    const { cards, deps, chip } = await wiredFrom(source, "list_1");
+    const card = cards.build(source);
+    document.body.appendChild(card);
+    const field = card.querySelector(".flow-variable-name-input") as HTMLInputElement;
+    const type = (value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    type("scene number");
+    expect(chip.textContent).toBe("Scene is at most scene number");
+    type("");
+    expect(chip.textContent).toBe("Scene is at most For Each End");
+
+    contextMenuOn(card.querySelector(".flow-node-title") as HTMLElement);
+    const startRename = vi.mocked(deps.menus.openNodeMenu).mock.calls[0][3] as () => void;
+    startRename();
+    const title = card.querySelector(".flow-node-name-input") as HTMLInputElement;
+    title.value = "Shots";
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(chip.textContent).toBe("Scene is at most Shots");
+    card.remove();
+  });
+
+  it("says where a wired value is from in the filter editor, and leaves it off a test that takes none", async () => {
+    const source = () => node("forEachEnd", { value1Name: "scene number", value1Collect: "last" });
+    const { el, chip } = await wiredFrom(source(), "list_1");
+    document.body.appendChild(el);
+    chip.click();
+    const values = document.querySelector(".class-popover .class-filter-values") as HTMLInputElement;
+    expect(values.value).toBe("from scene number");
+    expect(values.readOnly).toBe(true);
+    await flush();
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    el.remove();
+
+    expect((await wiredFrom(source(), "list_1", "empty")).chip.textContent).toBe("Scene is empty");
   });
 
   it("adds a line in the filter editor, and draws the card again on closing", async () => {

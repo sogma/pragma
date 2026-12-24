@@ -11,8 +11,9 @@
 import type { ClipFacts } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
+import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
-import type { FieldSlots } from "../../src/protocol/flowSlots.ts";
+import { type FieldSlots, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
 import {
@@ -104,6 +105,9 @@ export interface PickerDeps {
   // A loader read its document, so the nodes it feeds re-read their field
   // lists — after a first grant, or a drop of a new table.
   sourceLoaded(nodeId: string): void;
+  // The name an output shows in place of its port's label, such as the
+  // column it reads.
+  nameOutput(nodeId: string, portId: string, name: string): void;
   // A loaded chip's right-click, its target carrying what its Clear does.
   openChipMenu(clientX: number, clientY: number, target: ChipTarget): void;
   // The card drawn again from its node's config, as after a Clear.
@@ -162,6 +166,23 @@ export function sourceIn(
   const edge = graph.edges.find((e) => e.target === nodeId && e.targetPort === portId);
   const node = edge && graph.nodes.find((n) => n.id === edge.source);
   return edge && node ? { node, portId: edge.sourcePort } : undefined;
+}
+
+/** What a wire's value is called where it lands: the name the user gave its
+ * pin, else the pin's own when its node has several, else the node's. A lone
+ * pin, or one called `text`, names only its type. `shown` is the name its
+ * card shows in place of the port's label, if any. */
+export function sourceValueName({ node, portId }: { node: FlowNodeInstance; portId: string }, shown?: string): string {
+  for (const group of FLOW_NODE_REGISTRY[node.type]?.slotGroups ?? []) {
+    if (!("configKey" in group)) continue;
+    const slot = slotNumbers(group).find((each) => slotPins(group, each).output === portId);
+    if (slot === undefined) continue;
+    const name = node.config[group.configKey(slot)];
+    return shown || (typeof name === "string" && name.trim()) || nodeLabel(node);
+  }
+  const { outputs } = nodePorts(node);
+  const port = outputs.length > 1 ? outputs.find((each) => each.id === portId) : undefined;
+  return port && port.label !== "text" ? shown || port.label : nodeLabel(node);
 }
 
 export interface Pickers {
@@ -1197,6 +1218,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       chip: target,
       renamed: (label) => {
         selectedLabelEl.textContent = label;
+        deps.nameOutput(node.id, "selected", label);
       },
     });
 
@@ -1254,6 +1276,11 @@ export function createPickers(deps: PickerDeps): Pickers {
     // Not exposable, like tablePath: a design-time schema choice, not a
     // per-run value an App mode user would pick.
 
+    function renamed(label: string): void {
+      selectedLabelEl.textContent = label;
+      deps.nameOutput(node.id, "selected", label);
+    }
+
     // Re-reads the table at tablePath and refills the weight dropdown from
     // its integer columns, through the same capability as loadRow's read.
     async function refresh(consented = false): Promise<void> {
@@ -1262,7 +1289,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       weightSelect.replaceChildren();
       // Reset up front, so every early return below leaves the generic
       // fallback rather than a stale column name.
-      selectedLabelEl.textContent = "selected";
+      renamed("selected");
       if (!path || pathWired(node)) return;
       const granted = await deps.ensureCapability({ type: "readFile", path }, consented);
       if (!granted) return;
@@ -1271,7 +1298,7 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (result?.kind !== "table") return;
         target.setDetail(tableContentsLabel(result.columns.length, result.rows.length));
         deps.sourceLoaded(node.id);
-        if (result.columns.length > 0) selectedLabelEl.textContent = result.columns[0].label || "selected";
+        if (result.columns.length > 0) renamed(result.columns[0].label || "selected");
         const integerColumns = result.columns.filter((column) => column.type === "integer");
         if (integerColumns.length === 0) {
           if (node.config.weightColumn) {
@@ -1837,17 +1864,24 @@ export function createPickers(deps: PickerDeps): Pickers {
       return typeof value === "string" ? value : "";
     };
 
+    function named(slot: number): void {
+      const key = stored(slot);
+      deps.nameOutput(node.id, spec.portId(slot), keys?.find((each) => each.key === key)?.name ?? key);
+    }
+
     function control(slot: number): HTMLElement {
       const keyControl = createKeyControl(
         (value) => {
           node.config[spec.configKey(slot)] = value;
           deps.persistGraph();
+          named(slot);
         },
         "Field name",
         "Choose a field",
       );
       controls.set(slot, keyControl);
       keyControl.render(stored(slot), keys);
+      named(slot);
       return keyControl.el;
     }
 
@@ -1857,7 +1891,10 @@ export function createPickers(deps: PickerDeps): Pickers {
       const read = await sourceKeys(deps.sourceOf(node.id, "object"));
       if (call !== latest) return;
       keys = read;
-      for (const [slot, keyControl] of controls) keyControl.render(stored(slot), keys);
+      for (const [slot, keyControl] of controls) {
+        keyControl.render(stored(slot), keys);
+        named(slot);
+      }
     }
 
     void refresh();

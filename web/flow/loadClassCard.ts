@@ -11,7 +11,7 @@ import {
   linePortId,
   nextLineId,
 } from "../../src/protocol/loadClassNode.ts";
-import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { type FlowCapabilityDeclaration, type FlowNodeInstance, testTakesValues } from "../../src/protocol/types.ts";
 import { createFilterLines, describeRule, type FilterLine, lineValues, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
 import { type Flyout, openFlyout } from "../lib/flyout.ts";
@@ -117,11 +117,12 @@ export function createQueryControls(
     if (adding) [...body.querySelectorAll<HTMLInputElement>(".class-filter-property")].at(-1)?.focus();
   }
 
-  // A chip reads as its rule does, a wired line's value named by where it
-  // comes from; a line that says nothing yet reads as far as it goes.
+  // A chip reads as its rule does, a wired line's value by its name alone,
+  // since the pin beside it shows the wire; a line that says nothing yet
+  // reads as far as it goes.
   function chipText(line: ClassQueryLine): string {
-    const from = deps.sourceName(linePortId(line));
-    const values = from === undefined ? line.values : [`from ${from}`];
+    const from = testTakesValues(line.test) ? deps.sourceName(linePortId(line)) : undefined;
+    const values = from === undefined ? line.values : [from];
     const property = line.property.trim() || "Property";
     return describeRule({ property, test: line.test, values }, known.fields, known.types);
   }
