@@ -6,7 +6,6 @@
 //
 //   node scripts/dependency-report.mjs --dry-run   prints the body and what it would post
 
-import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -39,33 +38,36 @@ async function api(route, init = {}) {
   return res.json();
 }
 
-// npm outdated exits 1 whenever something is outdated. Without node_modules it
-// leaves out the installed version, so that comes from the lockfile.
-function npmOutdated(before) {
-  const r = spawnSync("npm", ["outdated", "--json", `--before=${before}`], { cwd: root, encoding: "utf8" });
-  if (r.status !== 0 && r.status !== 1) throw new Error(`npm outdated failed:\n${r.stderr}`);
-  return Object.entries(JSON.parse(r.stdout || "{}"));
-}
-
 const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
-const lockedVersion = (name) => lock.packages[`node_modules/${name}`]?.version;
+const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const ranges = { ...manifest.dependencies, ...manifest.devDependencies };
 
-function dueReleases(before) {
-  const due = [];
-  for (const [name, { wanted }] of npmOutdated(before)) {
-    const current = lockedVersion(name);
-    if (current && wanted && compareVersions(wanted, current) > 0) due.push({ name, current, to: wanted });
-  }
-  return due;
+// Read from the registry, never from `npm outdated`: without node_modules that
+// leaves out every development package, and it drops a package without a word
+// when no release its range allows is old enough.
+async function installedPackage([name, range]) {
+  const res = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2f")}`);
+  if (!res.ok) throw new Error(`GET ${name} from the registry: ${res.status}`);
+  const { time, versions, "dist-tags": tags } = await res.json();
+  const releases = Object.keys(versions)
+    .filter((v) => !v.includes("-") && !versions[v].deprecated && compareVersions(v, tags.latest) <= 0)
+    .map((version) => ({ version, published: Date.parse(time[version]) }))
+    .sort((a, b) => compareVersions(b.version, a.version));
+  return { name, pinned: /^\d/.test(range), current: lock.packages[`node_modules/${name}`].version, releases };
 }
 
-function dueMajors(before) {
-  const due = [];
-  for (const [name, { wanted, latest }] of npmOutdated(before)) {
-    const current = lockedVersion(name);
-    if (current && latest && wanted && compareVersions(latest, wanted) > 0) due.push({ name, current, to: latest });
-  }
-  return due;
+// What a caret range allows: below 1.0.0 a minor release can break too.
+function sameLine(a, b) {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  return x[0] === y[0] && (x[0] > 0 || x[1] === y[1]);
+}
+
+function due(packages, before, major) {
+  return packages.flatMap(({ name, pinned, current, releases }) => {
+    const best = releases.find((r) => r.published <= Date.parse(before) && sameLine(r.version, current) !== major);
+    return best && compareVersions(best.version, current) > 0 ? [{ name, pinned, current, to: best.version }] : [];
+  });
 }
 
 async function dueActions(maxPublished) {
@@ -101,8 +103,9 @@ function table(header, rows) {
 
 const weekCutoff = dateDaysAgo(7);
 const twoWeekCutoff = dateDaysAgo(14);
-const releases = dueReleases(weekCutoff);
-const majors = dueMajors(twoWeekCutoff);
+const packages = await Promise.all(Object.entries(ranges).map(installedPackage));
+const releases = due(packages, weekCutoff, false);
+const majors = due(packages, twoWeekCutoff, true);
 const actions = await dueActions(Date.now() - 7 * DAY);
 
 // A package stays one entry however many releases it moves through, so a
@@ -125,9 +128,12 @@ const sections = [
 ];
 if (entries.length === 0) sections.push("Nothing is due.");
 if (releases.length) {
+  const ranged = releases.filter((u) => !u.pinned).map((u) => u.name);
+  const pinned = releases.filter((u) => u.pinned).map((u) => u.name);
   sections.push(
     "### Patch and minor releases a week old",
-    `\`npm update --save --before=${weekCutoff}\` takes them all.`,
+    ...(ranged.length ? [`\`npm update --save --before=${weekCutoff} ${ranged.join(" ")}\` takes them.`] : []),
+    ...(pinned.length ? [`Pinned in package.json, so raised by hand: ${pinned.join(", ")}.`] : []),
     table(
       ["Package", "Now", "Due"],
       releases.map((u) => [u.name, u.current, u.to]),
