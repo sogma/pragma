@@ -87,6 +87,7 @@ export interface Flyout {
 }
 
 interface OpenFlyout {
+  anchor: HTMLElement;
   element: HTMLElement;
   close(): void;
 }
@@ -123,7 +124,7 @@ export function openFlyout(
   document.body.appendChild(element);
   positionPopover(element, anchor);
 
-  const self: OpenFlyout = { element, close };
+  const self: OpenFlyout = { anchor, element, close };
   // A popover opened from inside it is part of its use, as its anchor is.
   const holds = (target: Node): boolean =>
     element.contains(target) ||
@@ -165,8 +166,18 @@ export function openFlyout(
   return { element, close, reposition: () => positionPopover(element, anchor) };
 }
 
+/** Closes the topmost popover where they were opened from inside `host`, as
+ * a dialog's folder list is, and says whether it did. One opened before the
+ * dialog, behind it, is left alone. */
+export function closeFlyoutFrom(host: Element): boolean {
+  if (!stack[0] || !host.contains(stack[0].anchor)) return false;
+  stack.at(-1)?.close();
+  return true;
+}
+
 /** Escape closes the topmost popover wherever focus is: below a dialog and
- * a menu, which claim it first, and above a pane's own transient. */
+ * a menu, which claim it first, and above a pane's own transient. A dialog
+ * passes it on to a popover of its own. */
 export function registerFlyoutEscape(commands: CommandRegistry, keybindings: KeybindingRegistry): void {
   commands.register({
     id: "flyout.close",

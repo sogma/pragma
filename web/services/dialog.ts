@@ -10,6 +10,7 @@ import type { EntryIcon } from "../core/paths.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
 import { easeResize } from "../lib/easeResize.ts";
+import { closeFlyoutFrom } from "../lib/flyout.ts";
 import { createOutcomeLine, type OutcomeLine } from "../lib/outcomeLine.ts";
 import { createSpaceIcon } from "../lib/spaceIcon.ts";
 import type { CommandRegistry } from "./commands.ts";
@@ -281,19 +282,21 @@ export function dialogsOver(dialog: DialogService, host: HTMLElement): DialogSer
 export function createDialogService(root: HTMLElement = document.body, deps?: DialogServiceDeps): DialogService {
   interface Entry {
     options: DialogOptions;
+    panel: HTMLElement;
     close(): void;
   }
   const stack: Entry[] = [];
 
   function escapeTopmost(): void {
     const top = stack[stack.length - 1];
-    if (!top) return;
+    if (!top || closeFlyoutFrom(top.panel)) return;
     if (top.options.onEscape?.()) return;
     top.close();
   }
 
   // A dialog outranks every other Escape claimant — a menu, a popover, a
-  // pane's selection — since it is modal.
+  // pane's selection — since it is modal. A popover opened from inside it is
+  // over it, so that one closes first.
   if (deps) {
     deps.commands.register({
       id: "dialog.escape",
@@ -361,6 +364,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
 
     const entry: Entry = {
       options,
+      panel,
       close() {
         if (!isOpen) return;
         isOpen = false;

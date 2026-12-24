@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import type { Disposable } from "../../../web/lib/disposable.ts";
+import { openFlyout } from "../../../web/lib/flyout.ts";
 import { createCommands } from "../../../web/services/commands.ts";
 import { createDialogService, type DialogIcon, dialogsOver } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
@@ -544,6 +545,40 @@ describe("dialog service", () => {
         const id = handle.panel.getAttribute("aria-labelledby") ?? "";
         expect(document.getElementById(id)?.textContent).toBe(name);
       }
+    });
+
+    it("Escape closes a popover opened from inside the dialog before the dialog, and hands focus back", async () => {
+      const dialog = service();
+      const field = document.createElement("button");
+      const onEscape = vi.fn(() => false);
+      const handle = dialog.open({ title: "Export", content: field, onEscape });
+      const list = document.createElement("div");
+      const search = document.createElement("input");
+      list.append(search);
+      openFlyout(field, list);
+      search.focus();
+
+      pressEscape();
+      expect(list.isConnected).toBe(false);
+      expect(handle.panel.isConnected).toBe(true);
+      expect(document.activeElement).toBe(field);
+      expect(onEscape).not.toHaveBeenCalled();
+
+      pressEscape();
+      expect(onEscape).toHaveBeenCalledOnce();
+      expect(handle.panel.isConnected).toBe(false);
+    });
+
+    it("Escape closes the dialog, not a popover left open behind it", () => {
+      const behind = document.createElement("button");
+      document.body.append(behind);
+      const flyout = openFlyout(behind, document.createElement("div"));
+      const handle = service().open({ title: "Delete?", content: document.createElement("div") });
+
+      pressEscape();
+      expect(handle.panel.isConnected).toBe(false);
+      expect(flyout.element.isConnected).toBe(true);
+      flyout.close();
     });
 
     it("Escape addresses the topmost dialog only, and one that handles Escape itself stays open", () => {

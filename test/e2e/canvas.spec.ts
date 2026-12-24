@@ -543,6 +543,12 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   // The name is taken in the canvas's folder, which a download never reaches.
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Export…" }).click();
+  const folders = page.getByRole("dialog", { name: "Choose a folder" });
+  await dialog.locator(".folder-field").click();
+  await expect(folders).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(folders).toHaveCount(0);
+  await expect(dialog.locator(".folder-field")).toBeFocused();
   await dialog.getByRole("button", { name: "This device" }).click();
   await expect(dialog.locator(".folder-field")).toBeHidden();
   const downloading = page.waitForEvent("download");

@@ -261,7 +261,8 @@ describe("a popover's Escape", () => {
   });
 
   // A dialog's Escape weighs 200 and a menu's 100: whichever is open over a
-  // popover takes the key before it.
+  // popover takes the key before it. A dialog hands it to a popover opened
+  // from inside it (services/dialog.test.ts).
   it("leaves the key to a surface over it that claims Escape first", async () => {
     const { commands, keybindings, attached } = dispatcher();
     const closeMenu = vi.fn();
