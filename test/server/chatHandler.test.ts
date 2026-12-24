@@ -173,6 +173,27 @@ describe("runChatOn", () => {
     expect(offeredTools(onFolder)).not.toContain("edit_current_document");
   });
 
+  it.each(["suggesting", "editing"] as const)(
+    "keeps the edit tools' read and review guidance in %s mode",
+    async (mode) => {
+      const model = scripted([{ text: "ok" }]);
+      await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", { mode });
+      const description = (name: string) => {
+        const offered = model.doStreamCalls[0].tools?.find((each) => each.name === name);
+        return offered && "description" in offered ? offered.description : undefined;
+      };
+      for (const name of ["propose_edits", "propose_edit_file"]) {
+        expect(description(name)).toContain("read_space_file");
+        expect(description(name)).toContain("no section");
+        expect(description(name)).toContain(mode === "editing" ? "AGENTS.md" : "until the user accepts");
+      }
+      expect(description("propose_edits")).toContain("read_current_document");
+      expect(description("propose_edit_file")).toContain("edit_current_document");
+      expect(description("edit_current_document")).toContain("propose_edits");
+      expect(description("propose_image")).toContain("@image_1");
+    },
+  );
+
   it("reads web pages in every mode, and returns what it read and what it asked the user for", async () => {
     const counted = vi.fn();
     const kept = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1 };

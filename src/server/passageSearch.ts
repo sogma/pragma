@@ -9,13 +9,12 @@ import { createPathIndex, resolveWrittenPath } from "../protocol/pathIndex.ts";
 import { dirnameOf } from "../protocol/rootedPath.ts";
 
 export const PASSAGE_DESCRIPTION =
-  "Find earlier writing about a question or passage. Ranks Markdown notes by shared words and shows each note's " +
-  "best section, then possible references from other matching notes. Read the note to check the context. " +
-  "Different wording can miss a match. An empty search does not establish that an idea is new.";
+  "Rank Markdown notes by shared words. Returns each note's best section and possible references. " +
+  "Read notes for context. Different wording may hide matches, so an empty result cannot prove novelty.";
 
 export const passageInput = {
-  query: z.string().trim().min(1).describe("A question, sentence or passage to compare with the notes"),
-  folder: z.string().optional().describe("Limit the search to this space folder and its subfolders"),
+  query: z.string().trim().min(1).describe("Question or passage to match"),
+  folder: z.string().optional().describe("Space folder and its subfolders"),
 };
 
 // Preserve identifiers and decimals. Splitting "H6", "first_frame" or

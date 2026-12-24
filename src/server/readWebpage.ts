@@ -119,21 +119,12 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
 
   const read_webpage = tool({
     description:
-      "Read web pages by their links, for what answers your query. A short page comes back whole; from a longer " +
-      "one you get the passages that answer the query, or a summary when the query asks for one. Pass each link " +
-      "exactly as the user wrote it in this thread: any other link is refused, and the user is asked to add it. " +
-      "The thread keeps each page it reads, so asking again with another query reads the kept copy.",
+      "Read user-provided URLs. Other links are refused and the user is asked to add them. " +
+      "Returns short pages whole, relevant passages or a requested summary. Reuses the thread's copies.",
     inputSchema: z.object({
-      urls: z.array(z.string()).min(1).max(5).describe("The pages' links, each exactly as the user wrote it"),
-      query: z
-        .string()
-        .describe("What you need from the pages, such as the user's question; ask for a summary when you want one"),
-      fresh: z
-        .boolean()
-        .optional()
-        .describe(
-          "Download the pages again instead of reading the thread's copies, when the user wants them as they are now",
-        ),
+      urls: z.array(z.string()).min(1).max(5).describe("Exact links the user wrote in this thread"),
+      query: z.string().describe("Question or summary request"),
+      fresh: z.boolean().optional().describe("Download again when the user wants current content"),
     }),
     execute: async ({ urls, query, fresh }, { abortSignal }) => {
       // One read a page, however many fragments name it, so it's kept once.

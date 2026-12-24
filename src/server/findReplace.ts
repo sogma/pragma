@@ -9,9 +9,8 @@ export const changesInput = z.array(change).min(1);
 
 /** How to write the changes, for the description of any tool taking them. */
 export const CHANGES_DESCRIPTION =
-  "Give each passage to find exactly as the document has it, punctuation, spacing and line breaks included, and " +
-  "the text to put in its place. A passage must appear once: include text around it when it doesn't, or set all to " +
-  "change every place it appears. A call's changes apply in order, all of them or none.";
+  "Match `find` exactly, including punctuation, spaces and newlines. Add context for a unique match or set `all` " +
+  "to replace every occurrence. Changes apply in order, all or none.";
 
 // Models type a straight quote or a plain space where a document has a curly
 // quote or a no-break space, so a passage is found with those alike. Each

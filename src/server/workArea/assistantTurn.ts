@@ -4,6 +4,7 @@ import type { ChatMode, ChatResponse } from "../../protocol/api.ts";
 import { isLibraryPath } from "../../protocol/rootedPath.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import { emptyTable } from "../../protocol/types.ts";
+import { CREATE_SKILL_GUIDE } from "../assistantSkills.ts";
 import { CANVAS_GUIDE } from "../canvasChange.ts";
 import type { ScreenLooks } from "../chatHandler.ts";
 import { CHANGES_DESCRIPTION } from "../findReplace.ts";
@@ -139,30 +140,25 @@ export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
           const { folders, context } = await readEditorContext(backend, thread, access, screen, notes);
           const tools: ToolSet = {};
           const canEdit = !!folders.edit?.length;
-          const place = write ? "in the space itself, right away" : "staged for review";
+          const place = write ? "immediately in the space" : "staged for review";
           if (canEdit) {
             tools.propose_create_document = tool({
-              description: `Create a new document at an unused path, ${place}. ${NEW_ENTRY_GUIDE}${
-                folders.skills
-                  ? " To add a skill, create `.agents/skills/<name>/SKILL.md`, whose frontmatter gives its `name`, the folder's, and its `description`, what it does and when to use it; then any other Markdown files it needs in that folder."
-                  : ""
-              }`,
+              description: `Create at an unused path, ${place}. ${NEW_ENTRY_GUIDE}${folders.skills ? ` ${CREATE_SKILL_GUIDE}` : ""}`,
               inputSchema: agentInputs.propose_create_document,
               execute: (input) => call({ name: "propose_create_document", arguments: input }),
             });
             tools.propose_edits = tool({
-              description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document first in this turn (read_space_file, no section).`,
+              description: `Edit passages, ${place}. First read the whole file this turn (read_space_file, no section). ${CHANGES_DESCRIPTION}`,
               inputSchema: agentInputs.propose_edits,
               execute: (input) => call({ name: "propose_edits", arguments: input }),
             });
             tools.propose_edit_file = tool({
-              description: `Replace a whole document, ${place}. First read the whole file in this turn (read_space_file, no section). Read it again after any change.`,
+              description: `Replace a whole file, ${place}. Read it in full first this turn (read_space_file, no section). Reread after every change.`,
               inputSchema: agentInputs.propose_edit_file,
               execute: (input) => call({ name: "propose_edit_file", arguments: input }),
             });
             tools.propose_image = tool({
-              description:
-                "Offer one image prompt when the user requests an image. The user decides whether to generate it.",
+              description: "Offer one image prompt on request. The user decides whether to generate.",
               inputSchema: z.strictObject({ prompt: z.string().trim().min(1) }),
               execute: async ({ prompt }) => {
                 if (proposedImage || !access()?.edit?.length) return "No new image prompt offered.";

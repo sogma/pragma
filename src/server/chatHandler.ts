@@ -77,7 +77,13 @@ import {
   SEARCH_GUIDE,
   WEB_GUIDE,
 } from "./assistantReading.ts";
-import { type AssistantSkill, assistantSkills, namedSkillsSection, skillsSection } from "./assistantSkills.ts";
+import {
+  type AssistantSkill,
+  assistantSkills,
+  CREATE_SKILL_GUIDE,
+  namedSkillsSection,
+  skillsSection,
+} from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachmentPassage, PASSAGE_CHARS } from "./chatAttachments.ts";
@@ -1197,14 +1203,9 @@ export async function runChatOn(
   if (chatImages && chatImageNames.length > 0) {
     const kept = chatImages;
     attachmentTools.look_at_chat_image = tool({
-      description:
-        "See an image generated in this thread, by the name it's kept under. Each call sends you the whole " +
-        "image, so call it only when the answer depends on what the image depicts. You see it for this " +
-        "turn alone: for a later question about what it depicts, look again.",
+      description: "View a whole thread image only when its contents matter. Look again on later turns if needed.",
       inputSchema: z.object({
-        name: z
-          .enum(chatImageNames as [string, ...string[]])
-          .describe("The image's name, as the thread's notes give it"),
+        name: z.enum(chatImageNames as [string, ...string[]]).describe("Exact thread image name"),
       }),
       execute: async ({ name }) => {
         const keptImage = await kept.read(name);
@@ -1232,8 +1233,8 @@ export async function runChatOn(
   if (attachmentNames.length) {
     attachmentTools.read_chat_attachment = tool({
       description:
-        "Read a thread attachment by name, optionally by section heading or anchor. Query is literal and case-sensitive. " +
-        "Offset counts characters from zero in the file or section. Continue at next without query.",
+        "Read a thread attachment by name and optional heading or anchor. Query is literal and case-sensitive. " +
+        "Character offsets start at zero in the file or section. Continue at next without query.",
       inputSchema: z.object({
         name: z.string(),
         section: z.string().optional(),
@@ -1390,13 +1391,10 @@ export async function runChatOn(
     const filePath = context.filePath;
     const relativePath = addressOf(spaceRoot, context);
     documentTools.read_current_document = tool({
-      description:
-        "Read the current text of the document the user has open. Omit both line numbers for " +
-        "the whole document, or pass them to read just that range — 1-based and inclusive, " +
-        "counting from the file's first line, the same numbers a selection is reported in.",
+      description: "Read the open document. Omit both bounds for the whole file. Line numbers match the selection.",
       inputSchema: z.object({
-        startLine: z.number().int().min(1).optional().describe("First line to read, 1-based and inclusive"),
-        endLine: z.number().int().min(1).optional().describe("Last line to read, 1-based and inclusive"),
+        startLine: z.number().int().min(1).optional().describe("First line, 1-based inclusive"),
+        endLine: z.number().int().min(1).optional().describe("Last line, 1-based inclusive"),
       }),
       // Goes through the shared space reader — the same doorway
       // search_space_files/read_space_file and actions use — rather than a raw
@@ -1424,21 +1422,13 @@ export async function runChatOn(
       documentTools.edit_current_document = tool({
         description:
           (editsOpen
-            ? "Replace the text of the whole document the user has open. The changes are applied in " +
-              "the user's editor as soon as you call this, and they can undo them."
-            : "Propose new text for the whole document the user has open. This writes nothing: the " +
-              "changes are shown in the user's editor, where they accept or reject each one, and " +
-              "read_current_document returns the old text until they do.") +
-          " Always read the whole " +
-          "document first — read_current_document with no line numbers — so your edit is based on " +
-          "its current contents: what you pass here replaces the entire file, so a reply built from " +
-          "only a line range would delete everything outside it. An edit before you've read it whole " +
-          "this turn is refused. A Flow, Table, Class, Applet or canvas is " +
-          `checked first: if this answers with problems, nothing was ${editing ? "changed" : "proposed"}, so fix them and call it ` +
-          "again. Call it once, with every change in it: calling it again replaces the earlier edit. To " +
-          "change only parts of the document, use propose_edits.",
+            ? "Replace the open document immediately with undo. "
+            : "Propose a full replacement in the editor. Reads return the original pending user review. ") +
+          "First call read_current_document without line numbers this turn. Include the entire file or omitted text is lost. " +
+          "Call once. Repeating replaces the previous edit. For partial changes use propose_edits. " +
+          "Validation errors block the edit. Fix and retry.",
         inputSchema: z.object({
-          newContent: z.string().describe("The complete new text of the document"),
+          newContent: z.string().describe("Complete replacement text"),
         }),
         // Recorded, never written here: the client draws it over the open
         // document, where a change reaches the buffer once the user accepts
@@ -1538,7 +1528,7 @@ export async function runChatOn(
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the user to make instead.";
-  const insideScope = scope === "" ? "" : "; one outside what this thread may change waits for the user";
+  const insideScope = scope === "" ? "" : ". Out-of-scope changes wait for approval";
   // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
   // inside the thread's folder.
@@ -1604,41 +1594,26 @@ export async function runChatOn(
   const proposeCreateDocumentTool = tool({
     description:
       (editing
-        ? "Create a new file or directory in the space. It's created as your reply reaches the user, " +
-          "who can undo it, which moves it to the Trash. Pass `content` when the new file should start " +
-          `with text (scaffolding an \`.applet.html\`, say). ${RULES_WAIT} `
-        : "Propose creating a new file or directory in the space. This creates nothing by itself: the " +
-          "user reviews the turn's proposals once you reply, and an entry is created only if they " +
-          "accept it. Pass `content` when the new file should start with text (scaffolding an " +
-          "`.applet.html`, say) so the user sees it. ") +
-      "Call it once for each file the request needs, one call at a time, a file before one that names " +
-      "it, such as a Table before the Flow that writes to it; calling it again for the same path " +
-      "replaces the earlier one. A file's folders are made with it, so propose a folder only to leave " +
-      "it empty. A Flow, Table, Class, " +
-      `Applet or canvas is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
-      "fix them and call it again. " +
-      (changesSkills
-        ? "To add a skill, create `.agents/skills/<name>/SKILL.md`, whose frontmatter gives its `name`, the " +
-          "folder's, and its `description`, what it does and when to use it; then any other Markdown files it " +
-          "needs in that folder. "
-        : "") +
-      (editing
-        ? "Once you've made every change, say in your reply what you created and why."
-        : "Once you've proposed every change, say in your reply what you're proposing and why. Never " +
-          "tell the user something was created until they've accepted it."),
+        ? `Create a file or directory when the reply arrives. Undo moves it to Trash. ${RULES_WAIT} `
+        : "Propose a new file or directory. Report it as proposed until the user accepts. ") +
+      "Call sequentially, dependencies first. Repeating a path replaces its proposal. Parent folders are automatic. " +
+      "Create directories only to leave them empty. Validation errors block creation. Fix and retry. " +
+      (changesSkills ? `${CREATE_SKILL_GUIDE} ` : "") +
+      "Explain what and why in your reply.",
     inputSchema: z.object({
       parentPath: z
         .string()
         .describe(
           (scope === ""
-            ? 'Space-relative directory the new entry goes in ("" for the space root)'
-            : `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} directory the new entry goes in${insideScope}`) +
-            (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
-            (changesSkills ? ", or `.agents/skills/<skill>` for a skill's Markdown file" : ""),
+            ? 'Space-relative folder ("" for root)'
+            : `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} folder`) +
+            (writesLibraries && !libraryThread ? " or writable `lib:<id>/…`" : "") +
+            (changesSkills ? " or `.agents/skills/<skill>` for Markdown" : "") +
+            insideScope,
         ),
-      name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
+      name: z.string().describe("File or directory name"),
       type: z.enum(["file", "directory"]),
-      content: z.string().optional().describe("Initial file contents. Omit for an empty file or a directory."),
+      content: z.string().optional().describe("Initial text. Omit for empty files and directories."),
     }),
     execute: async (input) => {
       const written = path.posix.join(input.parentPath.trim(), input.name.trim());
@@ -1989,58 +1964,38 @@ export async function runChatOn(
   const editedPath = z
     .string()
     .describe(
-      `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
-        (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
-        (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
+      `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} file path` +
+        (writesLibraries && !libraryThread ? " or writable `lib:<id>/…`" : "") +
+        (changesSkills ? " or `.agents/skills/<skill>/<file>`" : "") +
+        insideScope,
     );
-  // What both edit tools say after what sets them apart.
   const editRules =
-    "an edit to a file you're creating this turn changes what it's created with. A Flow, Table, Class, Applet or " +
-    "canvas is checked first: if this answers with problems, nothing was " +
-    `${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
+    " Call once per file, sequentially. Edits to pending creations update their initial text. " +
+    "Validation errors block the edit. Fix and retry. " +
     (changesSkills
-      ? "To change one of your skills, read its file whole, with read_skill or with read_space_file and its " +
-        "path, `.agents/skills/<skill>/<file>`, and give that path: only a skill's Markdown files change from chat. "
+      ? "Within skills, edit only Markdown. Read it whole via read_skill or read_space_file and use its full skill path. "
       : "") +
     (editing
-      ? "Once you've made every change, say what you changed."
-      : "Once you've proposed every change, explain what you're proposing. Never tell the user a " +
-        "file was changed until they've accepted it.");
+      ? `Edits apply on reply with undo. ${RULES_WAIT} Report what changed.`
+      : "Explain proposals. Nothing is written until the user accepts. Never claim a change beforehand.");
 
   const proposeEditsTool = tool({
     description:
-      (editing
-        ? "Change parts of an existing space file, or of the document the user has open. The new text is written " +
-          `as your reply reaches the user, who can undo it. ${RULES_WAIT} `
-        : "Propose changes to parts of an existing space file, or of the document the user has open. This writes " +
-          "nothing by itself: it shows the user the changes, over the file in their editor when it's open and for " +
-          "review with the turn's other proposals otherwise, and the file changes only if they accept. ") +
-      `${CHANGES_DESCRIPTION} Read the whole file first (read_space_file, no section, or for the open document ` +
-      "read_current_document, no line numbers): an edit to a file you haven't read whole this turn is refused. Put every change to a file in one call, one call at a time for each file; " +
-      `calling it again for the same file adds to the earlier edit, and ${editRules}`,
+      "Edit parts of a file, including the open document. First read it whole this turn with read_space_file " +
+      "(no section) or read_current_document (no line numbers). " +
+      `${CHANGES_DESCRIPTION} Repeat calls add to previous edits.${editRules}`,
     inputSchema: z.object({ path: editedPath, changes: changesInput }),
     execute: ({ path: written, changes }) => proposeFileEdit(written, { changes }),
   });
 
   const proposeEditFileTool = tool({
     description:
-      (editing
-        ? "Replace the entire contents of an existing space file that ISN'T the one the user " +
-          "currently has open (for that one, use edit_current_document). The new text is written as " +
-          `your reply reaches the user, who can undo it. ${RULES_WAIT} `
-        : "Propose replacing the entire contents of an existing space file that ISN'T the one the " +
-          "user currently has open (for that one, use edit_current_document). This writes nothing by " +
-          "itself — it shows the user the change, over the file in their editor when it's open " +
-          "beside, for review with the turn's other proposals otherwise — and the file changes only if " +
-          "they accept. ") +
-      "Use it to rewrite most of a file; to change only parts of one, use propose_edits. " +
-      "Read the whole file first (read_space_file, no section) so your replacement is a complete, " +
-      "correct new version: an edit to a file you haven't read whole this turn is refused. Call it " +
-      "once for each file the request needs changed, one call at a time; calling it again for the same " +
-      `file replaces the earlier edit, and ${editRules}`,
+      "Rewrite an existing file in full. For the open document use edit_current_document. For partial changes use propose_edits. " +
+      "First read the whole file this turn with read_space_file (no section). " +
+      `Repeat calls replace previous edits.${editRules}`,
     inputSchema: z.object({
       path: editedPath,
-      newContent: z.string().describe("The complete new text of the file"),
+      newContent: z.string().describe("Complete replacement text"),
     }),
     execute: ({ path: written, newContent }) => proposeFileEdit(written, { newContent }),
   });
@@ -2093,42 +2048,26 @@ export async function runChatOn(
   // card too rather than making it.
   const proposeImageTool = tool({
     description:
-      "Offer to generate an image the user asks for. This makes nothing by itself: it shows the user " +
-      "a card with your prompt, which they can change, where they pick the image model and the aspect " +
-      "ratio and decide whether to generate it. The image is kept with this thread, not in the space, until " +
-      "the user saves a copy. Call it at most once per turn, then say in your reply what the image is " +
-      "meant to show. Never say an image was made until the user has generated it. To make it from " +
-      "images the user has on screen, added to this thread or generated in it, a new take on one or a " +
-      "mix of several, pass them as `references`; the prompt names the first as @image_1, the second as " +
-      "@image_2 and so on, whatever the user's message called them. The user can remove references " +
-      "on the card and add others." +
+      "Offer one image card per turn only on request. Describe the intended image. The user can edit the prompt " +
+      "and references, choose model and ratio, and decide whether to generate. Never claim generation beforehand. " +
+      "Images stay in the thread until saved to the space. Number references @image_1, @image_2, etc. in prompt order " +
+      "regardless of user labels." +
       (addedPaths.length
         ? ` The pictures the user added to this thread, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
         : ""),
     inputSchema: z.object({
-      prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
-      aspectRatio: z
-        .enum(IMAGE_ASPECT_RATIOS)
-        .optional()
-        .describe('The image\'s shape, as width:height; "1:1" when omitted'),
+      prompt: z.string().describe("Image generation prompt"),
+      aspectRatio: z.enum(IMAGE_ASPECT_RATIOS).optional().describe("Width:height, default 1:1"),
       references: z
         .array(
           z.object({
-            path: z
-              .string()
-              .optional()
-              .describe("An image the user has on screen or added to this thread, by its path as named above"),
-            chatImage: z
-              .string()
-              .optional()
-              .describe("An image this thread keeps, generated in it or added from the computer, by its name"),
+            path: z.string().optional().describe("Exact path of an on-screen or attached image"),
+            chatImage: z.string().optional().describe("Thread image name, uploaded or generated"),
           }),
         )
         .max(IMAGE_REFERENCES_MAX)
         .optional()
-        .describe(
-          "Images the new one is made from, each by `path` or by `chatImage`, in the order the prompt numbers them",
-        ),
+        .describe("In prompt order, each with either path or chatImage"),
     }),
     execute: async ({ prompt, aspectRatio, references = [] }) => {
       const numbered: ChatImageReference[] = references.map((reference, at) => ({

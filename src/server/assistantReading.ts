@@ -143,14 +143,10 @@ export function createSkillReads(
   }
   const readSkill = (run: (read: () => Promise<Reading>) => Promise<string>) =>
     tool({
-      description:
-        "Read one of your skills: its SKILL.md and the list of its other files, or one of those " +
-        "files by `file`. Read a skill before doing a task it describes.",
+      description: "Read a matching skill before its task. Returns SKILL.md and a file list, or one listed file.",
       inputSchema: z.object({
-        skill: z
-          .enum(skills.map((each) => each.folder) as [string, ...string[]])
-          .describe("The skill's name, as the skills list gives it"),
-        file: z.string().optional().describe("One of the skill's other files, by the path its list gives"),
+        skill: z.enum(skills.map((each) => each.folder) as [string, ...string[]]).describe("Listed skill name"),
+        file: z.string().optional().describe("Path from the skill's file list"),
       }),
       execute: async ({ skill, file }) => {
         const listed = skills.find((each) => each.folder === skill);

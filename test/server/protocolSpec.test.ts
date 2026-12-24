@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { loadProtocolSpec, noSuchSection, parseProtocolSpec, sectionAnchors } from "../../src/server/protocolSpec.ts";
+import {
+  loadProtocolSpec,
+  noSuchSection,
+  parseProtocolSpec,
+  sectionAnchors,
+  specToolDescription,
+} from "../../src/server/protocolSpec.ts";
 
 // How a section is named and where it ends, across both docs, then the
 // shipped spec itself: the anchors the tool cites have to resolve in the real
@@ -79,6 +85,13 @@ describe("parseProtocolSpec", () => {
 });
 
 describe("the shipped spec", () => {
+  it("offers every section anchor and node category so a model can request just that part", async () => {
+    const spec = await loadProtocolSpec();
+    expect.assert(spec);
+    const menu = specToolDescription(spec).match(/[\w-]+/g);
+    expect(menu).toEqual(expect.arrayContaining([...sectionAnchors(spec), ...spec.nodeCategories]));
+  });
+
   it("resolves every anchor the tool cites", async () => {
     const spec = await loadProtocolSpec();
     const listed = spec?.parts.flatMap((part) => part.sections);

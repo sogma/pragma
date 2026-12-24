@@ -87,22 +87,16 @@ function sectionMenu(spec: ProtocolSpec): string {
 /** The spec tool's description, one wording for the assistant and MCP alike. */
 export function specToolDescription(spec: ProtocolSpec): string {
   return (
-    "Read one section of Pragma's spec: the exact file formats of Flows (.flow.html), Tables " +
-    "(.table.html), Classes (.class.html) and Applets (.applet.html), the rules every space " +
-    "document follows, and each built-in Flow node type. Read the matching section before " +
-    "writing or changing one of those files: an existing file is an example, not the format, and " +
-    "shows only the node types and fields it happens to use. Sections link to each other by " +
-    "anchor, such as (#applet-nodes); pass any such anchor to read just that section. Sections: " +
-    `${sectionMenu(spec)}. Node types, by category: ${spec.nodeCategories.join(", ")}; ` +
-    "each node type's own section is its type id, such as generateImage."
+    "Read Pragma's document rules by section or linked anchor. Before creating or editing a Flow (.flow.html), " +
+    "Table (.table.html), Class (.class.html), Applet (.applet.html) or canvas, read its format. " +
+    "For Flows also read each node type used. Examples may omit fields. " +
+    `Sections include ${sectionMenu(spec)}. Node categories include ${spec.nodeCategories.join(", ")}.`
   );
 }
 
 export const specSectionInput = z
   .string()
-  .describe(
-    'A section\'s anchor, such as "flows"; a node category, such as "text"; or a node type id, such as "templateVariables".',
-  );
+  .describe("Section anchor (flows), node category (text) or node type ID (generateImage)");
 
 export function noSuchSection(spec: ProtocolSpec, name: string): string {
   return (

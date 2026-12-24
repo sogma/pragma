@@ -353,25 +353,16 @@ export function generationsTool(
     name: "read_generations",
     title: "Read the generation log",
     description:
-      "What the space's Flows sent to their models and got back over the last 7 days, run by run, newest first: " +
-      "how each run started and ended, each generation's prompt, values, settings, files sent, reply or files " +
-      "made, warnings, errors, cost and time, and the files the run read. Use it to find why a Flow gave what it " +
-      "gave before changing it. Pass a Flow's path for its runs alone, and a node id for that node's calls." +
-      (threads
-        ? " Pass assistant as true for the assistant's own calls instead: its turns and the images it made."
-        : ""),
+      "Diagnose Flow results before editing. Read the last 7 days of runs, newest first, with triggers, outcomes, " +
+      "prompts, values, settings, files read or sent, outputs, warnings, errors, cost and duration.",
     input: {
-      flow: z.string().optional().describe("A Flow's path, as the list gives it; leave it out for every Flow"),
-      node: z.string().optional().describe("A node's id in that Flow, for its calls alone"),
-      failed: z.boolean().optional().describe("True for only runs and calls that failed"),
-      ...(threads ? { assistant: z.boolean().optional().describe("True for the assistant's own calls") } : {}),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(MOST_ENTRIES)
-        .optional()
-        .describe("How many runs, newest first; 5 if left out"),
+      flow: z.string().optional().describe("Flow path, default all Flows"),
+      node: z.string().optional().describe("Node ID within that Flow"),
+      failed: z.boolean().optional().describe("Failures only"),
+      ...(threads
+        ? { assistant: z.boolean().optional().describe("Show assistant turns and images instead of Flows") }
+        : {}),
+      limit: z.number().int().min(1).max(MOST_ENTRIES).optional().describe("Run count, default 5"),
     },
     run: async (input) => {
       if (!keepsGenerationLog(loadGlobalConfig())) return GENERATION_LOG_OFF;

@@ -37,34 +37,25 @@ export type LookItem = { text: string; image?: { mediaType: string; data: Uint8A
 
 export const lookInputs = {
   look_at_image: z.strictObject({
-    path: z.string().min(1).describe("Path of an image or canvas the user has on screen, as it's named to you"),
+    path: z.string().min(1).describe("Exact path of an on-screen image or canvas"),
   }),
   look_at_gallery: z.strictObject({
-    from: z
-      .number()
-      .int()
-      .min(1)
-      .optional()
-      .describe("The position to start from, as the folder's listing numbers its entries; 1 when omitted"),
+    from: z.number().int().min(1).optional().describe("Start position in the folder listing, default 1"),
   }),
 };
 
 export function lookAtImageDescription(gallery: boolean): string {
   return (
-    "See an image the user has on screen, or a canvas as its flattened picture, by the path it's named by. " +
-    "Each call sends you the whole image, so call it only when the answer depends on what the image depicts: " +
-    "never for what you're already told, such as its name or folder, nor for a task its content " +
-    "doesn't change. You see it for this turn alone: for a later question about what it depicts, " +
-    "look again." +
-    (gallery ? " Every image in the gallery the user is viewing counts as on screen." : "")
+    "View a whole on-screen image or flattened canvas only when the answer depends on visual content. " +
+    "Never call for known metadata. Look again on later turns if needed." +
+    (gallery ? " Images in the open gallery count as on screen." : "")
   );
 }
 
 export const LOOK_AT_GALLERY_DESCRIPTION =
-  "See the images and clips in the gallery the user is viewing, as its thumbnails (at most 512 px), " +
-  `${GALLERY_LOOK_IMAGES} at a time in the folder's order, each after its position and path. Call it ` +
-  "only when the answer depends on what they depict, and then without asking first. One turn sees at " +
-  `most ${GALLERY_TURN_IMAGES}. For one image in full detail, use look_at_image.`;
+  "View open gallery image and clip thumbnails (up to 512 px) with positions and paths in folder order. " +
+  `Limit ${GALLERY_LOOK_IMAGES} per call, ${GALLERY_TURN_IMAGES} per turn. Call only when visuals matter, without asking first. ` +
+  "Use look_at_image for full detail.";
 
 /** Whether an address names a canvas in the space, which the model is shown
  * as its flattened picture. */

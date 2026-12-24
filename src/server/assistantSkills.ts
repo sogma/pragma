@@ -31,6 +31,10 @@ export interface AssistantSkill {
  * skill by it, and the whole of it comes with SKILL.md. */
 export const LISTED_DESCRIPTION_MAX = 200;
 
+export const CREATE_SKILL_GUIDE =
+  "For a skill, create `.agents/skills/<name>/SKILL.md` first. In frontmatter, set name to the folder name " +
+  "and description to the skill's purpose and when to use it. Add supporting Markdown files there.";
+
 /** The skills the assistant is told of: the space's only once it is trusted,
  * then the user's own while the setting is on. */
 export async function assistantSkills(spaceRoot: string, trusted: boolean): Promise<AssistantSkill[]> {

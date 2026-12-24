@@ -670,42 +670,29 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // Said only where a library can be read, so a surface with none is told
   // nothing of them.
   const inLibraries = libraries.length > 0;
-  const pathInput = z
-    .string()
-    .describe(
-      `The file's path ${pathIs}, as the list and the search give it` +
-        (inLibraries ? ", or `lib:<id>/…` for a file in a library" : ""),
-    );
-  const each = [options.linkTo && "the link to name it by", options.descriptions && "its description when it has one"];
+  const pathInput = z.string().describe(`File path ${pathIs}${inLibraries ? " or `lib:<id>/…`" : ""}`);
+  const each = [options.linkTo && "links", options.descriptions && "available descriptions"];
   const extras = each.filter(Boolean).join(" and ");
-  const query = z.string().describe("The text to look for, with any `tag:name` terms");
+  const query = z.string().describe("Text and/or `tag:name` terms");
   const searchInput: z.ZodRawShape = inLibraries
     ? {
         query,
         folder: z
           .string()
           .optional()
-          .describe(
-            `A folder to search in instead, ${pathIs}, or a library's address, \`lib:<id>/\`, or a folder in one; ` +
-              "leave it out for the whole space",
-          ),
+          .describe(`Folder ${pathIs}, \`lib:<id>/\` or its subfolder. Defaults to the whole space.`),
       }
     : { query };
   const tools: SpaceTool[] = [
     {
       name: "list_space_files",
       title: "List space files",
-      description:
-        `List the ${options.folders ? "files and folders" : "files"} in ${where}, or in one folder of it, in ` +
-        `the user's order${extras ? `, each with ${extras}` : ""}.` +
-        (inLibraries ? " Pass a library's address, `lib:<id>/`, or a folder in one, to list that." : ""),
+      description: `List ${options.folders ? "files and folders" : "files"} in ${where} in user order${extras ? `, with ${extras}` : ""}.`,
       input: {
         folder: z
           .string()
           .optional()
-          .describe(
-            `A folder inside it, ${pathIs}${inLibraries ? ", or a library's address" : ""}; leave it out for the whole`,
-          ),
+          .describe(`Folder ${pathIs}${inLibraries ? ", `lib:<id>/` or its subfolder" : ""}. Omit for all.`),
       },
       run: ({ folder }) => list(folder as string | undefined),
     },
@@ -713,15 +700,11 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       name: "search_space_files",
       title: "Search the space",
       description:
-        `Search the text of the files in ${where} for a word or phrase, ignoring case, to find where ` +
-        `something is mentioned. Gives each matching line with its file${options.linkTo ? ", that file's link" : ""} ` +
-        "and line number. A `tag:name` term keeps only the files carrying that tag or one nested under it; a " +
-        "query of tags alone gives where each file writes them. Presets, such as templates, are left out" +
-        (inLibraries ? " unless the folder searched is theirs." : ": list their folder instead.") +
+        `Find exact wording in ${where}, ignoring case. Returns matching lines with file${options.linkTo ? ", link" : ""} and line number. ` +
+        "`tag:name` includes nested tags. Tags alone locate declarations. " +
         (inLibraries
-          ? " Pass a library's address as folder to search it: there it also finds the files and folders whose " +
-            "names hold the text, given with no line number, since a library is mostly pictures and video."
-          : ""),
+          ? "Presets require their folder. Library searches also match file and folder names without line numbers."
+          : "Presets are excluded. List their folder instead."),
       input: searchInput,
       run: ({ query, folder }) => search(String(query), folder as string | undefined),
     },
@@ -737,25 +720,18 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       title: "Read a space file",
       description:
         limits.file === undefined
-          ? `Read a file in ${where} by its path ${pathIs}: whole, or one section of a note, passing its heading ` +
-            "as section. A section holds its subsections."
-          : `Read a file in ${where} by its path ${pathIs}. A long note comes back as its headings, each with its ` +
-            "size: then read the sections you need, passing one as section.",
+          ? `Read a file in ${where} or a note section including subsections.`
+          : `Read a file in ${where}. Long notes return headings and sizes. Then request the sections you need.`,
       input: {
         path: pathInput,
-        section: z
-          .string()
-          .optional()
-          .describe("One of the note's headings, as its list of headings gives it; leave it out for the whole file"),
+        section: z.string().optional().describe("Note heading. Omit for the whole file."),
       },
       run: ({ path: written, section }) => readFile(String(written), section as string | undefined),
     },
     {
       name: "list_space_file_links",
       title: "List a file's links",
-      description:
-        `For a note or screenplay in ${where}: the files it links to, a screenplay's world names included, and ` +
-        "the notes that link to it.",
+      description: `List outgoing links and notes linking to a note or screenplay in ${where}. Includes screenplay world names.`,
       input: { path: pathInput },
       run: ({ path: written }) => links(String(written)),
     },
