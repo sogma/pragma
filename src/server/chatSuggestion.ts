@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../protocol/api.ts";
+import { characterBoundary } from "./chatAttachments.ts";
 import { backgroundText, type ThreadOrigin } from "./chatBackground.ts";
 
 export interface SuggestionInput extends ThreadOrigin {
@@ -15,11 +16,20 @@ const SYSTEM = [
   "Return a single dash if the task is complete, the next step is unclear, or it requires guessing a decision.",
 ].join("\n");
 
-// The request often comes first and the open question last, even in a long reply.
-function excerpt({ role, content }: ChatMessage): ChatMessage {
-  const half = 1000;
-  if (content.length > 2 * half) content = `${content.slice(0, half - 1)}…${content.slice(-half)}`.toWellFormed();
-  return { role, content };
+const LATEST_CHARS = { user: 1_200, assistant: 800 };
+
+// A short follow-up like "What else?" needs the previous exchange.
+// The request often comes first and the open question last.
+function excerpts(messages: readonly ChatMessage[]): ChatMessage[] {
+  return messages.map(({ role, content }, index) => {
+    const limit = index < messages.length - 2 ? 400 : LATEST_CHARS[role];
+    if (content.length > limit) {
+      const end = content.slice(characterBoundary(content, content.length - limit / 2));
+      const start = content.slice(0, characterBoundary(content, limit - end.length - 1));
+      content = `${start}…${end}`.toWellFormed();
+    }
+    return { role, content };
+  });
 }
 
 function suggestion(text: string): string | undefined {
@@ -40,7 +50,7 @@ export async function suggestNextPrompt(turn: SuggestionInput, signal: AbortSign
       {
         task: "Next prompt suggestion",
         system: SYSTEM,
-        content: JSON.stringify(turn.messages.map(excerpt)),
+        content: JSON.stringify(excerpts(turn.messages)),
         timeoutMs: 12_000,
       },
       signal,

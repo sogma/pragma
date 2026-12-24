@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatMessage } from "../../src/protocol/api.ts";
 import { type ModelProvider, resolveModel } from "../../src/protocol/modelProvider.ts";
 import { suggestNextPrompt } from "../../src/server/chatSuggestion.ts";
 import { recordCall } from "../../src/server/generationLog.ts";
@@ -50,17 +51,33 @@ describe("next prompt suggestions", () => {
     });
   });
 
-  it("bounds each excerpt and keeps the closing question, excluding any extra fields", async () => {
-    const messages = turn.messages.map(({ role }) => ({
+  it("gives the latest request the most room and keeps both exchanges without extra fields", async () => {
+    const messages = [...turn.messages, ...turn.messages].map(({ role }, i) => ({
       role,
-      content: `Start ${"x".repeat(5000)} End?`,
+      content: `Start ${i} ${"x".repeat(5000)} End ${i}?`,
       attached: ["hidden"],
     }));
     complete.mockResolvedValueOnce({ text: "" });
     await suggestNextPrompt({ ...turn, messages }, new AbortController().signal);
+    expect(complete).toHaveBeenCalledOnce();
+    const sent: ChatMessage[] = JSON.parse(String(complete.mock.calls[0][0].content));
+    expect(sent).toEqual(
+      messages.map(({ role }, i) => ({
+        role,
+        content: expect.stringMatching(new RegExp(`^Start ${i} x+…x+ End ${i}\\?$`)),
+      })),
+    );
+    expect(sent.map(({ content }) => content.length)).toEqual([400, 400, 1200, 800]);
+  });
+
+  it("keeps an exact-fit request and omits only whole characters from a long first reply", async () => {
+    const request = { role: "user", content: "a".repeat(1200) } as const;
+    const reply = { role: "assistant", content: `Start ${"📖".repeat(1000)} End?` } as const;
+    complete.mockResolvedValueOnce({ text: "-" });
+    await suggestNextPrompt({ ...turn, messages: [request, reply] }, new AbortController().signal);
     const sent = JSON.parse(String(complete.mock.calls[0][0].content));
-    expect(sent).toEqual(messages.map(({ role }) => ({ role, content: expect.stringMatching(/^Start x+…x+ End\?$/) })));
-    for (const message of sent) expect(message.content.length).toBeLessThanOrEqual(2000);
+    expect(sent).toEqual([request, { role: "assistant", content: expect.stringMatching(/^Start 📖+…📖+ End\?$/u) }]);
+    expect(sent[1].content.length).toBeLessThanOrEqual(800);
   });
 
   it.each([
