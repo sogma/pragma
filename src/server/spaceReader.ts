@@ -24,6 +24,7 @@ import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
 import { PASSAGE_DESCRIPTION, passageInput } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError, pathIndexOnDisk } from "./rootedFiles.ts";
@@ -69,6 +70,7 @@ export interface SpaceReaderOptions {
   /** The reads' bound, as the model is told it. */
   where: string;
   limits: ReaderLimits;
+  lineRanges?: boolean;
   /** A list shows folders, and descriptions, besides files. */
   folders?: boolean;
   descriptions?: boolean;
@@ -527,8 +529,19 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     return reply;
   }
 
-  // A file's text as read, whole or one section of a note.
-  function readText(key: string, shown: string, content: string, section: string | undefined): string {
+  type FileSelection = string | { startLine: number; endLine?: number } | undefined;
+  function readText(key: string, shown: string, content: string, section: FileSelection): string {
+    if (typeof section === "object") {
+      const { startLine, endLine } = section;
+      const text = sliceLines(content, startLine, endLine);
+      if (text === undefined) return "That line range is past the end of the document.";
+      // A bounded read must stay partial even if it spans the entire file.
+      return take(key, shown, text, {
+        start: startLine - 1,
+        end: endLine ?? Number.POSITIVE_INFINITY,
+        title: `lines ${startLine}–${endLine ?? "end"}`,
+      });
+    }
     const outline = isMarkdownFile(key) ? outlineOf(content) : undefined;
     const long = (text: string) => limits.file !== undefined && text.length > limits.file;
     if (section === undefined) {
@@ -546,7 +559,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     return take(key, shown, text, { start: part.start, end: part.end, title: part.title });
   }
 
-  async function readFile(written: string, section: string | undefined): Promise<string> {
+  async function readFile(written: string, section: FileSelection): Promise<string> {
     if (full) return FULL;
     const inLibrary = libraryPathOf(written);
     if (inLibrary === null) return noFile(written);
@@ -718,15 +731,26 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     {
       name: "read_space_file",
       title: "Read a space file",
-      description:
-        limits.file === undefined
+      description: options.lineRanges
+        ? "Read a section (heading or anchor, includes subsections) or lines (1-based inclusive). Path only for whole files."
+        : limits.file === undefined
           ? `Read a file in ${where} or a note section including subsections.`
           : `Read a file in ${where}. Long notes return headings and sizes. Then request the sections you need.`,
       input: {
         path: pathInput,
-        section: z.string().optional().describe("Note heading. Omit for the whole file."),
+        ...(options.lineRanges
+          ? { section: z.string().optional(), ...lineInputs }
+          : { section: z.string().optional().describe("Note heading. Omit for the whole file.") }),
       },
-      run: ({ path: written, section }) => readFile(String(written), section as string | undefined),
+      run: async (input) => {
+        const written = String(input.path);
+        if (!options.lineRanges || !hasLineBounds(input)) return readFile(written, input.section as string | undefined);
+        if (input.section !== undefined) return "Choose a section or a line range, not both.";
+        const startLine = Number(input.startLine ?? 1);
+        const endLine = input.endLine as number | undefined;
+        if (endLine !== undefined && endLine < startLine) return "endLine must be at least startLine.";
+        return readFile(written, { startLine, endLine });
+      },
     },
     {
       name: "list_space_file_links",

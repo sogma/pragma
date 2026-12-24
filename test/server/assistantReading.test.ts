@@ -114,6 +114,24 @@ describe("finding and reading files", () => {
     expect(fixture.backend.working().readText(plan)).toBe("rewritten");
   });
 
+  it("reads the waiting lines inclusively but needs a path-only read to edit, even after reading every line", async () => {
+    const fixture = await assistantFixture();
+    const waiting = "Opening\nJune\nJuly\nClosing";
+    await fixture.stage(plan, waiting);
+    const { answers } = await ask(fixture, [
+      call("read_space_file", { path: plan, startLine: 2, endLine: 3 }),
+      call("read_space_file", { path: plan, startLine: 1 }),
+      editFile(plan, "rewritten"),
+      readFile(plan),
+      editFile(plan, "rewritten"),
+    ]);
+    expect(answers[0]).toBe("June\nJuly");
+    expect(answers[1]).toBe(waiting);
+    expect(answers[2]).toContain("read the whole file before editing");
+    expect(answers[3]).toBe(waiting);
+    expect(answers[4]).toContain("Staged");
+  });
+
   it("reads a file it just created or changed, in the order it asked", async () => {
     const fixture = await assistantFixture();
     const { answers } = await ask(fixture, [
@@ -175,7 +193,7 @@ describe("finding and reading files", () => {
   it("reads a library the user opened to it until they close it, and changes nothing there", async () => {
     const fixture = await assistantFixture();
     const library = tempDir("pragma-reading-library-");
-    writeFileSync(path.join(library, "Bible.md"), "The tunnel shot.");
+    writeFileSync(path.join(library, "Bible.md"), "The tunnel shot.\nCut to black.");
     writeFileSync(path.join(library, "Mine.md"), hidden("The tunnel ends."));
     const give = (assistant: AssistantAccess) =>
       giveSpaceLibraries(fixture.configDir, fixture.spaceRoot, [
@@ -184,6 +202,7 @@ describe("finding and reading files", () => {
       ]);
     give("read-write");
     const bible = "lib:footage/Bible.md";
+    const opening = call("read_space_file", { path: bible, endLine: 1 });
     const { answers, instructions } = await ask(fixture, [
       readFile(bible),
       call("list_space_files", { folder: "lib:footage/" }),
@@ -191,11 +210,14 @@ describe("finding and reading files", () => {
       readFile("lib:footage/Mine.md"),
       readFile("lib:shut/Bible.md"),
       editFile(bible, "changed"),
+      opening,
+      call("read_space_file", { path: "lib:footage/Mine.md", startLine: 4 }),
       { ...readFile(bible), before: () => give("none") },
+      opening,
     ]);
     expect(instructions).toContain('- `lib:footage/` "Footage". You may read it, but not change it.');
     expect(instructions).toContain('- `lib:shut/` "Shut". You may not see it');
-    expect(answers[0]).toBe("The tunnel shot.");
+    expect(answers[0]).toBe("The tunnel shot.\nCut to black.");
     expect(answers[1]).toContain(bible);
     expect(answers[1]).not.toContain("Mine.md");
     expect(answers[2]).toContain(`${bible}:1`);
@@ -203,7 +225,10 @@ describe("finding and reading files", () => {
     expect(answers[3]).toBe("There's no file at lib:footage/Mine.md in the space.");
     expect(answers[4]).toBe("There's no file at lib:shut/Bible.md in the space.");
     expect(answers[5]).toContain("No change was made");
-    expect(answers[6]).toBe(`There's no file at ${bible} in the space.`);
+    expect(answers[6]).toBe("The tunnel shot.");
+    expect(answers[7]).toBe(answers[3]);
+    expect(answers[8]).toBe(`There's no file at ${bible} in the space.`);
+    expect(answers[9]).toBe(answers[8]);
   });
 });
 
@@ -256,6 +281,21 @@ describe("skills", () => {
     assert(grants.current);
     grants.current = { ...grants.current, skills: true };
   }
+
+  it("never counts a line request for a skill or waiting rules as a whole read for editing", async () => {
+    const fixture = await assistantFixture(files);
+    trust(fixture);
+    const rules = "Notes/AGENTS.md";
+    await fixture.stage(rules, "Waiting rules.\nKeep this.");
+    const { answers } = await ask(fixture, [
+      call("read_space_file", { path: SKILL, endLine: 1 }),
+      editFile(SKILL, files[SKILL].replace("Quokka", "Numbat")),
+      call("read_space_file", { path: rules, endLine: 1 }),
+      editFile(rules, "New rules."),
+    ]);
+    for (const at of [0, 2]) expect(answers[at]).toContain("Read skills and pending instructions with path only.");
+    for (const at of [1, 3]) expect(answers[at]).toContain("read the whole file before editing");
+  });
 
   it("are listed, read by name or address and named on the answer, in a trusted space alone", async () => {
     const fixture = await assistantFixture(files);

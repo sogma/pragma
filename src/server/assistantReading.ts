@@ -61,15 +61,15 @@ export function itsLink(linkTo: LinkTo, rootedPath: string, folder = false): str
 }
 
 /** What one list, search or file's links may hold, in characters. A search
- * shows so many lines, each held to a line. A read is never cut: the
- * assistant may rewrite a whole file, so it reads the whole of one. */
+ * shows so many lines, each held to a line. A whole-file read is never cut
+ * because a replacement must account for everything it overwrites. */
 export const CHAT_ANSWER_LIMIT = 20_000;
 const CHAT_SEARCH_MATCHES = 50;
 const CHAT_LINE_CHARS = 200;
 
 export const SEARCH_GUIDE =
   "Use search_space_files for exact wording and search_space_passages for earlier decisions. " +
-  "Check relevant notes before calling an idea new.";
+  "Check notes before calling ideas new. For focused questions prefer supplied text, sections or lines around matches.";
 
 // Names no link syntax: the links given are the format's only source.
 export const LINKS_GUIDE =
@@ -93,6 +93,7 @@ export function assistantReader(
     scope: "",
     where: "the space",
     limits: { answer: CHAT_ANSWER_LIMIT, matches: CHAT_SEARCH_MATCHES, line: CHAT_LINE_CHARS },
+    lineRanges: true,
     folders: true,
     descriptions: true,
     onList,

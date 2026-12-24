@@ -3,22 +3,11 @@ import { parseFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { type FlowEdgeInstance, isFlowFile, isFountainFile, isMarkdownFile } from "../protocol/types.ts";
+import { fileLines } from "./fileLines.ts";
 
 // A whole chapter can be selected. Name the range and let the model
 // request the document if the selection matters to this turn.
 const MAX_INLINE_SELECTION_CHARS = 2000;
-
-// Match the editor’s line endings so a CRLF still counts as one break.
-function fileLines(content: string): string[] {
-  return content.split(/\r\n?|\n/);
-}
-
-/** One inclusive, 1-based line range of a file's text. */
-export function sliceLines(content: string, startLine: number, endLine: number): string {
-  return fileLines(content)
-    .slice(startLine - 1, endLine)
-    .join("\n");
-}
 
 /** The text a selected range covers and the whole lines it spans, or
  * undefined when the range doesn't fit the file. */

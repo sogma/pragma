@@ -40,6 +40,13 @@ beforeEach(() => {
 });
 
 describe("a read with no limit", () => {
+  it("offers line bounds only to readers that request them", () => {
+    const fields = (options: Partial<SpaceReaderOptions>) =>
+      Object.keys(reader(options).tools.find((tool) => tool.name === "read_space_file")?.input ?? {});
+    expect(fields({})).toEqual(["path", "section"]);
+    expect(fields({ lineRanges: true })).toEqual(["path", "section", "startLine", "endLine"]);
+  });
+
   const look = `# Look\n\n## Lighting\n\n${"Warm light. ".repeat(3000)}\n\n## Camera\n\nWide lenses.\n`;
 
   it("hands over a long note whole, since a whole new text may be proposed from it", async () => {

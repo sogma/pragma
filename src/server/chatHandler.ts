@@ -88,11 +88,12 @@ import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex } from "./chatAttachments.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
-import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
+import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
 import { compactToolResults } from "./chatToolResults.ts";
 import { deferredChatTools } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
+import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
 import { pictureForModel } from "./imageProcessor.ts";
@@ -842,7 +843,7 @@ function projectContext({ path, content }: NearestReadme, linkTo: LinkTo): strin
   return (
     "## Project context\n\n" +
     `Preview of \`${path}\`.${itsLink(linkTo, path)}${sectionIndex(path, content)} ` +
-    "Use read_space_file for missing details, with section for a heading or without it for the whole file.\n\n" +
+    "Use read_space_file for missing details. Pass section for a heading or just path for the whole file.\n\n" +
     `${intro}\n\n[Middle omitted]\n\n${tail}`
   );
 }
@@ -1438,16 +1439,17 @@ export async function runChatOn(
     const filePath = context.filePath;
     const relativePath = addressOf(spaceRoot, context);
     documentTools.read_current_document = tool({
-      description: "Read the open document. Omit both bounds for the whole file. Line numbers match the selection.",
-      inputSchema: z.object({
-        startLine: z.number().int().min(1).optional().describe("First line, 1-based inclusive"),
-        endLine: z.number().int().min(1).optional().describe("Last line, 1-based inclusive"),
-      }),
+      description:
+        "Read lines around a selection or match (1-based, inclusive). Omit both bounds for the whole open document.",
+      inputSchema: z.object(lineInputs),
       // Goes through the shared space reader — the same doorway
       // search_space_files/read_space_file and actions use — rather than a raw
       // fs read, so this stays safe even if the tool-omission gate above this
       // block ever changes; see docs/architecture.md's Privacy section.
       execute: async ({ startLine, endLine }) => {
+        if (startLine !== undefined && endLine !== undefined && endLine < startLine) {
+          return "endLine must be at least startLine.";
+        }
         const revision = await readRevision(filePath);
         const content = await readAddressed(spaceRoot, relativePath);
         if (startLine === undefined && endLine === undefined) {
@@ -1458,8 +1460,8 @@ export async function runChatOn(
         // Named rather than returned empty: a range past the end of a file
         // the user has since shortened would otherwise read as an empty
         // document, which the model would happily "restore".
-        const range = sliceLines(content, startLine ?? 1, endLine ?? Number.MAX_SAFE_INTEGER);
-        if (!range) return "That line range is past the end of the document.";
+        const range = sliceLines(content, startLine, endLine);
+        if (range === undefined) return "That line range is past the end of the document.";
         activity?.read();
         return range;
       },
@@ -1615,6 +1617,9 @@ export async function runChatOn(
           ...each,
           run: async (input: Record<string, unknown>) => {
             const written = String(input.path ?? "").trim();
+            if (hasLineBounds(input)) {
+              return isSkillAddress(written) ? "Read skill files with path only." : each.run(input);
+            }
             const skill = isSkillAddress(written) ? await skillReads.at(written) : undefined;
             if (skill) return skill.text;
             const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
@@ -1970,7 +1975,7 @@ export async function runChatOn(
     if (!base) {
       return (
         `Nothing was ${editing ? "changed" : "proposed"}: read \`${relative}\` whole first, with ` +
-        "read_space_file and no section, so your edit is based on all of it."
+        "read_space_file and just the path, so your edit is based on all of it."
       );
     }
     const next = edited(edit, base.text);
@@ -2029,7 +2034,7 @@ export async function runChatOn(
   const proposeEditsTool = tool({
     description:
       "Edit parts of a file, including the open document. First read it whole this turn with read_space_file " +
-      "(no section) or read_current_document (no line numbers). " +
+      "(path only) or read_current_document (no line numbers). " +
       `${CHANGES_DESCRIPTION} Repeat calls add to previous edits.${editRules}`,
     inputSchema: z.object({ path: editedPath, changes: changesInput }),
     execute: ({ path: written, changes }) => proposeFileEdit(written, { changes }),
@@ -2038,7 +2043,7 @@ export async function runChatOn(
   const proposeEditFileTool = tool({
     description:
       "Rewrite an existing file in full. For the open document use edit_current_document. For partial changes use propose_edits. " +
-      "First read the whole file this turn with read_space_file (no section). " +
+      "First read the whole file this turn with read_space_file (path only). " +
       `Repeat calls replace previous edits.${editRules}`,
     inputSchema: z.object({
       path: editedPath,
@@ -2156,7 +2161,7 @@ export async function runChatOn(
   );
 
   const systemForView =
-    "You are Pragma's writing assistant. Consult other space files as needed with list_space_files and read_space_file. " +
+    "You are Pragma's writing assistant. Consult space files as needed. " +
     (context.view === "document"
       ? openDocumentIsPrivate
         ? "The open document is marked `visibility: private`. Never access its contents. Explain this if asked."
@@ -2302,6 +2307,13 @@ export async function runChatOn(
           const written = String(input.path ?? "").trim();
           return consult(async () => {
             const waiting = name === "read_space_file" ? waitingRules(written) : undefined;
+            if (
+              name === "read_space_file" &&
+              hasLineBounds(input) &&
+              (typeof waiting === "string" || isSkillAddress(written))
+            ) {
+              return { text: "Read skills and pending instructions with path only." };
+            }
             if (typeof waiting === "string") {
               return { text: `${waiting}\n\n${RULES_NOT_IN_FORCE}`, whole: { path: written, content: waiting } };
             }

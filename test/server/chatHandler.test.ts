@@ -276,7 +276,7 @@ describe("runChatOn", () => {
       };
       for (const name of ["propose_edits", "propose_edit_file"]) {
         expect(description(name)).toContain("read_space_file");
-        expect(description(name)).toContain("no section");
+        expect(description(name)).toContain("path only");
         expect(description(name)).toContain(mode === "editing" ? "AGENTS.md" : "until the user accepts");
       }
       expect(description("propose_edits")).toContain("read_current_document");
@@ -425,6 +425,47 @@ describe("runChatOn", () => {
     expect(passage).not.toContain("other.md");
     expect(toolOutput(model, 2)).toContain("read `story/notes.md` whole first");
     expect(result.changes).toBeUndefined();
+  });
+
+  it("reads only the lines around a search match in another file, including after a CRLF", async () => {
+    const file = "report.md";
+    const padding = "Other material.\r\n".repeat(500);
+    await writeFile(path.join(spaceRoot, file), `${padding}June\r\nLighthouse\r\nJuly\r\n${padding}`);
+    const model = scripted([
+      { toolCall: { name: "search_space_files", input: { query: "Lighthouse" } } },
+      { toolCall: { name: "read_space_file", input: { path: file, startLine: 501, endLine: 503 } } },
+      { text: "June and July." },
+    ]);
+    const activity = trackActivity();
+    await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "When is Lighthouse?", {
+      mode: "viewing",
+      activity,
+    });
+    expect(model.doStreamCalls[0].prompt[0].content).toContain("sections or lines around matches");
+    expect(toolOutput(model, 1)).toContain("report.md:502");
+    expect(toolOutput(model, 2)).toBe("June\nLighthouse\nJuly");
+    expect(JSON.stringify(model.doStreamCalls[2].prompt)).not.toContain("Other material.");
+    expect(activity.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects conflicting or missing lines and keeps private text out of range reads", async () => {
+    const read = (input: object) => ({ toolCall: { name: "read_space_file", input: { path: "note.md", ...input } } });
+    const activity = trackActivity();
+    const model = scripted([
+      read({ section: "Draft", endLine: 1 }),
+      read({ startLine: 4, endLine: 2 }),
+      read({ startLine: 20 }),
+      read({ path: "secret.md", startLine: 4 }),
+      read({ path: "missing.md", startLine: 4 }),
+      { text: "Done." },
+    ]);
+    await runChatOn(model, spaceRoot, { view: "none" }, [], "Find the lines.", { activity });
+    expect(toolOutput(model, 1)).toContain("section or a line range");
+    expect(toolOutput(model, 2)).toContain("endLine");
+    expect(toolOutput(model, 3)).toContain("past the end");
+    expect(toolOutput(model, 4)).toBe(toolOutput(model, 5).replace("missing.md", "secret.md"));
+    expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt)).not.toContain("hidden");
+    expect(activity.read).not.toHaveBeenCalled();
   });
 
   it("adds each module's context section after the project README", async () => {
@@ -2453,9 +2494,28 @@ describe("runChatOn", () => {
 
     expect(result.changes).toBeUndefined();
     expect(toolOutput(model, 2)).toBe(
-      "Nothing was proposed: read `other.md` whole first, with read_space_file and no section, so your " +
+      "Nothing was proposed: read `other.md` whole first, with read_space_file and just the path, so your " +
         "edit is based on all of it.",
     );
+  });
+
+  it("requires a whole read before editing even if a line range returned every character", async () => {
+    const file = "other.md";
+    const text = "Draft. ".repeat(300);
+    await writeFile(path.join(spaceRoot, file), text);
+    const edit = { toolCall: { name: "propose_edit_file", input: { path: file, newContent: "Revised." } } };
+    const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: file, startLine: 1, endLine: 1 } } },
+      edit,
+      { toolCall: { name: "read_space_file", input: { path: file } } },
+      edit,
+      { text: "Done." },
+    ]);
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Revise the draft.");
+    expect(toolOutput(model, 1)).toBe(text);
+    expect(toolOutput(model, 2)).toContain("read `other.md` whole first");
+    expect(toolOutput(model, 3)).toBe(text);
+    expect(result.changes).toMatchObject([{ kind: "edit", before: text, revision: revisionOf(text) }]);
   });
 
   // What the user added to a turn is in its message before the model

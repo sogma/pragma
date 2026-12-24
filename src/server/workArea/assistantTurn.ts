@@ -149,12 +149,12 @@ export function createAssistantTurn(deps: AssistantTurnDeps): AssistantTurn {
               execute: (input) => call({ name: "propose_create_document", arguments: input }),
             });
             tools.propose_edits = tool({
-              description: `Edit passages, ${place}. First read the whole file this turn (read_space_file, no section). ${CHANGES_DESCRIPTION}`,
+              description: `Edit passages, ${place}. First read the whole file this turn (read_space_file, path only). ${CHANGES_DESCRIPTION}`,
               inputSchema: agentInputs.propose_edits,
               execute: (input) => call({ name: "propose_edits", arguments: input }),
             });
             tools.propose_edit_file = tool({
-              description: `Replace a whole file, ${place}. Read it in full first this turn (read_space_file, no section). Reread after every change.`,
+              description: `Replace a whole file, ${place}. Read it in full first this turn (read_space_file, path only). Reread after every change.`,
               inputSchema: agentInputs.propose_edit_file,
               execute: (input) => call({ name: "propose_edit_file", arguments: input }),
             });
