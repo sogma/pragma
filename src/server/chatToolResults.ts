@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { requestedAnchor } from "../protocol/markdownSections.ts";
 import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
+import { hasLineBounds } from "./fileLines.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
 // Compact search results can fit many hits below the usual threshold.
@@ -26,17 +27,17 @@ const READS = new Set([
 ]);
 
 function readKey(name: string, input: unknown) {
-  if (PASSAGE_READS.has(name) && input && typeof input === "object" && !Array.isArray(input)) {
-    if (name === "read_chat_attachment" && "section" in input && typeof input.section === "string") {
-      const { section, ...source } = input;
-      const anchor = requestedAnchor(section);
-      // A punctuation-only heading can have an empty anchor. An empty
-      // section argument reads the whole file.
-      if (anchor) return JSON.stringify([name, passageWithDefaults(source), anchor]);
-    }
-    return JSON.stringify([name, passageWithDefaults(input)]);
+  if (!input || typeof input !== "object" || Array.isArray(input)) return JSON.stringify([name, input]);
+  const args = PASSAGE_READS.has(name) ? passageWithDefaults(input) : input;
+  const byHeading = name === "read_chat_attachment" || name === "read_space_file";
+  if (byHeading && "section" in args && typeof args.section === "string") {
+    const { section, ...source } = args;
+    const anchor = requestedAnchor(section);
+    // Keep punctuation-only headings separate from empty and omitted
+    // section arguments, which can request an entire file.
+    if (anchor && !hasLineBounds(source)) return JSON.stringify([name, source, anchor]);
   }
-  return JSON.stringify([name, input]);
+  return JSON.stringify([name, args]);
 }
 const currentDocument = readKey("read_current_document", {});
 
@@ -104,7 +105,7 @@ export function compactToolResults(
     // supplied the last full result even when another tool repeats it.
     const previous = latest.get(key);
     if (previous && isDeepStrictEqual(previous.value, output.value)) {
-      const differentInput = output.type === "json" && !isDeepStrictEqual(previous.call.input, call.input);
+      const differentInput = !isDeepStrictEqual(previous.call.input, call.input);
       return { key, output, source: previous.call.toolName, differentInput };
     }
     latest.set(key, { value: output.value, call });
@@ -133,7 +134,8 @@ export function compactToolResults(
     if (documents.attached.get(key) === output.value) {
       text = "Same text as the complete attachment for this file in the user's message.";
     } else if (source === part.toolName) {
-      const request = differentInput ? "for this passage" : "with these arguments";
+      const target = part.toolName === "read_space_file" ? "section" : "passage";
+      const request = differentInput ? `for this ${target}` : "with these arguments";
       text = `Same text as the last full response to ${part.toolName} ${request}.`;
     } else if (source) {
       text = "Same text as the last full read of the open document.";

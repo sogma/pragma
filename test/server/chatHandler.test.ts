@@ -2820,6 +2820,36 @@ describe("runChatOn", () => {
     );
   });
 
+  it("shortens equivalent section reads but needs a whole read to edit the same text", async () => {
+    const file = "other.md";
+    const target = path.join(spaceRoot, file);
+    const original = `## Pricing Details\n${"A pass costs $35. ".repeat(90).trim()}`;
+    const changed = original.replaceAll("$35", "$40");
+    await writeFile(target, original);
+    const read = (section: string) => ({ toolCall: { name: "read_space_file", input: { path: file, section } } });
+    const edit = { toolCall: { name: "propose_edit_file", input: { path: file, newContent: "Revised." } } };
+    const model = scripted([
+      read("Pricing Details"),
+      read("#pricing-details"),
+      { ...read("other.md#pricing-details"), before: () => writeFile(target, changed) },
+      { ...read("Pricing Details"), before: () => writeFile(target, original) },
+      edit,
+      { toolCall: { name: "read_space_file", input: { path: file } } },
+      edit,
+      { text: "Done." },
+    ]);
+    const activity = trackActivity();
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Revise the rates.", { activity });
+    expect(toolOutput(model, 1)).toBe(original);
+    expect(toolOutput(model, 2)).toMatch(/same text.*read_space_file.*for this section/i);
+    expect(toolOutput(model, 3)).toBe(changed);
+    expect(toolOutput(model, 4)).toBe(original);
+    expect(toolOutput(model, 5)).toContain("read `other.md` whole first");
+    expect(toolOutput(model, 6)).toBe(original);
+    expect(activity.read).toHaveBeenCalledTimes(5);
+    expect(result.changes).toMatchObject([{ kind: "edit", before: original, revision: revisionOf(original) }]);
+  });
+
   it("requires a whole read before editing even if a line range returned every character", async () => {
     const file = "other.md";
     const text = "Draft. ".repeat(300);

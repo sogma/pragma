@@ -211,6 +211,30 @@ describe("finding and reading files", () => {
     expect(fixture.backend.working().readText(plan)).toBe("rewritten");
   });
 
+  it("rechecks access to a staged section even when the model repeats it by anchor", async () => {
+    const fixture = await assistantFixture();
+    const waiting = `## Act Two\n${"The ferry leaves at noon. ".repeat(60).trim()}`;
+    await fixture.stage(plan, waiting);
+    const read = (section: string) => call("read_space_file", { path: plan, section });
+    const { answers } = await ask(fixture, [
+      read("Act Two"),
+      read(`${plan}#act-two`),
+      editFile(plan, "Rewritten."),
+      {
+        ...read("#act-two"),
+        before: () => {
+          fixture.grants.current = undefined;
+        },
+      },
+    ]);
+    expect(answers[0]).toBe(waiting);
+    expect(answers[1]).toMatch(/same text.*for this section/i);
+    expect(answers[2]).toContain("read the whole file before editing");
+    expect(answers[3]).toContain("Request refused (denied)");
+    expect(fixture.activity.read).toHaveBeenCalledTimes(2);
+    expect(fixture.backend.working().readText(plan)).toBe(waiting);
+  });
+
   it("reads the waiting lines inclusively but needs a path-only read to edit, even after reading every line", async () => {
     const fixture = await assistantFixture();
     const waiting = "Opening\nJune\nJuly\nClosing";

@@ -53,6 +53,33 @@ it("shares only whole reads of the open file in the order parallel results appea
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
+it("matches parallel space-file section aliases only for the same path and heading", () => {
+  const path = "one.md";
+  const inputs = [
+    { path, section: "Draft" },
+    { path: "two.md", section: "#draft" },
+    { path, section: "draft-1" },
+    { path, section: "" },
+    { path, section: "!!!" },
+    { path },
+    { path, startLine: 1 },
+    { section: "one.md#draft", path },
+  ];
+  const calls = inputs.map((input, index) => ({ ...call(String(index), input.path), input }));
+  const results = calls.map(result);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const original = structuredClone(messages);
+  const [, reply] = compactToolResults(messages, messages);
+  expect(reply.content).toEqual([
+    ...results.slice(0, -1),
+    { ...results.at(-1), output: { type: "text", value: expect.stringMatching(/same text.*for this section/i) } },
+  ]);
+  expect(messages).toEqual(original);
+});
+
 it("matches only the default range for the same source and literal query", () => {
   const file = { name: "notes.md", section: "Prices" };
   const search = { ...file, query: "An exact" };
