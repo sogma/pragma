@@ -3048,6 +3048,14 @@ describe("runChatOn", () => {
       expect(JSON.stringify(call.prompt).split("Uploaded notes.")).toHaveLength(2);
     });
 
+    function attachmentResults(model: MockLanguageModelV4) {
+      return model.doStreamCalls.slice(1).map(({ prompt }) => {
+        const last = prompt.at(-1);
+        const part = last?.role === "tool" ? last.content[0] : undefined;
+        return part?.type === "tool-result" && part.output.type === "json" ? part.output.value : undefined;
+      });
+    }
+
     it("rereads a thread attachment and shows the passage again if its text or continuation changes", async () => {
       const name = "dates.txt";
       const first = "a".repeat(1_024);
@@ -3068,12 +3076,7 @@ describe("runChatOn", () => {
         activity,
       });
       const reference = expect.stringMatching(/same text/i);
-      const values = model.doStreamCalls.slice(1).map(({ prompt }) => {
-        const last = prompt.at(-1);
-        const part = last?.role === "tool" ? last.content[0] : undefined;
-        return part?.type === "tool-result" && part.output.type === "json" ? part.output.value : undefined;
-      });
-      expect(values).toEqual([
+      expect(attachmentResults(model)).toEqual([
         { offset: 0, text: first },
         { offset: 0, text: reference },
         { offset: 0, text: first, next: first.length },
@@ -3081,6 +3084,86 @@ describe("runChatOn", () => {
         { offset: 0, text: reference, next: first.length },
       ]);
       expect(activity.read).toHaveBeenCalledTimes(5);
+    });
+
+    it("only refers back to the supplied section while the complete passage still matches", async () => {
+      const name = "brief.md";
+      const original = `## Pricing\n${"a".repeat(1_024)}`;
+      const changed = `## Pricing\n${"b".repeat(1_024)}`;
+      const prefix = "## Pricing\nSee ";
+      let body: string | undefined = original;
+      const read = (text: string | undefined, offset = 0) => ({
+        toolCall: {
+          name: "read_chat_attachment",
+          input: { name, section: "#pricing", offset, length: original.length },
+        },
+        before: async () => {
+          body = text;
+        },
+      });
+      const model = scripted([
+        read(original),
+        read(`${original}More`),
+        read(prefix + original, prefix.length),
+        read(changed),
+        read(original),
+        read(undefined),
+        { text: "Done." },
+      ]);
+      const activity = trackActivity();
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md#pricing.", {
+        attachmentNames: [name],
+        fileText: () => body,
+        activity,
+      });
+      const reference = expect.stringMatching(/same text.*attachment section/i);
+      expect(attachmentResults(model).slice(0, 5)).toEqual([
+        { offset: 0, text: reference },
+        { offset: 0, text: original, next: original.length },
+        { offset: prefix.length, text: original },
+        { offset: 0, text: changed },
+        { offset: 0, text: reference },
+      ]);
+      expect(model.doStreamCalls.at(-1)?.prompt.at(-1)).toMatchObject({
+        content: [{ output: { type: "error-text", value: expect.stringContaining("No readable attachment") } }],
+      });
+      expect(activity.read).toHaveBeenCalledTimes(5);
+    });
+
+    it("distinguishes identical sections by attachment name and anchor", async () => {
+      const text = `## Pricing\n${"a".repeat(1_024)}`;
+      const read = (name: string, section: string) => ({
+        toolCall: { name: "read_chat_attachment", input: { name, section } },
+      });
+      const model = scripted([
+        read("brief.md", "pricing"),
+        read("other.md", "pricing-1"),
+        read("brief.md", "pricing-1"),
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md#pricing-1.", {
+        attachmentNames: ["brief.md", "other.md"],
+        fileText: () => `${text}\n\n${text}`,
+      });
+      expect(attachmentResults(model)).toEqual([
+        { offset: 0, text },
+        { offset: 0, text },
+        { offset: 0, text: expect.stringMatching(/same text.*attachment section/i) },
+      ]);
+    });
+
+    it.each([
+      ["too short to shorten", "A pass costs $35."],
+      ["over the prompt budget", "1,2,3,".repeat(250)],
+    ])("returns the full section when it is %s", async (_, body) => {
+      const text = `## Pricing\n${body}`;
+      const input = { name: "brief.md", section: "pricing" };
+      const model = scripted([{ toolCall: { name: "read_chat_attachment", input } }, { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Quote brief.md#pricing.", {
+        attachmentNames: [input.name],
+        fileText: () => text,
+      });
+      expect(attachmentResults(model)).toEqual([{ offset: 0, text }]);
     });
 
     it("lets the model read past a PDF's initial cut by the snapshot's exact name", async () => {

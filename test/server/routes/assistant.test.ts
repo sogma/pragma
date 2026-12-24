@@ -435,23 +435,37 @@ describe("reading earlier chat attachments", () => {
     async (editorSandbox) => {
       const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
       const thread = newThreadId();
-      const pricing = "## Pricing\nA pass costs $35.\n\n### Discounts\nMembers save $5.";
+      const pricing = `## Pricing\n${"A pass costs $35. ".repeat(70)}\n\n### Discounts\nMembers save $5.`;
       const terms = "## Terms\nRefunds until May.";
       const body = `# Brief\n\n${"Earlier notes. ".repeat(800)}\n\n${pricing}\n\n${terms}`;
       await upload(app, thread, "brief.md", body);
       await ask(app, thread, "Read this.", answering("Seen."), "brief.md");
 
       const name = "read_chat_attachment";
-      const quote = scriptedAssistant([{ name, input: { name: "brief.md", section: "terms" } }]);
+      const reread = { name, input: { name: "brief.md", section: "Pricing" } };
+      const quote = scriptedAssistant([reread, reread, { name, input: { name: "brief.md", section: "terms" } }]);
       await ask(app, thread, "Quote brief.md#pricing.", quote);
-      const [first, second] = quote.doStreamCalls;
+      const [first, second, third, fourth] = quote.doStreamCalls;
       expect(first.prompt.at(-1)).toMatchObject({
         role: "user",
         content: [{ text: expect.stringContaining(`<attached>\n${pricing}\n</attached>`) }],
       });
       expect(JSON.stringify(first.prompt)).not.toMatch(/Earlier notes|Refunds until May/);
       expect(first.tools?.map((tool) => tool.name)).toContain(name);
-      expect(second.prompt.at(-1)).toMatchObject({
+      for (const { prompt } of [second, third]) {
+        expect(prompt.at(-1)).toMatchObject({
+          content: [
+            {
+              output: {
+                type: "json",
+                value: { offset: 0, text: expect.stringMatching(/same text.*attachment section/i) },
+              },
+            },
+          ],
+        });
+        expect(JSON.stringify(prompt).split("Members save $5.")).toHaveLength(2);
+      }
+      expect(fourth.prompt.at(-1)).toMatchObject({
         content: [{ output: { type: "json", value: { offset: 0, text: terms } } }],
       });
 

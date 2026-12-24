@@ -128,7 +128,7 @@ it("keeps expensive attachment requests on demand even in short threads", () => 
 it("leaves room for the reader when supplying only part of an attachment", () => {
   const file = { name: "draft.md", text: "word ".repeat(1_200) };
   expect(compactHistory([], undefined, undefined, "Read draft.md.", [file]).attachments).toEqual([file]);
-  const section = { ...file, section: "pricing" };
+  const section = { ...file, section: { anchor: "pricing", text: file.text } };
   expect(compactHistory([], undefined, undefined, "Read draft.md#pricing.", [section]).attachments).toEqual([]);
 });
 

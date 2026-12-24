@@ -32,6 +32,7 @@ import { isAssistantRulesFile, waitReasons } from "../protocol/assistantRules.ts
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
+import { requestedAnchor } from "../protocol/markdownSections.ts";
 import {
   credentialRefusal,
   noTextModelError,
@@ -91,7 +92,7 @@ import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, text
 import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
-import { compactToolResults, createDocumentReads, previewMcpResults } from "./chatToolResults.ts";
+import { compactToolResults, createDocumentReads, minRepeatChars, previewMcpResults } from "./chatToolResults.ts";
 import { chatToolSelection } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -1300,6 +1301,23 @@ export async function runChatOn(
         if (text === undefined) throw new Error("No readable attachment by that name in this thread.");
         readerActivity?.read();
         return attachmentPassage(name, text, passage);
+      },
+      toModelOutput: ({ input, output }) => {
+        const anchor = input.section && requestedAnchor(input.section);
+        // Only reference a complete section that fit in this turn's prompt.
+        // An identical prefix can have more text after it.
+        const supplied =
+          anchor &&
+          output.offset === 0 &&
+          output.next === undefined &&
+          output.text.length >= minRepeatChars("read_chat_attachment") &&
+          previous.attachments.some(
+            ({ name, section }) => name === input.name && section?.anchor === anchor && section.text === output.text,
+          );
+        return {
+          type: "json",
+          value: supplied ? { ...output, text: "Same text as the attachment section in the user's message." } : output,
+        };
       },
     });
   }
