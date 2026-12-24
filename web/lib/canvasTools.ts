@@ -167,6 +167,9 @@ export interface CanvasToolColumn {
   // Presses `tool` in the picked one's place, which stays picked: what a held
   // button does for as long as it is down. Undefined presses the picked one.
   light(tool: CanvasTool | undefined): void;
+  // Draws the Lasso's button as the Polygon lasso's while Alt makes it draw as
+  // one. Its name, menu and pick stay the Lasso's.
+  straighten(on: boolean): void;
   dispose(): void;
 }
 
@@ -229,13 +232,20 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
   element.append(...buttons.map(({ button }) => button), columnLine(), close);
 
   let lit: CanvasTool | undefined;
+  let straight = false;
+  function glyphOf(entry: ToolEntry, shape: Shape): string {
+    const { tool, lasso } = deps.state();
+    const stoodIn = straight && entry.tool === "lasso" && tool === "lasso" && lasso === "freehand";
+    return stoodIn ? "lasso-polygon" : shape.glyph;
+  }
+
   function update(): void {
     const tool = lit ?? deps.state().tool;
     for (const { entry, button } of buttons) {
       const shape = shapeIn(entry);
       const label = `${shape.name} tool`;
       button.setAttribute("aria-label", label);
-      setColumnGlyph(button, shape.glyph);
+      setColumnGlyph(button, glyphOf(entry, shape));
       button.setAttribute("aria-pressed", String(tool === entry.tool));
       if (entry.adds) button.disabled = !deps.canAdd();
       const chord = deps.shortcutFor(entry.command);
@@ -263,6 +273,10 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
     update,
     light(tool) {
       lit = tool;
+      update();
+    },
+    straighten(on) {
+      straight = on;
       update();
     },
     dispose() {

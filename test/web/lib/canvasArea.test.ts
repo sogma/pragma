@@ -10,6 +10,8 @@ afterEach(() => vi.restoreAllMocks());
 // pointer's.
 function made() {
   const changed = vi.fn();
+  const altHeld = vi.fn();
+  const waits = { lasso: false };
   const same = (x: number, y: number) => ({ x, y });
   const area = createCanvasArea({
     toCanvas: same,
@@ -17,6 +19,8 @@ function made() {
     zoom: () => 1,
     bounds: () => ({ width: 400, height: 200 }),
     changed,
+    hearsAlt: () => waits.lasso,
+    altHeld,
   });
   onTestFinished(() => area.dispose());
   const at = (type: string, x: number, y: number, more: PointerEventInit) =>
@@ -48,7 +52,7 @@ function made() {
       ?.getAttribute("d")
       ?.match(/[\d.]+ [\d.]+/g)
       ?.map((pair) => pair.split(" ").map((each) => Number(each) - 0.5));
-  return { area, changed, press, move, lift, click, key, letGoOfAlt, drawn, points };
+  return { area, changed, altHeld, waits, press, move, lift, click, key, letGoOfAlt, drawn, points };
 }
 
 describe("the Lasso", () => {
@@ -276,6 +280,45 @@ describe("the Lasso with Alt held", () => {
     expect(letGoOfAlt().defaultPrevented).toBe(true);
     expect(key("keydown", "Alt", ALT).defaultPrevented).toBe(false);
     expect(letGoOfAlt().defaultPrevented).toBe(false);
+  });
+
+  it("tells of Alt from a waiting Lasso to its letting go, once each, and of none before", () => {
+    const { altHeld, waits, click, key, letGoOfAlt } = made();
+    key("keydown", "Alt", ALT);
+    letGoOfAlt();
+    expect(altHeld).not.toHaveBeenCalled();
+
+    waits.lasso = true;
+    expect(key("keydown", "Alt", ALT).defaultPrevented).toBe(true);
+    key("keydown", "Alt", ALT);
+    expect(altHeld.mock.calls).toEqual([[true]]);
+    click(10, 10, ALT);
+    click(100, 10, ALT);
+    click(100, 100, ALT);
+    // Closed, and the next click would start straight too.
+    click(10, 10, ALT);
+    expect(altHeld).toHaveBeenCalledTimes(1);
+    expect(letGoOfAlt().defaultPrevented).toBe(true);
+    expect(altHeld.mock.calls).toEqual([[true], [false]]);
+
+    key("keydown", "Alt", ALT);
+    window.dispatchEvent(new Event("blur"));
+    expect(altHeld).toHaveBeenLastCalledWith(false);
+  });
+
+  it("tells of Alt pressed and let go partway through a drag", () => {
+    const { altHeld, press, move, lift, key, letGoOfAlt } = made();
+    press(10, 10);
+    move(50, 10);
+    expect(altHeld).not.toHaveBeenCalled();
+    key("keydown", "Alt", ALT);
+    expect(altHeld).toHaveBeenLastCalledWith(true);
+    move(90, 40, ALT);
+    letGoOfAlt();
+    expect(altHeld).toHaveBeenLastCalledWith(false);
+    move(60, 60);
+    lift(60, 60);
+    expect(altHeld).toHaveBeenCalledTimes(2);
   });
 
   it("leaves a Polygon lasso's outline open when Alt is let go", () => {

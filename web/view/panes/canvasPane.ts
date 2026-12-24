@@ -1038,6 +1038,8 @@ export function createCanvasPane(
     zoom: () => view.zoom,
     bounds: () => (isInfinite() ? undefined : canvasSize()),
     changed: () => drawReadout(),
+    hearsAlt: lassoWaits,
+    altHeld: (held) => toolColumn.straighten(held),
   });
   const ring = createBrushRing();
   stage.append(viewport, area.element, ring.element);
@@ -6282,6 +6284,15 @@ export function createCanvasPane(
     const focused = document.activeElement;
     if (!parsed || !focused || takesTyping(focused)) return false;
     return stage.contains(focused) || toolColumn.element.contains(focused);
+  }
+
+  // The Lasso is picked and the next press on the stage is its own. Picked in
+  // the column, it leaves the keyboard elsewhere, so the pointer over the
+  // stage counts too, unless text is being typed.
+  function lassoWaits(): boolean {
+    if (!parsed || tools.tool !== "lasso" || tools.lasso !== "freehand") return false;
+    const focused = document.activeElement;
+    return holdsToolKeys() || (stage.matches(":hover") && !(focused && takesTyping(focused)));
   }
 
   // The Type tool's click: on a text layer it types there, elsewhere it

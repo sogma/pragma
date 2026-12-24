@@ -954,19 +954,30 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   // draws on freehand; the button stays down.
   await tool("lasso").click();
   const line = page.locator(".editor-canvas .canvas-area-ants");
+  const icon = () =>
+    tool("lasso")
+      .locator(".toolbar-column-glyph")
+      .evaluate((glyph: HTMLElement) => glyph.style.getPropertyValue("--column-glyph"));
   const sides = async () => ((await line.getAttribute("d")) ?? "").split("L").length - 1;
   await page.mouse.move(...point(2, 4));
+  // Its button shows the Polygon lasso for as long, ahead of a press too.
+  await page.keyboard.down("Alt");
+  expect(await icon()).toBe("var(--icon-lasso-polygon)");
+  await page.keyboard.up("Alt");
+  expect(await icon()).toBe("var(--icon-lasso)");
   await page.mouse.down();
   await page.mouse.move(...point(8, 5), { steps: 4 });
   await expect(readout).toHaveText("Hold Alt for straight sides");
   const before = await sides();
   await page.keyboard.down("Alt");
   await expect(readout).toHaveText("Let go of Alt to go on freehand");
+  expect(await icon()).toBe("var(--icon-lasso-polygon)");
   await page.mouse.move(...point(12, 16), { steps: 4 });
   await page.mouse.move(...point(18, 6), { steps: 4 });
   expect(await sides()).toBe(before + 1);
   await page.keyboard.up("Alt");
   await expect(readout).toHaveText("Hold Alt for straight sides");
+  expect(await icon()).toBe("var(--icon-lasso)");
   await page.mouse.move(...point(18, 20), { steps: 4 });
   expect(await sides()).toBe(before + 5);
 

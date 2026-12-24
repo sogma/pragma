@@ -5615,6 +5615,39 @@ describe("the Tools column", () => {
     expect(said()).toBe("Selection 50 × 40 · 400 × 200");
   });
 
+  it("shows the Lasso as the Polygon lasso while Alt is held, its name and pick kept", async () => {
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const glyph = () =>
+      button(pane, "lasso")
+        ?.querySelector<HTMLElement>(".toolbar-column-glyph")
+        ?.style.getPropertyValue("--column-glyph");
+    const alt = (type: "keydown" | "keyup") =>
+      window.dispatchEvent(new KeyboardEvent(type, { key: "Alt", altKey: type === "keydown", cancelable: true }));
+    const [LASSO, POLYGON] = ["var(--icon-lasso)", "var(--icon-lasso-polygon)"];
+    stageOf(pane)?.focus();
+    alt("keydown");
+    expect(glyph()).toBe(LASSO);
+    alt("keyup");
+
+    pane.pickTool("lasso");
+    alt("keydown");
+    expect(glyph()).toBe(POLYGON);
+    expect(button(pane, "lasso")?.getAttribute("aria-label")).toBe("Lasso tool");
+    alt("keyup");
+    expect(glyph()).toBe(LASSO);
+
+    // Another tool picked with Alt still down.
+    alt("keydown");
+    pane.pickTool("marquee");
+    expect(glyph()).toBe(LASSO);
+    alt("keyup");
+    pane.pickTool("lasso", "polygon");
+    alt("keydown");
+    alt("keyup");
+    expect(glyph()).toBe(POLYGON);
+  });
+
   it("opens shut for a tool picked by its key, and shut again leaves Move", async () => {
     const { open, pane, deps, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();

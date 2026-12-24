@@ -24,6 +24,10 @@ export interface CanvasAreaDeps {
   bounds(): { width: number; height: number } | undefined;
   // The area, or an outline under way, changed.
   changed(): void;
+  // Whether the Lasso waits for a press, which Alt would start straight.
+  hearsAlt(): boolean;
+  // Alt went down for the Lasso, or was let go.
+  altHeld(held: boolean): void;
 }
 
 export interface CanvasArea {
@@ -198,22 +202,21 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   // Alt let go with the button down goes on freehand from that side's end;
   // with it up, the outline closes.
   function freehand(event: PointerEvent): void {
-    watchAlt();
     let last = { x: event.clientX, y: event.clientY };
     drag(
       event,
       (moveEvent) => {
-        straighten(moveEvent.altKey);
+        holdAlt(moveEvent.altKey);
         if (!outline || outline.side) return;
         if (Math.hypot(moveEvent.clientX - last.x, moveEvent.clientY - last.y) < STEP) return;
         last = { x: moveEvent.clientX, y: moveEvent.clientY };
         outline.points.push(pointOf(moveEvent));
         redraw();
       },
-      (dragged, alt) => {
-        straighten(alt);
-        if (!alt) {
-          unwatchAlt?.();
+      (dragged, held) => {
+        straighten(held);
+        holdAlt(held);
+        if (!held) {
           finish();
           return;
         }
@@ -237,48 +240,42 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     deps.changed();
   }
 
+  // Alt down, from a press on the canvas or while the Lasso waits for one.
+  let alt = false;
+  function holdAlt(on: boolean): void {
+    if (alt === on) return;
+    alt = on;
+    if (on || stopDrag) straighten(on);
+    else if (outline?.tool === "freehand") finish();
+    deps.altHeld(on);
+  }
+
   // Another window taking the keyboard counts as letting go of Alt, since the
   // key's own event goes there.
   //
   // On Windows, Alt pressed and let go moves focus to the browser's menu, so
   // both events are held back until the key is up, even once a click on the
   // first point has closed the outline.
-  let unwatchAlt: (() => void) | undefined;
-  function watchAlt(): void {
-    if (unwatchAlt) return;
-    const letGo = () => {
-      if (stopDrag) {
-        straighten(false);
-        return;
-      }
-      unwatchAlt?.();
-      if (outline?.tool === "freehand") finish();
-    };
-    const down = (event: KeyboardEvent) => {
-      if (event.key === "Alt") {
-        event.preventDefault();
-        straighten(true);
-      }
-      // The pane's own Escape takes no modifier.
-      if (event.key !== "Escape" || !event.altKey) return;
+  const keyDown = (event: KeyboardEvent) => {
+    const drawing = outline?.tool === "freehand";
+    if (event.key === "Alt" && (alt || drawing || deps.hearsAlt())) {
       event.preventDefault();
-      clear();
-    };
-    const up = (event: KeyboardEvent) => {
-      if (event.altKey && event.key !== "Alt") return;
-      event.preventDefault();
-      letGo();
-    };
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    window.addEventListener("blur", letGo);
-    unwatchAlt = () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-      window.removeEventListener("blur", letGo);
-      unwatchAlt = undefined;
-    };
-  }
+      holdAlt(true);
+    }
+    // The pane's own Escape takes no modifier.
+    if (event.key !== "Escape" || !event.altKey || !drawing) return;
+    event.preventDefault();
+    clear();
+  };
+  const keyUp = (event: KeyboardEvent) => {
+    if (!alt || (event.altKey && event.key !== "Alt")) return;
+    event.preventDefault();
+    holdAlt(false);
+  };
+  const blurred = () => holdAlt(false);
+  window.addEventListener("keydown", keyDown);
+  window.addEventListener("keyup", keyUp);
+  window.addEventListener("blur", blurred);
 
   // How far apart two points lie, in screen pixels.
   function apart(one: Point, other: Point): number {
@@ -344,7 +341,10 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     if (outline) corner(pointOf(event));
     else startOutline(tool, pointOf(event), tool === "polygon" || event.altKey);
     if (!outline) return;
-    if (tool === "freehand") freehand(event);
+    if (tool === "freehand") {
+      if (event.altKey) holdAlt(true);
+      freehand(event);
+    }
     redraw();
     deps.changed();
   }
@@ -387,7 +387,9 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     dispose() {
       stopDrag?.();
       endOutline();
-      unwatchAlt?.();
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", blurred);
     },
   };
 }
