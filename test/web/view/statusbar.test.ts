@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { RecentEntry, ThreadReviewSummary } from "../../../src/protocol/api.ts";
 import type { LibraryRow } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
-import { dayWhen } from "../../../web/lib/dateText.ts";
+import { timeSince } from "../../../web/lib/dateText.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "../../../web/view/statusbar.ts";
@@ -526,10 +526,11 @@ describe("the status bar's navigation", () => {
 });
 
 describe("the status bar's list of pages opened before", () => {
-  const TODAY = Date.now();
+  const MINUTE = 60 * 1000;
+  const NOW = Date.now();
   const pages: RecentEntry[] = [
-    { path: "projects/harbor/night.fountain", type: "file", openedAt: TODAY },
-    { path: "lib:footage/pier.mp4", type: "file", openedAt: TODAY },
+    { path: "projects/harbor/night.fountain", type: "file", openedAt: NOW - 5 * MINUTE },
+    { path: "lib:footage/pier.mp4", type: "file", openedAt: NOW - 3 * 60 * MINUTE },
     { path: "", type: "directory", openedAt: 0 },
   ];
 
@@ -575,7 +576,20 @@ describe("the status bar's list of pages opened before", () => {
       "video",
       "space",
     ]);
-    expect(text(".recent-row-time")).toEqual([dayWhen(TODAY), dayWhen(TODAY), dayWhen(0)]);
+    expect(text(".recent-row-time")).toEqual(["5m", "3h", timeSince(0).text]);
+  });
+
+  it("counts how long ago each page was opened while it shows, and no longer", () => {
+    vi.useFakeTimers({ now: NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    const { button, rows } = opened();
+    const newest = must<HTMLElement>(".recent-row-time", rows()[0]);
+    expect(newest.textContent).toBe("5m");
+    vi.advanceTimersByTime(MINUTE);
+    expect(newest.textContent).toBe("6m");
+    button.click();
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(newest.textContent).toBe("6m");
   });
 
   it("opens a page where the click asks, closing", () => {

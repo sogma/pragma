@@ -6,10 +6,11 @@ import type { RecentEntry } from "../../src/protocol/api.ts";
 import { libraryName } from "../core/libraries.ts";
 import { type EntryIcon, skillFileIcon } from "../core/paths.ts";
 import { entryIconAt, rootIconAt } from "../core/spaceTree.ts";
-import { dateTimeLabel, dayWhen } from "../lib/dateText.ts";
+import { dateTimeLabel } from "../lib/dateText.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
 import { type Flyout, openFlyout } from "../lib/flyout.ts";
 import { listenForOpens, type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
+import { createSinceClock } from "../lib/sinceClock.ts";
 import { barLibraryIcon, barPathMore, barPathName, barPathStep, foldBarPath, readBarPath } from "./barPath.ts";
 
 export interface RecentListSpec {
@@ -39,8 +40,9 @@ function createRow(entry: RecentEntry) {
   if (library !== undefined && name !== undefined) steps.unshift(barPathStep(barLibraryIcon(), root));
   const path = el("span", "editor-statusbar-path recent-row-path");
   path.append(...steps, barPathName(name ?? root));
-  element.append(createEntryIcon(iconOf(entry)), path, el("span", "recent-row-time", dayWhen(entry.openedAt)));
-  return { element, path, steps };
+  const time = el("span", "recent-row-time");
+  element.append(createEntryIcon(iconOf(entry)), path, time);
+  return { element, path, steps, time: { span: time, at: entry.openedAt } };
 }
 
 /** Opens the list from `anchor`, the bar's button for it. */
@@ -82,7 +84,14 @@ export function openRecentList(anchor: HTMLElement, spec: RecentListSpec): Flyou
     if (next instanceof HTMLElement) next.focus();
   });
 
-  const flyout = openFlyout(anchor, list, spec.onClose, {
+  // Written before the list is placed, which measures its rows.
+  let closed = false;
+  createSinceClock(() => !closed).show(rows.map((row) => row.time));
+  const onClose = () => {
+    closed = true;
+    spec.onClose();
+  };
+  const flyout = openFlyout(anchor, list, onClose, {
     standsOn: { bar: spec.bar, inner: rows[0].path, outer: spec.path },
   });
   // Any resize closes it, so its paths are fitted once, to the room it has.

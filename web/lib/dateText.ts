@@ -54,16 +54,11 @@ export function timeSince(time: number, now = Date.now()): { text: string; next:
   return { text: `${Math.floor(past / size)}${unit}`, next: size - (past % size) };
 }
 
-/** A moment in a list that runs back over days: by the clock on its own day,
- * Yesterday the day after, and its date from then on. */
-export function dayWhen(time: number, now = Date.now()): string {
+/** A version's moment: by the clock on its own day, named Yesterday the day
+ * after, and by its date from then on. */
+export function versionWhen(time: number, now = Date.now()): string {
   const date = new Date(time);
   if (sameDay(date, new Date(now))) return TIME.format(date);
-  return sameDay(date, new Date(now - DAY_MS)) ? "Yesterday" : DAY.format(date);
-}
-
-/** A version's moment: the same, with the time beside the day it names. */
-export function versionWhen(time: number, now = Date.now()): string {
-  const today = sameDay(new Date(time), new Date(now));
-  return today ? dayWhen(time, now) : `${dayWhen(time, now)} ${TIME.format(time)}`;
+  const day = sameDay(date, new Date(now - 24 * 60 * 60 * 1000)) ? "Yesterday" : DAY.format(date);
+  return `${day} ${TIME.format(date)}`;
 }

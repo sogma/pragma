@@ -86,9 +86,13 @@
   color: var(--text-primary);
 }
 
+/* It counts up while the paths are fitted once, so it holds the room its
+   longest reading takes. */
 .recent-row-time {
   flex: none;
+  min-width: calc(20px + 4ch);
   padding-inline-start: 20px;
+  text-align: end;
   font-size: var(--small-font-size);
   font-variant-numeric: tabular-nums;
 }
