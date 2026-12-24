@@ -26,20 +26,36 @@ const READS = new Set([
   "read_webpage",
 ]);
 
-function readKey(name: string, input: unknown) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return JSON.stringify([name, input]);
-  const args = PASSAGE_READS.has(name) ? passageWithDefaults(input) : input;
+const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
+const currentDocument = readKey("read_current_document", {});
+
+function readRequest({ toolName: name, input }: ToolCallPart) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { key: readKey(name, input) };
+  // Only default the start of a bounded range. A whole read authorizes
+  // edits even when a range from line one returns the same text.
+  if (
+    (name === "read_current_document" || name === "read_space_file") &&
+    "endLine" in input &&
+    typeof input.endLine === "number" &&
+    !("section" in input)
+  ) {
+    const { endLine, ...source } = input;
+    return { key: readKey(name, { startLine: 1, ...source, endLine }), target: "line range" };
+  }
+  const passage = PASSAGE_READS.has(name);
+  const args = passage ? passageWithDefaults(input) : input;
   const byHeading = name === "read_chat_attachment" || SECTION_READS.has(name);
   if (byHeading && "section" in args && typeof args.section === "string") {
     const { section, ...source } = args;
     const anchor = requestedAnchor(section);
     // Keep punctuation-only headings separate from empty and omitted
     // section arguments, which can request an entire file.
-    if (anchor && !hasLineBounds(source)) return JSON.stringify([name, source, anchor]);
+    if (anchor && !hasLineBounds(source)) {
+      return { key: JSON.stringify([name, source, anchor]), target: passage ? "passage" : "section" };
+    }
   }
-  return JSON.stringify([name, args]);
+  return { key: readKey(name, args), target: passage ? "passage" : undefined };
 }
-const currentDocument = readKey("read_current_document", {});
 
 // Only the local passage readers return JSON we can shorten. The text
 // alone determines whether a reference saves enough to be worth sending.
@@ -94,7 +110,7 @@ export function compactToolResults(
     if (call?.toolName !== part.toolName) return;
     // Only exact whole reads share a key. A section or range can happen
     // to contain the entire file without counting as a whole read.
-    const request = readKey(call.toolName, call.input);
+    const { key: request, target } = readRequest(call);
     const key = request === currentDocument && documents.currentFile ? documents.currentFile : request;
     const output = largeRead(part);
     if (!output || (part.toolName === "read_webpage" && keepFullWebReads?.has(part.toolCallId))) {
@@ -105,8 +121,8 @@ export function compactToolResults(
     // supplied the last full result even when another tool repeats it.
     const previous = latest.get(key);
     if (previous && isDeepStrictEqual(previous.value, output.value)) {
-      const differentInput = !isDeepStrictEqual(previous.call.input, call.input);
-      return { key, output, source: previous.call.toolName, differentInput };
+      const alias = isDeepStrictEqual(previous.call.input, call.input) ? undefined : target;
+      return { key, output, source: previous.call.toolName, alias };
     }
     latest.set(key, { value: output.value, call });
     return { key, output };
@@ -129,13 +145,12 @@ export function compactToolResults(
     if (part.type !== "tool-result") return part;
     const read = record(part);
     if (!read) return part;
-    const { key, output, source, differentInput } = read;
+    const { key, output, source, alias } = read;
     let text: string;
     if (documents.attached.get(key) === output.value) {
       text = "Same text as the complete attachment for this file in the user's message.";
     } else if (source === part.toolName) {
-      const target = SECTION_READS.has(part.toolName) ? "section" : "passage";
-      const request = differentInput ? `for this ${target}` : "with these arguments";
+      const request = alias ? `for this ${alias}` : "with these arguments";
       text = `Same text as the last full response to ${part.toolName} ${request}.`;
     } else if (source) {
       text = "Same text as the last full read of the open document.";

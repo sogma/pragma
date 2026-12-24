@@ -53,7 +53,7 @@ it("shares only whole reads of the open file in the order parallel results appea
   expect(compactToolResults(messages, messages, createDocumentReads("three.md"))).toEqual(messages);
 });
 
-it("matches parallel space-file section aliases only for the same path and heading", () => {
+it("matches parallel space-file reads only for the same path and line range or heading", () => {
   const path = "one.md";
   const inputs = [
     { path, section: "Draft" },
@@ -63,6 +63,12 @@ it("matches parallel space-file section aliases only for the same path and headi
     { path, section: "!!!" },
     { path },
     { path, startLine: 1 },
+    { path, endLine: 4 },
+    { path: "two.md", startLine: 1, endLine: 4 },
+    { path, startLine: 2, endLine: 4 },
+    { path, endLine: 3 },
+    { path, section: "Draft", endLine: 4 },
+    { endLine: 4, startLine: 1, path },
     { section: "one.md#draft", path },
   ];
   const calls = inputs.map((input, index) => ({ ...call(String(index), input.path), input }));
@@ -74,7 +80,8 @@ it("matches parallel space-file section aliases only for the same path and headi
   const original = structuredClone(messages);
   const [, reply] = compactToolResults(messages, messages);
   expect(reply.content).toEqual([
-    ...results.slice(0, -1),
+    ...results.slice(0, -2),
+    { ...results.at(-2), output: { type: "text", value: expect.stringMatching(/same text.*for this line range/i) } },
     { ...results.at(-1), output: { type: "text", value: expect.stringMatching(/same text.*for this section/i) } },
   ]);
   expect(messages).toEqual(original);

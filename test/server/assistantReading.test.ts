@@ -235,6 +235,36 @@ describe("finding and reading files", () => {
     expect(fixture.backend.working().readText(plan)).toBe(waiting);
   });
 
+  it("returns the full staged lines after a denied read with an explicit first line", async () => {
+    const fixture = await assistantFixture();
+    const waiting = "The ferry leaves at noon. ".repeat(60).trim();
+    await fixture.stage(plan, waiting);
+    const grants = fixture.grants.current;
+    const first = call("read_space_file", { path: plan, endLine: 1 });
+    const explicit = call("read_space_file", { path: plan, startLine: 1, endLine: 1 });
+    const { answers } = await ask(fixture, [
+      first,
+      explicit,
+      {
+        ...explicit,
+        before: () => {
+          fixture.grants.current = undefined;
+        },
+      },
+      {
+        ...first,
+        before: () => {
+          fixture.grants.current = grants;
+        },
+      },
+    ]);
+    expect(answers[0]).toBe(waiting);
+    expect(answers[1]).toMatch(/same text.*for this line range/i);
+    expect(answers[2]).toContain("Request refused (denied)");
+    expect(answers[3]).toBe(waiting);
+    expect(fixture.activity.read).toHaveBeenCalledTimes(3);
+  });
+
   it("reads the waiting lines inclusively but needs a path-only read to edit, even after reading every line", async () => {
     const fixture = await assistantFixture();
     const waiting = "Opening\nJune\nJuly\nClosing";

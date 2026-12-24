@@ -2104,7 +2104,7 @@ describe("runChatOn", () => {
     const edit = { toolCall: { name: "edit_current_document", input: { newContent: "Done." } } };
     const model = scripted([
       range,
-      range,
+      { toolCall: { name: "read_current_document", input: { endLine: 1 } } },
       edit,
       whole,
       whole,
@@ -2119,7 +2119,7 @@ describe("runChatOn", () => {
     });
 
     expect(toolOutput(model, 1)).toBe(first);
-    expect(toolOutput(model, 2)).toMatch(/same text/i);
+    expect(toolOutput(model, 2)).toMatch(/same text.*for this line range/i);
     expect(toolOutput(model, 3)).toContain("read the whole document first");
     expect(toolOutput(model, 4)).toBe(first);
     expect(toolOutput(model, 5)).toMatch(/same text/i);
@@ -2874,16 +2874,20 @@ describe("runChatOn", () => {
     await writeFile(path.join(spaceRoot, file), text);
     const edit = { toolCall: { name: "propose_edit_file", input: { path: file, newContent: "Revised." } } };
     const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: file, endLine: 1 } } },
       { toolCall: { name: "read_space_file", input: { path: file, startLine: 1, endLine: 1 } } },
       edit,
       { toolCall: { name: "read_space_file", input: { path: file } } },
       edit,
       { text: "Done." },
     ]);
-    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Revise the draft.");
+    const activity = trackActivity();
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Revise the draft.", { activity });
     expect(toolOutput(model, 1)).toBe(text);
-    expect(toolOutput(model, 2)).toContain("read `other.md` whole first");
-    expect(toolOutput(model, 3)).toBe(text);
+    expect(toolOutput(model, 2)).toMatch(/same text.*for this line range/i);
+    expect(toolOutput(model, 3)).toContain("read `other.md` whole first");
+    expect(toolOutput(model, 4)).toBe(text);
+    expect(activity.read).toHaveBeenCalledTimes(3);
     expect(result.changes).toMatchObject([{ kind: "edit", before: text, revision: revisionOf(text) }]);
   });
 
