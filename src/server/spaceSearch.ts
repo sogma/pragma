@@ -174,13 +174,43 @@ async function structuredValues(filePath: string): Promise<Value[] | undefined> 
   return values.length > 0 ? values : undefined;
 }
 
-/** The lines of `content` holding `needle`, ignoring case, each counted
- * from 1 and trimmed. */
-export function matchingLines(content: string, needle: string): { line: number; text: string }[] {
+export type MatchPreview = (text: string, start: number, end: number) => string;
+
+interface MatchOptions {
+  limit: number;
+  preview?: MatchPreview;
+}
+
+// Lowercasing can expand a character (İ). Map both ends back to the
+// original line before slicing, even if the query matched only part of it.
+function originalSpan(text: string, start: number, end: number): [number, number] {
+  let folded = 0;
+  let from = 0;
+  let to = 0;
+  for (const character of text) {
+    folded += character.toLowerCase().length;
+    to += character.length;
+    if (folded <= start) from = to;
+    if (folded >= end) break;
+  }
+  return [from, to];
+}
+
+/** Matching lines, counted from 1. A preview sees the first occurrence
+ * before trimming so it can keep the text around it. */
+export function matchingLines(content: string, needle: string, options?: MatchOptions) {
   const lowered = needle.toLowerCase();
-  return content
-    .split("\n")
-    .flatMap((text, index) => (text.toLowerCase().includes(lowered) ? [{ line: index + 1, text: text.trim() }] : []));
+  const hits: { line: number; text: string }[] = [];
+  for (const [index, text] of content.split("\n").entries()) {
+    if (options && hits.length >= options.limit) break;
+    const folded = text.toLowerCase();
+    let start = folded.indexOf(lowered);
+    if (start < 0) continue;
+    let end = start + lowered.length;
+    if (options?.preview && folded.length !== text.length) [start, end] = originalSpan(text, start, end);
+    hits.push({ line: index + 1, text: options?.preview?.(text, start, end) ?? text.trim() });
+  }
+  return hits;
 }
 
 async function pdfHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
@@ -204,15 +234,20 @@ async function textHits(filePath: string, needle: string): Promise<SpaceSearchHi
 export function writtenTags(
   tags: readonly IndexedTag[],
   wanted: readonly string[],
+  options?: MatchOptions,
 ): ({ line: number; text: string } | { tag: string })[] {
   const written: ({ line: number; text: string } | { tag: string })[] = [];
   const lines = new Set<number>();
   for (const tag of tags) {
+    if (options && written.length >= options.limit) break;
     if (!wanted.some((name) => isTagOrNested(tag.name, name))) continue;
     if (tag.line === undefined) written.push({ tag: tag.name });
     else if (!lines.has(tag.line)) {
       lines.add(tag.line);
-      written.push({ line: tag.line, text: (tag.text ?? "").trim() });
+      const text = tag.text ?? "";
+      const at = tag.at ?? 0;
+      const shown = options?.preview?.(text, at, at + 1 + tag.name.length) ?? text.trim();
+      written.push({ line: tag.line, text: shown });
     }
   }
   return written;

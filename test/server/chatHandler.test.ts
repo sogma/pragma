@@ -529,6 +529,25 @@ describe("runChatOn", () => {
     expect(result.changes).toBeUndefined();
   });
 
+  it("shows chat the end of a long matching line without reading the document", async () => {
+    const detail = "The beacon flashes twice.";
+    const padding = "On the quay. ".repeat(40);
+    await writeFile(path.join(spaceRoot, "scene.md"), `Beacon at dawn. ${padding}\n\n${padding}${detail}\n`);
+    const model = scripted([
+      { toolCall: { name: "search_space_files", input: { query: "beacon" } } },
+      { text: "Twice." },
+    ]);
+    const activity = trackActivity();
+    await runChatOn(model, spaceRoot, { view: "none" }, [], "How many flashes?", { mode: "viewing", activity });
+
+    const [first, last] = toolOutput(model, 1).split("\n");
+    expect(first).toMatch(/^scene\.md:1 \(link \[\[scene\]\]\): Beacon at dawn\. .*…$/);
+    expect(last.startsWith("  3: …")).toBe(true);
+    expect(last.endsWith(detail)).toBe(true);
+    expect(last.slice("  3: ".length).length).toBeLessThanOrEqual(200);
+    expect(activity.read).not.toHaveBeenCalled();
+  });
+
   it("reads only the lines around a search match in another file, including after a CRLF", async () => {
     const file = "report.md";
     const padding = "Other material.\r\n".repeat(500);

@@ -15,7 +15,7 @@ import type { IndexRoot } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { absent, resolveWithinSpace } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
-import { carrying, matchingLines, rankSpacePassages, writtenTags } from "./spaceSearch.ts";
+import { carrying, type MatchPreview, matchingLines, rankSpacePassages, writtenTags } from "./spaceSearch.ts";
 import { buildTree, filterPrivateNodes, isSearchableFile, spaceListing } from "./tree.ts";
 
 /** The scope's entries in tree order, checked again for privacy on every list. */
@@ -65,6 +65,7 @@ export interface SearchAsked {
   query: string;
   /** The most matches given. */
   limit: number;
+  preview?: MatchPreview;
   /** A file never shown, by its path in the root. */
   withheld?: string;
 }
@@ -109,7 +110,8 @@ export async function searchFiles(spaceRoot: string, asked: SearchAsked): Promis
       }
       if (named(node.name)) add({ path: node.path, type: "file" });
       if (content === undefined) continue;
-      const hits = tags && !needle ? writtenTags(tags, wanted) : matchingLines(content, needle);
+      const options = { limit: limit - matches.length, preview: asked.preview };
+      const hits = tags && !needle ? writtenTags(tags, wanted, options) : matchingLines(content, needle, options);
       for (const hit of hits) add({ path: node.path, ...hit });
     }
   };

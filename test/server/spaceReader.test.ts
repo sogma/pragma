@@ -139,6 +139,43 @@ it("holds each matching line to its limit", async () => {
 });
 
 describe("a search", () => {
+  it("centers long chat snippets on the matched phrase after folding whitespace", async () => {
+    const padding = "  filler\t ".repeat(80);
+    write("schedule.md", `---\ntags: [shoot]\n---\n  ${padding}CALL\t  time is 06:45.${padding}\r\n`);
+    const found = await reader({ compactTools: true }).search("tag:shoot call\t  TIME");
+    expect(found).toMatch(/^schedule\.md:4: …(filler ){12,14}CALL time is 06:45\.( filler){10,13}…$/);
+    expect(found.slice("schedule.md:4: ".length).length).toBeLessThanOrEqual(200);
+  });
+
+  it("uses the indexed tag location even with a lookalike in inline code", async () => {
+    write("credits.md", `Ignore \`#crew\` ${"extras ".repeat(60)}meet #crew/camera at noon.\n`);
+    const found = await reader({ compactTools: true }).search("tag:crew");
+    expect(found).toMatch(/^credits\.md:1: ….*meet #crew\/camera at noon\.$/);
+    expect(found).not.toContain("Ignore");
+  });
+
+  it("keeps the original spelling when lowercasing expands characters and never splits emoji", async () => {
+    const padding = "🌕".repeat(200);
+    write("moon.md", `${"İ".repeat(200)}${padding}LİGHT${padding}\n`);
+    const files = reader({ compactTools: true, limits: { matches: 5, line: 25 } });
+    const found = await files.search("li\u0307ght");
+    expect(found).toMatch(/^moon\.md:1: …(?:🌕){4,5}LİGHT(?:🌕){4,5}…$/);
+    expect(found.slice("moon.md:1: ".length).length).toBeLessThanOrEqual(25);
+  });
+
+  it("keeps the line budget even when the search phrase exceeds it", async () => {
+    const phrase = "lighthouse".repeat(4);
+    write("story.md", `${"before ".repeat(10)}${phrase} after\n`);
+    const files = reader({ compactTools: true, limits: { matches: 5, line: 12 } });
+    expect(await files.search(phrase)).toBe("story.md:1: …lighthouse…");
+  });
+
+  it.each([199, 200])("keeps a %i-character match even when the ellipses would crowd it out", async (length) => {
+    const phrase = "x".repeat(length);
+    write("exact.md", `before ${phrase} after\n`);
+    expect(await reader({ compactTools: true }).search(phrase)).toBe(`exact.md:1: ${phrase}`);
+  });
+
   it("says there are more when the matches pass the limit", async () => {
     write("many.md", "needle\n".repeat(60));
     const found = (await reader().search("needle")).split("\n");

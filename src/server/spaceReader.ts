@@ -148,9 +148,39 @@ const DESCRIPTION_CHARS = 200;
 
 const shownCount = (count: number) => count.toLocaleString("en-US");
 
-function oneLine(text: string, limit: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${cut(line, limit - 1)}…` : line;
+const collapseSpaces = (text: string) => text.replace(/\s+/g, " ");
+
+function oneLine(text: string, limit: number, hit?: { start: number; end: number }): string {
+  const line = collapseSpaces(text).trim();
+  if (line.length <= limit) return line;
+  if (!hit) return `${cut(line, limit - 1)}…`;
+
+  // Match offsets precede whitespace folding. Keep the space immediately
+  // before the hit. A whole match takes priority over omission marks.
+  const before = collapseSpaces(text.slice(0, hit.start)).trimStart().length;
+  const width = collapseSpaces(text.slice(hit.start, hit.end)).length;
+  if (width <= limit && width + 2 > limit) return line.slice(before, before + width);
+  if (limit <= 2) return "…";
+  const side = Math.max(0, Math.floor((limit - width - 2) / 2));
+  let start = Math.min(before - side, line.length - limit + 1);
+  if (start <= 0) return `${cut(line, limit - 1)}…`;
+  if (/[\uDC00-\uDFFF]/.test(line[start])) start++;
+
+  // Drop partial words near the edges without losing the match or
+  // discarding a long stretch of text with no spaces.
+  const edge = Math.floor(side / 4);
+  const rest = line.slice(start);
+  const more = rest.length >= limit;
+  let snippet = more ? cut(rest, limit - 2) : rest;
+  if (more && rest[snippet.length] !== " ") {
+    const space = snippet.lastIndexOf(" ");
+    if (space >= snippet.length - edge) snippet = snippet.slice(0, space);
+  }
+  if (line[start - 1] !== " ") {
+    const space = snippet.indexOf(" ");
+    if (space >= 0 && space < edge) snippet = snippet.slice(space + 1);
+  }
+  return `…${snippet.trim()}${more ? "…" : ""}`;
 }
 
 /** The files in a tree, in its order; with `folders`, each folder ahead of
@@ -423,6 +453,10 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     );
   }
 
+  const lineLimit = limits.line;
+  const preview = lineLimit
+    ? (text: string, start: number, end: number) => oneLine(text, lineLimit, compactTools ? { start, end } : undefined)
+    : undefined;
   type Name = (inside: string, folder?: boolean) => string;
   function spendMatches(matches: readonly SearchMatch[], shown: Name, note: Name): string {
     // Keep one entry per hit so a file with many matches can still fit in part.
@@ -437,7 +471,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
         return `${prefix}tagged ${match.tag}`;
       }
       const at = sameFile ? `  ${match.line}` : `${shown(match.path)}:${match.line}${note(match.path)}`;
-      return `${at}: ${limits.line ? oneLine(match.text, limits.line) : match.text}`;
+      return `${at}: ${match.text}`;
     });
     if (matches.length > limits.matches) lines.push("(There are more. Search for something narrower to see them.)");
     const text = spendLines(lines, "(The matches stop here. Search for something narrower to see the rest.)");
@@ -448,7 +482,13 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     const found = await findInLibrary(library, inside, "directory");
     if (found === undefined) return noFolder(written);
     const at = { dir: library.dir, root: { library: library.id } };
-    const matches = await searchFiles(spaceRoot, { at, folder: found, query: wanted, limit: limits.matches + 1 });
+    const matches = await searchFiles(spaceRoot, {
+      at,
+      folder: found,
+      query: wanted,
+      limit: limits.matches + 1,
+      preview,
+    });
     if (matches.length === 0) return `Nothing in ${atLibrary(library, found, true)} matches "${wanted}".`;
     const shown: Name = (entry, folder) => atLibrary(library, entry, folder);
     const note: Name = (entry, folder) => linkNote(libraryAddress(library, entry), folder);
@@ -474,6 +514,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       folder: dir,
       query: wanted,
       limit: limits.matches + 1,
+      preview,
       withheld: options.withheld,
     });
     if (matches.length === 0) return `Nothing in ${dir === scope ? where : show(dir, true)} matches "${wanted}".`;
