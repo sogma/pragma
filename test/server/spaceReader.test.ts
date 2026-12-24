@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { createSpaceReader, type SpaceReaderOptions } from "../../src/server/spaceReader.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -37,6 +38,29 @@ beforeEach(() => {
   write("cast/lina.md", "---\ndescription: The lead\n---\n\n# Lina\n\nCopper hair. [Rory](rory.md)\n");
   write("cast/rory.md", "# Rory\n\nLina's brother.\n");
   write("cast/secret.md", `${PRIVATE}Lina's secret.\n`);
+});
+
+it.each([false, true])("shortens chat guidance without changing reader inputs (library access %s)", (access) => {
+  const libraries = access ? [{ id: "cast", label: "Cast", dir: outside }] : [];
+  const tools = (compactTools: boolean) =>
+    reader({ libraries, compactTools, lineRanges: true }).tools.map(({ name, description, input }) => ({
+      name,
+      description,
+      schema: z.toJSONSchema(z.object(input)),
+    }));
+  const regular = tools(false);
+  const compact = tools(true);
+  const inputs = (definitions: typeof regular) =>
+    JSON.stringify(definitions, (key, value) =>
+      key === "description" && typeof value === "string" ? undefined : value,
+    );
+  expect(inputs(compact)).toBe(inputs(regular));
+  expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(regular).length);
+  const search = compact.find((tool) => tool.name === "search_space_files");
+  expect(search?.description).toContain("tag:name");
+  expect(search?.description).toMatch(/nested tags/i);
+  expect(search?.description).toMatch(/presets/i);
+  expect(search?.description.includes("Libraries")).toBe(access);
 });
 
 describe("a read with no limit", () => {

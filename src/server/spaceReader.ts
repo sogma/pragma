@@ -25,7 +25,7 @@ import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
-import { PASSAGE_DESCRIPTION, passageInput } from "./passageSearch.ts";
+import { PASSAGE_DESCRIPTION, passageFields, passageInput } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError, pathIndexOnDisk } from "./rootedFiles.ts";
 import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles, searchPassages } from "./scopedReads.ts";
@@ -72,6 +72,8 @@ export interface SpaceReaderOptions {
   /** The reads' bound, as the model is told it. */
   where: string;
   limits: ReaderLimits;
+  /** Chat already supplies search and link guidance in its instructions. */
+  compactTools?: boolean;
   lineRanges?: boolean;
   /** A list shows folders, and descriptions, besides files. */
   folders?: boolean;
@@ -705,17 +707,23 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // Said only where a library can be read, so a surface with none is told
   // nothing of them.
   const inLibraries = libraries.length > 0;
-  const pathInput = z.string().describe(`File path ${pathIs}${inLibraries ? " or `lib:<id>/…`" : ""}`);
+  const { compactTools } = options;
+  const pathHint = compactTools && !options.rooted ? "Space-relative" : `File path ${pathIs}`;
+  const pathInput = z.string().describe(pathHint + (inLibraries ? " or `lib:<id>/…`" : ""));
   const each = [options.linkTo && "links", options.descriptions && "available descriptions"];
   const extras = each.filter(Boolean).join(" and ");
-  const query = z.string().describe("Text and/or `tag:name` terms");
+  const query = compactTools ? z.string() : z.string().describe("Text and/or `tag:name` terms");
   const searchInput: z.ZodRawShape = inLibraries
     ? {
         query,
         folder: z
           .string()
           .optional()
-          .describe(`Folder ${pathIs}, \`lib:<id>/\` or its subfolder. Defaults to the whole space.`),
+          .describe(
+            compactTools
+              ? "Space folder or `lib:<id>/…`. Defaults to space."
+              : `Folder ${pathIs}, \`lib:<id>/\` or its subfolder. Defaults to the whole space.`,
+          ),
       }
     : { query };
   const folderInput = z.string().optional();
@@ -746,20 +754,26 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     {
       name: "search_space_files",
       title: "Search the space",
-      description:
-        `Find exact wording in ${where}, ignoring case. Returns matching lines with file${options.linkTo ? ", link" : ""} and line number. ` +
-        "`tag:name` includes nested tags. Tags alone locate declarations. " +
-        (inLibraries
-          ? "Presets require their folder. Library searches also match file and folder names without line numbers."
-          : "Presets are excluded. List their folder instead."),
+      description: compactTools
+        ? "Match lines ignoring case. Combine text with tag:name (includes nested tags). Tags alone find declarations. " +
+          (inLibraries
+            ? "Presets require their folder. Libraries also match names."
+            : "Excludes presets. List their folder instead.")
+        : `Find exact wording in ${where}, ignoring case. Returns matching lines with file${options.linkTo ? ", link" : ""} and line number. ` +
+          "`tag:name` includes nested tags. Tags alone locate declarations. " +
+          (inLibraries
+            ? "Presets require their folder. Library searches also match file and folder names without line numbers."
+            : "Presets are excluded. List their folder instead."),
       input: searchInput,
       run: ({ query, folder }) => search(String(query), folder as string | undefined),
     },
     {
       name: "search_space_passages",
       title: "Search note passages",
-      description: `${PASSAGE_DESCRIPTION} Searches ${where}, excluding presets and libraries.`,
-      input: passageInput,
+      description: compactTools
+        ? "Rank Markdown notes by shared words. Returns best sections and possible references. Excludes presets and libraries. Empty results cannot prove novelty."
+        : `${PASSAGE_DESCRIPTION} Searches ${where}, excluding presets and libraries.`,
+      input: compactTools ? passageFields : passageInput,
       run: ({ query, folder }) => passages(String(query), folder as string | undefined),
     },
     {
@@ -789,7 +803,9 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     {
       name: "list_space_file_links",
       title: "List a file's links",
-      description: `List outgoing links and notes linking to a note or screenplay in ${where}. Includes screenplay world names.`,
+      description: compactTools
+        ? "Note or screenplay links and backlinks, including world names."
+        : `List outgoing links and notes linking to a note or screenplay in ${where}. Includes screenplay world names.`,
       input: { path: pathInput },
       run: ({ path: written }) => links(String(written)),
     },

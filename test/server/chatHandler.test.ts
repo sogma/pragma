@@ -98,6 +98,11 @@ function offeredTools(model: MockLanguageModelV4, call = 0): string[] {
   return (model.doStreamCalls[call].tools ?? []).map((tool) => tool.name);
 }
 
+function toolDescription(model: MockLanguageModelV4, name: string) {
+  const offered = model.doStreamCalls[0].tools?.find((each) => each.name === name);
+  return offered && "description" in offered ? offered.description : undefined;
+}
+
 // Bytes a store hands back as a WebP thumbnail: its header is all a look reads.
 const WEBP = Buffer.from("RIFF\x04\x00\x00\x00WEBPVP8 ", "latin1");
 
@@ -171,6 +176,8 @@ describe("runChatOn", () => {
     await runChatOn(onFolder, spaceRoot, { view: "folder", dirPath: spaceRoot }, [], "hi");
     expect(offeredTools(onFolder)).not.toContain("read_current_document");
     expect(offeredTools(onFolder)).not.toContain("edit_current_document");
+    expect(toolDescription(onFolder, "propose_edits")).not.toContain("read_current_document");
+    expect(toolDescription(onFolder, "propose_edit_file")).not.toContain("edit_current_document");
   });
 
   describe("tools offered for a turn", () => {
@@ -270,18 +277,23 @@ describe("runChatOn", () => {
     async (mode) => {
       const model = scripted([{ text: "ok" }]);
       await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", { mode });
-      const description = (name: string) => {
-        const offered = model.doStreamCalls[0].tools?.find((each) => each.name === name);
-        return offered && "description" in offered ? offered.description : undefined;
-      };
+      const description = (name: string) => toolDescription(model, name);
       for (const name of ["propose_edits", "propose_edit_file"]) {
         expect(description(name)).toContain("read_space_file");
         expect(description(name)).toContain("path only");
+        expect(description(name)).toMatch(/whole .*this turn/);
+      }
+      for (const name of ["propose_edits", "propose_edit_file", "propose_create_document"]) {
         expect(description(name)).toContain(mode === "editing" ? "AGENTS.md" : "until the user accepts");
+        if (mode === "editing") expect(description(name)).toMatch(/skills.*dependent changes.*approval/);
       }
       expect(description("propose_edits")).toContain("read_current_document");
+      expect(description("propose_edits")).toContain("build on prior edits");
       expect(description("propose_edit_file")).toContain("edit_current_document");
+      expect(description("propose_edit_file")).toContain("replace prior edits");
       expect(description("edit_current_document")).toContain("propose_edits");
+      expect(description("edit_current_document")).toContain("read_current_document without bounds");
+      expect(description("search_space_passages")).toContain("cannot prove novelty");
       expect(description("propose_image")).toContain("@image_1");
     },
   );
@@ -2497,8 +2509,7 @@ describe("runChatOn", () => {
         addedPictures: ["costume.png"],
       });
       expect(result.proposedImage?.references).toEqual([{ path: "costume.png", pin: 1 }]);
-      const offered = model.doStreamCalls[0].tools?.find((each) => each.name === "propose_image");
-      expect(offered && "description" in offered ? offered.description : "").toContain(
+      expect(toolDescription(model, "propose_image")).toContain(
         "The pictures the user added to this thread, to pass by `path` exactly as written: `costume.png`.",
       );
 

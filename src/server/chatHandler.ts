@@ -1451,8 +1451,7 @@ export async function runChatOn(
     const filePath = context.filePath;
     const relativePath = addressOf(spaceRoot, context);
     documentTools.read_current_document = tool({
-      description:
-        "Read lines around a selection or match (1-based, inclusive). Omit both bounds for the whole open document.",
+      description: "Read lines (1-based inclusive). Omit both bounds for the whole document.",
       inputSchema: z.object(lineInputs),
       // Goes through the shared space reader — the same doorway
       // search_space_files/read_space_file and actions use — rather than a raw
@@ -1483,13 +1482,12 @@ export async function runChatOn(
       documentTools.edit_current_document = tool({
         description:
           (editsOpen
-            ? "Replace the open document immediately with undo. "
-            : "Propose a full replacement in the editor. Reads return the original pending user review. ") +
-          "First call read_current_document without line numbers this turn. Include the entire file or omitted text is lost. " +
-          "Call once. Repeating replaces the previous edit. For partial changes use propose_edits. " +
-          "Validation errors block the edit. Fix and retry.",
+            ? "Replace immediately with undo. "
+            : "Propose replacement. Reads return the original pending review. ") +
+          "First call read_current_document without bounds this turn. Omitted text is lost. " +
+          "Supply the entire file once. Repeats overwrite prior edits. Use propose_edits for passages. Fix validation errors and retry.",
         inputSchema: z.object({
-          newContent: z.string().describe("Complete replacement text"),
+          newContent: z.string(),
         }),
         // Recorded, never written here: the client draws it over the open
         // document, where a change reaches the buffer once the user accepts
@@ -1651,6 +1649,10 @@ export async function runChatOn(
     };
   });
 
+  const review = editing
+    ? "AGENTS.md, skills and dependent changes require user approval."
+    : "Report proposals as pending until the user accepts.";
+
   // Never writes anything itself — it only records the proposal so the
   // caller can render an Accept/Reject card, and the write goes through the
   // same /api/space/create the file tree's "New note" uses, once the user
@@ -1658,13 +1660,10 @@ export async function runChatOn(
   // Either way the model can only ask; the user's client commits it.
   const proposeCreateDocumentTool = tool({
     description:
-      (editing
-        ? `Create a file or directory when the reply arrives. Undo moves it to Trash. ${RULES_WAIT} `
-        : "Propose a new file or directory. Report it as proposed until the user accepts. ") +
-      "Call sequentially, dependencies first. Repeating a path replaces its proposal. Parent folders are automatic. " +
-      "Create directories only to leave them empty. Validation errors block creation. Fix and retry. " +
-      (changesSkills ? `${CREATE_SKILL_GUIDE} ` : "") +
-      "Explain what and why in your reply.",
+      (editing ? "Create on reply. Undo moves it to Trash. " : "Propose a file or folder. ") +
+      `${review} Create dependencies first. Repeating a path replaces its proposal. ` +
+      "Parent folders are automatic. Create directories explicitly only if empty. Fix validation errors and retry. Explain why." +
+      (changesSkills ? ` ${CREATE_SKILL_GUIDE}` : ""),
     inputSchema: z.object({
       parentPath: z
         .string()
@@ -1676,9 +1675,9 @@ export async function runChatOn(
             (changesSkills ? " or `.agents/skills/<skill>` for Markdown" : "") +
             insideScope,
         ),
-      name: z.string().describe("File or directory name"),
+      name: z.string(),
       type: z.enum(["file", "directory"]),
-      content: z.string().optional().describe("Initial text. Omit for empty files and directories."),
+      content: z.string().optional().describe("Omit for empty files and directories"),
     }),
     execute: async (input) => {
       const written = path.posix.join(input.parentPath.trim(), input.name.trim());
@@ -2035,32 +2034,30 @@ export async function runChatOn(
         insideScope,
     );
   const editRules =
-    " Call once per file, sequentially. Edits to pending creations update their initial text. " +
-    "Validation errors block the edit. Fix and retry. " +
+    " Edits update pending creations. Fix validation errors and retry. " +
     (changesSkills
-      ? "Within skills, edit only Markdown. Read it whole via read_skill or read_space_file and use its full skill path. "
+      ? "Edit only Markdown in skills. Use full paths. You can also read whole files via read_skill. "
       : "") +
-    (editing
-      ? `Edits apply on reply with undo. ${RULES_WAIT} Report what changed.`
-      : "Explain proposals. Nothing is written until the user accepts. Never claim a change beforehand.");
+    (editing ? "Applies on reply with undo. " : "") +
+    review;
 
   const proposeEditsTool = tool({
     description:
-      "Edit parts of a file, including the open document. First read it whole this turn with read_space_file " +
-      "(path only) or read_current_document (no line numbers). " +
-      `${CHANGES_DESCRIPTION} Repeat calls add to previous edits.${editRules}`,
+      "Edit passages. First read the whole file this turn with read_space_file (path only)" +
+      (documentTools.read_current_document ? " or read_current_document (no bounds)" : "") +
+      `. ${CHANGES_DESCRIPTION} Repeats build on prior edits.${editRules}`,
     inputSchema: z.object({ path: editedPath, changes: changesInput }),
     execute: ({ path: written, changes }) => proposeFileEdit(written, { changes }),
   });
 
   const proposeEditFileTool = tool({
     description:
-      "Rewrite an existing file in full. For the open document use edit_current_document. For partial changes use propose_edits. " +
-      "First read the whole file this turn with read_space_file (path only). " +
-      `Repeat calls replace previous edits.${editRules}`,
+      "Rewrite a file. First read it whole this turn with read_space_file (path only). " +
+      (documentTools.edit_current_document ? "Use edit_current_document for the open document. " : "") +
+      `Use propose_edits for passages. Repeats replace prior edits.${editRules}`,
     inputSchema: z.object({
       path: editedPath,
-      newContent: z.string().describe("Complete replacement text"),
+      newContent: z.string().describe("Entire file"),
     }),
     execute: ({ path: written, newContent }) => proposeFileEdit(written, { newContent }),
   });

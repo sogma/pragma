@@ -12,9 +12,14 @@ export const PASSAGE_DESCRIPTION =
   "Rank Markdown notes by shared words. Returns each note's best section and possible references. " +
   "Read notes for context. Different wording may hide matches, so an empty result cannot prove novelty.";
 
+export const passageFields = {
+  query: z.string().trim().min(1),
+  folder: z.string().optional(),
+};
+
 export const passageInput = {
-  query: z.string().trim().min(1).describe("Question or passage to match"),
-  folder: z.string().optional().describe("Space folder and its subfolders"),
+  query: passageFields.query.describe("Question or passage to match"),
+  folder: passageFields.folder.describe("Space folder and its subfolders"),
 };
 
 // Preserve identifiers and decimals. Splitting "H6", "first_frame" or
