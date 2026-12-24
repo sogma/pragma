@@ -694,7 +694,39 @@ describe("what the user attached", () => {
     );
     expect(fileText.mock.calls.flat()).toEqual(names.slice(1));
     expect(blocks).toHaveLength(4);
-    expect(blocks[0]).toContain("<attached>\nContent of last draft.md\n</attached>");
+    expect(blocks[0].text).toContain("<attached>\nContent of last draft.md\n</attached>");
+  });
+
+  it("matches anchors inside or after quotes and preserves literal # characters in filenames", () => {
+    const names = ["brief.md", "brief.md#v2.md", "client brief.md", "terms.pdf 2.md"];
+    const fileText = vi.fn((name: string) =>
+      name === "terms.pdf 2.md" ? "## Page 1\n\nIntro\n\n## Page 2\n\nTerms" : "## Café\nWelcome\n## Price\n$9",
+    );
+    const blocks = namedAttachmentTexts(
+      'Compare brief.md#v2.md#price, "client brief.md#café" and "terms.pdf 2.md"#page-2. Check `client brief.md#café`.',
+      names,
+      fileText,
+      new Set(),
+    );
+    expect(fileText.mock.calls.flat()).toEqual(names.slice(1));
+    expect(blocks.map(({ name, section }) => [name, section])).toEqual([
+      ["brief.md#v2.md", "price"],
+      ["client brief.md", "café"],
+      ["terms.pdf 2.md", "page-2"],
+    ]);
+    expect(blocks[1].text).toContain("## Café\nWelcome");
+    expect(blocks[1].text).not.toContain("$9");
+    expect(blocks[2].text).not.toContain("Intro");
+  });
+
+  it("lets a whole-file request cover its sections and never expands an unknown anchor into a file", () => {
+    const text = "## Intro\nWelcome\n## Price\n$9";
+    const read = (message: string) => namedAttachmentTexts(message, ["brief.md"], () => text, new Set());
+    const whole = read("Read brief.md.");
+    expect(read("Read brief.md#price and brief.md.")).toEqual(whole);
+    expect(read("Read brief.md and brief.md#price.")).toEqual(whole);
+    expect(read("Read brief.md#price and brief.md#missing.")).toEqual([]);
+    expect(read("Read brief.md#, brief.md#price#intro and brief.md#price.other.")).toEqual([]);
   });
 
   it("ignores other names, paths and files already present before consulting the thread store", () => {
@@ -705,6 +737,7 @@ describe("what the user attached", () => {
         "archive/draft.md, archive/last draft.md, https://site.example/draft.md and C:\\archive\\draft.md.",
         'See [doc](draft.md), https://site.example/(draft.md) and report(draft.md).txt or "archive/my draft.md".',
         "Use terms.pdf, unsent.md, page.md, open.txt and new draft.md.",
+        "Try draft.md#price?id=1, [price](draft.md#price), archive/draft.md#price, unsent.md#price or open.txt#price.",
       ].join(" "),
       ["draft.md", "last draft.md", "terms.pdf.md", "open.txt"],
       fileText,

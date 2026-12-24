@@ -44,6 +44,33 @@ export function attachmentReference(name: string, text: string): string {
   return `Thread attachment "${name}" (${text.length} characters).${sectionIndex(name, text)}`;
 }
 
+export interface AttachmentBlock {
+  name: string;
+  section?: string;
+  text: string;
+}
+
+// Automatically include only unambiguous, literal anchors. A numbered
+// repeat can collide with another heading's own anchor. A parent already
+// includes its children, even if the request names a child first.
+export function attachmentSections(name: string, text: string, anchors: ReadonlySet<string>) {
+  if (!isMarkdownFile(name)) return;
+  const outline = attachmentOutline(name, text);
+  const found = new Set<string>();
+  const selected: { anchor: string; text: string }[] = [];
+  let end = 0;
+  for (const section of outline.sections) {
+    const { anchor, start } = section;
+    if (!anchors.has(anchor)) continue;
+    if (!anchor || found.has(anchor)) return;
+    found.add(anchor);
+    if (start < end) continue;
+    selected.push({ anchor, text: sectionText(outline, section) });
+    end = section.end;
+  }
+  if (found.size === anchors.size) return selected;
+}
+
 export interface TextPassage {
   query?: string;
   offset?: number;

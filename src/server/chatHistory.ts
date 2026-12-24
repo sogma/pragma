@@ -1,5 +1,11 @@
 import type { ChatMessage } from "../protocol/api.ts";
-import { characterBoundary, PASSAGE_CHARS, type TextPassage, textPassage } from "./chatAttachments.ts";
+import {
+  type AttachmentBlock,
+  characterBoundary,
+  PASSAGE_CHARS,
+  type TextPassage,
+  textPassage,
+} from "./chatAttachments.ts";
 import type { WebResult } from "./readPages.ts";
 
 const RECENT_REPLIES = 4;
@@ -7,8 +13,9 @@ const PREVIEW_START = 160;
 const PREVIEW_END = 80;
 const MIN_PREVIEW_CHARS = 512;
 const MIN_SAVING = 2_000;
-// An attachment can be named on the first follow-up. A previewed web
-// result has at least four newer replies to replay on a second call.
+// A section still needs the reader for the rest of its file. A previewed
+// web result has at least four newer replies to replay on a second call.
+const MAX_ESTIMATED_SECTION_TOKENS = 1_150;
 const MAX_ESTIMATED_ATTACHMENT_TOKENS = 1_350;
 const MAX_ESTIMATED_WEB_TOKENS = 2_200;
 
@@ -40,7 +47,7 @@ interface WebPreview {
   preview: string;
 }
 
-function selectPreviews(candidates: WebPreview[], request: string, attachments: readonly string[]) {
+function selectPreviews(candidates: WebPreview[], request: string, attachments: readonly AttachmentBlock[]) {
   const worthShortening = (rows: WebPreview[]) =>
     rows.reduce((saved, { page, preview }) => saved + page.text.length - preview.length, 0) >= MIN_SAVING;
   const ordinary = worthShortening(candidates) ? candidates : [];
@@ -54,10 +61,14 @@ function selectPreviews(candidates: WebPreview[], request: string, attachments: 
   // attachment blocks and every page restored if the remaining previews
   // can't pay for the tool. Dense tables can cost more than a second call.
   const kept = previews.length ? ordinary.filter(({ page }) => named.has(page.number)) : ordinary;
-  const limit = kept.length ? MAX_ESTIMATED_WEB_TOKENS : MAX_ESTIMATED_ATTACHMENT_TOKENS;
+  const limit = kept.length
+    ? MAX_ESTIMATED_WEB_TOKENS
+    : attachments.some((block) => block.section)
+      ? MAX_ESTIMATED_SECTION_TOKENS
+      : MAX_ESTIMATED_ATTACHMENT_TOKENS;
   let chars = 0;
   let estimated = 0;
-  for (const text of [...attachments, ...kept.map(({ page }) => page.text)]) {
+  for (const { text } of [...attachments, ...kept.map(({ page }) => page)]) {
     chars += text.length;
     if (chars > PASSAGE_CHARS) return usual;
     estimated += text.match(/\p{Lu}?\p{Ll}+|\d{1,3}|\S/gu)?.length ?? 0;
@@ -73,7 +84,7 @@ export function compactHistory(
   noteStarts?: ReadonlyMap<number, number>,
   pages?: ReadonlyMap<string, WebResult>,
   request = "",
-  namedAttachments: readonly string[] = [],
+  namedAttachments: readonly AttachmentBlock[] = [],
 ) {
   const messages = history.slice();
   const replies = new Map<number, string>();

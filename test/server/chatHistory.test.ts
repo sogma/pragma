@@ -98,13 +98,17 @@ it("keeps oversized or token-dense results on demand even when named", () => {
   expect(compact(table).webResults.get(1)).toBe(wholePageText(page, table));
 });
 
+function attachments(texts: string[]) {
+  return texts.map((text, i) => ({ name: `file${i}.md`, text }));
+}
+
 it("shares one expansion budget across named attachments and web results", () => {
   const { history, inHistory } = webHistory([page], "a".repeat(4_000));
   const compact = (texts: string[]) =>
-    compactHistory(history, undefined, inHistory, "Compare web result 1 and draft.md.", texts);
+    compactHistory(history, undefined, inHistory, "Compare web result 1 and draft.md.", attachments(texts));
   const small = ["draft.md", "b".repeat(3_000)];
   const fits = compact(small);
-  expect(fits.attachments).toEqual(small);
+  expect(fits.attachments).toEqual(attachments(small));
   expect(fits.webResults.size).toBe(0);
   for (const extra of ["c".repeat(1_000), "1,2,3,".repeat(500)]) {
     const over = compact([...small, extra]);
@@ -114,11 +118,18 @@ it("shares one expansion budget across named attachments and web results", () =>
 });
 
 it("keeps expensive attachment requests on demand even in short threads", () => {
-  const compact = (texts: string[]) => compactHistory([], undefined, undefined, "Read both files.", texts);
+  const compact = (texts: string[]) => compactHistory([], undefined, undefined, "Read both files.", attachments(texts));
   const short = ["Short notes.", "More notes."];
-  expect(compact(short).attachments).toEqual(short);
+  expect(compact(short).attachments).toEqual(attachments(short));
   expect(compact(["a".repeat(4_000), "b".repeat(4_001)]).attachments).toEqual([]);
   expect(compact(["1,2,3,".repeat(250)]).attachments).toEqual([]);
+});
+
+it("leaves room for the reader when supplying only part of an attachment", () => {
+  const file = { name: "draft.md", text: "word ".repeat(1_200) };
+  expect(compactHistory([], undefined, undefined, "Read draft.md.", [file]).attachments).toEqual([file]);
+  const section = { ...file, section: "pricing" };
+  expect(compactHistory([], undefined, undefined, "Read draft.md#pricing.", [section]).attachments).toEqual([]);
 });
 
 it("includes the original answer and headings for a named result without adding the rest of the page", () => {

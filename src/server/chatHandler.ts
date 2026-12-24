@@ -1284,7 +1284,8 @@ export async function runChatOn(
     });
   }
 
-  if (attachmentNames.length > previous.attachments.length) {
+  const wholeAttachments = new Set(previous.attachments.filter((block) => !block.section).map((block) => block.name));
+  if (attachmentNames.some((name) => !wholeAttachments.has(name))) {
     threadTools.read_chat_attachment = tool({
       description:
         "Read a thread attachment by name and optional heading or anchor. Query is literal and case-sensitive. " +
@@ -2450,7 +2451,7 @@ export async function runChatOn(
 
   // The user's message with what they attached to it, after the history.
   function askedWith({ texts, pictures }: Awaited<ReturnType<typeof readAttached>>): ModelMessage[] {
-    const text = [message, ...texts, ...previous.attachments].join("\n\n");
+    const text = [message, ...texts, ...previous.attachments.map((block) => block.text)].join("\n\n");
     const content = pictures.flatMap(({ caption, mediaType, data }) => [
       { type: "text" as const, text: caption },
       { type: "file" as const, mediaType, data },

@@ -14,6 +14,7 @@ import { SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import { type AssistantSkill, readSkillForAssistant } from "./assistantSkills.ts";
+import { type AttachmentBlock, attachmentSections } from "./chatAttachments.ts";
 import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
 import { readableLibraries } from "./libraries.ts";
 import { isSpaceCanvas, type Looks, unshown } from "./shownPictures.ts";
@@ -210,18 +211,14 @@ export interface CaptionedPicture {
 // Only names from the attachment reader grant access. The thread's file
 // store also holds unsent uploads and web pages. Match longer names first
 // so "last draft.md" cannot also pull in "draft.md".
-export function namedAttachmentTexts(
-  message: string,
-  names: readonly string[],
-  fileText: AttachedReads["fileText"],
-  present: ReadonlySet<string>,
-): string[] {
+function requestedAttachments(message: string, names: readonly string[], present: ReadonlySet<string>) {
+  const named = new Map<string, Set<string> | "whole">();
   const candidates = [...names, ...present]
     .filter((name) => name && message.includes(name))
     .sort((a, b) => b.length - a.length);
-  if (!candidates.length) return [];
-  const named = new Set<string>();
+  if (!candidates.length) return named;
   const quoted = /"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|“[^”\n]+”|‘[^’\n]+’/uy;
+  const fragment = /#[\p{L}\p{N}-]+/uy;
   const end = /^(?:$|\s|[.,?!:;](?:\s|$))/u;
   for (let at = 0; at < message.length; at++) {
     const start = !at || /\s/u.test(message[at - 1]);
@@ -229,18 +226,52 @@ export function namedAttachmentTexts(
     const phrase = start ? quoted.exec(message)?.[0] : undefined;
     const match = phrase ?? candidates.find((name) => message.startsWith(name, at));
     if (!match) continue;
-    at += match.length - 1;
+    fragment.lastIndex = at + match.length;
+    const suffix = fragment.exec(message)?.[0] ?? "";
+    at += match.length + suffix.length - 1;
     if (!start || !end.test(message.slice(at + 1))) continue;
-    const name = phrase ? phrase.slice(1, -1) : match;
-    if (names.includes(name) && !present.has(name)) named.add(name);
+    // A filename can contain #. Honor an exact name before splitting a
+    // reference, whether the fragment was inside or outside the quotes.
+    const reference = (phrase ? phrase.slice(1, -1) : match) + suffix;
+    if (present.has(reference)) continue;
+    const split = names.includes(reference) ? -1 : reference.lastIndexOf("#");
+    if (split === reference.length - 1) continue;
+    const name = split < 0 ? reference : reference.slice(0, split);
+    if (!names.includes(name) || present.has(name)) continue;
+    if (split < 0) {
+      named.set(name, "whole");
+      continue;
+    }
+    const anchors = named.get(name) ?? new Set<string>();
+    if (anchors === "whole") continue;
+    anchors.add(reference.slice(split + 1));
+    named.set(name, anchors);
   }
-  const texts: string[] = [];
-  for (const name of named) {
+  return named;
+}
+
+export function namedAttachmentTexts(
+  message: string,
+  names: readonly string[],
+  fileText: AttachedReads["fileText"],
+  present: ReadonlySet<string>,
+): AttachmentBlock[] {
+  const blocks: AttachmentBlock[] = [];
+  for (const [name, anchors] of requestedAttachments(message, names, present)) {
     const text = fileText(name);
     if (text === undefined) return [];
-    texts.push(attachedText(`Earlier thread attachment "${name}"`, text));
+    if (anchors === "whole") {
+      blocks.push({ name, text: attachedText(`Earlier thread attachment "${name}"`, text) });
+      continue;
+    }
+    const sections = attachmentSections(name, text, anchors);
+    if (!sections) return [];
+    for (const { anchor, text } of sections) {
+      const heading = `Section #${anchor} of earlier thread attachment "${name}"`;
+      blocks.push({ name, section: anchor, text: attachedText(heading, text) });
+    }
   }
-  return texts;
+  return blocks;
 }
 
 /** What the user added to the turn, read before it starts, so the model never

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { attachmentPassage, attachmentReference, PASSAGE_CHARS } from "../../src/server/chatAttachments.ts";
+import {
+  attachmentPassage,
+  attachmentReference,
+  attachmentSections,
+  PASSAGE_CHARS,
+} from "../../src/server/chatAttachments.ts";
 import { ATTACHED_TEXT_CHARS, attachedText, modelHistory, parseThreadLog } from "../../src/server/threadLog.ts";
 
 describe("thread attachment references", () => {
@@ -45,6 +50,26 @@ describe("thread attachment references", () => {
     expect(attachmentReference(name, body)).toContain("page-1 through page-2");
     expect(attachmentPassage(name, body, { section: "page-1" }).text).toBe(first);
     expect(attachmentPassage(name, body, { section: "Page 2" }).text).toBe(second);
+    expect(attachmentSections(name, body, new Set(["page-2"]))).toEqual([{ anchor: "page-2", text: second }]);
+    expect(attachmentSections(name, body, new Set(["details"]))).toBeUndefined();
+  });
+
+  it("includes each requested section once, with its children, in document order", () => {
+    const first = "## Rates\nOriginal\n### Fees\nTax included.";
+    const second = "## Rates\nRevised";
+    const body = `# Title\n~~~\n## Rates\nExample\n~~~\n${first}\n\n## Terms\nOther details\n${second}`;
+    expect(attachmentSections("guide.md", body, new Set(["rates-1", "fees", "rates"]))).toEqual([
+      { anchor: "rates", text: first },
+      { anchor: "rates-1", text: second },
+    ]);
+  });
+
+  it("requires unique, literal anchors and a complete match before supplying sections", () => {
+    const body = "## Price\nFirst\n## Price\nSecond\n## Price 1\nThird";
+    for (const anchors of [["price-1"], ["price", "missing"], ["pri_ce"], ["other#price"]]) {
+      expect(attachmentSections("guide.md", body, new Set(anchors))).toBeUndefined();
+    }
+    expect(attachmentSections("guide.txt", body, new Set(["price"]))).toBeUndefined();
   });
 });
 
