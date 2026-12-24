@@ -1,6 +1,8 @@
-import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
+import type { ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
+import { characterBoundary } from "./chatAttachments.ts";
 
 const MIN_REPEAT_CHARS = 1_024;
+const MCP_PREVIEW_LIMIT = 20_000;
 const READS = new Set([
   "read_current_document",
   "read_space_file",
@@ -64,5 +66,43 @@ export function compactToolResults(messages: ModelMessage[], responses: readonly
     const value = `Same text as the last full response to ${part.toolName} with these arguments.`;
     return { ...part, output: { ...part.output, value } };
   });
+  return [...messages.slice(0, -1), { ...last, content }];
+}
+
+// Only the SDK's model-facing output is eligible. Raw MCP responses can
+// carry private metadata. Keep errors and mixed media in their original form.
+function mcpText(output: ToolResultPart["output"]): string | undefined {
+  if (output.type === "text") return output.value;
+  if (output.type === "json") return JSON.stringify(output.value);
+  if (output.type !== "content") return undefined;
+  const parts: string[] = [];
+  for (const part of output.value) {
+    if (part.type !== "text" || part.providerOptions) return undefined;
+    parts.push(part.text);
+  }
+  return parts.join("\n");
+}
+
+// References belong to this reply. Number in prompt order so parallel
+// results and repeated calls to the same action stay distinct.
+export function previewMcpResults(messages: ModelMessage[], tools: ToolSet, kept: Map<number, string>): ModelMessage[] {
+  const last = messages.at(-1);
+  if (last?.role !== "tool") return messages;
+  const before = kept.size;
+  const content = last.content.map((part) => {
+    if (part.type !== "tool-result" || !Object.hasOwn(tools, part.toolName)) return part;
+    const text = mcpText(part.output);
+    if (text === undefined || text.length <= MCP_PREVIEW_LIMIT) return part;
+    const result = kept.size + 1;
+    kept.set(result, text);
+    const head = text.slice(0, characterBoundary(text, 1_500));
+    const tail = text.slice(characterBoundary(text, text.length - 500));
+    const value =
+      `Preview of MCP result ${result} (${text.length} characters). The action already ran. ` +
+      `For missing details use read_mcp_result with result ${result} instead of repeating the action.\n\n` +
+      `${head}\n\n[Middle omitted]\n\n${tail}`;
+    return { ...part, output: { ...part.output, type: "text" as const, value } };
+  });
+  if (kept.size === before) return messages;
   return [...messages.slice(0, -1), { ...last, content }];
 }

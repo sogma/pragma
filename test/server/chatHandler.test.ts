@@ -2285,6 +2285,22 @@ describe("runChatOn", () => {
       expect(last.tools).toEqual(before.tools);
       expect(connected(model, 24)).toEqual([]);
     });
+
+    it("sends a new large MCP result in full when the last step cannot request passages", async () => {
+      const body = `${"a".repeat(12_000)}middle${"b".repeat(12_000)}`;
+      const execute = vi.fn(async () => body);
+      const search = tool({ inputSchema: z.object({}), execute });
+      const reads = Array.from({ length: 23 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const model = scripted([...reads, { toolCall: { name: "mcp_issues_search", input: {} } }, { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Review my notes.", {
+        external: { servers: external().servers, connect: async () => ({ tools: { search }, close: async () => {} }) },
+      });
+      const last = model.doStreamCalls[24];
+      expect(last.toolChoice).toEqual({ type: "none" });
+      expect(last.prompt.at(-2)).toMatchObject({ content: [{ output: { type: "text", value: body } }] });
+      expect(offeredTools(model, 24)).not.toContain("read_mcp_result");
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("closes MCP connections when the provider call throws", async () => {

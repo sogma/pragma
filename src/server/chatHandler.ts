@@ -86,10 +86,10 @@ import {
 } from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
-import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex } from "./chatAttachments.ts";
+import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, textPassage } from "./chatAttachments.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
-import { compactToolResults } from "./chatToolResults.ts";
+import { compactToolResults, previewMcpResults } from "./chatToolResults.ts";
 import { chatToolSelection } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -2470,7 +2470,21 @@ export async function runChatOn(
       activeTools,
       instructions: cachedInstructions(prompt(activeTools), anthropic),
     });
-    let expanded: ReturnType<typeof offer> | undefined;
+    let current = offer(initial);
+    const results = new Map<number, string>();
+    if (mcp.described.length) {
+      tools.read_mcp_result = tool({
+        description:
+          "Read a local passage from this turn's MCP result. Query is literal and case-sensitive. " +
+          "Offsets start at zero. Continue at next without query. Never reruns the action.",
+        inputSchema: z.strictObject({ result: z.number().int().positive(), ...passageInputs }),
+        execute: async ({ result, ...passage }) => {
+          const text = results.get(result);
+          if (text === undefined) throw new Error("Use the number on an MCP result preview from this turn.");
+          return { result, ...textPassage(text, passage) };
+        },
+      });
+    }
 
     // A long unstreamed response can hit the host's idle timeout and cause
     // the SDK to repeat a call. Drain the stream even for a single reply.
@@ -2478,14 +2492,17 @@ export async function runChatOn(
       model: languageModel,
       maxOutputTokens: outputTokens,
       reasoning: effort,
-      ...offer(initial),
+      ...current,
       tools,
       abortSignal: signal,
       stopWhen: isStepCount(MAX_CHAT_STEPS),
       messages,
       // An override carries forward, so each image is added once.
       prepareStep: ({ messages, responseMessages, stepNumber, steps }) => {
-        const stepMessages = compactToolResults(messages, responseMessages);
+        const canRead = stepNumber < MAX_CHAT_STEPS - 1;
+        const compact = compactToolResults(messages, responseMessages);
+        // A new preview on the last step would leave no way to read its middle.
+        const stepMessages = canRead ? previewMcpResults(compact, mcp.tools, results) : compact;
         const images = imagesForNextStep;
         imagesForNextStep = [];
         const content = images.flatMap((image) => [
@@ -2498,17 +2515,20 @@ export async function runChatOn(
           },
         ]);
         const next: ModelMessage[] = content.length > 0 ? [...stepMessages, { role: "user", content }] : stepMessages;
-        if (stepNumber < MAX_CHAT_STEPS - 1) {
+        if (canRead) {
           const loaded = expand(steps.at(-1)?.toolResults ?? []);
-          if (loaded) expanded = offer(loaded);
-          return { ...expanded, messages: cachedToLast(next, anthropic ? previous.lastPreview : undefined) };
+          if (loaded) current = offer(loaded);
         }
+        const activeTools = results.size ? [...current.activeTools, "read_mcp_result"] : current.activeTools;
+        const selection = { ...current, activeTools };
+        if (canRead)
+          return { ...selection, messages: cachedToLast(next, anthropic ? previous.lastPreview : undefined) };
         // The note goes after the conversation, never into the instructions:
         // a change there makes the provider read the tools and them afresh.
         // Turning the tools off already does that to the messages, and no step
         // follows to reread them, so they carry no mark.
         const unmarked = next.map((message) => ({ ...message, providerOptions: undefined }));
-        return { ...expanded, toolChoice: "none", messages: [...unmarked, { role: "user", content: lastStepNote }] };
+        return { ...selection, toolChoice: "none", messages: [...unmarked, { role: "user", content: lastStepNote }] };
       },
       // A managed tool might have committed before the stream failed.
       streamRetries: sandbox ? 0 : 2,

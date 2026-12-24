@@ -452,6 +452,44 @@ describe("what lies outside the space's files", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it("reads passages locally across tool loads in Viewing without repeating the MCP action", async () => {
+    const fixture = await assistantFixture();
+    const close = vi.fn(async () => undefined);
+    const execute = vi.fn(async () => `${"a".repeat(12_000)}June July${"b".repeat(12_000)}`);
+    const read = tool({ inputSchema: z.object({}), metadata: { annotations: { readOnlyHint: true } }, execute });
+    const connect: McpConnector = async () => ({ tools: { search: read, list: read, inspect: read }, close });
+    const servers = [{ id: "web", label: "Web", url: "http://x", assistant: true, flows: false }];
+    const { model, answers } = await ask(
+      fixture,
+      [
+        call("load_mcp_tools", { names: ["mcp_web_search"] }),
+        call("mcp_web_search"),
+        call("read_mcp_result", { result: 1, query: "June", length: 4 }),
+        call("load_more_tools"),
+        call("read_mcp_result", { result: 1, offset: 12_004, length: 5 }),
+      ],
+      { mode: "viewing", message: "Review the document.", external: { servers, connect } },
+    );
+    const steps = model.doStreamCalls;
+    const offered = (step: number) => steps[step].tools?.map(({ name }) => name);
+    expect(offered(0)).toContain("load_mcp_tools");
+    expect(offered(0)).not.toContain("mcp_web_search");
+    expect(offered(1)).not.toContain("read_mcp_result");
+    expect(offered(2)).toContain("read_mcp_result");
+    expect(answers[1]).toContain("read_mcp_result");
+    expect(answers[1]).not.toContain("June");
+    expect(steps[3].prompt.at(-1)).toMatchObject({
+      content: [{ output: { value: { offset: 12_000, text: "June", next: 12_004 } } }],
+    });
+    expect(offered(4)).toEqual(expect.arrayContaining(["read_mcp_result", "read_generations"]));
+    expect(offered(4)).not.toContain("mcp_web_list");
+    expect(steps[5].prompt.at(-1)).toMatchObject({
+      content: [{ output: { value: { offset: 12_004, text: " July", next: 12_009 } } }],
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("reads past generations, but none of a Flow private in either version", async () => {
     const names = ["Open", "Kept", "Waiting"].map((name) => `Notes/${name}.flow.html`);
     const [open, kept, waiting] = names;

@@ -97,6 +97,8 @@ To save input tokens, built-in chat uses your request, recent conversation and o
 
 Chat connects to enabled MCP servers each turn and lists permitted tool names. With more than two tools, it loads definitions on demand. Naming a server by ID or label in your message can save a model call. Chat includes the definitions up front when the servers you name offer up to ten permitted tools in total. Loading definitions runs no external actions.
 
+When an MCP tool returns more than 20,000 characters of text or JSON, chat shows the model the beginning and end. During that reply the model can request passages from the local copy without repeating the external action. Each lookup can add a model call. Errors, mixed media and results arriving at the final step stay intact.
+
 In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
 
 When the nearest project `README.md` exceeds 8,000 characters, chat includes its beginning and end with a short list of headings when available. The assistant can read a section or the complete file as needed. This limit leaves the instructions in `AGENTS.md` intact.
