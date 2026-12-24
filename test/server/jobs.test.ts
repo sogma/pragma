@@ -1,6 +1,6 @@
-import { readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createFileJobStore, type JobRecord } from "../../src/server/jobs.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -87,6 +87,23 @@ describe("createFileJobStore", () => {
       job("bad", { kind: "image", thread: { ...thread, references: [{ pin: 0, path: "art/fox.png" }] } }),
     );
     expect(await createFileJobStore(dir).list()).toEqual([asked]);
+  });
+
+  it("leaves a job with a chat destination unread and untouched", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warning.mockRestore());
+    const file = path.join(dir, "fox.json");
+    const chat = { id: "a".repeat(32), card: "c1", prompt: "a red fox" };
+    const fields = job("fox", { kind: "image", document: "", folder: "", folderName: "" });
+    const record = JSON.stringify({ ...fields, chat });
+    writeFileSync(file, record);
+
+    const store = createFileJobStore(dir);
+    expect(await store.get("fox")).toBeUndefined();
+    expect(await store.list()).toEqual([]);
+    expect(await store.update("fox", (stored) => ({ ...stored, stage: "cancelled" }))).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe(record);
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("cannot resume"));
   });
 
   it("reads a missing folder as no jobs, and skips a file that isn't a job", async () => {

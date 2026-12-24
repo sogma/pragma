@@ -60,6 +60,8 @@ function fail(file, line, message) {
 }
 
 function walk(dir, out = []) {
+  // A nested checkout's citations belong to its own docs.
+  if (dir !== root && existsSync(path.join(dir, ".git"))) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);

@@ -36,6 +36,21 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 > [!NOTE]
 > Pragma is in beta. APIs, the protocol, and CLI commands can change between releases.
 
+### Upgrading from 0.6 to 0.7.0
+
+**Before updating**, let pending chat images finish and save any images or conversation text you want to keep. Pragma 0.7.0 leaves earlier conversations and their files in `spaceStorage/<id>/chatSessions` under the [configuration directory](#configuration). They disappear from the Threads list. Pragma skips unfinished chat image jobs and leaves their records on disk. The provider may still charge for them.
+
+**After updating**, review the assistant's access to each library and MCP server. Library access for the assistant resets to **None** and its MCP switches turn off. Reassign custom shortcuts for Toggle Right Sidebar, Applet Source mode, Reveal and library assistant access. History may show **Unknown** for earlier assistant edits.
+
+**Check saved Flows before running them**, especially unattended ones.
+
+- Load Class and Resolve References require text on filter pins. Insert **Number to Text** on numeric wires. A blank wired comparison fails the node.
+- A wired prompt overrides the Prompt node's typed words. To keep the incoming media and supply different words, connect a Text node to `text`.
+- Resolve References attaches media named by rooted paths in the text or template and uses a new default format for entities and variants. Check the prompt and attachments before generating.
+- Join Text skips empty typed boxes. Empty wired values still take a place.
+
+For developers, the built-in node versions and [Flow conformance vectors](conformance/flows/index.json) start at `1.0` again. Existing nodes keep their saved version labels.
+
 ### Desktop app
 
 Download the Mac disk image, Windows installer, or Linux AppImage from the [latest release](https://github.com/sogma/pragma/releases/latest).
@@ -58,7 +73,7 @@ pragma start
 
 ### First steps
 
-1. **Open the example.** A new space with the example projects includes `projects/getting-started/`: a Table, a Class, an Applet, two Flows, and a sample scene. In the desktop app, create a space from **Manage Spaces…** in the space switcher.
+1. **Open the example.** The `projects/getting-started/` folder includes a Table, a Class, an Applet, a Canvas, three Flows and a sample scene. In the desktop app, create a space with example projects from **Manage Spaces…** in the space switcher.
 2. **Set up a model for the examples.** Open Settings → AI Models and choose **Add provider**. Supply a key or sign in if prompted. Choose a **Default text model** at the top of the page.
 3. **Try a tool.** Open `sample-scene.md`, select a sentence, and click **Tighten** or **Expand** in the Tools tab. Accept or reject the proposed rewrite over your text.
 
@@ -66,7 +81,7 @@ The [getting-started guide](templates/space/projects/getting-started/README.md),
 
 **Chat with Claude Code or Codex.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
 
-Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. Under Claude Code or Codex, choose **Default** to follow the app’s own choice or select a specific model. The name in parentheses shows the app’s current default. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
+Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. For Claude Code or Codex, select an enabled model by name. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
 
 In the local editor, **Generate Text** can use Claude Code and Codex with a separate permission for each. Each call starts a fresh session without tools or chat history. Choose a built-in model for library threads, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
 
@@ -118,7 +133,7 @@ API keys stay outside this file. Settings stores them separately, encrypted with
 Settings manages the other fields on every host:
 
 - `modelProviders`: `{ id, kind, label?, baseURL?, textModels?, imageModels?, videoModels?, maxTokens? }`. `kind` is `anthropic`, `openai`, `google`, `vercel` (Vercel's AI Gateway) or `chatgpt`, which signs in instead of taking a key. A `baseURL` points an `openai` entry at any OpenAI-compatible endpoint, such as LM Studio, Ollama, OpenRouter or vLLM, and a local one may be keyless. `imageModels` and `videoModels` are the ones Generate Image and Generate Video offer. `maxTokens` sets a floor on each call's token budget, for verbose local reasoning models. None is built in, so an empty file offers no models.
-- `defaultTextModel`, `defaultImageModel` and `defaultVideoModel` select the model for calls that name none. Use `<providerId>/<model>` or a bare text-model ID listed by exactly one provider. For local text generation, `/acp/claude-subscription/<id>` and `/acp/codex/<id>` accept an enabled model ID or `default`. Calls fail if their default is missing or unavailable.
+- `defaultTextModel`, `defaultImageModel` and `defaultVideoModel` select the model for calls that name none. Use `<providerId>/<model>` or a bare text-model ID listed by exactly one provider. For local text generation, `/acp/claude-subscription/<id>` and `/acp/codex/<id>` require an enabled model ID. Calls fail if their default is missing or unavailable.
 - `defaultTextEffort`: `low`, `medium`, `high` or `xhigh`, the effort a call on the default text model runs at when it picks none, moved to the nearest level that model takes. Absent is the model's own.
 - `promptSuggestions` enables **Suggest next prompt** in Settings → AI Models for the built-in assistant. It defaults to on. After a reply, one extra request to the chat model can suggest a follow-up using recent messages. Press Tab or Right Arrow to edit it, or Escape to dismiss it.
 - `mcpServers`: `{ id, label?, url, assistant?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `assistant` gives the assistant its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.

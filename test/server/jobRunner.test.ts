@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageCheck } from "../../src/protocol/imageGeneration.ts";
 import type { VideoJob, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
 import { checkPause, createJobRunner, type JobRunner } from "../../src/server/jobRunner.ts";
-import type { JobRecord } from "../../src/server/jobs.ts";
+import { createFileJobStore, type JobRecord, type JobStore } from "../../src/server/jobs.ts";
 import type { ResolvedImageModel, ResolvedVideoModel } from "../../src/server/mediaModels.ts";
 import type { ChatImageData } from "../../src/server/threadStore.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -22,6 +22,7 @@ const response = { timestamp: new Date(), modelId: "m", headers: undefined };
 
 let space: string;
 const records = new Map<string, JobRecord>();
+let store: JobStore;
 let clock: number;
 let status: () => Promise<VideoStatusResult>;
 let resolve: () => ResolvedVideoModel;
@@ -49,8 +50,6 @@ const model = (): ResolvedVideoModel => ({
   providerId: "test",
   modelId: "m",
 });
-
-const store = memoryJobStore(records);
 
 const job = (id: string, fields: Partial<JobRecord> = {}): JobRecord => ({
   id,
@@ -80,6 +79,7 @@ beforeEach(() => {
   space = tempDir("pragma-job-runner-");
   mkdirSync(path.join(space, "clips"));
   records.clear();
+  store = memoryJobStore(records);
   clock = Date.UTC(2026, 10, 10, 12);
   status = done;
   resolve = model;
@@ -369,6 +369,22 @@ describe("createJobRunner for a thread's image", () => {
   const made = async (): Promise<ImageCheck> => ({
     status: "completed",
     image: { type: "binary", data: PNG, mediaType: "image/png" },
+  });
+
+  it("resumes a Flow image at the space root and skips a chat image with the same empty folder", async () => {
+    const dir = tempDir("pragma-jobs-");
+    store = createFileJobStore(dir);
+    const { thread: chat, ...fields } = threadImageJob("fox");
+    writeFileSync(path.join(dir, "fox.json"), JSON.stringify({ ...fields, chat }));
+    await store.add(job("flow", { kind: "image", digest: "c".repeat(64), folder: "", folderName: "" }));
+    const check = vi.fn(made);
+    resolveImage = () => imageJobs(check);
+
+    await runner.resume();
+    await vi.waitFor(async () => expect((await store.get("flow"))?.stage).toBe("saved"));
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(keptInThread).toEqual([]);
+    expect(readdirSync(space).sort()).toEqual([`_${"c".repeat(12)}_0001.png`, "clips"]);
   });
 
   it("keeps the image with its thread, writing nothing in the space", async () => {

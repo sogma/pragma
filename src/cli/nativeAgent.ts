@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { SetupAgent } from "../protocol/agentSetup.ts";
@@ -111,7 +111,51 @@ function environment(agent: SetupAgent, paths: string[]) {
 
 function identity(file: string) {
   const stat = statSync(file, { bigint: true });
+  if (!stat.isFile()) throw new Error("The agent runtime requires regular files.");
   return [file, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String);
+}
+
+// AppRun gives Electron and its adapters a fresh mount on each launch.
+// Only the bundled pair can use the image's identity. A child process
+// started from a different installation may inherit the same variables.
+function appImage(node: string, adapters: string) {
+  const { APPDIR, APPIMAGE } = process.env;
+  if (
+    process.platform !== "linux" ||
+    !process.versions.electron ||
+    !APPDIR ||
+    !APPIMAGE ||
+    !isAbsolute(APPIMAGE) ||
+    dirname(node) !== APPDIR ||
+    adapters !== join(APPDIR, "resources/app.asar.unpacked/dist/agents")
+  )
+    return;
+  return { dir: APPDIR, file: realpathSync.native(APPIMAGE) };
+}
+
+// An extracted image can change independently of its archive. Bind the
+// approval to the mounted bytes too, rereading the large executable only
+// when its file identity changes.
+const mountedFiles = new Map<string, { key: string; digest: string }>();
+function mountedDigest(file: string) {
+  const key = JSON.stringify(identity(file));
+  const cached = mountedFiles.get(file);
+  if (cached?.key === key) return cached.digest;
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    for (;;) {
+      const count = readSync(fd, buffer);
+      if (!count) break;
+      hash.update(buffer.subarray(0, count));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const digest = hash.digest("hex");
+  mountedFiles.set(file, { key, digest });
+  return digest;
 }
 
 function bundledAdapters() {
@@ -121,15 +165,20 @@ function bundledAdapters() {
 }
 
 export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAdapters()) {
+  const node = realpathSync.native(process.execPath);
+  const image = appImage(node, adapters);
   const paths = searchPath();
+  // AppRun prepends these two mount paths to the user's search path.
+  if (image && paths[0] === image.dir && paths[1] === join(image.dir, "usr/sbin")) paths.splice(0, 2);
   // npm prepends the checkout's build dependencies to PATH. The adapter's
   // CLI can lag the user's installation and lack isolated text sessions.
   const local = paths.indexOf(resolve(import.meta.dirname, "../../node_modules/.bin"));
   if (agent === "codex" && local !== -1) paths.push(...paths.splice(local, 1));
   const cli = findCli(agent, paths);
   if (!cli) return;
-  const node = realpathSync.native(process.execPath);
-  const adapter = realpathSync.native(join(adapters, `${agent}.mjs`));
+  const bundled = join(adapters, `${agent}.mjs`);
+  const adapter = realpathSync.native(bundled);
+  if (image && adapter !== bundled) throw new Error("The AppImage adapter moved.");
   const env = environment(agent, paths);
   const configured = agent === "claude" ? env.CLAUDE_CONFIG_DIR : env.CODEX_HOME;
   const config = configured ?? join(homedir(), `.${agent}`);
@@ -140,7 +189,7 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
     : join(realpathSync.native(dirname(config)), basename(config));
   if (lstatSync(profile, { throwIfNoEntry: false })) assertAgentRuntime([profile], roots);
   else assertAgentLocation(profile, roots);
-  assertAgentRuntime([node, cli, adapter], roots);
+  assertAgentRuntime(image ? [node, cli, adapter, image.file] : [node, cli, adapter], roots);
   const command: AgentCommand = { executable: cli, cwd, env };
   const options: Record<string, string> =
     agent === "claude"
@@ -159,8 +208,8 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
       JSON.stringify([
         agent,
         identity(cli),
-        identity(node),
-        identity(adapter),
+        image ? [identity(image.file), basename(node), mountedDigest(node)] : identity(node),
+        image ? [basename(adapter), mountedDigest(adapter)] : identity(adapter),
         cwd,
         options,
         env.HOME,

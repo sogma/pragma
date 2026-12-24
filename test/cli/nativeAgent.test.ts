@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { nativeAgent } from "../../src/cli/nativeAgent.ts";
@@ -28,7 +28,97 @@ function fixture() {
   const cwd = join(home, "work");
   return { home, bin, cwd, find: (agent: "claude" | "codex") => nativeAgent(agent, cwd, home) };
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+function appImageFixture() {
+  const { home, bin, cwd } = fixture();
+  const image = join(home, "Pragma.AppImage");
+  writeFileSync(image, "image");
+  writeFileSync(join(bin, "codex"), "cli", { mode: 0o755 });
+  vi.stubEnv("APPIMAGE", image);
+  const host = process;
+  function mount(name: string) {
+    const dir = join(home, name);
+    const adapters = join(dir, "resources/app.asar.unpacked/dist/agents");
+    const node = join(dir, "pragma");
+    const adapter = join(adapters, "codex.mjs");
+    mkdirSync(adapters, { recursive: true });
+    writeFileSync(node, "electron", { mode: 0o755 });
+    writeFileSync(adapter, "adapter");
+    vi.stubGlobal(
+      "process",
+      Object.create(host, {
+        versions: { value: { ...host.versions, electron: "test" } },
+        execPath: { value: node },
+      }),
+    );
+    vi.stubEnv("APPDIR", dir);
+    vi.stubEnv("PATH", [dir, join(dir, "usr/sbin"), bin].join(delimiter));
+    const find = () => {
+      const found = nativeAgent("codex", cwd, adapters);
+      assert(found);
+      return found;
+    };
+    return { find, node, adapter };
+  }
+  return { mount, image, bin, home };
+}
+
+describe.skipIf(process.platform !== "linux")("AppImage agent approval", () => {
+  it("recognizes the same image on a new mount and launches from the new one", () => {
+    const { mount, bin, home } = appImageFixture();
+    const first = mount("first").find();
+    const { find, node, adapter } = mount("second");
+    const second = find();
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect(second.command.env.PATH).toBe(bin);
+    expect(second.launch(home)).toMatchObject({ executable: node, args: [adapter], env: { PATH: bin } });
+    vi.stubEnv("PATH", [process.env.PATH, home].join(delimiter));
+    expect(find().fingerprint).not.toBe(second.fingerprint);
+  });
+
+  it("requires approval again if the image, executable, adapter or CLI changes", () => {
+    const { mount, image, bin } = appImageFixture();
+    const { find, node, adapter } = mount("app");
+    for (const file of [image, node, adapter, join(bin, "codex")]) {
+      const before = find().fingerprint;
+      writeFileSync(file, "replacement");
+      expect(find().fingerprint).not.toBe(before);
+    }
+  });
+
+  it("rejects an image inside a registered space even when the mount is outside", () => {
+    const { mount } = appImageFixture();
+    const { find } = mount("app");
+    const image = join(tempSpace(), "Pragma.AppImage");
+    writeFileSync(image, "image");
+    vi.stubEnv("APPIMAGE", image);
+    expect(find).toThrow();
+  });
+
+  it("refuses an adapter redirected outside the mount", () => {
+    const { mount, home } = appImageFixture();
+    const { find, adapter } = mount("app");
+    const outside = join(home, "outside.mjs");
+    renameSync(adapter, outside);
+    symlinkSync(outside, adapter);
+    expect(find).toThrow("The AppImage adapter moved");
+  });
+
+  it("keeps the usual path checks when an unrelated installation inherits AppRun's environment", () => {
+    const { mount, home } = appImageFixture();
+    vi.stubEnv("APPIMAGE", join(home, "unrelated.AppImage"));
+    const first = mount("one");
+    vi.stubEnv("APPDIR", home);
+    const before = first.find();
+    const second = mount("two");
+    vi.stubEnv("APPDIR", home);
+    expect(second.find().fingerprint).not.toBe(before.fingerprint);
+  });
+});
 
 describe("native agent launch", () => {
   it("prefers the installed Codex over the adapter's npm dependency", () => {

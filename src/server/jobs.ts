@@ -134,10 +134,23 @@ function isJobRecord(value: unknown): value is JobRecord {
 
 export function createFileJobStore(dir = globalJobsDir()): JobStore {
   const fileOf = (id: string) => path.join(dir, `${encodeURIComponent(id)}.json`);
+  let reportedChat = false;
   const read = async (file: string): Promise<JobRecord | undefined> => {
     try {
       const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-      return isJobRecord(parsed) ? parsed : undefined;
+      if (!isJobRecord(parsed)) return;
+      // A chat destination has no thread binding. Treating its empty folder
+      // as a Flow's would save a private image at the space root.
+      if (Object.hasOwn(parsed, "chat")) {
+        if (!reportedChat && (parsed.stage === "running" || parsed.stage === "starting")) {
+          reportedChat = true;
+          console.warn(
+            "Pragma cannot resume unfinished chat image jobs from an earlier release. Check the provider for results.",
+          );
+        }
+        return;
+      }
+      return parsed;
     } catch {
       return undefined;
     }

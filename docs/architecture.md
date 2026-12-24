@@ -310,7 +310,7 @@ App icons are centralized monochrome SVG line art at stroke 1.5 in a 24-unit box
 
 ## Compatibility
 
-From 0.6.0 a release keeps saved data working, in the space and in host records: a change is additive, or it reads or migrates the old shape and the release notes say so. Only derived data and layouts may reset.
+Except as noted in the README for the 0.7.0 upgrade, releases keep saved space and host data working and document any legacy reads or migrations. Only derived data and layouts may otherwise reset.
 
 - **Fail loudly.** Unknown shapes produce an explicit error, never guessed values, dropped content or silent defaults.
 - **Delete completely.** Removing a compatibility path also removes its fields, tests and documentation in the same change.

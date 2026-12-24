@@ -22,6 +22,8 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Dr
 
 ## Try it
 
+**Alternatives** uses Generate Options, which needs a built-in provider. If your default text model is in Claude Code or Codex, select a built-in provider's text model on that node in [[tools/translate.flow.html]].
+
 To keep a Table's buttons beside its rows, choose `⋮` › **Tools** in the Table's toolbar. Hover over an icon to see its label. Clicking it opens the Tools tab with the run's progress and results.
 
 1. Open [[passages.table.html]], tick the first two rows, and click **Translate selected passages** in the Tools tab. Allow the Flow to read the Table, style guide, glossary and memory, write to the Table and use AI when asked. The first draft fills in its row; click **Continue with 1 more** for the second.
