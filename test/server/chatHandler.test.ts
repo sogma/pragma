@@ -4741,8 +4741,42 @@ describe("runChatOn", () => {
       expect(instructions).toContain("## Skills the user named\n\n");
       expect(instructions).toContain("The skill `review`:\n\n---\nname: review");
       expect(instructions.match(/Quokka steps\./g)).toHaveLength(1);
+      for (const step of [1, 3]) expect(toolOutput(model, step)).toContain("Quokka steps.");
       expect(activity.read).toHaveBeenCalledTimes(2);
       expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    it("refers back to a named skill and bases edits on the latest read", async () => {
+      trust(true);
+      const skill = ".agents/skills/review/SKILL.md";
+      const file = path.join(spaceRoot, skill);
+      const original = (await readFile(file, "utf8")) + "Check the verbs. ".repeat(100);
+      const changed = original.replace("Quokka", "Numbat");
+      await writeFile(file, original);
+      const answer = `The skill \`review\`:\n\n${original}`;
+      await writeFile(notePath, answer);
+      const read = { toolCall: { name: "read_skill", input: { skill: "review" } } };
+      const byPath = { toolCall: { name: "read_space_file", input: { path: skill } } };
+      const model = scripted([
+        read,
+        byPath,
+        { toolCall: { name: "read_space_file", input: { path: "note.md" } } },
+        { toolCall: { name: "read_skill", input: { skill: "review", file: "SKILL.md" } } },
+        { ...read, before: () => writeFile(file, changed) },
+        { toolCall: { name: "propose_edit_file", input: { path: skill, newContent: original } } },
+        { text: "Done." },
+      ]);
+      const activity = trackActivity();
+      const result = await runChatOn(model, spaceRoot, folder(), [], "/review this", { activity });
+
+      expect(model.doStreamCalls[0].prompt[0].content).toContain(answer);
+      for (const step of [1, 2]) expect(toolOutput(model, step)).toMatch(/same text.*skill.*system prompt/i);
+      expect(toolOutput(model, 3)).toBe(answer);
+      expect(toolOutput(model, 4)).toContain(original);
+      expect(toolOutput(model, 5)).toContain(changed);
+      expect(activity.read).toHaveBeenCalledTimes(5);
+      expect(result.usedSkills).toEqual(["review"]);
+      expect(result.changes).toMatchObject([{ path: skill, before: changed, revision: revisionOf(changed) }]);
     });
 
     // A skill is the whole space's, so any thread may propose a change to one;

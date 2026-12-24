@@ -1235,7 +1235,16 @@ export async function runChatOn(
     onWhole: (address, file) => wholeReads.set(addressKey(address), file),
   });
   const namedReads = await skillReads.named(message);
-  const systemNamed = namedReads.length > 0 ? namedSkillsSection(namedReads.map((read) => read.text)) : "";
+  const namedTexts = namedReads.map((read) => read.text);
+  const namedBlock = namedTexts.length ? namedSkillsSection(namedTexts) : "";
+  const systemNamed = sandbox ? namedBlock.trim() : namedBlock;
+  // Trimming the managed instructions can remove the end of the last
+  // skill. Only refer to answers that reached the model verbatim.
+  const documentReads = createDocumentReads(
+    shown.view === "document" ? addressOf(spaceRoot, shown) : undefined,
+    systemNamed === namedBlock ? namedTexts : namedTexts.slice(0, -1),
+  );
+
   // A bare filename can also mean a live document or this turn's upload.
   // Leave those choices to the model with the original attachment reader.
   function earlierAttachments() {
@@ -1353,7 +1362,6 @@ export async function runChatOn(
     });
   }
 
-  const documentReads = createDocumentReads(shown.view === "document" ? addressOf(spaceRoot, shown) : undefined);
   const attachedReads = {
     spaceRoot,
     linkTo,
@@ -2440,7 +2448,7 @@ export async function runChatOn(
           ...scopedRules.around.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
           ...place.sections,
         ];
-        const current = [context, ...openSkills, place.typed, systemNamed.trim()].filter(Boolean).join("\n\n");
+        const current = [context, ...openSkills, place.typed, systemNamed].filter(Boolean).join("\n\n");
         return answered(
           (connected, offered) => {
             const format = !spec || offered.includes("read_pragma_spec");

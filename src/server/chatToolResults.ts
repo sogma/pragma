@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
+import { isSkillAddress } from "../protocol/agentsAddress.ts";
 import { requestedAnchor } from "../protocol/markdownSections.ts";
 import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
 import { hasLineBounds } from "./fileLines.ts";
@@ -79,10 +80,22 @@ function largeRead({ toolName, output }: ToolResultPart) {
   return { ...output, value };
 }
 
-export function createDocumentReads(current?: string) {
+function skillRead({ toolName, input }: ToolCallPart) {
+  if (!input || typeof input !== "object" || Object.keys(input).length !== 1) return false;
+  if (toolName === "read_skill") return "skill" in input;
+  return (
+    toolName === "read_space_file" &&
+    "path" in input &&
+    typeof input.path === "string" &&
+    isSkillAddress(input.path.trim())
+  );
+}
+
+export function createDocumentReads(current?: string, namedSkills: readonly string[] = []) {
   const attached = new Map<string, string>();
   return {
     currentFile: current === undefined ? undefined : readKey("read_space_file", { path: current }),
+    namedSkills: new Set(namedSkills),
     attached,
     rememberAttachment(path: string, text: string, whole: string | undefined) {
       if (text !== whole || text.length > ATTACHED_TEXT_CHARS) return;
@@ -119,6 +132,15 @@ export function compactToolResults(
       latest.delete(key);
       return;
     }
+    if (
+      documents.namedSkills.size &&
+      output.type === "text" &&
+      skillRead(call) &&
+      documents.namedSkills.has(output.value)
+    ) {
+      latest.delete(key);
+      return { key, output, named: true };
+    }
     // Equal text can have a different continuation. Keep the tool that
     // supplied the last full result even when another tool repeats it.
     const previous = latest.get(key);
@@ -147,9 +169,11 @@ export function compactToolResults(
     if (part.type !== "tool-result") return part;
     const read = record(part);
     if (!read) return part;
-    const { key, output, source, alias } = read;
+    const { key, output, source, alias, named } = read;
     let text: string;
-    if (documents.attached.get(key) === output.value) {
+    if (named) {
+      text = "Same text as this skill in the system prompt.";
+    } else if (documents.attached.get(key) === output.value) {
       text = "Same text as the complete attachment for this file in the user's message.";
     } else if (source === part.toolName) {
       const request = alias ? `for this ${alias}` : "with these arguments";

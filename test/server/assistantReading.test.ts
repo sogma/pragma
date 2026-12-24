@@ -498,6 +498,50 @@ describe("skills", () => {
     expect((await ask(fixture, [])).response.usedSkills).toBeUndefined();
   });
 
+  it("checks access again before referring to a named skill by name or address", async () => {
+    const fixture = await assistantFixture({ ...files, [SKILL]: files[SKILL] + "Review the draft. ".repeat(90) });
+    trust(fixture);
+    const read = call("read_skill", { skill: "review" });
+    const { instructions, answers } = await ask(
+      fixture,
+      [
+        read,
+        readFile(SKILL),
+        {
+          ...read,
+          before: () => fixture.put(".agents/skills/review/checklist.md", "Check every scene."),
+        },
+        {
+          ...read,
+          before: () => {
+            fixture.grants.current = undefined;
+          },
+        },
+      ],
+      { message: "/review this" },
+    );
+    expect(instructions).toContain("more.md");
+    for (const at of [0, 1]) expect(answers[at]).toMatch(/same text.*skill.*system prompt/i);
+    expect(answers[2]).toContain("checklist.md");
+    expect(answers[3]).toContain("Request refused (denied)");
+    expect(fixture.activity.read).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps only the last skill in full when the instructions trimmed its trailing whitespace", async () => {
+    const review = files[SKILL] + "Review the draft.\n".repeat(90);
+    const outline = `---\nname: outline\ndescription: Outlines a draft.\n---\n\n${"Plan the plot.\n".repeat(90)}`;
+    const fixture = await assistantFixture({ [SKILL]: review, ".agents/skills/outline/SKILL.md": outline });
+    trust(fixture);
+    const { instructions, answers } = await ask(fixture, [readFile(SKILL), call("read_skill", { skill: "outline" })], {
+      message: "/review this, then /outline it",
+    });
+    expect(instructions).toContain(review);
+    expect(instructions).toContain(outline.trimEnd());
+    expect(instructions).not.toContain(outline);
+    expect(answers[0]).toMatch(/same text.*skill.*system prompt/i);
+    expect(answers[1]).toContain(outline);
+  });
+
   it("named with /name go with the message, and one open on screen is named for the assistant", async () => {
     const fixture = await assistantFixture(files);
     trust(fixture);
