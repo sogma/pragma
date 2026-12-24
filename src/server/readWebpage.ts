@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { ReadPage } from "../protocol/api.ts";
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
+import { type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
 import { recordCall, spaceIdOf } from "./generationLog.ts";
 import { pageAnswerText, WHOLE_PAGE_CHARS, wholePageText } from "./readPages.ts";
 import { fetchWebpage, UnreadablePage } from "./webPages.ts";
@@ -219,14 +220,22 @@ function inParts(markdown: string): string[] {
 
 /** The distilling call on the turn's model at its lowest effort, as a thread's
  * title is made, each one kept in the generation log. */
-export function distillerOn(modelRef: string, origin: { spaceRoot: string; thread: string; scope: string }): Distiller {
+export function distillerOn(
+  modelRef: string,
+  origin: { spaceRoot: string; thread: string; scope: string },
+  calls: (TokenUsage | undefined)[],
+): Distiller {
   return async ({ system, content, about }, signal) => {
+    // One failed part can let the turn finish while other parts are still
+    // running. Reserve each call so that total is marked partial.
+    const index = calls.push(undefined) - 1;
     const model = await openModel(resolveModel(modelRef));
     const effort = model.effortLevels[0];
     const started = Date.now();
     const limit = AbortSignal.timeout(DISTILL_MS);
-    const log = (facts: { outcome: "answered" | "failed"; reply?: string; error?: string }) =>
-      recordCall(spaceIdOf(origin.spaceRoot), {
+    const log = (facts: { outcome: "answered" | "failed"; usage?: TokenUsage; reply?: string; error?: string }) => {
+      calls[index] = facts.usage;
+      return recordCall(spaceIdOf(origin.spaceRoot), {
         media: "text",
         thread: origin.thread,
         scope: origin.scope,
@@ -236,8 +245,9 @@ export function distillerOn(modelRef: string, origin: { spaceRoot: string; threa
         ms: Date.now() - started,
         ...facts,
       });
+    };
     try {
-      const { text } = await model.provider.complete({
+      const { text, usage } = await model.provider.complete({
         model: model.wireModel,
         system,
         content,
@@ -245,10 +255,14 @@ export function distillerOn(modelRef: string, origin: { spaceRoot: string; threa
         effort,
         signal: signal ? AbortSignal.any([signal, limit]) : limit,
       });
-      await log({ outcome: "answered", reply: text });
+      await log({ outcome: "answered", reply: text, usage });
       return text;
     } catch (error) {
-      await log({ outcome: "failed", error: error instanceof Error ? error.message : String(error) });
+      await log({
+        outcome: "failed",
+        error: error instanceof Error ? error.message : String(error),
+        usage: usageOf(error),
+      });
       throw error;
     }
   };

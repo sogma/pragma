@@ -61,7 +61,7 @@ function setup() {
     revoke: vi.fn(async () => undefined),
     loadFile: vi.fn<(path: string) => Promise<FileResponse>>(),
     modelLists: emptyModelLists(),
-    modelConsole: { logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn(), logEntry: vi.fn() },
     fileWork: fakeFileWork(),
     notices: { begin: vi.fn(), add: vi.fn() },
   };

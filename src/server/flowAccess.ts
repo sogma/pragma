@@ -118,6 +118,7 @@ import {
   writeTable,
 } from "../protocol/tableLibrary.ts";
 import { dispatchAgentText, generationEffort, substituteVariables } from "../protocol/textGeneration.ts";
+import { usageOf } from "../protocol/tokenUsage.ts";
 import {
   audioMediaTypeForPath,
   type ContextFile,
@@ -1142,6 +1143,7 @@ function logText(
     flow: doc.path,
     ...traceOf(body),
     model: result?.model ?? body.model ?? "",
+    usage: "error" in answer ? usageOf(answer.error) : result?.usage,
     ...(result?.effort ? { effort: result.effort } : {}),
     prompt: substituteVariables(body.instruction, body.values ?? {}),
     ...(body.values ? { values: body.values } : {}),
@@ -1153,7 +1155,7 @@ function logText(
       ? { error: answer.error instanceof Error ? answer.error.message : String(answer.error) }
       : {}),
     ...(sent ? { warnings: sent.messages.filter((each) => each.level === "warn").map((each) => each.text) } : {}),
-    ms: Date.now() - timing.started,
+    ms: result?.modelMs ?? Date.now() - timing.started,
     contextPrepMs: timing.contextPrepMs,
   });
 }
@@ -1214,6 +1216,7 @@ async function performTextGeneration<B extends GenerateRequestBody, T extends Te
     await logText(spaceRoot, doc, body, media, timing, { error });
     throw error;
   }
+  if (result.usage) result.modelMs = Date.now() - timing.started;
   await logText(spaceRoot, doc, body, media, timing, { result });
   return result;
 }

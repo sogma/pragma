@@ -69,6 +69,19 @@ beforeEach(() => {
 });
 
 describe("readGenerations", () => {
+  it("totals reported text calls in the selected run or node, leaving out media costs", async () => {
+    const common = { flow: "names.flow.html", run: "r1", model: "test/m", outcome: "answered" } as const;
+    await recordCall(spaceId, { ...common, media: "text", node: "a", usage: { input: 500, output: 4 } });
+    await recordCall(spaceId, { ...common, media: "image", node: "b" });
+    await recordCall(spaceId, { ...common, media: "options", node: "c", usage: { input: 700, output: 5 } });
+    const text = describeGenerations(await readGenerations(spaceId, reader(), {}, false), {});
+    expect(text).toContain("Text total · 1,200 tokens in · 9 out");
+    expect(text).not.toContain("partial");
+    const filtered = describeGenerations(await readGenerations(spaceId, reader(), { node: "a" }, false), {});
+    expect(filtered).toContain("500 tokens in · 4 out");
+    expect(filtered).not.toContain("Text total");
+  });
+
   it("reports Context preparation separately from the model call", async () => {
     await recordCall(spaceId, {
       media: "text",

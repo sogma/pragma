@@ -4,6 +4,7 @@ import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type { ChatMode, ChatResponse, ThreadLogResponse, ThreadSummary } from "../../../src/protocol/api.ts";
 import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
+import { withUsage } from "../../../src/protocol/tokenUsage.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
 import {
   ApiError,
@@ -2616,6 +2617,72 @@ describe("a library's thread", () => {
     setLibraryPermissions([{ ...footage, assistant: "read-only" }]);
     expect(unseen?.hidden).toBe(true);
     expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(false);
+  });
+});
+
+describe("chat token usage", () => {
+  const turns = () => [...document.querySelectorAll(".chat-turn-usage")].map((el) => el.textContent);
+  const total = () => document.querySelector(".thread-usage:not([hidden])")?.textContent;
+
+  it("keeps counts outside the reply and sums the thread once across switches", async () => {
+    vi.mocked(postChat)
+      .mockResolvedValueOnce({ reply: "First", usage: { input: 1250, output: 40, cachedInput: 50, reasoning: 10 } })
+      .mockResolvedValueOnce({ reply: "Second", usage: { input: 200, output: 5, cachedInput: 100, reasoning: 2 } });
+    await sendTurn();
+    expect(turns()).toEqual(["1,250 tokens in · 40 out"]);
+    expect(document.querySelector<HTMLElement>(".chat-turn-usage")?.dataset.tooltip).toBe(
+      "1,250 tokens in (50 cached) · 40 out (10 reasoning)",
+    );
+    expect(total()).toBeUndefined();
+    await sendTurn();
+    expect(transcript()).toEqual(["go", "First", "go", "Second"]);
+    expect(turns()).toHaveLength(2);
+    const summed = "Thread replies · 1,450 tokens in · 45 out";
+    expect(total()).toBe(summed);
+    expect(document.querySelector<HTMLElement>(".thread-usage")?.dataset.tooltip).toBe(
+      "1,450 tokens in (150 cached) · 45 out (12 reasoning)",
+    );
+    newThreadButton().click();
+    expect(turns()).toEqual([]);
+    expect(total()).toBeUndefined();
+    expect(document.querySelector<HTMLElement>(".thread-usage")?.dataset.tooltip).toBeUndefined();
+    await chat.open({ id: threadSent(0), scope: "" });
+    expect(total()).toBe(summed);
+  });
+
+  it("combines kept and new turns, including unsuccessful turns and absent provider counts", async () => {
+    const thread = kept("a", "Notes");
+    vi.mocked(fetchThread).mockResolvedValueOnce({
+      thread,
+      entries: [
+        { kind: "asked", text: "Draft" },
+        { kind: "answered", reply: "First", usage: { input: 40, output: 2 } },
+        { kind: "card", text: ["Saved."] },
+        { kind: "asked", text: "Revise" },
+        { kind: "failed", message: "Interrupted", usage: { input: 10, output: 0 } },
+      ],
+    });
+    await chat.open(thread);
+    expect(turns()).toEqual(["40 tokens in · 2 out", "10 tokens in · 0 out"]);
+    expect(total()).toBe("Thread replies · 50 tokens in · 2 out");
+    vi.mocked(postChat)
+      .mockRejectedValueOnce(withUsage(new ApiError("Interrupted", 500), { input: 9, output: 1 }))
+      .mockResolvedValueOnce({ reply: "", unanswered: { reason: "empty" }, usage: { input: 15, output: 0 } });
+    await sendTurn();
+    await sendTurn();
+    expect(turns().slice(2)).toEqual(["9 tokens in · 1 out", "15 tokens in · 0 out"]);
+    expect(total()).toBe("Thread replies · 74 tokens in · 3 out");
+    await sendTurn();
+    expect(turns()).toHaveLength(4);
+    expect(total()).toBe("Thread replies · 74 tokens in · 3 out · partial");
+    expect(document.querySelector<HTMLElement>(".thread-usage")?.dataset.tooltip).toBeUndefined();
+  });
+
+  it("omits both captions when there are no counts", async () => {
+    await sendTurn();
+    await sendTurn();
+    expect(turns()).toEqual([]);
+    expect(total()).toBeUndefined();
   });
 });
 

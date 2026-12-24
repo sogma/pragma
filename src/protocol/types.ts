@@ -5,6 +5,7 @@
 // never by this.
 import type { EffortLevel } from "./api.ts";
 import { basenameOf, type RootedPath } from "./rootedPath.ts";
+import type { GenerationMetrics } from "./tokenUsage.ts";
 
 export type DocumentType = "note" | "screenplay";
 
@@ -17,7 +18,7 @@ export function isDocumentType(name: string): name is DocumentType {
 /** What an options call returns: the parsed candidates, the model that ran
  * and what went as context. One shared shape for both the text-document and
  * applet dispatch paths, since both funnel through the same options call. */
-export interface OptionsResult {
+export interface OptionsResult extends GenerationMetrics {
   options: string[];
   // The model that actually ran, after the button/field's own `model` and
   // the default are resolved — never the possibly-empty configured value.
@@ -33,7 +34,7 @@ export type ListedObject = Record<string, string | number | boolean | null>;
 
 /** What an objects call returns: the parsed objects, in the model's order,
  * with what an options call returns beside its candidates. */
-export interface ObjectsResult {
+export interface ObjectsResult extends GenerationMetrics {
   objects: ListedObject[];
   model: string;
   effort?: EffortLevel;
@@ -88,7 +89,7 @@ export interface ContextSent {
  * the one right output from these inputs, so it returns a single `reply`.
  * Candidates to browse, for a taste call such as rewriting a line, are
  * Generate Options' list. */
-export interface GenerateResult {
+export interface GenerateResult extends GenerationMetrics {
   reply: string;
   model: string;
   effort?: EffortLevel;

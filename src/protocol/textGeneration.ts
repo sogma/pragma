@@ -10,6 +10,7 @@ import {
   textCallOf,
 } from "./modelProvider.ts";
 import { mentionedPins } from "./referenceMentions.ts";
+import { type GenerationMetrics, sumUsage, usageOf, withUsage } from "./tokenUsage.ts";
 import type {
   ContextFile,
   ContextPicture,
@@ -73,7 +74,7 @@ function parseObjects(responseText: string, expectedCount: number | undefined): 
 // raw text (candidates vs. a single reply): provider resolution, the "no
 // text block" failure, and the one fallback from a blank `model` (the
 // button/field's own) to the default and its effort.
-interface ModelCall {
+interface ModelCall extends GenerationMetrics {
   text: string;
   model: string;
   effort?: EffortLevel;
@@ -109,7 +110,7 @@ async function callModel(
     // thinking — some local "thinking" fine-tunes are very verbose. Headroom
     // rather than a tight cap; a non-reasoning model just stops at its
     // natural length and never approaches this.
-    const { text, looked } = await provider.complete({
+    const result = await provider.complete({
       model: wireModel,
       system,
       content,
@@ -118,11 +119,12 @@ async function callModel(
       tools,
       effort,
     });
-    return { text, model: effectiveModel, ...(effort ? { effort } : {}), ...(looked ? { looked } : {}) };
+    return { ...result, model: effectiveModel, ...(effort ? { effort } : {}) };
   } catch (error) {
     // A refused key names its provider; every other failure (an empty reply,
     // a rate limit, the network) propagates untouched.
-    throw credentialRefusal(error, providerId, effectiveModel) ?? error;
+    const refusal = credentialRefusal(error, providerId, effectiveModel);
+    throw refusal ? withUsage(refusal, usageOf(error)) : error;
   }
 }
 
@@ -134,13 +136,23 @@ const OBJECTS_SYSTEM_PROMPT =
   "You are a collaborative writing assistant embedded in a text editor. Do any reasoning " +
   "silently. Your entire reply must be nothing but a valid JSON array of objects.";
 
-// The candidate list a call's text holds, a multimodal call's included.
-function optionsOf({ text, model: effectiveModel, effort }: ModelCall, numOptions: number): OptionsResult {
-  return { options: parseOptions(text, numOptions), model: effectiveModel, ...(effort ? { effort } : {}) };
-}
-
-function objectsOf({ text, model: effectiveModel, effort }: ModelCall, numObjects?: number): ObjectsResult {
-  return { objects: parseObjects(text, numObjects), model: effectiveModel, ...(effort ? { effort } : {}) };
+// An unusable reply, including malformed JSON, still spent tokens.
+function resultOf<T extends object>(
+  { text, model, effort, usage, inputEstimate }: ModelCall,
+  read: (text: string) => T,
+) {
+  try {
+    return {
+      ...read(text),
+      model,
+      ...(effort && { effort }),
+      ...(usage && { usage }),
+      ...(inputEstimate && { inputEstimate }),
+    };
+  } catch (error) {
+    if (error instanceof Error) withUsage(error, usage);
+    throw error;
+  }
 }
 
 const REPLY_SYSTEM_PROMPT =
@@ -152,15 +164,13 @@ const REPLY_SYSTEM_PROMPT =
 // generation's result is used as-is (see GenerateResult in types.ts), so the
 // model's raw text *is* the answer, trimmed of incidental whitespace only.
 // The context's pictures it names go back with it, in the order it names them.
-function replyOf({ text, model: effectiveModel, effort, pictures = [] }: ModelCall): GenerateResult {
-  const reply = text.trim();
-  const named = mentionedPins(reply, "image").flatMap((pin) => pictures.filter((picture) => picture.pin === pin));
-  return {
-    reply,
-    model: effectiveModel,
-    ...(effort ? { effort } : {}),
-    ...(named.length ? { pictures: named } : {}),
-  };
+function replyOf(call: ModelCall): GenerateResult {
+  const pictures = call.pictures ?? [];
+  return resultOf(call, (text) => {
+    const reply = text.trim();
+    const named = mentionedPins(reply, "image").flatMap((pin) => pictures.filter((picture) => picture.pin === pin));
+    return { reply, ...(named.length ? { pictures: named } : {}) };
+  });
 }
 
 /** A look before a generation answers: the tools its model may call, and the
@@ -183,7 +193,13 @@ async function answered(
 ): Promise<ModelCall> {
   const first = await call(context, look?.tools);
   if (!first.looked || !look) return first;
-  return call([...(context ?? []), ...(await look.found())]);
+  try {
+    const answer = await call([...(context ?? []), ...(await look.found())]);
+    return { ...answer, usage: sumUsage([first.usage, answer.usage]) };
+  } catch (error) {
+    if (error instanceof Error) withUsage(error, sumUsage([first.usage, usageOf(error)]));
+    throw error;
+  }
 }
 
 // The `{{key}}` substitution GenerateEnvelope.instruction supports, against
@@ -226,13 +242,11 @@ function buildContextBlock(files: readonly ContextFile[] | undefined): string {
 // Whatever files, key/value pairs and images the request carries, listed
 // plainly ahead of the instruction, then the line naming the reply's shape,
 // which must match how the call reads the reply.
-function buildPrompt(envelope: GenerateEnvelope, closing: string): string {
-  return (
-    buildContextBlock(envelope.context) +
-    buildValuesBlock(envelope.values, envelope.images) +
-    `${substituteVariables(envelope.instruction, envelope.values)}\n\n` +
-    closing
-  );
+function buildPrompt(envelope: GenerateEnvelope, closing: string) {
+  const files = buildContextBlock(envelope.context);
+  const prompt =
+    buildValuesBlock(envelope.values, envelope.images) + substituteVariables(envelope.instruction, envelope.values);
+  return { text: `${files}${prompt}\n\n${closing}`, contextChars: files.length, promptChars: prompt.length };
 }
 
 const REPLY_CLOSING =
@@ -294,8 +308,18 @@ function generation(
 ): Promise<ModelCall> {
   const call = async (context: ContextFile[] | undefined, tools?: CompletionTools): Promise<ModelCall> => {
     const pictures = (context ?? []).flatMap((file) => file.pictures ?? []);
-    const content = withImages(buildPrompt({ ...envelope, context }, closing), envelope.images, pictures);
+    const prompt = buildPrompt({ ...envelope, context }, closing);
+    const content = withImages(prompt.text, envelope.images, pictures);
     const made = await callModel(system, model, content, signal, tools, effort);
+    // Images and tool schemas have no comparable text length. Split only
+    // the plain request, before adding any earlier search calls.
+    if (typeof content === "string" && !tools && made.usage?.input) {
+      const input = made.usage.input;
+      const rate = input / (system.length + content.length);
+      const context = Math.round(prompt.contextChars * rate);
+      const body = Math.round((prompt.contextChars + prompt.promptChars) * rate);
+      made.inputEstimate = { context, prompt: body - context, instructions: input - body };
+    }
     return pictures.length ? { ...made, pictures } : made;
   };
   return answered(look, envelope.context, call);
@@ -320,7 +344,7 @@ export async function dispatchAgentText(
   model: string,
   complete: (prompt: string) => Promise<string>,
 ): Promise<GenerateResult> {
-  const prompt = buildPrompt(envelope, REPLY_CLOSING);
+  const { text: prompt } = buildPrompt(envelope, REPLY_CLOSING);
   const text = await complete(`${REPLY_SYSTEM_PROMPT}\n\n${prompt}`);
   return replyOf({ text, model });
 }
@@ -346,7 +370,7 @@ export async function dispatchGenerateOptions(
 ): Promise<OptionsResult> {
   const closing = optionsClosing(envelope.numOptions);
   const call = await generation(OPTIONS_SYSTEM_PROMPT, envelope, closing, model, signal, look, effort);
-  return optionsOf(call, envelope.numOptions);
+  return resultOf(call, (text) => ({ options: parseOptions(text, envelope.numOptions) }));
 }
 
 // Generate Objects' call, behind /api/flow/generate-objects: the options
@@ -360,5 +384,5 @@ export async function dispatchGenerateObjects(
 ): Promise<ObjectsResult> {
   const closing = objectsClosing(envelope.numObjects);
   const call = await generation(OBJECTS_SYSTEM_PROMPT, envelope, closing, model, signal, look, effort);
-  return objectsOf(call, envelope.numObjects);
+  return resultOf(call, (text) => ({ objects: parseObjects(text, envelope.numObjects) }));
 }

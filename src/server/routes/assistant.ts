@@ -50,6 +50,7 @@ import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { basenameOf, formatRootedPath, hasPathScheme } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
+import { sumUsage, type TokenUsage, usageOf, withUsage } from "../../protocol/tokenUsage.ts";
 import { linksFrom } from "../assistantReading.ts";
 import {
   type EditorContext,
@@ -284,7 +285,10 @@ async function bodyUpTo(request: Request, max: number): Promise<Uint8Array | und
 function setupRefusal(c: Context, error: unknown): Response | undefined {
   const need = setupNeedOf(error);
   if (!need) return undefined;
-  return c.json<ErrorBody>({ message: (error as Error).message, need }, need.kind === "providerKey" ? 401 : 400);
+  return c.json<ErrorBody>(
+    { message: (error as Error).message, need, usage: usageOf(error) },
+    need.kind === "providerKey" ? 401 : 400,
+  );
 }
 
 // An assistant turn as the generation log keeps it: how its calls went and what
@@ -293,6 +297,7 @@ async function loggedTurn(
   spaceRoot: string,
   turn: Promise<ChatResponse>,
   counts: () => TurnCounts | undefined,
+  pageCalls: readonly (TokenUsage | undefined)[],
   origin: { thread: string; scope: string; model: string; effort?: EffortLevel },
 ): Promise<ChatResponse> {
   const calledAt = Date.now();
@@ -304,13 +309,7 @@ async function loggedTurn(
       scope: origin.scope,
       model: origin.model,
       ...(origin.effort ? { effort: origin.effort } : {}),
-      ...(counted
-        ? {
-            steps: counted.steps,
-            usage: { input: counted.input, output: counted.output },
-            ...(counted.finish ? { finish: counted.finish } : {}),
-          }
-        : {}),
+      ...counted,
       ms: Date.now() - calledAt,
       ...facts,
     });
@@ -320,6 +319,7 @@ async function loggedTurn(
     response = await turn;
   } catch (error) {
     await logged({ outcome: "failed", error: error instanceof Error ? error.message : String(error) });
+    if (error instanceof Error) withUsage(error, sumUsage([counts()?.usage, ...pageCalls]));
     throw error;
   }
   const unanswered = response.unanswered;
@@ -327,7 +327,10 @@ async function loggedTurn(
     outcome: unanswered ? "failed" : "answered",
     ...(unanswered ? { error: `No reply: ${unanswered.reason}` } : {}),
   });
-  return response;
+  // Page summaries have separate log entries. The reply includes their cost
+  // once, alongside the steps that asked for them.
+  const usage = sumUsage([response.usage, ...pageCalls]);
+  return usage ? { ...response, usage } : response;
 }
 
 const stopRequest = z.strictObject({ thread: z.string().refine(isThreadId), turn: z.string().refine(isTurnId) });
@@ -512,10 +515,11 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         runChatTurn(
           spaceRoot,
           { ...body, turn, attached },
-          async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
+          async ({ history, images, addedPictures, attachmentNames, fileText, pages, scope, allowed }) => {
             const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
             activity = startChatActivity(spaceRoot, editorSandbox, { thread: body.thread, turn }, c.req.raw.signal);
             let counts: TurnCounts | undefined;
+            const pageCalls: (TokenUsage | undefined)[] = [];
             const answering = runChat(spaceRoot, context, history, body.message, model, {
               ...(managed &&
                 editorSandbox && {
@@ -550,10 +554,14 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
               tabs: parseOpenTabs(spaceRoot, body.tabs),
               chatImages: images,
               addedPictures,
+              attachmentNames,
               attached,
               fileText,
               ...(model && {
-                pages: { ...pages, distill: distillerOn(model, { spaceRoot, thread: body.thread, scope }) },
+                pages: {
+                  ...pages,
+                  distill: distillerOn(model, { spaceRoot, thread: body.thread, scope }, pageCalls),
+                },
               }),
               contextSources,
               thumbnails,
@@ -564,7 +572,12 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
             });
             return model === undefined
               ? answering
-              : loggedTurn(spaceRoot, answering, () => counts, { thread: body.thread, scope, model, effort });
+              : loggedTurn(spaceRoot, answering, () => counts, pageCalls, {
+                  thread: body.thread,
+                  scope,
+                  model,
+                  effort,
+                });
           },
           { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
         );

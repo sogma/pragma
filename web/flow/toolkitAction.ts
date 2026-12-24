@@ -16,6 +16,7 @@ import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
+import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { logRun } from "../core/apiClient.ts";
 import { proposeReplacement } from "../editProposal.ts";
@@ -24,7 +25,7 @@ import type { DocumentAccess } from "../services/documentAccess.ts";
 import type { TableAtClick, ToolkitSource } from "../services/documentBinding.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import type { Work } from "../services/fileWork.ts";
-import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
+import { failedCallEntry, logRunUsage, type ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { PermissionSubject, Permissions } from "../services/permissions.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
@@ -79,7 +80,7 @@ export interface ToolkitActionDeps {
   permissions: Permissions;
   modelLists: ModelLists;
   loadFile(path: string): Promise<FileResponse>;
-  modelConsole: Pick<ModelConsole, "logLlmCall">;
+  modelConsole: Pick<ModelConsole, "logLlmCall" | "logEntry">;
   // The run's spinner on its document's status bar, told of each model call.
   work: Pick<Work, "callStarted" | "callEnded">;
   // A model call that failed, as an error on the document the button ran on
@@ -277,6 +278,7 @@ export async function runToolkitAction(
     grantedCapabilities: granted,
   };
   const run = randomId();
+  const calls: (TokenUsage | undefined)[] = [];
   const context = createFlowContext({
     flowPath: file.path,
     defaultTextModel: selection.defaultTextModel,
@@ -307,6 +309,7 @@ export async function runToolkitAction(
       // A failure is an error on the document until a button runs on it
       // again, its entry written by the notice.
       log: (id, outcome) => {
+        calls.push(outcome.usage);
         const node = graph.nodes.find((each) => each.id === id);
         const label = `${file.name || file.path} · ${node ? nodeLabel(node) : id} on ${path}`;
         if (outcome.failed) {
@@ -343,6 +346,7 @@ export async function runToolkitAction(
     if (failure) throw failure;
     return { lines: [...shown, ...resultRows(graph, result)], warnings };
   } finally {
+    logRunUsage(deps.modelConsole, `${file.name || file.path} on ${path} · Run`, calls);
     const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
     const outcome = signal.aborted ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
     void logRun({ path: file.path, run, event: "end", outcome, errors }).catch(() => undefined);

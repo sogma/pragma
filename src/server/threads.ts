@@ -21,12 +21,13 @@ import type {
   ThreadSummary,
 } from "../protocol/api.ts";
 import { fileStemFor } from "../protocol/entryName.ts";
-import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { referenceMentions } from "../protocol/referenceMentions.ts";
 import { isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
+import { usageOf } from "../protocol/tokenUsage.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import { backgroundText, type ThreadOrigin } from "./chatBackground.ts";
 import { type SuggestionInput, suggestNextPrompt } from "./chatSuggestion.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
@@ -36,10 +37,11 @@ import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import {
+  ATTACHED_TEXT_CHARS,
   chatAddedPictures,
   chatAgent,
   chatImageNames,
-  chatTextFileNames,
+  chatTextAttachmentNames,
   clipTitle,
   hasAnswer,
   modelHistory,
@@ -308,7 +310,7 @@ function scopesNow(spaceRoot: string): ScopesByRoot {
 
 /** A name for a thread from its first message and the reply to it, or
  * undefined when none comes. */
-export type ThreadTitler = (question: string, reply: string) => Promise<string | undefined>;
+export type ThreadTitler = (question: string, reply: string, origin: ThreadOrigin) => Promise<string | undefined>;
 
 /** The images a thread keeps, as a turn of it may look at them: each in a
  * type a model takes. */
@@ -326,6 +328,7 @@ export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
   addedPictures: string[];
+  attachmentNames: string[];
   fileText(name: string): string | undefined;
   pages: Omit<ChatPages, "distill">;
   scope: string;
@@ -456,15 +459,23 @@ export async function runChatTurn(
       names: chatImageNames([...events, asked]),
       read: (name) => readChatPicture(spaceId, thread, name),
     };
+    const readable = new Set(chatTextAttachmentNames(events));
+    const added = chatTextAttachmentNames([asked]);
+    const read = events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : []));
     const texts = new Map<string, string>();
-    for (const name of chatTextFileNames([...events, asked])) {
-      const kept = texts.has(name) ? undefined : await store.readFile(spaceId, thread, name);
+    for (const name of new Set([...readable, ...added, ...read.map((page) => page.file)])) {
+      const kept = await store.readFile(spaceId, thread, name);
       if (kept) texts.set(name, new TextDecoder().decode(kept.data));
     }
     const fileText = (name: string) => texts.get(name);
+    // An attachment that fits in this message needs no tool until the next
+    // turn. A longer one needs the tool immediately to reach past the cut.
+    for (const name of added) {
+      if ((fileText(name)?.length ?? 0) > ATTACHED_TEXT_CHARS) readable.add(name);
+    }
     const pages: Omit<ChatPages, "distill"> = {
       userTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
-      read: events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : [])),
+      read,
       readFile: async (name) => {
         const kept = await store.readFile(spaceId, thread, name);
         return kept && new TextDecoder().decode(kept.data);
@@ -478,6 +489,7 @@ export async function runChatTurn(
         history: modelHistory(events, linkTo, fileText),
         images,
         addedPictures: chatAddedPictures([...events, asked]),
+        attachmentNames: [...readable].filter((name) => texts.has(name)),
         fileText,
         pages,
         scope: currentScope,
@@ -487,8 +499,17 @@ export async function runChatTurn(
       const need = setupNeedOf(error);
       const failure = error instanceof Error ? error.message : "Chat request failed.";
       const said = error instanceof UnfinishedReplyError ? error.reply : "";
+      const usage = usageOf(error);
       await store.append(spaceId, thread, [
-        { type: "failed", at: Date.now(), turn, message: failure, ...(need && { need }), ...(said && { reply: said }) },
+        {
+          type: "failed",
+          at: Date.now(),
+          turn,
+          message: failure,
+          ...(usage && { usage }),
+          ...(need && { need }),
+          ...(said && { reply: said }),
+        },
       ]);
       throw error;
     }
@@ -499,6 +520,7 @@ export async function runChatTurn(
       at: Date.now(),
       turn,
       reply,
+      ...(response.usage && { usage: response.usage }),
       ...(unanswered && { unanswered }),
       ...(lookedAt && { lookedAt }),
       ...(lookedAtGallery && { lookedAtGallery }),
@@ -515,7 +537,9 @@ export async function runChatTurn(
     if (!hasAnswer(events)) {
       naming.set(
         key,
-        nameThread(spaceId, thread, title(message, reply)).finally(() => naming.delete(key)),
+        nameThread(spaceId, thread, title(message, reply, { spaceId, thread, scope: currentScope })).finally(() =>
+          naming.delete(key),
+        ),
       );
     }
     if (suggestionModel && suggestsNextPrompt(loadGlobalConfig())) {
@@ -831,17 +855,14 @@ export function cleanTitle(text: string): string | undefined {
 /** Titles a thread on the model the turn ran on, at its lowest effort: a name
  * isn't worth a long think. */
 export function titleWith(modelRef: string | undefined): ThreadTitler {
-  return async (question, reply) => {
+  return async (question, reply, origin) => {
     if (!modelRef) return undefined;
-    const model = await openModel(resolveModel(modelRef));
-    const { text } = await model.provider.complete({
-      model: model.wireModel,
+    const text = await backgroundText(origin, modelRef, {
+      task: "Thread title",
       system: TITLE_SYSTEM,
       content: `The user asked:\n${quoted(question)}\n\nThe assistant answered:\n${quoted(reply)}`,
-      maxTokens: 256,
-      effort: model.effortLevels[0],
-      signal: AbortSignal.timeout(30_000),
+      timeoutMs: 30_000,
     });
-    return cleanTitle(text);
+    return text === undefined ? undefined : cleanTitle(text);
   };
 }

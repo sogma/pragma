@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
-import { createModelConsole, type ModelConsole } from "../../../web/services/modelConsole.ts";
+import { createModelConsole, logRunUsage, type ModelConsole } from "../../../web/services/modelConsole.ts";
 
 // jsdom doesn't implement scrollIntoView (used when writing a fresh console
 // entry to keep it visible) — a real browser always has it, so this is a
@@ -91,6 +91,29 @@ describe("logLlmCall", () => {
     expect(entry.querySelector(".console-entry-label-text")?.textContent).toBe("Generate (m · Extra high)");
   });
 
+  it("shows the provider's counts above the result and keeps them when copied", () => {
+    const { modelConsole, consoleEntries } = setup();
+    modelConsole.logLlmCall("Generate", {
+      failed: false,
+      model: "m",
+      options: ["ok"],
+      usage: { input: 1240, cachedInput: 200, output: 34, reasoning: 12 },
+      modelMs: 1851,
+      inputEstimate: { instructions: 190, prompt: 40, context: 1010 },
+    });
+    const content =
+      "1,240 tokens in (200 cached) · 34 out (12 reasoning) · 1.9 s\n" +
+      "Estimated tokens in final request (by text length) · Instructions 190 · Prompt 40 · Context 1,010\n\nok";
+    expect(consoleEntries.querySelector(".console-entry-content")?.textContent).toBe(content);
+    expect(modelConsole.allText()).toContain(content);
+  });
+
+  it("keeps a failed call's reported usage", () => {
+    const { modelConsole } = setup();
+    modelConsole.logLlmCall("Generate", { failed: true, message: "bad JSON", usage: { input: 2, output: 0 } });
+    expect(modelConsole.allText()).toContain("2 tokens in · 0 out\n\nbad JSON");
+  });
+
   it("shows a placeholder instead of an empty result when there are no options", () => {
     const { modelConsole, consoleEntries } = setup();
     modelConsole.logLlmCall("Generate", { failed: false, model: "m", options: [] });
@@ -113,6 +136,17 @@ describe("logLlmCall", () => {
     const entry = consoleEntries.querySelector(".console-entry") as HTMLElement;
     expect(entry.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
     expect(modelConsole.entryAt(entry)?.text).not.toContain("Go to");
+  });
+});
+
+describe("logRunUsage", () => {
+  it("avoids duplicating a lone call and distinguishes missing counts from zero", () => {
+    const { modelConsole } = setup();
+    logRunUsage(modelConsole, "Run 1", [{ input: 12, output: 5 }]);
+    logRunUsage(modelConsole, "Run 2", [undefined, undefined]);
+    expect(modelConsole.allText()).toBe("");
+    logRunUsage(modelConsole, "Run 3", [undefined, { input: 4, output: 0 }]);
+    expect(modelConsole.allText()).toBe("LLM  Run 3 total\n4 tokens in · 0 out · partial");
   });
 });
 

@@ -272,6 +272,7 @@ import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
+import { withUsage } from "../../src/protocol/tokenUsage.ts";
 import { type DocumentType, splitDocumentName, type TableShape } from "../../src/protocol/types.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { ChangeView } from "./changeView.ts";
@@ -335,8 +336,8 @@ async function readError(response: Response, options: ApiRequestOptions): Promis
   const message =
     (typeof body?.message === "string" ? body.message : text) || `${options.fallback}: ${response.status}`;
   // Whatever the call builds, a setting that fixes the refusal stays named on it.
-  const error = options.error ? options.error(message, body, response.status) : undefined;
-  return withSetupNeed(error ?? new ApiError(message, response.status, body), body?.need);
+  const error = options.error?.(message, body, response.status) ?? new ApiError(message, response.status, body);
+  return withUsage(withSetupNeed(error, body?.need), body?.usage);
 }
 
 /** The raw reply, for a call that reads a 204 as a result rather than an

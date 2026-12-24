@@ -76,7 +76,7 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   // The pane's problem report: the live graph after every change, locked or not, and cards' missing files.
   problems: Pick<FlowSavesDeps, "onGraphChange"> & Pick<NodeCardDeps, "fileMissing">;
   // The Console entry each text generation gets, as every Flow's does.
-  modelConsole: Pick<ModelConsole, "logLlmCall">;
+  modelConsole: Pick<ModelConsole, "logLlmCall" | "logEntry">;
   // The status bar's spinner, while a run or a refresh goes.
   fileWork: Pick<FileWork, "start">;
   // A run's paid generation, with the path of the Flow that ran it: the

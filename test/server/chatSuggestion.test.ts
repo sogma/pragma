@@ -28,7 +28,8 @@ beforeEach(() => {
 
 describe("next prompt suggestions", () => {
   it("asks the turn's model at its lowest effort without tools and records only call metadata", async () => {
-    complete.mockResolvedValueOnce({ text: "  ¿Cómo lo insinuarías?\n" });
+    const usage = { input: 136, output: 10, cachedInput: 100 };
+    complete.mockResolvedValueOnce({ text: "  ¿Cómo lo insinuarías?\n", usage });
     expect(await predict()).toBe("¿Cómo lo insinuarías?");
     expect(resolveModel).toHaveBeenCalledWith(turn.model);
     expect(complete).toHaveBeenCalledOnce();
@@ -44,6 +45,7 @@ describe("next prompt suggestions", () => {
       effort: "low",
       notes: ["Next prompt suggestion"],
       outcome: "answered",
+      usage,
       ms: expect.any(Number),
     });
   });

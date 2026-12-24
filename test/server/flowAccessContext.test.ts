@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { generationEffort } from "../../src/protocol/textGeneration.ts";
+import { withUsage } from "../../src/protocol/tokenUsage.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { LOOK_REACH } from "../../src/server/contextLook.ts";
 import {
@@ -411,6 +412,8 @@ describe("a generation's line in the generation log", () => {
   const logged = async () => generationStore().read(spaceIdOf(space) as string, 0);
 
   it("keeps the run and node, the prompt as sent, the files that went, and the reply", async () => {
+    const usage = { input: 100, cachedInput: 0, output: 20, reasoning: 4 };
+    vi.mocked(runGenerate).mockResolvedValueOnce({ reply: "Shot 1", model: "m", usage });
     const doc = await readFlowDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
     await grantCapability(space, doc.subject, "sendContext:space:projects/story");
@@ -431,6 +434,7 @@ describe("a generation's line in the generation log", () => {
         run: "r1",
         node: "gen",
         prompt: "List the shots of the chase.",
+        usage,
         values: { scene: "the chase" },
         settings: { context: SCENE },
         contextPrepMs: expect.any(Number),
@@ -445,11 +449,12 @@ describe("a generation's line in the generation log", () => {
   it("keeps a failed call with its error", async () => {
     const doc = await readFlowDocument(space, "flow", "tools/unwired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    vi.mocked(runGenerate).mockRejectedValueOnce(new Error("Too many requests"));
+    const usage = { input: 15, output: 0, partial: true };
+    vi.mocked(runGenerate).mockRejectedValueOnce(withUsage(new Error("Too many requests"), usage));
 
     await expect(performFlowGenerate(space, doc, { instruction: "Go.", run: "r2" })).rejects.toThrow();
     const entries = await logged();
-    expect(entries).toMatchObject([{ run: "r2", outcome: "failed", error: "Too many requests" }]);
+    expect(entries).toMatchObject([{ run: "r2", outcome: "failed", error: "Too many requests", usage }]);
     expect(entries[0]).not.toHaveProperty("contextPrepMs");
   });
 });

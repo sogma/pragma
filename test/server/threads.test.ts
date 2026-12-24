@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalThreadsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMessage, ChatResponse } from "../../src/protocol/api.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
+import { withUsage } from "../../src/protocol/tokenUsage.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import {
   ATTACHED_TEXT_CHARS,
@@ -75,6 +76,36 @@ function answering(reply: string | ChatResponse, seen: ChatMessage[][] = []) {
 }
 
 describe("a thread's turns", () => {
+  it("keeps usage with each reply and failure without sending it back to the model", async () => {
+    const root = space();
+    const first = { input: 201, cachedInput: 50, output: 22, reasoning: 6 };
+    const partial = { input: 106, output: 0, partial: true as const };
+    const turn = { thread: A, scope: "", message: "Write" };
+    await runChatTurn(root, turn, answering({ reply: "Done.", usage: first }), { title: untitled });
+    const seen: ChatMessage[][] = [];
+    await expect(
+      runChatTurn(
+        root,
+        { ...turn, message: "Again" },
+        async ({ history }) => {
+          seen.push(history);
+          throw withUsage(new Error("Stopped"), partial);
+        },
+        { title: untitled },
+      ),
+    ).rejects.toThrow("Stopped");
+    expect(seen[0]).toEqual([
+      { role: "user", content: "Write" },
+      { role: "assistant", content: "Done." },
+    ]);
+    expect((await openThread(root, A))?.entries).toEqual([
+      { kind: "asked", text: "Write" },
+      { kind: "answered", reply: "Done.", usage: first },
+      { kind: "asked", text: "Again" },
+      { kind: "failed", message: "Stopped", usage: partial },
+    ]);
+  });
+
   it("remembers a chat-specific built-in pick until the thread resumes using its scope's model", async () => {
     const root = space();
     const pick = { thread: A, scope: "", model: "provider/model", message: "one" };
@@ -189,6 +220,7 @@ describe("a thread's turns", () => {
       { title: untitled },
     );
     const [, second] = logs;
+    expect(second.attachmentNames).toEqual([]);
     expect(second.pages.userTexts).toEqual(["Read https://site.example/pricing", "And Basic?"]);
     expect(second.pages.read).toEqual([
       { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt },
@@ -308,7 +340,7 @@ describe("a thread's title", () => {
     await vi.waitFor(async () => expect((await listThreads(root))[0]?.title).toBe("Tightening the opening"));
     await runChatTurn(root, { thread: A, scope: "", message: "more" }, answering("Done."), { title });
     expect(title).toHaveBeenCalledTimes(1);
-    expect(title).toHaveBeenCalledWith("tighten it", "Done.");
+    expect(title).toHaveBeenCalledWith("tighten it", "Done.", { spaceId: idOf(root), thread: A, scope: "" });
 
     expect(await renameThread(root, A, "Opening")).toBe(true);
     expect((await listThreads(root))[0]?.title).toBe("Opening");
@@ -932,7 +964,7 @@ describe("a thread's added files", () => {
     expect(await readChatImage(root, A, "NOTES 3.png")).toBeDefined();
   });
 
-  it("keeps what a turn carried with its message, and hands the model a text file again on each turn", async () => {
+  it("keeps attachments on the message and uses a reference for uploaded text on later turns", async () => {
     const root = space();
     await keepChatFile(root, A, "photo.png", bytes("png"));
     await keepChatFile(root, A, "scene.md", bytes("INT. KITCHEN"));
@@ -950,6 +982,7 @@ describe("a thread's added files", () => {
     );
     expect(first?.images.names).toEqual(["photo.png"]);
     expect(first?.fileText("scene.md")).toBe("INT. KITCHEN");
+    expect(first?.attachmentNames).toEqual([]);
     expect((await openThread(root, A))?.entries[0]).toEqual({ kind: "asked", text: "use these", attached });
 
     const seen: ChatMessage[][] = [];
@@ -965,12 +998,12 @@ describe("a thread's added files", () => {
           "thread, not in the space. " +
           "The user selected regions on it: @red_car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, " +
           "height] in fractions of the picture's width and height from its top left corner.)",
-        'The file "scene.md" the user added to this thread:\n<attached>\nINT. KITCHEN\n</attached>',
+        '(Thread attachment "scene.md" (12 characters).)',
       ].join("\n\n"),
     );
   });
 
-  it("hands the model a PDF of the space again on each turn, as the text the thread keeps of it", async () => {
+  it("keeps a space PDF's link and names its text snapshot for later reads", async () => {
     const root = space();
     await keepChatFile(root, A, "terms.pdf.md", bytes("## Page 1\n\nClause one"));
     const attached = [{ path: "docs/terms.pdf", text: "terms.pdf.md" }];
@@ -985,14 +1018,53 @@ describe("a thread's added files", () => {
       { title: untitled },
     );
     expect(first?.fileText("terms.pdf.md")).toBe("## Page 1\n\nClause one");
-    const seen: ChatMessage[][] = [];
-    await runChatTurn(root, { thread: A, scope: "", message: "again" }, answering("Ok.", seen), {
-      title: untitled,
-      linkTo: (rooted) => `[[${rooted}]]`,
-    });
-    expect(seen[0]?.[0]?.content).toBe(
-      "read this\n\nThe user attached the PDF `docs/terms.pdf`. Its link is [[docs/terms.pdf]]. Its text, as read " +
-        "when it was attached, with a heading for each page:\n<attached>\n## Page 1\n\nClause one\n</attached>",
+    await runChatTurn(
+      root,
+      { thread: A, scope: "", message: "again" },
+      async ({ history, attachmentNames, fileText }) => {
+        expect(attachmentNames).toEqual(["terms.pdf.md"]);
+        expect(fileText("terms.pdf.md")).toBe("## Page 1\n\nClause one");
+        expect(history[0].content).toBe(
+          "read this\n\n(The user attached the PDF `docs/terms.pdf`. Its link is [[docs/terms.pdf]]. " +
+            'Thread attachment "terms.pdf.md" (21 characters). Sections include page-1.)',
+        );
+        return { reply: "Ok." };
+      },
+      { title: untitled, linkTo: (rooted) => `[[${rooted}]]` },
+    );
+  });
+
+  it("offers only the truncated file for immediate retrieval and skips missing copies", async () => {
+    const root = space();
+    const body = "a".repeat(ATTACHED_TEXT_CHARS);
+    await keepChatFile(root, A, "fits.txt", bytes(body));
+    await keepChatFile(root, A, "long.csv", bytes(`${body}extra`));
+    const attached = [
+      { file: "fits.txt" },
+      { file: "long.csv" },
+      { file: "gone.md" },
+      { path: "gone.pdf", text: "gone.pdf.md" },
+    ];
+    await runChatTurn(
+      root,
+      { thread: A, scope: "", message: "read", attached },
+      async (log) => {
+        expect(log.attachmentNames).toEqual(["long.csv"]);
+        return { reply: "Ok." };
+      },
+      { title: untitled },
+    );
+    await runChatTurn(
+      root,
+      { thread: A, scope: "", message: "again" },
+      async (log) => {
+        expect(log.attachmentNames).toEqual(["fits.txt", "long.csv"]);
+        expect(log.history[0].content).toContain('added "gone.md" to this thread, which no longer keeps it');
+        expect(log.history[0].content).toContain("attached the PDF `gone.pdf`. This thread no longer keeps its text.");
+        expect(log.history[0].content.length).toBeLessThan(400);
+        return { reply: "Ok." };
+      },
+      { title: untitled },
     );
   });
 

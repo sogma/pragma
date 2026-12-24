@@ -33,6 +33,7 @@ import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { SKILL_FILE } from "../../src/protocol/skills.ts";
+import { formatUsage, sumUsage, type TokenUsage, usageOf } from "../../src/protocol/tokenUsage.ts";
 import {
   ApiError,
   type ChatMessage,
@@ -234,6 +235,7 @@ interface Thread {
   catchingUp?: { retry?: HTMLElement };
   // Kept whole while another thread shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
+  usage: (TokenUsage | undefined)[];
   scrollTop: number;
   // Its writes to the host, one after another, so a card's words are kept
   // before the next turn reads the thread.
@@ -260,6 +262,7 @@ function newThread(scope: string, reopens = false): Thread {
     bound: false,
     savedEntries: 0,
     transcript,
+    usage: [],
     scrollTop: 0,
     kept: Promise.resolve(),
     reopens,
@@ -267,6 +270,29 @@ function newThread(scope: string, reopens = false): Thread {
     changeSets: [],
     allowed: [],
   };
+}
+
+function turnUsage(entries: readonly ThreadEntry[]): (TokenUsage | undefined)[] {
+  return entries.flatMap((entry) => (entry.kind === "answered" || entry.kind === "failed" ? [entry.usage] : []));
+}
+
+function showUsage(element: HTMLElement, usage: TokenUsage | undefined, prefix = ""): void {
+  const short = usage ? formatUsage(usage, true) : "";
+  const full = usage ? formatUsage(usage) : "";
+  element.textContent = usage ? prefix + short : "";
+  if (full === short) {
+    delete element.dataset.tooltip;
+    element.removeAttribute("aria-description");
+  } else {
+    element.dataset.tooltip = full;
+    element.setAttribute("aria-description", full);
+  }
+}
+
+function usageCaption(usage: TokenUsage): HTMLElement {
+  const caption = el("div", "caption chat-turn-usage");
+  showUsage(caption, usage);
+  return caption;
 }
 
 export function wireChat(deps: ChatDeps): Chat {
@@ -537,7 +563,9 @@ export function wireChat(deps: ChatDeps): Chat {
   // The dots belong to the visible thread, which may be running in another
   // window. Keep one animation across polls and changes of phase.
   let stopJuggle: (() => void) | undefined;
-  messages.replaceChildren(showing.transcript, recent);
+  const threadUsage = el("div", "caption thread-usage");
+  threadUsage.hidden = true;
+  messages.replaceChildren(showing.transcript, threadUsage, recent);
   knownThreads.setShowing(showing.id);
   let reviewPanel: ThreadReviewPanel | undefined;
   if (deps.reviews) {
@@ -712,8 +740,12 @@ export function wireChat(deps: ChatDeps): Chat {
     thread.savedEntries = log.entries.length;
     const following = thread === showing && (atEnd() || messages.scrollTop === end);
     thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.thread, entry)));
+    thread.usage = turnUsage(log.entries);
     if (thread !== showing) knownThreads.markUnread(thread.id);
-    else if (following) glideToEnd();
+    else {
+      renderUsage();
+      if (following) glideToEnd();
+    }
   }
 
   function show(thread: Thread): void {
@@ -732,12 +764,19 @@ export function wireChat(deps: ChatDeps): Chat {
     threads.set(thread.scope, thread);
     opened.set(thread.id, thread);
     knownThreads.setShowing(thread.id);
-    messages.replaceChildren(thread.transcript, recent);
+    messages.replaceChildren(thread.transcript, threadUsage, recent);
+    renderUsage();
     messages.scrollTop = thread.scrollTop;
     renderHeader();
     renderRecent();
     syncTyping();
     if (thread.reopens === true) void reopenLatest(thread);
+  }
+
+  function renderUsage(): void {
+    const total = showing.usage.length > 1 ? sumUsage(showing.usage) : undefined;
+    threadUsage.hidden = !total;
+    showUsage(threadUsage, total, "Thread replies · ");
   }
 
   function readThreads(): Promise<ThreadSummary[]> {
@@ -802,6 +841,7 @@ export function wireChat(deps: ChatDeps): Chat {
       bound: true,
       savedEntries: entries.length,
       transcript,
+      usage: turnUsage(entries),
       scrollTop: Number.MAX_SAFE_INTEGER,
       kept: Promise.resolve(),
       reopens: false,
@@ -1395,6 +1435,7 @@ export function wireChat(deps: ChatDeps): Chat {
     answer: Pick<
       ChatResponse,
       | "reply"
+      | "usage"
       | "unanswered"
       | "lookedAt"
       | "lookedAtGallery"
@@ -1411,6 +1452,7 @@ export function wireChat(deps: ChatDeps): Chat {
     } else {
       elements.push(messageElement({ role: "assistant", content: answer.reply }));
     }
+    if (answer.usage) elements.push(usageCaption(answer.usage));
     const label = (path: string) => createPathLabel(path, pathNames, { compact: true });
     if (answer.lookedAt) elements.push(lookCard(labeledPaths("Looked at:", answer.lookedAt.map(label))));
     if (answer.lookedAtGallery) elements.push(lookCard(galleryLookRow(answer.lookedAtGallery)));
@@ -1428,9 +1470,11 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // What the turn had said before it failed, then why it did.
-  function failedElements({ message, need, reply }: Omit<Extract<ThreadEntry, { kind: "failed" }>, "kind">) {
+  function failedElements({ message, need, reply, usage }: Omit<Extract<ThreadEntry, { kind: "failed" }>, "kind">) {
     const error = createInlineError({ message, need });
-    return reply ? [messageElement({ role: "assistant", content: reply }), error] : [error];
+    const elements = reply ? [messageElement({ role: "assistant", content: reply }), error] : [error];
+    if (usage) elements.push(usageCaption(usage));
+    return elements;
   }
 
   // An asked-for link goes into the message as text, so once sent it is the
@@ -1555,8 +1599,14 @@ export function wireChat(deps: ChatDeps): Chat {
     syncTyping();
   }
 
-  function stopWaiting({ busyElsewhere = false } = {}): void {
-    if (waiting && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.id);
+  function stopWaiting({ busyElsewhere = false, usage }: { busyElsewhere?: boolean; usage?: TokenUsage } = {}): void {
+    if (waiting && waiting.draft === undefined && !busyElsewhere) {
+      deps.turns?.finish(waiting.thread.id);
+      if (!waiting.thread.agent) {
+        waiting.thread.usage.push(usage);
+        if (waiting.thread === showing) renderUsage();
+      }
+    }
     waiting = undefined;
     knownThreads.setWorking(undefined);
     syncTyping();
@@ -1727,7 +1777,7 @@ export function wireChat(deps: ChatDeps): Chat {
       );
       if (ticket !== view) return;
       const { changes = [], proposedImage, written } = response;
-      stopWaiting();
+      stopWaiting({ usage: response.usage });
       for (const el of answerElements(response)) append(thread, el);
       if (written) append(thread, writtenCard(thread.id, written));
       // The mode the turn was sent in, not the chip's now: the model was told
@@ -1742,7 +1792,8 @@ export function wireChat(deps: ChatDeps): Chat {
       // Leave that turn active and return the unsent text to this draft.
       const conflict = turn.controller && error instanceof ApiError && error.status === 409 ? error.body : undefined;
       const busyElsewhere = conflict?.threadBusy === true;
-      stopWaiting({ busyElsewhere });
+      const usage = usageOf(error);
+      stopWaiting({ busyElsewhere, usage });
       const rejected =
         agentImages && error instanceof ApiError && (error.status === 403 || error.body?.imageRejected === true);
       if ((busyElsewhere || conflict?.modelUnavailable === true || rejected) && restoreDraft()) {
@@ -1756,7 +1807,7 @@ export function wireChat(deps: ChatDeps): Chat {
       const message = error instanceof Error ? error.message : "Chat request failed.";
       const said = error instanceof ApiError ? error.body?.reply : undefined;
       const reply = typeof said === "string" ? said : undefined;
-      for (const el of failedElements({ message, need: setupNeedOf(error), reply })) append(thread, el);
+      for (const el of failedElements({ message, need: setupNeedOf(error), reply, usage })) append(thread, el);
       if (!busyElsewhere && writes(turn.controller ? turn.mode : turn.pick.mode)) void showWritten(thread);
     } finally {
       if (ticket === view) {

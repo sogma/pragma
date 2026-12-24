@@ -85,6 +85,12 @@ Choose **Settings → AI Models → Default text model** to set one preference a
 
 In the local editor, **Generate Text** can use Claude Code and Codex with a separate permission for each. Each call starts a fresh session without tools or chat history. Choose a built-in model for library threads, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
 
+**Check token usage.** Built-in chat shows reported input and output tokens under each reply and totals them across the thread. Hover over the counts for cached input and reasoning details when available. Thread titles and next-prompt suggestions are separate calls in the generation log. A partial total includes only the counts Pragma received.
+
+Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups, including in existing threads, the assistant gets a reference and can request passages by heading, page, exact text or character range. Each read can add a model call. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
+
+For Flows, turn on **Settings → Advanced → Show Console** to see token counts by generation and run. Totals include model calls made to search for context. For a final request with text alone, the Console also estimates how the input divides among instructions, prompt and context by their share of the text. The estimate never adds to the total.
+
 When you send a message, Pragma shares the paths of readable documents and folders in the focused and adjacent panes, including a selected file. It can also share a short excerpt around selected text or details of a selected Flow node. The app can read the full document through Pragma’s tools.
 
 To ask about a picture, paste or drag it into a Claude Code or Codex thread and type your question. Pragma keeps a copy with it and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total.

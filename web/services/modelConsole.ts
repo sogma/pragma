@@ -2,6 +2,7 @@
 import { agentModelOf } from "../../src/protocol/agentSetup.ts";
 import type { EffortLevel } from "../../src/protocol/api.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
+import { formatUsage, type GenerationMetrics, sumUsage, type TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
 import { effortName } from "../lib/effort.ts";
 import { flash } from "../lib/flash.ts";
@@ -19,7 +20,7 @@ export type ConsoleEntryLevel = "info" | "warn" | "error";
 // some of it fell short, which marks the entry as a warning; `prompt` the
 // prompt a caller that keeps one logs; `effort` the level the model ran at.
 export type LlmCallOutcome =
-  | {
+  | (GenerationMetrics & {
       failed: false;
       model: string;
       effort?: EffortLevel;
@@ -27,8 +28,8 @@ export type LlmCallOutcome =
       warn?: boolean;
       prompt?: string;
       options: string[];
-    }
-  | { failed: true; message: string; need?: SetupNeed };
+    })
+  | { failed: true; message: string; need?: SetupNeed; usage?: TokenUsage };
 
 export interface ModelConsoleElements {
   consoleEntries: HTMLElement;
@@ -43,8 +44,31 @@ export interface ConsoleEntry {
 }
 
 /** A failed model call as the Console writes it: why it failed. */
-export function failedCallEntry(label: string, failure: { message: string; need?: SetupNeed }) {
-  return { kind: "LLM", label, content: failure.message, need: failure.need };
+export function failedCallEntry(label: string, failure: { message: string; need?: SetupNeed; usage?: TokenUsage }) {
+  const content = failure.usage ? `${formatUsage(failure.usage)}\n\n${failure.message}` : failure.message;
+  return { kind: "LLM", label, content, need: failure.need };
+}
+
+export function logRunUsage(
+  modelConsole: Pick<ModelConsole, "logEntry">,
+  label: string,
+  calls: readonly (TokenUsage | undefined)[],
+): void {
+  if (calls.length < 2) return;
+  const total = sumUsage(calls);
+  if (total) modelConsole.logEntry("info", "LLM", `${label} total`, formatUsage(total));
+}
+
+function generationUsage({ usage, inputEstimate, modelMs }: GenerationMetrics): string | undefined {
+  if (!usage) return;
+  const duration =
+    modelMs === undefined ? "" : modelMs < 1000 ? ` · ${modelMs} ms` : ` · ${(modelMs / 1000).toFixed(1)} s`;
+  const reported = formatUsage(usage) + duration;
+  if (!inputEstimate) return reported;
+  const { instructions, prompt, context } = inputEstimate;
+  const parts = [`Instructions ${instructions.toLocaleString("en-US")}`, `Prompt ${prompt.toLocaleString("en-US")}`];
+  if (context) parts.push(`Context ${context.toLocaleString("en-US")}`);
+  return `${reported}\nEstimated tokens in final request (by text length) · ${parts.join(" · ")}`;
 }
 
 /** An entry as the clipboard takes it: a header line, then the content. */
@@ -180,7 +204,8 @@ export function createModelConsole(
       return;
     }
     const resultText = outcome.options.length > 0 ? outcome.options.join("\n---\n") : "(no options returned)";
-    const parts = [outcome.context?.join("\n"), outcome.prompt, resultText].filter(Boolean);
+    const usage = generationUsage(outcome);
+    const parts = [usage, outcome.context?.join("\n"), outcome.prompt, resultText].filter(Boolean);
     const model = modelLabel(outcome.model);
     const ran = outcome.effort ? `${model} · ${effortName(outcome.effort)}` : model;
     write(outcome.warn ? "warn" : "info", "LLM", `${label} (${ran})`, parts.join("\n\n"));

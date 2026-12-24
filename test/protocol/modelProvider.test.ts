@@ -23,6 +23,7 @@ import {
   videoModelFor,
 } from "../../src/protocol/modelProvider.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { usageOf } from "../../src/protocol/tokenUsage.ts";
 import { isolateConfig } from "../support/isolation.ts";
 
 // The seam's contract (docs/architecture.md's Model providers and configuration section),
@@ -69,7 +70,7 @@ describe("createModelProvider", () => {
 
     const result = await provider.complete({ model: "m", system: "be brief", content: "hi", maxTokens: 500 });
 
-    expect(result).toEqual({ text: "hello" });
+    expect(result).toEqual({ text: "hello", usage: { input: 1, output: 1 } });
     const call = model.doGenerateCalls[0];
     expect(call.maxOutputTokens).toBe(500);
     expect(call.prompt).toEqual([
@@ -141,10 +142,11 @@ describe("createModelProvider", () => {
   });
 
   // Each step a model takes: a call to a tool by its name, or a reply.
-  function stepping(steps: string[]): DoGenerate {
+  function stepping(steps: (string | Error)[]): DoGenerate {
     let index = 0;
     return async () => {
       const step = steps[index++] ?? "";
+      if (step instanceof Error) throw step;
       const called = step === "probe" || step === "done";
       return {
         content: called
@@ -152,8 +154,8 @@ describe("createModelProvider", () => {
           : [{ type: "text" as const, text: step }],
         finishReason: { unified: called ? ("tool-calls" as const) : ("stop" as const), raw: undefined },
         usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-          outputTokens: { total: 1, text: 1, reasoning: undefined },
+          inputTokens: { total: 10, noCache: 7, cacheRead: 3, cacheWrite: undefined },
+          outputTokens: { total: 5, text: 4, reasoning: 1 },
         },
         warnings: [],
       };
@@ -169,7 +171,7 @@ describe("createModelProvider", () => {
     const tools = { set: { probe }, guidance: "You may probe.", mustStop: () => false };
     const result = await provider.complete({ model: "m", system: "Be brief.", content: "Go.", maxTokens: 100, tools });
 
-    expect(result).toEqual({ text: "Found it." });
+    expect(result).toEqual({ text: "Found it.", usage: { input: 10, output: 5, cachedInput: 3, reasoning: 1 } });
     expect(model.doGenerateCalls[0].prompt[0]).toEqual({ role: "system", content: "Be brief.\n\nYou may probe." });
     expect(model.doGenerateCalls[0].tools?.map((offered) => offered.name)).toEqual(["probe"]);
   });
@@ -181,8 +183,17 @@ describe("createModelProvider", () => {
     const tools = { set: { probe }, guidance: "", mustStop: () => false };
     const result = await provider.complete({ model: "m", system: "", content: "Go.", maxTokens: 100, tools });
 
-    expect(result).toEqual({ text: "", looked: true });
+    expect(result).toEqual({ text: "", looked: true, usage: { input: 20, output: 10, cachedInput: 6, reasoning: 2 } });
     expect(model.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("keeps the finished steps' counts when the next one fails", async () => {
+    const failure = new Error("lost connection");
+    const model = new MockLanguageModelV4({ doGenerate: stepping(["probe", failure]) });
+    const tools = { set: { probe }, guidance: "", mustStop: () => false };
+    const call = createModelProvider(model).complete({ model: "m", system: "", content: "Go.", maxTokens: 100, tools });
+    await expect(call).rejects.toBe(failure);
+    expect(usageOf(failure)).toEqual({ input: 10, output: 5, cachedInput: 3, reasoning: 1, partial: true });
   });
 
   it("ends the looking when told to, and at a tool with nothing to run", async () => {
@@ -207,15 +218,17 @@ describe("createModelProvider", () => {
       maxTokens: 100,
       tools: ready,
     });
-    expect(result).toEqual({ text: "", looked: true });
+    expect(result).toEqual({ text: "", looked: true, usage: { input: 10, output: 5, cachedInput: 3, reasoning: 1 } });
     expect(ending.doGenerateCalls).toHaveLength(1);
   });
 
   it("throws EmptyModelReplyError when the reply carries no text", async () => {
     const provider = createModelProvider(new MockLanguageModelV4({ doGenerate: replying("") }));
-    await expect(provider.complete({ model: "m", system: "", content: "x", maxTokens: 10 })).rejects.toBeInstanceOf(
-      EmptyModelReplyError,
-    );
+    const error = await provider
+      .complete({ model: "m", system: "", content: "x", maxTokens: 10 })
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(EmptyModelReplyError);
+    expect(usageOf(error)).toEqual({ input: 1, output: 1 });
   });
 
   it("names the token budget when an empty reply stopped on length", async () => {
@@ -358,7 +371,12 @@ describe("the OpenAI text endpoints", () => {
         content: [{ type: "output_text", text: "ok", annotations: [] }],
       },
     ],
-    usage: { input_tokens: 1, output_tokens: 1 },
+    usage: {
+      input_tokens: 21,
+      input_tokens_details: { cached_tokens: 10 },
+      output_tokens: 5,
+      output_tokens_details: { reasoning_tokens: 2 },
+    },
   };
   const openai = provider({ kind: "openai" });
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -385,7 +403,7 @@ describe("the OpenAI text endpoints", () => {
 
     const reply = await seam.complete({ model: "gpt-6.1-sol", system: "", content: "hi", maxTokens: 300 });
 
-    expect(reply).toEqual({ text: "ok" });
+    expect(reply).toEqual({ text: "ok", usage: { input: 21, cachedInput: 10, output: 5, reasoning: 2 } });
     const { url, body } = sent();
     expect(url).toBe("https://api.openai.com/v1/responses");
     expect(body).toMatchObject({
@@ -443,8 +461,9 @@ describe("the OpenAI text endpoints", () => {
     const local = provider({ kind: "openai", baseURL: "http://localhost:1234/v1" });
     const seam = createModelProvider(languageModelFor(local, "qwen/q", undefined));
 
-    await seam.complete({ model: "qwen/q", system: "", content: "hi", maxTokens: 300 });
+    const reply = await seam.complete({ model: "qwen/q", system: "", content: "hi", maxTokens: 300 });
 
+    expect(reply).toEqual({ text: "ok" });
     const { url, body } = sent();
     expect(url).toBe("http://localhost:1234/v1/chat/completions");
     expect(body).toMatchObject({ model: "qwen/q", max_tokens: 300 });

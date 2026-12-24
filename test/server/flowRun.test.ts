@@ -10,6 +10,7 @@ import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { localDay } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { flowCapabilityKey } from "../../src/protocol/types.ts";
+import { activitySince } from "../../src/server/activityLog.ts";
 import {
   describeSpends,
   FlowAlreadyRunningError,
@@ -317,6 +318,24 @@ describe("an unattended run in flight", () => {
   afterEach(() => {
     hung.closeAllConnections();
     hung.close();
+  });
+
+  it("reports token usage on the run and its activity without changing the generated ports", async () => {
+    hung.once("request", (_request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          choices: [{ index: 0, message: { role: "assistant", content: "Hello" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 64, completion_tokens: 2, total_tokens: 66 },
+        }),
+      );
+    });
+    const { cursor } = activitySince();
+    const outcome = await runFlowHeadless(space, FLOW_PATH, { unattended: true });
+    expect(outcome.errors).toEqual([]);
+    expect(outcome.usage).toMatchObject({ input: 64, output: 2 });
+    expect(activitySince(cursor).entries.at(-1)?.content).toContain("64 tokens in");
+    expect(outcome.outputs.at(-1)?.values.details).not.toHaveProperty("value.usage");
   });
 
   // One at a time per flow, and a caller that goes away takes its run with it

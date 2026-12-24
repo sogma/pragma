@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ChatResponse,
   ChatTurnProgress,
@@ -14,6 +14,7 @@ import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
 import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
 import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
+import * as webPages from "../../../src/server/webPages.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
 import { scriptedAssistant } from "../../support/scriptedAssistant.ts";
@@ -243,7 +244,8 @@ describe("next prompt suggestions", () => {
     expect(await suggest(latest.suggestionId)).toEqual({ suggestion: "Which claims need sources?" });
     expect(await suggest(latest.suggestionId)).toEqual({});
     const log = (await (await app.request(`/api/threads/open?id=${thread}`)).json()) as ThreadLogResponse;
-    expect(log.entries.at(-1)).toEqual({ kind: "answered", reply: latest.reply });
+    expect(latest.usage).toEqual({ input: 1, output: 1 });
+    expect(log.entries.at(-1)).toEqual({ kind: "answered", reply: latest.reply, usage: latest.usage });
     expect(suggestNextPrompt).toHaveBeenCalledOnce();
     expect(vi.mocked(suggestNextPrompt).mock.calls[0][0]).toEqual({
       spaceId: expect.any(String),
@@ -289,6 +291,93 @@ describe("next prompt suggestions", () => {
     await post("/api/threads/suggest", { id: "invalid", suggestionId }, 400);
     await post("/api/threads/suggest", { id: thread }, 400);
     expect(suggestNextPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("reading earlier chat attachments", () => {
+  const read = (name: string) => ({ name: "read_chat_attachment", input: { name, offset: 0, length: 7 } });
+
+  async function upload(app: SpaceApp, thread: string, name: string, body: string) {
+    const res = await app.request(`/api/threads/files?id=${thread}&name=${name}`, { method: "POST", body });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ name });
+  }
+
+  async function ask(
+    app: SpaceApp,
+    thread: string,
+    message: string,
+    model: ReturnType<typeof scriptedAssistant>,
+    file?: string,
+  ) {
+    resolvedTo.model = model;
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ thread, scope: "", message, model: "mock/model", attached: file ? [{ file }] : [] }),
+    });
+    expect(res.status, res.ok ? message : await res.text()).toBe(200);
+    return (await res.json()) as ChatResponse;
+  }
+
+  it.each([false, true])(
+    "sends the text once, then reads just the requested range with editor sandbox %s",
+    async (editorSandbox) => {
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+      const thread = newThreadId();
+      const body = "Orchard in spring";
+      await upload(app, thread, "notes.md", body);
+      const first = answering("Seen.");
+      await ask(app, thread, "Read this.", first, "notes.md");
+      expect(JSON.stringify(first.doStreamCalls[0].prompt)).toContain(body);
+      expect(first.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain("read_chat_attachment");
+
+      const followUp = scriptedAssistant([read("notes.md")]);
+      await ask(app, thread, "What was the first word?", followUp);
+      const { prompt, tools } = followUp.doStreamCalls[0];
+      expect(JSON.stringify(prompt.find((message) => message.role === "user"))).toContain("notes.md");
+      expect(JSON.stringify(prompt)).not.toContain("Orchard");
+      expect(tools?.map((tool) => tool.name)).toContain("read_chat_attachment");
+      expect(followUp.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        role: "tool",
+        content: [{ output: { type: "json", value: { offset: 0, text: "Orchard", next: 7 } } }],
+      });
+
+      const later = answering("Done.");
+      await ask(app, thread, "What next?", later);
+      const history = JSON.stringify(later.doStreamCalls[0].prompt);
+      expect(history).toContain("notes.md");
+      expect(history).not.toContain("Orchard");
+    },
+  );
+
+  it("refuses another thread's attachment, an unsent upload and a saved web page", async () => {
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+    const thread = newThreadId();
+    const other = newThreadId();
+    await upload(app, other, "other.md", "Other thread.");
+    await ask(app, other, "Read this.", answering("Seen."), "other.md");
+    await upload(app, thread, "unsent.md", "Unsent draft.");
+    await upload(app, thread, "notes.md", "Shared with this thread.");
+    const url = "https://site.example/plans";
+    const download = vi
+      .spyOn(webPages, "fetchWebpage")
+      .mockResolvedValue({ url, title: "Plans", markdown: "Web page.", cut: false });
+    onTestFinished(() => download.mockRestore());
+    const first = scriptedAssistant([{ name: "read_webpage", input: { urls: [url], query: "plans" } }]);
+    const result = await ask(app, thread, `Compare this with ${url}`, first, "notes.md");
+    expect(result.readPages).toMatchObject([{ file: "Plans.md" }]);
+
+    const followUp = scriptedAssistant([read("other.md"), read("unsent.md"), read("Plans.md")]);
+    await ask(app, thread, "Read them again.", followUp);
+    expect(followUp.doStreamCalls[0].tools?.map((tool) => tool.name)).toContain("read_chat_attachment");
+    expect(followUp.doStreamCalls).toHaveLength(4);
+    for (const { prompt } of followUp.doStreamCalls.slice(1)) {
+      expect(prompt.at(-1)).toMatchObject({
+        role: "tool",
+        content: [{ output: { type: "error-text", value: expect.stringContaining("No readable attachment") } }],
+      });
+    }
   });
 });
 

@@ -23,7 +23,9 @@ import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { attachmentMentions, isPictureRegions, type PictureMentions } from "../protocol/pictureRegions.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
+import { isTokenUsage, type TokenUsage } from "../protocol/tokenUsage.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import { attachmentReference, characterBoundary } from "./chatAttachments.ts";
 import { isReadPages, pagesHandedBack } from "./readPages.ts";
 
 /** One line of a thread's log. `at` is when it happened, in milliseconds since
@@ -59,6 +61,7 @@ export type ThreadEvent =
   | ({ type: "answered"; at: number; turn?: string } & Pick<
       ChatResponse,
       | "reply"
+      | "usage"
       | "unanswered"
       | "lookedAt"
       | "lookedAtGallery"
@@ -67,7 +70,7 @@ export type ThreadEvent =
       | "readPages"
       | "askedToRead"
     >)
-  | { type: "failed"; at: number; turn?: string; message: string; need?: SetupNeed; reply?: string }
+  | { type: "failed"; at: number; turn?: string; message: string; need?: SetupNeed; reply?: string; usage?: TokenUsage }
   | ({ type: "writing"; at: number } & DirectWrite)
   | { type: "wrote" | "unwritten"; at: number; operation: string }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
@@ -208,21 +211,24 @@ export const ATTACHED_TEXT_CHARS = 100_000;
 
 /** A file's text as a turn hands it to the model, under what it is, cut
  * where the limit falls with a word that it was. */
-export function attachedText(heading: string, text: string): string {
+export function attachedText(heading: string, text: string, name?: string): string {
   const cut = text.length > ATTACHED_TEXT_CHARS;
-  const shown = cut ? text.slice(0, ATTACHED_TEXT_CHARS) : text;
-  const rest = cut ? `\n(Cut here: the file goes on for ${text.length - ATTACHED_TEXT_CHARS} more characters.)` : "";
-  return `${heading}\n<attached>\n${shown}\n</attached>${rest}`;
+  const shown = cut ? text.slice(0, characterBoundary(text, ATTACHED_TEXT_CHARS)) : text;
+  const rest = cut ? `\n(Cut here: the file goes on for ${text.length - shown.length} more characters.)` : "";
+  const more =
+    cut && name ? ` Use read_chat_attachment with name "${name}" and offset ${shown.length} to continue.` : "";
+  return `${heading}\n<attached>\n${shown}\n</attached>${rest}${more}`;
 }
 
 /** A PDF of the space as a turn hands it to the model: the text the thread
  * keeps of it, under its path and `link`, a sentence giving its link or "". */
-export function attachedPdf(path: string, link: string, text: string | undefined): string {
+export function attachedPdf(path: string, link: string, name: string, text: string | undefined): string {
   if (text === undefined)
     return `(The user attached the PDF \`${path}\`.${link} This thread no longer keeps its text.)`;
   return attachedText(
     `The user attached the PDF \`${path}\`.${link} Its text, as read when it was attached, with a heading for each page:`,
     text,
+    name,
   );
 }
 
@@ -285,6 +291,7 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
         at,
         ...(isId(value.turn) && { turn: value.turn }),
         reply: value.reply,
+        ...(isTokenUsage(value.usage) && { usage: value.usage }),
         ...(isUnanswered(unanswered) && { unanswered }),
         ...(isStrings(lookedAt) && { lookedAt }),
         ...(isRecord(gallery) &&
@@ -306,6 +313,7 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
         at,
         ...(isId(value.turn) && { turn: value.turn }),
         message: value.message,
+        ...(isTokenUsage(value.usage) && { usage: value.usage }),
         ...(isSetupNeed(need) && { need }),
         ...(typeof reply === "string" && reply && { reply }),
       };
@@ -565,6 +573,7 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
         entries.push({
           kind: "failed",
           message: event.message,
+          ...(event.usage && { usage: event.usage }),
           ...(event.need && { need: event.need }),
           ...(event.reply && { reply: event.reply }),
         });
@@ -618,17 +627,16 @@ export function chatImageNames(events: readonly ThreadEvent[]): string[] {
   });
 }
 
-/** The names of the text files added to the thread, of those keeping the text
- * of the space's PDFs added to it, and of the web pages read in it, which the
- * model is handed again on every turn. */
-export function chatTextFileNames(events: readonly ThreadEvent[]): string[] {
-  const pages = events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : []));
-  const pdfs = events.flatMap((event) =>
-    event.type === "asked"
-      ? (event.attached ?? []).flatMap((each) => ("text" in each && each.text ? [each.text] : []))
-      : [],
-  );
-  return [...addedFiles(events).filter(isChatTextFile), ...pdfs, ...pages.map((page) => page.file)];
+// Web pages share the thread's file store. Only attachments on a user's
+// message grant the model access through the attachment reader.
+export function chatTextAttachmentNames(events: readonly ThreadEvent[]): string[] {
+  return events.flatMap((event) => {
+    if (event.type !== "asked") return [];
+    return (event.attached ?? []).flatMap((each) => {
+      const name = "file" in each ? each.file : each.text;
+      return name && isChatTextFile(name) ? [name] : [];
+    });
+  });
 }
 
 /** The pictures added to the thread from the space or a library, by rooted
@@ -660,10 +668,8 @@ function madeFrom(
   return ` and the reference images ${named.join("; ")}`;
 }
 
-// What a turn carried, as the model reads it on a later turn: an entry by its
-// path, to read again for what it holds now; an added image by its name, with
-// the regions selected on it; an added text file whole again, since nothing
-// else can read it, and a PDF's text so too.
+// An entry's path still points at its live contents. A PDF's text belongs
+// to the thread and stays as it was when the user attached it.
 function attachedLater(
   attached: readonly ChatAttachment[],
   linkTo: (rootedPath: string) => string | undefined,
@@ -676,7 +682,11 @@ function attachedLater(
     const named = inTheMessage(mentions[at]);
     if ("path" in each && each.text !== undefined) {
       const link = linkTo(each.path);
-      return attachedPdf(each.path, link ? ` Its link is ${link}.` : "", fileText(each.text));
+      const text = fileText(each.text);
+      const source = `The user attached the PDF \`${each.path}\`.${link ? ` Its link is ${link}.` : ""}`;
+      return text === undefined
+        ? `(${source} This thread no longer keeps its text.)`
+        : `(${source} ${attachmentReference(each.text, text)})`;
     }
     if ("path" in each) {
       const link = linkTo(each.path);
@@ -689,7 +699,7 @@ function attachedLater(
     const text = fileText(each.file);
     return text === undefined
       ? `(The user added "${each.file}" to this thread, which no longer keeps it.)`
-      : attachedText(`The file "${each.file}" the user added to this thread:`, text);
+      : `(${attachmentReference(each.file, text)})`;
   });
 }
 
@@ -699,9 +709,8 @@ function attachedLater(
  * put two of the user's turns in a row; with no reply before it, it is
  * dropped. A failed turn leaves its message standing alone.
  *
- * A saved copy's note, and a reference's, carries the link `linkTo` writes
- * for its path, as every path the assistant is handed does. An added text
- * file is handed again as `fileText` reads it. */
+ * A saved copy's note and a reference carry the link for their path.
+ * An attachment's passages stay out of history, even after a tool read. */
 export function modelHistory(
   events: readonly ThreadEvent[],
   linkTo: (rootedPath: string) => string | undefined = () => undefined,

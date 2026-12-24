@@ -7,6 +7,7 @@
   --chat-header-height: var(--chat-header-row);
   --chat-header-gap: 8px;
   --chat-message-gap: 10px;
+  --chat-copy-size: 22px;
   --chat-end-room: 40px;
   --chat-end-overlap: var(--chat-end-room);
   isolation: isolate;
@@ -91,7 +92,7 @@
   /* The room the copy button hangs in, under the card's start corner: with
      the transcript's gap, as tall as the button, and no taller. */
   position: relative;
-  margin-bottom: calc(22px - var(--chat-message-gap));
+  margin-bottom: calc(var(--chat-copy-size) - var(--chat-message-gap));
 }
 
 /* The assistant's cards, its replies, proposals and notes, sit on the far
@@ -138,8 +139,8 @@
   position: absolute;
   top: calc(100% + 1px);
   inset-inline-start: -1px;
-  width: 22px;
-  height: 22px;
+  width: var(--chat-copy-size);
+  height: var(--chat-copy-size);
   opacity: 0.55;
   transition:
     opacity 0.1s ease,
@@ -160,6 +161,13 @@
    card of the assistant's keeps the room, being on the button's side. */
 .chat-message.assistant:has(+ .chat-message.user) {
   margin-bottom: 0;
+}
+
+/* Share the copy button's row, leaving its hit area clear. */
+.chat-message.assistant + .chat-turn-usage {
+  margin-block-start: calc(-1 * var(--chat-copy-size));
+  margin-inline-start: calc(var(--chat-copy-size) + 4px);
+  line-height: var(--chat-copy-size);
 }
 
 /* The dots start where a reply's text does, past the transcript's padding,

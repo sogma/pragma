@@ -25,6 +25,7 @@ import type { SetupNeed } from "./setupNeed.ts";
 import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
 import type { TemplateEntry } from "./templates.ts";
+import type { TokenUsage } from "./tokenUsage.ts";
 import type {
   AppletManifest,
   CardTile,
@@ -1692,6 +1693,7 @@ export interface DiscoverModelsResponse {
 export interface ErrorBody {
   message: string;
   need?: SetupNeed;
+  usage?: TokenUsage;
 }
 
 // ---- /api/sharing
@@ -2027,6 +2029,7 @@ export type TurnChange = ProposedChange & { needs?: number[]; outside?: string }
 
 export interface ChatResponse {
   reply: string;
+  usage?: TokenUsage;
   // Names assigned to image snapshots kept with an agent turn.
   attached?: ChatAttachment[];
   // Only the live reply can request a prediction. A restored transcript
@@ -2295,6 +2298,7 @@ export type ThreadEntry =
   | ({ kind: "answered" } & Pick<
       ChatResponse,
       | "reply"
+      | "usage"
       | "unanswered"
       | "lookedAt"
       | "lookedAtGallery"
@@ -2303,7 +2307,7 @@ export type ThreadEntry =
       | "readPages"
       | "askedToRead"
     >)
-  | { kind: "failed"; message: string; need?: SetupNeed; reply?: string }
+  | { kind: "failed"; message: string; need?: SetupNeed; reply?: string; usage?: TokenUsage }
   | { kind: "written"; changes: WrittenChange[] }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 

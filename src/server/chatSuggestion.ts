@@ -1,11 +1,7 @@
 import type { ChatMessage } from "../protocol/api.ts";
-import { openModel, resolveModel } from "../protocol/modelProvider.ts";
-import { recordCall } from "./generationLog.ts";
+import { backgroundText, type ThreadOrigin } from "./chatBackground.ts";
 
-export interface SuggestionInput {
-  spaceId: string;
-  thread: string;
-  scope: string;
+export interface SuggestionInput extends ThreadOrigin {
   model: string;
   messages: readonly ChatMessage[];
 }
@@ -36,42 +32,20 @@ function suggestion(text: string): string | undefined {
   return line;
 }
 
-export async function suggestNextPrompt(
-  { spaceId, thread, scope, model, messages }: SuggestionInput,
-  signal: AbortSignal,
-): Promise<string | undefined> {
-  if (signal.aborted) return undefined;
+export async function suggestNextPrompt(turn: SuggestionInput, signal: AbortSignal): Promise<string | undefined> {
   try {
-    const opened = await openModel(resolveModel(model));
-    if (signal.aborted) return undefined;
-    const effort = opened.effortLevels[0];
-    const started = Date.now();
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-    let outcome: "answered" | "failed" = "failed";
-    try {
-      const { text } = await opened.provider.complete({
-        model: opened.wireModel,
+    const text = await backgroundText(
+      turn,
+      turn.model,
+      {
+        task: "Next prompt suggestion",
         system: SYSTEM,
-        content: JSON.stringify(messages.map(excerpt)),
-        maxTokens: 256,
-        effort,
-        signal: limit,
-      });
-      outcome = "answered";
-      return limit.aborted ? undefined : suggestion(text);
-    } finally {
-      // Provider errors can quote the draft or conversation too.
-      await recordCall(spaceId, {
-        media: "text",
-        thread,
-        scope,
-        model,
-        effort,
-        notes: ["Next prompt suggestion"],
-        outcome,
-        ms: Date.now() - started,
-      });
-    }
+        content: JSON.stringify(turn.messages.map(excerpt)),
+        timeoutMs: 12_000,
+      },
+      signal,
+    );
+    return text === undefined ? undefined : suggestion(text);
   } catch {
     return undefined;
   }

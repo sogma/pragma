@@ -21,6 +21,7 @@ import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { usageOf } from "../../src/protocol/tokenUsage.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
   fetchCanvasLayers,
@@ -202,7 +203,7 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
   if (generation.failed) {
     const { error } = generation;
     const message = error instanceof Error ? error.message : "Request failed.";
-    record.log(nodeId, { failed: true, message, need: setupNeedOf(error) });
+    record.log(nodeId, { failed: true, message, need: setupNeedOf(error), usage: usageOf(error) });
     return;
   }
   const { result } = generation;
@@ -213,7 +214,8 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
   const effort = result.effort ? { effort: result.effort } : {};
   const warnings = (result.context?.messages ?? []).filter((message) => message.level === "warn");
   const said = { ...(context ? { context } : {}), ...(warnings.length ? { warn: true } : {}) };
-  record.log(nodeId, { failed: false, model: result.model, ...effort, options, ...said });
+  const { model, usage, modelMs, inputEstimate } = result;
+  record.log(nodeId, { failed: false, model, ...effort, options, ...said, usage, modelMs, inputEstimate });
   if (warnings.length) {
     record.warned(
       nodeId,

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
+import type { TokenUsage } from "../../../src/protocol/tokenUsage.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   cancelJob,
@@ -43,12 +44,12 @@ vi.mock("../../../web/lib/sweep.ts", () => ({ sweep: vi.fn() }));
 
 // Each model call waits for its reply, given by the test in any order.
 function heldReplies() {
-  const replies: ((reply: string) => void)[] = [];
+  const replies: ((reply: string, usage?: TokenUsage) => void)[] = [];
   vi.mocked(requestFlowGenerate).mockReset();
   vi.mocked(requestFlowGenerate).mockImplementation(
     () =>
       new Promise((resolve) => {
-        replies.push((reply) => resolve({ reply, model: "test/text" }));
+        replies.push((reply, usage) => resolve({ reply, model: "test/text", usage }));
       }),
   );
   const instructions = () => vi.mocked(requestFlowGenerate).mock.calls.map((call) => call[2].instruction);
@@ -124,7 +125,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     modelLists: emptyModelLists(),
     saveNow: vi.fn(async () => true),
     flushSave: vi.fn(async () => true),
-    modelConsole: { logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn(), logEntry: vi.fn() },
     fileWork: fakeFileWork(),
     spent: vi.fn(),
     documentWritten: vi.fn(),
@@ -624,6 +625,37 @@ describe("flowRun Button's Run", () => {
 });
 
 describe("flowRun generations", () => {
+  it("totals each run separately, excluding results held for another Generate", async () => {
+    const { replies } = heldReplies();
+    const { flowRun, deps } = setUp(twoGenerates("a kite"));
+    const first = flowRun.run();
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    replies[0]("one", { input: 10, output: 1 });
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    const second = flowRun.run();
+    await vi.waitFor(() => expect(replies).toHaveLength(3));
+    replies[2]("two", { input: 20, output: 2 });
+    await vi.waitFor(() => expect(replies).toHaveLength(4));
+    replies[3]("two done", { input: 22, output: 3 });
+    await second;
+    replies[1]("one done", { input: 11, output: 4 });
+    await first;
+    const again = flowRun.generate("answer-3");
+    await vi.waitFor(() => expect(replies).toHaveLength(5));
+    replies[4]("new answer", { input: 4, output: 8 });
+    await again;
+
+    expect(deps.modelConsole.logLlmCall).toHaveBeenCalledTimes(5);
+    expect(deps.modelConsole.logLlmCall).toHaveBeenLastCalledWith(
+      "flows/a.flow.html · Run 3 · Generate Text (AI)",
+      expect.objectContaining({ usage: { input: 4, output: 8 } }),
+    );
+    expect(deps.modelConsole.logEntry.mock.calls).toEqual([
+      ["info", "LLM", "flows/a.flow.html · Run 2 total", "42 tokens in · 5 out"],
+      ["info", "LLM", "flows/a.flow.html · Run 1 total", "21 tokens in · 5 out"],
+    ]);
+  });
+
   it("writes each to the Console under the Flow and the node, and gives the card only its warnings", async () => {
     const context = {
       path: "/flows/scene.md",
@@ -637,7 +669,7 @@ describe("flowRun generations", () => {
 
     await flowRun.run();
 
-    expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Generate Text (AI)", {
+    expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Run 1 · Generate Text (AI)", {
       failed: false,
       model: "test/text",
       options: ["a kite"],
@@ -700,7 +732,7 @@ describe("flowRun generations", () => {
 
     await flowRun.run();
 
-    expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Generate Text (AI)", {
+    expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Run 1 · Generate Text (AI)", {
       failed: true,
       message: "The model refused.",
       need: undefined,

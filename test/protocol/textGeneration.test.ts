@@ -1,6 +1,7 @@
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import type { ModelProvider } from "../../src/protocol/modelProvider.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   dispatchGenerate,
@@ -8,10 +9,13 @@ import {
   dispatchGenerateOptions,
   generationEffort,
 } from "../../src/protocol/textGeneration.ts";
+import { usageOf, withUsage } from "../../src/protocol/tokenUsage.ts";
 import { isolateConfig } from "../support/isolation.ts";
 
 // What a generation sends, read off the provider's one completion call.
-const { complete } = vi.hoisted(() => ({ complete: vi.fn(async () => ({ text: '["a", "b"]' })) }));
+const { complete } = vi.hoisted(() => ({
+  complete: vi.fn<ModelProvider["complete"]>(async () => ({ text: '["a", "b"]' })),
+}));
 vi.mock("../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/protocol/modelProvider.ts")>()),
   resolveModel: () => ({
@@ -144,7 +148,7 @@ describe("a generation that may look further", () => {
   const sent = (call: number) => (complete.mock.calls[call] as unknown as Sent)[0];
 
   it("keeps the model's answer when it needed nothing more: one call, the tools offered", async () => {
-    complete.mockResolvedValueOnce({ text: "Shot 1" });
+    complete.mockResolvedValueOnce({ text: "Shot 1", usage: { input: 700, output: 4 } });
     const result = await dispatchGenerate(
       { instruction: "Go.", values: {}, images: {}, context },
       "test/model",
@@ -152,12 +156,15 @@ describe("a generation that may look further", () => {
       look,
     );
     expect(result.reply).toBe("Shot 1");
+    expect(result.inputEstimate).toBeUndefined();
     expect(complete).toHaveBeenCalledTimes(1);
     expect(sent(0).tools).toBe(look.tools);
   });
 
   it("once it has looked, asks again without tools, with what it read after the starting files", async () => {
-    complete.mockResolvedValueOnce({ text: "", looked: true } as never).mockResolvedValueOnce({ text: "Shot 2" });
+    complete
+      .mockResolvedValueOnce({ text: "", looked: true, usage: { input: 30, output: 9, cachedInput: 7, reasoning: 3 } })
+      .mockResolvedValueOnce({ text: "Shot 2", usage: { input: 10, output: 4, cachedInput: 2, reasoning: 1 } });
     const result = await dispatchGenerate(
       { instruction: "Go.", values: {}, images: {}, context },
       "test/model",
@@ -165,6 +172,9 @@ describe("a generation that may look further", () => {
       look,
     );
     expect(result.reply).toBe("Shot 2");
+    expect(result.usage).toEqual({ input: 40, output: 13, cachedInput: 9, reasoning: 4 });
+    expect(Object.values(result.inputEstimate ?? {}).reduce((sum, count) => sum + count, 0)).toBe(10);
+    expect(result.inputEstimate?.context).toBeGreaterThan(0);
     expect(complete).toHaveBeenCalledTimes(2);
     expect(sent(1).tools).toBeUndefined();
     expect(sent(1).content).toContain(
@@ -173,7 +183,9 @@ describe("a generation that may look further", () => {
   });
 
   it("does the same for an options call, parsing the answer it asks for again", async () => {
-    complete.mockResolvedValueOnce({ text: "", looked: true } as never).mockResolvedValueOnce({ text: '["x", "y"]' });
+    complete
+      .mockResolvedValueOnce({ text: "", looked: true })
+      .mockResolvedValueOnce({ text: '["x", "y"]', usage: { input: 9, output: 5 } });
     const result = await dispatchGenerateOptions(
       { instruction: "Two.", values: {}, images: {}, context, numOptions: 2 },
       "test/model",
@@ -181,7 +193,19 @@ describe("a generation that may look further", () => {
       look,
     );
     expect(result.options).toEqual(["x", "y"]);
+    expect(result.usage).toEqual({ input: 9, output: 5, partial: true });
     expect(sent(1).content).toContain('<file path="/projects/story/notes/arc.md">');
+  });
+
+  it("counts both calls when the second fails after spending tokens", async () => {
+    const failure = withUsage(new Error("Empty reply"), { input: 7, output: 2 });
+    complete
+      .mockResolvedValueOnce({ text: "", looked: true, usage: { input: 6, output: 1 } })
+      .mockRejectedValueOnce(failure);
+    await expect(
+      dispatchGenerate({ instruction: "Go.", values: {}, images: {}, context }, "test/model", undefined, look),
+    ).rejects.toBe(failure);
+    expect(usageOf(failure)).toEqual({ input: 13, output: 3 });
   });
 });
 
@@ -206,10 +230,18 @@ describe("an objects call", () => {
   });
 
   it("asks for exactly the count it's given, and keeps no more", async () => {
-    complete.mockResolvedValueOnce({ text: '[{"a": 1}, {"a": 2}, {"a": 3}]' });
+    complete.mockResolvedValueOnce({ text: '[{"a": 1}, {"a": 2}, {"a": 3}]', usage: { input: 7, output: 9 } });
     const result = await dispatchGenerateObjects({ ...ask, numObjects: 2 }, "test/model");
     expect(sentPrompt()).toContain("Return exactly 2 objects as a JSON array");
     expect(result.objects).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(result.usage).toEqual({ input: 7, output: 9 });
+  });
+
+  it("keeps the model's usage even when parsing fails", async () => {
+    complete.mockResolvedValueOnce({ text: "[bad json]", usage: { input: 5, output: 3 } });
+    const error = await dispatchGenerateObjects(ask, "test/model").catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(SyntaxError);
+    expect(usageOf(error)).toEqual({ input: 5, output: 3 });
   });
 
   it("fails on an item that isn't an object, or a field holding a list or an object", async () => {
@@ -273,8 +305,8 @@ describe("the pictures a context's files show", () => {
   const sentBlocks = () => (complete.mock.calls.at(-1) as unknown as [{ content: Block[] }])[0].content;
 
   it("go after the node's own images, each after its label and the file showing it", async () => {
-    complete.mockResolvedValueOnce({ text: "Done." });
-    await dispatchGenerate(
+    complete.mockResolvedValueOnce({ text: "Done.", usage: { input: 640, output: 10 } });
+    const result = await dispatchGenerate(
       {
         instruction: "Write @image_1's shot.",
         values: {},
@@ -283,6 +315,7 @@ describe("the pictures a context's files show", () => {
       },
       "test/model",
     );
+    expect(result.inputEstimate).toBeUndefined();
     const blocks = sentBlocks();
     expect(blocks.slice(0, 4).map((block) => block.text ?? block.data)).toEqual([
       "@image_1",

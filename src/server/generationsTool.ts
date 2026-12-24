@@ -6,6 +6,7 @@ import { z } from "zod";
 import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { GenerationCost, RunStart } from "../protocol/api.ts";
 import { localDay } from "../protocol/localDay.ts";
+import { formatUsage, isTokenUsage, sumUsage } from "../protocol/tokenUsage.ts";
 import { type CallFacts, GENERATION_KEEP_MS, spaceIdOf } from "./generationLog.ts";
 import { type GenerationLine, generationStore } from "./generationStore.ts";
 import { addressKey } from "./proposedChanges.ts";
@@ -78,6 +79,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : undefined)
 function callOf(line: GenerationLine, ends: ReadonlyMap<string, GenerationLine>): LoggedCall {
   const { id: _id, spaceId: _space, kind: _kind, ...facts } = line;
   const call = facts as unknown as LoggedCall;
+  if (!isTokenUsage(call.usage)) delete call.usage;
   const end = call.job === undefined ? undefined : ends.get(call.job);
   if (!end) return call;
   const output = text(end.output);
@@ -266,15 +268,16 @@ function startWords(run: LoggedRun): string {
 }
 
 function callLines(call: LoggedCall, indent: string): string[] {
+  const kind = call.media === "turn" ? "Assistant turn" : call.media === "text" ? "Assistant text" : "Assistant image";
   const head = call.thread
-    ? `${call.media === "turn" ? "Assistant turn" : "Assistant image"} at ${when(call.at)}, thread ${call.thread}${call.scope ? ` in \`${call.scope}\`` : ""}`
+    ? `${kind} at ${when(call.at)}, thread ${call.thread}${call.scope ? ` in \`${call.scope}\`` : ""}`
     : `${call.node ?? "A node"}, ${NODE_NAMES[call.media]}`;
   const facts = [
     call.model ? `on ${call.model}${call.effort ? ` at ${call.effort} effort` : ""}` : "",
     `${OUTCOME_WORDS[call.outcome] ?? call.outcome}${call.ms !== undefined ? ` after ${seconds(call.ms)}` : ""}`,
     call.contextPrepMs !== undefined ? `context prepared in ${call.contextPrepMs} ms` : "",
     call.steps !== undefined ? `${call.steps} steps` : "",
-    call.usage ? `${call.usage.input ?? 0} tokens in, ${call.usage.output ?? 0} out` : "",
+    call.usage ? formatUsage(call.usage) : "",
     call.cost ? cost(call.cost) : "",
   ].filter(Boolean);
   const more = `${indent}  `;
@@ -299,6 +302,8 @@ function callLines(call: LoggedCall, indent: string): string[] {
 
 function runLines(run: LoggedRun, named: boolean): string[] {
   const how = startWords(run);
+  const textCalls = run.calls.filter(({ media }) => media === "text" || media === "objects" || media === "options");
+  const usage = textCalls.length > 1 ? sumUsage(textCalls.map((call) => call.usage)) : undefined;
   const ended =
     run.outcome === undefined
       ? run.run
@@ -309,6 +314,7 @@ function runLines(run: LoggedRun, named: boolean): string[] {
   const head = `${title}${named ? ` of ${run.flow}` : ""} at ${when(run.at)}${how ? `, started ${how}` : ""}${ended ? `; ${ended}` : ""}`;
   return [
     head,
+    ...(usage ? [`  Text total · ${formatUsage(usage)}`] : []),
     ...run.calls.flatMap((call) => callLines(call, "  ")),
     ...run.errors.map((error) => `  Node ${error.node} failed: ${error.message}`),
     ...(run.reads.length ? [`  Read: ${run.reads.join(", ")}`] : []),

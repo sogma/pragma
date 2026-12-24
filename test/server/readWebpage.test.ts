@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { ReadPage } from "../../src/protocol/api.ts";
 import { WHOLE_PAGE_CHARS } from "../../src/server/readPages.ts";
 import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
-import { chatTextFileNames, modelHistory, parseThreadEvent, type ThreadEvent } from "../../src/server/threadLog.ts";
+import {
+  chatTextAttachmentNames,
+  modelHistory,
+  parseThreadEvent,
+  type ThreadEvent,
+} from "../../src/server/threadLog.ts";
 import { UnreadablePage, type WebPage } from "../../src/server/webPages.ts";
 
 // The assistant's read_webpage tool, on a thread kept in memory, with the
@@ -239,7 +244,7 @@ describe("pages read, on later turns", () => {
     );
     expect(history[2].content).toContain('for the query "terms":\n\nMonthly.');
     expect(history[2].content).not.toContain("Its headings");
-    expect(chatTextFileNames(events)).toEqual(["Plans.md", "Long.md", "Long.md"]);
+    expect(chatTextAttachmentNames(events)).toEqual([]);
   });
 
   it("are kept by the log's parser, which drops a list it can't read and keeps the reply", () => {

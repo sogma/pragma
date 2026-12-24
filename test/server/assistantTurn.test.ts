@@ -94,8 +94,9 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       expect(answers[2]).toContain("Staged for thread review");
       expect(answers[3]).toContain("revised");
       expect(answers[5]).toContain("INT. ROOM");
-      expect(response).toEqual({ reply: "Ready for review.", proposedImage: { prompt: "A bright room" } });
-      expect(counted).toHaveBeenCalledWith({ steps: 8, input: 8, output: 8, finish: "stop" });
+      const usage = { input: 8, output: 8 };
+      expect(response).toEqual({ reply: "Ready for review.", proposedImage: { prompt: "A bright room" }, usage });
+      expect(counted).toHaveBeenCalledWith({ steps: 8, usage, finish: "stop" });
       const operations = backend.review(set).operations.slice(1);
       expect(operations).toMatchObject([
         { by: { kind: "assistant" }, changes: [{ path: plan }] },

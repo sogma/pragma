@@ -8,6 +8,7 @@ import {
   defaultSettingsMiddleware,
   generateText,
   type LanguageModel,
+  type LanguageModelUsage,
   type ModelMessage,
   type ToolSet,
   wrapLanguageModel,
@@ -36,6 +37,7 @@ import { CHATGPT_RESOURCE, needsSignIn } from "./chatgptAuth.ts";
 import { chatGptPlanFetch, listChatGptModels } from "./chatgptPlan.ts";
 import { type ProviderImageModel, withListedAspectRatios, withOptions } from "./imageGeneration.ts";
 import { SetupError, type SetupNeed } from "./setupNeed.ts";
+import { sumUsage, type TokenUsage, withUsage } from "./tokenUsage.ts";
 import type { InlineImageMediaType } from "./types.ts";
 import type { ProviderVideoModel } from "./videoGeneration.ts";
 
@@ -97,7 +99,7 @@ export interface ModelProvider {
   // empty string to paper over. Auth / rate-limit / network failures
   // propagate as the AI SDK's own error types (APICallError et al.); mapping
   // them to a user-facing message is the caller's job.
-  complete(request: ModelCompletionRequest): Promise<{ text: string; looked?: true }>;
+  complete(request: ModelCompletionRequest): Promise<{ text: string; looked?: true; usage?: TokenUsage }>;
 }
 
 /**
@@ -108,6 +110,17 @@ export interface ModelProvider {
  * adds. Every model call passes an instance built here, from a ResolvedProvider.
  */
 export type ProviderLanguageModel = Exclude<LanguageModel, string>;
+
+export function usageFromSteps(steps: readonly { usage: LanguageModelUsage }[]): TokenUsage | undefined {
+  return sumUsage(
+    steps.map(({ usage }) => ({
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cachedInput: usage.inputTokenDetails?.cacheReadTokens,
+      reasoning: usage.outputTokenDetails?.reasoningTokens,
+    })),
+  );
+}
 
 export function modelProviderSummary(provider: ResolvedProvider): ModelProviderSummary {
   const vendor = providerVendor(provider);
@@ -409,12 +422,21 @@ export function createModelProvider(languageModel: ProviderLanguageModel, maxTok
         abortSignal: signal,
         tools: tools?.set,
         stopWhen: tools && (({ steps }) => tools.mustStop(steps.length)),
+        onStepError: ({ steps, error }) => {
+          const usage = usageFromSteps(steps);
+          if (usage && error instanceof Error) withUsage(error, { ...usage, partial: true });
+        },
       });
-      if (result.steps.some((step) => step.toolCalls.length > 0)) return { text: "", looked: true };
+      const usage = usageFromSteps(result.steps);
+      if (result.steps.some((step) => step.toolCalls.length > 0))
+        return { text: "", looked: true, ...(usage && { usage }) };
       if (!result.text) {
-        throw new EmptyModelReplyError(reasonNoText(model, maxTokens, result.finishReason === "length"));
+        throw withUsage(
+          new EmptyModelReplyError(reasonNoText(model, maxTokens, result.finishReason === "length")),
+          usage,
+        );
       }
-      return { text: result.text };
+      return { text: result.text, ...(usage && { usage }) };
     },
   };
 }

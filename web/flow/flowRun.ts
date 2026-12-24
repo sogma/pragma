@@ -11,6 +11,7 @@ import { FLOW_NODE_REGISTRY, moveOnAfterRun } from "../../src/protocol/flowNodes
 import { type RunHooks, type RunResult, runFailures, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
+import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowGraph,
@@ -23,6 +24,7 @@ import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
 import type { BesideDocument } from "../services/documentBinding.ts";
 import type { Work } from "../services/fileWork.ts";
+import { logRunUsage } from "../services/modelConsole.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
@@ -349,6 +351,8 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     // The generation log's id for the run, once it has started, and how it ended.
     let logged: string | undefined;
     let ended: RunResult | undefined;
+    const runLabel = `${flow.file.name || flow.file.path} · Run ${number}`;
+    const calls: (TokenUsage | undefined)[] = [];
     // Bound to the document beside, it stops once the other group shows
     // another, as a toolkit run stops when its document's group does.
     const unwatch = beside
@@ -406,7 +410,6 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       const memory = runMemory(flow.file.path);
       // The image and video nodes that found their result on disk, not paid for it.
       const reused = new Set<string>();
-      const name = flow.file.name || flow.file.path;
       const context = createFlowContext({
         flowPath: flow.file.path,
         defaultTextModel: selection.defaultTextModel,
@@ -418,7 +421,10 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         endLlmActivity: state.work.callEnded,
         report: (id, lines) => reports.set(id, lines),
         generations: {
-          log: (id, outcome) => deps.modelConsole.logLlmCall(`${name} · ${state.labels.get(id) ?? id}`, outcome),
+          log: (id, outcome) => {
+            calls.push(outcome.usage);
+            deps.modelConsole.logLlmCall(`${runLabel} · ${state.labels.get(id) ?? id}`, outcome);
+          },
           warned: (id, warnings) => reports.set(id, [...warnings]),
         },
         spent: (id, spend) => {
@@ -656,6 +662,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     } finally {
       unwatch?.();
       if (logged !== undefined) {
+        logRunUsage(deps.modelConsole, runLabel, calls);
         const errors = [...(ended ? runFailures(ended) : [])].map(([node, message]) => ({ node, message }));
         const outcome = state.cancelled ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
         void logRun({ path: state.flowPath, run: logged, event: "end", outcome, errors }).catch(() => undefined);

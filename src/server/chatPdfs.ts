@@ -1,8 +1,7 @@
 // A PDF the user adds to an assistant turn, from the space or from outside it,
 // is read for its text once, as the turn is sent, and the thread keeps that
-// text as Markdown with a heading for each page, never the PDF. Every later
-// turn hands the model the text again, as it does any text file the thread
-// keeps.
+// text as Markdown with a heading for each page, never the PDF. The headings
+// let the assistant request a single page on a later turn.
 import { CHAT_TEXT_MAX_BYTES, chatPdfTextName } from "../protocol/chatFiles.ts";
 import { PdfPasswordError, type PdfText, pdfTextReader } from "./pdfText.ts";
 import { keepChatFile } from "./threads.ts";

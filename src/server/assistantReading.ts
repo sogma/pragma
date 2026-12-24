@@ -254,7 +254,7 @@ export async function readAttached(
         texts.push(
           text === undefined
             ? `(The user added ${name}, which this thread doesn't keep.)`
-            : attachedText(`The file ${name} the user added to this thread:`, text),
+            : attachedText(`The file ${name} the user added to this thread:`, text, each.file),
         );
         continue;
       }
@@ -270,7 +270,7 @@ export async function readAttached(
     }
     const link = itsLink(linkTo, each.path, each.folder);
     if (each.text !== undefined) {
-      texts.push(attachedPdf(each.path, link, fileText(each.text)));
+      texts.push(attachedPdf(each.path, link, each.text, fileText(each.text)));
     } else if (each.folder) {
       const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
       texts.push(attachedText(heading, await list(each.path)));

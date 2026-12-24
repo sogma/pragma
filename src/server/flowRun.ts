@@ -20,6 +20,7 @@ import { applyRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts";
 import { defaultTextModel } from "../protocol/modelProvider.ts";
+import { formatUsage, sumUsage, type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -50,6 +51,7 @@ import { resolveWithinSpace } from "./rootedFiles.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
 export interface FlowRunOutcome {
+  usage?: TokenUsage;
   /** Every node that produced a value, in graph order. */
   outputs: { nodeId: string; nodeType: string; values: Record<string, PortValue> }[];
   /** Nodes whose run failed, by id. Empty on a clean run. */
@@ -162,6 +164,7 @@ export async function runFlowHeadless(
   options.signal?.addEventListener("abort", callerGone, { once: true });
 
   const spends: GenerationSpend[] = [];
+  const calls: (TokenUsage | undefined)[] = [];
   const run = randomUUID();
   const spaceId = spaceIdOf(spaceRoot);
   const context: NodeExecutionContext = {
@@ -204,6 +207,7 @@ export async function runFlowHeadless(
     beginLlmActivity: () => undefined,
     endLlmActivity: () => undefined,
     spent: (_nodeId, spend) => spends.push(spend),
+    generated: (_nodeId, call) => calls.push(call.failed ? usageOf(call.error) : call.result.usage),
     signal: stop.signal,
     scopes: async (dir) => rootScopesOnDisk(spaceRoot, dir),
     // The host's own clock: an outside caller's run has no user's to send.
@@ -226,6 +230,8 @@ export async function runFlowHeadless(
     await recordRun(spaceId, { flow: doc.path, run, event: "end", outcome: ended, errors });
   }
   const outcome = summarize(graph, result);
+  const usage = sumUsage(calls);
+  if (usage) outcome.usage = usage;
   // Nothing watches a headless run: there is no graph lighting up nodes and
   // no status bar counting the model calls it made. Recorded here rather than
   // at each caller so a new one cannot forget to.
@@ -238,6 +244,7 @@ export async function runFlowHeadless(
         ? outcome.errors.map((error) => `${error.nodeId}: ${error.message}`).join("\n")
         : `${outcome.outputs.length} node(s) produced a value`,
       ...describeSpends(spends),
+      ...(usage ? [formatUsage(usage)] : []),
     ].join("\n"),
   );
   return outcome;

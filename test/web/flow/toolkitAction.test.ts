@@ -95,7 +95,7 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
     permissions,
     loadFile: vi.fn(async () => file),
     modelLists: emptyModelLists(),
-    modelConsole: { logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn(), logEntry: vi.fn() },
     work: { callStarted: vi.fn(), callEnded: vi.fn() },
     notices: { begin: vi.fn(), add: vi.fn() },
   };
@@ -300,6 +300,24 @@ describe("runToolkitAction", () => {
     }
   });
 
+  it("shows a toolkit run's token total once, alongside the calls that made it", async () => {
+    answer(200, { reply: "2", model: "m", usage: { input: 6, output: 1 } });
+    try {
+      const { deps, file, run } = setup();
+      const graph = structuredClone(asking);
+      graph.nodes.push(node("next", "generateText", 0));
+      graph.edges.push(edge("gen", "prompt", "next", "prompt"));
+      deps.loadFile.mockResolvedValueOnce({ ...file, graph });
+      await run("ask");
+      expect(deps.modelConsole.logLlmCall).toHaveBeenCalledTimes(2);
+      expect(deps.modelConsole.logEntry.mock.calls).toEqual([
+        ["info", "LLM", "Prefix on draft.md · Run total", "12 tokens in · 2 out"],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("includes just the default agent in the toolkit's up-front grants", async () => {
     const model = agentModelRef("claude-subscription", "opus");
     answer(200, { reply: "2", model });
@@ -370,8 +388,8 @@ describe("runToolkitAction", () => {
     }
   });
 
-  it("counts a failed model call as an error on the document, until a button runs on it again", async () => {
-    answer(500, { message: "The model refused." });
+  it("counts a failed call as an error on the document, keeping the tokens already spent", async () => {
+    answer(500, { message: "The model refused.", usage: { input: 21, output: 0 } });
     try {
       const { deps, file, run } = setup();
       deps.loadFile.mockResolvedValueOnce({ ...file, graph: asking });
@@ -383,7 +401,7 @@ describe("runToolkitAction", () => {
         count: 1,
         kind: "LLM",
         label: "Prefix · Answer on draft.md",
-        content: "The model refused.",
+        content: "21 tokens in · 0 out\n\nThe model refused.",
         need: undefined,
       });
       expect(deps.modelConsole.logLlmCall).not.toHaveBeenCalled();

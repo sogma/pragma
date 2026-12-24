@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { GenerationCost, RunStart } from "../protocol/api.ts";
+import type { TokenUsage } from "../protocol/tokenUsage.ts";
 import { generationStore } from "./generationStore.ts";
 import type { JobRecord } from "./jobs.ts";
 
@@ -51,7 +52,7 @@ export interface CallFacts {
   warnings?: readonly string[];
   notes?: readonly string[];
   cost?: GenerationCost;
-  usage?: { input?: number; output?: number };
+  usage?: TokenUsage;
   steps?: number;
   finish?: string;
   job?: string;

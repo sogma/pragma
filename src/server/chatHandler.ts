@@ -38,6 +38,7 @@ import {
   openModel,
   type ProviderLanguageModel,
   resolveModel,
+  usageFromSteps,
 } from "../protocol/modelProvider.ts";
 import { describePropertyTypes } from "../protocol/propertyTypes.ts";
 import {
@@ -50,6 +51,7 @@ import {
 import { enclosingScopes, rootedScopeOf } from "../protocol/scopes.ts";
 import { readSkillHead, SKILL_FILE } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
+import type { TokenUsage } from "../protocol/tokenUsage.ts";
 import {
   audioMediaTypeForPath,
   imageMediaTypeForPath,
@@ -78,6 +80,7 @@ import {
 import { type AssistantSkill, assistantSkills, namedSkillsSection, skillsSection } from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
+import { attachmentPassage, PASSAGE_CHARS } from "./chatAttachments.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -939,20 +942,15 @@ export interface ScreenLooks {
   thumbnails?(from: number): Promise<LookItem[]> | LookItem[];
 }
 
-/** How one turn runs: the model's effort, what the assistant may change
- * (absent is "suggesting"), the folder whose thread it is (absent is the
- * space's) and the folders the user let it change besides, what the other
- * editor group shows, the file the focused pane points at, the thread's images
- * and added pictures, what this turn adds and the text of each text file. */
 /** What a turn's model calls came to: its steps, the tokens they took in
  * and wrote, and why the last one stopped. */
 export interface TurnCounts {
   steps: number;
-  input: number;
-  output: number;
+  usage?: TokenUsage;
   finish?: string;
 }
 
+/** A turn defaults to suggesting changes in the space's own thread. */
 export interface ChatTurn {
   sandbox?: AssistantTurn;
   activity?: Pick<ChatActivity, "listed" | "read" | "staged">;
@@ -967,6 +965,7 @@ export interface ChatTurn {
   chatImages?: ChatImages;
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
+  attachmentNames?: readonly string[];
   fileText?: (name: string) => string | undefined;
   /** The thread's web pages; without them the assistant reads none. */
   pages?: ChatPages;
@@ -1058,6 +1057,7 @@ export async function runChatOn(
     chatImages,
     addedPictures = [],
     attached = [],
+    attachmentNames = [],
     fileText = () => undefined,
     pages,
     counted,
@@ -1193,10 +1193,10 @@ export async function runChatOn(
   // seen by the name the thread keeps it under rather than by a path.
   const lookedAtChatImages: string[] = [];
   const chatImageNames = chatImages?.names ?? [];
-  const chatImageTools: ToolSet = {};
+  const attachmentTools: ToolSet = {};
   if (chatImages && chatImageNames.length > 0) {
     const kept = chatImages;
-    chatImageTools.look_at_chat_image = tool({
+    attachmentTools.look_at_chat_image = tool({
       description:
         "See an image generated in this thread, by the name it's kept under. Each call sends you the whole " +
         "image, so call it only when the answer depends on what the image depicts. You see it for this " +
@@ -1226,6 +1226,27 @@ export async function runChatOn(
               ],
             }
           : { type: "text", value: `The image "${output.name}" follows, in the next message.` },
+    });
+  }
+
+  if (attachmentNames.length) {
+    attachmentTools.read_chat_attachment = tool({
+      description:
+        "Read a thread attachment by name, optionally by section heading or anchor. Query is literal and case-sensitive. " +
+        "Offset counts characters from zero in the file or section. Continue at next without query.",
+      inputSchema: z.object({
+        name: z.string(),
+        section: z.string().optional(),
+        query: z.string().optional(),
+        offset: z.number().int().nonnegative().optional(),
+        length: z.number().int().positive().max(PASSAGE_CHARS).optional(),
+      }),
+      execute: async ({ name, ...passage }) => {
+        const text = attachmentNames.includes(name) ? fileText(name) : undefined;
+        if (text === undefined) throw new Error("No readable attachment by that name in this thread.");
+        readerActivity?.read();
+        return attachmentPassage(name, text, passage);
+      },
     });
   }
 
@@ -2410,7 +2431,7 @@ export async function runChatOn(
         prompt(describeExternalTools(mcp.described, mcp.failures, !changes)),
         {
           ...reading,
-          ...chatImageTools,
+          ...attachmentTools,
           ...specTools,
           ...(web && { read_webpage: web.read_webpage }),
           ...writing,
@@ -2488,34 +2509,36 @@ export async function runChatOn(
     // once an earlier step has finished. The stream carries only an error
     // the retries didn't get past.
     let failure: { error: unknown } | undefined;
+    const steps = [];
     try {
       for await (const part of turn.fullStream) {
         if (part.type === "error") failure ??= { error: part.error };
+        if (part.type === "finish-step") steps.push(part);
       }
     } catch (error) {
       failure ??= { error };
     }
+    // A later tool or stream failure doesn't undo completed calls.
+    const usage = usageFromSteps(steps);
+    const finalStep = steps.at(-1);
+    if (finalStep) {
+      if (usage && (failure || signal?.aborted)) usage.partial = true;
+      counted?.({ steps: steps.length, usage, finish: finalStep.finishReason });
+    }
     if (failure) throw failure.error;
     signal?.throwIfAborted();
-    const result = { text: await turn.text, steps: await turn.steps };
+    const text = await turn.text;
     // A turn that ends without a reply says why, rather than landing as an
     // empty message.
-    const reply = result.text.trim() === "" ? "" : result.text;
-    const finalStep = result.steps.at(-1);
-    counted?.({
-      steps: result.steps.length,
-      input: result.steps.reduce((sum, step) => sum + (step.usage.inputTokens ?? 0), 0),
-      output: result.steps.reduce((sum, step) => sum + (step.usage.outputTokens ?? 0), 0),
-      ...(finalStep?.finishReason ? { finish: finalStep.finishReason } : {}),
-    });
+    const reply = text.trim() === "" ? "" : text;
     const unanswered: ChatUnanswered | undefined = reply
       ? undefined
       : finalStep?.finishReason === "length"
         ? cutShort(finalStep, outputTokens, reasons)
-        : result.steps.length >= MAX_CHAT_STEPS
+        : steps.length >= MAX_CHAT_STEPS
           ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
           : { reason: "empty" };
 
-    return { reply, unanswered };
+    return { reply, unanswered, ...(usage && { usage }) };
   }
 }

@@ -28,6 +28,7 @@ import type { McpConnector } from "../../src/server/mcpTools.ts";
 import { resolveRootedPath } from "../../src/server/rootedFiles.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
+import { ATTACHED_TEXT_CHARS } from "../../src/server/threadLog.ts";
 import {
   fileVersion,
   type ThumbnailFacts,
@@ -173,6 +174,7 @@ describe("runChatOn", () => {
   });
 
   it("reads web pages in every mode, and returns what it read and what it asked the user for", async () => {
+    const counted = vi.fn();
     const kept = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1 };
     const model = scripted([
       { toolCall: { name: "read_webpage", input: { urls: [kept.url], query: "price" } } },
@@ -180,6 +182,7 @@ describe("runChatOn", () => {
       { text: "Pro is $9." },
     ]);
     const response = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "price?", {
+      counted,
       mode: "viewing",
       pages: {
         userTexts: [`What does Pro cost? ${kept.url}`],
@@ -199,6 +202,28 @@ describe("runChatOn", () => {
     expect(toolOutput(model, 2)).toContain("Pragma didn't read https://other.example/");
     expect(response.readPages).toEqual([kept]);
     expect(response.askedToRead).toEqual(["https://other.example/"]);
+    expect(response.usage).toEqual({ input: 3, output: 3 });
+    expect(counted).toHaveBeenCalledExactlyOnceWith({ steps: 3, usage: response.usage, finish: "stop" });
+  });
+
+  it("counts completed steps even when a later request fails", async () => {
+    const counted = vi.fn();
+    const model = scripted([
+      { toolCall: { name: "read_current_document", input: {} }, written: 6 },
+      {
+        before: async () => {
+          throw new Error("Request failed");
+        },
+      },
+    ]);
+    await expect(
+      runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Read it", { counted }),
+    ).rejects.toThrow("Request failed");
+    expect(counted).toHaveBeenCalledExactlyOnceWith({
+      steps: 1,
+      usage: { input: 1, output: 6, partial: true },
+      finish: "tool-calls",
+    });
   });
 
   it("lists a folder's entries in order with their descriptions, keeping private ones from the model", async () => {
@@ -2190,6 +2215,30 @@ describe("runChatOn", () => {
           ].join("\n\n"),
         },
       ]);
+    });
+
+    it("lets the model read past a PDF's initial cut by the snapshot's exact name", async () => {
+      const name = "terms.pdf 2.md";
+      const snapshot = `## Page 1\n\n${"x".repeat(ATTACHED_TEXT_CHARS)}\n\n## Page 2\n\nLast clause`;
+      const model = scripted([
+        { toolCall: { name: "read_chat_attachment", input: { name, section: "Page 2" } } },
+        { text: "Seen." },
+      ]);
+      const reply = await runChatOn(model, spaceRoot, { view: "none" }, [], "How does it end?", {
+        attached: [{ path: "docs/terms.pdf", text: name }],
+        attachmentNames: [name],
+        fileText: (file) => (file === name ? snapshot : undefined),
+      });
+      const prompt = model.doStreamCalls[0].prompt.at(-1)?.content;
+      expect(prompt).toEqual([
+        { type: "text", text: expect.stringContaining(`name "${name}" and offset ${ATTACHED_TEXT_CHARS}`) },
+      ]);
+      expect(JSON.stringify(prompt)).not.toContain("Last clause");
+      expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        role: "tool",
+        content: [{ output: { type: "json", value: { offset: 0, text: "## Page 2\n\nLast clause" } } }],
+      });
+      expect(reply.usage).toEqual({ input: 2, output: 2 });
     });
 
     // A fake processor names what it made in its bytes, so the test reads

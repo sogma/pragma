@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import type { AgentModelList } from "../../protocol/agentSetup.ts";
 import type { ChatResponse, ErrorBody, ThreadSummary } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
+import { usageOf } from "../../protocol/tokenUsage.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { ContextSourceRegistry } from "../assistantContext.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "../canvasPictureStore.ts";
@@ -110,7 +111,11 @@ export function agentModels(host: AcpHost): AgentModelList | undefined {
 // The generate routes' error shape.
 export function sendDispatchError(c: Context, error: unknown): Response {
   return c.json<ErrorBody>(
-    { message: error instanceof Error ? error.message : "Internal error", need: setupNeedOf(error) },
+    {
+      message: error instanceof Error ? error.message : "Internal error",
+      need: setupNeedOf(error),
+      usage: usageOf(error),
+    },
     500,
   );
 }
@@ -120,7 +125,8 @@ export function sendDispatchError(c: Context, error: unknown): Response {
 export function sendTextError(c: Context, error: unknown): Response {
   const message = error instanceof Error ? error.message : "Internal error";
   const need = setupNeedOf(error);
-  return need ? c.json<ErrorBody>({ message, need }, 500) : c.text(message, 500);
+  const usage = usageOf(error);
+  return need || usage ? c.json<ErrorBody>({ message, need, usage }, 500) : c.text(message, 500);
 }
 
 /** What a route answers for whatever it throws: a refused path with the
