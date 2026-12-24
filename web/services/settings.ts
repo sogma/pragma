@@ -1,4 +1,5 @@
 import { CHAT_MODES, type ChatMode } from "../../src/protocol/api.ts";
+import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { Volume } from "../lib/videoPlayer.ts";
 
@@ -113,6 +114,9 @@ export function createSetting<T extends string>(key: string, parse: (stored: str
 // panel whichever space is open, and "where was I" belongs to the device that
 // was there. "" means nothing remembered.
 export const sidebarView = createStringSetting("pragma:sidebar-view");
+// The view of a document on screen last picked over that one, to come back
+// with its document; "" once another view is picked.
+export const sidebarDocumentView = createStringSetting("pragma:sidebar-document-view");
 export const sidebarLibrary = createStringSetting("pragma:sidebar-library");
 
 export const rightSidebarHidden = createBooleanSetting("pragma:right-sidebar-hidden", (stored) => stored === "true");
@@ -239,6 +243,15 @@ export const skillsSectionOpen = createBooleanSetting("pragma:skills-section-ope
 export const skillsSectionHeight = createSizeSetting("pragma:skills-section-height");
 export const historySectionOpen = createBooleanSetting("pragma:history-section-open", (stored) => stored === "true");
 export const historySectionHeight = createSizeSetting("pragma:history-section-height");
+
+// The Canvas view's sections, open by default, and what its Scopes show.
+export const canvasScopesOpen = createBooleanSetting("pragma:canvas-scopes-open", (stored) => stored !== "false");
+export const canvasNavigatorOpen = createBooleanSetting("pragma:canvas-navigator-open", (stored) => stored !== "false");
+export const canvasColorOpen = createBooleanSetting("pragma:canvas-color-open", (stored) => stored !== "false");
+export const canvasScope = createSetting<ColorScope>("pragma:canvas-scope", (stored) =>
+  stored === "waveform" || stored === "parade" || stored === "vectorscope" ? stored : "histogram",
+);
+export const canvasScopesAll = createBooleanSetting("pragma:canvas-scopes-all", (stored) => stored === "true");
 
 export const showLineNumbers = createBooleanSetting("pragma:show-line-numbers", (stored) => stored === "true");
 

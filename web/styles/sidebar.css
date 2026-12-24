@@ -44,6 +44,20 @@
   border-radius: 0;
 }
 
+/* The line is in the margin, so the button's hover fill and the bar beside
+   it stop short of it. */
+.rail-icon-passing {
+  margin-top: 17px;
+}
+
+.rail-icon-passing::after {
+  content: "";
+  position: absolute;
+  inset-inline: 12px;
+  top: -9px;
+  border-top: 1px solid var(--border-color);
+}
+
 /* The active-view indicator: a left accent bar plus a brightened glyph. */
 .rail-icon.active {
   color: var(--text-highlight);
@@ -134,6 +148,10 @@
 
 .rail-indicator[data-view="library"]::before {
   background: var(--view-library);
+}
+
+.rail-indicator[data-view="canvas"]::before {
+  background: var(--kind-canvas);
 }
 
 /* A view's count or warning mark (count-badge.css), over the lower right of

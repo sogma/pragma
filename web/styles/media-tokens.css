@@ -34,4 +34,13 @@
   --canvas-mark-ink: #fff;
   --canvas-mark-halo: rgba(255, 255, 255, 0.75);
   --canvas-mark-shade: rgba(0, 0, 0, 0.8);
+  /* A color scope (lib/colorScopes.ts): its traces add up as light does, which only a dark ground shows. */
+  --color-scope-ground: #101111;
+  --color-scope-grid: #292929;
+  --color-scope-line: #333;
+  --color-scope-text: #868686;
+  --color-scope-luma: #ccc;
+  --color-scope-red: #f0353b;
+  --color-scope-green: #0db14c;
+  --color-scope-blue: #0189d2;
 }

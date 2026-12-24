@@ -156,6 +156,7 @@ import {
 } from "../../lib/canvasLayerFields.ts";
 import { createLevelsEditor } from "../../lib/canvasLevels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
+import { type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
@@ -551,6 +552,10 @@ export interface CanvasPaneDeps {
 }
 
 export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" | "decideProposal"> {
+  /** The open canvas's file. */
+  path(): string | undefined;
+  /** The canvas as a view outside the pane reads it. */
+  readonly reader: CanvasReader;
   /** Shows a line of the assistant's change to the canvas. */
   showProposalLine: CanvasProposals["showLine"];
   /** Whether a canvas is open and read, read-only or not. */
@@ -989,6 +994,19 @@ export function createCanvasPane(
   });
   element.append(sheet, filters, stage, hint, notice, ...scrollbars.elements, zoom.element);
 
+  const reading = createCanvasReader({
+    host: element,
+    stage,
+    box,
+    sampler: lutStage.sampler,
+    copy: copyStage,
+    size: canvasSize,
+    zoom: () => view.zoom,
+    toCanvas: canvasPoint,
+    toStage: stagePoint,
+    panTo: (next) => void panZoom.setViewport(next),
+  });
+
   let view = { x: 0, y: 0, zoom: 1 };
   // A LUT file's look is drawn again at a new zoom once it settles, not at
   // each step of a gesture.
@@ -1013,6 +1031,7 @@ export function createCanvasPane(
     scrollbars.show(next);
     area.redraw();
     changeSaid.redraw();
+    reading.moved();
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -1088,6 +1107,7 @@ export function createCanvasPane(
   const resizes = new ResizeObserver(() => {
     if (fitted) fitCanvas();
     else changeSaid.redraw();
+    reading.moved();
   });
   resizes.observe(stage);
 
@@ -4838,6 +4858,15 @@ export function createCanvasPane(
     return stageCopy(copies(scope.layers, scope.path), width, height);
   }
 
+  // All of it as drawn now, a preview or a change shown in its place included.
+  function copyStage() {
+    const { width, height } = canvasSize();
+    if (!format || !width || !height) return;
+    const scope = { layers: staged, path: [] };
+    const root = copyBeneath(scope, format.stackPositions(staged), Number.POSITIVE_INFINITY, width, height);
+    return { root, area: reach ?? { x: 0, y: 0, width, height } };
+  }
+
   function stageCopy(items: HTMLElement[], width: number, height: number): HTMLElement {
     const root = el("ol");
     root.dataset.role = "layers";
@@ -6007,6 +6036,7 @@ export function createCanvasPane(
     draw();
     showProperties();
     if (fitted) fitCanvas();
+    if (opened) reading.opened();
     if (opened && isBlank()) showCanvasSettings(false);
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
     if (queued !== undefined) void refreshImages();
@@ -6190,8 +6220,11 @@ export function createCanvasPane(
       types = undefined;
       properties.clear();
       draw();
+      reading.opened();
       proposals.shownChanged();
     },
+    path: () => path,
+    reader: reading.reader,
     title: () => parsed?.name || undefined,
     spaceChanged() {
       filesDue = standIn !== undefined;
@@ -6239,6 +6272,7 @@ export function createCanvasPane(
       adjustmentPanel?.dispose?.();
       window.clearTimeout(rescaling);
       window.clearTimeout(nameWait);
+      reading.dispose();
       lutStage.dispose();
       guides.dispose();
       textInk.prune();

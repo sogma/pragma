@@ -168,6 +168,22 @@
   --glyph: var(--icon-folder-plus);
 }
 
+.stack-section-glyph[data-glyph="levels"] {
+  --glyph: var(--icon-levels);
+}
+
+.stack-section-glyph[data-glyph="compass"] {
+  --glyph: var(--icon-compass);
+}
+
+.stack-section-glyph[data-glyph="eyedropper"] {
+  --glyph: var(--icon-eyedropper);
+}
+
+.stack-section-glyph[data-glyph="layout-grid"] {
+  --glyph: var(--icon-layout-grid);
+}
+
 /* In a folder icon's column, so in its grey. */
 .stack-section-toggle > .stack-section-glyph {
   margin-inline-end: 4px;
@@ -185,11 +201,11 @@
    title and count. A shut one keeps the label's grey. The actions stay icon
    buttons, and the glyph class they also wear is why the first selector
    names the toggle. */
-.stack-section.open .stack-section-toggle > :is(.stack-section-chevron, .stack-section-glyph) {
+:is(.stack-section, .fold-section).open .stack-section-toggle > :is(.stack-section-chevron, .stack-section-glyph) {
   background-color: var(--text-primary);
 }
 
-.stack-section.open .stack-section-header :is(.stack-section-title, .stack-section-count) {
+:is(.stack-section, .fold-section).open :is(.stack-section-title, .stack-section-count) {
   color: var(--text-primary);
 }
 

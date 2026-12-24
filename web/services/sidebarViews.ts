@@ -40,9 +40,14 @@ export interface SidebarView {
   };
   // Kept current by the view; the shell draws it on the rail button.
   status?: { subscribe(listener: (status: RailStatus) => void): () => void };
+  // For a view of a document on screen: whether one is. The view has a rail
+  // button only while it is, and `onChange` hears that the answer may have
+  // changed. Absent for a view that is always there.
+  present?: { get(): boolean; onChange(listener: () => void): () => void };
 }
 
 export interface SidebarState {
+  // The views present, in rail order.
   views: readonly SidebarView[];
   activeId: string | undefined;
   hidden: boolean;
@@ -54,6 +59,10 @@ export interface SidebarViewsService {
   // one is, silently: nothing is shown until restore(). Registering an id
   // twice throws — two contributions fighting over one rail slot is a bug,
   // not a merge.
+  //
+  // A view with `present` is never active until picked. Its document leaving
+  // the screen brings back the view it was picked over, and its document
+  // returning brings it back, until another view is picked.
   register(view: SidebarView): Disposable;
   // Shows whatever view is active once the bootstrap has loaded what the
   // panels draw from (collapsed folders, most of all). The one activation
@@ -76,66 +85,92 @@ export interface SidebarViewsService {
 export function createSidebarViews(options: {
   hidden: Setting<boolean>;
   active?: Setting<string>;
+  // The view with `present` last picked, "" once another view is.
+  document?: Setting<string>;
 }): SidebarViewsService {
-  const views: SidebarView[] = [];
+  const registered: SidebarView[] = [];
   const state = new Emitter<SidebarState>({ views: [], activeId: undefined, hidden: options.hidden.get() });
   // Read once, up front. Registration must never write the setting: the
   // first view registers before the remembered one has a chance to, and a
   // write then would overwrite the memory with the default it is meant to
   // override. Only a real activation remembers.
-  const remembered = options.active?.get() || undefined;
+  let picked = options.active?.get() || undefined;
+  let pickedDocument = options.document?.get() || undefined;
+  let restored = false;
 
-  function publish(patch: Partial<Omit<SidebarState, "views">>): void {
-    const next = { ...state.get(), ...patch, views: [...views] };
-    if (next.hidden !== state.get().hidden) options.hidden.set(next.hidden);
-    state.set(next);
+  function publish(hidden = state.get().hidden): void {
+    const views = registered.filter((view) => view.present?.get() ?? true);
+    const active =
+      views.find((view) => view.id === pickedDocument) ??
+      views.find((view) => view.id === picked) ??
+      views.find((view) => !view.present);
+    if (hidden !== state.get().hidden) options.hidden.set(hidden);
+    state.set({ views, activeId: active?.id, hidden });
+  }
+
+  // Draws nothing unless a view came or went: a tab switch asks each time.
+  function followDocuments(): void {
+    const { views, activeId } = state.get();
+    if (registered.every((view) => views.includes(view) === (view.present?.get() ?? true))) return;
+    publish();
+    const now = state.get().activeId;
+    if (restored && now !== undefined && now !== activeId) find(now).onShow?.();
   }
 
   function find(id: string): SidebarView {
-    const view = views.find((candidate) => candidate.id === id);
+    const view = registered.find((candidate) => candidate.id === id);
     if (!view) throw new Error(`no sidebar view registered with id "${id}"`);
     return view;
   }
 
   return {
     register(view) {
-      if (views.some((existing) => existing.id === view.id)) {
+      if (registered.some((existing) => existing.id === view.id)) {
         throw new Error(`sidebar view "${view.id}" is already registered`);
       }
-      views.push(view);
-      publish({ activeId: view.id === remembered ? view.id : (state.get().activeId ?? view.id) });
+      registered.push(view);
+      publish();
+      const unfollow = view.present?.onChange(followDocuments);
       return {
         dispose: () => {
-          const index = views.indexOf(view);
+          const index = registered.indexOf(view);
           if (index === -1) return;
-          views.splice(index, 1);
-          const { activeId } = state.get();
-          publish({ activeId: activeId === view.id ? views[0]?.id : activeId });
+          unfollow?.();
+          registered.splice(index, 1);
+          publish();
         },
       };
     },
     get: () => state.get(),
     subscribe: (listener) => state.subscribe(listener),
     restore() {
+      followDocuments();
+      restored = true;
       const { activeId } = state.get();
       if (activeId !== undefined) find(activeId).onShow?.();
     },
     activate(id) {
       const view = find(id);
-      publish({ activeId: id, hidden: false });
-      options.active?.set(id);
+      if (view.present) pickedDocument = id;
+      else {
+        picked = id;
+        pickedDocument = undefined;
+        options.active?.set(id);
+      }
+      options.document?.set(pickedDocument ?? "");
+      publish(false);
       view.onShow?.();
     },
     toggle(id) {
       const { activeId, hidden } = state.get();
-      if (activeId === id && !hidden) publish({ hidden: true });
+      if (activeId === id && !hidden) publish(true);
       else this.activate(id);
     },
     setHidden(hidden) {
-      publish({ hidden });
+      publish(hidden);
     },
     toggleHidden() {
-      publish({ hidden: !state.get().hidden });
+      publish(!state.get().hidden);
     },
   };
 }

@@ -426,6 +426,71 @@ describe("editor area", () => {
     expect(columns().some((column) => column.querySelector(".stage-preview"))).toBe(false);
   });
 
+  it("names the canvas on screen: the focused group's of two, its reader once it is open, none with no canvas", async () => {
+    const harness = await setup();
+    const { tabs, workspace, area } = harness;
+    const readers: Record<string, object> = { "art/a.canvas.html": {}, "art/b.canvas.html": {} };
+    applets["art/b.canvas.html"] = { ...applets["art/a.canvas.html"], path: "art/b.canvas.html" } as FileResponse;
+    for (const name of ["broken", "gone"]) {
+      const path = `art/${name}.canvas.html`;
+      applets[path] = { ...applets["art/a.canvas.html"], path } as FileResponse;
+    }
+    onTestFinished(() => {
+      for (const name of ["b", "broken", "gone"]) delete applets[`art/${name}.canvas.html`];
+    });
+    harness.panes.register({
+      kind: "canvas",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: () => {
+        let path: string | undefined;
+        return {
+          kind: "canvas",
+          element: document.createElement("div"),
+          setInput: async (tab: Tab) => {
+            path = tabPath(tab);
+            if (path === "art/gone.canvas.html") path = undefined;
+          },
+          clearInput: () => {
+            path = undefined;
+          },
+          title: () => "a",
+          dispose: () => undefined,
+          path: () => path,
+          isOpen: () => path !== undefined && path in readers,
+          get reader() {
+            return readers[path ?? ""];
+          },
+        } as unknown as EditorPane;
+      },
+    });
+    const heard = vi.fn();
+    area.canvasOnScreen.subscribe(heard);
+    const shown = () => area.canvasOnScreen.get();
+
+    await tabs.openEntry("a.md");
+    expect(shown()).toBeUndefined();
+    await tabs.openEntry("art/a.canvas.html");
+    expect(shown()?.path).toBe("art/a.canvas.html");
+    expect(shown()?.reader).toBe(readers["art/a.canvas.html"]);
+
+    await tabs.openToSide("b.md");
+    expect(shown()?.path).toBe("art/a.canvas.html");
+    await tabs.openEntry("art/b.canvas.html");
+    expect(shown()?.path).toBe("art/b.canvas.html");
+    tabs.focusGroup(workspace.groups()[0].id);
+    expect(shown()?.path).toBe("art/a.canvas.html");
+
+    await tabs.openEntry("art/broken.canvas.html");
+    expect(shown()).toEqual({ path: "art/broken.canvas.html", reader: undefined });
+    await tabs.openEntry("art/gone.canvas.html");
+    expect(shown()?.path).toBe("art/b.canvas.html");
+    await tabs.openEntry("a.md");
+    expect(shown()?.path).toBe("art/b.canvas.html");
+    heard.mockClear();
+    await tabs.openEntry("b.md");
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it("flashes the tab a run opens beside, and leaves the user's strip focused", async () => {
     const { tabs, workspace, strips } = await setup();
     await tabs.openEntry("a.md");

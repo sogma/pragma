@@ -118,6 +118,24 @@
   mask-composite: exclude;
 }
 
+/* Where the Canvas view's color was read, once the pointer has left. White
+   between dark rings, to show over any picture. */
+.canvas-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  margin: -6.5px;
+  border: 1.5px solid white;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.65),
+    inset 0 0 0 1px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+
 /* The guides over the canvas (web/lib/videoGuides.ts), its size given in
    canvas pixels. The box cancels the viewport's scale, as the selection's
    outline does, so a line stays one pixel and a frame's name its size at

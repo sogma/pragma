@@ -5,8 +5,10 @@
   container-type: inline-size;
 }
 
-/* A canvas out of layout or offscreen can lose the paint it samples. */
-.canvas-levels-sample {
+/* A canvas out of layout or offscreen can lose the paint it samples. The
+   second is a view's, outside the pane (web/lib/canvasReader.ts). */
+.canvas-levels-sample,
+.canvas-sample {
   position: absolute;
   top: 0;
   left: 0;

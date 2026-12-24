@@ -99,6 +99,43 @@ describe("createSidebarShell", () => {
     expect(els.rail.querySelector('[data-view="space"]')?.classList.contains("active")).toBe(true);
   });
 
+  it("takes a view's button and panel away with it, and brings both back with one click handler", () => {
+    const els = elements();
+    const sidebar = createSidebarViews({ hidden: fakeSetting(false) });
+    const git = view("git");
+    let present = true;
+    let changed = () => {};
+    sidebar.register(view("space"));
+    sidebar.register({
+      ...git,
+      present: {
+        get: () => present,
+        onChange(listener) {
+          changed = listener;
+          return () => {};
+        },
+      },
+    });
+    createSidebarShell(els, sidebar, noWidth());
+    sidebar.activate("git");
+
+    present = false;
+    changed();
+    expect(railIds(els.rail)).toEqual(["space", "rail-settings"]);
+    expect(git.panel.isConnected).toBe(false);
+
+    present = true;
+    changed();
+    expect(railIds(els.rail)).toEqual(["space", "git", "rail-settings"]);
+    expect(git.panel.hidden).toBe(false);
+    // A line parts it from the views that stay.
+    expect([...els.rail.querySelectorAll<HTMLElement>(".rail-icon-passing")].map((el) => el.dataset.view)).toEqual([
+      "git",
+    ]);
+    els.rail.querySelector<HTMLButtonElement>('[data-view="git"]')?.click();
+    expect(sidebar.get().hidden).toBe(true);
+  });
+
   it("a rail click activates a view and fires its onShow; clicking the active view collapses", () => {
     const els = elements();
     const onShow = vi.fn();

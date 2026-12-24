@@ -84,4 +84,33 @@ describe("sampling the input to an adjustment", () => {
     expect(sample).toHaveBeenLastCalledWith(new Uint8ClampedArray());
     stage.dispose();
   });
+
+  it("reads one pixel at the copy's full size, and none before the copy has painted", async () => {
+    undo = drawingBrowser(false);
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    const sampler = stage.sampler(vi.fn());
+    if (!sampler) throw new Error("No sampler");
+    const pixel = new Uint8ClampedArray([1, 2, 3, 255]);
+    const context = {
+      reset: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      drawElementImage: vi.fn(),
+      getImageData: vi.fn(() => ({ data: pixel })),
+    };
+    Object.defineProperty(sampler.element, "getContext", { value: () => context });
+    expect(sampler.pixel(0, 0)).toBeUndefined();
+    const root = document.createElement("ol");
+    sampler.draw(root, 4000, 3000);
+    context.drawElementImage.mockImplementationOnce(() => {
+      throw new DOMException("No cached paint record for element.", "InvalidStateError");
+    });
+    expect(sampler.pixel(10, 20)).toBeUndefined();
+    expect(sampler.pixel(1200.7, 800.2)).toBe(pixel);
+    expect(context.rect).toHaveBeenLastCalledWith(0, 0, 1, 1);
+    expect(context.drawElementImage).toHaveBeenLastCalledWith(root, -1200, -800, 4000, 3000);
+    stage.dispose();
+  });
 });

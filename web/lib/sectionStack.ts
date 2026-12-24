@@ -70,6 +70,20 @@ export function createSectionAction(label: string, glyph: string, run: () => voi
   return button;
 }
 
+/** What a click opens a section by: its chevron, glyph and title. */
+export function createSectionToggle(title: string, glyph: string): HTMLButtonElement {
+  const toggle = el("button", "stack-section-toggle");
+  toggle.type = "button";
+  const icon = el("span", "stack-section-glyph");
+  icon.dataset.glyph = glyph;
+  toggle.append(
+    el("span", "disclosure stack-section-chevron"),
+    icon,
+    el("span", "section-label stack-section-title", title),
+  );
+  return toggle;
+}
+
 export function createSectionStack(
   scroller: HTMLElement,
   specs: readonly StackSectionSpec[],
@@ -87,15 +101,7 @@ export function createSectionStack(
     const clip = el("div", "stack-section-clip");
     clip.append(spec.body);
     const header = createFrostHeader(spec.body, "stack-section-header");
-    const toggle = el("button", "stack-section-toggle");
-    toggle.type = "button";
-    const glyph = el("span", "stack-section-glyph");
-    glyph.dataset.glyph = spec.glyph;
-    toggle.append(
-      el("span", "disclosure stack-section-chevron"),
-      glyph,
-      el("span", "section-label stack-section-title", spec.title),
-    );
+    const toggle = createSectionToggle(spec.title, spec.glyph);
     const actions = el("span", "stack-section-actions");
     actions.append(...(spec.actions ?? []));
     // Past the actions, so outside the toggle, which can't hold buttons. The

@@ -167,3 +167,122 @@ describe("remembering the active view", () => {
     expect(active.log()).toBe("git");
   });
 });
+
+// A view of a document on screen: it is there only while the document is.
+describe("a view that comes and goes with a document", () => {
+  function documentView(id: string, initial: boolean, onShow?: () => void) {
+    const listeners = new Set<() => void>();
+    let present = initial;
+    return {
+      view: {
+        ...view(id, onShow),
+        present: {
+          get: () => present,
+          onChange(listener: () => void) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        },
+      },
+      become(next: boolean) {
+        present = next;
+        for (const listener of listeners) listener();
+      },
+      listeners,
+    };
+  }
+
+  function text(initial = ""): Setting<string> {
+    let value = initial;
+    return {
+      get: () => value,
+      set: (next) => {
+        value = next;
+      },
+      subscribe: () => () => {},
+    };
+  }
+
+  function setup(remembered = { active: text(), document: text() }) {
+    const sidebar = createSidebarViews({ hidden: fakeSetting(false), ...remembered });
+    const shown = { git: vi.fn(), canvas: vi.fn() };
+    sidebar.register(view("space"));
+    sidebar.register(view("git", shown.git));
+    const canvas = documentView("canvas", false, shown.canvas);
+    const registration = sidebar.register(canvas.view);
+    sidebar.restore();
+    const ids = () => sidebar.get().views.map((each) => each.id);
+    return { sidebar, canvas, registration, shown, ids, ...remembered };
+  }
+
+  it("is listed only while its document is on screen, and never takes the sidebar by itself", () => {
+    const { sidebar, canvas, ids } = setup();
+    expect(ids()).toEqual(["space", "git"]);
+    canvas.become(true);
+    expect(ids()).toEqual(["space", "git", "canvas"]);
+    expect(sidebar.get().activeId).toBe("space");
+  });
+
+  it("gives way to the view it was picked over, and comes back with its document", () => {
+    const { sidebar, canvas, shown } = setup();
+    sidebar.activate("git");
+    canvas.become(true);
+    sidebar.activate("canvas");
+    shown.git.mockClear();
+    shown.canvas.mockClear();
+
+    canvas.become(false);
+    expect(sidebar.get().activeId).toBe("git");
+    expect(shown.git).toHaveBeenCalledTimes(1);
+
+    canvas.become(true);
+    expect(sidebar.get().activeId).toBe("canvas");
+    expect(shown.canvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays away once another view is picked", () => {
+    const { sidebar, canvas, document } = setup();
+    canvas.become(true);
+    sidebar.activate("canvas");
+    expect(document.get()).toBe("canvas");
+    sidebar.activate("space");
+    expect(document.get()).toBe("");
+    canvas.become(false);
+    canvas.become(true);
+    expect(sidebar.get().activeId).toBe("space");
+  });
+
+  it("is remembered beside the view under it, so both come back at the next launch", () => {
+    const first = setup();
+    first.sidebar.activate("git");
+    first.canvas.become(true);
+    first.sidebar.activate("canvas");
+    expect([first.active.get(), first.document.get()]).toEqual(["git", "canvas"]);
+
+    const next = setup({ active: first.active, document: first.document });
+    expect(next.sidebar.get().activeId).toBe("git");
+    next.canvas.become(true);
+    expect(next.sidebar.get().activeId).toBe("canvas");
+  });
+
+  it("leaves a collapsed sidebar collapsed as it comes and goes", () => {
+    const { sidebar, canvas } = setup();
+    canvas.become(true);
+    sidebar.activate("canvas");
+    sidebar.setHidden(true);
+    canvas.become(false);
+    canvas.become(true);
+    expect(sidebar.get()).toMatchObject({ activeId: "canvas", hidden: true });
+  });
+
+  it("tells its subscribers nothing while no view came or went, and stops listening once disposed", () => {
+    const { sidebar, canvas, registration } = setup();
+    const heard = vi.fn();
+    sidebar.subscribe(heard);
+    heard.mockClear();
+    canvas.become(false);
+    expect(heard).not.toHaveBeenCalled();
+    registration.dispose();
+    expect(canvas.listeners.size).toBe(0);
+  });
+});

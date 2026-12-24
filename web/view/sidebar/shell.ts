@@ -31,6 +31,9 @@ function createRailButton(view: SidebarView): HTMLButtonElement {
   const button = iconButton("rail-icon", view.label);
   button.dataset.tooltipSide = "right";
   button.dataset.view = view.id;
+  // Comes and goes with the document on screen, so a line parts it from the
+  // views that stay.
+  button.classList.toggle("rail-icon-passing", view.present !== undefined);
   button.innerHTML = view.icon;
   return button;
 }
@@ -94,8 +97,8 @@ export function createSidebarShell(
   width: Setting<number | undefined>,
 ): DisposableStore {
   const store = new DisposableStore();
-  const buttons = new Map<string, HTMLButtonElement>();
-  const statusSubscriptions = new Map<string, () => void>();
+  // Each view on the rail, with what its button listens to.
+  const shown = new Map<string, { view: SidebarView; button: HTMLButtonElement; wired: DisposableStore }>();
   // One bar for every view, moved onto the active button so a switch slides
   // it there. .animated waits for the first move: the first placement is the
   // restored view, and sliding to it from the rail's top would play on every
@@ -118,40 +121,42 @@ export function createSidebarShell(
   // Reconciles the rail against the registry: a button per view in
   // registration order, panels parented under the sidebar. Re-inserting an
   // existing button before the tail is what keeps order correct when a view
-  // registers late.
+  // registers late. A view that leaves takes its panel along, which would
+  // otherwise stay showing beside the next one's.
   function syncViews(views: readonly SidebarView[]): void {
-    for (const [id, button] of buttons) {
-      if (!views.some((view) => view.id === id)) {
-        button.remove();
-        buttons.delete(id);
-        statusSubscriptions.get(id)?.();
-        statusSubscriptions.delete(id);
-      }
+    for (const [id, { view, button, wired }] of shown) {
+      if (views.includes(view)) continue;
+      wired.dispose();
+      button.remove();
+      view.panel.remove();
+      shown.delete(id);
     }
     for (const view of views) {
-      let button = buttons.get(view.id);
-      if (!button) {
-        const created = createRailButton(view);
-        button = created;
-        buttons.set(view.id, button);
-        store.add(listen(button, "click", () => sidebarViews.toggle(view.id)));
-        const { onContextMenu } = view;
-        if (onContextMenu) {
-          store.add(
-            listen(button, "contextmenu", (event) => {
-              if (!(event instanceof MouseEvent)) return;
-              event.preventDefault();
-              onContextMenu({ x: event.clientX, y: event.clientY });
-            }),
-          );
-        }
-        if (view.drop) store.add(wireRailDrop(created, view.drop));
-        const unsubscribe = view.status?.subscribe((status) => renderRailStatus(created, view, status));
-        if (unsubscribe) statusSubscriptions.set(view.id, unsubscribe);
-      }
+      const { button } = shown.get(view.id) ?? addView(view);
       elements.rail.insertBefore(button, elements.railTail);
       if (view.panel.parentElement !== elements.sidebar) elements.sidebar.append(view.panel);
     }
+  }
+
+  function addView(view: SidebarView) {
+    const button = createRailButton(view);
+    const wired = new DisposableStore();
+    wired.add(listen(button, "click", () => sidebarViews.toggle(view.id)));
+    const { onContextMenu } = view;
+    if (onContextMenu) {
+      wired.add(
+        listen(button, "contextmenu", (event) => {
+          if (!(event instanceof MouseEvent)) return;
+          event.preventDefault();
+          onContextMenu({ x: event.clientX, y: event.clientY });
+        }),
+      );
+    }
+    if (view.drop) wired.add(wireRailDrop(button, view.drop));
+    if (view.status) wired.add(view.status.subscribe((status) => renderRailStatus(button, view, status)));
+    const added = { view, button, wired };
+    shown.set(view.id, added);
+    return added;
   }
 
   // .animated carries the open/close slide's transitions, and only a render
@@ -166,10 +171,10 @@ export function createSidebarShell(
     syncViews(state.views);
     for (const view of state.views) {
       const active = view.id === state.activeId;
-      buttons.get(view.id)?.classList.toggle("active", active);
+      shown.get(view.id)?.button.classList.toggle("active", active);
       view.panel.hidden = !active;
     }
-    placeIndicator(state.activeId === undefined ? undefined : buttons.get(state.activeId));
+    placeIndicator(state.activeId === undefined ? undefined : shown.get(state.activeId)?.button);
     if (shownHidden !== undefined && shownHidden !== state.hidden) {
       elements.sidebar.classList.add("animated");
       elements.headerSpacer.classList.add("animated");
@@ -188,7 +193,7 @@ export function createSidebarShell(
   store.add(sidebarViews.subscribe(render));
   store.add(
     toDisposable(() => {
-      for (const unsubscribe of statusSubscriptions.values()) unsubscribe();
+      for (const { wired } of shown.values()) wired.dispose();
     }),
   );
   store.add(listen(elements.headerToggle, "click", () => sidebarViews.toggleHidden()));

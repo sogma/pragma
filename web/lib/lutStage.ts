@@ -61,6 +61,9 @@ export interface LutDraw {
 export interface StageSampler {
   element: HTMLCanvasElement;
   draw(root: HTMLElement, width: number, height: number): void;
+  /** One pixel of the copy at its full size, not the sample's: undefined
+   * until the copy has painted, or if the browser refused the read. */
+  pixel(x: number, y: number): Uint8ClampedArray | undefined;
 }
 
 export interface LutStage {
@@ -185,8 +188,10 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   function sampler(onSample: (pixels: Uint8ClampedArray) => void): StageSampler | undefined {
     if (!drawsHtml()) return;
     const element = drawable();
+    const contextOf = () => element.getContext("2d", { willReadFrequently: true }) as ElementDrawing | null;
+    let full = { width: 0, height: 0 };
     element.addEventListener("paint", () => {
-      const context = element.getContext("2d", { willReadFrequently: true }) as ElementDrawing | null;
+      const context = contextOf();
       const root = element.firstElementChild;
       if (!context || !root) return;
       const { width, height } = element;
@@ -203,9 +208,26 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     return {
       element,
       draw(root, width, height) {
+        full = { width, height };
         sized(element, width, height, Math.min(1, 512 / Math.max(width, height)));
         mount(element, root);
         element.requestPaint();
+      },
+      pixel(x, y) {
+        const context = contextOf();
+        const root = element.firstElementChild;
+        if (!context || !root) return;
+        try {
+          context.reset();
+          // Clipped, or the whole copy is drawn at full size for its one pixel.
+          context.beginPath();
+          context.rect(0, 0, 1, 1);
+          context.clip();
+          context.drawElementImage(root, -Math.floor(x), -Math.floor(y), full.width, full.height);
+          return context.getImageData(0, 0, 1, 1).data;
+        } catch {
+          return;
+        }
       },
     };
   }

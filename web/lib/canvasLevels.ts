@@ -9,6 +9,7 @@ import {
   MIN_GAMMA,
 } from "../../src/protocol/levels.ts";
 import { createCurveChannels } from "./canvasCurves.ts";
+import { levelCounts } from "./colorScopes.ts";
 import { el } from "./dom.ts";
 import { createNumberBox, type NumberBox } from "./numberBox.ts";
 
@@ -32,17 +33,6 @@ function position(key: Setting, settings: LevelSettings): number {
   return key === "gamma" ? black + (white - black) * 0.5 ** gamma : settings[key];
 }
 
-function histogram(pixels: Uint8ClampedArray) {
-  const bins = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256) };
-  for (let i = 0; i < pixels.length; i += 4) {
-    const alpha = pixels[i + 3];
-    bins.r[pixels[i]] += alpha;
-    bins.g[pixels[i + 1]] += alpha;
-    bins.b[pixels[i + 2]] += alpha;
-  }
-  return bins;
-}
-
 export function createLevelsEditor(options: {
   preview(levels: Levels): void;
   change(levels: Levels): void;
@@ -54,7 +44,7 @@ export function createLevelsEditor(options: {
   let draft: LevelSettings | undefined;
   let drag: { id: number; key: Setting; offset: number } | undefined;
   let typing = false;
-  let bins: ReturnType<typeof histogram> | undefined;
+  let bins: ReturnType<typeof levelCounts> | undefined;
   const saved = () => levels[channel] ?? DEFAULT_LEVELS;
   const edited = (key: CurveChannel) => !isDefaultLevels(levels[key] ?? DEFAULT_LEVELS);
   const element = el("div", "canvas-levels");
@@ -273,7 +263,7 @@ export function createLevelsEditor(options: {
   return {
     element,
     sample(pixels: Uint8ClampedArray) {
-      bins = histogram(pixels);
+      bins = levelCounts(pixels);
       drawHistogram();
     },
     show(next: Levels, canEdit: boolean) {

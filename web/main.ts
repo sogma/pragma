@@ -101,6 +101,7 @@ import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
+import { createCanvasView } from "./view/sidebar/canvas.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
 import { createLibrariesPanel } from "./view/sidebar/libraries.ts";
 import { createSearchView, SEARCH_VIEW_ID } from "./view/sidebar/search.ts";
@@ -208,11 +209,9 @@ async function main(): Promise<void> {
   const publishers = createPublishers({ fetch: fetchPublishers });
   const files = createFilesSettings({ alert: (message) => window.alert(message), bindToggle, dialog: () => dialog });
 
-  // Commands, keybindings, and menus (docs/architecture.md's Module boundaries
-  // section): every menu below is a definition the context-menu view
-  // draws, every item a command, and each command's `when` says where it
-  // applies. A command runs against the focused group's active tab and
-  // pane, read at the moment it runs.
+  // Commands, keybindings, and menus (docs/architecture.md's Module boundaries section): every menu below is a definition
+  // the context-menu view draws, every item a command, and each command's `when` says where it applies. A command runs
+  // against the focused group's active tab and pane, read at the moment it runs.
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
   settings.shortcuts.subscribe((chords) => keybindings.setUserChords(chords));
@@ -258,9 +257,8 @@ async function main(): Promise<void> {
     modelConsole,
   });
 
-  // The Space view (view/sidebar/space.ts): the tree and everything done to
-  // it in place. It hands back paths; opening them, re-pointing tabs on a
-  // move and dropping tabs on a delete are wired here, away from the tree.
+  // The Space view (view/sidebar/space.ts): the tree and everything done to it in place. It hands back paths; opening
+  // them, re-pointing tabs on a move and dropping tabs on a delete are wired here, away from the tree.
   const space = createSpaceView(
     {
       panel: treeContainer,
@@ -319,9 +317,12 @@ async function main(): Promise<void> {
   );
 
   // Sidebar views are contributions (docs/architecture.md's Workspace and UI ownership section): each module builds its
-  // panel and rail icon and registers here; the shell renders both from the registry alone, no view by name. Space and
-  // Source Control adopt their panels from index.html; the others build their own.
-  const sidebarViews = createSidebarViews({ hidden: settings.sidebarHidden, active: settings.sidebarView });
+  // panel and rail icon and registers here. Space and Source Control adopt their panels from index.html.
+  const sidebarViews = createSidebarViews({
+    hidden: settings.sidebarHidden,
+    active: settings.sidebarView,
+    document: settings.sidebarDocumentView,
+  });
   const websitesView = createWebsitesView({
     // The publisher gate on a row's Site Settings… reads a cached list that
     // this menu, unlike the tree's, doesn't refresh on opening, so the list
@@ -636,10 +637,8 @@ async function main(): Promise<void> {
     },
   });
 
-  // Editor panes are contributions (docs/architecture.md's Workspace and UI ownership section): one module
-  // per tab kind registers how to build a pane, and each editor group mounts one at a time into its host.
-  // Every tab kind goes through a group, the empty tab included; each pane declares the chrome it needs and
-  // its group's chrome applies it.
+  // Editor panes are contributions (docs/architecture.md's Workspace and UI ownership section): one module per tab
+  // kind, the empty tab's included, registers how to build a pane and the chrome its group applies for it.
   const editorPanes = createEditorPanes();
   const { reviews } = spaceChanges;
   const paneDeps = { dialog, contextMenu, menus, loadFile, formats, commands, commandContext, reviews };
@@ -730,6 +729,7 @@ async function main(): Promise<void> {
     showExtensions: settings.showExtensions,
     moveToTrash: files.moveToTrash,
   });
+  sidebarViews.register(createCanvasView({ tabs, canvas: editorArea.canvasOnScreen, sidebar: sidebarViews }));
   createQuickOpen({
     commands,
     menus,

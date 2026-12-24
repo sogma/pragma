@@ -1932,6 +1932,47 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await expect.poll(text).toContain(neutral);
 });
 
+test("adds the Canvas view to the rail while a canvas shows, reads the color pointed at in it, and takes both away with the canvas", async ({
+  page,
+  request,
+}) => {
+  const { canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  const icon = page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
+  // An earlier test's tab may still be showing a canvas.
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(icon).toHaveCount(0);
+  await inEditor(page, canvasPath);
+  await expect(page.locator("#tree")).toBeVisible();
+
+  await icon.click();
+  const view = page.locator(".canvas-view");
+  await expect(view.locator(".canvas-view-file-name")).toHaveText("poster");
+  await expect(view.locator(".canvas-scope:visible")).toHaveCount(1);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const size = await box.boundingBox();
+  if (!size) throw new Error("no canvas");
+  const point = (fx: number, fy: number) =>
+    box.hover({ position: { x: size.width * fx, y: size.height * fy }, force: true });
+  await point(0.5, 0.85);
+  await expect(view.locator(".canvas-color-hex")).toHaveText(/^#[0-9A-F]{6}$/);
+  const read = async (): Promise<Rgb> => {
+    const hex = await view.locator(".canvas-color-hex").innerText();
+    const at = (from: number) => Number.parseInt(hex.slice(from, from + 2), 16);
+    return [at(1), at(3), at(5)];
+  };
+  expectNear([await read()], [BLUE], "the Canvas view");
+  await point(0.5, 0.325);
+  await expect.poll(async () => (await read())[1]).toBeGreaterThan(100);
+  expectNear([await read()], [HALF_GREEN_ON_RED], "the Canvas view");
+
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(icon).toHaveCount(0);
+  await expect(view).toBeHidden();
+  await expect(page.locator("#tree")).toBeVisible();
+});
+
 test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
