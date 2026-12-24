@@ -651,12 +651,86 @@ describe("runChatOn", () => {
     });
   });
 
-  describe("what a provider can reuse between a turn's steps", () => {
+  describe("what a provider can reuse between requests", () => {
     const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } };
     const marked = ({ prompt }: MockLanguageModelV4["doStreamCalls"][number]) =>
       prompt.flatMap((message, at) => (message.providerOptions?.anthropic ? [at] : []));
     const bare = (prompt: MockLanguageModelV4["doStreamCalls"][number]["prompt"]) =>
       prompt.map(({ providerOptions: _, ...message }) => message);
+
+    it("reuses project instructions across tabs and refreshes them when the space changes", async () => {
+      const project = path.join(spaceRoot, "project");
+      await mkdir(project);
+      const readme = path.join(project, "README.md");
+      const rules = path.join(spaceRoot, "AGENTS.md");
+      const draft = path.join(project, "draft.md");
+      const other = path.join(project, "other.md");
+      await writeFile(draft, "First draft.");
+      await writeFile(other, "Another note.");
+      await writeFile(readme, "Our campaign.");
+      await writeFile(rules, "Prefer short drafts.");
+      await writeFile(path.join(spaceRoot, "_properties.json"), JSON.stringify({ types: { due: { type: "date" } } }));
+      const model = new MockLanguageModelV4({ provider: "anthropic.messages", doStream: scripted([]).doStream });
+      const ask = (filePath: string) => runChatOn(model, spaceRoot, { view: "document", filePath }, [], "Review this.");
+      await ask(draft);
+      await ask(other);
+      await writeFile(readme, "---\nvisibility: private\n---\nNew campaign.");
+      await writeFile(rules, "Keep every detail.");
+      await ask(other);
+
+      const [first, switched, updated] = model.doStreamCalls;
+      expect(first.prompt[0].content).toContain("Our campaign.");
+      expect(first.prompt[0].content).toContain("Prefer short drafts.");
+      expect(switched.prompt[0]).toEqual(first.prompt[0]);
+      expect(first.prompt[1].content).toContain("The contexts around `project/draft.md`");
+      expect(switched.prompt[1].content).toContain("The contexts around `project/other.md`");
+      expect(updated.prompt[0].content).toContain("Keep every detail.");
+      expect(JSON.stringify(updated.prompt)).not.toMatch(/campaign|Prefer short drafts/);
+    });
+
+    it("marks only the latest completed preview batch and moves the last mark through tool calls", async () => {
+      const history = Array.from({ length: 8 }, (_, i) => [
+        { role: "user" as const, content: `Draft ${i + 1}.` },
+        { role: "assistant" as const, content: "x".repeat(1_500) },
+      ]).flat();
+      const steps = scripted([
+        { text: "OK" },
+        { text: "OK" },
+        { toolCall: { name: "load_more_tools", input: {} } },
+        { toolCall: { name: "list_space_files", input: {} } },
+        { text: "OK" },
+      ]);
+      const model = new MockLanguageModelV4({
+        provider: "gateway",
+        modelId: "anthropic/claude-sonnet-4-5",
+        doStream: steps.doStream,
+      });
+      for (const count of [6, 7, 8]) {
+        await runChatOn(model, spaceRoot, { view: "none" }, history.slice(0, count * 2), "Review the documents.");
+      }
+      expect(model.doStreamCalls).toHaveLength(5);
+      for (const [index, call] of model.doStreamCalls.entries()) {
+        const preview = index < 2 ? 5 : 9;
+        expect(marked(call)).toEqual([0, 1, preview, call.prompt.length - 1]);
+        expect(JSON.stringify(call.prompt[preview])).toContain(index < 2 ? "read_chat_reply 2" : "read_chat_reply 4");
+      }
+      const [first, , next] = model.doStreamCalls;
+      expect(bare(next.prompt).slice(0, 6)).toEqual(bare(first.prompt).slice(0, 6));
+      expect(offeredTools(model, 2)).toContain("load_more_tools");
+      expect(offeredTools(model, 3)).not.toContain("load_more_tools");
+    });
+
+    it.each([
+      ["gateway", "openai/gpt-4o"],
+      ["anthropic.chat", "custom"],
+    ])("keeps a single system message for %s with %s", async (provider, modelId) => {
+      const model = new MockLanguageModelV4({ provider, modelId, doStream: scripted([]).doStream });
+      await writeFile(path.join(spaceRoot, "AGENTS.md"), "Prefer short drafts.");
+      await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Review this.");
+      const [call] = model.doStreamCalls;
+      expect(call.prompt.map((part) => part.role)).toEqual(["system", "user"]);
+      expect(call.prompt[0].content).toMatch(/Prefer short drafts\.[\s\S]*The currently open document is `note.md`/);
+    });
 
     it("marks the instructions and the newest message, and repeats the rest unchanged", async () => {
       const list = { toolCall: { name: "list_space_files", input: {} } };
@@ -3961,8 +4035,8 @@ describe("runChatOn", () => {
         scope: "projects",
       });
 
-      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        `The currently open document is \`${SKILL}\`.\n`,
+      expect(String(model.doStreamCalls[0].prompt[0].content).split("\n")).toContain(
+        `The currently open document is \`${SKILL}\`.`,
       );
       expect(toolOutput(model, 1)).toContain("Quokka steps.");
       expect(toolOutput(model, 2)).toContain(

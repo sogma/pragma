@@ -480,6 +480,7 @@ it("tells the assistant of the place it is in: the project's README and each sco
   const shown: EditorContext = { view: "document", filePath: path.join(fixture.spaceRoot, "Notes/Deep/Scene.md") };
   const { instructions } = await ask(fixture, [], { shown, mode: "viewing" });
   expect(instructions).toContain("Waiting readme");
+  expect(instructions.indexOf('"focused"')).toBeGreaterThan(instructions.indexOf("Waiting readme"));
   expect(instructions).toContain("Scope guidelines.");
   expect(instructions).toContain("Root guidelines.");
   expect(instructions).not.toContain("Waiting rules.");

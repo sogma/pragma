@@ -226,12 +226,28 @@ const passageInputs = {
   length: z.number().int().positive().max(PASSAGE_CHARS).optional(),
 };
 
-// A step's messages carry into the next step, so the mark moves with the last
-// one: a request takes four, and marks left behind would crowd out the newest.
-// Nothing else sets options on a whole message.
-function cachedToLast(messages: readonly ModelMessage[]): ModelMessage[] {
+interface ChatInstructions {
+  shared: string;
+  current: string;
+}
+
+// Keep the space rules and project context reusable when only the editor
+// changes. Some endpoints accept a single system message only.
+function cachedInstructions({ shared, current }: ChatInstructions, split: boolean) {
+  const marked = (content: string) => ({ role: "system" as const, content, providerOptions: CACHE_TO_HERE });
+  if (split && current) return [marked(shared), marked(current)];
+  return marked([shared, current].filter(Boolean).join("\n\n"));
+}
+
+// Two of four marks can go to the system. The last preview survives the
+// next batch of shortened replies. Move the final mark with each step or
+// the SDK will carry old marks forward and exhaust the allowance.
+function cachedToLast(messages: readonly ModelMessage[], lastPreview?: number): ModelMessage[] {
   const last = messages.length - 1;
-  return messages.map((message, at) => ({ ...message, providerOptions: at === last ? CACHE_TO_HERE : undefined }));
+  return messages.map((message, at) => ({
+    ...message,
+    providerOptions: at === last || at === lastPreview ? CACHE_TO_HERE : undefined,
+  }));
 }
 
 /** An image is the one view a library's file comes in, so it also carries the
@@ -694,7 +710,7 @@ async function buildSpaceContext(
   scopedRules: readonly ScopeRules[],
   outside: (address: string) => boolean,
   tabs: readonly OpenTab[],
-): Promise<string> {
+): Promise<ChatInstructions> {
   const sections: string[] = [];
   const paneMode = (view: EditorContext): ChatMode =>
     mode === "editing" && view.view !== "none" && outside(addressOf(spaceRoot, view)) ? "suggesting" : mode;
@@ -791,26 +807,28 @@ async function buildSpaceContext(
   const openTabs = await describeOpenTabs(tabs, linkTo);
   if (openTabs) sections.push(openTabs);
 
+  const shared: string[] = [];
   const rules = await readSpaceRulesFile(spaceRoot);
-  if (rules) sections.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
+  if (rules) shared.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
   for (const scoped of scopedRules) {
-    sections.push(
+    shared.push(
       `## Operating rules for \`${scoped.folder}\` (${scoped.path})\n\n` +
         `The folder \`${scoped.folder}\` gives rules of its own.${itsLink(linkTo, scoped.folder, true)} ` +
         `They apply inside it, and win over the rules above where the two differ.\n\n${scoped.content}`,
     );
   }
 
-  sections.push(
-    ...(await placeSections(spaceRoot, context, {
-      contextSources,
-      linkTo,
-      libraries,
-      changes: mode !== "viewing",
-      skills,
-    })),
-  );
-  return sections.join("\n\n");
+  const place = await placeSections(spaceRoot, context, {
+    contextSources,
+    linkTo,
+    libraries,
+    changes: mode !== "viewing",
+    skills,
+  });
+  shared.push(...place.sections);
+  if (shared.length) sections.unshift("## Current editor");
+  if (place.typed) sections.push(place.typed);
+  return { shared: shared.join("\n\n"), current: sections.join("\n\n") };
 }
 
 // Project logs can grow with every entry. Keep both ends since projects
@@ -848,7 +866,7 @@ async function placeSections(
     changes: boolean;
     skills: readonly AssistantSkill[];
   },
-): Promise<string[]> {
+): Promise<{ sections: string[]; typed: string | undefined }> {
   const sections: string[] = [];
   const address = view.view === "none" ? "" : addressOf(spaceRoot, view);
   const startDir =
@@ -860,9 +878,6 @@ async function placeSections(
   const readme = await findNearestReadme(spaceRoot, startDir);
   if (readme) sections.push(projectContext(readme, linkTo));
 
-  const typed = propertyTypesSection(spaceRoot, address);
-  if (typed) sections.push(typed);
-
   const libraryList = describeLibraries(libraries, linkTo, changes);
   if (libraryList) sections.push(libraryList);
 
@@ -871,7 +886,7 @@ async function placeSections(
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
     sections.push(`## ${section.title}\n\n${section.body}`);
   }
-  return sections;
+  return { sections, typed: propertyTypesSection(spaceRoot, address) };
 }
 
 // Without this the model reads the Flow's file and guesses at why it failed. A
@@ -1205,7 +1220,7 @@ export async function runChatOn(
     onWhole: (address, file) => wholeReads.set(addressKey(address), file),
   });
   const namedReads = await skillReads.named(message);
-  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads.map((read) => read.text))}` : "";
+  const systemNamed = namedReads.length > 0 ? namedSkillsSection(namedReads.map((read) => read.text)) : "";
   // Offered in every mode: a page read is kept with the thread, never in the
   // space.
   const web = pages && readWebpageTool(pages);
@@ -2210,7 +2225,11 @@ export async function runChatOn(
         : "";
       const format = offered.includes("read_pragma_spec") ? ` ${systemSpec}` : "";
       const instructions = `${systemForView} ${SEARCH_GUIDE} ${LINKS_GUIDE}${systemCreation}${image}${systemScope}${systemMode}${format}`;
-      return `${instructions}${web ? ` ${WEB_GUIDE}` : ""}${connected}\n\n${spaceContext}${systemNamed}`;
+      const guides = `${instructions}${web ? ` ${WEB_GUIDE}` : ""}${connected}`;
+      return {
+        shared: [guides, spaceContext.shared].filter(Boolean).join("\n\n"),
+        current: [spaceContext.current, systemNamed].filter(Boolean).join("\n\n"),
+      };
     },
     {
       reading: {
@@ -2329,18 +2348,17 @@ export async function runChatOn(
           looks: pictures,
         });
         const around = [
-          context,
-          ...openSkills,
           spaceRules && `Space instructions\n${spaceRules}`,
           ...scopedRules.around.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
-          ...place,
+          ...place.sections,
         ];
+        const current = [context, ...openSkills, place.typed, systemNamed.trim()].filter(Boolean).join("\n\n");
         return answered(
           (connected, offered) => {
             const format = !spec || offered.includes("read_pragma_spec");
             const rules = format && formatInstructions ? `${instructions}\n${formatInstructions}` : instructions;
             const guides = [rules, SEARCH_GUIDE, LINKS_GUIDE, format && systemSpec, web && WEB_GUIDE];
-            return [...guides, connected.trim(), ...around, systemNamed.trim()].filter(Boolean).join("\n\n");
+            return { shared: [...guides, connected.trim(), ...around].filter(Boolean).join("\n\n"), current };
           },
           {
             reading: {
@@ -2376,7 +2394,7 @@ export async function runChatOn(
   // be reached is dropped for the turn with a note in the prompt, never a
   // failed turn.
   async function answered(
-    prompt: (connected: string, offered: readonly string[]) => string,
+    prompt: (connected: string, offered: readonly string[]) => ChatInstructions,
     { reading, writing }: { reading: ToolSet; writing: ToolSet },
     messages: ModelMessage[],
     looks: Pick<Looks, "sent">,
@@ -2415,7 +2433,7 @@ export async function runChatOn(
   }
 
   async function streamReply(
-    prompt: (offered: readonly string[]) => string,
+    prompt: (offered: readonly string[]) => ChatInstructions,
     tools: ToolSet,
     messages: ModelMessage[],
     signal?: AbortSignal,
@@ -2430,9 +2448,12 @@ export async function runChatOn(
     const deferred = deferredChatTools(message, history, { shown, beside: shownBeside, selected, attached });
     const missing = permitted.flatMap((name) => deferred.get(name) ?? []);
     const initial = permitted.filter((name) => !deferred.has(name));
+    const anthropic =
+      languageModel.provider === "anthropic.messages" ||
+      (languageModel.provider === "gateway" && languageModel.modelId.startsWith("anthropic/"));
     const offer = (activeTools: string[]) => ({
       activeTools,
-      instructions: { role: "system" as const, content: prompt(activeTools), providerOptions: CACHE_TO_HERE },
+      instructions: cachedInstructions(prompt(activeTools), anthropic),
     });
     let expanded: ReturnType<typeof offer> | undefined;
     if (missing.length) {
@@ -2473,7 +2494,7 @@ export async function runChatOn(
           if (steps.at(-1)?.toolResults.some((result) => result.toolName === "load_more_tools")) {
             expanded = offer(permitted);
           }
-          return { ...expanded, messages: cachedToLast(next) };
+          return { ...expanded, messages: cachedToLast(next, anthropic ? previous.lastPreview : undefined) };
         }
         // The note goes after the conversation, never into the instructions:
         // a change there makes the provider read the tools and them afresh.

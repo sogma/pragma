@@ -87,6 +87,8 @@ In the local editor, **Generate Text** can use Claude Code and Codex with a sepa
 
 **Check token usage.** Built-in chat shows reported input and output tokens under each reply and totals them across the thread. Hover over the counts for cached input and reasoning details when available. Thread titles and next-prompt suggestions are separate calls in the generation log. A partial total includes only the counts Pragma received.
 
+Built-in chat sends space rules and project context before the editor selection so providers can reuse that part of the prompt when you switch tabs or select different text. Pragma checks the files and permissions again on every turn.
+
 To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted tools. The assistant can load omitted tools during the reply, which can add a model call.
 
 In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.

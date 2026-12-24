@@ -14,6 +14,7 @@ export function compactHistory(history: readonly ChatMessage[], noteStarts?: Rea
   const replies = new Map<number, string>();
   const older = history.filter((entry) => entry.role === "assistant").length - RECENT_REPLIES;
   const pending: { index: number; reply: number; text: string; preview: string }[] = [];
+  let lastPreview: number | undefined;
   let saved = 0;
   let reply = 0;
   for (const [index, entry] of history.entries()) {
@@ -32,6 +33,7 @@ export function compactHistory(history: readonly ChatMessage[], noteStarts?: Rea
     // Shorten a batch only when the savings should cover the tool schema.
     // Grouping from the start keeps prior previews stable as replies arrive.
     if (saved < MIN_SAVING) continue;
+    lastPreview = index;
     for (const each of pending) {
       replies.set(each.reply, each.text);
       const notes = history[each.index].content.slice(each.text.length);
@@ -40,7 +42,7 @@ export function compactHistory(history: readonly ChatMessage[], noteStarts?: Rea
     pending.length = 0;
     saved = 0;
   }
-  return { messages, replies };
+  return { messages, replies, lastPreview };
 }
 
 export function replyPassage(
