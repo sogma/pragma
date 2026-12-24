@@ -19,6 +19,7 @@
 }
 
 .canvas-layer-settings-body {
+  container: layer-settings / inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -144,15 +145,62 @@
   color: var(--text-muted);
 }
 
+/* X, Y, W and H on one line, the ratio's link between W and H and an image's
+   Reset last. The boxes are tight so that a 4-digit number fits at the
+   panel's default width, and any narrower W and H take a line of their own. */
 .canvas-place-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px 6px;
+  gap: 8px 4px;
 }
 
-.canvas-place-fields > :nth-child(2) {
-  grid-column: 3;
+.canvas-place-fields > .icon-button {
+  width: 18px;
+}
+
+.canvas-place-fields > .canvas-slider-reset {
+  grid-column: 6;
+}
+
+.canvas-place-fields .number-box {
+  gap: 4px;
+  padding-inline: 6px 3px;
+}
+
+.canvas-place-fields .number-box-input {
+  font-size: var(--control-font-size);
+}
+
+/* An empty character at the panel's text size, less the gap after it, holds a
+   box at the height of the fields around the row, over its smaller number. */
+.canvas-place-fields .number-box::before {
+  content: "\200b";
+  margin-inline-end: -4px;
+}
+
+.canvas-place-fields .field-mark {
+  min-width: 0;
+  margin-left: -6px;
+  padding-left: 6px;
+}
+
+@container layer-settings (width < 279px) {
+  .canvas-place-fields {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .canvas-place-fields > :nth-child(2) {
+    grid-column: 3;
+  }
+
+  .canvas-place-fields > :nth-child(3) {
+    grid-column: 1;
+  }
+
+  .canvas-place-fields > .canvas-slider-reset {
+    grid-column: 4;
+  }
 }
 
 /* A rectangle's corners, each box where its corner is, its glyph on the outer

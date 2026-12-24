@@ -2555,8 +2555,8 @@ test("scales a portrait to the canvas before applying percentages in the editor,
   await chooseFit("Stretch");
   await check([RED, RED, RED, BLUE, BLUE, BLUE]);
   await chooseFit("Fit");
-  const width = page.getByLabel("Layer width", { exact: true });
-  await expect(width).toHaveValue("100%");
+  const width = page.getByLabel("Layer width (%)", { exact: true });
+  await expect(width).toHaveValue("100");
   await width.fill("50%");
   await width.press("Enter");
   await expect.poll(fileText(root, canvasPath)).toContain('data-scale-x="50" data-scale-y="50"');
@@ -2616,12 +2616,12 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
 
   // Typed with the ratio locked, then drawn at its own size again.
   await controlsTab(page);
-  const width = page.locator('.canvas-layer-settings input[aria-label="Layer width"]');
-  await expect(width).toHaveValue("150%");
+  const width = page.locator('.canvas-layer-settings input[aria-label="Layer width (%)"]');
+  await expect(width).toHaveValue("150");
   await width.fill("40%");
   await width.press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-width="4" data-height="4"/);
-  await page.locator(".canvas-layer-settings .canvas-size-reset").click();
+  await page.locator(".canvas-place-fields .canvas-slider-reset").click();
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-width="10" data-height="10"/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor at its own size");
 });
@@ -2724,7 +2724,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await page.mouse.up();
   await expect.poll(text).toMatch(/data-x="34" data-y="28"[^>]*data-width="24" data-height="48"/);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByLabel("Layer width", { exact: true })).toHaveValue("100%");
+  await expect(page.getByLabel("Layer width (%)", { exact: true })).toHaveValue("100");
   await angle.fill("45.25");
   await angle.press("Enter");
   await expect.poll(text).toContain('data-rotation="45.25"');

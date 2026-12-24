@@ -1016,7 +1016,7 @@ describe("adding an image", () => {
       'data-name="sun" data-src="art/sun.png" data-width="240" data-height="160" data-replacement-fit="crop" style="left: 840px; top: 460px;',
     );
     expect(picker(pane, "Scaling").getAttribute("aria-label")).toBe("Scaling: Crop");
-    expect(control<HTMLInputElement>(pane, "Layer width").value).toBe("100%");
+    expect(control<HTMLInputElement>(pane, "Layer width (%)").value).toBe("100");
 
     await pick("art/moon.png");
     expect(saved()).toContain(
@@ -1046,10 +1046,11 @@ describe("adding an image", () => {
     expect(stage()[0].querySelector("img")?.getAttribute("width")).toBe("120");
 
     const root = pane.controls as HTMLElement;
-    const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
+    const reset = () =>
+      root.querySelector<HTMLButtonElement>(".canvas-place-fields .canvas-slider-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
-    expect(control<HTMLInputElement>(pane, "Layer width").value).toBe("100%");
-    enterNumber(pane, "Layer width", "200%");
+    expect(control<HTMLInputElement>(pane, "Layer width (%)").value).toBe("100");
+    enterNumber(pane, "Layer width (%)", "200%");
     expect(saved()).toContain('data-scale-x="200" data-scale-y="200"');
     expect(saved()).toContain('alt="" width="240" height="120"');
     reset().click();
@@ -1301,7 +1302,10 @@ describe("groups and blend modes", () => {
       [...(settingsBody?.querySelectorAll(".canvas-place-fields .number-box input") ?? [])].map((input) =>
         input.getAttribute("aria-label"),
       ),
-    ).toEqual(["X", "Y", "Layer width", "Layer height"]);
+    ).toEqual(["X", "Y", "Layer width (%)", "Layer height (%)"]);
+    expect(settingsBody?.querySelector(".canvas-place-fields")?.lastElementChild?.getAttribute("aria-label")).toBe(
+      "Reset width and height to 100%",
+    );
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
     ).toEqual(["Rotation", "Linked"]);
@@ -1488,21 +1492,23 @@ describe("scaling a layer", () => {
   it("edits percentages of native size, keeping the frame proportional while locked", async () => {
     const { pane, saved } = await opened();
     const root = pane.controls as HTMLElement;
-    const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
+    const reset = () =>
+      root.querySelector<HTMLButtonElement>(".canvas-place-fields .canvas-slider-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
 
-    const shown = () => ["Layer width", "Layer height"].map((label) => control<HTMLInputElement>(pane, label).value);
-    expect(shown()).toEqual(["100%", "100%"]);
-    enterNumber(pane, "Layer width", "200");
-    expect(shown()).toEqual(["200%", "200%"]);
+    const shown = () =>
+      ["Layer width (%)", "Layer height (%)"].map((label) => control<HTMLInputElement>(pane, label).value);
+    expect(shown()).toEqual(["100", "100"]);
+    enterNumber(pane, "Layer width (%)", "200");
+    expect(shown()).toEqual(["200", "200"]);
     expect(saved()).toContain('data-width="120" data-height="80"');
     root.querySelector<HTMLButtonElement>(".canvas-place-fields .canvas-lock")?.click();
-    enterNumber(pane, "Layer height", "122.5%");
+    enterNumber(pane, "Layer height (%)", "122.5%");
     expect(saved()).toContain('data-width="120" data-height="49"');
-    expect(shown()).toEqual(["200%", "122.5%"]);
+    expect(shown()).toEqual(["200", "122.5"]);
 
     reset().click();
-    expect(shown()).toEqual(["100%", "100%"]);
+    expect(shown()).toEqual(["100", "100"]);
     expect(saved()).toContain('data-width="60" data-height="40"');
   });
 
@@ -1528,13 +1534,13 @@ describe("scaling a layer", () => {
     control<HTMLButtonElement>(pane, "Align bottom right").click();
     expect(bounds()).toEqual(["-20px", "0px", 120, 80]);
     expect(saved()).toContain('data-replacement-align="bottom-right"');
-    enterNumber(pane, "Layer width", "50");
+    enterNumber(pane, "Layer width (%)", "50");
     expect(bounds()).toEqual(["40px", "40px", 60, 40]);
     pick("Fit");
     expect(bounds()).toEqual(["50px", "47px", 50, 33]);
     expect(saved()).toContain('data-scale-x="50" data-scale-y="50"');
     expect(control(pane, "Align bottom right").getAttribute("aria-pressed")).toBe("true");
-    pane.controls?.querySelector<HTMLButtonElement>(".canvas-size-reset")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-place-fields .canvas-slider-reset")?.click();
     expect(bounds()).toEqual(["0px", "13px", 100, 67]);
     pick("Crop");
     expect(bounds()).toEqual(["40px", "40px", 60, 40]);
@@ -1550,7 +1556,7 @@ describe("scaling a layer", () => {
     expect(bounds()).toEqual(["5px", "20px", 60, 40]);
     drag(handle(pane, "bottom-right"), { x: 30, y: 0 });
     expect(bounds()).toEqual(["5px", "20px", 90, 60]);
-    expect(control<HTMLInputElement>(pane, "Layer height").value).toBe("150%");
+    expect(control<HTMLInputElement>(pane, "Layer height (%)").value).toBe("150");
   });
 
   it("keeps a proportional corner drag locked when Fit has a fractional height", async () => {
@@ -1568,7 +1574,7 @@ describe("scaling a layer", () => {
   it("draws a width stepped with an arrow, the height kept in proportion, and keeps focus on Enter", async () => {
     const { pane, saved, stage } = await opened();
     const width = () =>
-      pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
+      pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Layer width (%)"]') as HTMLInputElement;
     const key = (key: string, shiftKey = false) =>
       width().dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
     const drawn = () => ["width", "height"].map((side) => stage()[0].querySelector("img")?.getAttribute(side));
@@ -1614,8 +1620,8 @@ describe("scaling a layer", () => {
     onPick("logo.svg");
     await vi.waitFor(() => expect(saved()).toContain('data-width="60" data-height="20" data-replacement-fit="fill"'));
     expect(saved()).toContain('alt="" width="240" height="80"');
-    expect(control<HTMLInputElement>(pane, "Layer width").value).toBe("100%");
-    expect(control<HTMLInputElement>(pane, "Layer height").value).toBe("100%");
+    expect(control<HTMLInputElement>(pane, "Layer width (%)").value).toBe("100");
+    expect(control<HTMLInputElement>(pane, "Layer height (%)").value).toBe("100");
   });
 
   it("relinks nothing in another canvas opened while the new image was found", async () => {
@@ -2009,7 +2015,7 @@ describe("canvas settings", () => {
     await resized(group, (dialog) => dialog.type("Width", "240"));
     expect([picture().width, picture().height]).toEqual([80, 40]);
     expect(saved()).toContain("left: 80px; top: 20px;");
-    expect(control<HTMLInputElement>(pane, "Layer width").value).toBe("50%");
+    expect(control<HTMLInputElement>(pane, "Layer width (%)").value).toBe("50");
     pane.element.querySelector<HTMLElement>(".canvas-stage")?.focus();
     pane.keyEdit("undo");
     expect([picture().width, picture().height]).toEqual([50, 25]);
@@ -3345,10 +3351,10 @@ describe("an infinite canvas", () => {
     await switchTo(pane, group, "Infinite");
     expect(saved()).toContain('data-scale-canvas="100 80"');
     expect(stage()[0].style.top).toBe("0px");
-    enterNumber(pane, "Layer width", "50");
+    enterNumber(pane, "Layer width (%)", "50");
     expect(saved()).toContain('data-width="50" data-height="25" data-extent="infinite"');
     expect(stage()[0].querySelector("img")?.width).toBe(50);
-    enterNumber(pane, "Layer width", "100");
+    enterNumber(pane, "Layer width (%)", "100");
     expect(saved()).toContain('data-width="100" data-height="50" data-extent="infinite"');
     await switchTo(pane, group, "Fixed");
     expect(saved()).not.toContain("data-scale-canvas");
@@ -6213,10 +6219,11 @@ describe("a shape layer's settings", () => {
       "Stroke width": "3 px",
       X: "10",
       Y: "20",
-      "Layer width": "100 px",
-      "Layer height": "50 px",
+      "Layer width (px)": "100",
+      "Layer height (px)": "50",
       Rotation: "0",
     };
+    expect(pane.controls?.querySelector(".canvas-place-fields .canvas-slider-reset")).toBeNull();
     expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%", "Corner radius": "0 px" });
     pressRow(pane, 1);
     expect(boxes(pane)).toEqual({ ...shared, ...corners(8, 8, 8, 8) });
@@ -6313,12 +6320,12 @@ describe("a shape layer's settings", () => {
 
   it("keeps its proportions as a side changes while the ratio is locked", async () => {
     const { pane, saved } = await opened([STAR]);
-    enterNumber(pane, "Layer width", "200");
+    enterNumber(pane, "Layer width (px)", "200");
     expect(first(saved())).toMatchObject({ width: 200, height: 100 });
     const lock = () => pane.controls?.querySelector<HTMLButtonElement>(".canvas-lock");
     lock()?.click();
     expect(lock()?.getAttribute("aria-pressed")).toBe("false");
-    enterNumber(pane, "Layer height", "30");
+    enterNumber(pane, "Layer height (px)", "30");
     expect(first(saved())).toMatchObject({ width: 200, height: 30 });
     lock()?.click();
   });

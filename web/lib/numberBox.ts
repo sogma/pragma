@@ -33,6 +33,9 @@ export interface NumberBoxOptions {
   emptyStart?(): number | undefined;
   /** Shown after the number, as " px"; a number typed without it is read alike. */
   unit?: string;
+  /** For a box too narrow for its whole text: the unit shows in the label,
+   * and a fraction to one decimal until the field has focus. */
+  compact?: boolean;
   /** The number a double click on the label puts back. */
   reset?: number;
   /** Numbers listed under a chevron at the box's end, a pick kept at once;
@@ -55,15 +58,24 @@ export interface NumberBox {
 }
 
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
-  const { label, min, max, step, empty, unit = "" } = options;
+  const { min, max, step, empty, unit = "", compact = false } = options;
   const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
   const round = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
   const text = (n: number | undefined) => (n === undefined ? "" : `${n}${unit}`);
   const suffix = unit.trim();
+  const label = compact && suffix ? `${options.label} (${suffix})` : options.label;
   let value: number | undefined;
   // Set while the field shows a number other than the value: typed, stepped
   // or dragged to, and not yet applied.
   let pending = false;
+  // The number a step or a drag drew, kept beside the field, which may show
+  // it shortened.
+  let drawn: number | undefined;
+  let focused = false;
+  const shown = (n: number | undefined) => {
+    if (!compact || n === undefined) return text(n);
+    return String(focused ? n : Number(n.toFixed(1)));
+  };
 
   const input = el("input", "number-box-input");
   input.type = "text";
@@ -72,11 +84,22 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   input.spellcheck = false;
   input.placeholder = empty ?? "";
   input.setAttribute("aria-label", label);
+  // The whole number taking the short one's place drops the selection Tab
+  // made just before, so it is made again. A click made none, and places the
+  // caret.
+  input.addEventListener("focus", () => {
+    focused = true;
+    if (pending || input.value === shown(value)) return;
+    const all = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+    input.value = shown(value);
+    if (all) input.select();
+  });
   if (options.selectOnFocus) selectOnFocus(input);
 
   // The number the field reads, held to the ends; null while empty and an
   // empty field is allowed; undefined while it isn't a number.
   function read(): number | null | undefined {
+    if (drawn !== undefined) return drawn;
     const written = input.value.trim();
     const typed = suffix && written.endsWith(suffix) ? written.slice(0, -suffix.length).trim() : written;
     if (typed === "") return empty === undefined ? undefined : null;
@@ -91,14 +114,16 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   function preview(n: number): void {
     pending = true;
-    input.value = text(n);
+    drawn = n;
+    input.value = shown(n);
     options.preview(n);
   }
 
   function drop(): void {
     if (!pending) return;
     pending = false;
-    input.value = text(value);
+    drawn = undefined;
+    input.value = shown(value);
     options.cancel();
   }
 
@@ -107,7 +132,8 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   function pick(n: number): void {
     const was = pending;
     pending = false;
-    input.value = text(n);
+    drawn = undefined;
+    input.value = shown(n);
     if (n !== value) options.change(n);
     else if (was) options.cancel();
   }
@@ -116,9 +142,10 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     if (!pending) return;
     pending = false;
     const n = read();
+    drawn = undefined;
     const next = n === null ? undefined : n;
     if (n === undefined || next === value) {
-      input.value = text(value);
+      input.value = shown(value);
       options.cancel();
     } else options.change(next);
   }
@@ -168,6 +195,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   input.addEventListener("input", () => {
     pending = true;
+    drawn = undefined;
   });
   input.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
@@ -186,13 +214,17 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       if (options.selectOnFocus) input.select();
     }
   });
-  input.addEventListener("blur", apply);
+  input.addEventListener("blur", () => {
+    focused = false;
+    if (pending) apply();
+    else input.value = shown(value);
+  });
 
   return {
     element,
     show(next) {
       value = next;
-      if (!pending) input.value = text(next);
+      if (!pending) input.value = shown(next);
     },
     setDisabled(disabled) {
       input.disabled = disabled;

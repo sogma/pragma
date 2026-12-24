@@ -4699,7 +4699,7 @@ export function createCanvasPane(
 
   // Width and height follow scaling. Preserve fractional percentages
   // across changes of canvas size and round only the drawn rectangle.
-  function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement[] {
+  function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
     const size = sizeOf(layer, at);
     const native = ownSize(layer);
     const drawn = imageDrawing(layer);
@@ -4709,7 +4709,7 @@ export function createCanvasPane(
       label: string,
       letter: string,
       value: number | undefined,
-      range: Pick<NumberBoxOptions, "min" | "max" | "unit" | "decimals">,
+      range: Pick<NumberBoxOptions, "min" | "max" | "unit" | "decimals" | "compact">,
       set: (next: number) => LayerChange,
     ) => {
       const box = createNumberBox({
@@ -4722,7 +4722,7 @@ export function createCanvasPane(
           if (next === undefined) return;
           const focused = box.element.contains(document.activeElement);
           changeLayer(at, set(next));
-          if (focused) settingsBody.querySelector<HTMLElement>(`input[aria-label="${label}"]`)?.focus();
+          if (focused) settingsBody.querySelector<HTMLElement>(`input[aria-label^="${label}"]`)?.focus();
         },
         cancel: () => drawStage(),
       });
@@ -4740,7 +4740,7 @@ export function createCanvasPane(
         : size && basis
           ? Number(((100 * size[side]) / basis).toFixed(3))
           : undefined;
-      const range = { min: 0.001, max: (100 * MAX_LAYER_SIDE) / (basis || 1), unit: "%", decimals: 3 };
+      const range = { min: 0.001, max: (100 * MAX_LAYER_SIDE) / (basis || 1), unit: "%", decimals: 3, compact: true };
       return number(`Layer ${side}`, letter, percent, range, (next) => {
         if (!size || !basis || !percent) return {};
         const ratio = Math.min(next / percent, MAX_LAYER_SIDE / Math.max(size.width, size.height));
@@ -4757,10 +4757,8 @@ export function createCanvasPane(
     const lock = ratioLock();
     lock.show(disabled);
     const row = el("div", "canvas-place-fields");
-    row.append(x, y, dimension("width", "W"), lock.element, dimension("height", "H"));
-    const reset = el("button", "btn canvas-size-reset", "Reset");
-    reset.type = "button";
-    reset.dataset.tooltip = "Reset width and height to 100%";
+    const reset = iconButton("canvas-slider-reset", "Reset width and height to 100%");
+    reset.append(el("span", "canvas-slider-reset-glyph"));
     reset.disabled =
       !base ||
       disabled ||
@@ -4771,7 +4769,8 @@ export function createCanvasPane(
       if (layer.replacementFit) changeLayer(at, percentages(100, 100));
       else if (native) changeLayer(at, native);
     });
-    return [row, reset];
+    row.append(x, y, dimension("width", "W"), lock.element, dimension("height", "H"), reset);
+    return row;
   }
 
   function imageFitting(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
@@ -5598,7 +5597,10 @@ export function createCanvasPane(
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets" | "reset">,
+      range: Pick<
+        NumberBoxOptions,
+        "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "compact" | "presets" | "reset"
+      >,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
@@ -5764,8 +5766,9 @@ export function createCanvasPane(
     });
     const strokeRow = field("Stroke", stroke.element);
     for (const row of [fillRow, strokeRow]) row.classList.add("canvas-paint");
+    const range = { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px", compact: true };
     const side = (name: "width" | "height", letter: string) =>
-      number(`Layer ${name}`, { letter }, { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px" }, (next) => {
+      number(`Layer ${name}`, { letter }, range, (next) => {
         const layer = current();
         if (!layer || next === undefined) return {};
         if (!layerLock) return { [name]: layerSide(next) };
@@ -6055,7 +6058,7 @@ export function createCanvasPane(
     const rotation = rotationSetting(at);
     rotation.show(layer);
     settingsBody.replaceChildren(
-      ...placeFields(at, layer),
+      placeFields(at, layer),
       field("Rotation", rotation.element),
       ...(image.owned ? [] : [linkedImageField(image.path)]),
       fitting,

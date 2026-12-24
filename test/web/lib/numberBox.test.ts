@@ -51,6 +51,44 @@ describe("createNumberBox", () => {
     expect(box({ mark: { letter: "X" } }).mark.textContent).toBe("X");
   });
 
+  it("compact, names its unit in the label and shows one decimal until it has focus", () => {
+    const { field, input, mark, actions } = box({ value: 33.333, unit: "%", decimals: 3, compact: true });
+    expect(input.getAttribute("aria-label")).toBe("Size (%)");
+    expect(mark.dataset.tooltip).toBe("Size (%)");
+    expect(input.value).toBe("33.3");
+    // A click, which selects nothing, then Tab, which selects it all first.
+    input.focus();
+    expect(input.value).toBe("33.333");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([6, 6]);
+    input.blur();
+    expect(input.value).toBe("33.3");
+    input.select();
+    input.focus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 6]);
+    input.blur();
+    expect(input.value).toBe("33.3");
+    expect(actions.change).not.toHaveBeenCalled();
+
+    input.focus();
+    type(input, "66.667%");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(66.667);
+    field.show(66.667);
+    expect(input.value).toBe("66.667");
+    input.blur();
+    expect(input.value).toBe("66.7");
+  });
+
+  it("compact, keeps the whole number a drag drew, not the one it shows", () => {
+    const { input, mark, actions } = box({ value: 33.333, unit: "%", decimals: 3, compact: true });
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 104);
+    expect(actions.preview).toHaveBeenLastCalledWith(35.333);
+    expect(input.value).toBe("35.3");
+    pointer(mark, "pointerup", 104);
+    expect(actions.change).toHaveBeenCalledWith(35.333);
+  });
+
   it("applies a typed number on Enter or blur, held to its ends, with the step's decimals", () => {
     const { input, actions } = box();
     type(input, "64");
