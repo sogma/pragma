@@ -3095,6 +3095,37 @@ describe("runChatOn", () => {
     });
 
     it.each([
+      { name: "guide.md", title: "Café Rates", anchor: "café-rates", prefix: "" },
+      { name: "terms.pdf 2.md", title: "Page 2", anchor: "page-2", prefix: "## Page 1\n\nIntro\n\n" },
+    ])("matches a heading, anchor and link to the same passage in $name", async ({ name, title, anchor, prefix }) => {
+      const text = `## ${title}\n\n${"a".repeat(2_100)}`;
+      const read = (section: string, offset = 0) => ({
+        toolCall: { name: "read_chat_attachment", input: { name, section, offset, length: 1_200 } },
+      });
+      const model = scripted([
+        read(title),
+        read(anchor),
+        read(`${name}#${anchor}`),
+        read(`#${anchor}`, 1_200),
+        { text: "Done." },
+      ]);
+      const activity = trackActivity();
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Check the rates.", {
+        attachmentNames: [name],
+        fileText: () => prefix + text,
+        activity,
+      });
+      const reference = expect.stringMatching(/same text.*for this passage/i);
+      expect(attachmentResults(model)).toEqual([
+        { offset: 0, text: text.slice(0, 1_200), next: 1_200 },
+        { offset: 0, text: reference, next: 1_200 },
+        { offset: 0, text: reference, next: 1_200 },
+        { offset: 1_200, text: text.slice(1_200) },
+      ]);
+      expect(activity.read).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
       { source: "file", section: undefined, pattern: /same text.*complete attachment/i },
       { source: "section", section: "#pricing", pattern: /same text.*attachment section/i },
     ])("only refers to the supplied $source on a complete match", async ({ section, pattern }) => {

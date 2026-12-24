@@ -58,7 +58,7 @@ it("matches only the default range for the same source and literal query", () =>
   const search = { ...file, query: "An exact" };
   const inputs = [
     search,
-    { ...search, length: 2_000, offset: 0 },
+    { ...search, section: "#prices", length: 2_000, offset: 0 },
     { ...search, length: 8_000 },
     { ...search, query: "An" },
     { ...search, section: "Fees" },
@@ -67,6 +67,9 @@ it("matches only the default range for the same source and literal query", () =>
     { ...file, offset: 0, length: 8_000 },
     { ...file, query: "" },
     { name: file.name },
+    { ...file, section: "prices-1" },
+    { ...file, section: "" },
+    { ...file, section: "!!!" },
   ];
   const calls: ToolCallPart[] = inputs.map((input, index) => ({
     type: "tool-call",
@@ -91,25 +94,29 @@ it("matches only the default range for the same source and literal query", () =>
   expect(messages).toEqual(original);
 });
 
-it("keeps matching passages separate by input and stops referring back after an error with explicit defaults", () => {
+it.each([
+  { reason: "an error", output: { type: "error-text", value: "File unavailable." } },
+  { reason: "a change in text", output: { type: "json", value: { text: `${text}New`, offset: 0 } } },
+  { reason: "a new continuation", output: { type: "json", value: { text, offset: 0, next: text.length } } },
+] as const)("keeps files distinct and clears all section aliases after $reason", ({ output }) => {
   const read = (toolCallId: string, name: string): ToolCallPart => ({
     type: "tool-call",
     toolCallId,
     toolName: "read_chat_attachment",
-    input: { name },
+    input: { name, section: "Draft" },
   });
   const calls = [
     read("a", "one.md"),
     read("b", "two.md"),
     read("c", "one.md"),
-    { ...read("d", "one.md"), input: { name: "one.md", offset: 0, length: 8_000 } },
+    { ...read("d", "one.md"), input: { name: "one.md", section: "one.md#draft", offset: 0, length: 8_000 } },
     read("e", "one.md"),
   ];
   const results: ToolResultPart[] = calls.map((call) => ({
     ...result(call),
     output: { type: "json", value: { text, offset: 0 } },
   }));
-  results[3].output = { type: "error-text", value: "File unavailable." };
+  results[3].output = output;
   const messages: ModelMessage[] = [
     { role: "assistant", content: calls },
     { role: "tool", content: results },

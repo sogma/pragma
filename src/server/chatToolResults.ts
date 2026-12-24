@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
+import { requestedAnchor } from "../protocol/markdownSections.ts";
 import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
@@ -26,6 +27,13 @@ const READS = new Set([
 
 function readKey(name: string, input: unknown) {
   if (PASSAGE_READS.has(name) && input && typeof input === "object" && !Array.isArray(input)) {
+    if (name === "read_chat_attachment" && "section" in input && typeof input.section === "string") {
+      const { section, ...source } = input;
+      const anchor = requestedAnchor(section);
+      // A punctuation-only heading can have an empty anchor. An empty
+      // section argument reads the whole file.
+      if (anchor) return JSON.stringify([name, passageWithDefaults(source), anchor]);
+    }
     return JSON.stringify([name, passageWithDefaults(input)]);
   }
   return JSON.stringify([name, input]);
