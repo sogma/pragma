@@ -57,6 +57,7 @@ import {
   isCardMode,
   isEffortLevel,
   isGalleryLayout,
+  isRecentEntry,
   readTabPlace,
   readTabViewport,
 } from "../../protocol/api.ts";
@@ -820,9 +821,14 @@ export function mountSpaceRoutes(
           400,
         );
       }
+      const { recent } = body;
+      if (recent !== undefined && !(Array.isArray(recent) && recent.every(isRecentEntry))) {
+        return c.text('recent must be an array of {path, type, openedAt}, type "file" or "directory"', 400);
+      }
       await writeLayoutGroups(spaceRoot, {
         groups: body.groups,
         focusedGroup: typeof body.focusedGroup === "number" ? body.focusedGroup : 0,
+        ...(recent && { recent }),
       });
     }
 

@@ -1,33 +1,37 @@
-// An editor group's status bar: Back and Forward, the open file's path, the
-// work going in the group's files, the open file's notices (errors, problems
-// and the rest), and its word count. Kept in one module because they share
-// the one rule that shows or hides the strip: the active pane declares whether
-// it wants a status bar, except that a failing save overrides it.
+// An editor group's status bar: Back, the pages opened before and Forward, the
+// open file's path, the work going in the group's files, the open file's
+// notices (errors, problems and the rest), and its word count.
+//
+// Kept in one module because they share the one rule that shows or hides the
+// strip: the active pane declares whether it wants a status bar, except that a
+// failing save overrides it.
 //
 // One bar at a time also holds the app's save warning, which belongs to no
 // file and follows the window across editor groups.
-import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
-import {
-  basenameOf,
-  dirnameOf,
-  formatRootedPath,
-  isLibraryRoot,
-  parseRootedPath,
-  type RootedPath,
-} from "../../src/protocol/rootedPath.ts";
+import type { RecentEntry } from "../../src/protocol/api.ts";
+import { formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { formatWordCount } from "../core/documentContent.ts";
 import { ensureLibraryPermissions, libraryName, onLibraryNames } from "../core/libraries.ts";
-import { isTrashedPath } from "../core/paths.ts";
 import type { Direction } from "../core/tabHistory.ts";
 import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
+import type { Flyout } from "../lib/flyout.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
+import {
+  barLibraryIcon,
+  barPathMore,
+  barPathName,
+  barPathStep,
+  foldBarPath,
+  readBarPath,
+} from "../services/barPath.ts";
 import type { ReadoutAction } from "../services/editorPanes.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
 import type { WorkByPath } from "../services/fileWork.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
+import { openRecentList } from "../services/recentList.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
 import type { ThreadReviews } from "../services/threadReviews.ts";
 
@@ -63,6 +67,10 @@ export interface StatusbarDeps {
   /** Opens a folder named in the path as a gallery, in the place of the
    * bar's group's tab unless `place` asks otherwise. */
   openFolder(path: string, place?: OpenPlace): void;
+  /** The pages opened before the one the bar names, newest first. */
+  recent(): readonly RecentEntry[];
+  /** Opens one of them, placed as a folder in the path is. */
+  openRecent(entry: RecentEntry, place?: OpenPlace): void;
   contextMenu: ContextMenuService;
   /** What threads have changed and nobody has kept, which the path colors. */
   reviews: Pick<ThreadReviews, "kind" | "mark" | "subscribe">;
@@ -70,8 +78,9 @@ export interface StatusbarDeps {
 
 export interface Statusbar {
   readonly element: HTMLDivElement;
-  /** Whether the group's tab has anywhere to go back or forward to. */
-  setNavigation(can: Record<Direction, boolean>): void;
+  /** Whether the group's tab has anywhere to go back or forward to, and
+   * whether any page was opened before the one it shows. */
+  setNavigation(can: Record<Direction | "recent", boolean>): void;
   /** How many things each level says about every open file; the bar shows
    * the counts of the path it names. */
   renderNotices(notices: NoticesByPath): void;
@@ -206,7 +215,9 @@ function buildBar() {
   const nav = element("div", "editor-statusbar-nav");
   const back = navButton("editor-statusbar-back", "Back");
   const forward = navButton("editor-statusbar-forward", "Forward");
-  nav.append(back, forward);
+  const recent = navButton("editor-statusbar-recent", "Recently opened");
+  recent.setAttribute("aria-expanded", "false");
+  nav.append(back, recent, forward);
   const sandbox = element("span", "editor-statusbar-sandbox");
   sandbox.hidden = true;
   sandbox.setAttribute("role", "img");
@@ -222,7 +233,7 @@ function buildBar() {
   const readout = element("button", "editor-statusbar-readout");
   readout.type = "button";
   root.append(nav, sandbox, place, work, ...notices.map((shown) => shown.button), wordCount);
-  return { root, back, forward, sandbox, place, path, work, notices, wordCount, readout };
+  return { root, back, recent, forward, sandbox, place, path, work, notices, wordCount, readout };
 }
 
 export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators): Statusbar {
@@ -234,15 +245,13 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   let noticesByPath: NoticesByPath = new Map();
   let workByPath: WorkByPath = new Map();
   let openPaths: readonly string[] = [];
-  // Each folder above the named entry, with the separator after it, so a
-  // folder the width drops takes its separator along.
+  // Each folder above the named entry.
   let steps: HTMLElement[] = [];
   // The pieces of the path that name an entry, the shown one last.
   let entries: { path: string; element: HTMLElement }[] = [];
   let mark: HTMLButtonElement | undefined;
-  // Its "…/" comes from the stylesheet, so a copy of the path never holds
-  // an ellipsis.
-  const more = element("span", "editor-statusbar-path-more");
+  const more = barPathMore();
+  let recentList: Flyout | undefined;
   let count: { words: number; chars: number } | undefined;
   let countWordsOnly = false;
   let readout: string | undefined;
@@ -320,8 +329,8 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // a rename, redraws through the registry's own signal below.
   function libraryRoot(id: string): HTMLButtonElement {
     const name = libraryName(id);
-    const icon = element("span", "editor-statusbar-path-root-icon");
-    const root = folderButton(formatRootedPath({ root: { library: id }, path: "" }), icon, name ?? id);
+    const path = formatRootedPath({ root: { library: id }, path: "" });
+    const root = folderButton(path, barLibraryIcon(), name ?? id);
     root.classList.add("editor-statusbar-path-root");
     if (name === undefined) void ensureLibraryPermissions();
     return root;
@@ -341,23 +350,9 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     for (const wordsOnly of count && announcement === undefined ? [false, true] : [false]) {
       countWordsOnly = wordsOnly;
       drawCount();
-      more.remove();
-      for (const step of steps) step.hidden = false;
-      for (const step of steps) {
-        if (nameFits()) return;
-        step.hidden = true;
-        if (!more.isConnected) elements.path.prepend(more);
-      }
-      if (nameFits()) return;
+      if (foldBarPath(elements.path, steps, more)) return;
     }
     cutAnnouncement(announcement !== undefined);
-  }
-  // The path hugs the name, so with room to spare the two edges are one edge
-  // measured twice, and a zoomed page rounds each its own way: compared
-  // exactly, a name that fits could still drop a folder.
-  function nameFits(): boolean {
-    const end = elements.path.lastElementChild?.getBoundingClientRect().right ?? 0;
-    return end - elements.path.getBoundingClientRect().right < 0.01;
   }
   function cutAnnouncement(cut: boolean): void {
     elements.wordCount.classList.toggle("is-cut", cut);
@@ -398,50 +393,20 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // often redundant clutter — the bar names one specific file, where the
   // extension disambiguates same-named files of different kinds.
   function drawPath(filePath: string): void {
-    let rooted: RootedPath | undefined;
-    // A skill's folders and the trash are ones the tree hides, so none is a
-    // button to open: the path shows as text, a user skill's from `~`.
-    const skillAddress = isSkillAddress(filePath);
-    const hidden = skillAddress || isTrashedPath(filePath);
-    const skill = skillAddress ? skillPathOf(filePath) : undefined;
-    try {
-      if (!hidden) rooted = parseRootedPath(filePath);
-    } catch {
-      // An unparseable path still names a file to someone; show it verbatim,
-      // with no folder to open, rather than blanking the bar over a breadcrumb.
-    }
-    const folders: { shown: Node | string; path?: string }[] = [];
-    if (rooted && isLibraryRoot(rooted.root)) folders.push({ shown: libraryRoot(rooted.root.library) });
-
-    const within = skill ?? rooted?.path ?? filePath;
-    const dir = dirnameOf(within);
-    const names = dir ? dir.split("/") : [];
-    names.forEach((name, index) => {
-      const folder = names.slice(0, index + 1).join("/");
-      const path = rooted && formatRootedPath({ root: rooted.root, path: folder });
-      folders.push(path === undefined ? { shown: name } : { shown: folderButton(path, name), path });
-    });
+    const { library, folders: above, name } = readBarPath(filePath);
+    const folders: { shown: Node | string; path?: string }[] = above.map(({ name, path }) =>
+      path === undefined ? { shown: name } : { shown: folderButton(path, name), path },
+    );
+    if (library !== undefined) folders.unshift({ shown: libraryRoot(library) });
+    // A library's top folder, shown as itself, ends at the library's name.
+    const named = name === undefined ? folders.pop()?.shown : barPathName(name);
     entries = [];
-    let named: Node | string | undefined;
-    if (within) {
-      // An element, not a bare text node: the fit measures the path's last
-      // element to tell whether the name shows whole.
-      const name = element("span", "editor-statusbar-path-name");
-      name.textContent = basenameOf(within);
-      named = name;
-    } else {
-      // A library's top folder, shown as itself, ends at the library's name.
-      named = folders.pop()?.shown;
-    }
     steps = folders.map(({ shown, path }) => {
-      const step = element("span", "editor-statusbar-path-step");
-      const separator = element("span", "editor-statusbar-path-separator");
-      separator.textContent = "/";
-      step.append(shown, separator);
+      const step = barPathStep(shown);
       if (path !== undefined) entries.push({ path, element: step });
       return step;
     });
-    if (named instanceof HTMLElement && within) entries.push({ path: filePath, element: named });
+    if (named instanceof HTMLElement && name !== undefined) entries.push({ path: filePath, element: named });
     elements.path.replaceChildren(...steps, ...(named === undefined ? [] : [named]));
     // The title keeps the real path, scheme included: it's what a copy-paste
     // or a bug report needs, and the only place the raw form still shows.
@@ -495,14 +460,6 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     refit();
   }
 
-  function skillPathOf(address: string): string | undefined {
-    try {
-      return skillFolderPath(parseSkillAddress(address));
-    } catch {
-      return undefined;
-    }
-  }
-
   function drawNotices(): void {
     const counts = lastPath === undefined ? undefined : noticesByPath.get(lastPath);
     for (const shown of elements.notices) shown.draw(counts?.[shown.level] ?? 0);
@@ -526,7 +483,8 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
 
   // Disabled rather than hidden when there is nowhere to go, so the path
   // beside them never shifts.
-  function setNavigation(can: Record<Direction, boolean>): void {
+  function setNavigation(can: Record<Direction | "recent", boolean>): void {
+    elements.recent.disabled = !can.recent;
     for (const [button, direction, label] of [
       [elements.back, "back", "Back"],
       [elements.forward, "forward", "Forward"],
@@ -537,7 +495,27 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     }
   }
 
+  // The flyout counts a press on its button as inside it, so the second
+  // click closes the list here.
+  function toggleRecent(): void {
+    const entries = recentList ? [] : deps.recent();
+    recentList?.close();
+    if (entries.length === 0) return;
+    elements.recent.setAttribute("aria-expanded", "true");
+    recentList = openRecentList(elements.recent, {
+      bar: elements.root,
+      path: elements.path,
+      entries,
+      open: (entry, place) => deps.openRecent(entry, place),
+      onClose: () => {
+        recentList = undefined;
+        elements.recent.setAttribute("aria-expanded", "false");
+      },
+    });
+  }
+
   elements.back.addEventListener("click", () => deps.go("back"));
+  elements.recent.addEventListener("click", toggleRecent);
   elements.readout.addEventListener("click", () => readoutAction?.run());
   elements.forward.addEventListener("click", () => deps.go("forward"));
   for (const shown of elements.notices) {
@@ -566,6 +544,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     },
     setPath(filePath) {
       if (filePath === lastPath) return;
+      recentList?.close();
       lastPath = filePath;
       drawPath(filePath);
     },
@@ -615,6 +594,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       applyVisibility();
     },
     dispose() {
+      recentList?.close();
       stopFailing();
       stopReviews();
       stopSandbox();

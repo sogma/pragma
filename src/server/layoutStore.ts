@@ -1,7 +1,9 @@
-// Each space's remembered layout on this install: open tabs, folded, sorted
-// and zoomed-into folders, folded bookmark groups, each Table's layout, which
-// Flows show App mode, and each context's frame folder, guides, look, card
-// mode and gallery layout. Host state, kept by the space's id and never inside the space
+// Each space's remembered layout on this install: open tabs and the pages
+// opened before, folded, sorted and zoomed-into folders, folded bookmark
+// groups, each Table's layout, which Flows show App mode, and each context's
+// frame folder, guides, look, card mode and gallery layout.
+//
+// Host state, kept by the space's id and never inside the space
 // (docs/architecture.md, Space identity and state ownership).
 import { rm } from "node:fs/promises";
 import {
@@ -20,7 +22,9 @@ import {
   isCardMode,
   isEffortLevel,
   isGalleryLayout,
+  isRecentEntry,
   type LayoutGroup,
+  type RecentEntry,
 } from "../protocol/api.ts";
 import { type LocalSort, parseLocalSort } from "../protocol/localSort.ts";
 import { isTableLayout, type TableLayout } from "../protocol/types.ts";
@@ -31,10 +35,12 @@ export interface SavedFolders {
   expandedFolders?: string[];
 }
 
-/** The editor groups as saved, absent when never saved. */
+/** The editor groups as saved, and the pages they have shown, newest first,
+ * each absent when never saved. */
 export interface SavedGroups {
   groups?: LayoutGroup[];
   focusedGroup?: number;
+  recent?: RecentEntry[];
 }
 
 type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefined;
@@ -67,7 +73,8 @@ export interface LayoutStore {
   zoomedFolder(spaceId: string): Promise<string | undefined>;
   updateZoomedFolder(spaceId: string, change: (current: string | undefined) => string | undefined): Promise<void>;
   groups(spaceId: string): Promise<SavedGroups>;
-  setGroups(spaceId: string, groups: Required<SavedGroups>): Promise<void>;
+  // One without `recent` keeps the pages saved before.
+  setGroups(spaceId: string, groups: SavedGroups): Promise<void>;
   // Keyed by the folder's rooted path.
   sorts(spaceId: string): Promise<Record<string, LocalSort>>;
   updateSorts(spaceId: string, change: MapChange<LocalSort>): Promise<void>;
@@ -192,6 +199,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         zoomedFolder,
         groups,
         focusedGroup,
+        recent,
         localSorts,
         tableLayouts,
         flowAppModes,
@@ -205,6 +213,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         zoomedFolder,
         groups,
         focusedGroup,
+        recent,
         localSorts,
         tableLayouts,
         flowAppModes,
@@ -242,10 +251,11 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         return next ? { ...rest, zoomedFolder: next } : rest;
       }),
     async groups(spaceId) {
-      const { groups, focusedGroup } = read(spaceId);
+      const { groups, focusedGroup, recent } = read(spaceId);
       return {
         ...(Array.isArray(groups) ? { groups } : {}),
         ...(typeof focusedGroup === "number" ? { focusedGroup } : {}),
+        ...(Array.isArray(recent) ? { recent: recent.filter(isRecentEntry) } : {}),
       };
     },
     setGroups: (spaceId, groups) => change(spaceId, (file) => ({ ...file, ...groups })),

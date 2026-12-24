@@ -204,6 +204,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
       collapsedFolders: [],
       expandedFolders: [],
       foldedBookmarkGroups: [],
+      recent: [],
     }),
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => undefined),
@@ -1691,6 +1692,27 @@ describe("editor area", () => {
     await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["a.md"]));
     expect(workspace.focusedGroup()).toBe(workspace.groups()[0]);
     expect(paths(workspace.groups()[1].tabs)).toEqual(["a.md"]);
+  });
+
+  it("lists the pages opened in either group on each bar but the one it names, and opens one in its own", async () => {
+    const { tabs, workspace, barPart } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openEntry("b.md");
+    await tabs.openToSide("c.md");
+    const listed = (column: number) => {
+      barPart<HTMLButtonElement>(column, "recent")?.click();
+      return [...document.querySelectorAll<HTMLButtonElement>(".recent-row")];
+    };
+    const names = (rows: HTMLElement[]) => rows.map((row) => row.querySelector(".recent-row-path")?.textContent);
+    expect(names(listed(1))).toEqual(["b.md", "a.md"]);
+    const rows = listed(0);
+    expect(names(rows)).toEqual(["c.md", "a.md"]);
+
+    rows[1].click();
+    await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["a.md"]));
+    expect(workspace.focusedGroup()).toBe(workspace.groups()[0]);
+    expect(paths(workspace.groups()[1].tabs)).toEqual(["c.md"]);
+    expect(names(listed(0))).toEqual(["b.md", "c.md"]);
   });
 
   it("keeps the save warning in the rightmost bar that shows", async () => {

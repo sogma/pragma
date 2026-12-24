@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateLabel, dateTimeLabel, shortWhen, timeSince, versionWhen } from "../../../web/lib/dateText.ts";
+import { dateLabel, dateTimeLabel, dayWhen, shortWhen, timeSince, versionWhen } from "../../../web/lib/dateText.ts";
 
 const NOW = new Date(2026, 10, 1, 15, 30).getTime();
 const HOUR = 60 * 60 * 1000;
@@ -26,6 +26,12 @@ describe("dateText", () => {
     const time = (at: number) => as({ timeStyle: "short" }, at);
     expect(versionWhen(NOW - HOUR, NOW)).toBe(time(NOW - HOUR));
     expect(versionWhen(NOW - 24 * HOUR, NOW)).toBe(`Yesterday ${time(NOW - 24 * HOUR)}`);
+    const [today, yesterday, older] = [NOW - HOUR, NOW - 24 * HOUR, NOW - 3 * 24 * HOUR];
+    expect([today, yesterday, older].map((at) => dayWhen(at, NOW))).toEqual([
+      time(today),
+      "Yesterday",
+      as({ month: "short", day: "numeric" }, older),
+    ]);
     expect(shortWhen(NOW - HOUR, NOW)).toBe(time(NOW - HOUR));
     expect(shortWhen(NOW - 3 * 24 * HOUR, NOW)).toBe(as({ month: "short", day: "numeric" }, NOW - 3 * 24 * HOUR));
   });

@@ -178,6 +178,7 @@ import type {
   PutFileRequestBody,
   PutFileResponse,
   RecentCanvasesResponse,
+  RecentEntry,
   RelatedPassagesRequest,
   RenameSkillRequest,
   RestoreSkillRequest,
@@ -1423,10 +1424,10 @@ export async function postZoomedFolder(zoomedFolder: string): Promise<void> {
   });
 }
 
-export async function postSetGroups(groups: LayoutGroup[], focusedGroup: number): Promise<void> {
+export async function postSetGroups(groups: LayoutGroup[], focusedGroup: number, recent: RecentEntry[]): Promise<void> {
   await requestVoid("/api/space/layout", {
     method: "POST",
-    body: { groups, focusedGroup } satisfies LayoutRequestBody,
+    body: { groups, focusedGroup, recent } satisfies LayoutRequestBody,
     fallback: "Saving the layout failed",
   });
 }

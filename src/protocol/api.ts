@@ -646,6 +646,20 @@ export interface LayoutGroup {
   sourceMode?: boolean;
 }
 
+/** A page an editor group showed, by its rooted path or a skill's address,
+ * and when it was last opened, in milliseconds since the epoch. */
+export interface RecentEntry {
+  path: string;
+  type: "file" | "directory";
+  openedAt: number;
+}
+
+export function isRecentEntry(value: unknown): value is RecentEntry {
+  if (!value || typeof value !== "object") return false;
+  const { path, type, openedAt } = value as { path?: unknown; type?: unknown; openedAt?: unknown };
+  return typeof path === "string" && (type === "file" || type === "directory") && Number.isFinite(openedAt);
+}
+
 // Each root records only its exceptions: a space folder starts open, so
 // `collapsedFolders` holds space paths; a library folder starts collapsed, so
 // `expandedFolders` holds `lib:<id>/…` paths. A space whose folds were never
@@ -653,7 +667,8 @@ export interface LayoutGroup {
 // left to right, and `focusedGroup` indexes into them.
 //
 // A bookmark group starts open, so `foldedBookmarkGroups` holds the folded
-// ones, each by its names.
+// ones, each by its names. `recent` lists what the groups have shown, newest
+// first, closed tabs' pages included.
 export interface LayoutResponse {
   collapsedFolders: string[];
   expandedFolders: string[];
@@ -662,6 +677,7 @@ export interface LayoutResponse {
   zoomedFolder?: string;
   groups: LayoutGroup[];
   focusedGroup: number;
+  recent: RecentEntry[];
 }
 
 // ---- /api/space/search: the Search view
@@ -2614,7 +2630,8 @@ export interface SwitchSpaceRequestBody {
 }
 
 // Each folder list, the zoomed folder ("" for the whole space) and the
-// groups may be sent alone; the server writes whichever are present.
+// groups may be sent alone; the server writes whichever are present. The
+// focused group and `recent` go with the groups.
 export interface LayoutRequestBody {
   collapsedFolders?: string[];
   expandedFolders?: string[];
@@ -2622,6 +2639,7 @@ export interface LayoutRequestBody {
   zoomedFolder?: string;
   groups?: LayoutGroup[];
   focusedGroup?: number;
+  recent?: RecentEntry[];
 }
 
 // /api/space: entries, binder order, folder properties

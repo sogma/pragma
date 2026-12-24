@@ -74,14 +74,14 @@ export async function writeFoldedBookmarkGroups(spaceRoot: string, groups: strin
   await layoutStore().setFoldedBookmarkGroups(registered(spaceRoot), groups);
 }
 
-export type GroupState = Pick<LayoutResponse, "groups" | "focusedGroup">;
+export type GroupState = Pick<LayoutResponse, "groups" | "focusedGroup" | "recent">;
 
 /** Groups never saved open the space's root README.md, the page that says
  * what the space is. Groups saved with every tab closed stay empty: that is
  * a choice, not an absence. */
 export async function readLayoutGroups(spaceRoot: string): Promise<GroupState> {
   const id = spaceIdOf(spaceRoot);
-  const { groups, focusedGroup } = id === undefined ? {} : await layoutStore().groups(id);
+  const { groups, focusedGroup, recent = [] } = id === undefined ? {} : await layoutStore().groups(id);
   if (!groups) {
     const readme = namedEntryPath(spaceRoot, "README.md");
     return {
@@ -89,13 +89,18 @@ export async function readLayoutGroups(spaceRoot: string): Promise<GroupState> {
         ? [{ tabs: [{ kind: "document", path: path.basename(readme) }], activeTabIndex: 0 }]
         : [],
       focusedGroup: 0,
+      recent,
     };
   }
-  return { groups, focusedGroup: focusedGroup ?? 0 };
+  return { groups, focusedGroup: focusedGroup ?? 0, recent };
 }
 
-/** Replaces the editor groups: the client always posts every group. */
-export async function writeLayoutGroups(spaceRoot: string, state: GroupState): Promise<void> {
+/** Replaces the editor groups, and the pages they have shown when given: the
+ * client always posts every one. */
+export async function writeLayoutGroups(
+  spaceRoot: string,
+  state: Omit<GroupState, "recent"> & Partial<Pick<GroupState, "recent">>,
+): Promise<void> {
   await layoutStore().setGroups(registered(spaceRoot), state);
 }
 

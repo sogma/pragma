@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import type { ThreadReviewSummary } from "../../../src/protocol/api.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { RecentEntry, ThreadReviewSummary } from "../../../src/protocol/api.ts";
 import type { LibraryRow } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
+import { dayWhen } from "../../../web/lib/dateText.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "../../../web/view/statusbar.ts";
 
-vi.mock("../../../web/core/apiClient.ts", () => ({
+vi.mock("../../../web/core/apiClient.ts", async (original) => ({
+  ...(await original<typeof import("../../../web/core/apiClient.ts")>()),
   fetchLibraries: vi.fn(async () => ({ libraries: [{ id: "footage", label: "Footage" }] })),
 }));
 
@@ -35,6 +37,8 @@ function setup() {
     shortcutFor: () => undefined,
     showNotices: vi.fn(),
     openFolder: vi.fn(),
+    recent: vi.fn((): readonly RecentEntry[] => []),
+    openRecent: vi.fn(),
     contextMenu: menu,
     reviews: createThreadReviews(vi.fn()),
   };
@@ -514,10 +518,108 @@ describe("the status bar's navigation", () => {
     const forward = must<HTMLButtonElement>(".editor-statusbar-forward", statusbar.element);
     expect([back.disabled, forward.disabled]).toEqual([true, true]);
 
-    statusbar.setNavigation({ back: true, forward: false });
+    statusbar.setNavigation({ back: true, forward: false, recent: false });
     expect([back.disabled, forward.disabled]).toEqual([false, true]);
     back.click();
     expect(deps.go).toHaveBeenCalledWith("back");
+  });
+});
+
+describe("the status bar's list of pages opened before", () => {
+  const TODAY = Date.now();
+  const pages: RecentEntry[] = [
+    { path: "projects/harbor/night.fountain", type: "file", openedAt: TODAY },
+    { path: "lib:footage/pier.mp4", type: "file", openedAt: TODAY },
+    { path: "", type: "directory", openedAt: 0 },
+  ];
+
+  function opened() {
+    const { statusbar, deps } = setup();
+    document.body.replaceChildren(statusbar.element);
+    onTestFinished(() => statusbar.dispose());
+    deps.recent.mockReturnValue(pages);
+    statusbar.setPath("projects/harbor/scene.md");
+    statusbar.setNavigation({ back: false, forward: false, recent: true });
+    const button = must<HTMLButtonElement>(".editor-statusbar-recent", statusbar.element);
+    button.click();
+    const list = () => document.querySelector<HTMLElement>(".recent-list");
+    const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".recent-row")];
+    return { statusbar, deps, button, list, rows };
+  }
+
+  it("sits between Back and Forward, disabled with no page to list", () => {
+    const { statusbar, deps } = setup();
+    const nav = must<HTMLElement>(".editor-statusbar-nav", statusbar.element);
+    expect([...nav.children].map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Back",
+      "Recently opened",
+      "Forward",
+    ]);
+    const button = nav.children[1] as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    statusbar.setNavigation({ back: false, forward: false, recent: true });
+    expect(button.disabled).toBe(false);
+    // Its pages gone from the space since: nothing to show.
+    button.click();
+    expect(deps.recent).toHaveBeenCalled();
+    expect(document.querySelector(".recent-list")).toBeNull();
+  });
+
+  it("names each page as the bar does, newest first, a root's top folder by its root", () => {
+    const { rows } = opened();
+    const text = (selector: string) => rows().map((row) => must<HTMLElement>(selector, row).textContent);
+    expect(text(".recent-row-path")).toEqual(["projects/harbor/night.fountain", "Footage/pier.mp4", "Space"]);
+    expect(text(".editor-statusbar-path-name")).toEqual(["night.fountain", "pier.mp4", "Space"]);
+    expect(rows().map((row) => must<HTMLElement>("[data-entry-icon]", row).dataset.entryIcon)).toEqual([
+      "fountain",
+      "video",
+      "space",
+    ]);
+    expect(text(".recent-row-time")).toEqual([dayWhen(TODAY), dayWhen(TODAY), dayWhen(0)]);
+  });
+
+  it("opens a page where the click asks, closing", () => {
+    for (const [init, place] of [
+      [{}, undefined],
+      [{ ctrlKey: true }, "tab"],
+      [{ ctrlKey: true, altKey: true }, "side"],
+    ] as const) {
+      const { deps, button, list, rows } = opened();
+      rows()[1].dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+      expect(deps.openRecent).toHaveBeenCalledExactlyOnceWith(pages[1], place);
+      expect([list(), button.getAttribute("aria-expanded")]).toEqual([null, "false"]);
+    }
+  });
+
+  it("starts the keyboard on the newest page, Up going to older ones, Mod+Enter opening a new tab", () => {
+    const { deps, rows } = opened();
+    const press = (key: string, init: KeyboardEventInit = {}) =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+      );
+    const all = rows();
+    expect(document.activeElement).toBe(all[0]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(all[0]);
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(document.activeElement).toBe(all[2]);
+    press("ArrowUp");
+    press("ArrowDown");
+    expect(document.activeElement).toBe(all[1]);
+    press("Enter", { ctrlKey: true });
+    expect(deps.openRecent).toHaveBeenCalledExactlyOnceWith(pages[1], "tab");
+  });
+
+  it("closes on a second click, and once the bar names another page", () => {
+    const { statusbar, button, list } = opened();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    button.click();
+    expect([list(), button.getAttribute("aria-expanded")]).toEqual([null, "false"]);
+    button.click();
+    expect(list()).not.toBeNull();
+    statusbar.setPath("projects/harbor/night.fountain");
+    expect(list()).toBeNull();
   });
 });
 

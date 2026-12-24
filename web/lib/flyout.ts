@@ -25,6 +25,30 @@ export function positionPopover(popover: HTMLElement, anchor: HTMLElement): void
   popover.style.top = `${top}px`;
 }
 
+/** Where a popover that grows out of a bar at the window's foot stands:
+ * flush on `bar`, over its top border, with `inner`, something in the
+ * popover, in line with `outer`, something in the bar. */
+export interface FlyoutStand {
+  bar: HTMLElement;
+  inner: HTMLElement;
+  outer: HTMLElement;
+}
+
+// Held by its foot, so it grows upward. It keeps within the bar's sides, until
+// a narrow bar would leave it too little to read: it then runs on past the
+// bar's end, and gives up its line only at the window's edge.
+function standPopover(popover: HTMLElement, { bar, inner, outer }: FlyoutStand): void {
+  const rect = bar.getBoundingClientRect();
+  const margin = 8;
+  const readable = 280;
+  const inset = inner.getBoundingClientRect().left - popover.getBoundingClientRect().left;
+  const left = Math.max(rect.left, outer.getBoundingClientRect().left - inset);
+  popover.style.maxWidth = `${Math.max(rect.right - margin - left, readable)}px`;
+  popover.style.maxHeight = `${rect.top - margin}px`;
+  popover.style.left = `${Math.min(left, window.innerWidth - margin - popover.offsetWidth)}px`;
+  popover.style.bottom = `${window.innerHeight - rect.top - bar.clientTop}px`;
+}
+
 // Outside-click and resize dismissal for an anchored flyout, whose own
 // targets `holds` names. The returned teardown removes `el` itself and hands
 // focus back to `anchor` when it was inside.
@@ -106,6 +130,8 @@ export interface FlyoutOptions {
    * anchor stops showing, as when a file opened from the tree takes the
    * anchor's pane. */
   takesSidebarDrops?: boolean;
+  /** It stands on a bar rather than hanging from its anchor. */
+  standsOn?: FlyoutStand;
 }
 
 const inSidebar = (target: Node): boolean => document.getElementById("sidebar")?.contains(target) === true;
@@ -122,7 +148,9 @@ export function openFlyout(
   const opener = stack.findLastIndex((open) => open.element.contains(anchor));
   for (const open of stack.slice(opener + 1).reverse()) open.close();
   document.body.appendChild(element);
-  positionPopover(element, anchor);
+  const place = (): void =>
+    options.standsOn ? standPopover(element, options.standsOn) : positionPopover(element, anchor);
+  place();
 
   const self: OpenFlyout = { anchor, element, close };
   // A popover opened from inside it is part of its use, as its anchor is.
@@ -163,7 +191,7 @@ export function openFlyout(
     onClose?.();
   }
   stack.push(self);
-  return { element, close, reposition: () => positionPopover(element, anchor) };
+  return { element, close, reposition: place };
 }
 
 // The open popovers were opened from inside `host`, as a dialog's folder list

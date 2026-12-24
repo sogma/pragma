@@ -1,0 +1,89 @@
+/* The pages opened before, standing on a status bar over its path: the bar's
+   own fill and edge, so the two read as one box, with nothing between them.
+   The shared flyout places it and caps its size. */
+.recent-list {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  box-sizing: border-box;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-bottom: 0;
+  border-radius: var(--box-radius) var(--box-radius) 0 0;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-menu);
+  /* Never below its foot, where the shadow would draw a line on the bar. */
+  clip-path: inset(-12px -12px 0);
+  animation: recent-list-rise 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes recent-list-rise {
+  from {
+    clip-path: inset(100% -12px 0);
+  }
+}
+
+/* The newest first in the document and lowest on screen, next to the path it
+   came before, which is also where the scroll starts. Older rows fade out
+   under the top edge; the room above the last one keeps it out of the fade. */
+.recent-list-rows {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  box-sizing: border-box;
+  max-height: 240px;
+  padding-top: 16px;
+  scroll-padding-top: 24px;
+  overflow-y: auto;
+  mask: linear-gradient(to bottom, transparent, black 24px);
+}
+
+.recent-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px 0 5px;
+  border: none;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The row under the keys, or under the pointer while they are on none. */
+.recent-row:focus-visible,
+.recent-list-rows:not(:has(> :focus-visible)) > .recent-row:hover {
+  background: var(--bg-menu-hover);
+}
+
+.recent-row:focus-visible {
+  outline: none;
+}
+
+.recent-row > [data-entry-icon] {
+  width: 16px;
+  height: 16px;
+}
+
+/* The bar's path, in a row that opens on a press anywhere. */
+.recent-row-path {
+  flex: 1 1 auto;
+  user-select: none;
+}
+
+.recent-row .editor-statusbar-path-name {
+  color: var(--text-primary);
+}
+
+.recent-row-time {
+  flex: none;
+  padding-inline-start: 20px;
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+}

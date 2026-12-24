@@ -15,8 +15,8 @@
   background: var(--bg-panel);
 }
 
-/* Back and Forward, leftmost, beside the path they move along. The negative
-   margins keep the 24px buttons from growing the bar, and pull the arrow in
+/* Back and Forward, with the pages opened before between them, leftmost,
+   beside the path they move along. The negative margins keep the 24px buttons from growing the bar, and pull the arrow in
    line with the bar's padding. */
 .editor-statusbar-nav {
   flex: 0 0 auto;
@@ -40,6 +40,14 @@
 
 .editor-statusbar-forward::before {
   transform: scaleX(-1);
+}
+
+.editor-statusbar-nav .editor-statusbar-recent::before {
+  mask-image: var(--icon-clock);
+}
+
+.editor-statusbar-recent[aria-expanded="true"] {
+  color: var(--color-accent);
 }
 
 /* Trimmed to the x-height, so align-items centres the lowercase body of the

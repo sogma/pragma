@@ -8,8 +8,8 @@
 // group retargets every command before its own click runs.
 import { foldedRanges, unfoldEffect, unfoldAll as unfoldView } from "@codemirror/language";
 import type { StateEffect } from "@codemirror/state";
-import { isSpaceSkillAddress, isUserSkillAddress } from "../src/protocol/agentsAddress.ts";
-import type { ProposedFileEdit } from "../src/protocol/api.ts";
+import { isSkillAddress, isSpaceSkillAddress, isUserSkillAddress } from "../src/protocol/agentsAddress.ts";
+import type { ProposedFileEdit, RecentEntry } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
 import { isAppletFile, isMarkdownFile } from "../src/protocol/types.ts";
@@ -431,6 +431,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     commit: () => deps.split.set(leftShare),
   });
 
+  // Whether a page opened before is one to open again from `group`'s bar: not
+  // the one it shows, nor one gone from the space since.
+  const reopensIn =
+    (group: EditorGroup) =>
+    ({ path }: RecentEntry): boolean =>
+      path !== tabCopyKey(workspace.activeTabOf(group)) && (isSkillAddress(path) || !spaceTree.listedAsGone(path));
+
   function createParts(group: EditorGroup): GroupParts {
     const element = document.createElement("div");
     element.className = "editor-group";
@@ -471,6 +478,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         openFolder: (path, place) => {
           tabs.focusGroup(group.id);
           void tabs.openFolder(path, place);
+        },
+        recent: () => tabs.recentEntries().filter(reopensIn(group)),
+        openRecent: ({ path, type }, place) => {
+          tabs.focusGroup(group.id);
+          void (type === "directory" ? tabs.openFolder(path, place) : tabs.openEntry(path, { place }));
         },
         contextMenu: deps.contextMenu,
         reviews: deps.reviews,
@@ -1300,8 +1312,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   });
   tabs.onHistoryChange(() => {
     for (const group of workspace.groups()) {
-      const can = { back: tabs.canGo("back", group.id), forward: tabs.canGo("forward", group.id) };
-      parts.get(group.id)?.statusbar.setNavigation(can);
+      parts.get(group.id)?.statusbar.setNavigation({
+        back: tabs.canGo("back", group.id),
+        forward: tabs.canGo("forward", group.id),
+        recent: tabs.recentEntries().some(reopensIn(group)),
+      });
     }
   });
   tabs.onFocus(() => {

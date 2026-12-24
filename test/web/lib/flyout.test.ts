@@ -170,6 +170,41 @@ describe("a popover's place", () => {
   });
 });
 
+describe("a popover standing on a bar", () => {
+  const box = (rect: Partial<DOMRect>) => {
+    const element = document.createElement("div");
+    element.getBoundingClientRect = () => rect as DOMRect;
+    return element;
+  };
+
+  // In jsdom's 1024 by 768 window, the popover drawn at the left edge until
+  // it is placed.
+  function stand(outerLeft: number, sides = { left: 200, right: 900 }) {
+    const bar = box({ ...sides, top: 730 });
+    Object.defineProperty(bar, "clientTop", { value: 1 });
+    const popover = box({ left: 0 });
+    Object.defineProperty(popover, "offsetWidth", { get: () => Number.parseFloat(popover.style.maxWidth) });
+    const inner = box({ left: 40 });
+    const standsOn = { bar, inner, outer: box({ left: outerLeft }) };
+    openFlyout(document.createElement("button"), popover, undefined, { standsOn }).close();
+    const { left, bottom, maxWidth, maxHeight } = popover.style;
+    return { left, bottom, maxWidth, maxHeight };
+  }
+
+  it("covers the bar's top border with its foot, what it holds in line with the bar's own", () => {
+    expect(stand(290)).toEqual({ left: "250px", bottom: "37px", maxWidth: "642px", maxHeight: "722px" });
+  });
+
+  it("never starts left of the bar", () => {
+    expect(stand(210).left).toBe("200px");
+  });
+
+  it("runs past the end of a bar too narrow to read it in, and stays in the window", () => {
+    expect(stand(290, { left: 200, right: 440 })).toMatchObject({ left: "250px", maxWidth: "280px" });
+    expect(stand(874, { left: 784, right: 1024 })).toMatchObject({ left: "736px", maxWidth: "280px" });
+  });
+});
+
 describe("one popover at a time", () => {
   it("closes the open popover when another opens", async () => {
     const first = await setup();

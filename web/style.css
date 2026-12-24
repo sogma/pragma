@@ -131,6 +131,7 @@
 @import "./styles/class.css" layer(components);
 @import "./styles/class-toolbar.css" layer(components);
 @import "./styles/statusbar.css" layer(components);
+@import "./styles/recent-list.css" layer(components);
 @import "./styles/console.css" layer(components);
 @import "./styles/prose.css" layer(components);
 @import "./styles/reading.css" layer(components);

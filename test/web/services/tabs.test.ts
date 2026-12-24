@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { RecentEntry } from "../../../src/protocol/api.ts";
 import {
   type FileResponse,
   type HistoryVersion,
@@ -30,6 +31,7 @@ function noteFile(path: string): TextFileResponse {
 function persisted(
   groups: { tabs: LayoutTab[]; activeTabIndex: number; readingView?: boolean; sourceMode?: boolean }[],
   focusedGroup = 0,
+  recent: RecentEntry[] = [],
 ) {
   return vi.fn(async () => ({
     groups,
@@ -37,6 +39,7 @@ function persisted(
     collapsedFolders: [],
     expandedFolders: [],
     foldedBookmarkGroups: [],
+    recent,
   }));
 }
 
@@ -46,6 +49,8 @@ async function launch(tabs: Tabs): Promise<void> {
   await tabs.restore();
   await tabs.showRestored();
 }
+
+const recentPaths = (tabs: Tabs) => tabs.recentEntries().map(({ path }) => path);
 
 // Files served at once but for `slow`, which answers only once `arrive` is
 // called: a read still under way when the user clicks.
@@ -181,6 +186,7 @@ describe("restore", () => {
         },
       ],
       0,
+      expect.any(Array),
     );
   });
 
@@ -260,6 +266,7 @@ describe("restore", () => {
         },
       ],
       0,
+      expect.any(Array),
     );
   });
 
@@ -500,8 +507,8 @@ describe("a skill's file", () => {
     expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "skill", address: SKILL }]);
     expect(deps.loadFile).toHaveBeenCalledTimes(1);
     expect(log.at(-1)).toBe("mount skill");
-    // Never a recent path: no rooted path names it.
-    expect(tabs.recentPaths()).toEqual(["a.md"]);
+    // Listed by its address, as no rooted path names it.
+    expect(recentPaths(tabs)).toEqual([SKILL, "a.md"]);
     await vi.waitFor(() =>
       expect(vi.mocked(deps.saveGroups).mock.calls.at(-1)?.[0][0].tabs).toEqual([{ kind: "skill", path: SKILL }]),
     );
@@ -647,7 +654,7 @@ describe("a file in the trash", () => {
     expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "trash", name: "gone.md" }]);
     expect(deps.loadFile).toHaveBeenCalledTimes(1);
     expect(log.at(-1)).toBe("mount trash");
-    expect(tabs.recentPaths()).toEqual(["a.md"]);
+    expect(recentPaths(tabs)).toEqual(["a.md"]);
     expect(tabs.openCopies()).toEqual([]);
     await vi.waitFor(() =>
       expect(vi.mocked(deps.saveGroups).mock.calls.at(-1)?.[0][0].tabs).toEqual([{ kind: "empty" }]),
@@ -714,21 +721,79 @@ describe("a file in the trash", () => {
   });
 });
 
-describe("recentPaths", () => {
-  it("starts from the restored tabs, active first, and moves each activation to the front", async () => {
-    const { tabs } = await setup({
-      loadLayout: persisted([
-        {
-          tabs: [{ kind: "document", path: "a.md" }, { kind: "empty" }, { kind: "image", path: "b.png" }],
-          activeTabIndex: 2,
-        },
+describe("recentEntries", () => {
+  const opened = (path: string, openedAt: number, type: RecentEntry["type"] = "file") => ({ path, type, openedAt });
+
+  it("starts from the saved list, a page of a tab not shown keeping the time it was opened", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 5_000 });
+    onTestFinished(() => void vi.useRealTimers());
+    const { tabs, deps } = await setup({
+      loadLayout: persisted(
+        [
+          {
+            tabs: [{ kind: "document", path: "a.md" }, { kind: "empty" }, { kind: "image", path: "b.png" }],
+            activeTabIndex: 2,
+          },
+        ],
+        0,
+        [opened("closed.md", 3_000), opened("b.png", 2_000), opened("a.md", 1_000)],
+      ),
+    });
+    await launch(tabs);
+    expect(tabs.recentEntries()).toEqual([opened("b.png", 5_000), opened("closed.md", 3_000), opened("a.md", 1_000)]);
+
+    vi.setSystemTime(6_000);
+    await tabs.openFolder("notes");
+    await tabs.openEntry("a.md");
+    const now = [
+      opened("a.md", 6_000),
+      opened("notes", 6_000, "directory"),
+      opened("b.png", 5_000),
+      opened("closed.md", 3_000),
+    ];
+    expect(tabs.recentEntries()).toEqual(now);
+    await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.lastCall?.[2]).toEqual(now));
+  });
+
+  it("follows a move and drops a delete, saving either with no tab open there", async () => {
+    const { tabs, deps } = await setup({
+      loadLayout: persisted([], 0, [
+        opened("notes/a.md", 4),
+        opened("notes", 3, "directory"),
+        opened("ideas/a.md", 2),
+        opened("b.md", 1),
       ]),
     });
     await launch(tabs);
-    expect(tabs.recentPaths()).toEqual(["b.png", "a.md"]);
-    await tabs.openEntry("c.md");
-    await tabs.openEntry("a.md");
-    expect(tabs.recentPaths()).toEqual(["a.md", "c.md", "b.png"]);
+    // Onto a page already listed: the two are one page now, opened when the
+    // later of them was.
+    tabs.repath("notes", "ideas");
+    const moved = [opened("ideas/a.md", 4), opened("ideas", 3, "directory"), opened("b.md", 1)];
+    expect(tabs.recentEntries()).toEqual(moved);
+    await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.lastCall?.[2]).toEqual(moved));
+
+    tabs.dropDeleted("ideas");
+    expect(tabs.recentEntries()).toEqual([opened("b.md", 1)]);
+    await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.lastCall?.[2]).toEqual([opened("b.md", 1)]));
+
+    tabs.dropGone(["b.md"]);
+    expect(tabs.recentEntries()).toEqual([]);
+    await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.lastCall?.[2]).toEqual([]));
+  });
+
+  it("keeps the fifty opened last", async () => {
+    const { tabs } = await setup({
+      loadLayout: persisted(
+        [],
+        0,
+        Array.from({ length: 50 }, (_, index) => opened(`${index}.md`, 100 - index)),
+      ),
+    });
+    await launch(tabs);
+    await tabs.openEntry("new.md");
+    expect(recentPaths(tabs)).toHaveLength(50);
+    expect(recentPaths(tabs)[0]).toBe("new.md");
+    expect(recentPaths(tabs).at(-1)).toBe("48.md");
   });
 });
 
@@ -946,6 +1011,7 @@ describe("a version", () => {
         },
       ],
       0,
+      expect.any(Array),
     );
   });
 
@@ -1397,6 +1463,7 @@ describe("listChanged", () => {
         },
       ],
       0,
+      expect.any(Array),
     );
   });
 
@@ -1436,6 +1503,7 @@ describe("reading view", () => {
     expect(deps.saveGroups).toHaveBeenCalledWith(
       [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView: true, sourceMode: false }],
       0,
+      expect.any(Array),
     );
     tabs.setReadingView(GROUP, true);
     expect(deps.saveGroups).toHaveBeenCalledTimes(1);
@@ -1457,6 +1525,7 @@ describe("reading view", () => {
     const saved = (readingView: boolean) => [
       [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView, sourceMode: false }],
       0,
+      [],
     ];
     tabs.setReadingView(GROUP, true);
     tabs.setReadingView(GROUP, false);
@@ -1487,6 +1556,7 @@ describe("Source mode", () => {
     expect(deps.saveGroups).toHaveBeenCalledWith(
       [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView: false, sourceMode: true }],
       0,
+      expect.any(Array),
     );
     tabs.setSourceMode(GROUP, true);
     expect(deps.saveGroups).toHaveBeenCalledTimes(1);
@@ -1927,6 +1997,7 @@ describe("two groups", () => {
         { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0, readingView: false, sourceMode: false },
       ],
       1,
+      expect.any(Array),
     );
   });
 

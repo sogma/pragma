@@ -8,7 +8,7 @@
 // down (the group's title bar) has to go before the next pane can re-mount it.
 
 import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
-import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
+import { type RecentEntry, readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile, isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
@@ -29,6 +29,7 @@ import {
 import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
 import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
+import { withMoved, withOpened, withoutGone } from "../core/recentEntries.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
 import type { EditorGroup } from "../core/workspace.ts";
 import * as workspace from "../core/workspace.ts";
@@ -109,9 +110,9 @@ export interface Tabs {
    * read costs nothing and cannot go stale the way a stored copy does when a
    * move re-points the tab. */
   activeDocument(groupId?: string): DocumentModel | undefined;
-  /** Paths most recently shown, newest first: every tab restored at launch,
-   * then each activation and focus since. Held for the session only. */
-  recentPaths(): readonly string[];
+  /** The pages shown, newest first, those of closed tabs and of earlier
+   * sessions included. One may have gone from the space since. */
+  recentEntries(): readonly RecentEntry[];
   /** Gives `groupId` focus — a click inside it, say. */
   focusGroup(groupId: string): void;
   /** Puts the group in or out of reading view, saved with its tabs. */
@@ -336,7 +337,6 @@ const MAX_GROUPS = 2;
 // on disk: a place goes out at most this often, or sooner with any other
 // save of the tabs, which carries every place.
 const PLACE_SAVE_MS = 5_000;
-const MAX_RECENT = 50;
 
 export function createTabs(deps: TabsDeps): Tabs {
   const activateListeners = new Set<(group: EditorGroup, tab: Tab) => void>();
@@ -387,7 +387,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       readingView: group.readingView,
       sourceMode: group.sourceMode,
     }));
-    return deps.saveGroups(saved, groups.indexOf(workspace.focusedGroup()));
+    return deps.saveGroups(saved, groups.indexOf(workspace.focusedGroup()), [...recent]);
   });
 
   function placeChanged(): void {
@@ -412,14 +412,17 @@ export function createTabs(deps: TabsDeps): Tabs {
     for (const listener of historyListeners) listener();
   }
 
-  const recent: string[] = [];
+  let recent: readonly RecentEntry[] = [];
   function remember(tab: Tab): void {
-    const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+    const path = isCarriedTab(tab) ? undefined : tabCopyKey(tab);
     if (path === undefined) return;
-    const index = recent.indexOf(path);
-    if (index !== -1) recent.splice(index, 1);
-    recent.unshift(path);
-    recent.length = Math.min(recent.length, MAX_RECENT);
+    recent = withOpened(recent, { path, type: tab.kind === "gallery" ? "directory" : "file", openedAt: Date.now() });
+  }
+
+  function forget(gone: (path: string) => boolean): boolean {
+    const before = recent;
+    recent = withoutGone(recent, gone);
+    return recent !== before;
   }
 
   function announce(group: EditorGroup, tab: Tab): void {
@@ -1081,7 +1084,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     },
     activePath,
     activeDocument,
-    recentPaths: () => recent,
+    recentEntries: () => recent,
     focusGroup,
     listChanged,
     placeChanged,
@@ -1287,8 +1290,11 @@ export function createTabs(deps: TabsDeps): Tabs {
           return { ...tab, path };
         });
       }
+      const before = recent;
+      recent = withMoved(recent, rename);
       rewriteHistories((history) => repathed(history, rename));
       if (changed) listChanged();
+      else if (recent !== before) saveGroups();
       return changed;
     },
 
@@ -1304,6 +1310,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     dropGone(paths) {
       if (paths.length === 0) return;
       const gone = new Set(paths);
+      const forgot = forget((path) => gone.has(path));
       let anyAffected = false;
       for (const group of workspace.groups()) {
         const affected = emptyTabs(group, (tab) => gone.has(tabCopyKey(tab) ?? ""));
@@ -1312,6 +1319,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       }
       rewriteHistories((history, tab) => pruned(history, tab, (place) => !gone.has(tabCopyKey(place) ?? "")));
       if (anyAffected) listChanged();
+      else if (forgot) saveGroups();
     },
 
     // Every tab that pointed at a deleted entry, or at anything inside a
@@ -1321,6 +1329,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     // A group's active one lands on the parent folder's gallery instead, so
     // the editor stays near where the user was.
     dropDeleted(path) {
+      const forgot = forget((opened) => under(opened, path));
       let anyAffected = false;
       const landing: EditorGroup[] = [];
       for (const group of workspace.groups()) {
@@ -1334,6 +1343,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       for (const group of landing)
         void (isSkillAddress(path) ? renderActive(group) : openFolderIn(group, dirnameOf(path)));
       if (anyAffected) listChanged();
+      else if (forgot) saveGroups();
     },
 
     openEntry: (filePath, options) => openEntry(filePath, options),
@@ -1418,12 +1428,13 @@ export function createTabs(deps: TabsDeps): Tabs {
     // least one" rule close follows. A group none of whose tabs restore is
     // dropped, as closing its last tab would have.
     async restore() {
-      let persisted: { groups: LayoutGroup[]; focusedGroup: number };
+      let persisted: { groups: LayoutGroup[]; focusedGroup: number; recent: RecentEntry[] };
       try {
         persisted = await deps.loadLayout();
       } catch {
-        persisted = { groups: [], focusedGroup: 0 };
+        persisted = { groups: [], focusedGroup: 0, recent: [] };
       }
+      recent = persisted.recent;
 
       const restored: RestoredGroup[] = [];
       const saved = Array.isArray(persisted.groups) ? persisted.groups.slice(0, MAX_GROUPS) : [];
@@ -1472,7 +1483,6 @@ export function createTabs(deps: TabsDeps): Tabs {
           )
         ];
       workspace.setFocusedGroup(focused.id);
-      for (const group of groups) for (const tab of [...group.tabs].reverse()) remember(tab);
       // The focused group shows last, so what follows the focus settles on it.
       launched = [...groups.filter((group) => group !== focused), focused].map((group) => ({
         group,

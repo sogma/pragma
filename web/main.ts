@@ -737,7 +737,7 @@ async function main(): Promise<void> {
     contextMenu,
     context: commandContext,
     files: spaceTree.offeredFiles,
-    recentPaths: () => tabs.recentPaths(),
+    recentPaths: () => tabs.recentEntries().map(({ path }) => path),
     openPath: (path, place) => void tabs.openSpacePath(path, { place }),
   });
   registerShowInFolder(window.pragmaElectron, { commands, menus });

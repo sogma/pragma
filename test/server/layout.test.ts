@@ -84,7 +84,7 @@ describe("folder state", () => {
     await writeFolderState(root, { collapsedFolders: ["a"], expandedFolders: ["lib:footage/stills"] });
     const two = { tabs: [{ kind: "image" as const, path: "a.png" }, { kind: "empty" as const }], activeTabIndex: 1 };
     await writeLayoutGroups(root, { groups: [one, two], focusedGroup: 1 });
-    expect(await readLayoutGroups(root)).toEqual({ groups: [one, two], focusedGroup: 1 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [one, two], focusedGroup: 1, recent: [] });
     expect(await readFolderState(root)).toEqual({ collapsedFolders: ["a"], expandedFolders: ["lib:footage/stills"] });
   });
 });
@@ -143,27 +143,27 @@ describe("groups", () => {
   // README through this rule rather than through a shipped file.
   it("opens the template space on its README", async () => {
     const template = fileURLToPath(new URL("../../templates/space", import.meta.url));
-    expect(await readLayoutGroups(template)).toEqual({ groups: [readme], focusedGroup: 0 });
+    expect(await readLayoutGroups(template)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
   });
 
   it("opens a space whose groups were never saved on its README, even with folder lists saved", async () => {
     const root = space();
     await writeFile(path.join(root, "README.md"), "# Mine\n");
-    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
 
     await writeFolderState(root, { collapsedFolders: ["a"] });
-    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
   });
 
   it("reads no groups from a space with no README and no saved groups", async () => {
-    expect(await readLayoutGroups(space())).toEqual({ groups: [], focusedGroup: 0 });
+    expect(await readLayoutGroups(space())).toEqual({ groups: [], focusedGroup: 0, recent: [] });
   });
 
   it("keeps groups saved with every tab closed empty, README or not", async () => {
     const root = space();
     await writeFile(path.join(root, "README.md"), "# Mine\n");
     await writeLayoutGroups(root, { groups: [], focusedGroup: 0 });
-    expect(await readLayoutGroups(root)).toEqual({ groups: [], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [], focusedGroup: 0, recent: [] });
   });
 
   // A file in a shape no reader knows restores nothing, and the next write
@@ -173,7 +173,7 @@ describe("groups", () => {
     const file = layoutFile(root);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ collapsedFolders: ["a"], tabs: [{ kind: "empty" }], activeTabIndex: 0 }));
-    expect(await readLayoutGroups(root)).toEqual({ groups: [], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [], focusedGroup: 0, recent: [] });
 
     await writeFolderState(root, { collapsedFolders: ["b"] });
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ collapsedFolders: ["b"] });
@@ -223,12 +223,12 @@ describe("where the layout lives", () => {
 });
 
 describe("the layout route", () => {
-  async function post(root: string, groups: unknown[]): Promise<number> {
+  async function post(root: string, groups: unknown[], recent?: unknown): Promise<number> {
     const routes = spaceRoutes(createServedSpace(root), { ownMachine: true });
     const response = await routes().request("/api/space/layout", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ groups, focusedGroup: 0 }),
+      body: JSON.stringify({ groups, focusedGroup: 0, recent }),
     });
     return response.status;
   }
@@ -244,11 +244,11 @@ describe("the layout route", () => {
     const root = space();
     const group = { ...readme, readingView: false, sourceMode: true };
     expect(await post(root, [group])).toBe(204);
-    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0, recent: [] });
 
     expect(await post(root, [{ ...readme, sourceMode: "yes" }])).toBe(400);
     expect(await post(root, [{ ...readme, readingView: 1 }])).toBe(400);
-    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0, recent: [] });
   });
 
   it("keeps a document tab's place, and refuses one that isn't a line and a caret", async () => {
@@ -256,7 +256,7 @@ describe("the layout route", () => {
     const tab = { kind: "document", path: "README.md", place: { line: 12.5, caret: { line: 14, column: 3 } } };
     const placed = { tabs: [tab], activeTabIndex: 0 };
     expect(await post(root, [placed])).toBe(204);
-    expect(await readLayoutGroups(root)).toEqual({ groups: [placed], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [placed], focusedGroup: 0, recent: [] });
 
     for (const place of [
       { line: "12" },
@@ -266,14 +266,41 @@ describe("the layout route", () => {
     ]) {
       expect(await post(root, [{ tabs: [{ ...tab, place }], activeTabIndex: 0 }])).toBe(400);
     }
-    expect(await readLayoutGroups(root)).toEqual({ groups: [placed], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [placed], focusedGroup: 0, recent: [] });
+  });
+
+  it("keeps the pages opened, across a save without them, and refuses a list of anything else", async () => {
+    const root = space();
+    const recent = [
+      { path: "notes", type: "directory", openedAt: 2 },
+      { path: "a.md", type: "file", openedAt: 1 },
+    ];
+    expect(await post(root, [readme], recent)).toBe(204);
+    expect(await post(root, [readme])).toBe(204);
+    expect((await readLayoutGroups(root)).recent).toEqual(recent);
+
+    const [page] = recent;
+    for (const wrong of [{ ...page, path: 3 }, { ...page, type: "folder" }, { ...page, openedAt: "2" }, null]) {
+      expect(await post(root, [readme], [page, wrong])).toBe(400);
+    }
+    expect(await post(root, [readme], {})).toBe(400);
+    expect((await readLayoutGroups(root)).recent).toEqual(recent);
+  });
+
+  it("drops a saved page that doesn't read as one, keeping the rest", async () => {
+    const root = space();
+    const file = layoutFile(root);
+    const page = { path: "a.md", type: "file", openedAt: 1 };
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ groups: [], recent: ["a.md", page, { path: "b.md" }] }));
+    expect((await readLayoutGroups(root)).recent).toEqual([page]);
   });
 
   it("keeps a LUT's tab", async () => {
     const root = space();
     const group = { tabs: [{ kind: "lut", path: "looks/print.cube" }], activeTabIndex: 0 };
     expect(await post(root, [group])).toBe(204);
-    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [group], focusedGroup: 0, recent: [] });
   });
 
   it("keeps a Flow tab's view, and refuses one that isn't an offset and a zoom", async () => {
@@ -281,7 +308,7 @@ describe("the layout route", () => {
     const tab = { kind: "flow", path: "a.flow.html", viewport: { x: -120, y: 40.5, zoom: 0.75 } };
     const viewed = { tabs: [tab], activeTabIndex: 0 };
     expect(await post(root, [viewed])).toBe(204);
-    expect(await readLayoutGroups(root)).toEqual({ groups: [viewed], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [viewed], focusedGroup: 0, recent: [] });
 
     for (const viewport of [
       { x: "0", y: 0, zoom: 1 },
@@ -292,7 +319,7 @@ describe("the layout route", () => {
     ]) {
       expect(await post(root, [{ tabs: [{ ...tab, viewport }], activeTabIndex: 0 }])).toBe(400);
     }
-    expect(await readLayoutGroups(root)).toEqual({ groups: [viewed], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [viewed], focusedGroup: 0, recent: [] });
   });
 });
 
@@ -326,7 +353,7 @@ describe("the zoomed folder", () => {
     await writeLayoutGroups(root, { groups: [readme], focusedGroup: 0 });
     await writeFolderState(root, { collapsedFolders: [] });
     expect(await readZoomedFolder(root)).toBe("a");
-    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0 });
+    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
     expect(await readFolderState(root)).toEqual({ collapsedFolders: [], expandedFolders: [] });
   });
 
