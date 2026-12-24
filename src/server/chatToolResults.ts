@@ -1,5 +1,6 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from "ai";
 import { characterBoundary } from "./chatAttachments.ts";
+import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
 // Compact search results can fit many hits below the usual threshold.
 // Keep short answers where a reference would cost about as much.
@@ -19,11 +20,31 @@ const READS = new Set([
   "read_generations",
 ]);
 
+const readKey = (name: string, input: unknown) => JSON.stringify([name, input]);
+
+// Only the exact whole-file calls can refer to an attachment. A range or
+// section can happen to have the same text without being a whole read.
+export function createAttachedReads(current?: string) {
+  const results = new Map<string, string>();
+  return {
+    results,
+    remember(path: string, text: string, whole: string | undefined) {
+      if (text !== whole || text.length > ATTACHED_TEXT_CHARS) return;
+      results.set(readKey("read_space_file", { path }), text);
+      if (path === current) results.set(readKey("read_current_document", {}), text);
+    },
+  };
+}
+
 // Every read must run to check access and record the revision for edits.
 // Compare the SDK's original results, since the outgoing prompt can already
 // contain references. Only shorten the newest results so the earlier text
 // stays available to the model and the provider can reuse the prefix.
-export function compactToolResults(messages: ModelMessage[], responses: readonly ModelMessage[]): ModelMessage[] {
+export function compactToolResults(
+  messages: ModelMessage[],
+  responses: readonly ModelMessage[],
+  attached?: ReadonlyMap<string, string>,
+): ModelMessage[] {
   const last = messages.at(-1);
   if (last?.role !== "tool") return messages;
   const largeRead = last.content.some(
@@ -41,11 +62,11 @@ export function compactToolResults(messages: ModelMessage[], responses: readonly
   function record(part: ToolResultPart) {
     const call = calls.get(part.toolCallId);
     if (call?.toolName !== part.toolName) return;
-    const key = JSON.stringify([call.toolName, call.input]);
+    const key = readKey(call.toolName, call.input);
     const previous = latest.get(key);
     if (part.output.type === "text") latest.set(key, part.output.value);
     else latest.delete(key);
-    return previous;
+    return { key, previous };
   }
 
   for (const message of responses.slice(0, -1)) {
@@ -63,15 +84,14 @@ export function compactToolResults(messages: ModelMessage[], responses: readonly
 
   const content = last.content.map((part) => {
     if (part.type !== "tool-result") return part;
-    const previous = record(part);
-    if (
-      part.output.type !== "text" ||
-      part.output.value.length < minRepeatChars(part.toolName) ||
-      previous !== part.output.value
-    ) {
-      return part;
-    }
-    const value = `Same text as the last full response to ${part.toolName} with these arguments.`;
+    const read = record(part);
+    if (!read || part.output.type !== "text" || part.output.value.length < minRepeatChars(part.toolName)) return part;
+    // No full tool response was shown if every call matched the attachment.
+    const inMessage = attached?.get(read.key) === part.output.value;
+    if (!inMessage && read.previous !== part.output.value) return part;
+    const value = inMessage
+      ? "Same text as the complete attachment for this file in the user's message."
+      : `Same text as the last full response to ${part.toolName} with these arguments.`;
     return { ...part, output: { ...part.output, value } };
   });
   return [...messages.slice(0, -1), { ...last, content }];

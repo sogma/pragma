@@ -2775,6 +2775,59 @@ describe("runChatOn", () => {
   // What the user added to a turn is in its message before the model
   // starts, so it never has to choose to read it.
   describe("what the user attached", () => {
+    it("refers every identical whole read to this turn's attachment and bases edits on the latest read", async () => {
+      const original = `## Scene\n${"Low tide. ".repeat(160)}June.`;
+      const changed = original.replace("June", "July");
+      await writeFile(notePath, original);
+      await writeFile(path.join(spaceRoot, "other.md"), original);
+      const current = { toolCall: { name: "read_current_document", input: {} } };
+      const read = (path: string, input = {}) => ({ toolCall: { name: "read_space_file", input: { path, ...input } } });
+      const model = scripted([
+        read("note.md"),
+        read("note.md"),
+        current,
+        read("note.md", { startLine: 1 }),
+        read("note.md", { section: "Scene" }),
+        read("other.md"),
+        { ...current, before: () => writeFile(notePath, changed) },
+        { toolCall: { name: "edit_current_document", input: { newContent: "August." } } },
+        { text: "Done." },
+      ]);
+      const activity = trackActivity();
+      const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Revise it.", {
+        attached: [{ path: "note.md" }],
+        activity,
+      });
+      expect(model.doStreamCalls[0].prompt.at(-1)?.content).toEqual([
+        { type: "text", text: expect.stringContaining(original) },
+      ]);
+      for (const step of [1, 2, 3]) {
+        expect(toolOutput(model, step)).toMatch(/same text.*attachment/i);
+        expect(toolOutput(model, step).length).toBeLessThan(150);
+      }
+      for (const step of [4, 5, 6]) expect(toolOutput(model, step)).toBe(original);
+      expect(toolOutput(model, 7)).toBe(changed);
+      expect(activity.read).toHaveBeenCalledTimes(7);
+      expect(result.changes).toMatchObject([{ kind: "edit", before: changed, revision: revisionOf(changed) }]);
+    });
+
+    it("only refers back to a file that fit completely in the message", async () => {
+      const exact = "x".repeat(ATTACHED_TEXT_CHARS);
+      const longer = `${exact}Required ending.`;
+      await writeFile(notePath, exact);
+      await writeFile(path.join(spaceRoot, "long.md"), longer);
+      const model = scripted([
+        { toolCall: { name: "read_space_file", input: { path: "note.md" } } },
+        { toolCall: { name: "read_space_file", input: { path: "long.md" } } },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Check the ending.", {
+        attached: [{ path: "note.md" }, { path: "long.md" }],
+      });
+      expect(toolOutput(model, 1)).toMatch(/same text.*attachment/i);
+      expect(toolOutput(model, 2)).toBe(longer);
+    });
+
     it("gives inventories the attached folder's allowance and continues in the same order", async () => {
       const folder = "Reports";
       const dir = path.join(spaceRoot, folder);
@@ -3914,6 +3967,23 @@ describe("runChatOn", () => {
       await runChatOn(model, spaceRoot, { view: "none" }, [], "read the notes");
 
       expect(toolOutput(model, 1)).toBe(`There's no file at ${NOTE} in the space.`);
+    });
+
+    it("checks library access again before referring to an attached document", async () => {
+      give("read-only");
+      await writeFile(path.join(library, "day 1", "notes.md"), "A long tunnel shot. ".repeat(100));
+      const read = { name: "read_space_file", input: { path: NOTE } };
+      const current = { name: "read_current_document", input: {} };
+      const model = scripted([
+        { toolCall: read },
+        { toolCall: current },
+        { toolCall: read, before: async () => give("none") },
+        { toolCall: current },
+        { text: "Done." },
+      ]);
+      await runChatOn(model, spaceRoot, openNote(), [], "Check the notes.", { attached: [{ path: NOTE }] });
+      for (const step of [1, 2]) expect(toolOutput(model, step)).toMatch(/same text.*attachment/i);
+      for (const step of [3, 4]) expect(toolOutput(model, step)).toBe(`There's no file at ${NOTE} in the space.`);
     });
 
     it("reads an open note in a library it may only read, and offers no edit to it", async () => {

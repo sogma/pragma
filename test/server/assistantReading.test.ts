@@ -262,6 +262,33 @@ describe("finding and reading files", () => {
     expect(fixture.backend.working().readText(plan)).toBe("Final draft.");
   });
 
+  it("compares with the attached draft while rechecking staged changes and access", async () => {
+    const fixture = await assistantFixture();
+    const draft = "First scene. ".repeat(150);
+    const revision = "Final scene. ".repeat(150);
+    await fixture.stage(plan, draft);
+    const { answers } = await ask(
+      fixture,
+      [
+        readFile(plan),
+        editFile(plan, revision),
+        readFile(plan),
+        {
+          ...readFile(plan),
+          before: () => {
+            fixture.grants.current = undefined;
+          },
+        },
+      ],
+      { attached: [{ path: plan }] },
+    );
+    expect(answers[0]).toMatch(/same text.*attachment/i);
+    expect(answers[1]).toContain("Staged");
+    expect(answers[2]).toBe(revision);
+    expect(answers[3]).toContain("Request refused (denied)");
+    expect(fixture.activity.read).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses every read once the thread is out of reach, or may no longer read the whole space", async () => {
     for (const left of [undefined, { read: ["Notes"], edit: ["Notes"] }]) {
       const original = "kept draft. ".repeat(400);

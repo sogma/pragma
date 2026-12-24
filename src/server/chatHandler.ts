@@ -90,7 +90,7 @@ import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex, text
 import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
-import { compactToolResults, previewMcpResults } from "./chatToolResults.ts";
+import { compactToolResults, createAttachedReads, previewMcpResults } from "./chatToolResults.ts";
 import { chatToolSelection } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -1304,6 +1304,7 @@ export async function runChatOn(
     });
   }
 
+  const attachedDocuments = createAttachedReads(shown.view === "document" ? addressOf(spaceRoot, shown) : undefined);
   const attachedReads = {
     spaceRoot,
     linkTo,
@@ -1440,6 +1441,10 @@ export async function runChatOn(
     context.view === "document" || isPaneBackedView(context) ? await isPrivateFile(context.filePath) : false;
 
   const documentTools: ToolSet = {};
+  const closedLibraryFile = (path: string) =>
+    isLibraryPath(path) && isClosedLibraryPath(spaceRoot, path)
+      ? `There's no file at ${path} in the space.`
+      : undefined;
   const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
   // Whether the open document's own tools may change it: a library the
   // assistant may only read keeps them to reading.
@@ -1458,6 +1463,8 @@ export async function runChatOn(
       // fs read, so this stays safe even if the tool-omission gate above this
       // block ever changes; see docs/architecture.md's Privacy section.
       execute: async ({ startLine, endLine }) => {
+        const closed = closedLibraryFile(relativePath);
+        if (closed) return closed;
         if (startLine !== undefined && endLine !== undefined && endLine < startLine) {
           return "endLine must be at least startLine.";
         }
@@ -1628,6 +1635,8 @@ export async function runChatOn(
       ...each,
       run: async (input: Record<string, unknown>) => {
         const written = String(input.path ?? "").trim();
+        const closed = closedLibraryFile(written);
+        if (closed) return closed;
         if (hasLineBounds(input)) {
           return isSkillAddress(written) ? "Read skill files with path only." : each.run(input);
         }
@@ -2149,7 +2158,12 @@ export async function runChatOn(
   const added = await readAttached(attached, {
     ...attachedReads,
     closed: (address) => assistantAccessOf(libraries, address) === "none",
-    read: async (path) => (await readTool?.run({ path })) ?? "",
+    read: async (path) => {
+      const took = reader.taken().length;
+      const text = (await readTool?.run({ path })) ?? "";
+      attachedDocuments.remember(path, text, reader.taken()[took]?.content);
+      return text;
+    },
     list: (folder) => reader.list(folder),
     viewing: (run) => run(),
     looks,
@@ -2310,9 +2324,10 @@ export async function runChatOn(
         viewing,
         waitingRules,
       }) => {
-        const readWith = (name: string, input: Record<string, unknown>) => {
+        const readWith = async (name: string, input: Record<string, unknown>, attaching = false) => {
           const written = String(input.path ?? "").trim();
-          return consult(async () => {
+          let document: string | undefined;
+          const answer = await consult(async () => {
             const waiting = name === "read_space_file" ? waitingRules(written) : undefined;
             if (
               name === "read_space_file" &&
@@ -2328,8 +2343,12 @@ export async function runChatOn(
             if (skill) return skill;
             const { reader, tools } = readers();
             const text = await runReaderTool(tools, name, input);
-            return { text, whole: reader.taken().find((file) => file.section === undefined) };
+            const whole = reader.taken().find((file) => file.section === undefined);
+            document = whole?.content;
+            return { text, whole };
           });
+          if (attaching) attachedDocuments.remember(written, answer, document);
+          return answer;
         };
         // A skill the user named was read before the turn could count it as
         // read whole, which an edit to it needs.
@@ -2362,7 +2381,7 @@ export async function runChatOn(
         const added = await readAttached(attached, {
           ...attachedReads,
           closed: (address) => assistantAccessOf(libraries(), address) === "none",
-          read: (path) => readWith("read_space_file", { path }),
+          read: (path) => readWith("read_space_file", { path }, true),
           list: (folder) => consult(async () => ({ text: await readerFor(libraries()).list(folder) })),
           viewing,
           looks: pictures,
@@ -2508,7 +2527,7 @@ export async function runChatOn(
       // An override carries forward, so each image is added once.
       prepareStep: ({ messages, responseMessages, stepNumber, steps }) => {
         const canRead = stepNumber < MAX_CHAT_STEPS - 1;
-        const compact = compactToolResults(messages, responseMessages);
+        const compact = compactToolResults(messages, responseMessages, attachedDocuments.results);
         // A new preview on the last step would leave no way to read its middle.
         const stepMessages = canRead ? previewMcpResults(compact, mcp.tools, results) : compact;
         const images = imagesForNextStep;
