@@ -1,10 +1,11 @@
 // The Magic wand tool on a canvas: its press, which a drag sideways gives
 // another tolerance, and its settings in the Controls tab, which take the last
-// press again. It reads the canvas as saved, drawn whole, so every layer that
-// shows counts, with its effects and blends.
+// press again. It reads the selected layer alone, as saved and with its own
+// adjustments, effects and mask: what lies above or beneath it never counts.
 import { type AreaPoint, movedArea } from "../../src/protocol/canvasArea.ts";
+import { type LayerSpot, sameSpot } from "../core/canvasLayerTree.ts";
 import type { Setting } from "../services/settings.ts";
-import { joined, movedSelection, selectionOf } from "./areaParts.ts";
+import { type LayerPress, movedSelection } from "./areaParts.ts";
 import type { AreaTaking, CanvasArea } from "./canvasArea.ts";
 import { el } from "./dom.ts";
 import { createSliderRow } from "./sliderRow.ts";
@@ -15,20 +16,22 @@ import type { WandLook } from "./wandTaker.ts";
 
 /** What the wand asks of the canvas pane. */
 export interface CanvasWandView {
-  area: Pick<CanvasArea, "take" | "retake" | "clear">;
+  area: Pick<CanvasArea, "selected" | "take" | "retake" | "clear">;
   /** What is selected next is an Undo step of its own, though the press it
    * answers may be some time ago. */
   begin(): void;
   /** The canvas shown, by space path; none while it can't be read. */
   shown(): string | undefined;
   size(): { width: number; height: number };
-  hasLayers(): boolean;
+  /** The selected layer, where it shows something of its own to read. */
+  layer(): LayerSpot | undefined;
+  /** Where the layer a spot names is now; none for one gone. */
+  find(spot: LayerSpot): readonly number[] | undefined;
   toCanvas(clientX: number, clientY: number): AreaPoint;
   /** How far the canvas has moved all its layers since it was opened. */
   origin(): AreaPoint;
   /** Writes what is still unsaved, and gives the revision on disk. */
   save(): Promise<string>;
-  picture(path: string, revision: string): Promise<Blob>;
   announce(text: string): void;
   /** What the status bar says of it changed. */
   changed(): void;
@@ -37,7 +40,12 @@ export interface CanvasWandView {
 export interface CanvasWandDeps {
   settings: Setting<WandLook>;
   reader(): WandReader;
+  /** The layer at the place `at` of the canvas saved at `revision`, alone. */
+  picture(path: string, revision: string, at: readonly number[]): Promise<Blob>;
 }
+
+/** What the status bar says while there is nothing for the wand to read. */
+export const WAND_NEEDS_LAYER = "Select a layer that shows something";
 
 export interface CanvasWand {
   /** Its settings, for the Controls tab. */
@@ -45,12 +53,12 @@ export interface CanvasWand {
   /** The tolerance beside the pointer while a drag sets it, for the stage. */
   readonly tip: HTMLElement;
   press(event: PointerEvent): void;
-  /** Whether it is the tool picked. Picked, it reads the canvas ahead of the
-   * first press, and again as the canvas changes. */
+  /** Whether it is the tool picked. Picked, it reads the selected layer ahead
+   * of the first press, and again as that or the canvas changes. */
   pick(on: boolean): void;
-  /** The canvas changed. */
+  /** The canvas changed, or another layer was selected. */
   update(): void;
-  /** It waits for the canvas's picture. */
+  /** It waits for the layer's picture. */
   reading(): boolean;
   dispose(): void;
 }
@@ -61,7 +69,7 @@ const SLOP = 3;
 const PER_STEP = 2;
 // How long the settings rest before the last press is taken in full.
 const SETTLE_MS = 140;
-// How long the canvas rests before it is read ahead of a press.
+// How long the canvas and what is selected rest before a read ahead of a press.
 const AHEAD_MS = 300;
 // A picture read ahead is there sooner than this.
 const SAID_MS = 150;
@@ -88,16 +96,20 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
   let reading = false;
   let disposed = false;
 
-  // ---- Reading the canvas ----
+  // ---- Reading the layer ----
 
-  // Asked again where an edit read ahead took its place meanwhile.
-  async function read(): Promise<WandReader> {
+  // Asked again where an edit read ahead took its place meanwhile. A place
+  // means nothing without its revision, so the layer is looked up once saved.
+  async function read(layer: LayerSpot): Promise<WandReader> {
     for (;;) {
       const path = view.shown();
       if (path === undefined) throw new Error("No canvas is open.");
       const revision = await view.save();
+      const at = view.find(layer);
+      if (!at) throw new Error("The layer is gone.");
       reader ??= deps.reader();
-      if (await reader.read(`${path}\n${revision}`, view.size(), () => view.picture(path, revision))) return reader;
+      const key = `${path}\n${revision}\n${at.join(".")}`;
+      if (await reader.read(key, view.size(), () => deps.picture(path, revision, at))) return reader;
     }
   }
 
@@ -107,7 +119,8 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     if (!picked || disposed) return;
     ahead = window.setTimeout(() => {
       // A press reads for itself, and says so when that fails.
-      if (under === 0 && view.shown() !== undefined && view.hasLayers()) read().catch(() => {});
+      const layer = view.layer();
+      if (under === 0 && view.shown() !== undefined && layer) read(layer).catch(() => {});
     }, after);
   }
 
@@ -116,7 +129,7 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
   // Each one waits for the one before to finish, and joins what that left.
   let last: Promise<void> = Promise.resolve();
   let under = 0;
-  function queue(start: () => { taking: AreaTaking; at: AreaPoint } | undefined, course: Course): Promise<void> {
+  function queue(start: () => { taking: AreaTaking; at: LayerPress } | undefined, course: Course): Promise<void> {
     under++;
     last = last.then(async () => {
       const begun = disposed ? undefined : start();
@@ -125,7 +138,7 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
       } catch {
         if (begun?.taking.over === false) {
           begun.taking.drop();
-          view.announce("The wand couldn't read the canvas. Try again.");
+          view.announce("The wand couldn't read the layer. Try again.");
         }
       } finally {
         under--;
@@ -134,11 +147,11 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     return last;
   }
 
-  async function run(taking: AreaTaking, at: AreaPoint, course: Course): Promise<void> {
+  async function run(taking: AreaTaking, at: LayerPress, course: Course): Promise<void> {
     const from = view.origin();
     // The canvas may move all its layers while the wand is at it.
     const since = () => ({ x: view.origin().x - from.x, y: view.origin().y - from.y });
-    const wand = await readSaid();
+    const wand = await readSaid(at.layer);
     if (taking.over) return;
     await wand.press({ at, parts: taking.parts, takes: taking.takes });
     let shown: WandLook | undefined;
@@ -160,10 +173,10 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     taking.end(area && movedSelection(area, since()));
   }
 
-  async function readSaid(): Promise<WandReader> {
+  async function readSaid(layer: LayerSpot): Promise<WandReader> {
     const said = window.setTimeout(() => say(true), SAID_MS);
     try {
-      return await read();
+      return await read(layer);
     } finally {
       window.clearTimeout(said);
       say(false);
@@ -196,6 +209,8 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     settle();
     asked = undefined;
     const at = view.toCanvas(event.clientX, event.clientY);
+    // Another may be selected by the time the press before this one is done.
+    const layer = view.layer();
     const start = settings.get().tolerance;
     let tolerance = start;
     let dragged = false;
@@ -228,8 +243,9 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     window.addEventListener("pointercancel", cancelled);
 
     const taken = queue(() => {
-      taking = begin(event, at);
-      return taking && { taking, at };
+      const begun = begin(event, at, layer);
+      taking = begun?.taking;
+      return begun;
     }, course);
     // Dropped, it puts back the tolerance it dragged from.
     void taken.then(() => {
@@ -237,8 +253,12 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     });
   }
 
-  // The taking a press starts; none where it needs no picture.
-  function begin(event: PointerEvent, at: AreaPoint): AreaTaking | undefined {
+  // The taking a press starts; none where there is nothing to read.
+  function begin(
+    event: PointerEvent,
+    at: AreaPoint,
+    layer: LayerSpot | undefined,
+  ): { taking: AreaTaking; at: LayerPress } | undefined {
     const { width, height } = view.size();
     // Past the canvas's edge a click deselects, as the other tools' does.
     if (at.x < 0 || at.y < 0 || at.x >= width || at.y >= height) {
@@ -249,12 +269,11 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
       view.announce("Switch to Edited to use the wand.");
       return undefined;
     }
-    const taking = view.area.take(event);
-    if (view.hasLayers()) return taking;
-    // Nothing on it to tell apart: all of it.
-    const shape = { kind: "rectangle", x: 0, y: 0, width, height } as const;
-    taking.end(joined(selectionOf(taking.parts), { shape, ...(taking.takes && { takes: true }) }));
-    return undefined;
+    if (!layer) {
+      view.announce(`${WAND_NEEDS_LAYER}.`);
+      return undefined;
+    }
+    return { taking: view.area.take(event), at: { ...at, layer } };
   }
 
   // ---- Its settings ----
@@ -263,7 +282,8 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
   let trying: number | undefined;
   const lookNow = (): WandLook => ({ ...settings.get(), ...(trying !== undefined && { tolerance: trying }) });
 
-  // The last press taken again, as the settings move.
+  // The last press taken again, as the settings move: only while the layer it
+  // read is the selected one, since they are for the next press on another.
   let again: Course | undefined;
   // How it was last taken again: a slider let go asks for the same once more.
   let asked: WandLook | undefined;
@@ -274,6 +294,9 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
     if (!again) {
       again = { look: lookNow, settled: false, changed: () => {} };
       void queue(() => {
+        const pressed = view.area.selected()?.parts.at(-1)?.press;
+        const layer = view.layer();
+        if (!pressed || !layer || !sameSpot(pressed.layer, layer)) return undefined;
         const from = view.area.retake();
         return from && { taking: from.taking, at: from.press };
       }, again);

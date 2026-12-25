@@ -1247,6 +1247,57 @@ test("fills the canvas along a drag with the Gradient tool, moves an end by its 
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("reads only the selected layer with the Magic wand, whatever lies over it", async ({ page, request }) => {
+  const { root, folder } = await made(request);
+  const canvasPath = `${folder}/projects/layers.canvas.html`;
+  const shape = { kind: "shape", opacity: 1 } as const;
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Grade", filter: "invert", amount: 100, opacity: 1 },
+    // Over half of the dot, and faint enough to show it.
+    { ...shape, name: "Shade", shape: "rectangle", x: 200, y: 0, width: 200, height: 300, color: "#2040a0" },
+    {
+      ...shape,
+      name: "Dot",
+      shape: "rectangle",
+      x: 150,
+      y: 100,
+      width: 100,
+      height: 80,
+      color: "#d02020",
+      opacity: 0.3,
+    },
+    { ...shape, name: "Paper", shape: "rectangle", x: 0, y: 0, width: 400, height: 300, color: "#f0f0e8" },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 400, height: 300, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  const parts = canvasPath.split("/");
+  for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
+  await (await treeRow(page, canvasPath)).click();
+  const rows = await canvasPanels(page);
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const click = (x: number, y: number) => page.mouse.click(at.x + (x * at.width) / 400, at.y + (y * at.height) / 300);
+
+  // The top layer is selected as the canvas opens.
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("w");
+  await expect(readout).toHaveText("Select a layer that shows something");
+  await click(170, 140);
+  await expect(readout).toHaveText("Select a layer that shows something.");
+
+  await rows.filter({ hasText: "Dot" }).click();
+  await expect(readout).toHaveText("Click to select on “Dot” · drag sideways for tolerance");
+  await click(170, 140);
+  await expect(readout).toHaveText(/^Selection 100 × 80 /);
+  await click(20, 20);
+  await expect(readout).toHaveText(/^Selection 400 × 300 /);
+  await rows.filter({ hasText: "Shade" }).click();
+  await click(230, 140);
+  await expect(readout).toHaveText(/^Selection 200 × 300 /);
+});
+
 test("selects by color with the Magic wand, joins the Marquee and Lasso to it, steps back with Undo, and paints and masks inside it", async ({
   page,
   request,
@@ -1293,7 +1344,7 @@ test("selects by color with the Magic wand, joins the Marquee and Lasso to it, s
 
   await stage.focus();
   await page.keyboard.press("w");
-  await expect(readout).toHaveText("Click to select · drag sideways to set the tolerance");
+  await expect(readout).toHaveText("Click to select on “Dots” · drag sideways for tolerance");
   await expect(page.locator(".canvas-wand")).toBeVisible();
   await drag([1000, 750]);
   await selects(800, 800, 1);

@@ -6,8 +6,8 @@ import type { FromWand, ToWand, WandAnswer, WandCall } from "./wand.worker.ts";
 import type { WandLook, WandPress } from "./wandTaker.ts";
 
 export interface WandReader {
-  /** Reads `picture` of a canvas this large, unless it holds the one `key`
-   * names. False when another was asked for meanwhile, which it holds then. */
+  /** Reads `picture`, which covers a canvas this large, unless it holds the
+   * one `key` names. False when another was asked for meanwhile, which it holds then. */
   read(key: string, size: { width: number; height: number }, picture: () => Promise<Blob>): Promise<boolean>;
   press(press: WandPress): Promise<void>;
   /** What the press would select, fast enough to follow a drag. */
@@ -42,7 +42,7 @@ export function createWandReader(): WandReader {
       const call = waiting.get(id);
       waiting.delete(id);
       if (answer) call?.answered(answer);
-      else call?.failed(new Error("The wand couldn't read the canvas."));
+      else call?.failed(new Error("The wand couldn't read the layer."));
     };
     started.onerror = stop;
     return started;

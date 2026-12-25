@@ -30,6 +30,7 @@ import {
   canvasTextOutlines,
   findCanvas,
   layerFiles,
+  pictureOfLayer,
   UndrawableCanvas,
 } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
@@ -103,6 +104,8 @@ const fillRequest: z.ZodType<CanvasFillRequestBody> = z.object({
 
 // A picture's version, as a listing names one (canvasPicture.ts).
 const PICTURE_VERSION = /^[0-9a-f]{32}$/;
+// A layer's place: its index from the top, after those of the groups it is in.
+const LAYER_PLACE = /^\d{1,6}(\.\d{1,6}){0,63}$/;
 
 export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvasCopies }: RouteContext): void {
   app.post(
@@ -205,7 +208,7 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
   // here, so a version no longer kept is a 404.
   //
   // `as`, `quality` and `opaque` ask for the whole picture as an export
-  // offers it.
+  // offers it, and `layer`, a place such as `2.0`, for one layer alone.
   app.get("/api/canvas/picture", async (c) => {
     const target = c.req.query("path");
     if (!target) return c.text("Missing path query parameter", 400);
@@ -217,6 +220,9 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (!asked) return c.text("A canvas can't be exported as that", 400);
     const plain = asked.type === "png" && !asked.opaque;
     if (copy && !plain) return c.text("A copy has a type of its own", 400);
+    const layer = c.req.query("layer");
+    if (layer !== undefined && !LAYER_PLACE.test(layer)) return c.text("Not a layer's place", 400);
+    if (layer !== undefined && (copy || !plain)) return c.text("One layer is only drawn as a PNG", 400);
     const guarded = { "cache-control": "no-cache", "content-security-policy": "sandbox" };
     const held = c.req.query("held");
     if (held !== undefined) {
@@ -232,11 +238,17 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
     const problem = canvasExportProblem(asked.type, found.canvas);
     if (problem) return c.text(problem, 422);
-    const variant = copy ?? (plain ? undefined : canvasExportQuery(asked));
+    const alone = layer === undefined ? undefined : `layer-${layer}`;
+    const variant = alone ?? copy ?? (plain ? undefined : canvasExportQuery(asked));
     const etag = variant ? `"${found.version}-${variant}"` : `"${found.version}"`;
     const headers = { ...guarded, etag };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
+      if (layer !== undefined) {
+        const data = await pictureOfLayer(found, layer.split(".").map(Number));
+        if (!data) return c.text("The canvas has no such layer", 404);
+        return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/png" });
+      }
       if (copy) {
         const stores = { pictures: canvasPictures, copies: canvasCopies };
         const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);

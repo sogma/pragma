@@ -92,6 +92,7 @@ import {
   type FileResponse,
   fetchCanvasFonts,
   fetchCanvasImages,
+  fetchCanvasLayerPicture,
   fetchCanvasTextOutlines,
   fetchFile,
   fetchFileRaw,
@@ -113,12 +114,14 @@ import {
   isWithin,
   type LayerNode,
   type LayerPath,
+  type LayerSpot,
   layerAtPath,
   layerNodes,
   moveLayer,
   removeAt,
   replaceAt,
   samePath,
+  showsAlone,
 } from "../../core/canvasLayerTree.ts";
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { onLibraryRows } from "../../core/libraries.ts";
@@ -200,7 +203,7 @@ import {
   createCanvasToolColumn,
   TOGGLE_TOOLS,
 } from "../../lib/canvasTools.ts";
-import { type CanvasWandDeps, createCanvasWand } from "../../lib/canvasWand.ts";
+import { type CanvasWandDeps, createCanvasWand, WAND_NEEDS_LAYER } from "../../lib/canvasWand.ts";
 import { readableTextColor } from "../../lib/color.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
@@ -268,7 +271,6 @@ import { lookLabel } from "../../lib/videoLut.ts";
 import { createWandReader } from "../../lib/wandReader.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts";
-import type { LayerSpot } from "../../services/canvasFills.ts";
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
@@ -663,7 +665,7 @@ export interface CanvasPaneDeps {
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
   brushes: BrushPanelDeps;
-  /** How the Magic wand is set, in every group, and what reads its picture. */
+  /** How the Magic wand is set, in every group, and what reads a layer for it. */
   wand: CanvasWandDeps;
   /** A command's chord as a user reads it, for a tooltip. */
   shortcutFor(command: string): string | undefined;
@@ -935,7 +937,7 @@ export function canvasPane(
         showStats,
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
-        wand: { settings: canvasWand, reader: createWandReader },
+        wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
@@ -1181,11 +1183,11 @@ export function createCanvasPane(
       begin: () => history.begin(),
       shown: () => (parsed && !standIn ? path : undefined),
       size: canvasSize,
-      hasLayers: () => layers.length > 0,
+      layer: wandLayer,
+      find: ({ id, at }) => (id === undefined ? at : nodeOf(id)?.path),
       toCanvas: canvasPoint,
       origin: () => origin,
       save: savedRevision,
-      picture: (from, revision) => deps.fetchPicture(from, revision),
       announce: (text) => void group.announce(text),
       changed: () => drawReadout(),
     },
@@ -2522,6 +2524,11 @@ export function createCanvasPane(
       if (layerAtPath(layers, selected.slice(0, depth))?.hidden) return false;
     }
     return !layer.hidden;
+  }
+
+  function wandLayer(): LayerSpot | undefined {
+    const layer = selectedLayer();
+    return layer && selected && drawnSelection(layer) && showsAlone(layer) ? { id: layer.id, at: selected } : undefined;
   }
 
   // Whether `layer`, at `at` in the tree, is drawn at the pointer, in canvas
@@ -4131,6 +4138,7 @@ export function createCanvasPane(
     drawSettings();
     drawSelection();
     drawBrush();
+    wand.update();
     // The Gradient tool's says whether it redraws the selected layer's.
     drawReadout();
     fill.update();
@@ -7480,7 +7488,7 @@ export function createCanvasPane(
     }
     const { width, height } = canvasSize();
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
-    const next = wand.reading() ? "Reading the canvas…" : area.hint(currentPlatform() === "mac" ? "Option" : "Alt");
+    const next = wand.reading() ? "Reading the layer…" : area.hint(currentPlatform() === "mac" ? "Option" : "Alt");
     if (next) {
       group.reportReadout(next);
       return;
@@ -7495,7 +7503,8 @@ export function createCanvasPane(
       return;
     }
     if (tools.tool === "wand") {
-      group.reportReadout("Click to select · drag sideways to set the tolerance");
+      const on = wandLayer() && `Click to select on “${selectedLayer()?.name}” · drag sideways for tolerance`;
+      group.reportReadout(on ?? WAND_NEEDS_LAYER);
       return;
     }
     if (isPaintTool(tools.tool) && canEdit()) {

@@ -35,7 +35,7 @@ const houses = (width = 120, height = 80) =>
 
 function pressed(copy: Pixels, x: number, y: number, parts: readonly AreaPart[] = [], takes = false) {
   const taker = createWandTaker({ copy, width: copy.width, height: copy.height });
-  taker.press({ at: { x, y }, parts, takes });
+  taker.press({ at: { x, y, layer: { at: [0] } }, parts, takes });
   return taker;
 }
 
@@ -43,7 +43,7 @@ describe("the wand on a picture", () => {
   it("takes what touches the press, up to its edges", () => {
     const area = pressed(houses(), 25.5, 60.5).take(LOOK);
     expect(box(area?.shape)).toEqual({ x: 10, y: 40, width: 30, height: 40 });
-    expect(area?.parts).toEqual([{ shape: area?.shape, press: { x: 25.5, y: 60.5 } }]);
+    expect(area?.parts).toEqual([{ shape: area?.shape, press: { x: 25.5, y: 60.5, layer: { at: [0] } } }]);
   });
 
   it("takes its color everywhere when it needn't touch", () => {
@@ -112,7 +112,7 @@ describe("the wand on a picture", () => {
     const full = picture(300, 240, wall);
     const copy = picture(100, 80, (x) => (x === 50 ? mixed(WALL, SKY, 1 / 3) : wall(x * 3)));
     const taker = createWandTaker({ copy, full, width: 600, height: 480 });
-    taker.press({ at: { x: 100, y: 100 }, parts: [], takes: false });
+    taker.press({ at: { x: 100, y: 100, layer: { at: [0] } }, parts: [], takes: false });
     expect(box(taker.take(LOOK)?.shape)).toEqual({ x: 0, y: 0, width: 302, height: 480 });
   });
 });

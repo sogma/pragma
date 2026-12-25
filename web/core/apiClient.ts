@@ -1532,6 +1532,15 @@ export function canvasPictureUrl(path: string, version?: string): string {
   return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
 }
 
+// One layer of the canvas saved at `revision` as it shows alone, a PNG of the
+// canvas's size; `at` is its place among the layers.
+export async function fetchCanvasLayerPicture(path: string, revision: string, at: readonly number[]): Promise<Blob> {
+  const query = `&revision=${encodeURIComponent(revision)}&layer=${at.join(".")}`;
+  const response = await fetch(canvasPictureUrl(path) + query);
+  if (!response.ok) throw await readError(response, { fallback: "Couldn't draw the layer" });
+  return response.blob();
+}
+
 // A smaller copy of a canvas's flattened image, a WebP, for a gallery.
 export function canvasCopyUrl(path: string, copy: CanvasCopy, version: string): string {
   return `${canvasPictureUrl(path, version)}&copy=${copy}`;

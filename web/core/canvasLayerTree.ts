@@ -6,6 +6,12 @@ import type { BlendMode, CanvasGroup, CanvasLayer } from "../../src/protocol/can
 
 export type LayerPath = readonly number[];
 
+/** A layer by its id, and by its place for one with no id or gone since. */
+export interface LayerSpot {
+  id?: string;
+  at: LayerPath;
+}
+
 /** A layer with where it sits: its path and how many groups hold it. */
 export interface LayerNode {
   layer: CanvasLayer;
@@ -39,6 +45,13 @@ export function layerAtPath(layers: readonly CanvasLayer[], path: LayerPath): Ca
   return found;
 }
 
+/** Whether `layer` shows anything by itself. An adjustment only changes what
+ * lies beneath it. */
+export function showsAlone(layer: CanvasLayer): boolean {
+  if (layer.hidden || layer.kind === "adjustment") return false;
+  return layer.kind !== "group" || layer.layers.some(showsAlone);
+}
+
 /** The label color of the nearest colored group around `path`. */
 export function groupLabelColor(layers: readonly CanvasLayer[], path: LayerPath): string | undefined {
   let list = layers;
@@ -54,6 +67,10 @@ export function groupLabelColor(layers: readonly CanvasLayer[], path: LayerPath)
 
 export function samePath(a: LayerPath | undefined, b: LayerPath | undefined): boolean {
   return a !== undefined && b !== undefined && a.length === b.length && a.every((index, at) => index === b[at]);
+}
+
+export function sameSpot(a: LayerSpot, b: LayerSpot): boolean {
+  return a.id === undefined && b.id === undefined ? samePath(a.at, b.at) : a.id === b.id;
 }
 
 /** Whether `path` is `within` or one of the layers inside it. */

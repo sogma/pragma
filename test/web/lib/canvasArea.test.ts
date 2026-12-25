@@ -545,7 +545,7 @@ describe("one selection, joined by keys", () => {
 });
 
 describe("what the wand takes", () => {
-  const press = { x: 5, y: 6 };
+  const press = { x: 5, y: 6, layer: { at: [0] } };
   const taken = (shape: AreaShape) => ({ parts: [{ shape, press }], shape });
   const square = { kind: "rectangle", x: 0, y: 0, width: 20, height: 20 } as const;
 

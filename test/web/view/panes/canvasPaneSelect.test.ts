@@ -170,9 +170,17 @@ async function setup(content = page([image("grade"), image("sky")])) {
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     stage.focus();
   };
+  // A press on a layer's row in the list, by its name.
+  const select = (name: string) => {
+    const rows = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")];
+    const row = rows.find((each) => each.querySelector(".canvas-layer-name")?.textContent === name);
+    if (!row) throw new Error(`no row ${name}`);
+    row.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  };
   return {
     ...{ pane, deps, group, wand, request, answer, find, stage, press, move, lift, marquee, said, size, click, box },
-    ...{ opacity, layers: () => parseCanvasFile(saved)?.layers ?? [] },
+    ...{ opacity, select, layers: () => parseCanvasFile(saved)?.layers ?? [] },
   };
 }
 
@@ -288,18 +296,108 @@ describe("Undo over selections", () => {
 });
 
 describe("the Magic wand", () => {
-  it("reads the canvas as saved, once for each version, and selects what it finds", async () => {
-    const { click, wand, deps, size, box, opacity } = await setup();
+  it("reads the selected layer as saved, once for each version, and selects what it finds", async () => {
+    const { click, wand, size, box, opacity } = await setup();
     await click(100, 80);
     expect(box()).toEqual([80, 60, 120, 100]);
     await click(200, 80);
     expect(size()).toBe("Selection 40 × 40");
-    expect(wand.reads).toEqual([`${PATH}\nr1`]);
-    expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
+    expect(wand.reads).toEqual([`${PATH}\nr1\n0`]);
+    expect(wand.layers).toEqual([[PATH, "r1", [0]]]);
 
     opacity(50);
     await click(200, 80);
-    expect(wand.reads.at(-1)).toBe(`${PATH}\nr2`);
+    expect(wand.layers.at(-1)).toEqual([PATH, "r2", [0]]);
+  });
+
+  it("reads another layer once it is selected, the selection kept for Shift to add to", async () => {
+    const group: CanvasLayer = {
+      ...{ kind: "group", name: "People", opacity: 1, isolation: "pass-through" },
+      layers: [image("face"), image("hair")],
+    };
+    const { click, select, wand, box, said, pane } = await setup(page([image("grade"), group]));
+    await click(100, 80);
+    select("hair");
+    expect(said()).toMatch(/^Selection 40 × 40/);
+    // Ahead of the press.
+    await vi.waitFor(() => expect(wand.layers.at(-1)).toEqual([PATH, "r1", [1, 1]]));
+    await click(130, 80, SHIFT);
+    expect(box()).toEqual([80, 60, 150, 100]);
+    expect(wand.layers).toHaveLength(2);
+    select("People");
+    await click(100, 80);
+    expect(wand.layers.at(-1)).toEqual([PATH, "r1", [1]]);
+    pane.clearArea();
+    expect(said()).toBe("Click to select on “People” · drag sideways for tolerance");
+  });
+
+  it("reads the layer selected at each press, however long the one before takes", async () => {
+    const { pane, press, lift, wand, select } = await setup();
+    const release = wand.hold();
+    pane.pickTool("wand");
+    press(100, 80);
+    lift(100, 80);
+    press(130, 80, SHIFT);
+    lift(130, 80, SHIFT);
+    select("sky");
+    release();
+    await vi.waitFor(() => expect(wand.taken).toHaveLength(2));
+    expect(wand.presses.map(({ at }) => at.layer.at)).toEqual([[0], [0]]);
+  });
+
+  it("reads the layer pressed, wherever a change has put it by the time it is saved", async () => {
+    const { pane, press, lift, wand, deps, stage, select, layers } = await setup(
+      page([image("grade", { id: "a1" }), image("sky", { id: "b2" })]),
+    );
+    select("sky");
+    pane.pickTool("wand");
+    let written = () => {};
+    deps.flush.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          written = () => resolve(true);
+        }),
+    );
+    press(100, 80);
+    lift(100, 80);
+    await vi.waitFor(() => expect(deps.flush).toHaveBeenCalled());
+    select("grade");
+    stage.focus();
+    pane.pickTool("move");
+    pane.keyEdit("delete");
+    expect(layers()).toMatchObject([{ name: "sky" }]);
+    written();
+    await vi.waitFor(() => expect(wand.layers).toEqual([[PATH, "r2", [0]]]));
+  });
+
+  it("selects nothing where the selected layer shows nothing of its own, and says so", async () => {
+    const grade: CanvasLayer = { kind: "adjustment", name: "Light", filter: "invert", amount: 100, opacity: 1 };
+    const holding = (name: string, layers: CanvasLayer[], hidden?: true): CanvasLayer => ({
+      ...{ kind: "group", name, opacity: 1, isolation: "pass-through", layers },
+      ...(hidden && { hidden }),
+    });
+    const { pane, press, lift, marquee, select, wand, group, said, size } = await setup(
+      page([
+        grade,
+        image("off", { hidden: true }),
+        holding("Grades", [{ ...grade, name: "Dark" }, image("spare", { hidden: true })]),
+        holding("Closed", [image("inside")], true),
+      ]),
+    );
+    marquee([10, 10], [60, 50]);
+    pane.pickTool("wand");
+    for (const name of ["Light", "off", "Grades", "Closed", "inside"]) {
+      select(name);
+      group.announce.mockClear();
+      press(100, 80);
+      lift(100, 80);
+      await vi.waitFor(() => expect(group.announce, name).toHaveBeenCalledWith("Select a layer that shows something."));
+    }
+    expect(size()).toBe("Selection 50 × 40");
+    pane.clearArea();
+    pane.pickTool("wand");
+    expect(said()).toBe("Select a layer that shows something");
+    expect([wand.reads, wand.presses]).toEqual([[], []]);
   });
 
   it("joins what the other tools selected, and they join it", async () => {
@@ -403,15 +501,38 @@ describe("the Magic wand", () => {
     expect(size()).toBe("Selection 50 × 40");
   });
 
-  it("takes a canvas with no layers whole, reading nothing", async () => {
-    const { pane, press, lift, wand, size, deps } = await setup(page([]));
+  it("leaves the last press alone as its settings change, once another layer is selected", async () => {
+    const { click, select, wand, box, find } = await setup(
+      page([image("grade", { id: "a1" }), image("sky", { id: "b2" })]),
+    );
+    const slide = (to: string) => {
+      const slider = find<HTMLInputElement>(".canvas-wand input[type=range]") as HTMLInputElement;
+      slider.value = to;
+      slider.dispatchEvent(new Event("input"));
+      slider.dispatchEvent(new Event("change"));
+    };
+    await click(100, 80);
+    select("sky");
+    slide("60");
+    expect(wand.settings.get().tolerance).toBe(60);
+    // Past the time the settings rest before a press is taken again.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(box()).toEqual([80, 60, 120, 100]);
+    expect(wand.presses).toHaveLength(1);
+    select("grade");
+    slide("80");
+    await vi.waitFor(() => expect(box()).toEqual([60, 40, 140, 120]));
+    expect(wand.layers.at(-1)).toEqual([PATH, "r1", [0]]);
+  });
+
+  it("selects nothing on a canvas with no layers", async () => {
+    const { pane, press, lift, wand, group } = await setup(page([]));
     pane.pickTool("wand");
     press(100, 80);
     lift(100, 80);
-    await vi.waitFor(() => expect(pane.hasArea()).toBe(true));
-    expect(size()).toBe("Selection 400 × 300");
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("Select a layer that shows something."));
+    expect(pane.hasArea()).toBe(false);
     expect(wand.reads).toEqual([]);
-    expect(deps.fetchPicture).not.toHaveBeenCalled();
   });
 
   it("deselects past the canvas's edge, unless the press would join", async () => {
@@ -430,21 +551,21 @@ describe("the Magic wand", () => {
   it("reads ahead as it is picked and once an edit rests", async () => {
     const { pane, wand, opacity } = await setup();
     pane.pickTool("wand");
-    await vi.waitFor(() => expect(wand.reads).toEqual([`${PATH}\nr1`]));
+    await vi.waitFor(() => expect(wand.reads).toEqual([`${PATH}\nr1\n0`]));
     opacity(50);
     expect(wand.reads).toHaveLength(1);
     await vi.waitFor(() => expect(wand.reads).toHaveLength(2), { timeout: 2000 });
   });
 
-  it("says so while it waits for the canvas, and when it can't be read", async () => {
+  it("says so while it waits for the layer, and when it can't be read", async () => {
     const { pane, press, lift, said, group, deps, wand } = await setup();
     pane.pickTool("wand");
-    expect(said()).toBe("Click to select · drag sideways to set the tolerance");
+    expect(said()).toBe("Click to select on “grade” · drag sideways for tolerance");
     await vi.waitFor(() => expect(wand.reads).toHaveLength(1));
     const release = wand.hold();
     press(100, 80);
     lift(100, 80);
-    await vi.waitFor(() => expect(said()).toBe("Reading the canvas…"));
+    await vi.waitFor(() => expect(said()).toBe("Reading the layer…"));
     release();
     await vi.waitFor(() => expect(pane.hasArea()).toBe(true));
     expect(said()).toMatch(/^Selection/);
@@ -452,9 +573,7 @@ describe("the Magic wand", () => {
     deps.flush.mockResolvedValue(false);
     press(200, 80);
     lift(200, 80);
-    await vi.waitFor(() =>
-      expect(group.announce).toHaveBeenCalledWith("The wand couldn't read the canvas. Try again."),
-    );
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("The wand couldn't read the layer. Try again."));
     expect(pane.hasArea()).toBe(true);
   });
 

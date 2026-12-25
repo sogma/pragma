@@ -1,4 +1,4 @@
-// The Magic wand's worker: reads a canvas's picture and answers for it, so a
+// The Magic wand's worker: reads a layer's picture and answers for it, so a
 // large one never holds up the page.
 import type { AreaShape } from "../../src/protocol/canvasArea.ts";
 import type { SelectedArea } from "./areaParts.ts";

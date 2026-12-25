@@ -10,7 +10,7 @@
 //
 // A fixed canvas holds the area inside its edges; an infinite one doesn't.
 import { type AreaBox, type AreaShape, areaBox, type AreaPoint as Point } from "../../src/protocol/canvasArea.ts";
-import { type AreaPart, joined, movedSelection, onePart, type SelectedArea } from "./areaParts.ts";
+import { type AreaPart, joined, type LayerPress, movedSelection, onePart, type SelectedArea } from "./areaParts.ts";
 
 export type { Point };
 
@@ -78,7 +78,7 @@ export interface CanvasArea {
   take(event: Pick<PointerEvent, "shiftKey" | "altKey">): AreaTaking;
   /** Takes the wand's last press anew; undefined when the wand didn't make
    * the last part. */
-  retake(): { taking: AreaTaking; press: Point } | undefined;
+  retake(): { taking: AreaTaking; press: LayerPress } | undefined;
   /** Closes an outline under way, as a click on its first point does. */
   finish(): void;
   /** Ends what is under way as another tool is picked: what the wand shows
@@ -525,7 +525,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     return taking(mode, mode === "new" || !area ? [] : area.parts, keep);
   }
 
-  function retake(): { taking: AreaTaking; press: Point } | undefined {
+  function retake(): { taking: AreaTaking; press: LayerPress } | undefined {
     leave();
     const last = area?.parts.at(-1);
     if (!area || !last?.press) return undefined;

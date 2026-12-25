@@ -11,6 +11,8 @@ import type { WandLook, WandPress } from "../../web/lib/wandTaker.ts";
 export interface FakeWand extends CanvasWandDeps {
   /** Every picture read, by its key. */
   reads: string[];
+  /** Every layer asked for: its canvas, that canvas's revision and its place. */
+  layers: [path: string, revision: string, at: readonly number[]][];
   presses: WandPress[];
   /** The looks taken in full. */
   taken: WandLook[];
@@ -21,6 +23,7 @@ export interface FakeWand extends CanvasWandDeps {
 export function fakeWand(): FakeWand {
   const settings = new Emitter<WandLook>(WAND_DEFAULTS);
   const reads: string[] = [];
+  const layers: FakeWand["layers"] = [];
   const presses: WandPress[] = [];
   const taken: WandLook[] = [];
   let held: Promise<void> | undefined;
@@ -57,7 +60,12 @@ export function fakeWand(): FakeWand {
   return {
     settings,
     reader: () => reader,
+    async picture(...asked) {
+      layers.push(asked);
+      return new Blob();
+    },
     reads,
+    layers,
     presses,
     taken,
     hold() {

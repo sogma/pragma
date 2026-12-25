@@ -14,7 +14,13 @@ import {
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
-import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
+import {
+  canvasLayerReads,
+  canvasPicture,
+  findCanvas,
+  pictureOfLayer,
+  UndrawableCanvas,
+} from "../../src/server/canvasPicture.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -350,6 +356,67 @@ describe("a canvas's picture", () => {
       .toBuffer({ resolveWithObject: true });
     const alpha = (x: number, y: number) => data[(y * 4 + x) * 4 + 3];
     expect([alpha(0, 0), alpha(1, 0), alpha(3, 0), alpha(1, 1)]).toEqual([0, 255, 255, 0]);
+  });
+});
+
+describe("one layer of a canvas alone", () => {
+  // The color at the top left and at the bottom right of a 4 × 4 canvas.
+  async function corners(layers: CanvasLayer[], at: readonly number[]) {
+    const file = await canvasAt("poster.canvas.html", layers);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const drawn = await pictureOfLayer(found, at);
+    if (!drawn) return undefined;
+    const { data, info } = await sharp(drawn).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([4, 4]);
+    return [[...data.subarray(0, 4)], [...data.subarray(-4)]];
+  }
+  const clear = [0, 0, 0, 0];
+  const red = [255, 0, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const black = { filter: "solid-color", color: "#000000" } as const;
+  const dark: CanvasLayer = { kind: "adjustment", name: "Dark", opacity: 1, ...black };
+
+  beforeEach(async () => {
+    await put("red.png", await solid("#ff0000", 2, 2));
+    await put("blue.png", await solid("#0000ff", 4, 4));
+  });
+
+  it("leaves out what lies above, beneath and beside it", async () => {
+    const layers = [dark, layer("red.png"), layer("blue.png")];
+    expect(await corners(layers, [1])).toEqual([red, clear]);
+    expect(await corners(layers, [2])).toEqual([blue, blue]);
+    expect(await corners(layers, [0])).toEqual([clear, clear]);
+  });
+
+  it("shows it whole however faint it is and however it blends, with its own adjustments", async () => {
+    const faint = layer("red.png", { opacity: 0.2, blend: "multiply" });
+    expect(await corners([faint, layer("blue.png")], [0])).toEqual([red, clear]);
+    const darkened = layer("red.png", { opacity: 0.2, adjustments: [black] });
+    expect(await corners([darkened], [0])).toEqual([[0, 0, 0, 255], clear]);
+    const words: CanvasLayer = {
+      ...{ kind: "text", name: "Words", text: "H", x: -12, y: -40, size: 100, lineHeight: 1, align: "left" },
+      ...{ color: "#ff0000", opacity: 0.2 },
+    };
+    expect((await corners([words, layer("blue.png")], [0]))?.[0]).toEqual(red);
+  });
+
+  it("draws a group with all it holds, and a layer in groups with what they do to it", async () => {
+    const inside = [layer("red.png", { opacity: 0.2 }), dark, layer("blue.png")];
+    const group = (over: object): CanvasLayer => ({
+      ...{ kind: "group", name: "Group", opacity: 0.2, isolation: "pass-through", layers: inside, ...over },
+    });
+    expect(await corners([layer("blue.png"), group({})], [1])).toEqual([
+      [51, 0, 0, 255],
+      [0, 0, 0, 255],
+    ]);
+    expect(await corners([layer("blue.png"), group({})], [1, 0])).toEqual([red, clear]);
+    expect(await corners([group({ hidden: true })], [0, 2])).toEqual([clear, clear]);
+    expect(await corners([group({ adjustments: [black] })], [0, 0])).toEqual([[0, 0, 0, 255], clear]);
+  });
+
+  it("is nothing at a place the canvas doesn't have", async () => {
+    for (const at of [[], [2], [0, 0]]) expect(await corners([layer("red.png")], at)).toBeUndefined();
   });
 });
 
@@ -766,6 +833,10 @@ describe("a canvas's text", () => {
       expect([...linked.pixels.subarray(pixel * 4, pixel * 4 + 3)]).toEqual([255, 0, 0]);
       expect([pixel % SIZE.width >= 10, Math.floor(pixel / SIZE.width) >= 10]).toEqual([true, true]);
     }
+
+    // Drawn alone, it keeps its font.
+    const alone = await pictureOfLayer(linked.found, [0]);
+    expect(alone && linked.picture.equals(alone)).toBe(true);
 
     await put("fonts/Face.woff2", DINISH);
     const swapped = await draw("poster.canvas.html", [text({ font: "fonts/Face.woff2" })]);

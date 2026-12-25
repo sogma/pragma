@@ -7,6 +7,7 @@ import type { CanvasFillResponse } from "../src/protocol/api.ts";
 import { type AreaPoint, type AreaShape, areaBox, movedArea } from "../src/protocol/canvasArea.ts";
 import { dirnameOf } from "../src/protocol/rootedPath.ts";
 import { postCanvasFill, rawFileUrl } from "./core/apiClient.ts";
+import type { LayerSpot } from "./core/canvasLayerTree.ts";
 import {
   cancelButton,
   type EndedParts,
@@ -33,14 +34,7 @@ import { el } from "./lib/dom.ts";
 import type { InlineError } from "./lib/inlineError.ts";
 import { createModelPickerButton, modelNameOf, renderModelPicker, toggleModelMenu } from "./lib/modelPicker.ts";
 import type { PickerMenus } from "./lib/picker.ts";
-import {
-  type CanvasFill,
-  type CanvasFills,
-  canvasFills,
-  type FillAsk,
-  isGoing,
-  type LayerSpot,
-} from "./services/canvasFills.ts";
+import { type CanvasFill, type CanvasFills, canvasFills, type FillAsk, isGoing } from "./services/canvasFills.ts";
 import { fileThumbnails } from "./services/fileThumbnails.ts";
 import type { FileWork } from "./services/fileWork.ts";
 import type { ModelLists } from "./services/modelLists.ts";

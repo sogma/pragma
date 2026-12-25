@@ -91,11 +91,13 @@ describe("a selection's parts", () => {
   });
 
   it("move together, with where the wand was pressed", () => {
-    const area = joined(onePart(rectangle(0, 0, 10, 10)), { ...add(rectangle(5, 5, 10, 10)), press: { x: 6, y: 7 } });
+    const layer = { id: "a1", at: [2] };
+    const pressed = { ...add(rectangle(5, 5, 10, 10)), press: { x: 6, y: 7, layer } };
+    const area = joined(onePart(rectangle(0, 0, 10, 10)), pressed);
     const moved = movedSelection(area as SelectedArea, { x: 100, y: 10 });
     expect(moved.parts).toEqual([
       { shape: rectangle(100, 10, 10, 10) },
-      { shape: rectangle(105, 15, 10, 10), press: { x: 106, y: 17 } },
+      { shape: rectangle(105, 15, 10, 10), press: { x: 106, y: 17, layer } },
     ]);
     expect(areaBox(moved.shape)).toEqual({ x: 100, y: 10, width: 15, height: 15 });
   });

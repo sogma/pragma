@@ -11,14 +11,20 @@ import {
   movedArea,
   outlinesOf,
 } from "../../src/protocol/canvasArea.ts";
+import type { LayerSpot } from "../core/canvasLayerTree.ts";
 import { traceCover } from "./areaOutline.ts";
+
+/** Where the wand was pressed, and the layer it read there. */
+export interface LayerPress extends AreaPoint {
+  layer: LayerSpot;
+}
 
 export interface AreaPart {
   shape: AreaShape;
   /** Taken away from the parts before it, not added. */
   takes?: true;
-  /** Where the wand was pressed for it, which another tolerance takes again. */
-  press?: AreaPoint;
+  /** The wand's press for it, which another tolerance takes again. */
+  press?: LayerPress;
 }
 
 /** Never changed once made, so one kept to come back to stays as it was. */
@@ -90,7 +96,7 @@ export function movedSelection(area: SelectedArea, by: AreaPoint): SelectedArea 
   const parts = area.parts.map(({ press, ...part }) => ({
     ...part,
     shape: movedArea(part.shape, by),
-    ...(press && { press: { x: press.x + by.x, y: press.y + by.y } }),
+    ...(press && { press: { ...press, x: press.x + by.x, y: press.y + by.y } }),
   }));
   return { parts, shape: movedArea(area.shape, by) };
 }

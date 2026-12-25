@@ -1,16 +1,17 @@
-// The Magic wand on one picture of a canvas: where it is pressed, what it
+// The Magic wand on the picture of a layer: where it is pressed, what it
 // would select while its tolerance moves, and what it selects in the end. It
 // runs in a worker (wand.worker.ts), so nothing here may touch the page.
-import {
-  type AreaOutline,
-  type AreaPoint,
-  type AreaShape,
-  areaBox,
-  coveredRows,
-  outlinesOf,
-} from "../../src/protocol/canvasArea.ts";
+import { type AreaOutline, type AreaShape, areaBox, coveredRows, outlinesOf } from "../../src/protocol/canvasArea.ts";
 import { traceCover } from "./areaOutline.ts";
-import { type AreaPart, joined, type SelectedArea, selectionOf, speckIn, speckOf } from "./areaParts.ts";
+import {
+  type AreaPart,
+  joined,
+  type LayerPress,
+  type SelectedArea,
+  selectionOf,
+  speckIn,
+  speckOf,
+} from "./areaParts.ts";
 import {
   edgeOf,
   flood,
@@ -25,7 +26,7 @@ import {
 
 export interface WandPress {
   /** In canvas pixels. */
-  at: AreaPoint;
+  at: LayerPress;
   /** What the press joins, and whether it takes from it. */
   parts: readonly AreaPart[];
   takes: boolean;
@@ -63,7 +64,7 @@ export function createWandTaker({ copy, full, width, height }: WandPictures): Wa
   const picture = readPixels(copy);
   const canvas = { x: 0, y: 0, width, height };
   let found: WandFlood | undefined;
-  let pressed: WandPress = { at: { x: 0, y: 0 }, parts: [], takes: false };
+  let pressed: WandPress = { at: { x: 0, y: 0, layer: { at: [] } }, parts: [], takes: false };
   let base: SelectedArea | undefined;
   // What the press joins, on the copy's pixels: none where it reaches past
   // the canvas, which the copy doesn't hold.

@@ -5,13 +5,8 @@
 import type { CanvasFillResponse } from "../../src/protocol/api.ts";
 import type { AreaPoint, AreaShape } from "../../src/protocol/canvasArea.ts";
 import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import type { LayerSpot } from "../core/canvasLayerTree.ts";
 import { Emitter } from "../lib/emitter.ts";
-
-/** A layer by its id, and by its place for one with no id or gone since. */
-export interface LayerSpot {
-  id?: string;
-  at: readonly number[];
-}
 
 export interface FillAsk {
   prompt: string;

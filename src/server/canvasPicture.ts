@@ -551,6 +551,37 @@ function layersBeneath(layers: readonly CanvasLayer[], [index, ...rest]: readonl
   return [{ kind: "group", name, hidden, opacity: 1, isolation, layers: inner }, ...layers.slice(index + 1)];
 }
 
+/** The layer at the path `at` as it shows with every other layer hidden, on
+ * the whole canvas; undefined for a path the canvas doesn't have. Opacity and
+ * blending are set aside, its groups' too: a faint layer's colors would read
+ * closer to each other than they are. Drawn now and never kept. */
+export async function pictureOfLayer(found: FoundCanvas, at: readonly number[]): Promise<Uint8Array | undefined> {
+  const only = onlyLayer(found.canvas.layers, at);
+  if (!only) return undefined;
+  // The files are found by layer, so the changed one takes its own along.
+  const own = <Each extends { layer: CanvasLayer }>(each: Each): Each =>
+    each.layer === only.was ? { ...each, layer: only.now } : each;
+  const { canvas, layers, texts } = found;
+  return flattenFound({
+    ...found,
+    canvas: { ...canvas, layers: [only.tree] },
+    layers: layers.map(own),
+    texts: texts.map(own),
+  });
+}
+
+function onlyLayer(
+  layers: readonly CanvasLayer[],
+  [index, ...rest]: readonly number[],
+): { was: CanvasLayer; now: CanvasLayer; tree: CanvasLayer } | undefined {
+  const was = index === undefined ? undefined : layers[index];
+  if (!was) return undefined;
+  const now = { ...was, opacity: 1, blend: undefined };
+  if (!rest.length) return { was, now, tree: now };
+  const inner = now.kind === "group" ? onlyLayer(now.layers, rest) : undefined;
+  return inner && now.kind === "group" ? { ...inner, tree: { ...now, layers: [inner.tree] } } : undefined;
+}
+
 async function drawPicture(
   found: FoundCanvas,
   key: Parameters<CanvasPictureStore["write"]>[0],

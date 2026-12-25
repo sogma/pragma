@@ -317,6 +317,43 @@ describe("a canvas's flattened image", () => {
     expect(await topLeft(redrawn)).toEqual([0, 0, 255, 255]);
   });
 
+  it("draws one layer alone, under a tag of its own, and keeps nothing of it", async () => {
+    await put("red.png", await solid("#ff0000"));
+    await put("blue.png", await solid("#0000ff"));
+    const file = "poster.canvas.html";
+    const at = { x: 0, y: 0, opacity: 1 };
+    const layers = [
+      { name: "Red", src: "red.png", ...at },
+      { name: "Blue", src: "blue.png", ...at },
+    ];
+    const content = newCanvasHtml({ width: 4, height: 4, layers }, file);
+    await put(file, content);
+    const url = `/api/canvas/picture?path=${file}&revision=${revisionOf(content)}`;
+    const drawn = await app.request(`${url}&layer=1`);
+    expect([drawn.status, drawn.headers.get("content-type")]).toEqual([200, "image/png"]);
+    expect(await topLeft(drawn)).toEqual([0, 0, 255, 255]);
+    expect(await topLeft(await app.request(url))).toEqual([255, 0, 0, 255]);
+    const etag = drawn.headers.get("etag") ?? "";
+    const again = (query: string) => app.request(url + query, { headers: { "if-none-match": etag } });
+    expect([(await again("&layer=1")).status, (await again("&layer=0")).status]).toEqual([304, 200]);
+    expect((await again("")).status).toBe(200);
+    const usage = (await (await app.request("/api/thumbnails")).json()) as ThumbnailUsageResponse;
+    expect(usage.count).toBe(1);
+
+    for (const [query, status] of [
+      ["&layer=2", 404],
+      ["&layer=0.0", 404],
+      ["&layer=", 400],
+      ["&layer=-1", 400],
+      ["&layer=1&as=jpeg", 400],
+      ["&layer=1&copy=tile", 400],
+    ] as const) {
+      expect((await app.request(url + query)).status, query).toBe(status);
+    }
+    await put(file, content.replace('data-width="4"', 'data-width="5"'));
+    expect((await app.request(`${url}&layer=1`)).status).toBe(409);
+  });
+
   it("refuses what isn't a canvas, and says why one can't be drawn", async () => {
     await put("note.md", "# Note\n");
     await put("broken.canvas.html", "<p>Not a canvas</p>");
