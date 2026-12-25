@@ -3740,7 +3740,7 @@ test("goes from the tree to a canvas's layers with nothing between, and starts o
     (window as unknown as { seen: string[] }).seen = seen;
     const shows = (selector: string) => document.querySelector(selector)?.checkVisibility() === true;
     const look = () => {
-      const now = shows("#tree .node-label")
+      const now = shows("#tree-nodes .node-label")
         ? "tree"
         : shows(".canvas-view .canvas-layer-row")
           ? "layers"
