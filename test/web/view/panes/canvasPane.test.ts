@@ -793,6 +793,17 @@ describe("Compare", () => {
     expect(style()).not.toContain("invert");
   });
 
+  it("names the original on the left, and what is selected on the right", async () => {
+    const { button, pick, pane } = await compared(page(WARM, LOOKED));
+    const names = () => [...pane.element.querySelectorAll(".canvas-compare-label")].map((label) => label.textContent);
+    button.click();
+    expect(names()).toEqual(["Original", "Warm"]);
+    pick(".canvas-layer-row", 1);
+    expect(names()).toEqual(["Original", "Under"]);
+    pick(".canvas-layer-part", 1);
+    expect(names()).toEqual(["Original", "Invert"]);
+  });
+
   it("shows no line with nothing selected or a hidden layer, and stays on", async () => {
     const { button, split, pick, pane } = await compared(page(TOP, UNDER));
     button.click();

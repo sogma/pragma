@@ -323,6 +323,11 @@ const FIT_MARGIN = 32;
 // wide, where a few letters fit.
 const ROTATE_HANDLE_CLEARANCE = 10;
 const SELECTION_NAME_ROOM = 40;
+// Screen pixels: how far down the stage is clear of the toolbar's row, and how
+// far in from its right, with a gap, the Tools column under it starts
+// (web/styles/editor-toolbar.css).
+const TOOLBAR_CLEARANCE = 60;
+const COLUMN_CLEARANCE = 28;
 
 // Which of the Controls tab's sections are open, held across canvases.
 const sections = { settings: true, brush: true, wand: true };
@@ -1143,6 +1148,14 @@ export function createCanvasPane(
       const [from, to] = [canvasPoint(left, top), canvasPoint(right, bottom)];
       return { left: from.x, top: from.y, right: to.x, bottom: to.y };
     },
+    // By the column's width, not its place on screen: that is off to the
+    // right while it slides in.
+    clear() {
+      const { top, right } = stage.getBoundingClientRect();
+      const column = toolColumn.element.offsetWidth;
+      const { x, y } = canvasPoint(right - (column && column + COLUMN_CLEARANCE), top + TOOLBAR_CLEARANCE);
+      return { top: y, right: x };
+    },
     shift: () => origin.x,
     zoom: () => view.zoom,
     toCanvas: (clientX) => canvasPoint(clientX, 0).x,
@@ -1419,13 +1432,15 @@ export function createCanvasPane(
     if (fitted) fitCanvas();
     else {
       changeSaid.redraw();
-      compareLine.place();
       compareLine.settle();
     }
+    compareLine.place();
     fill.moved();
     reading.moved();
   });
   resizes.observe(stage);
+  // It opens and shuts beside the names over the canvas.
+  resizes.observe(toolColumn.element);
 
   function imageOf(layer: CanvasLayer): CanvasLayerImage | undefined {
     return isImage(layer) ? imageAt(layer.src) : undefined;
@@ -2299,6 +2314,13 @@ export function createCanvasPane(
     return layersWithout(tree, selected, currentMask() ? "mask" : currentPart());
   }
 
+  // What the original goes without, or whose adjustments and effects.
+  function comparedName(): string {
+    const layer = selectedLayer();
+    if (!layer) return "";
+    return currentMask() || currentPart() ? typeOf(layer) : layer.name;
+  }
+
   function drawOriginal(preview?: CanvasLayer): void {
     const tree = originalLayers(preview);
     if (tree) {
@@ -2321,7 +2343,7 @@ export function createCanvasPane(
       updateProof();
     }
     if (original) original.clip.hidden = !split;
-    compareLine.show(split);
+    compareLine.show(tree && comparedName());
   }
 
   function redrawOriginal(): void {

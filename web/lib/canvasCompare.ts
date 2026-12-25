@@ -39,6 +39,9 @@ export interface CompareView {
   size(): { width: number; height: number };
   /** The stage's edges, in canvas pixels. */
   edges(): Edges;
+  /** How far up and to the right a label may lie in the stage, clear of the
+   * controls floating there, in canvas pixels. */
+  clear(): Pick<Edges, "top" | "right">;
   /** How far the canvas's layers have moved since it opened. */
   shift(): number;
   zoom(): number;
@@ -48,6 +51,11 @@ export interface CompareView {
 
 // How near the stage's edge, in screen pixels, the line counts as lost.
 const LOST_PX = 8;
+// How far a side's label sits in from the corner, its height, and the least
+// width that leaves room for a few of its letters, in screen pixels too.
+const LABEL_INSET = 12;
+const LABEL_HEIGHT = 24;
+const LABEL_ROOM = 40;
 
 /** The line lies in `viewport`, which holds its place as `--canvas-compare`
  * for the two drawings to end at (web/styles/canvas-compare.css). */
@@ -59,9 +67,13 @@ export function createCompareLine(viewport: HTMLElement, view: CompareView) {
   element.setAttribute("aria-label", "Compare line");
   element.setAttribute("aria-valuemin", "0");
   element.setAttribute("aria-valuemax", "100");
-  element.dataset.tooltip = "Original on the left";
   const grip = el("span", "canvas-compare-grip");
-  element.append(grip);
+  const before = el("div", "overlay-label canvas-compare-label");
+  before.append(el("span", undefined, "Original"));
+  const after = el("div", "overlay-label canvas-compare-label is-after");
+  const afterName = el("span");
+  after.append(afterName);
+  element.append(grip, before, after);
   // Less the layers' shift, so the line stays on the picture as an infinite
   // canvas grows to the left. Undefined till the line first shows.
   let held: number | undefined;
@@ -96,6 +108,28 @@ export function createCompareLine(viewport: HTMLElement, view: CompareView) {
     element.style.height = `${height}px`;
     grip.style.top = `${(top + bottom) / 2}px`;
     element.setAttribute("aria-valuenow", String(width ? Math.round((x / width) * 100) : 0));
+    placeLabels(x);
+  }
+
+  function placeLabels(x: number): void {
+    const zoom = view.zoom();
+    const inset = LABEL_INSET / zoom;
+    const { left, top, right, bottom } = inView();
+    const clear = view.clear();
+    const from = left + inset;
+    const to = Math.min(right - inset, clear.right);
+    const y = Math.max(top + inset, clear.top);
+    before.style.left = `${from - x}px`;
+    after.style.right = `${x - to}px`;
+    for (const [label, across] of [
+      [before, Math.min(x, right) - inset - from],
+      [after, to - Math.max(x, left) - inset],
+    ] as const) {
+      const room = across * zoom;
+      label.style.top = `${y}px`;
+      label.style.maxWidth = `${room}px`;
+      label.hidden = room < LABEL_ROOM || (bottom - y) * zoom < LABEL_HEIGHT;
+    }
   }
 
   function moveTo(x: number): void {
@@ -162,9 +196,12 @@ export function createCompareLine(viewport: HTMLElement, view: CompareView) {
 
   return {
     element,
-    show(on: boolean): void {
-      const shows = on && element.hidden;
-      element.hidden = !on;
+    /** With what the right side has and the original goes without, by name;
+     * no line without one. */
+    show(name: string | undefined): void {
+      const shows = name !== undefined && element.hidden;
+      element.hidden = name === undefined;
+      afterName.textContent = name ?? "";
       place();
       if (shows) settle();
     },

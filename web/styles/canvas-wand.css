@@ -31,8 +31,6 @@
 .canvas-wand-tip {
   position: absolute;
   inset: 0 auto auto 0;
-  background: var(--canvas-name-bg);
-  color: var(--canvas-name-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;

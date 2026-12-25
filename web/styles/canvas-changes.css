@@ -73,12 +73,6 @@
   color: var(--canvas-name-ink);
 }
 
-.canvas-change-label-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .canvas-change-label-glyph {
   flex: none;
   width: 12px;
@@ -88,7 +82,7 @@
   mask: var(--pending-glyph) center / contain no-repeat;
 }
 
-/* What changed of the picked layer, under it. The same grey in every theme,
+/* What changed of the picked layer, under it. The same dark in every theme,
    as the names are, since it lies over the picture. */
 .canvas-change-said {
   position: absolute;
@@ -103,15 +97,17 @@
   padding: 4px 6px;
   border-radius: var(--control-radius);
   background: var(--canvas-name-bg);
+  backdrop-filter: var(--canvas-name-blur);
   color: var(--canvas-name-ink);
   font-size: var(--small-font-size);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
 
 .canvas-change-from {
-  color: color-mix(in srgb, var(--canvas-name-ink) 65%, var(--canvas-name-bg));
+  color: color-mix(in srgb, var(--canvas-name-ink) 80%, transparent);
 }
 
 /* ---- The Layers list ---- */

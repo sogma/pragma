@@ -24,9 +24,10 @@
   /* A selected canvas layer's outline and handles, on the picture too: one blue line and a light fill that read over any picture. */
   --canvas-handle-line: #558ef0;
   --canvas-handle-bg: #f4f4f4;
-  /* The selected layer's name when it has no label color: a dark grey that reads as none, apart from the color picker's lighter Gray, and the ink readableTextColor picks on it. */
-  --canvas-name-bg: #3c3c3c;
-  --canvas-name-ink: #f5f5f5;
+  /* A name over a picture or the canvas with no color of its own: dark enough for white words over a white picture, and blurred so what lies under it never reads as part of them. */
+  --canvas-name-bg: rgba(0, 0, 0, 0.65);
+  --canvas-name-blur: blur(8px);
+  --canvas-name-ink: #fff;
   /* A change's boxes and names on a canvas: the pending inks of a light scheme, each deep enough for white words, and a white halo that parts a box from a picture of its own color. */
   --canvas-mark-added: #007100;
   --canvas-mark-changed: #1d4ed8;

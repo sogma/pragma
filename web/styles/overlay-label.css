@@ -1,12 +1,23 @@
-/* A name laid over a picture or the canvas, at the box it names: a region's
-   label, the selected canvas layer's name. A surface's own rule adds its
-   place and its colors, never this look again. */
+/* A name laid over a picture or the canvas: a region's label, the selected
+   canvas layer's name. Dark, and read over any picture, unless a surface's
+   own rule gives it a color. That rule adds its place too, never this look
+   again. */
 .overlay-label {
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 5px;
   border-radius: var(--control-radius);
+  background: var(--canvas-name-bg);
+  backdrop-filter: var(--canvas-name-blur);
+  color: var(--canvas-name-ink);
   font-size: var(--small-font-size);
-  font-weight: 400;
+  font-weight: 600;
+}
+
+/* A flex box's own text never ends in an ellipsis. */
+.overlay-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

@@ -58,37 +58,85 @@ describe("the original of a layer", () => {
 describe("the line", () => {
   // The stage is 500 wide, its left edge `x` screen pixels off the canvas's.
   function setup() {
-    const view = { x: 0, zoom: 1, shift: 0, size: { width: 1000, height: 400 } };
+    const view = { x: 0, y: 0, zoom: 1, shift: 0, size: { width: 1000, height: 400 }, column: 0 };
     const viewport = document.createElement("div");
     const line = createCompareLine(viewport, {
       size: () => view.size,
       edges: () => ({
         left: -view.x / view.zoom,
-        top: 0,
+        top: -view.y / view.zoom,
         right: (500 - view.x) / view.zoom,
-        bottom: 400 / view.zoom,
+        bottom: (400 - view.y) / view.zoom,
       }),
+      clear: () => ({ top: (60 - view.y) / view.zoom, right: (500 - view.column - view.x) / view.zoom }),
       shift: () => view.shift,
       zoom: () => view.zoom,
       toCanvas: (clientX) => (clientX - view.x) / view.zoom,
     });
-    return { view, line, at: () => Number.parseFloat(viewport.style.getPropertyValue("--canvas-compare")) };
+    // Each side's label, with the least room its text has in screen pixels.
+    const labels = () =>
+      [...line.element.querySelectorAll<HTMLElement>(".canvas-compare-label")].map((label) =>
+        label.hidden ? undefined : `${label.textContent} ${Number.parseFloat(label.style.maxWidth)}`,
+      );
+    return { view, line, labels, at: () => Number.parseFloat(viewport.style.getPropertyValue("--canvas-compare")) };
   }
+
+  it("names each side in the corners of what shows, and drops a name its side has no room for", () => {
+    const { view, line, labels } = setup();
+    line.show("Film");
+    expect(labels()).toEqual(["Original 226", "Film 226"]);
+    const [before, after] = line.element.querySelectorAll<HTMLElement>(".canvas-compare-label");
+    // From the line, which lies at 250 of the 500 that show.
+    expect([before.style.left, after.style.right]).toEqual(["-238px", "-238px"]);
+
+    view.x = -200;
+    line.place();
+    expect(labels()).toEqual([undefined, "Film 426"]);
+
+    view.x = -400;
+    line.place();
+    expect(labels()).toEqual([undefined, "Film 476"]);
+
+    line.show("Mask");
+    expect(labels()).toEqual([undefined, "Mask 476"]);
+    line.show(undefined);
+    expect(line.element.hidden).toBe(true);
+  });
+
+  it("keeps the names clear of the toolbar and the Tools column, and hides them with no canvas under it", () => {
+    const { view, line, labels } = setup();
+    view.y = 100;
+    line.show("Film");
+    const after = line.element.querySelector<HTMLElement>(".is-after");
+    const place = () => [after?.style.right, after?.style.top];
+    expect(place()).toEqual(["-238px", "12px"]);
+
+    // Scrolled up under the toolbar, with the Tools column open.
+    view.y = -40;
+    view.column = 63;
+    line.place();
+    expect(place()).toEqual(["-187px", "100px"]);
+    expect(labels()).toEqual(["Original 226", "Film 175"]);
+
+    view.y = -330;
+    line.place();
+    expect(labels()).toEqual([undefined, undefined]);
+  });
 
   it("shows in the middle of the canvas, or of what shows of it", () => {
     const whole = setup();
     whole.view.zoom = 0.5;
-    whole.line.show(true);
+    whole.line.show("Film");
     expect(whole.at()).toBe(500);
 
     const part = setup();
-    part.line.show(true);
+    part.line.show("Film");
     expect(part.at()).toBe(250);
   });
 
   it("stays on the picture through a pan, and comes back once one leaves it out of sight", () => {
     const { view, line, at } = setup();
-    line.show(true);
+    line.show("Film");
     view.x = -100;
     line.place();
     line.settle();
@@ -105,7 +153,7 @@ describe("the line", () => {
     const { view, line, at } = setup();
     // All in sight, so nothing but the canvas's own growth moves the line.
     view.zoom = 0.25;
-    line.show(true);
+    line.show("Film");
     expect(at()).toBe(500);
     view.shift = 40;
     view.size = { width: 1040, height: 400 };
@@ -115,7 +163,7 @@ describe("the line", () => {
 
   it("stays put with no part of the canvas in sight", () => {
     const { view, line, at } = setup();
-    line.show(true);
+    line.show("Film");
     view.x = 900;
     line.settle();
     expect(at()).toBe(250);

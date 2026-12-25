@@ -68,6 +68,28 @@
   outline: 2px solid var(--canvas-handle-line);
 }
 
+/* What each side shows, in the corners of what's in view. Placed where the
+   line is, so a pan and a drag move them in one step. */
+.canvas-compare-label {
+  position: absolute;
+  box-sizing: border-box;
+  width: max-content;
+  height: 24px;
+  padding: 0 8px;
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.canvas-compare-label.is-after {
+  transform-origin: 100% 0;
+}
+
+.canvas-compare-label[hidden] {
+  display: none;
+}
+
 /* Another tool draws across the line: only the grip takes its press. */
 .canvas-stage:not([data-tool="move"]) .canvas-compare-line {
   pointer-events: none;
