@@ -31,10 +31,10 @@ export function buildAccordionRow(
   const text = document.createElement("span");
   text.className = "list-item-text";
   const titleEl = document.createElement("span");
-  titleEl.className = "list-item-title";
+  titleEl.className = "ellipsis list-item-title";
   titleEl.textContent = title;
   const subtitleEl = document.createElement("span");
-  subtitleEl.className = "caption list-item-subtitle";
+  subtitleEl.className = "caption ellipsis list-item-subtitle";
   subtitleEl.textContent = subtitle;
   text.append(titleEl, subtitleEl);
 

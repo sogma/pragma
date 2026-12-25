@@ -39,9 +39,6 @@
 }
 
 .providers-row-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-primary);
 }
 
@@ -95,7 +92,7 @@
   flex: none;
 }
 
-#spellcheck-language-list .settings-row-sub {
+.settings-card-list.languages .settings-row-sub {
   user-select: all;
 }
 
@@ -129,12 +126,6 @@
 
 .providers-model-pill:disabled {
   cursor: default;
-}
-
-.providers-model-pill > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .providers-model-pill[aria-pressed="false"]:hover {

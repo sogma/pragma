@@ -116,7 +116,7 @@ const askedShape = (aspectRatio: string | undefined) =>
 
 function line(className: string, text: string): HTMLSpanElement {
   const el = document.createElement("span");
-  el.className = className;
+  el.className = `${className} ellipsis`;
   el.textContent = text;
   return el;
 }

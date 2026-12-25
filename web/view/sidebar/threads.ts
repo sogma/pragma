@@ -20,7 +20,7 @@ import { scopeOfEntry } from "../../core/spaceTree.ts";
 import { buildSpinner, countText, createEntryIcon, el, iconButton } from "../../lib/dom.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
-import { createSectionAction, sectionGlyph } from "../../lib/section.ts";
+import { createSectionAction, fillSectionHeader, sectionCount, sectionGlyph } from "../../lib/section.ts";
 import { createSectionStack } from "../../lib/sectionStack.ts";
 import { createSinceClock, type SinceTime } from "../../lib/sinceClock.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
@@ -218,50 +218,33 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
 
   // A search opens every group it lists, and lists all their matches.
   function groupElement({ key, name, rows, names }: Group, state: ThreadListState, searching: boolean): HTMLElement {
-    const open = searching || !folded.has(key);
-    const group = el("div", open ? "threads-group open" : "threads-group");
+    const group = el("div", "threads-group");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", name);
-    const header = el("div", "threads-group-header");
-    const toggle = el("button", "threads-group-toggle");
-    toggle.type = "button";
-    toggle.dataset.focusKey = `context:${key}`;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "thread")}`);
-    if (!names && pathTitle(key) !== name) toggle.dataset.tooltip = pathTitle(key);
-    const icon = names ? sectionGlyph("pin") : createEntryIcon(scopeIconAt(key));
-    icon.classList.add("threads-group-icon");
-    toggle.append(
-      el("span", "disclosure threads-group-chevron"),
-      icon,
-      el("span", "section-label threads-group-name", name),
-    );
-    const groupActions = el("span", "threads-group-actions");
-    if (!names) groupActions.append(createSectionAction(`New thread in ${name}`, "plus", () => deps.chat().start(key)));
-    // Past the actions, so outside the toggle, which can't hold buttons; the
-    // toggle's name carries the count instead, so it is read out once.
-    const count = el("span", "threads-group-count", String(rows.length));
-    count.setAttribute("aria-hidden", "true");
-    header.append(toggle, groupActions, count);
-    // A folded context keeps its rows, inert, for its body to slide shut over.
-    // A fold changes this element in place: a redraw would build the group
-    // already open or shut, with nothing left to slide.
+    const header = el("div", "section-header threads-group-header");
     const body = el("div", "threads-group-body");
     const bodyRows = el("div", "threads-group-rows");
     body.append(bodyRows);
-    body.inert = !open;
+    const icon = names ? sectionGlyph("pin") : createEntryIcon(scopeIconAt(key));
+    const actions = el("span", "section-actions");
+    if (!names) actions.append(createSectionAction(`New thread in ${name}`, "plus", () => deps.chat().start(key)));
+    const { toggle, show } = fillSectionHeader(header, { element: group, body, title: name, icon, action: actions });
+    toggle.dataset.focusKey = `context:${key}`;
+    toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "thread")}`);
+    if (!names && pathTitle(key) !== name) toggle.dataset.tooltip = pathTitle(key);
+    header.append(sectionCount(String(rows.length)));
+    show(searching || !folded.has(key));
+    // Fold in place so the body has its previous height to slide from.
     const fold = (opening: boolean) => {
       if (opening) folded.delete(key);
       else folded.add(key);
-      group.classList.toggle("open", opening);
-      toggle.setAttribute("aria-expanded", String(opening));
-      body.inert = !opening;
+      show(opening);
       collapse.disabled = allFolded();
     };
     drawn.set(key, { group, header, fold });
     // Anywhere on the header but its actions folds or unfolds the group.
     header.addEventListener("click", (event) => {
-      if (searching || groupActions.contains(event.target as Node)) return;
+      if (searching || actions.contains(event.target as Node)) return;
       fold(folded.has(key));
     });
     group.append(header, body);
@@ -304,7 +287,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       icon.dataset.tooltip = context;
       button.append(icon);
     }
-    button.append(el("span", "threads-row-title", row.title));
+    button.append(el("span", "threads-row-title ellipsis", row.title));
     const review = spaceChanges.reviews.thread(row.id);
     if (review) {
       const mark = el("span", "thread-review-mark");

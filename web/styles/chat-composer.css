@@ -98,12 +98,6 @@
   line-height: 18px;
 }
 
-.chat-attached-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-attached-remove,
 .thread-allowed-remove {
   flex: none;

@@ -165,7 +165,7 @@ export function createModelSettings(node: FlowNodeInstance, deps: ModelSettingsD
     const el = row(name, " unused");
     el.dataset.tooltip = "This model doesn't take it, so a run leaves it out.";
     const text = document.createElement("span");
-    text.className = "flow-model-setting-unused-value";
+    text.className = "ellipsis flow-model-setting-unused-value";
     text.textContent = `${value} · not taken by this model`;
     const remove = createTrashButton(`Remove ${formLabel(name)}`);
     remove.addEventListener("click", () => save(name, undefined));

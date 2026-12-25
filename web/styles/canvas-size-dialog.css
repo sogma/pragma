@@ -154,9 +154,6 @@
 .size-dialog-table-label {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .size-dialog-table-count {
@@ -250,9 +247,6 @@
 .size-dialog-tile-name,
 .size-dialog-tile-detail {
   max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .size-dialog-tile-name {

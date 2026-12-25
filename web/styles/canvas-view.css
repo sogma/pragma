@@ -305,9 +305,6 @@
 .canvas-recent-name,
 .canvas-recent-folder {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .canvas-recent-folder {

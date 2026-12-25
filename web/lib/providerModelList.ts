@@ -35,7 +35,7 @@ export function wireProviderModelList(container: HTMLElement, search: HTMLInputE
   function render(models: ModelChoice[], enabled?: string[]) {
     pills = models.map(({ id, name }) => {
       const pill = el("button", "providers-model-pill");
-      const label = el("span", "", name);
+      const label = el("span", "ellipsis", name);
       label.dataset.tooltipOverflow = "";
       pill.append(label);
       pill.type = "button";

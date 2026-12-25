@@ -91,11 +91,8 @@ const ROW_GUTTER = "row-gutter";
 const GUTTER_OPEN = `:scope > .${ROW_GUTTER} .row-open`;
 
 export function createRowOpenButton(onOpen: () => void): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button row-open";
+  const button = iconButton("row-open", "Open card");
   button.tabIndex = -1;
-  button.setAttribute("aria-label", "Open card");
   button.addEventListener("click", onOpen);
   return button;
 }

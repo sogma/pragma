@@ -640,7 +640,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     const row = document.createElement("div");
     row.className = "presets-row";
     const name = document.createElement("span");
-    name.className = "presets-row-name";
+    name.className = "ellipsis presets-row-name";
     name.textContent = label;
     row.append(renderTreeIcon(icon, undefined), name);
     if (detail) {

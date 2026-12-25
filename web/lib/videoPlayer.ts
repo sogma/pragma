@@ -11,7 +11,7 @@
 // They lie in the media's frame with its hud (mediaHud.ts), so they cover
 // the picture's own box and never size it.
 import { DisposableStore, listen } from "./disposable.ts";
-import { formatDuration } from "./dom.ts";
+import { formatDuration, iconButton } from "./dom.ts";
 import { moreOptionsButton } from "./moreOptionsButton.ts";
 import { createGuidesOverlay, type GuidesChoice, toggleGuides } from "./videoGuides.ts";
 import { createLutLayer, type LutChoice, toggleLook } from "./videoLut.ts";
@@ -132,14 +132,6 @@ export function soundClock(seconds: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${tail}` : `${minutes}:${tail}`;
 }
 
-function controlButton(className: string, label: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `icon-button ${className}`;
-  button.setAttribute("aria-label", label);
-  return button;
-}
-
 function box(className: string, ...children: HTMLElement[]): HTMLDivElement {
   const div = document.createElement("div");
   div.className = className;
@@ -156,10 +148,10 @@ export function createVideoPlayer(
   const picture = video instanceof HTMLVideoElement ? video : undefined;
   const store = new DisposableStore();
 
-  const play = controlButton("video-player-play", "Play");
-  const loopButton = controlButton("video-player-loop", "Loop");
-  const speed = controlButton("video-player-speed", "Playback speed");
-  const mute = controlButton("video-player-mute", "Mute");
+  const play = iconButton("video-player-play", "Play");
+  const loopButton = iconButton("video-player-loop", "Loop");
+  const speed = iconButton("video-player-speed", "Playback speed");
+  const mute = iconButton("video-player-mute", "Mute");
   const volumeTrack = box(
     "video-player-volume-track",
     box("video-player-volume-fill"),
@@ -175,16 +167,16 @@ export function createVideoPlayer(
   const more = store.add(
     moreOptionsButton("video-player-more", (anchor) => options.moreOptions(anchor, frameGrab())),
   ).element;
-  const fullScreen = controlButton("video-player-full-screen", "Full screen");
-  const markIn = controlButton("video-player-mark is-in", "Set In point");
-  const markOut = controlButton("video-player-mark is-out", "Set Out point");
+  const fullScreen = iconButton("video-player-full-screen", "Full screen");
+  const markIn = iconButton("video-player-mark is-in", "Set In point");
+  const markOut = iconButton("video-player-mark is-out", "Set Out point");
   const previous = picture
-    ? controlButton("video-player-step is-previous", "Previous frame")
-    : controlButton("video-player-skip is-back", `Back ${SKIP_SECONDS} seconds`);
+    ? iconButton("video-player-step is-previous", "Previous frame")
+    : iconButton("video-player-skip is-back", `Back ${SKIP_SECONDS} seconds`);
   const next = picture
-    ? controlButton("video-player-step is-next", "Next frame")
-    : controlButton("video-player-skip is-forward", `Forward ${SKIP_SECONDS} seconds`);
-  const rangeToggle = controlButton("video-player-range-toggle", "In & Out");
+    ? iconButton("video-player-step is-next", "Next frame")
+    : iconButton("video-player-skip is-forward", `Forward ${SKIP_SECONDS} seconds`);
+  const rangeToggle = iconButton("video-player-range-toggle", "In & Out");
   const current = document.createElement("span");
   current.className = "video-player-time";
   const total = document.createElement("span");

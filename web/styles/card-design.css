@@ -62,10 +62,7 @@
 
 .layout-panel-step-name {
   min-width: 0;
-  overflow: hidden;
   color: var(--text-secondary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* The small card on the shared grid: a row one value tall, as the cards

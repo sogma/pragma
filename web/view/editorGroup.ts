@@ -277,7 +277,7 @@ function buildPill(): HTMLButtonElement {
   pill.tabIndex = -1;
 
   const label = document.createElement("span");
-  label.className = "editor-tab-label";
+  label.className = "ellipsis editor-tab-label";
 
   // Out of the tab order: Delete on the focused tab closes it.
   const close = document.createElement("button");

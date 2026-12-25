@@ -15,12 +15,9 @@
   display: block;
   flex: none;
   max-width: 8em;
-  overflow: hidden;
   padding: 1px 4px;
   border-radius: var(--control-radius);
   color: var(--text-secondary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .folder-crumb-separator {
@@ -56,7 +53,4 @@
 
 .folder-crumb-name {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }

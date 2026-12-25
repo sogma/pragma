@@ -187,12 +187,6 @@ textarea.data-table-cell-text {
   text-decoration: underline;
 }
 
-.path-field-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .path-field.is-empty .path-field-name,
 .path-field.is-missing .path-field-name {
   color: var(--text-muted);

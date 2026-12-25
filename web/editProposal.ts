@@ -777,7 +777,7 @@ export function wholeChangeControls(options: {
 function proposalControls(controls: HTMLElement): Extension {
   return ViewPlugin.define((view) => {
     const show = createShowSwitch((showing) => showProposalAs(view, showing));
-    const summary = el("span", "edit-proposal-summary");
+    const summary = el("span", "ellipsis edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
     const prev = iconButton("edit-proposal-step edit-proposal-prev", "Previous alternative");
     const next = iconButton("edit-proposal-step edit-proposal-next", "Next alternative");

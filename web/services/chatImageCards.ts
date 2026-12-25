@@ -207,7 +207,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     picture.addEventListener("click", () => deps.open(ref));
     const frame = pictureFrame(picture, ref);
     const caption = document.createElement("figcaption");
-    caption.className = "chat-image-model";
+    caption.className = "ellipsis chat-image-model";
     deps.nameModel(caption, image.model);
     const copies = part("chat-image-copies");
     savedPaths.set(copies, [...(image.saved ?? [])]);

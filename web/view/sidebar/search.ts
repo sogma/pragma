@@ -80,7 +80,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
   input.setAttribute("aria-label", "Search the space");
   const scope = el("div", "caption search-scope");
   scope.hidden = true;
-  const scopeLabel = el("span", "search-scope-label");
+  const scopeLabel = el("span", "ellipsis search-scope-label");
   const scopeClear = el("button", "icon-button search-scope-clear", "×");
   scopeClear.type = "button";
   scopeClear.setAttribute("aria-label", "Search the whole space");

@@ -5102,7 +5102,7 @@ export function createCanvasPane(
   strip.append(blendSlot, opacitySlot);
   // Headed by the name of what is selected, its type and its eye at the end.
   const settings = el("div", "canvas-layer-settings");
-  const settingsName = el("span", "canvas-settings-name");
+  const settingsName = el("span", "ellipsis canvas-settings-name");
   const settingsToggle = sectionToggle(settingsName, "settings");
   const settingsType = el("span", "canvas-settings-type");
   const settingsHead = el("div", "canvas-layer-settings-head");
@@ -5437,8 +5437,8 @@ export function createCanvasPane(
     }
     row.classList.toggle("concealed", isShut(layer, part));
     const eye = eyeButton(at, layer, part);
-    row.append(glyph, el("span", "canvas-layer-part-name", partName(layer, part)));
-    if (detail) row.append(el("span", "canvas-layer-detail", detail));
+    row.append(glyph, el("span", "ellipsis canvas-layer-part-name", partName(layer, part)));
+    if (detail) row.append(el("span", "ellipsis canvas-layer-detail", detail));
     if ("effect" in part && part.effect === "blur" && layer.blur) row.append(...opacityMark(layer.blur, at, part));
     row.append(eye);
     return row;
@@ -5839,13 +5839,13 @@ export function createCanvasPane(
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
           thumb,
           ...maskParts(at, layer, thumbMasks),
-          samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
+          samePath(at, renaming) ? nameField(at, layer) : el("span", "ellipsis canvas-layer-name", layer.name),
         ];
         // One taken out has nothing left to set.
         if (mark?.kind !== "removed") {
           parts.push(
             ...fxButton(at, layer),
-            ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
+            ...(detail ? [el("span", "ellipsis canvas-layer-detail", detail)] : []),
             ...opacityMark(layer, at),
             ...unlockButton(at, layer),
             eyeButton(at, layer),

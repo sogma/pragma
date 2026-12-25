@@ -86,9 +86,6 @@
 
 .canvas-settings-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* It and the eye come last, so they keep the end whatever buttons come

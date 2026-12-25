@@ -123,12 +123,6 @@
   font-weight: 600;
 }
 
-.flow-node-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* How many pins a card hides, at the title's end, after the disabled tag
    when there is one. Not on a collapsed card, which hides every pin. */
 .flow-node-unused-count {

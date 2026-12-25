@@ -53,7 +53,7 @@ export function createTryOn(deps: TryOnDeps): TryOn {
     if (element.hidden) return;
     const beside = deps.besideDocument()?.path;
     const name = document.createElement("span");
-    name.className = "flow-try-on-name";
+    name.className = "ellipsis flow-try-on-name";
     name.textContent = beside
       ? `Try on ${displayName({ name: basenameOf(beside), type: "file" }, showExtensions.get())}`
       : "Try on…";

@@ -335,7 +335,7 @@ function diffControls({ controls, leaveReadingView, page, original, scrollerOf }
       if (focused) now.focus();
       if (query && now === view) openFindWith(view, query);
     });
-    const summary = el("span", "edit-proposal-summary");
+    const summary = el("span", "ellipsis edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
     const outdated = createOutdatedMark();
     controls.replaceChildren(show.element, summary, outdated.element);

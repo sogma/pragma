@@ -74,32 +74,7 @@
   z-index: 2;
 }
 
-/* At the header's end, past the actions, so it holds its place whether the
-   section is open or closed. Outside the toggle, but a click on it opens or
-   closes the section all the same. */
-.stack-section-count {
-  flex: none;
-  padding-inline-start: 4px;
-  font-size: 0.85em;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
-.sidebar-section.stack.open .stack-section-count {
-  color: var(--text-primary);
-}
-
-/* Reserve the actions' room so the count stays put on hover and focus. */
-.stack-section-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: 4px;
-  visibility: hidden;
-}
-
-.sidebar-section.stack:is(:hover, :focus-within) .stack-section-actions {
+.sidebar-section.stack:is(:hover, :focus-within) .section-actions {
   visibility: visible;
 }
 

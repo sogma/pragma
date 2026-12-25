@@ -260,9 +260,6 @@
   min-width: 0;
   max-width: 28ch;
   padding: 0 6px 0 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--control-font-size);
 }

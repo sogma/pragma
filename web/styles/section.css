@@ -6,8 +6,11 @@
   initial-value: 0;
 }
 
-.sidebar-section {
+:root {
   --section-header-height: 26px;
+}
+
+.sidebar-section {
   --section-closed: calc(var(--section-header-height) + 1px);
   --section-slide: var(--panel-slide-duration) var(--panel-slide-easing);
   border-top: 1px solid var(--border-color);
@@ -137,15 +140,12 @@
 
 /* In a folder icon's column, so in its grey. */
 .section-toggle > .section-glyph {
-  margin-inline-end: 4px;
   background-color: var(--text-muted);
 }
 
 .section-title {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  margin-inline-start: 4px;
 }
 
 /* Only the toggle takes the open colour. Action buttons use the same glyphs
@@ -154,8 +154,27 @@
   background-color: var(--text-primary);
 }
 
-.section-toggle[aria-expanded="true"] > .section-title {
+.section-toggle[aria-expanded="true"] > .section-title,
+.section-toggle[aria-expanded="true"] ~ .section-count {
   color: var(--text-primary);
+}
+
+.section-count {
+  flex: none;
+  padding-inline-start: 4px;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Reserve the actions' room so the count stays put on hover and focus. */
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: 4px;
+  visibility: hidden;
 }
 
 .section-action {

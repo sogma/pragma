@@ -82,29 +82,11 @@
   width: var(--still-width);
 }
 
-/* The pointer never leaves a picture that fills the stage, so the bars
-   would cover its top and bottom the whole time it is zoomed: they stay
-   off. A look's badge stays, over the part of the picture in view, so the
-   overlay sticks to the frame as the picture scrolls under it. */
-.file-preview-frame.is-zoomed > .media-hud {
-  position: sticky;
-  top: 0;
-  left: 0;
-  justify-self: start;
-  align-self: start;
-  width: min(100%, 100cqw);
-  height: min(100%, 100cqh);
-}
-
+/* The pointer never leaves a picture that fills the stage. Hide the bars
+   so they cannot cover the picture, keeping a look's active badge. */
 .file-preview-frame.is-zoomed > .media-hud > .media-hud-bar::before,
 .file-preview-frame.is-zoomed > .media-hud > .media-hud-bar > :not(.media-hud-badges),
 .file-preview-frame.is-zoomed .media-hud-badges > :not(.media-hud-badge[aria-pressed="true"]) {
-  visibility: hidden;
-}
-
-/* A zoom's run moves the picture by a transform the overlay doesn't
-   follow, so the overlay waits for the run's end. */
-.file-preview-frame.is-zooming > .media-hud {
   visibility: hidden;
 }
 
@@ -178,11 +160,11 @@
 
 /* Readable line length off: the page lays out as wide as the stage, as
    reading view fills its pane, and shows at its share of that. */
-#editor .wide-editor .file-preview-document {
+.file-preview.wide-editor .file-preview-document {
   --page-width: calc(100cqw * var(--page-scale, 1));
 }
 
-#editor .wide-editor .file-preview-page {
+.file-preview.wide-editor .file-preview-page {
   width: 100cqw;
 }
 

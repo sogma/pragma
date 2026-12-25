@@ -9,6 +9,7 @@ import type { CardTile, FieldValueType, TableColumn } from "../src/protocol/type
 import { OPEN_IN_NEW_TAB } from "./core/paths.ts";
 import { createCardDesignTools } from "./lib/cardDesignTools.ts";
 import { type RowMenu, startLabelRename } from "./lib/dataGrid.ts";
+import { iconButton } from "./lib/dom.ts";
 import { fieldTypeIcon } from "./lib/fieldTypeIcon.ts";
 import { type MoreOptionsButton, moreOptionsButton } from "./lib/moreOptionsButton.ts";
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
@@ -175,7 +176,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
       const heading = document.createElement("div");
       heading.className = "row-card-heading";
       const text = document.createElement("span");
-      text.className = "row-card-heading-text";
+      text.className = "ellipsis row-card-heading-text";
       text.textContent = tile.heading;
       heading.append(text);
       return heading;
@@ -282,19 +283,13 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     const path = deps.pathOf?.(index);
     const { openBeside } = deps;
     if (path && openBeside) {
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "icon-button row-card-open";
-      open.setAttribute("aria-label", OPEN_IN_NEW_TAB);
+      const open = iconButton("row-card-open", OPEN_IN_NEW_TAB);
       open.addEventListener("click", () => openBeside(path));
       head.append(open);
     }
     // The modal's close disc. Its click run's rest lands on what the card
     // uncovers, as the backdrop's does.
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "icon-button dialog-close";
-    close.setAttribute("aria-label", "Close");
+    const close = iconButton("dialog-close", "Close");
     close.addEventListener("click", (event) => {
       if (event.detail > 1) return;
       overlay.close();
@@ -353,7 +348,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     const facts = document.createElement("div");
     facts.className = "row-card-facts";
     const place = document.createElement("span");
-    place.className = "row-card-facts-text";
+    place.className = "ellipsis row-card-facts-text";
     place.textContent = factsText(index);
     more = moreOptionsButton("row-card-more", (anchor) => {
       if (deps.contextMenu.isOpen(anchor)) {

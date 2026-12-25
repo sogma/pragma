@@ -15,7 +15,7 @@ export function createFoldLine(toggled: () => void): FoldLine {
   toggle.type = "button";
   const chevron = el("span", "disclosure");
   chevron.setAttribute("aria-hidden", "true");
-  const label = el("span", "flow-fold-label");
+  const label = el("span", "ellipsis flow-fold-label");
   toggle.append(chevron, label);
   toggle.addEventListener("click", toggled);
   line.append(toggle);

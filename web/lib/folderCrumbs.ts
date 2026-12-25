@@ -61,7 +61,7 @@ export function createFolderCrumbs(options: FolderCrumbsOptions): FolderCrumbs {
   // decides which of them show.
   let crumbs: HTMLElement[] = [];
   let drawn = "";
-  const more = el("button", "flat-button folder-crumb", "…");
+  const more = el("button", "flat-button ellipsis folder-crumb", "…");
   more.type = "button";
   // The folder the "…" goes to, as its click and its drop do.
   const aboveShown = (): FolderCrumb | undefined => folders.at(-2);
@@ -76,7 +76,7 @@ export function createFolderCrumbs(options: FolderCrumbsOptions): FolderCrumbs {
   }
 
   function crumbFor(folder: FolderCrumb): HTMLButtonElement {
-    const button = el("button", "flat-button folder-crumb", folder.name);
+    const button = el("button", "flat-button ellipsis folder-crumb", folder.name);
     button.type = "button";
     button.dataset.tooltip = options.goLabel(folder.name);
     button.addEventListener("click", () => options.go(folder.path));
@@ -86,7 +86,7 @@ export function createFolderCrumbs(options: FolderCrumbsOptions): FolderCrumbs {
 
   function shownFor(folder: FolderCrumb, icon: EntryIcon): HTMLElement {
     const shown = el("span", "folder-crumb-current");
-    const name = el("span", "folder-crumb-name", folder.name);
+    const name = el("span", "ellipsis folder-crumb-name", folder.name);
     name.dataset.tooltipOverflow = "";
     shown.append(createEntryIcon(icon), name);
     accepting(shown, () => folder.path);

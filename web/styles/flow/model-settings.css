@@ -18,11 +18,8 @@
 .flow-model-setting-unused-value {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   font-size: var(--small-font-size);
   color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A picked mode the wired inputs can't take, said before the run fails on it. */

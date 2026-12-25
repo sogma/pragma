@@ -22,7 +22,7 @@ import { OPEN_IN_NEW_TAB, type PageKind, pageKind, tableContentsLabel } from "./
 import type { readingResolvers } from "./core/spaceTree.ts";
 import { createTableForm } from "./lib/dataGrid.ts";
 import { type Disposable, DisposableStore, listen } from "./lib/disposable.ts";
-import { addCodeBlockCopyButtons, createTitleBar } from "./lib/dom.ts";
+import { addCodeBlockCopyButtons, createTitleBar, iconButton } from "./lib/dom.ts";
 import { createCell } from "./lib/fieldValue.ts";
 import { createInlineError } from "./lib/inlineError.ts";
 import { listenForOpens, type OpenPlace } from "./lib/openPlace.ts";
@@ -218,11 +218,8 @@ interface OpenTarget {
  * holds the preview keeps its tab. Out of the tab order, and a press never
  * takes focus or a text selection from what holds the preview. */
 function createOpenButton(target: OpenTarget): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button preview-open";
+  const button = iconButton("preview-open", OPEN_IN_NEW_TAB);
   button.tabIndex = -1;
-  button.setAttribute("aria-label", OPEN_IN_NEW_TAB);
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", () => target.open());
   button.addEventListener("contextmenu", (event) => {

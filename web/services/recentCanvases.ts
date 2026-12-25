@@ -80,12 +80,12 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
     picture.append(icon, img);
     const text = el("span", "canvas-recent-text");
     const top = el("span", "canvas-recent-top");
-    const name = el("span", "canvas-recent-name", nameOf(path));
+    const name = el("span", "ellipsis canvas-recent-name", nameOf(path));
     const time = el("span", "canvas-recent-time");
     top.append(name, time);
     text.append(top);
     const folder = dirnameOf(path);
-    if (folder) text.append(el("span", "canvas-recent-folder", folder));
+    if (folder) text.append(el("span", "ellipsis canvas-recent-folder", folder));
     button.append(picture, text);
     return { element: button, name, time, icon, img, canvas };
   }

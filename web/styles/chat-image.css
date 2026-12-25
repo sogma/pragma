@@ -113,10 +113,7 @@
 }
 
 .chat-image-model {
-  overflow: hidden;
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-image-warning {

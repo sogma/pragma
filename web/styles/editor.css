@@ -319,6 +319,6 @@
 
 /* Show fold markers off hides the arrows but keeps their lane, so the
    numbers stay where they are. */
-#editor .hide-fold-markers .cm-foldGutter {
+.editor-document-pane.hide-fold-markers .cm-foldGutter {
   visibility: hidden;
 }

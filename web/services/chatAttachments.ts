@@ -188,7 +188,7 @@ function pictureChip(src: string, mention: string, named: string): { box: HTMLEl
   picture.className = "chat-attached-picture";
   picture.src = src;
   picture.alt = named;
-  const box = chip("chat-attached-image", picture, el("span", "chat-attached-name", `@${mention}`));
+  const box = chip("chat-attached-image", picture, el("span", "ellipsis chat-attached-name", `@${mention}`));
   box.dataset.tooltip = named;
   return { box, picture };
 }
@@ -224,7 +224,7 @@ function entryChip(
 // its name for the thread's list of images it shows.
 function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: ChatImageRef) => void): HTMLElement {
   if (mention === undefined) {
-    const box = chip("chat-attached-file", fileIcon(ref.name), el("span", "chat-attached-name", ref.name));
+    const box = chip("chat-attached-file", fileIcon(ref.name), el("span", "ellipsis chat-attached-name", ref.name));
     box.draggable = true;
     box.addEventListener("dragstart", (event) => {
       if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, "");
@@ -420,7 +420,7 @@ export function wireComposerAttachments(
     }
     if (mention === undefined) {
       const name = nameOf(thing);
-      return chip("chat-attached-file", fileIcon(name), el("span", "chat-attached-name", name));
+      return chip("chat-attached-file", fileIcon(name), el("span", "ellipsis chat-attached-name", name));
     }
     const { box } = pictureChip(pictureUrl(thing), mention, nameOf(thing));
     if (thing.kind === "kept") {

@@ -42,9 +42,6 @@
 
 .flow-try-on-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A node menu's header naming the node, or a pin/field menu's header naming

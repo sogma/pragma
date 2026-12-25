@@ -37,13 +37,6 @@
   flex: 1;
 }
 
-.list-item-title,
-.list-item-subtitle {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .list-item-title {
   font-weight: 500;
 }

@@ -88,12 +88,9 @@
 .settings-subpage-title {
   min-width: 0;
   margin: 0;
-  overflow: hidden;
   font-size: 15px;
   font-weight: 600;
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* What a page holds, over its first group, inset to the cards' text. The
@@ -258,9 +255,6 @@
 .settings-sign-in-account {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   user-select: all;
 }
 

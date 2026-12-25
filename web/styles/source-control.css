@@ -1,7 +1,7 @@
 /* The file list scrolls, not the panel, so Sync stays in view above even a
    long list. The panel's own overflow is a fallback for a window too short
    to fit the controls (#git-advanced open) above the list's floor. */
-#source-control {
+.git-panel {
   overflow-y: auto;
   gap: 10px;
 }
@@ -9,7 +9,7 @@
 /* #sidebar leaves its right edge unpadded so the list's scrollbar sits
    flush; everything above the list insets by the same 8px the list pads,
    as in Search. */
-#source-control > :not(#git-file-list) {
+.git-panel > :not(.git-file-list) {
   margin-inline-end: 8px;
 }
 
@@ -26,7 +26,8 @@
   margin: 0;
 }
 
-#git-restricted .btn {
+/* Trust, commit and sync actions share the panel's text size. */
+.git-action {
   font-size: inherit;
   padding: 6px 10px;
 }
@@ -51,7 +52,7 @@
 /* Floored at about four rows, where the usual flex scroller takes
    min-height: 0: a short window scrolls the panel instead of squeezing the
    list to nothing. */
-#git-file-list {
+.git-file-list {
   flex: 1;
   min-height: 96px;
   overflow-y: auto;
@@ -118,7 +119,7 @@
   gap: 10px;
 }
 
-#git-commit-box {
+.git-commit-box {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -130,19 +131,11 @@
   resize: vertical;
 }
 
-/* Roomier than the .btn default, and sized off the panel rather than fixed:
-   these sit under a textarea, not in a settings row. */
-#git-commit-box .btn,
-#git-sync-actions .btn {
-  font-size: inherit;
-  padding: 6px 10px;
-}
-
-#git-sync-actions {
+.git-sync-actions {
   display: flex;
   gap: 6px;
 }
 
-#git-sync-actions button {
+.git-sync-actions > .git-action {
   flex: 1;
 }

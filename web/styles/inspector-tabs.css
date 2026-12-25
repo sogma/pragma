@@ -7,7 +7,7 @@
    the crop removes with them) follow the column's edge under the toggle.
    contain keeps the tabs from holding the region open at their width.
    isolate keeps the bar's and glyphs' z-index inside the strip. */
-#inspector-tabs {
+.inspector-tabs {
   position: relative;
   align-self: stretch;
   flex: 1 1 0;
@@ -21,7 +21,7 @@
 /* The right sidebar's border, continued up through the header: a border, not a
    gradient, so it snaps to the same device pixel as that one at fractional
    scales. */
-#inspector-tabs::before {
+.inspector-tabs::before {
   content: "";
   flex: none;
   border-inline-start: 1px solid var(--border-color);
@@ -30,24 +30,24 @@
 /* Settled open, the tabs count again: the max-content above includes them,
    and the column's floor is measured from it. */
 @container header-right-sidebar style(--panel-reveal: 1) {
-  #inspector-tabs {
+  .inspector-tabs {
     contain: none;
   }
 }
 
-#header-right-sidebar.collapsed #inspector-tabs {
+.panel-slide.collapsed > .inspector-tabs {
   display: none;
 }
 
-#header-right-sidebar.animated #inspector-tabs {
+.panel-slide.animated > .inspector-tabs {
   transition: display var(--panel-slide-duration) allow-discrete;
 }
 
 /* flex: none, or a narrowing strip would squeeze its tabs and bar instead
    of cropping them. The bar's box is a tab wide: the inspector steps it
    along by its own width. */
-#inspector-tabs .rail-icon,
-#inspector-tabs .rail-indicator {
+.inspector-tab,
+.inspector-tabs > .rail-indicator {
   flex: none;
   width: 44px;
   height: 100%;
@@ -55,7 +55,7 @@
 
 /* As far under the icon's centre as on the sidebar's taller rail, and over
    the bar as the glyph is (below). */
-#inspector-tabs .rail-badge {
+.inspector-tab .rail-badge {
   top: 21px;
   z-index: 2;
 }
@@ -67,7 +67,7 @@
 
    The selected tab's tint is this box's own background, so it slides with
    the bar. */
-#inspector-tabs .rail-indicator {
+.inspector-tabs > .rail-indicator {
   position: relative;
   margin-inline-end: -44px;
   background: var(--bg-hover);
@@ -76,7 +76,7 @@
 /* The bar stacks above the tabs (z-index 1, sidebar.css), or hovering the
    selected tab would paint its fill over the bar. So the glyphs stack above
    the bar's box, or its tint would cover the selected glyph. */
-#inspector-tabs .rail-icon svg {
+.inspector-tab svg {
   position: relative;
   z-index: 2;
 }
@@ -84,7 +84,7 @@
 /* --text-primary, not the rail's --text-highlight: the bar and the tint
    mark the selected tab here, so its glyph needs no brighter step than a
    hovered one's. */
-#inspector-tabs .rail-icon.active {
+.inspector-tab.active {
   color: var(--text-primary);
 }
 
@@ -92,7 +92,7 @@
    where the file the inspector shows lives. It changes in the same frame as
    the stripe, without the rail's colour blend: following a tab switch, a
    blend would draw the eye to a panel nobody touched. */
-#inspector-tabs .rail-indicator::before,
+.inspector-tabs > .rail-indicator::before,
 .tab-dragging .inspector-tab.active::after {
   content: "";
   position: absolute;
@@ -104,14 +104,14 @@
   transition: none;
 }
 
-#inspector-tabs .rail-indicator.foreign-root::before,
+.inspector-tabs > .rail-indicator.foreign-root::before,
 .tab-dragging:has(> .rail-indicator.foreign-root) .inspector-tab.active::after {
   background: var(--view-library);
 }
 
 /* A tab whose panel has nothing to show. Selected or hovered, it brightens
    like any other: its panel says why it is empty. */
-#inspector-tabs .rail-icon.empty:not(.active, :hover) {
+.inspector-tab.empty:not(.active, :hover) {
   color: var(--text-faint);
 }
 
@@ -153,6 +153,6 @@
 
 /* On Electron the header is a window-drag region. While a tab is carried the
    strip stops being one, so the pointer moves the tab and never the window. */
-#inspector-tabs.tab-dragging {
+.inspector-tabs.tab-dragging {
   -webkit-app-region: no-drag;
 }

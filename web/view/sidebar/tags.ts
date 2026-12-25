@@ -102,7 +102,7 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
     item.dataset.tagName = tag.name;
     item.classList.toggle("is-unused", tag.uses === 0);
     const pill = createTagPill(tag.name, deps.tags.known());
-    pill.classList.add("tags-section-pill");
+    pill.classList.add("ellipsis", "tags-section-pill");
     pill.dataset.tooltipOverflow = "";
     const name = pill.dataset.tag;
     if (name) actionable(pill, () => void deps.commands.run("search.forTag", deps.context(), { tag: name }));

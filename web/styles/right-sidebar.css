@@ -88,7 +88,7 @@
 /* The Tools tab's content sits 8px from the column's edges, in line with the
    assistant's cards and composer below it. This tab only: the others keep the
    panel's 10px. */
-#inspector-tools {
+.inspector-panel.tools {
   --scroll-end-padding: 8px;
 }
 
@@ -98,10 +98,6 @@
   padding: 0;
   gap: 0;
   overflow: hidden;
-}
-
-#inspector-controls > .inspector-empty {
-  padding: 10px;
 }
 
 #inspector-controls-slot {
@@ -132,7 +128,7 @@
 
 /* The Properties tab's own line gives way once the mounted pane's
    properties show; the pane hides them for a document that keeps none. */
-#inspector-properties:has(> #inspector-properties-slot > :not([hidden])) > .inspector-empty {
+.inspector-panel:has(> .inspector-properties-slot > :not([hidden])) > .inspector-empty {
   display: none;
 }
 

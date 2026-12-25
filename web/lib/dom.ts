@@ -352,12 +352,8 @@ function buildGlyphButton(word: string, name: string, onClick: () => void): HTML
 // there's anything to copy. A refused clipboard is swallowed: a user only
 // hits it in a permission-denied browser, not worth its own error state.
 export function buildCopyButton(className: string, text: () => string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `icon-button ${className}`;
-  button.setAttribute("aria-label", "Copy to clipboard");
-  const icon = document.createElement("span");
-  icon.className = "copy-button-icon";
+  const button = iconButton(className, "Copy to clipboard");
+  const icon = el("span", "copy-button-icon");
   button.appendChild(icon);
   let resetTimer = 0;
   button.addEventListener("click", () => {

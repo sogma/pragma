@@ -3,6 +3,7 @@
 // Space), so the button never keeps focus: a press leaves it where it was,
 // and the focus a pick hands back to the menu's button goes on to what held
 // it when the button was pressed.
+import { iconButton } from "./dom.ts";
 
 export interface MoreOptionsButton {
   readonly element: HTMLButtonElement;
@@ -13,10 +14,7 @@ export interface MoreOptionsButton {
 /** A ⋮ of `className` that opens or closes its menu through `open`, which
  * anchors the menu to it. Pressed by key, it had focus, and keeps it. */
 export function moreOptionsButton(className: string, open: (anchor: HTMLElement) => void): MoreOptionsButton {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.className = `icon-button ${className}`;
-  element.setAttribute("aria-label", "More options");
+  const element = iconButton(className, "More options");
   element.setAttribute("aria-haspopup", "true");
   element.setAttribute("aria-expanded", "false");
   element.addEventListener("mousedown", (event) => event.preventDefault());

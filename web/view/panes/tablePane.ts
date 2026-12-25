@@ -825,13 +825,8 @@ export function createTableView(deps: TableViewDeps): TableView {
   // The column's ⋮ menu — the only way to Rename or Delete it. Its rows act
   // on this column directly; the shared component draws it.
   function buildColumnMenuButton(column: TableColumn, labelEl: HTMLElement): HTMLElement {
-    const menuButton = document.createElement("button");
-    menuButton.type = "button";
-    menuButton.className = "icon-button data-table-column-menu";
-    menuButton.setAttribute("aria-label", "Column options");
-    const menuIcon = document.createElement("span");
-    menuIcon.className = "data-table-column-menu-icon";
-    menuButton.appendChild(menuIcon);
+    const menuButton = iconButton("data-table-column-menu", "Column options");
+    menuButton.append(el("span", "data-table-column-menu-icon"));
     menuButton.addEventListener("click", () => {
       closeAddColumnPopover();
       if (deps.contextMenu.isOpen(menuButton)) {
@@ -977,13 +972,8 @@ export function createTableView(deps: TableViewDeps): TableView {
 
   // Design's "+" at the end of the header row.
   function addColumnHeader(columns: TableColumn[]): HTMLElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "icon-button data-table-add-column";
-    button.setAttribute("aria-label", "Add column");
-    const icon = document.createElement("span");
-    icon.className = "data-table-add-column-icon";
-    button.appendChild(icon);
+    const button = iconButton("data-table-add-column", "Add column");
+    button.append(el("span", "data-table-add-column-icon"));
     button.addEventListener("click", () => {
       openAddColumnPopover(button, new Set(columns.map((column) => column.id)), addColumn);
     });

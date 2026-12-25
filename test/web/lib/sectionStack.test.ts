@@ -100,7 +100,7 @@ describe("section stack", () => {
     expect(tags.body.getAttribute("role")).toBe("region");
     expect(tags.body.getAttribute("aria-label")).toBe("Tags");
     expect(handle.hidden).toBe(true);
-    expect(section.element.querySelector(".stack-section-actions")?.contains(tags.actions[0])).toBe(true);
+    expect(section.element.querySelector(".section-actions")?.contains(tags.actions[0])).toBe(true);
   });
 
   it("opens and closes on a header click, remembering it, and tells the section it opened", () => {
@@ -136,9 +136,9 @@ describe("section stack", () => {
     const { parts } = setup([spec("Trash")]);
     const [{ section }] = parts;
     section.setCount("3");
-    expect(section.element.querySelector(".stack-section-count")?.textContent).toBe("3");
+    expect(section.element.querySelector(".section-count")?.textContent).toBe("3");
     section.setCount("");
-    expect(section.element.querySelector(".stack-section-count")?.textContent).toBe("");
+    expect(section.element.querySelector(".section-count")?.textContent).toBe("");
     section.setHidden(true);
     expect(section.element.hidden).toBe(true);
   });
@@ -147,11 +147,11 @@ describe("section stack", () => {
     const trash = spec("Trash");
     const { parts } = setup([trash]);
     const [{ section, toggle }] = parts;
-    const count = section.element.querySelector(".stack-section-count") as HTMLElement;
+    const count = section.element.querySelector(".section-count") as HTMLElement;
     expect([...section.header.children].map((child) => child.className)).toEqual([
       "section-toggle",
-      "stack-section-actions",
-      "stack-section-count",
+      "section-actions",
+      "section-count",
     ]);
 
     section.setCount("3");

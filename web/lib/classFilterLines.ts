@@ -22,7 +22,7 @@ import {
   type TableColumn,
   testTakesValues,
 } from "../../src/protocol/types.ts";
-import { el } from "./dom.ts";
+import { iconButton as createIconButton, el } from "./dom.ts";
 
 const TEST_LABELS: Record<string, string> = {
   has: "has",
@@ -127,9 +127,7 @@ export function ruleOf(line: FilterLine): ClassRule | undefined {
 }
 
 export function iconButton(label: string, icon: string): HTMLButtonElement {
-  const button = el("button", "icon-button class-icon-button");
-  button.type = "button";
-  button.setAttribute("aria-label", label);
+  const button = createIconButton("class-icon-button", label);
   button.appendChild(el("span", `class-icon ${icon}`));
   return button;
 }

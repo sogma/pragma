@@ -65,29 +65,6 @@
   cursor: grabbing;
 }
 
-/* While a zoom runs, the picture moves by a transform over the layout it
-   ends in (pictureZoom.ts), and its overlay waits for it. */
-.editor-image.is-zooming .media-hud {
-  visibility: hidden;
-}
-
-/* At actual size the overlay covers the part of the picture in view, not
-   all of it: it sticks to the scroller, so every fact and a look's badge
-   stay in sight as the picture scrolls under it.
-
-   Held to the view, it never runs past a side, so no fact needs to stick on
-   its own. None may: a fact sticking in a sticky bar in this sticky overlay
-   is shifted twice, which flings the first fact to the far end of its bar. */
-.editor-image.is-actual-size .media-hud {
-  position: sticky;
-  top: 0;
-  left: 0;
-  justify-self: start;
-  align-self: start;
-  width: min(100%, 100cqw);
-  height: min(100%, 100cqh);
-}
-
 /* Its scrollbars are hidden but keep their room, so nothing moves as the
    run ends. Chromium repaints a thumb only when its scroller's own style
    changes, so the thumb's mix (base.css) is zeroed there, at once. */
@@ -180,6 +157,27 @@
 
 .media-frame > :is(img, video):hover + .media-hud {
   --hud-shown: 1;
+}
+
+/* The overlay stays in its grid cell while the picture zooms. Keep it
+   hidden until the picture and its frame line up again. */
+.editor-image.is-zooming .media-hud,
+.file-preview-frame.is-zooming > .media-hud {
+  visibility: hidden;
+}
+
+/* Stick the overlay to the visible part of the picture so a look's badge
+   stays in sight as the picture scrolls. A fact made sticky inside a
+   sticky bar here would shift twice. */
+.editor-image.is-actual-size .media-hud,
+.file-preview-frame.is-zoomed > .media-hud {
+  position: sticky;
+  top: 0;
+  left: 0;
+  justify-self: start;
+  align-self: start;
+  width: min(100%, 100cqw);
+  height: min(100%, 100cqh);
 }
 
 /* The overlay fades part by part as --hud-shown turns, never as one layer:

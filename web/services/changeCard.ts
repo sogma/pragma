@@ -2,7 +2,7 @@
 // a row per file and the buttons that decide them all.
 import type { ChatCardRowState } from "../../src/protocol/api.ts";
 import { pathNames } from "../core/spaceTree.ts";
-import { countText, el } from "../lib/dom.ts";
+import { countText, el, iconButton } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 
 export interface ChangeCard {
@@ -70,9 +70,7 @@ export function changeRow({ path, folder, said, state, counts, open, actions }: 
 
 /** A row's button: `className` names its glyph. */
 export function changeButton(className: string, hint: string, run: () => void): HTMLButtonElement {
-  const button = el("button", `icon-button ${className}`);
-  button.type = "button";
-  button.setAttribute("aria-label", hint);
+  const button = iconButton(className, hint);
   const glyph = el("span", "chat-change-glyph");
   glyph.setAttribute("aria-hidden", "true");
   button.append(glyph);

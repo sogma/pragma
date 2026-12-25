@@ -138,7 +138,7 @@ export function createQueryControls(
   // the chips are made once and only their words change after a read.
   const lines = classQueryLines(node.config);
   for (const line of lines) {
-    const chip = el("button", "flow-class-filter nodrag");
+    const chip = el("button", "ellipsis flow-class-filter nodrag");
     label(chip, line);
     chip.type = "button";
     chip.dataset.tooltipOverflow = "";

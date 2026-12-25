@@ -7,6 +7,7 @@
 import { type SmallCardTile, TABLE_LAYOUTS, type TableColumn, type TableLayout } from "../src/protocol/types.ts";
 import { createCardDesignTools, designTool } from "./lib/cardDesignTools.ts";
 import { startLabelRename } from "./lib/dataGrid.ts";
+import { iconButton } from "./lib/dom.ts";
 import {
   createArrangedTile,
   type PickedParts,
@@ -175,18 +176,12 @@ export function createLayoutPanel(deps: LayoutPanelDeps): LayoutPanel {
   function stepper(): HTMLElement {
     const step = document.createElement("div");
     step.className = "layout-panel-step";
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "icon-button";
-    back.setAttribute("aria-label", "Previous row");
+    const back = iconButton("", "Previous row");
     back.disabled = row === 0;
-    const next = document.createElement("button");
-    next.type = "button";
-    next.className = "icon-button layout-panel-next";
-    next.setAttribute("aria-label", "Next row");
+    const next = iconButton("layout-panel-next", "Next row");
     next.disabled = row >= deps.count() - 1;
     const name = document.createElement("span");
-    name.className = "layout-panel-step-name";
+    name.className = "ellipsis layout-panel-step-name";
     name.textContent = deps.title(row);
     back.addEventListener("click", () => showRow(row - 1));
     next.addEventListener("click", () => showRow(row + 1));

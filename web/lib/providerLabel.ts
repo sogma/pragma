@@ -23,7 +23,7 @@ export function providerLead(
   mark.setAttribute("aria-hidden", "true");
   const meta = el("span", "providers-row-meta");
   const heading = el("span", "providers-row-heading");
-  heading.append(el("span", "providers-row-name", label));
+  heading.append(el("span", "ellipsis providers-row-name", label));
   if (pill) heading.append(labelPill(pill));
   meta.append(heading, sub);
   lead.append(mark, meta);

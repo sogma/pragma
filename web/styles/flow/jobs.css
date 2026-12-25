@@ -13,7 +13,7 @@
 
 /* With jobs to show, the Tools tab's line saying a file has no toolkits is
    only noise above them. */
-#inspector-tools:has(.flow-jobs:not([data-empty])) #button-list[data-empty] {
+.inspector-panel.tools:has(.flow-jobs:not([data-empty])) > .toolkit-list[data-empty] {
   display: none;
 }
 
@@ -165,10 +165,7 @@ button.flow-jobs-row:hover {
 .flow-jobs-detail,
 .flow-jobs-settings,
 .flow-jobs-stage {
-  overflow: hidden;
   font-size: var(--small-font-size);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A row that opens nothing selects a line at a time: one click takes the

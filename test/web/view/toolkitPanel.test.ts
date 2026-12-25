@@ -164,7 +164,7 @@ describe("createToolkitPanel", () => {
       warnings: ["Left out /projects/story/secret.md: it's private.", "Stopped looking after 60 seconds."],
     });
     await vi.waitFor(() =>
-      expect([...results.querySelectorAll(".option-text")].map((row) => row.textContent)).toEqual(["Shot 1"]),
+      expect([...results.querySelectorAll(".action-result")].map((row) => row.textContent)).toEqual(["Shot 1"]),
     );
     expect(results.querySelector(".action-results-note")?.textContent).toBe(
       "Left out /projects/story/secret.md: it's private.\nStopped looking after 60 seconds.",

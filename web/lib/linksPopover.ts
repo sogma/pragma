@@ -12,7 +12,7 @@
 import type { ClassLinkUse } from "../../src/protocol/class.ts";
 import { DRAGGED_ENTRY_TYPE, type EntryIcon } from "../core/paths.ts";
 import type { ContextMenuService } from "../services/menus.ts";
-import { el, setEntryIcon } from "./dom.ts";
+import { el, iconButton, setEntryIcon } from "./dom.ts";
 import { listenForOpens, type OpenPlace } from "./openPlace.ts";
 
 /** A linked file's menu, given `{ file }`. */
@@ -130,7 +130,7 @@ export function createLinksPopover(deps: LinksPopoverDeps): LinksPopover {
         file.dataset.tooltip = path;
         const glyph = el("span");
         setEntryIcon(glyph, icon);
-        file.append(glyph, el("span", "class-link-name", missing ? `Missing: ${name}` : name));
+        file.append(glyph, el("span", "ellipsis class-link-name", missing ? `Missing: ${name}` : name));
         if (!missing) {
           listenForOpens(
             file,
@@ -152,9 +152,7 @@ export function createLinksPopover(deps: LinksPopoverDeps): LinksPopover {
             picked: () => deps.close(),
           });
         });
-        const remove = el("button", "icon-button class-icon-button");
-        remove.type = "button";
-        remove.setAttribute("aria-label", "Remove this link");
+        const remove = iconButton("class-icon-button", "Remove this link");
         remove.appendChild(el("span", "class-icon x"));
         remove.addEventListener("click", () => {
           deps.change((each) => each.splice(index, 1));

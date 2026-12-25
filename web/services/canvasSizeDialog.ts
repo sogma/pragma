@@ -280,7 +280,7 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   lock.setAttribute("aria-label", "Keep the ratio");
   lock.append(el("span", "size-dialog-lock-glyph"));
   const ratio = el("span", "caption size-dialog-ratio");
-  const from = el("span", "caption size-dialog-from");
+  const from = el("span", "caption ellipsis size-dialog-from");
   const dims = el("div", "size-dialog-dims");
   dims.append(
     el("span", "dialog-field-label size-dialog-label", "Size"),
@@ -327,7 +327,7 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   const match = el("button", "btn size-dialog-match");
   match.type = "button";
   match.append(el("span", "size-dialog-match-icon"), "Match Selection");
-  const selectionLine = el("span", "caption size-dialog-selection");
+  const selectionLine = el("span", "caption ellipsis size-dialog-selection");
   const matchColumn = el("div", "size-dialog-match-column");
   matchColumn.append(match, selectionLine);
   const anchorRow = el("div", "size-dialog-anchor-row");
@@ -422,7 +422,7 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
           const count = table.groups.reduce((total, group) => total + group.sizes.length, 0);
           row.append(
             el("span", "size-dialog-table-icon"),
-            el("span", "size-dialog-table-label", table.label),
+            el("span", "ellipsis size-dialog-table-label", table.label),
             el("span", "size-dialog-table-count", String(count)),
           );
           row.addEventListener("click", () => {
@@ -446,8 +446,8 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     picture.append(sizePicture(tile.size.width, tile.size.height));
     const words = el("span", "size-dialog-tile-words");
     words.append(
-      el("span", "size-dialog-tile-name", tile.size.name),
-      el("span", "size-dialog-tile-detail", sizeDetail(tile.size)),
+      el("span", "ellipsis size-dialog-tile-name", tile.size.name),
+      el("span", "ellipsis size-dialog-tile-detail", sizeDetail(tile.size)),
     );
     if (isCurrent(tile.size)) button.append(el("span", "size-dialog-current", "Current"));
     button.append(picture, words);

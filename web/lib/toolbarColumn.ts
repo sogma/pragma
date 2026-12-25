@@ -2,6 +2,7 @@
 // hangs under the box as its overlay: the Format column, a canvas's Tools. It
 // slides in past the group's right edge and back out the same way, and fades
 // with the box while the pointer is away from the group (awayFade.ts).
+import { el, iconButton } from "./dom.ts";
 
 export function createToolbarColumn(className: string, label: string): HTMLElement {
   const element = document.createElement("div");
@@ -14,15 +15,10 @@ export function createToolbarColumn(className: string, label: string): HTMLEleme
 }
 
 export function columnButton(className: string, label: string, glyph?: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `icon-button ${className}`;
-  button.setAttribute("aria-label", label);
+  const button = iconButton(className, label);
   // Beside the button: below it, a tooltip would cover the next one.
   button.dataset.tooltipSide = "left";
-  const icon = document.createElement("span");
-  icon.className = "toolbar-column-glyph";
-  button.append(icon);
+  button.append(el("span", "toolbar-column-glyph"));
   if (glyph) setColumnGlyph(button, glyph);
   // A press leaves focus where it was, and with it the selection or the
   // keys the button acts on.

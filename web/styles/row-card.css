@@ -140,9 +140,6 @@
 
 .row-card-heading-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .row-card-page.is-arrangeable .row-card-label,
@@ -172,9 +169,6 @@
 .row-card-facts-text {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The bar's buttons, the reading view switch and the ⋮ at its end, in the

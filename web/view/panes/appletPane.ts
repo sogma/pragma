@@ -6,7 +6,7 @@ import type { AppletManifest } from "../../../src/protocol/types.ts";
 import { appletRefusal } from "../../../src/protocol/types.ts";
 import type { AppletFileResponse, AppletImportSource, FileResponse } from "../../core/apiClient.ts";
 import { DisposableStore } from "../../lib/disposable.ts";
-import { appendMetaRow, createInspectorSection, el } from "../../lib/dom.ts";
+import { appendMetaRow, createInspectorSection, el, iconButton } from "../../lib/dom.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { dispatchFrameRequests } from "../../services/frameRequests.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
@@ -44,10 +44,7 @@ function blankFrame(): HTMLIFrameElement {
 }
 
 function reloadButton(): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button applet-reload-button";
-  button.setAttribute("aria-label", "Reload");
+  const button = iconButton("applet-reload-button", "Reload");
   button.append(el("span", "applet-reload-icon"));
   return button;
 }

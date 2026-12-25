@@ -106,7 +106,7 @@ import {
   valueCells,
   wireRowSelection,
 } from "../../lib/dataGrid.ts";
-import { buildLockNotice, countText, onLinkClick, takesTyping } from "../../lib/dom.ts";
+import { buildLockNotice, countText, el, iconButton, onLinkClick, takesTyping } from "../../lib/dom.ts";
 import { type CellControls, createCell, createFieldValue } from "../../lib/fieldValue.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
@@ -1414,11 +1414,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       tabs.appendChild(button);
     });
     if (canChange) {
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "icon-button class-view-add";
-      add.setAttribute("aria-label", "Add a view");
-      add.appendChild(Object.assign(document.createElement("span"), { className: "class-icon plus" }));
+      const add = iconButton("class-view-add", "Add a view");
+      add.append(el("span", "class-icon plus"));
       add.addEventListener("click", addView);
       tabs.appendChild(add);
     }
@@ -1443,11 +1440,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     if (onOpen) label.addEventListener("click", onOpen);
     each.appendChild(label);
     if (onRemove) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "icon-button class-chip-remove";
-      remove.setAttribute("aria-label", `Remove: ${label.textContent}`);
-      remove.appendChild(Object.assign(document.createElement("span"), { className: "class-icon x" }));
+      const remove = iconButton("class-chip-remove", `Remove: ${label.textContent}`);
+      remove.append(el("span", "class-icon x"));
       remove.addEventListener("click", onRemove);
       each.appendChild(remove);
     }

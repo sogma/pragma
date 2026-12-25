@@ -222,16 +222,12 @@ const FILE_GLYPH = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
 // What an editor shows for media it can't reach, in as many words as the
 // thumbnail's width holds (media-field.css).
 function offlineSlate(): HTMLElement {
-  const slate = document.createElement("span");
-  slate.className = "media-field-offline";
+  const slate = el("span", "media-field-offline");
   slate.setAttribute("aria-hidden", "true");
-  const line = (className: string, text: string) => {
-    const span = document.createElement("span");
-    span.className = className;
-    span.textContent = text;
-    return span;
-  };
-  slate.append(line("media-field-offline-short", "Offline"), line("media-field-offline-long", "Media offline"));
+  slate.append(
+    el("span", "ellipsis media-field-offline-short", "Offline"),
+    el("span", "ellipsis media-field-offline-long", "Media offline"),
+  );
   return slate;
 }
 
@@ -356,7 +352,7 @@ export function createMediaField(spec: MediaFieldSpec): HTMLElement {
   thumb.type = "button";
   thumb.className = "media-field-thumb thumbnail-box";
   const name = document.createElement("span");
-  name.className = "media-field-name";
+  name.className = "ellipsis media-field-name";
   root.append(thumb, name);
 
   let value = spec.value;

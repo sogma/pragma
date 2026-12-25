@@ -89,7 +89,7 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
   const icon = document.createElement("span");
   icon.className = "path-field-icon";
   const name = document.createElement("span");
-  name.className = "path-field-name";
+  name.className = "ellipsis path-field-name";
   // A setting's folder, drawn by the builder the Properties tab's card draws
   // it with, so the two never say different things about one setting.
   let setting: HTMLElement = document.createElement("span");

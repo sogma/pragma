@@ -49,7 +49,7 @@ export function subpageHead(title: HTMLHeadingElement, parent?: string) {
   const icon = el("span", "settings-subpage-back-icon");
   icon.setAttribute("aria-hidden", "true");
   back.append(icon, parent ?? "Back");
-  title.classList.add("settings-subpage-title");
+  title.classList.add("ellipsis", "settings-subpage-title");
   const head = el("div", "settings-subpage-head");
   head.append(back, title);
   return { head, back };

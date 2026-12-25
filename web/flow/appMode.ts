@@ -963,7 +963,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const glyph = document.createElement("span");
     glyph.className = "flow-node-dot";
     const name = document.createElement("span");
-    name.className = "flow-app-node-name";
+    name.className = "ellipsis flow-app-node-name";
     name.textContent = nodeDisplayLabel(node);
     heading.append(glyph, name);
     section.appendChild(heading);

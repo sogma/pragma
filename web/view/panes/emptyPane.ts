@@ -37,7 +37,7 @@ export function createEmptyPane(deps: EmptyPaneDeps): EditorPane {
     button.className = "editor-empty-action";
     if (item.entryIcon) button.append(createEntryIcon(item.entryIcon));
     const label = document.createElement("span");
-    label.className = "editor-empty-action-label";
+    label.className = "ellipsis editor-empty-action-label";
     label.textContent = item.label;
     button.append(label);
     button.addEventListener("click", () => {

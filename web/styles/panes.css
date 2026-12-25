@@ -42,9 +42,6 @@
 
 .editor-empty-action-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* PDF pane: the sandboxed frame PDF.js draws in. The frame is transparent,

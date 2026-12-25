@@ -408,7 +408,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
         list,
         data.servers.map((row) => {
           const heading = el("span", "providers-row-heading");
-          heading.append(el("span", "providers-row-name", row.label));
+          heading.append(el("span", "ellipsis providers-row-name", row.label));
           if (row.flowsAvailable && row.flows) heading.append(labelPill("Flows"));
           if (row.assistant) heading.append(labelPill("Assistant"));
           const meta = el("span", "settings-list-row-meta");

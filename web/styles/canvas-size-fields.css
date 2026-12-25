@@ -50,9 +50,6 @@
 .size-dialog-from {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .size-dialog-lock {
@@ -206,7 +203,4 @@
 .size-dialog-selection {
   text-align: center;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

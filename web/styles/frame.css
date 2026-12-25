@@ -13,7 +13,7 @@
    .editor-group-tabs' overflow clips the area a border occupies, so only an
    inset shadow can be covered by the active tab's opaque background, joining
    it to the editor surface below. */
-#app-header {
+.app-header {
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -23,19 +23,13 @@
   -webkit-app-region: drag;
 }
 
-#app-header button {
+.app-header button {
   -webkit-app-region: no-drag;
 }
 
-/* The two header panel toggles are bare glyphs with .icon-button's hover as
-   the only chrome, and share one box: #rail's width, the header's height.
-   The ids' specificity overrides .icon-button's 28px.
-
-   The sidebar's box matches the rail's footprint below it. The right sidebar's
-   mirrors it at the window's far edge, so a hover fills the header's corner
-   the same way on both sides. */
-#header-sidebar-toggle,
-#header-right-sidebar-toggle {
+/* Match the rail's width so a hover fills the header's corner the same
+   way on both sides. */
+.panel-toggle {
   width: var(--rail-width);
   height: 100%;
 }
@@ -44,7 +38,7 @@
    env(titlebar-area-x) is their room (electron/main.ts) at any zoom, and is
    unset everywhere else and in fullscreen, which puts the button back over
    the rail. */
-#header-sidebar-toggle {
+.panel-toggle.left {
   margin-inline-start: env(titlebar-area-x, 0px);
 }
 
@@ -55,20 +49,18 @@
    x/width are SVG geometry driven from CSS: the near-side segment is ~2u wide
    collapsed and ~6u open. The right toggle also shifts x left as it widens,
    so its segment stays pinned to the far edge. */
-#header-sidebar-toggle .panel-toggle-fill,
-#header-right-sidebar-toggle .panel-toggle-fill {
+.panel-toggle-fill {
   transition:
     x 0.12s ease,
     width 0.12s ease;
 }
 
-#header-sidebar-toggle[aria-pressed="true"] .panel-toggle-fill {
+.panel-toggle[aria-pressed="true"] .panel-toggle-fill {
   width: 6px;
 }
 
-#header-right-sidebar-toggle[aria-pressed="true"] .panel-toggle-fill {
+.panel-toggle.right[aria-pressed="true"] .panel-toggle-fill {
   x: 13px;
-  width: 6px;
 }
 
 /* How far open a side panel is, 0 to 1, set on each element that slides.
@@ -216,7 +208,7 @@
 /* On Electron the header is a window-drag region. While a tab is carried
    the strips stop being one, so the pointer crossing them moves the tab and
    never the window. */
-#header-tabs.tab-dragging .editor-group-tabs {
+.tab-dragging .editor-group-tabs {
   -webkit-app-region: no-drag;
 }
 

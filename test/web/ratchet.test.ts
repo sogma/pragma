@@ -62,12 +62,6 @@ const UNLAYERED_STYLES = [
   "formats/markdown/formatting.css",
   "styles/selection.css",
 ];
-// A part is styled by its own block-prefixed class, never scoped by the ID of
-// an element around it: an ID prefix adds weight every later rule has to
-// outrank, and hides which element a rule styles. Selectors still scoped so
-// are counted here; the count only goes down. The unlayered sheets stay out,
-// since their IDs are what beats the editor's injected styles.
-const ID_PREFIX_CEILING = 37;
 // Where a selector's compounds part; a pseudo-element stays in its compound.
 const COMPOUND_BREAKS = new Set(["child", "descendant", "next-sibling", "later-sibling"]);
 const SELECTOR_ARGS = new Set(["is", "where", "not", "has", "any"]);
@@ -319,12 +313,8 @@ describe("ratchet: stylesheet files", () => {
     ).toEqual([]);
   });
 
-  it(`the layered stylesheets scope at most ${ID_PREFIX_CEILING} selectors by an ID`, () => {
-    const found = idScopedSelectors();
-    expect(
-      found.length,
-      `Scoped by an ID: ${found.join("; ")}. Give the part a class of its own, named after its block, and drop the ID.`,
-    ).toBeLessThanOrEqual(ID_PREFIX_CEILING);
+  it("layered stylesheets never scope a selector by an ancestor ID", () => {
+    expect(idScopedSelectors(), "Give the part a class of its own and drop the ancestor ID.").toEqual([]);
   });
 
   it("web/style.css is only a layer order and an import list", () => {

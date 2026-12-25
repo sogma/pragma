@@ -69,20 +69,11 @@
   transition-duration: var(--panel-slide-duration);
 }
 
-.thread-scope-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* The title takes the room the row has left, so it never wraps the row nor
    squeezes the scope's name: it ends in an ellipsis as the room runs out. */
 .thread-title {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   container: thread-title / inline-size;
 }
 

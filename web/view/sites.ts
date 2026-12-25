@@ -127,7 +127,7 @@ interface ImageControlSpec {
 function imageControl(id: string, spec: ImageControlSpec): { root: HTMLElement; choose: HTMLButtonElement } {
   const root = el("div", "site-image-field");
   const thumb = el("span", "site-image-thumb");
-  const name = el("span", "site-image-name");
+  const name = el("span", "ellipsis site-image-name");
   const choose = el("button", "btn", "Choose…");
   choose.type = "button";
   choose.id = id;

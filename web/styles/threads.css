@@ -61,95 +61,31 @@
   visibility: hidden;
 }
 
-/* Match the sidebar headings (section.css), with the divider on the sticky
-   header so it stays in view while its threads scroll underneath. */
+/* Keep the divider on the sticky header so it stays in view while its
+   threads scroll underneath. */
 .threads-group-header {
   position: sticky;
   top: 0;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  height: 26px;
-  padding-inline-end: 8px;
   border-top: 1px solid var(--border-color);
   background: var(--bg-panel);
   cursor: pointer;
-}
-
-.threads-group-toggle {
-  flex: 1;
-  min-width: 0;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  padding: 0 0 0 8px;
-  border: none;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-/* Turns as long as the context slides. */
-.threads-group-chevron {
-  margin-inline-end: 2px;
-  transition-duration: var(--panel-slide-duration);
-}
-
-.threads-group-icon {
-  margin-inline-end: 4px;
-}
-
-.threads-group-name {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.threads-group.open .threads-group-chevron {
-  background-color: var(--text-primary);
-}
-
-.threads-group.open :is(.threads-group-name, .threads-group-count) {
-  color: var(--text-primary);
-}
-
-.threads-group-count {
-  flex: none;
-  padding-inline-start: 4px;
-  font-size: 0.85em;
-  color: var(--text-muted);
-  user-select: none;
 }
 
 /* Show threads flashes the context's whole header, as a reveal does a tree
    row. The toggle, its name and the open chevron set their own colors, so
    they take the flash's while it lasts: left alone they stay light on its
    yellow in the dark themes. */
-.threads-group-header.flash :is(.threads-group-toggle, .threads-group-name) {
+.threads-group-header.flash :is(.section-toggle, .section-title) {
   color: inherit;
 }
 
-.threads-group-header.flash .threads-group-chevron {
+.threads-group-header.flash .section-chevron,
+.threads-group-header .section-toggle > .section-glyph {
   background-color: currentColor;
 }
 
-/* An open context keeps its New thread's room, so nothing shifts when it
-   shows on hover or focus. */
-.threads-group-actions {
-  display: none;
-  align-items: center;
-  margin-inline-start: 4px;
-  visibility: hidden;
-}
-
-.threads-group.open .threads-group-actions {
-  display: flex;
-}
-
-.threads-group.open:is(:hover, :focus-within) .threads-group-actions {
+.threads-group:is(:hover, :focus-within) .section-actions {
   visibility: visible;
 }
 
@@ -223,9 +159,6 @@
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .threads-row-from,

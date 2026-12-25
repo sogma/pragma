@@ -39,14 +39,14 @@ afterEach(() => document.body.replaceChildren());
 
 const groups = () =>
   [...document.querySelectorAll(".threads-group")].map((group) => [
-    group.querySelector(".threads-group-name")?.textContent,
+    group.querySelector(".section-title")?.textContent,
     [...group.querySelectorAll(".threads-row-title")].map((title) => title.textContent),
   ]);
 const group = (name: string) =>
   [...document.querySelectorAll<HTMLElement>(".threads-group")].find(
-    (each) => each.querySelector(".threads-group-name")?.textContent === name,
+    (each) => each.querySelector(".section-title")?.textContent === name,
   ) as HTMLElement;
-const toggle = (name: string) => group(name).querySelector(".threads-group-toggle") as HTMLButtonElement;
+const toggle = (name: string) => group(name).querySelector(".section-toggle") as HTMLButtonElement;
 const body = (name: string) => group(name).querySelector(".threads-group-body") as HTMLElement;
 const row = (title: string) =>
   [...document.querySelectorAll<HTMLElement>(".threads-row")].find(
@@ -94,7 +94,9 @@ describe("the Threads view", () => {
     ]);
     expect(toggle("a").getAttribute("aria-label")).toBe("a, 2 threads");
     expect(toggle("a").dataset.tooltip).toBe("projects/a");
-    expect(group("a").querySelector(".threads-group-count")?.textContent).toBe("2");
+    const count = group("a").querySelector(".section-count");
+    expect(count?.textContent).toBe("2");
+    expect(count?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("hands a redrawn thread's row its focus back without scrolling the list to it", () => {
@@ -122,18 +124,21 @@ describe("the Threads view", () => {
   it("folds a context from anywhere on its header but its New thread, which starts a thread there", () => {
     const { chat } = shown([summary("a1", "Cold open", "projects/a")]);
     const drawn = group("a");
+    const actions = button("New thread in a").closest(".section-actions") as HTMLElement;
     expect(body("a").inert).toBe(false);
     toggle("a").click();
     expect(toggle("a").getAttribute("aria-expanded")).toBe("false");
     expect(group("a").classList.contains("open")).toBe(false);
     // Folded, its rows stay for the body to slide shut over, out of reach.
     expect(body("a").inert).toBe(true);
+    expect(actions.hidden).toBe(true);
     // In place, or there would be nothing to slide.
     expect(group("a")).toBe(drawn);
 
-    (group("a").querySelector(".threads-group-count") as HTMLElement).click();
+    (group("a").querySelector(".section-count") as HTMLElement).click();
     expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
     expect(body("a").inert).toBe(false);
+    expect(actions.hidden).toBe(false);
     expect(group("a")).toBe(drawn);
 
     button("New thread in a").click();
@@ -276,7 +281,7 @@ describe("the Threads view", () => {
     ]);
     expect(groups()).toEqual([["a", ["Cold open"]]]);
     expect(closedTitles()).toEqual(["Post", "Loglines"]);
-    expect(closedSection().querySelector(".stack-section-count")?.textContent).toBe("2");
+    expect(closedSection().querySelector(".section-count")?.textContent).toBe("2");
     // Out of its context, a closed row leads with that context's icon.
     const context = row("Post").querySelector<HTMLElement>(".threads-row-context");
     expect([context?.dataset.entryIcon, context?.dataset.tooltip]).toEqual(["folder", "b"]);

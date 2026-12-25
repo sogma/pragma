@@ -163,9 +163,6 @@
   flex: 0 1 auto;
   min-width: 2.5em;
   margin-right: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .canvas-layer-row.missing .canvas-layer-name {
@@ -175,9 +172,6 @@
 .canvas-layer-detail {
   flex: 0 3 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--small-font-size);
   font-variant-numeric: tabular-nums;

@@ -20,6 +20,7 @@
 @import "./styles/brand-marks.css" layer(base);
 @import "./styles/card.css" layer(primitives);
 @import "./styles/caption.css" layer(primitives);
+@import "./styles/ellipsis.css" layer(primitives);
 @import "./styles/section-label.css" layer(primitives);
 @import "./styles/value-types.css" layer(primitives);
 @import "./styles/provider-mark.css" layer(primitives);
@@ -27,8 +28,8 @@
 @import "./styles/scrollbars.css" layer(base);
 @import "./styles/panel-resize.css" layer(base);
 @import "./styles/frame.css" layer(components);
-@import "./styles/inspector-tabs.css" layer(components);
 @import "./styles/sidebar.css" layer(components);
+@import "./styles/inspector-tabs.css" layer(components);
 @import "./styles/space-icon.css" layer(components);
 @import "./styles/file-tree.css" layer(components);
 @import "./styles/tree-zoom.css" layer(components);

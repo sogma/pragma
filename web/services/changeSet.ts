@@ -1087,8 +1087,8 @@ function drawnWhere(path: string): string {
 function lineParts({ name, said, kind }: ChatCardLine): HTMLElement[] {
   const glyph = el("span", `chat-change-glyph chat-change-line-glyph ${kind}`);
   glyph.setAttribute("aria-hidden", "true");
-  const label = el("span", "chat-change-line-name", name);
+  const label = el("span", "ellipsis chat-change-line-name", name);
   label.dataset.tooltipOverflow = "";
   label.dataset.tooltip = name;
-  return [glyph, label, el("span", `chat-change-line-said ${kind}`, said)];
+  return [glyph, label, el("span", `ellipsis chat-change-line-said ${kind}`, said)];
 }

@@ -73,9 +73,6 @@
 
 .presets-row-name {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .presets-row-detail {

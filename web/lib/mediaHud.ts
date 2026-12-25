@@ -12,7 +12,7 @@
 import type { AudioFormatResponse, VideoFormatResponse } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { isCanvasFile, rasterImageMediaTypeForPath, vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
-import { formatDimensions, formatDuration, formatFileSize, formatFrameRate } from "./dom.ts";
+import { formatDimensions, formatDuration, formatFileSize, formatFrameRate, iconButton } from "./dom.ts";
 import { channelsText } from "./mediaDetails.ts";
 import { shownPercent } from "./pictureZoom.ts";
 import { anyGuide, type GuidesChoice, toggleGuides } from "./videoGuides.ts";
@@ -122,11 +122,8 @@ export interface GuidesSwitch {
  * opens `menu`, the guides to pick. Out of the tab order, and a press leaves
  * focus on the surface whose keys turn it with G. */
 export function guidesSwitch(choice: GuidesChoice, menu: BadgeMenu): GuidesSwitch {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.className = "icon-button media-hud-guides";
+  const element = iconButton("media-hud-guides", "Guides");
   element.tabIndex = -1;
-  element.setAttribute("aria-label", "Guides");
   pressBadge(element, () => toggleGuides(choice), menu);
   const dispose = choice.subscribe((guides) => {
     element.hidden = !anyGuide(guides);

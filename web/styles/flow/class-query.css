@@ -26,9 +26,6 @@
   font: inherit;
   font-size: var(--small-font-size);
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
 

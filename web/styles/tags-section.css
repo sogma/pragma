@@ -14,9 +14,6 @@
 .tags-section-pill {
   min-width: 0;
   cursor: pointer;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* Pinned to the row's end, so the counts line up down the list and under

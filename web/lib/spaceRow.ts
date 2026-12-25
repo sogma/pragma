@@ -32,8 +32,8 @@ export function createSpaceRow({ space, location, current, menu, open }: SpaceRo
 
   const text = span("list-item-text", "");
   text.append(
-    span("list-item-title", space.label || space.name),
-    span("caption list-item-subtitle", space.missing ? `${location} (folder not found)` : location),
+    span("ellipsis list-item-title", space.label || space.name),
+    span("caption ellipsis list-item-subtitle", space.missing ? `${location} (folder not found)` : location),
   );
   row.append(text);
   if (menu) row.append(menu);

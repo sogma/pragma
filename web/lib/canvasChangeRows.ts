@@ -64,6 +64,6 @@ export function canvasChangeRow(said: readonly SaidChange[], selected: boolean):
   row.setAttribute("aria-selected", String(selected));
   const thumb = el("span", "canvas-layer-thumb group");
   thumb.append(el("span", "canvas-change-canvas-glyph"));
-  row.append(box(kind), el("span", "canvas-layer-fold"), thumb, el("span", "canvas-layer-name", "Canvas"));
+  row.append(box(kind), el("span", "canvas-layer-fold"), thumb, el("span", "ellipsis canvas-layer-name", "Canvas"));
   return row;
 }

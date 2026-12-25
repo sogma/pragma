@@ -10,7 +10,7 @@
 /* No bar to see: the header is the drag strip across the top, holding the
    room the window's own controls are drawn in. Its fill is what Electron
    paints them over (windowControls.ts), so it stays clear. */
-.welcome #app-header {
+.welcome .app-header {
   position: absolute;
   inset: 0 0 auto;
   z-index: 1;

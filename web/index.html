@@ -65,8 +65,8 @@
            Editor groups render their tab strips into #header-tabs;
            #header-sidebar-spacer and #header-right-sidebar track #sidebar's and
            #right-sidebar's widths so the strips start where the groups do. -->
-      <header id="app-header">
-        <button id="header-sidebar-toggle" type="button" class="icon-button" aria-label="Toggle sidebar" aria-pressed="true">
+      <header id="app-header" class="app-header">
+        <button id="header-sidebar-toggle" type="button" class="icon-button panel-toggle left" aria-label="Toggle sidebar" aria-pressed="true">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <rect class="panel-toggle-fill" x="5" y="6" width="2.25" height="12" rx="1" fill="currentColor" stroke="none" />
@@ -75,7 +75,7 @@
         <div id="header-sidebar-spacer" class="panel-slide"></div>
         <div id="header-tabs"></div>
         <div id="header-right-sidebar" class="panel-slide">
-          <div id="inspector-tabs" role="tablist" aria-label="Inspector">
+          <div id="inspector-tabs" class="inspector-tabs" role="tablist" aria-label="Inspector">
             <button id="inspector-tab-controls" type="button" class="icon-button rail-icon inspector-tab" role="tab" aria-controls="inspector-controls" aria-label="Controls" hidden>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 6H10.25M19.75 6H21" />
@@ -116,7 +116,7 @@
               </svg>
             </button>
           </div>
-          <button id="header-right-sidebar-toggle" type="button" class="icon-button" aria-label="Toggle right sidebar" aria-pressed="true">
+          <button id="header-right-sidebar-toggle" type="button" class="icon-button panel-toggle right" aria-label="Toggle right sidebar" aria-pressed="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="4" width="18" height="16" rx="2" />
               <rect class="panel-toggle-fill" x="16.75" y="6" width="2.25" height="12" rx="1" fill="currentColor" stroke="none" />
@@ -133,7 +133,7 @@
       <nav id="rail" aria-label="Navigation rail">
         <!-- View buttons are rendered here from the sidebar view registry
              (web/view/sidebar/shell.ts), in registration order, before Settings. -->
-        <button id="rail-settings" type="button" class="icon-button rail-icon" data-tooltip-side="right" aria-label="Settings">
+        <button id="rail-settings" type="button" class="icon-button rail-icon settings" data-tooltip-side="right" aria-label="Settings">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -145,9 +145,9 @@
           <div id="tree-toolbar">
             <button id="tree-space-name" type="button" aria-haspopup="true" aria-expanded="false">
               <span class="space-name-chevron"></span>
-              <span id="tree-space-name-label"></span>
+              <span id="tree-space-name-label" class="ellipsis"></span>
             </button>
-            <div id="tree-toolbar-actions">
+            <div id="tree-toolbar-actions" class="tree-toolbar-actions">
               <button id="tree-new-file" type="button" class="icon-button" aria-label="New Note">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -177,12 +177,12 @@
           </div>
           <div id="tree-nodes" class="scrollbar-room scroll-end-fade"></div>
         </nav>
-        <section id="source-control" class="sidebar-panel" hidden>
+        <section id="source-control" class="sidebar-panel git-panel" hidden>
           <h2 class="sidebar-title">Source Control</h2>
           <div id="git-not-repo" hidden>This space is not a git repository.</div>
           <div id="git-restricted" hidden>
             <p id="git-restricted-message"></p>
-            <button id="git-trust-button" type="button" class="btn">Trust space</button>
+            <button id="git-trust-button" type="button" class="btn git-action">Trust space</button>
           </div>
           <div id="git-branch-info" hidden>
             <svg class="git-branch-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -218,17 +218,17 @@
             </button>
           </div>
           <div id="git-advanced" hidden>
-            <div id="git-commit-box">
+            <div class="git-commit-box">
               <textarea id="git-commit-message" class="form-input" placeholder="Commit message"></textarea>
-              <button id="git-commit-button" type="button" class="btn">Commit all</button>
+              <button id="git-commit-button" type="button" class="btn git-action">Commit all</button>
             </div>
-            <div id="git-sync-actions">
-              <button id="git-pull-button" type="button" class="btn">Pull</button>
-              <button id="git-push-button" type="button" class="btn">Push</button>
+            <div class="git-sync-actions">
+              <button id="git-pull-button" type="button" class="btn git-action">Pull</button>
+              <button id="git-push-button" type="button" class="btn git-action">Push</button>
             </div>
           </div>
           <div id="git-status-message" class="inline-error" hidden></div>
-          <div id="git-file-list"></div>
+          <div id="git-file-list" class="git-file-list"></div>
         </section>
       </div>
       <div id="sidebar-resize-handle" class="resize-handle ew through-header"></div>
@@ -263,9 +263,9 @@
       <div id="right-sidebar-resize-handle" class="resize-handle ew through-header"></div>
       <aside id="right-sidebar" class="panel-slide">
         <section id="right-sidebar-inspector">
-          <div id="inspector-tools" class="inspector-panel scroll-end-fade" role="tabpanel" aria-labelledby="inspector-tab-tools" hidden>
+          <div id="inspector-tools" class="inspector-panel tools scroll-end-fade" role="tabpanel" aria-labelledby="inspector-tab-tools" hidden>
             <div id="context-panel" class="inspector-section context-panel" hidden></div>
-            <div id="button-list"></div>
+            <div id="button-list" class="toolkit-list"></div>
             <div id="action-results"></div>
             <div id="inspector-tools-slot"></div>
           </div>
@@ -273,7 +273,7 @@
             <div id="inspector-links-slot"></div>
           </div>
           <div id="inspector-properties" class="inspector-panel scroll-end-fade" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden>
-            <div id="inspector-properties-slot"></div>
+            <div id="inspector-properties-slot" class="inspector-properties-slot"></div>
           </div>
           <div id="inspector-controls" class="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-controls" hidden>
             <div id="inspector-controls-slot"></div>

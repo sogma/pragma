@@ -89,7 +89,7 @@
 /* A view's bar is .rail-indicator's, which slides between views; a view
    button drawing one too would show two. Settings isn't a view and keeps
    its own. */
-#rail .rail-icon:not([data-view]).active::before,
+.rail-icon.settings.active::before,
 .rail-indicator::before {
   content: "";
   position: absolute;
@@ -169,7 +169,7 @@
   background: var(--color-warning);
 }
 
-#rail-settings {
+.rail-icon.settings {
   margin-top: auto;
 }
 
@@ -313,9 +313,6 @@
 #tree-space-name-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   /* Against the chevron: a button would centre its stretched label. */
   text-align: left;
 }
@@ -345,19 +342,19 @@
   mask-image: var(--icon-manage-spaces);
 }
 
-#tree-toolbar-actions {
+.tree-toolbar-actions {
   display: flex;
   flex-shrink: 0;
 }
 
 /* Scoped to the icon buttons: #tree-space-name is a <button> too and keeps
    its own width and padding, not this 26x26 square. */
-#tree-toolbar-actions button {
+.tree-toolbar-actions .icon-button {
   width: 26px;
   height: 26px;
 }
 
-#tree-toolbar-actions button:hover,
+.tree-toolbar-actions .icon-button:hover,
 .tree-zoom .icon-button:hover {
   background: var(--color-accent-bg);
   color: var(--color-accent);

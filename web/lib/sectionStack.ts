@@ -14,7 +14,7 @@ import { el } from "./dom.ts";
 import { carryFrom } from "./listCarry.ts";
 import { pixelToken, wirePanelResize } from "./panelResize.ts";
 import { mergeOrder, sameOrder } from "./savedOrder.ts";
-import { createSection, type SectionSpec, type Stored } from "./section.ts";
+import { createSection, type SectionSpec, type Stored, sectionCount } from "./section.ts";
 
 export interface StackSectionSpec extends Omit<SectionSpec, "action" | "onToggle"> {
   // Its name in the saved order.
@@ -58,16 +58,13 @@ export function createSectionStack(
 
   const parts = specs.map((spec) => {
     const handle = el("div", "resize-handle ns");
-    const actions = el("span", "stack-section-actions");
+    const actions = el("span", "section-actions");
     actions.append(...(spec.actions ?? []));
     const onToggle = (open: boolean) => {
       if (open) spec.onOpen?.();
     };
     const section = store.add(createSection({ ...spec, action: actions, onToggle }, { handle }));
-    // Past the actions, so outside the toggle, which can't hold buttons. The
-    // toggle's name carries the count instead, so it is read out once.
-    const count = el("span", "stack-section-count");
-    count.setAttribute("aria-hidden", "true");
+    const count = sectionCount();
     section.header.append(count);
     element.append(section.element);
 

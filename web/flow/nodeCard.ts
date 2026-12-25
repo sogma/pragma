@@ -2629,7 +2629,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const dotEl = document.createElement("span");
     dotEl.className = "flow-node-dot";
     const nameEl = document.createElement("span");
-    nameEl.className = "flow-node-name";
+    nameEl.className = "ellipsis flow-node-name";
     nameEl.textContent = flowNode.id;
     const disabledTag = document.createElement("span");
     disabledTag.className = "flow-node-disabled-tag";
@@ -2697,7 +2697,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       persistGraph();
     });
     const nameEl = document.createElement("span");
-    nameEl.className = "flow-node-name";
+    nameEl.className = "ellipsis flow-node-name";
     nameEl.textContent = flowNode.label || definition.label;
     // Shown only on a disabled card (left-out.css), so Disable and Enable need
     // no rebuild.

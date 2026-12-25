@@ -387,10 +387,7 @@
    word, not a value, so a copy leaves it out. */
 .site-image-name {
   max-width: 140px;
-  overflow: hidden;
   color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
   user-select: all;
 }
 

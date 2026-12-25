@@ -1,4 +1,4 @@
-#button-list {
+.toolkit-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -32,9 +32,6 @@
 .run-button-content {
   flex: none;
   max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* Inline, not a flex item beside the label: the ellipsis only cuts text
@@ -159,9 +156,6 @@
 .toolkit-section-title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   text-align: start;
 }
 
@@ -184,10 +178,8 @@
   user-select: text;
 }
 
-#action-results .option {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+.action-result {
+  white-space: pre-wrap;
   font-family: var(--font-default);
   padding: 6px 8px;
   border: 1px solid var(--color-accent-bg);
@@ -196,14 +188,9 @@
   color: var(--text-primary);
 }
 
-#action-results .option-text {
-  flex: 1;
-  white-space: pre-wrap;
-}
-
 /* What a run couldn't send as context, under its result: a note, not a
    result. */
-#action-results .action-results-note {
+.action-results-note {
   margin: 0;
   white-space: pre-line;
   word-break: break-word;

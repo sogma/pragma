@@ -205,7 +205,7 @@ test("a Table's Tools column runs its linked button on just the ticked rows", as
   await expect(page.locator("#inspector-tools")).toBeVisible();
   const button = page.locator("#button-list .run-button", { hasText: "List titles" });
   await expect(button.locator(".flow-node-dot")).toHaveCSS("mask-image", mask);
-  await expect(page.locator("#action-results .option-text")).toHaveText("Join Text · text: Dawn, Dusk");
+  await expect(page.locator(".action-result")).toHaveText("Join Text · text: Dawn, Dusk");
   await expect(ticks.nth(0)).toBeChecked();
   await expect(ticks.nth(1)).not.toBeChecked();
   await expect(ticks.nth(2)).toBeChecked();

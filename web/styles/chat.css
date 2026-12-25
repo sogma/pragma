@@ -212,9 +212,6 @@
 .chat-turn-progress {
   font-variant-numeric: tabular-nums;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A band of the text color crosses the counts from left to right, then rests
@@ -374,9 +371,6 @@
 .thread-recent-from {
   flex: 0 1 auto;
   max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .thread-recent-all {

@@ -71,9 +71,6 @@
 .flow-app-node-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .flow-app-node-title > .flow-node-textbox-copy {

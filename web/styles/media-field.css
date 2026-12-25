@@ -85,9 +85,6 @@ html[data-theme="light"] .media-field-wave {
 .media-field-name {
   font-size: calc(var(--editor-font-size) * 13 / 16);
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   user-select: all;
 }
 
@@ -131,9 +128,6 @@ html[data-theme="light"] .media-field-wave {
 
 .media-field-offline > span {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .media-field-offline-long {

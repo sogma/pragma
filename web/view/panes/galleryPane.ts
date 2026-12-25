@@ -324,7 +324,7 @@ function cardElement(icon: EntryIcon, name: HTMLElement, about: CardText | undef
 function tallestCard(canvas: HTMLElement, width: number, texts: readonly (CardText | undefined)[]): number {
   const probes = Array.from({ length: Math.min(CARD_BATCH, texts.length) }, () => {
     const name = document.createElement("div");
-    name.className = "caption gallery-tile-name";
+    name.className = "caption ellipsis gallery-tile-name";
     name.textContent = "\u00a0";
     const card = cardElement({}, name, { text: "", excerpt: false });
     card.style.visibility = "hidden";
@@ -602,7 +602,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
 
   function nameLine(entry: FolderEntry): HTMLElement {
     const name = document.createElement("div");
-    name.className = "caption gallery-tile-name";
+    name.className = "caption ellipsis gallery-tile-name";
     name.classList.toggle("cant-open", cantOpen(entry));
     name.textContent = displayName(entry, deps.showExtensions.get());
     return name;

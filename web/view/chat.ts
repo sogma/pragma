@@ -513,10 +513,10 @@ export function wireChat(deps: ChatDeps): Chat {
   foldButton.type = "button";
   foldButton.setAttribute("aria-expanded", "true");
   foldButton.setAttribute("aria-controls", messages.id);
-  const scopeName = el("span", "thread-scope-name");
+  const scopeName = el("span", "ellipsis thread-scope-name");
   foldButton.append(el("span", "disclosure"), scopeName);
   // The thread's title after its scope's name, once it has one.
-  const threadTitle = el("span", "thread-title");
+  const threadTitle = el("span", "ellipsis thread-title");
   const titleSeparator = el("span", "thread-title-separator");
   titleSeparator.textContent = "/";
   titleSeparator.setAttribute("aria-hidden", "true");
@@ -531,20 +531,12 @@ export function wireChat(deps: ChatDeps): Chat {
   unreadMark.setAttribute("role", "img");
   unreadMark.setAttribute("aria-label", "Unread reply");
   unreadMark.dataset.tooltip = "Unread reply";
-  const threadsButton = document.createElement("button");
-  threadsButton.type = "button";
-  threadsButton.className = "icon-button thread-list";
-  threadsButton.setAttribute("aria-label", "Threads");
-  const threadsIcon = document.createElement("span");
-  threadsIcon.className = "thread-list-icon";
+  const threadsButton = iconButton("thread-list", "Threads");
+  const threadsIcon = el("span", "thread-list-icon");
   threadsIcon.setAttribute("aria-hidden", "true");
   threadsButton.append(threadsIcon);
-  const newThreadButton = document.createElement("button");
-  newThreadButton.type = "button";
-  newThreadButton.className = "icon-button thread-new";
-  newThreadButton.setAttribute("aria-label", "New thread");
-  const newThreadIcon = document.createElement("span");
-  newThreadIcon.className = "thread-new-icon";
+  const newThreadButton = iconButton("thread-new", "New thread");
+  const newThreadIcon = el("span", "thread-new-icon");
   newThreadIcon.setAttribute("aria-hidden", "true");
   newThreadButton.append(newThreadIcon);
   // A line under the rest, while the thread may change folders besides its own.
@@ -630,7 +622,7 @@ export function wireChat(deps: ChatDeps): Chat {
     form.before(reviewPanel.element);
   }
   const status = must<HTMLElement>("#chat-messages-end");
-  const progress = el("div", "caption chat-turn-progress");
+  const progress = el("div", "caption ellipsis chat-turn-progress");
   progress.setAttribute("role", "status");
   status.append(progress);
   progress.hidden = true;
@@ -997,14 +989,14 @@ export function wireChat(deps: ChatDeps): Chat {
       row.type = "button";
       row.className = "list-item thread-recent-row";
       const title = document.createElement("span");
-      title.className = "list-item-title thread-recent-title";
+      title.className = "ellipsis list-item-title thread-recent-title";
       title.textContent = summary.title;
       const when = document.createElement("span");
       when.className = "caption thread-recent-when";
       times.push({ span: when, at: summary.updated });
       row.append(title);
       if (summary.formerScope !== undefined)
-        row.append(el("span", "caption thread-recent-from", cameFrom(summary.formerScope)));
+        row.append(el("span", "caption ellipsis thread-recent-from", cameFrom(summary.formerScope)));
       row.append(when);
       row.addEventListener("click", () => void openKept(summary));
       row.addEventListener("contextmenu", (event) => {

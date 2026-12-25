@@ -15,6 +15,7 @@ import { entryIconAt } from "../core/spaceTree.ts";
 import { applyButtonAppearance } from "../flow/controls.ts";
 import type { ToolkitInvocation, ToolkitRow } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
+import { el } from "../lib/dom.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { createOutcomeLine } from "../lib/outcomeLine.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -143,7 +144,7 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     const glyph = document.createElement("span");
     glyph.className = "flow-node-dot";
     const content = document.createElement("span");
-    content.className = "run-button-content";
+    content.className = "ellipsis run-button-content";
     content.append(glyph, label);
     runEl.append(content);
     runEl.addEventListener("click", run);
@@ -170,7 +171,7 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       const chevron = document.createElement("span");
       chevron.className = "disclosure toolkit-section-chevron";
       const title = document.createElement("span");
-      title.className = "toolkit-section-title";
+      title.className = "ellipsis toolkit-section-title";
       title.textContent =
         toolkit.name || displayName({ name: basenameOf(toolkit.path), type: "file" }, settings.showExtensions.get());
       toggle.dataset.tooltip = toolkit.path;
@@ -239,22 +240,8 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
   // Informational rows with nothing to click, then `notes`, quieter, on what
   // the run sent as context.
   function resultContent(lines: readonly string[], warnings: readonly string[]): HTMLElement[] {
-    const content: HTMLElement[] = [];
-    for (const line of lines) {
-      const row = document.createElement("div");
-      row.className = "option";
-      const textEl = document.createElement("span");
-      textEl.className = "option-text";
-      textEl.textContent = line;
-      row.appendChild(textEl);
-      content.push(row);
-    }
-    if (warnings.length) {
-      const note = document.createElement("p");
-      note.className = "caption action-results-note";
-      note.textContent = warnings.join("\n");
-      content.push(note);
-    }
+    const content: HTMLElement[] = lines.map((line) => el("div", "action-result", line));
+    if (warnings.length) content.push(el("p", "caption action-results-note", warnings.join("\n")));
     return content;
   }
 

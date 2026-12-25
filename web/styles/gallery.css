@@ -252,11 +252,8 @@ html[data-theme="light"] .gallery-tile-wave {
 }
 
 .gallery-tile-name {
-  overflow: hidden;
   line-height: 18px;
   text-align: center;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .gallery-tile.is-selected .gallery-tile-name {
