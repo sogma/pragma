@@ -142,7 +142,7 @@ export interface SpaceViewElements {
 }
 
 export interface SpaceViewDeps
-  extends Pick<TreeActionsDeps, "open" | "openBeside" | "move" | "onDeleted" | "announce"> {
+  extends Pick<TreeActionsDeps, "open" | "openBeside" | "showCanvasApp" | "move" | "onDeleted" | "announce"> {
   collapsed: CollapsedFolders;
   /** The open file's row highlight, which the tree follows into view and a
    * Trash row wears for its preview. */

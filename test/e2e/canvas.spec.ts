@@ -2792,6 +2792,43 @@ test("lists the space's canvases by last edit on the rail's Canvas app with none
   await expect(page.locator(".dialog-title")).toContainText("New Canvas");
 });
 
+test("moves the rail to Canvas for a canvas made in the file tree, and leaves a closed sidebar closed", async ({
+  page,
+  request,
+}) => {
+  const { folder } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  const active = page.locator("#rail .active");
+  const create = async (name: string) => {
+    await page.locator(".size-dialog-name").fill(name);
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.locator(".editor-tab.active")).toContainText(name);
+  };
+
+  await page.locator("#tree").getByText(folder, { exact: true }).click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "New" }).hover();
+  await page.locator(".context-menu [role^=menuitem]", { hasText: /^Canvas$/ }).click();
+  await create("From the tree");
+  await expect(active).toHaveAccessibleName("Canvas");
+  await expect(page.locator(".canvas-view")).toBeVisible();
+  await expect(page.locator("#tree")).toBeHidden();
+
+  await page.locator("#rail").getByRole("button").first().click();
+  await expect(page.locator("#tree")).toBeVisible();
+  await page.locator("#header-sidebar-toggle").click();
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  const top = `Rail ${Date.now()}`;
+  try {
+    await page.locator(".editor-empty-action", { hasText: "New Canvas" }).click();
+    await create(top);
+    await expect(active).toHaveAccessibleName("Canvas");
+    await expect(page.locator("#sidebar")).toBeHidden();
+  } finally {
+    await request.post("/api/space/delete", { data: { path: `${top}.canvas.html` } });
+  }
+});
+
 test("adds the Canvas app to the rail only while a canvas shows once its switch is off, reads the color pointed at in it, and takes both away with the canvas", async ({
   page,
   request,

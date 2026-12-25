@@ -10,7 +10,6 @@ import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
 import { el } from "../../lib/dom.ts";
 import { createFoldSection } from "../../lib/foldSection.ts";
-import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import { createSegmented } from "../../lib/segmented.ts";
 import { createRecentCanvases, type RecentState } from "../../services/recentCanvases.ts";
@@ -34,11 +33,10 @@ const SCOPES: readonly { scope: ColorScope; label: string; name: string }[] = [
 ];
 
 export interface CanvasViewDeps {
-  tabs: Pick<Tabs, "onActivate" | "onGroupClosed">;
+  tabs: Pick<Tabs, "onActivate" | "onGroupClosed" | "openSpacePath">;
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
   // Says when the view shows and hides, the whole sidebar included.
   sidebar: Pick<SidebarViewsService, "subscribe" | "activate">;
-  open(path: string, place: OpenPlace | undefined): void;
   // Asks for a name and a size, and makes it beside the document in front.
   newCanvas(): void;
   // The app's own, unless a test hands in another.
@@ -318,7 +316,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   let recentState: RecentState;
   const recent = createRecentCanvases({
     fetch: deps.fetchRecent ?? fetchRecentCanvases,
-    open: deps.open,
+    open: (path, place) => void deps.tabs.openSpacePath(path, { place }),
     isShowing: () => showing && !canvas && settings.canvasRecentOpen.get(),
     onState(state) {
       recentState = state;

@@ -102,7 +102,7 @@ import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
-import { createCanvasView } from "./view/sidebar/canvas.ts";
+import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
 import { createLibrariesPanel } from "./view/sidebar/libraries.ts";
 import { createSearchView, SEARCH_VIEW_ID } from "./view/sidebar/search.ts";
@@ -279,6 +279,7 @@ async function main(): Promise<void> {
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
       openBeside: (path, edit) => tabs.openEntryBeside(path).then(() => (edit ? editorArea.editFocused() : undefined)),
+      showCanvasApp: () => sidebarViews.activate(CANVAS_VIEW_ID, { keepHidden: true }),
       openDirectory: (dir, place) => void tabs.openFolder(dir, place),
       move: (moves, refreshTree, options) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }, options),
       announce: (text) => editorArea.announce(text),
@@ -725,7 +726,6 @@ async function main(): Promise<void> {
     tabs,
     canvas: editorArea.canvasOnScreen,
     sidebar: sidebarViews,
-    open: (path, place) => void tabs.openSpacePath(path, { place }),
     newCanvas: () => void commands.run("tree.newCanvas", commandContext()),
   });
   sidebarViews.register(canvasView);

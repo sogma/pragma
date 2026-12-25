@@ -86,7 +86,9 @@ export interface SidebarViewsService {
   get(): SidebarState;
   subscribe(listener: (state: SidebarState) => void): () => void;
   // Shows `id` (un-collapsing the sidebar if needed) and fires its onShow.
-  activate(id: string): void;
+  // `keepHidden` moves the rail to it and leaves a collapsed sidebar
+  // collapsed, for a move the user didn't ask the sidebar for.
+  activate(id: string, options?: { keepHidden?: boolean }): void;
   // Rail-click semantics: clicking the active
   // view's icon while the sidebar is showing collapses it; any other click
   // activates that view.
@@ -167,7 +169,7 @@ export function createSidebarViews(options: {
       const { activeId } = state.get();
       if (activeId !== undefined) find(activeId).onShow?.();
     },
-    activate(id) {
+    activate(id, { keepHidden = false } = {}) {
       const view = find(id);
       if (view.app) pickedApp = id;
       else {
@@ -176,7 +178,7 @@ export function createSidebarViews(options: {
         options.active?.set(id);
       }
       options.app?.set(pickedApp ?? "");
-      publish(false);
+      publish(keepHidden && state.get().hidden);
       view.onShow?.();
     },
     toggle(id) {

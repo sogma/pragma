@@ -142,6 +142,7 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
     moveToTrash: { get: () => trash.on },
     open: vi.fn(async () => undefined),
     openBeside: vi.fn(async () => undefined),
+    showCanvasApp: vi.fn(),
     move: vi.fn(
       async (moves: readonly { from: string; to: string }[], refreshTree: () => Promise<unknown>, _?: MoveOptions) => {
         await refreshTree();
@@ -229,6 +230,7 @@ describe("creating", () => {
     field.onCreateSubmit(field.pendingCreate, "New");
     await vi.waitFor(() => expect(drawn.deps.openBeside).toHaveBeenCalledWith("notes/New", true));
     expect(drawn.tree.refresh).toHaveBeenCalled();
+    expect(drawn.deps.showCanvasApp).not.toHaveBeenCalled();
 
     const hidden = harness({ hasRow: () => false });
     hidden.actions.startCreate("notes", "file", "note");
@@ -243,6 +245,13 @@ describe("creating", () => {
     const { actions, deps } = harness();
     await actions.revealCreated({ path: "notes/Made.md", type: "file" });
     expect(deps.openBeside).toHaveBeenCalledWith("notes/Made.md", false);
+  });
+
+  it("leaves the rail where it was for a canvas the assistant made", async () => {
+    const { actions, deps } = harness();
+    await actions.revealCreated({ path: "notes/Made.canvas.html", type: "file" });
+    expect(deps.openBeside).toHaveBeenCalledWith("notes/Made.canvas.html", false);
+    expect(deps.showCanvasApp).not.toHaveBeenCalled();
   });
 
   it("creates from a zoomed tree's empty space in the folder it lists at its top", () => {
@@ -278,7 +287,7 @@ describe("creating", () => {
     expect(actions.editing().pendingCreate).toBeUndefined();
   });
 
-  it("makes a canvas through New Canvas, written with the size picked, and opens it", async () => {
+  it("makes a canvas through New Canvas, written with the size picked, and opens it with the rail on Canvas", async () => {
     const made = file("notes/Poster.canvas.html");
     const { commands, deps } = harness({
       findEntry: (path) =>
@@ -295,7 +304,8 @@ describe("creating", () => {
     width.dispatchEvent(new Event("input"));
     [...document.querySelectorAll("button")].find((button) => button.textContent === "Create")?.click();
 
-    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("notes/Poster.canvas.html", true));
+    await vi.waitFor(() => expect(deps.showCanvasApp).toHaveBeenCalledTimes(1));
+    expect(deps.openBeside).toHaveBeenCalledWith("notes/Poster.canvas.html", true);
     const [parent, fileName, type, content] = vi.mocked(postCreateEntry).mock.calls[0];
     expect([parent, fileName, type]).toEqual(["notes", "Poster.canvas.html", "file"]);
     expect(flatTags(String(content))).toContain('data-width="800" data-height="1080"');

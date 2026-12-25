@@ -90,6 +90,7 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
     moveToTrash: { get: () => true },
     open,
     openBeside,
+    showCanvasApp: vi.fn(),
     move,
     onDeleted: vi.fn(),
     announce: vi.fn(),

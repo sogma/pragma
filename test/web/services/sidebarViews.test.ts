@@ -57,6 +57,17 @@ describe("createSidebarViews", () => {
     expect(onShow).toHaveBeenCalledTimes(2);
   });
 
+  it("activate() with keepHidden moves the rail and leaves the sidebar as it was", () => {
+    const sidebar = createSidebarViews({ hidden: fakeSetting(true) });
+    sidebar.register(view("space"));
+    sidebar.register(view("git"));
+    sidebar.activate("git", { keepHidden: true });
+    expect(sidebar.get()).toMatchObject({ activeId: "git", hidden: true });
+    sidebar.setHidden(false);
+    sidebar.activate("space", { keepHidden: true });
+    expect(sidebar.get()).toMatchObject({ activeId: "space", hidden: false });
+  });
+
   it("toggle() collapses the active, visible view and activates any other", () => {
     const sidebar = createSidebarViews({ hidden: fakeSetting(false) });
     sidebar.register(view("space"));

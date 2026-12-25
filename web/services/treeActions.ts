@@ -136,6 +136,8 @@ export interface TreeActionsDeps {
    * file the user was in stays open (docs/architecture.md, Files and views).
    * `edit` opens it in Edit mode with the keyboard in it. */
   openBeside(path: string, edit?: boolean): Promise<void>;
+  /** Moves the rail to the Canvas app, for a canvas the user just made. */
+  showCanvasApp(): void;
   /** The whole move of each entry, as one action — the server rename, and
    * every tab and model displaced by it. Resolves once `refreshTree` has
    * run, to each move's response, or undefined for one that didn't move. */
@@ -388,7 +390,15 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (!host) return;
     await host.refresh();
     if (created.type !== "file") return;
-    if (shown ? shown(created.path) : host.hasRow(created.path)) void deps.openBeside(created.path, edit);
+    if (!(shown ? shown(created.path) : host.hasRow(created.path))) return;
+    void (edit ? openMade(created.path) : deps.openBeside(created.path, false));
+  }
+
+  // The user's own new file. The rail waits for the tab: with its switch in
+  // Settings off, the Canvas app is there only while a canvas is on screen.
+  async function openMade(path: string): Promise<void> {
+    await deps.openBeside(path, true);
+    if (isCanvasFile(path)) deps.showCanvasApp();
   }
 
   // A name typed on another surface drew no row: the file shows wherever the
@@ -438,7 +448,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         await hostFor(parentPath)?.refresh();
         // A folder opens at its README, the one file every folder template has.
         const opened = created.type === "file" ? created.path : `${created.path}/README.md`;
-        if (shown(created.path)) void deps.openBeside(opened, true);
+        if (shown(created.path)) void openMade(opened);
         return;
       }
       const seeded = type === "file" ? seedForKind(kind, name) : { fileName: name, content: undefined };

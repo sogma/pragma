@@ -144,8 +144,9 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
   const sidebar = Object.assign(new Emitter<SidebarState>(state(showing ? CANVAS_VIEW_ID : "space")), { activate });
   const heardTabs = new Emitter<void>(undefined);
   const onTabs = (listener: unknown) => heardTabs.subscribe(listener as () => void);
-  const tabs = { onActivate: onTabs, onGroupClosed: onTabs };
-  const asked = { open: vi.fn(), newCanvas: vi.fn() };
+  const openSpacePath = vi.fn(async () => undefined);
+  const tabs = { onActivate: onTabs, onGroupClosed: onTabs, openSpacePath };
+  const asked = { newCanvas: vi.fn() };
   const fetchRecent = vi.fn(async () => ({ canvases: recent }));
   const view = createCanvasView({ tabs, canvas, sidebar, ...asked, fetchRecent });
   view.panel.hidden = false;
@@ -165,7 +166,7 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
     [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent-name")].map((name) => name.textContent);
   return {
     ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, fetchRecent },
-    ...{ ...asked, ...read, ...list },
+    ...{ ...asked, openSpacePath, ...read, ...list },
   };
 }
 
@@ -412,10 +413,10 @@ describe("the Canvas view", () => {
   });
 
   it("lists the recent canvases and opens the one clicked", async () => {
-    const { rows, open, view } = setup({ open: false });
+    const { rows, openSpacePath, view } = setup({ open: false });
     await vi.waitFor(() => expect(rows()).toEqual(["poster", "cover"]));
     view.panel.querySelectorAll<HTMLElement>(".canvas-recent")[1].click();
-    expect(open).toHaveBeenCalledWith("cover.canvas.html", undefined);
+    expect(openSpacePath).toHaveBeenCalledWith("cover.canvas.html", { place: undefined });
   });
 
   it("reads the list as it shows and at each change in the space, never while hidden or with a canvas open", async () => {
