@@ -18,7 +18,7 @@
   isolation: isolate;
 }
 
-/* #right-sidebar's border, continued up through the header: a border, not a
+/* The right sidebar's border, continued up through the header: a border, not a
    gradient, so it snaps to the same device pixel as that one at fractional
    scales. */
 #inspector-tabs::before {

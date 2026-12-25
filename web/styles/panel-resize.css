@@ -100,3 +100,32 @@ html.resizing-ns * {
 .resize-handle.ns:is(:hover, .hover, .dragging)::before {
   border-block-start-color: var(--resize-handle-hover);
 }
+
+/* A gap between two stacked panels that is itself the strip to drag, with a
+   grip in it. Inert, for panels with no split to drag, it keeps its room and
+   loses the grip. */
+.resize-gap {
+  flex: none;
+  padding-block: 4px;
+  cursor: ns-resize;
+}
+
+.resize-gap::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin-inline: auto;
+  border-radius: var(--pill-radius);
+  background: var(--text-muted);
+  transition: width 150ms ease;
+}
+
+.resize-gap:is(:hover, .dragging)::before {
+  width: 56px;
+  background: var(--resize-handle-hover);
+}
+
+.resize-gap[inert]::before {
+  visibility: hidden;
+}

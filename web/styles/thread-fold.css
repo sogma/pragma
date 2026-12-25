@@ -1,11 +1,17 @@
 /* The transcript with its header over it. Folding shrinks it to the header, so
    its height never counts its messages. It cuts them off as they slide under,
-   3px out to spare the focus ring of the header's fold button. */
+   3px out to spare the focus ring of the header's fold button. It hands the
+   panel's rounded corners on to the header.
+
+   The padding starts the messages under the header's edge. Level with it, at
+   a fractional scale the two round apart, and a sliver of text shows above. */
 .chat-transcript {
   flex: 1 1 0;
   min-height: var(--chat-header-height);
+  padding-top: 1px;
   display: flex;
   flex-direction: column;
+  border-radius: inherit;
   overflow: clip;
   overflow-clip-margin: 3px;
 }
@@ -15,6 +21,11 @@
 #right-sidebar-chat.thread-folded {
   flex: 0 1 auto;
   min-height: 0;
+}
+
+/* Clears the header's bar from what follows it. */
+.thread-folded > .chat-transcript {
+  margin-bottom: 8px;
 }
 
 /* The folded panel is as tall as its content, which the list's own percentage
@@ -50,6 +61,10 @@
     flex-grow var(--panel-slide-duration) var(--panel-slide-easing),
     min-height var(--panel-slide-duration) var(--panel-slide-easing),
     flex-basis var(--panel-slide-duration) step-end allow-discrete;
+}
+
+.thread-slides .chat-transcript {
+  transition: margin-bottom var(--panel-slide-duration) var(--panel-slide-easing);
 }
 
 .thread-slides > :not(.thread-folded) > .thread-review {

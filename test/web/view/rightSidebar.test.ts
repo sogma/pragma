@@ -520,18 +520,21 @@ describe("the inspector's tabs", () => {
 describe("the inspector over a folded thread", () => {
   const inspector = () => el("#right-sidebar-inspector").classList;
 
+  // The gap between the two stays: only its grip goes.
   it("takes the thread's room, with no split to drag, and gives it back", () => {
     const { threadCollapsed } = setup();
+    const gap = el("#right-sidebar-split-handle");
     expect(inspector().contains("fills")).toBe(false);
-    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
+    expect(gap.hasAttribute("inert")).toBe(false);
 
     threadCollapsed.set(true);
     expect(inspector().contains("fills")).toBe(true);
-    expect(el("#right-sidebar-split-handle").hidden).toBe(true);
+    expect(gap.hasAttribute("inert")).toBe(true);
+    expect(gap.hidden).toBe(false);
 
     threadCollapsed.set(false);
     expect(inspector().contains("fills")).toBe(false);
-    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
+    expect(gap.hasAttribute("inert")).toBe(false);
   });
 
   it("opens when the thread folds, and opens the thread when it folds, on the tab it was on", () => {
@@ -1065,6 +1068,37 @@ describe("the right sidebar's sizes", () => {
 
     expect(inspectorHeight()).toBe("180px");
     expect(height.get()).toBe(180);
+  });
+
+  // An inspector 300 high at the column's top, over a gap of 12.
+  function layOutSplit() {
+    vi.spyOn(el("#right-sidebar"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 300, 800));
+    vi.spyOn(el("#right-sidebar-inspector"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 300, 300));
+    vi.spyOn(el("#right-sidebar-split-handle"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 340, 300, 12));
+  }
+
+  it("moves the split by as much as the pointer, wherever in the gap it was pressed", () => {
+    wire(undefined, 300);
+    layOutSplit();
+
+    el("#right-sidebar-split-handle").dispatchEvent(new MouseEvent("mousedown", { clientY: 349 }));
+    document.dispatchEvent(new MouseEvent("mousemove", { clientY: 349 }));
+    expect(inspectorHeight()).toBe("300px");
+    document.dispatchEvent(new MouseEvent("mousemove", { clientY: 329 }));
+    expect(inspectorHeight()).toBe("280px");
+    document.dispatchEvent(new MouseEvent("mouseup"));
+  });
+
+  it("leaves the chat its floor under the gap", () => {
+    document.documentElement.style.setProperty("--right-sidebar-chat-min-height", "120px");
+    wire(undefined, 300);
+    document.documentElement.style.removeProperty("--right-sidebar-chat-min-height");
+    layOutSplit();
+
+    el("#right-sidebar-split-handle").dispatchEvent(new MouseEvent("mousedown", { clientY: 340 }));
+    document.dispatchEvent(new MouseEvent("mousemove", { clientY: 2000 }));
+    expect(inspectorHeight()).toBe(`${800 - 12 - 120}px`);
+    document.dispatchEvent(new MouseEvent("mouseup"));
   });
 });
 

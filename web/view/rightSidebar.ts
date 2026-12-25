@@ -113,7 +113,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   const controlsSlot = must<HTMLElement>("#inspector-controls-slot", container);
   // Where the mounted pane's jobs go, in the Tools tab.
   const toolsSlot = must<HTMLElement>("#inspector-tools-slot", container);
-  // The drag strip between the inspector and the chat.
+  // The gap between the inspector and the chat, which drags the split.
   const resizeHandle = must<HTMLElement>("#right-sidebar-split-handle");
 
   const strip = must<HTMLElement>("#inspector-tabs");
@@ -153,7 +153,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
     bar.style.transform = `translateX(${visible.indexOf(view) * 100}%)`;
     container.classList.toggle("collapsed", collapsed);
     container.classList.toggle("fills", deps.threadCollapsed.get());
-    resizeHandle.hidden = collapsed || deps.threadCollapsed.get();
+    resizeHandle.hidden = collapsed;
+    resizeHandle.toggleAttribute("inert", deps.threadCollapsed.get());
   }
 
   // For a change that moves the selected tab itself: sliding after it, the
@@ -542,11 +543,14 @@ export function createInspector(deps: InspectorDeps): Inspector {
     handle: resizeHandle,
     axis: "ns",
     minSize: minHeight,
-    beginDrag: () => {
-      const top = container.getBoundingClientRect().top;
+    beginDrag: (event) => {
+      const { top, bottom: edge } = container.getBoundingClientRect();
       const bottom = container.parentElement?.getBoundingClientRect().bottom ?? window.innerHeight;
-      const max = bottom - top - chatMinHeight;
-      return (moveEvent) => Math.min(max, moveEvent.clientY - top);
+      const max = bottom - top - resizeHandle.getBoundingClientRect().height - chatMinHeight;
+      // The gap can be pressed anywhere in its height, so the edge keeps its
+      // distance from the pointer instead of jumping to it.
+      const grab = event.clientY - edge;
+      return (moveEvent) => Math.min(max, moveEvent.clientY - grab - top);
     },
     apply: setHeight,
     commit: (px) => deps.height.set(px),

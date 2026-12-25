@@ -31,10 +31,9 @@
      --bg-selected names reads it from here. */
   --color-accent: #1d4ed8;
   /* The moving part of a switch, white in both themes: it reads against the
-     track's colour rather than following the page's surface. */
+     track's colour rather than following the page's surface. The second is
+     the knob on the accent-filled track, for a theme whose accent is as light. */
   --toggle-knob: #fff;
-  /* The knob on the accent-filled track, for a theme whose accent is as
-     light as the knob. */
   --toggle-knob-on: var(--toggle-knob);
   /* Edges a slider's white knob on light surfaces; dark leaves it bare. */
   --slider-knob-border: var(--border-input);
@@ -120,9 +119,8 @@
   --border-color: #ddd;
   --border-muted: #eee;
   --border-input: #ccc;
-  /* A focused field's border, standing in for the browser's focus ring. An
-     alias, so it follows the accent into the dark theme; the accent clears
-     the 3:1 on --bg-primary a focus indicator needs in both. */
+  /* A focused field's border, for the browser's focus ring: an alias of the
+     accent, which clears the 3:1 on --bg-primary a focus mark needs in both. */
   --border-focus: var(--color-accent);
   /* One step above --text-primary: an active rail icon's glyph, which at
      --text-primary would match its hover and read as no change at all. */
@@ -161,8 +159,10 @@
   --menu-cursor-ink: initial;
   --menu-cursor-ink-faint: initial;
   /* A tooltip's fill, inverted against the page: the text colour here, and
-     a step lighter in the dark theme, whose text grey reads dim as a fill. */
+     a step lighter in the dark theme, whose text grey reads dim as a fill.
+     An accent on it is the other scheme's: this one's is too close to it. */
   --tooltip-bg: var(--text-primary);
+  --tooltip-accent: #66a8f6;
   /* A click hint's fill: the page, a step lighter in the dark theme. */
   --tooltip-hint-bg: var(--bg-primary);
   /* A modal's close disc under the pointer. One value for both themes: the
@@ -300,9 +300,8 @@
 
   --dialog-backdrop: rgba(0, 0, 0, 0.5);
 
-  /* Tells the browser which palette to use for chrome this file doesn't
-     touch: native <select> popups and form-control focus rings. Without it
-     that chrome stays light under data-theme="dark". */
+  /* The palette of the browser's own chrome, native <select> popups and focus
+     rings, which stays light under data-theme="dark" without it. */
   color-scheme: light;
 }
 
@@ -336,6 +335,7 @@ html[data-theme="dark"] [data-color-theme] {
   --text-faint: #5a5a5a;
   --indent-guide: #3d3d3d;
   --tooltip-bg: #e2e2e2;
+  --tooltip-accent: #1d4ed8;
   --tooltip-hint-bg: var(--bg-hover);
   --pending-create: #73c991;
   --pending-edit: #66a8f6;

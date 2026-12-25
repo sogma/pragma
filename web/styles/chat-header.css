@@ -1,9 +1,25 @@
 /* Which thread shows: its scope and title, the Threads list, and New thread,
    with a line under them while the thread may change folders besides its own
-   (thread-allow.css). It lies frosted over the transcript (frost-header.css),
-   its lift waiting out the gap above the first message (chat.css). */
+   (thread-allow.css). It lies over the transcript (frost-header.css), its
+   shadow waiting out the gap above the first message (chat.css).
+
+   A solid bar in a tooltip's inverted colors. It restates the color tokens
+   for what it holds, so the shared controls and marks in it follow with no
+   rule of their own.
+
+   The flash keeps dark text in both schemes. The light one leaves a match
+   the text's own color, which on this bar is white. */
 .chat-header {
+  --text-primary: var(--bg-primary);
+  --text-muted: color-mix(in srgb, var(--bg-primary) 64%, var(--tooltip-bg));
+  --border-color: color-mix(in srgb, var(--bg-primary) 26%, var(--tooltip-bg));
+  --bg-hover: color-mix(in srgb, var(--bg-primary) 12%, var(--tooltip-bg));
+  --color-accent: var(--tooltip-accent);
+  --find-match-fg: light-dark(var(--tooltip-bg), var(--bg-primary));
   --frost-header-gap: var(--chat-header-gap);
+  border-radius: inherit;
+  background: var(--tooltip-bg);
+  color: var(--text-primary);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -13,16 +29,16 @@
   padding: 0 6px 0 8px;
 }
 
-/* A thread shown from the Threads view flashes the header. The frost lies
-   over the header's own background, so it takes the flash too, held solid
-   while it lasts. The buttons and the separator set their own colors, so
-   they take the flash's, or stay light on its yellow in the dark themes. */
-.chat-header.flash::before {
-  opacity: 1;
-  animation: inherit;
+/* No frost: it would tint the bar and lie over the flash. */
+.chat-header::before {
+  content: none;
 }
 
-.chat-header.flash :is(.thread-scope, .thread-title-separator, .thread-list, .thread-new) {
+/* A thread shown from the Threads view flashes the header. The buttons and
+   the separator set their own colors, so they take the flash's, or stay grey
+   on its yellow. */
+.chat-header.flash :is(.thread-title-separator, .thread-list, .thread-new) {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
   color: inherit;
 }
 

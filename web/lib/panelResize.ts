@@ -41,12 +41,12 @@ export interface PanelResizeOptions {
   axis: ResizeAxis;
   // Floor, in px, applied to every size before it reaches apply().
   minSize: number;
-  // Called once, at mousedown; the function it returns runs on every
+  // Called once, with the mousedown; the function it returns runs on every
   // mousemove and gives the size the pointer implies, in px. Anything
   // costly that can't change mid-drag — a bounding rect, whose re-layout
   // the drag's own writes would otherwise thrash — belongs in the outer
   // call rather than the returned one.
-  beginDrag(): (event: MouseEvent) => number;
+  beginDrag(event: MouseEvent): (event: MouseEvent) => number;
   // Writes the floored size wherever this panel keeps it: an element's own
   // width/height, or a CSS custom property when more than one element has
   // to follow it.
@@ -88,7 +88,7 @@ export function wirePanelResize(options: PanelResizeOptions): Disposable {
         mark("dragging", true);
         active.add(() => mark("dragging", false));
         active.add(lockResizeCursor(options.axis));
-        const sizeFor = options.beginDrag();
+        const sizeFor = options.beginDrag(event as MouseEvent);
         const { hide } = options;
         const start = hide?.size();
         let last: number | undefined;

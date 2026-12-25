@@ -1,22 +1,37 @@
 /* The column slides instead of narrowing: a negative end margin pulls its
    full width past the window's edge (#workspace clips it), so nothing inside
-   re-lays out mid-slide. */
+   re-lays out mid-slide.
+
+   It is the page's color, showing between its two panels and past their
+   rounded corners. The panels draw its edge, each its own part. */
 #right-sidebar {
   width: var(--right-sidebar-width);
   margin-inline-end: calc(var(--right-sidebar-width) * (var(--panel-reveal) - 1));
   flex-shrink: 0;
-  background: var(--bg-panel);
-  border-inline-start: 1px solid var(--border-color);
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
 }
 
+#right-sidebar-inspector,
+#right-sidebar-chat {
+  border-inline-start: 1px solid var(--border-color);
+  background: var(--bg-panel);
+}
+
+/* Its header is drawn to these corners (thread-fold.css), not clipped by
+   them: a clip would cut the focus ring of the header's fold button. */
+#right-sidebar-chat {
+  border-radius: var(--panel-radius) var(--panel-radius) 0 0;
+}
+
 /* z-index for the reason #sidebar-resize-handle has one: the chat is a
    stacking context of its own (chat.css), later in DOM order, so it would
-   paint over the strips that reach into it, the column's edge and the split
-   above it. */
-#right-sidebar-resize-handle,
-#right-sidebar-split-handle {
+   paint over the strip that reaches into it.
+
+   The gap between the panels has none, so the column's edge is still the one
+   to drag where the two cross. */
+#right-sidebar-resize-handle {
   z-index: 1;
 }
 
@@ -24,17 +39,26 @@
    the split drag's output, written to --inspector-height on the element; it
    may still shrink in a short window, so the chat's own floor holds, and it
    gives way long before a folded thread's composer does. Folded, it is gone
-   and the chat has the column. */
+   and the chat has the column.
+
+   It clips, or a panel's fade at the foot would fill its rounded corners. */
 #right-sidebar-inspector {
   flex: 0 1000 var(--inspector-height, 45%);
   min-height: var(--inspector-min-height);
   display: flex;
   flex-direction: column;
   border-bottom: 1px solid var(--border-color);
+  border-radius: 0 0 var(--panel-radius) var(--panel-radius);
+  overflow: clip;
 }
 
 #right-sidebar-inspector.collapsed {
   display: none;
+}
+
+/* Alone in the column, the chat meets the app header edge to edge. */
+.collapsed ~ #right-sidebar-chat {
+  border-radius: 0;
 }
 
 /* The thread below is folded (thread-fold.css): it takes the room past its own

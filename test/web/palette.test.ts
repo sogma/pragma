@@ -93,6 +93,21 @@ describe("the pragma palette", () => {
     expect(short).toEqual([]);
   });
 
+  // The thread header's bar: its text, and its marks for a turn under way and
+  // an unread reply.
+  it("reads on the inverted fill in every theme, text at 4.5:1 and the accent at 3:1", () => {
+    const short = Object.entries(themes).flatMap(([theme, tokens]) =>
+      [
+        { name: "--bg-primary", least: 4.5 },
+        { name: "--tooltip-accent", least: 3 },
+      ]
+        .map((ink) => ({ ...ink, ratio: contrast(hexOf(tokens, ink.name), hexOf(tokens, "--tooltip-bg")) }))
+        .filter(({ ratio, least }) => ratio < least)
+        .map(({ name, ratio }) => `${name} in ${theme}: ${ratio.toFixed(2)}`),
+    );
+    expect(short).toEqual([]);
+  });
+
   it("has a token for each of its colours, and none besides", () => {
     expect(sorted([...css.matchAll(/--pragma-([\w-]+):/g)].map(([, name]) => name))).toEqual(sorted(PALETTE));
   });
