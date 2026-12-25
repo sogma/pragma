@@ -1,5 +1,6 @@
 // Holds a canvas that has just opened until what it draws is in: the stage
-// takes a pan or a zoom and no edit, and the parts around it take nothing.
+// takes a pan or a zoom and no edit, and the tools beside it take nothing. The
+// layers and the settings, in the sidebars, take edits throughout.
 //
 // Held from the first moment, it is muted only once the wait shows. Most
 // canvases are in within a few frames, where a mute would be a flicker.
@@ -40,14 +41,15 @@ export function loadingTile(side: HTMLElement, url: string): LoadingTile {
 
 export interface CanvasLoadingParts {
   stage: HTMLElement;
-  /** What else edits the canvas, wherever in the page it is. */
-  around(): readonly HTMLElement[];
+  /** The column of tools that edit on the stage. */
+  tools: HTMLElement;
   ended(): void;
 }
 
-export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts): CanvasLoading {
+export function createCanvasLoading({ stage, tools, ended }: CanvasLoadingParts): CanvasLoading {
   const cover = document.createElement("div");
   cover.className = "canvas-loading";
+  tools.classList.add("canvas-loading-tools");
   let hold: { timers: number[] } | undefined;
   let tile: HTMLImageElement | undefined;
   let soft: HTMLElement | undefined;
@@ -70,17 +72,14 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
   }
 
   function mute(on: boolean): void {
-    for (const each of [cover, ...around()]) each.classList.toggle("is-muted", on);
+    for (const each of [cover, tools]) each.classList.toggle("is-muted", on);
     if (on) stage.setAttribute("aria-busy", "true");
     else stage.removeAttribute("aria-busy");
   }
 
   function show(on: boolean): void {
     stage.classList.toggle("is-loading", on);
-    for (const part of around()) {
-      part.classList.add("canvas-loading-part");
-      part.inert = on;
-    }
+    tools.inert = on;
   }
 
   function end(sharpen = false): void {

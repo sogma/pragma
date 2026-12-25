@@ -11,14 +11,14 @@ afterEach(() => {
 
 function setup() {
   const stage = document.createElement("div");
-  const panel = document.createElement("div");
+  const tools = document.createElement("div");
   const ended = vi.fn();
-  const loading = createCanvasLoading({ stage, around: () => [panel], ended });
+  const loading = createCanvasLoading({ stage, tools, ended });
   const side = document.createElement("div");
   stage.append(side, loading.cover);
   const looks = () => ({
-    held: stage.classList.contains("is-loading") && panel.inert,
-    muted: loading.cover.classList.contains("is-muted") && panel.classList.contains("is-muted"),
+    held: stage.classList.contains("is-loading") && tools.inert,
+    muted: loading.cover.classList.contains("is-muted") && tools.classList.contains("is-muted"),
     busy: stage.hasAttribute("aria-busy"),
     spinner: loading.cover.querySelector(".spinner") !== null,
   });

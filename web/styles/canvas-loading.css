@@ -57,12 +57,10 @@
 
 /* The Tools column's own opacity is its fade while the pointer is away, so
    its buttons are muted in its place. */
-.canvas-loading-part:not(.fades-when-away),
-.canvas-loading-part.fades-when-away > * {
+.canvas-loading-tools > * {
   transition: opacity 150ms ease;
 }
 
-.canvas-loading-part.is-muted:not(.fades-when-away),
-.canvas-loading-part.is-muted.fades-when-away > * {
+.canvas-loading-tools.is-muted > * {
   opacity: 0.5;
 }

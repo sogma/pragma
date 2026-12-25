@@ -676,6 +676,16 @@ describe("a canvas still loading", () => {
   }
 
   const stageOf = (pane: CanvasPane) => pane.element.querySelector(".canvas-stage") as HTMLElement;
+  const toolsOf = (pane: CanvasPane) => pane.toolbarBelow as HTMLElement;
+  const listOf = (pane: CanvasPane) => pane.layers.element.querySelector(".canvas-layer-list") as HTMLElement;
+
+  // The `index`th image on the stage arrives, `width` by `height`.
+  function land({ stage }: SetUp, index: number, width: number, height: number): void {
+    const img = stage()[index].querySelector("img") as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: width });
+    Object.defineProperty(img, "naturalHeight", { value: height });
+    img.dispatchEvent(new Event("load"));
+  }
 
   // A drag of the top layer, Delete and an image dropped in.
   function tryEdits({ pane, stage }: SetUp): void {
@@ -688,14 +698,13 @@ describe("a canvas still loading", () => {
     fileDrag(pane, [], "art/under.png");
   }
 
-  it("takes no edit until every picture is in, then takes them all", async () => {
+  it("takes no edit on the stage until every picture is in, then takes them all", async () => {
     const pictures = heldPictures();
     const setUp = setup(content, BOTH);
     const { open, pane, deps, rows } = setUp;
     await open();
-    const around = [pane.controls as HTMLElement, pane.layers.element, pane.layers.actions];
     expect([pane.isLoading(), pane.canEdit(), pane.isOpen()]).toEqual([true, false, true]);
-    expect(around.map((part) => part.inert)).toEqual([true, true, true]);
+    expect(toolsOf(pane).inert).toBe(true);
     tryEdits(setUp);
     pictures[0].resolve();
     await canvasLoaded(pane);
@@ -707,10 +716,188 @@ describe("a canvas still loading", () => {
     pictures[1].resolve();
     await canvasLoaded(pane);
     expect([pane.isLoading(), pane.canEdit()]).toEqual([false, true]);
-    expect(around.map((part) => part.inert)).toEqual([false, false, false]);
+    expect(toolsOf(pane).inert).toBe(false);
     stageOf(pane).focus();
     pane.keyEdit("delete");
     expect(rows()).toHaveLength(1);
+  });
+
+  it("takes edits from the Layers list and the settings throughout", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    heldPictures();
+    const setUp = setup(content, BOTH);
+    const { open, pane, rows, saved } = setUp;
+    await open();
+    await vi.advanceTimersByTimeAsync(1000);
+    const panels = [pane.controls as HTMLElement, pane.layers.element, pane.layers.actions];
+    expect(toolsOf(pane).classList.contains("is-muted")).toBe(true);
+    expect(panels.map((part) => part.inert || part.classList.contains("is-muted"))).toEqual([false, false, false]);
+
+    pressRow(pane, 1);
+    expect(selectedRow(setUp)).toBe("Beneath");
+    pane.keyEdit("delete");
+    expect(rows()).toHaveLength(1);
+    stageOf(pane).focus();
+    expect(pane.canKeyEdit("undo")).toBe(false);
+    listOf(pane).focus();
+    pane.keyEdit("undo");
+    expect(rows()).toHaveLength(2);
+
+    const x = numberField(pane, "X") as HTMLInputElement;
+    x.focus();
+    x.value = "7";
+    x.dispatchEvent(new Event("input"));
+    x.blur();
+    expect(saved()).toContain('data-name="Beneath" data-src="art/under.png" data-x="7"');
+    expect(pane.isLoading()).toBe(true);
+  });
+
+  it("adds text from the Layers list without typing on the stage", async () => {
+    heldPictures();
+    const setUp = setup(content, BOTH);
+    const { open, pane } = setUp;
+    await open();
+    pane.addText();
+    expect(selectedRow(setUp)).toBe("Text");
+    expect(pane.element.querySelector(".editing")).toBeNull();
+  });
+
+  it("keeps a value being set in the settings as a picture lands, and redraws them once it is left", async () => {
+    const pictures = heldPictures();
+    const layers = [{ ...OVER, width: undefined, height: undefined }, BENEATH];
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    const { open, pane, stage, deps } = setUp;
+    await open();
+    const x = numberField(pane, "X") as HTMLInputElement;
+    x.focus();
+    x.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    const [typed, drawn] = [x.value, stage()[0].style.left];
+    expect(drawn).toBe(`${typed}px`);
+    land(setUp, 0, 80, 40);
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    expect(pane.isLoading()).toBe(false);
+    expect([numberField(pane, "X") === x, x.value, stage()[0].style.left]).toEqual([true, typed, drawn]);
+    expect(numberField(pane, "Layer width (%)")?.disabled).toBe(true);
+
+    x.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    x.blur();
+    await vi.waitFor(() => expect(numberField(pane, "Layer width (%)")?.disabled).toBe(false));
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("places a fitted image where X says, its own size landing between the preview and Enter", async () => {
+    const pictures = heldPictures();
+    // Fitted by the size saved with it, its left edge is at 10; by its own, 0.
+    const fitted = { ...OVER, x: 0, y: 0, width: 40, height: 40, replacementFit: "fit" as const };
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers: [fitted] }, PATH), BOTH);
+    const { open, pane, stage } = setUp;
+    await open();
+    const x = numberField(pane, "X") as HTMLInputElement;
+    x.focus();
+    x.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect([x.value, stage()[0].style.left]).toEqual(["11", "11px"]);
+    land(setUp, 0, 80, 40);
+    pictures[0].resolve();
+    await canvasLoaded(pane);
+    // The preview, one pixel right of the edge the image has now.
+    expect([x.value, stage()[0].style.left]).toEqual(["11", "1px"]);
+    x.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect([numberField(pane, "X")?.value, stage()[0].style.left]).toEqual(["11", "11px"]);
+  });
+
+  it("keeps a layer's name being typed as a picture lands", async () => {
+    const pictures = heldPictures();
+    const layers = [{ ...OVER, replacementFit: "fit" as const }, BENEATH];
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    const { open, pane, rows } = setUp;
+    await open();
+    listOf(pane).focus();
+    listOf(pane).dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+    const name = pane.layers.element.querySelector(".canvas-layer-rename") as HTMLInputElement;
+    name.value = "Half";
+    land(setUp, 0, 80, 40);
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    expect([name.isConnected, name.value]).toEqual([true, "Half"]);
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(rows()[0][0]).toBe("Half");
+  });
+
+  it("redraws no control under a press until it is released", async () => {
+    const pictures = heldPictures();
+    const setUp = setup(content, BOTH);
+    const { open, pane } = setUp;
+    await open();
+    const x = numberField(pane, "X") as HTMLInputElement;
+    x.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
+    land(setUp, 0, 80, 40);
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    expect(x.isConnected).toBe(true);
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
+    await vi.waitFor(() => expect(x.isConnected).toBe(false));
+  });
+
+  it("fits an infinite canvas to an early edit once it knows every size, as one step to undo", async () => {
+    const pictures = heldPictures();
+    const layers = [
+      { ...OVER, x: 0, y: 0, width: 20, height: 10 },
+      { ...BENEATH, x: 0, y: 0, width: undefined, height: undefined },
+    ];
+    const infinite = newCanvasHtml({ width: 100, height: 80, layers, infinite: true }, PATH);
+    const setUp = setup(infinite, BOTH);
+    const { open, pane, rows, saved, deps } = setUp;
+    await open();
+    listOf(pane).focus();
+    pane.keyEdit("delete");
+    expect(rows()).toHaveLength(1);
+    expect(saved()).toContain('data-width="100" data-height="80"');
+    // Another action, which would open a step of its own.
+    pressRow(pane, 0);
+    land(setUp, 0, 60, 40);
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    expect(saved()).toContain('data-width="60" data-height="40"');
+    pane.keyEdit("undo");
+    expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(infinite);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it("never fits an infinite canvas nobody edited", async () => {
+    const pictures = heldPictures();
+    const layers = [{ ...OVER, x: 0, y: 0, width: undefined, height: undefined }];
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers, infinite: true }, PATH), BOTH);
+    const { open, pane, deps } = setUp;
+    await open();
+    land(setUp, 0, 60, 40);
+    pictures[0].resolve();
+    await canvasLoaded(pane);
+    expect(pane.isLoading()).toBe(false);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("moves and turns no image whose linked mask can't follow until its size is in", async () => {
+    const pictures = heldPictures();
+    const mask = { src: "art/mask.png", x: 0, y: 0, width: 10, height: 10 };
+    const unsized = { ...OVER, width: undefined, height: undefined };
+    const fields = (pane: CanvasPane) => ["X", "Y", "Rotation"].map((name) => numberField(pane, name)?.disabled);
+    const images = { ...BOTH, "art/mask.png": { path: "art/mask.png", version: "m1" } };
+    const page = (layer: CanvasLayer) => newCanvasHtml({ width: 100, height: 80, layers: [layer] }, PATH);
+
+    const free = setup(page({ ...unsized, mask: { ...mask, unlinked: true } }), images);
+    await free.open();
+    expect(fields(free.pane)).toEqual([false, false, false]);
+
+    pictures.length = 0;
+    const linked = setup(page({ ...unsized, mask }), images);
+    await linked.open();
+    expect(fields(linked.pane)).toEqual([true, true, true]);
+    land(linked, 0, 60, 40);
+    for (const picture of pictures) picture.resolve();
+    for (const image of linked.pane.element.querySelectorAll("image")) image.dispatchEvent(new Event("load"));
+    await vi.waitFor(() => expect(fields(linked.pane)).toEqual([false, false, false]));
   });
 
   it("picks no layer by a click and starts no tool", async () => {
@@ -813,12 +1000,12 @@ describe("a canvas still loading", () => {
     expect(pane.canEdit()).toBe(true);
   });
 
-  it("lets go of the panels when its tab goes", async () => {
+  it("lets go of the tools when its tab goes", async () => {
     heldPictures();
     const { open, pane } = setup(content, BOTH);
     await open();
     pane.clearInput();
-    expect([pane.isLoading(), pane.layers.element.inert]).toEqual([false, false]);
+    expect([pane.isLoading(), toolsOf(pane).inert]).toEqual([false, false]);
   });
 });
 

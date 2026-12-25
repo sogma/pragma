@@ -1321,13 +1321,16 @@ export function createCanvasPane(
     canAdd: () => canEdit(),
     close: () => deps.toolsColumn.set(false),
   });
-  // It holds the user's edits alone: `canEdit` stays true, so the settings
-  // aren't drawn disabled and again a few frames later, and a change of the
+  // It holds what edits on the stage alone. `canEdit` stays true: the Layers
+  // list and the settings take edits throughout, and a change of the
   // assistant's still lands.
   const loading = createCanvasLoading({
     stage,
-    around: () => [toolColumn.element, layersPart, layersActions, controlsPart],
-    ended: () => drawRing(),
+    tools: toolColumn.element,
+    ended() {
+      drawRing();
+      settleLanded();
+    },
   });
   stage.dataset.tool = tools.tool;
   stage.tabIndex = -1;
@@ -1831,10 +1834,34 @@ export function createCanvasPane(
     });
     clearPictures();
     if (fresh) proposals.factsChanged();
-    if (rebuild) {
-      drawStage();
-      drawList();
-    } else drawSelection();
+    // As it stands, a slider's preview kept.
+    if (rebuild) drawStage(staged);
+    else drawSelection();
+    drawLanded(rebuild);
+  }
+
+  // A redraw of the list and the settings rebuilds the field being typed in
+  // and the control being pressed, so what a file that lands asks for waits
+  // till the user is done with either.
+  let landedDue: { list: boolean } | undefined;
+  let pressing = false;
+  function drawLanded(withList: boolean): void {
+    landedDue = { list: withList || !!landedDue?.list };
+    settleLanded();
+  }
+
+  function settleLanded(): void {
+    const focused = document.activeElement;
+    const inPanels = list.contains(focused) || controlsPart.contains(focused);
+    if (pressing || (focused && inPanels && takesTyping(focused))) return;
+    if (unfitted === layers && !loading.active()) {
+      unfitted = undefined;
+      prepareChange(layers, canvasSize(), { finishing: true })?.apply();
+    }
+    if (!landedDue) return;
+    const due = landedDue;
+    landedDue = undefined;
+    if (due.list) drawList();
     drawSettings();
   }
 
@@ -1994,6 +2021,9 @@ export function createCanvasPane(
     // Asked for with the layers it shows already, or with the saved ones, it
     // draws a file that landed, which the original side has to draw too.
     if (tree === staged || tree === resting()) originalDrawn = undefined;
+    // An edit from the panels shows on the layers, not on a picture from
+    // before it.
+    if (tree !== staged) loading.dropTile();
     if (repairPreview?.base === tree) tree = repairPreview.tree;
     staged = tree;
     const { width, height } = canvasSize();
@@ -2197,7 +2227,7 @@ export function createCanvasPane(
     if (editing) stopTyping();
     const layer = layerAtPath(layers, at);
     const item = stageItems.get(pathKey(at));
-    if (layer?.kind !== "text" || !item || !canEdit()) return;
+    if (layer?.kind !== "text" || !item || !canEdit() || loading.active()) return;
     editing = { at, item };
     proof.clear();
     if (shownMask(layer)) placeLayer(item, layer, at, format?.stackPositions(layers).get(layer) ?? 1);
@@ -2515,6 +2545,7 @@ export function createCanvasPane(
     if (split !== !!tree) {
       split = !!tree;
       viewport.classList.toggle("canvas-viewport-split", split);
+      if (split) loading.dropTile();
       showViewToggle();
       updateProof();
     }
@@ -4072,6 +4103,10 @@ export function createCanvasPane(
   // box and the edges of an infinite canvas. Only finish that same edit,
   // never refit a canvas merely because it was opened or restored.
   let measuring: { tree: readonly CanvasLayer[]; anchor?: () => void } | undefined;
+  // The layers as the last edit left them, where an image's size was missing
+  // to refit an infinite canvas that still loads. The same edit is finished
+  // once the canvas is in.
+  let unfitted: readonly CanvasLayer[] | undefined;
   function textMeasured(): void {
     if (editing) return;
     drawStage(staged);
@@ -4212,7 +4247,15 @@ export function createCanvasPane(
       infinite,
       imported,
       source,
-    }: { ppi?: number | null; infinite?: boolean; imported?: CanvasImageLayer; source?: SaveSource },
+      finishing,
+    }: {
+      ppi?: number | null;
+      infinite?: boolean;
+      imported?: CanvasImageLayer;
+      source?: SaveSource;
+      /** The rest of the last edit, which one Undo takes back with it. */
+      finishing?: boolean;
+    },
   ) {
     if (!format || !parsed || !path || !canEdit()) return;
     const opened = path;
@@ -4238,14 +4281,17 @@ export function createCanvasPane(
       content,
       layers: read.layers,
       apply() {
+        const due = !fit && loading.active() && (changed || unfitted === layers);
         parsed = read;
         layers = [...read.layers];
+        unfitted = due && isInfinite() ? layers : undefined;
         carryMarks(next, layers);
         if (changed && !imported) save(opened, content, { source });
         draw();
         measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
         if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
-        if (changed) history.changed(before, { text: content, view: shownNow() });
+        if (changed && finishing) history.replaced(content);
+        else if (changed) history.changed(before, { text: content, view: shownNow() });
         deps.painted.use(opened, content);
         if (fit?.capped)
           group.announce(`A canvas stops at ${MAX_CANVAS_SIDE} pixels a side, so its picture leaves out the rest.`);
@@ -4365,10 +4411,12 @@ export function createCanvasPane(
   // Keys are the canvas's while focus is on its stage, its layers or its
   // settings, never in a field that takes typing, which keeps its own Undo and Delete.
   // Delete takes a layer only from the stage or the list of layers: a
-  // focused slider or button keeps the key.
+  // focused slider or button keeps the key. The stage takes none of them
+  // while the canvas loads.
   function canKeyEdit(edit: CanvasKeyEdit): boolean {
     const focused = document.activeElement;
-    if (!canEdit() || loading.active() || !focused || takesTyping(focused)) return false;
+    if (!canEdit() || !focused || takesTyping(focused)) return false;
+    if (loading.active() && element.contains(focused)) return false;
     if (edit === "delete") {
       if (stage.contains(focused) && pen.canDeletePoint()) return true;
       return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
@@ -5082,6 +5130,28 @@ export function createCanvasPane(
   const brushPanel = createBrushPanel(deps.brushes);
   brushPart.append(brushToggle, brushPanel.element);
   controlsPart.append(settings);
+  // After the click a release makes, which would miss a button drawn anew.
+  const settleSoon = () => {
+    if (landedDue || unfitted) window.setTimeout(settleLanded);
+  };
+  const released = () => {
+    window.removeEventListener("pointerup", released, true);
+    window.removeEventListener("pointercancel", released, true);
+    pressing = false;
+    settleSoon();
+  };
+  for (const part of [list, controlsPart]) {
+    part.addEventListener(
+      "pointerdown",
+      () => {
+        pressing = true;
+        window.addEventListener("pointerup", released, true);
+        window.addEventListener("pointercancel", released, true);
+      },
+      true,
+    );
+    part.addEventListener("focusout", settleSoon);
+  }
   const wandPart = el("div", "canvas-wand-section");
   const wandToggle = sectionToggle(el("span", "section-label", "Magic wand"), "wand");
   wandPart.append(wandToggle, wand.element);
@@ -6153,6 +6223,13 @@ export function createCanvasPane(
       },
     );
 
+  // Whether a move or a turn can take a linked mask along, which needs the
+  // size of what the layer draws: an image's may not be in yet.
+  function canPlace(at: LayerPath, layer: PlacedLayer): boolean {
+    if (!canEditLayer(at)) return false;
+    return !layer.mask || !!layer.mask.unlinked || sizeOf(layer, at) !== undefined;
+  }
+
   // Width and height follow scaling. Preserve fractional percentages
   // across changes of canvas size and round only the drawn rectangle.
   function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
@@ -6167,6 +6244,7 @@ export function createCanvasPane(
       value: number | undefined,
       range: Pick<NumberBoxOptions, "min" | "max" | "unit" | "decimals" | "compact">,
       set: (next: number) => LayerChange,
+      enabled = !disabled,
     ) => {
       const box = createNumberBox({
         label,
@@ -6183,12 +6261,18 @@ export function createCanvasPane(
         cancel: () => drawStage(),
       });
       box.show(value);
-      box.setDisabled(disabled || value === undefined);
+      box.setDisabled(!enabled || value === undefined);
       return box.element;
     };
     const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
-    const x = number("X", "X", drawn.x, whole, (x) => ({ x: layer.x + x - drawn.x }));
-    const y = number("Y", "Y", drawn.y, whole, (y) => ({ y: layer.y + y - drawn.y }));
+    // Measured as it is applied: the image's size can land while a value is
+    // being typed.
+    const place = (axis: "x" | "y", letter: string) => {
+      const move = (next: number) => ({ [axis]: layer[axis] + next - imageDrawing(layer)[axis] });
+      return number(letter, letter, drawn[axis], whole, move, canPlace(at, layer));
+    };
+    const x = place("x", "X");
+    const y = place("y", "Y");
     const dimension = (side: "width" | "height", letter: string) => {
       const basis = base?.[side];
       const percent = layer.replacementFit
@@ -6326,8 +6410,8 @@ export function createCanvasPane(
       element,
       show(layer: PlacedLayer) {
         angle.show(layer.rotation ?? 0);
-        angle.setDisabled(!canEditLayer(at));
-        reset.disabled = !canEditLayer(at) || !layer.rotation;
+        angle.setDisabled(!canPlace(at, layer));
+        reset.disabled = !canPlace(at, layer) || !layer.rotation;
         rotationField = angle;
       },
     };
@@ -6799,7 +6883,7 @@ export function createCanvasPane(
       .then((read) => {
         cubes.set(key, read);
         drawStage(staged);
-        drawSettings();
+        drawLanded(false);
         return read;
       });
     cubes.set(key, reading);
@@ -8190,6 +8274,7 @@ export function createCanvasPane(
     const unread = !parsed || !!parsed.readOnly;
     if (unread) setPixelView(false);
     showViewToggle();
+    landedDue = undefined;
     drawStage();
     drawList();
     drawSettings();
@@ -8587,6 +8672,7 @@ export function createCanvasPane(
     clearInput() {
       loads++;
       clearPictures();
+      unfitted = undefined;
       loading.end();
       stopTyping();
       swap(undefined);

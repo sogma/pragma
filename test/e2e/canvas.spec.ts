@@ -632,6 +632,45 @@ test("opens on a softened cached tile until the live layers can take an edit", a
   await expect(stage.locator(".canvas-box > li")).toHaveCount(1);
 });
 
+test("takes edits from the sidebars while the stage loads, and keeps a value half typed", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  expect((await request.get(`${pictureUrl(canvasPath)}&copy=tile`)).ok()).toBe(true);
+  await page.goto("/");
+  await noteTabs(page);
+  const stills = Promise.withResolvers<void>();
+  await page.route("**/api/file/still?**", async (route) => {
+    await stills.promise;
+    await route.continue();
+  });
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const tile = stage.locator(".canvas-viewport .canvas-loading-tile");
+  const x = page.getByRole("tabpanel", { name: "Controls" }).getByRole("textbox", { name: "X", exact: true });
+  const written = fileText(root, canvasPath);
+  try {
+    await openCanvas(page, canvasPath);
+    await expect(tile).toBeVisible();
+    const rows = await canvasPanels(page);
+    await rows.nth(1).click();
+    await page.keyboard.press("Delete");
+    await expect(rows).toHaveCount(1);
+    // It was a picture of the canvas before the edit.
+    await expect(tile).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(rows).toHaveCount(2);
+    await x.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("37");
+    await expect(stage).toHaveClass(/is-loading/);
+  } finally {
+    stills.resolve();
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
+  await expect(x).toBeFocused();
+  await expect(x).toHaveValue("37");
+  await page.keyboard.press("Enter");
+  await expect.poll(written).toContain('data-x="37"');
+});
+
 test("requests a hidden group's text outlines only when the group is shown", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;
