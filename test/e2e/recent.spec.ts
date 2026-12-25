@@ -53,7 +53,7 @@ test("lists the pages opened before a reload over the bar's path, and opens one 
 
 // A fade that stayed, or room kept for it, shows as a gap over a short list.
 test("fades the list's top edge only while older pages lie above it", async ({ page, request }) => {
-  const names = Array.from({ length: 12 }, (_, index) => `recent-fade-${Date.now()}-${index}.md`);
+  const names = Array.from({ length: 16 }, (_, index) => `recent-fade-${Date.now()}-${index}.md`);
   for (const name of names) {
     const created = await request.post("/api/space/create", {
       data: { parentPath: "", name, type: "file", content: "# Page\n" },
