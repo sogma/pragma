@@ -272,7 +272,6 @@ describe("Settings → AI Models, local apps", () => {
     expect(find("#agents-list-status").hidden).toBe(true);
     expect(addChoices()).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     await add("Codex");
-    expect(find("#agents-sandbox").textContent).toContain("sandbox is off");
     expect(find("#agents-list button")).toBeNull();
     expect(find("#agent-installation").textContent).toContain("Install Codex.");
     const guide = find('[aria-label="Codex installation guide"]');
@@ -483,7 +482,6 @@ describe("Settings → AI Models, local apps", () => {
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", space: "space", agent: "claude" });
-    expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
   });
 
   it("submits only the approved launch and asks again after a program change", async () => {
@@ -624,7 +622,6 @@ describe("Settings → AI Models, local apps", () => {
     expect(addChoices()).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
     expect(find("#agents-status").textContent).toContain("model menu");
-    expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
     expect(setup).toHaveBeenCalledTimes(5);
     expect(setup).toHaveBeenLastCalledWith({ action: "discover-models", agent: "claude", space: "space" });
     expect(modelPills()[0].textContent).toBe("Fast");

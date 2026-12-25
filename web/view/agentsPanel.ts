@@ -438,10 +438,6 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     revoke.setAttribute("aria-label", `Disconnect ${name}`);
     permissions.hidden = false;
     must("#agent-access", page).textContent = computerAccess(name);
-    must("#agents-sandbox", page).textContent = `Review sandbox is ${settings.sandbox ? "on" : "off"}`;
-    must("#agent-review", page).textContent = settings.sandbox
-      ? "You can keep or discard edits made through Pragma’s tools. Direct file changes bypass review."
-      : "Connecting enables review for this space. Only edits made through Pragma’s tools wait for review.";
     details.replaceChildren(technicalDetails(agent, status));
   }
 
