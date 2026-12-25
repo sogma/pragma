@@ -132,6 +132,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     painted,
     wand: fakeWand(),
     lastLine: memorySetting(""),
+    lastPath: memorySetting(""),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100, size: 20 }),
       eraser: memorySetting({ ...ERASER_DEFAULTS, hardness: 100, size: 20 }),

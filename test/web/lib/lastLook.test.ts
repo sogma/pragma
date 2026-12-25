@@ -1,9 +1,11 @@
-// What a new line starts like: the last line's look, kept as a canvas's text.
+// What a new line or path starts like: the last one's look, kept as a canvas's
+// text.
 import { describe, expect, it } from "vitest";
 import * as format from "../../../src/protocol/canvasFile.ts";
 import { gradientAs } from "../../../web/lib/canvasGradient.ts";
-import { type LineLayer, placeBetween } from "../../../web/lib/canvasLine.ts";
-import { isRestyled, lastLineText, lookAt, readLastLine } from "../../../web/lib/lastLine.ts";
+import { isLine, type LineLayer, placeBetween } from "../../../web/lib/canvasLine.ts";
+import { isPath, type PathLayer } from "../../../web/lib/canvasPath.ts";
+import { isRestyled, lastText, lookAt, lookFrom, readLast } from "../../../web/lib/lastLook.ts";
 
 const LINE: LineLayer = {
   kind: "shape",
@@ -25,7 +27,7 @@ const LOOK = {
   arrowheads: { start: "bar", end: "triangle", size: 150 },
 } as const;
 const PLACE = placeBetween({ from: { x: 0, y: 0 }, to: { x: 50, y: 0 } });
-const kept = (line: LineLayer) => readLastLine(format, lastLineText(format, line));
+const kept = (line: LineLayer) => readLast(format, lastText(format, line), isLine);
 
 describe("the last line", () => {
   it("keeps its look and place through its text, and nothing that is the one layer's own", () => {
@@ -38,14 +40,14 @@ describe("the last line", () => {
   });
 
   it("is a plain one where nothing is kept or this version can't draw it", () => {
-    expect(readLastLine(format, "")).toBeUndefined();
-    expect(readLastLine(format, "{}")).toBeUndefined();
-    const text = lastLineText(format, { ...LINE, ...LOOK });
+    expect(readLast(format, "", isLine)).toBeUndefined();
+    expect(readLast(format, "{}", isLine)).toBeUndefined();
+    const text = lastText(format, { ...LINE, ...LOOK });
     expect(text).toContain('data-arrowheads="bar triangle 150"');
-    expect(readLastLine(format, text.replace("bar triangle 150", "bar comet 150"))).toBeUndefined();
+    expect(readLast(format, text.replace("bar triangle 150", "bar comet 150"), isLine)).toBeUndefined();
     const { direction, ...box } = LINE;
     const ellipse = format.newCanvasHtml({ width: 9, height: 9, layers: [{ ...box, shape: "ellipse" as const }] }, "");
-    expect(readLastLine(format, ellipse)).toBeUndefined();
+    expect(readLast(format, ellipse, isLine)).toBeUndefined();
   });
 
   it("lays its gradient along the new line, one that was moved as far along as it was", () => {
@@ -73,5 +75,46 @@ describe("the last line", () => {
     expect(isRestyled(filled, { ...pulled, gradient: gradientAs("linear", pulled) })).toBe(false);
     expect(isRestyled(undefined, LINE)).toBe(false);
     expect(isRestyled({ ...LINE, name: "Line 2" }, { ...LINE, thickness: 5 })).toBe(false);
+  });
+});
+
+describe("the last path", () => {
+  const PATH: PathLayer = {
+    kind: "shape",
+    shape: "path",
+    name: "Coast",
+    path: "M0 0 L100 0 L100 100",
+    x: 10,
+    y: 20,
+    width: 60,
+    height: 40,
+    color: "none",
+    stroke: { width: 8, color: "#ff0000", position: "outside" },
+    opacity: 1,
+  };
+
+  it("keeps its color or gradient and its stroke through its text, and nothing that is the one layer's own", () => {
+    const text = lastText(format, { ...PATH, opacity: 0.5, blend: "multiply", rotation: 30, locked: true });
+    const read = readLast(format, text, isPath) as PathLayer;
+    expect(lookFrom(read)).toEqual({ color: "none", stroke: PATH.stroke });
+    for (const key of ["blend", "rotation", "locked"]) expect(read).not.toHaveProperty(key);
+    const gradient = gradientAs("radial", PATH);
+    const filled = lastText(format, { ...PATH, gradient, stroke: undefined });
+    expect(lookFrom(readLast(format, filled, isPath) as PathLayer)).toMatchObject({ gradient });
+    expect(readLast(format, text, isLine)).toBeUndefined();
+  });
+
+  it("counts a new look, not a point moved or another layer in its place", () => {
+    const blue = { ...PATH, color: "#0000ff" };
+    expect(isRestyled(PATH, blue)).toBe(true);
+    expect(isRestyled(PATH, { ...PATH, path: "M0 0 L50 100 L100 100", width: 90 })).toBe(false);
+    expect(isRestyled({ ...LINE, name: PATH.name }, blue)).toBe(false);
+  });
+
+  it("is never one that draws nothing, which would start the next one unseen", () => {
+    const off = { width: 4, color: "#ff0000", position: "center", hidden: true } as const;
+    for (const stroke of [undefined, off]) expect(isRestyled(PATH, { ...PATH, stroke })).toBe(false);
+    expect(isRestyled({ ...PATH, color: "#0000ff" }, { ...PATH, color: "#0000ff", stroke: undefined })).toBe(true);
+    expect(isRestyled(LINE, { ...LINE, color: "none" })).toBe(false);
   });
 });

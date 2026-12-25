@@ -259,8 +259,10 @@ export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => 
 export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
 export const canvasSelectionBrush = createToolSetting("pragma:canvas-selection-brush", readSelectionBrush);
 export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
-// The last line on a Canvas, as web/lib/lastLine.ts writes and reads it.
+// The last line and path on a Canvas, as web/lib/lastLook.ts writes and reads
+// them.
 export const canvasLastLine = createStringSetting("pragma:canvas-line");
+export const canvasLastPath = createStringSetting("pragma:canvas-path");
 export const canvasPen = createToolSetting("pragma:canvas-pen", readPen);
 // Whether a pen that reports pressure was ever used here: no browser says
 // that one is there before it touches.

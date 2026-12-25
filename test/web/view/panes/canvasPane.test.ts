@@ -239,6 +239,7 @@ function setup(
     brushes,
     wand: fakeWand(),
     lastLine: memorySetting(""),
+    lastPath: memorySetting(""),
     pen: memorySetting(PEN_DEFAULTS),
     selectionBrush: memorySetting(SELECTION_BRUSH_DEFAULTS),
     shortcutFor: (command: string) =>
@@ -7358,6 +7359,48 @@ describe("a path", () => {
     click(pane, 200, 200);
     click(pane, 250, 200);
     expect(layersIn(saved()).map(({ name }) => name)).toEqual(["Path 2", "Path", UNDER.name]);
+  });
+
+  it("starts like the last path restyled, here or on another canvas, and like the one before once that is undone", async () => {
+    const { pane, deps, stage, saved } = await opened([PATH_LAYER]);
+    enterNumber(pane, "Stroke width", "9");
+    pane.controls?.querySelector<HTMLButtonElement>('[aria-label="Shape color: none"]')?.click();
+    typeHex("#00ff00", true);
+    const look = { color: "#00ff00", stroke: { width: 9, color: "#ff0000", position: "center" } };
+    const drawn = (on: Pick<SetUp, "pane" | "saved">) => {
+      on.pane.pickTool("pen");
+      click(on.pane, 20, 200);
+      click(on.pane, 60, 200);
+      key(on.pane, "Enter");
+      return first(on.saved());
+    };
+    pane.pickTool("pen");
+    click(pane, 20, 170);
+    press(pane, 60, 170);
+    expect(stage()[0].querySelector('path[stroke="#ff0000"]')).not.toBeNull();
+    letGo(pane, 60, 170);
+    key(pane, "Enter");
+    expect(first(saved())).toMatchObject({ ...look, name: "Path 2", opacity: 1, width: 40 });
+
+    const other = await opened([UNDER]);
+    other.deps.lastPath.set(deps.lastPath.get());
+    expect(drawn(other)).toMatchObject({ ...look, name: "Path" });
+    enterNumber(other.pane, "Stroke width", "2");
+    expect(drawn(other)).toMatchObject({ stroke: { width: 2 } });
+    // The path just drawn, then the stroke's width.
+    for (let step = 0; step < 2; step++) other.pane.keyEdit("undo");
+    expect(drawn(other)).toMatchObject(look);
+  });
+
+  it("takes no look from a path whose points moved, nor one that draws nothing", async () => {
+    const { pane, deps } = await opened([PATH_LAYER]);
+    pane.pickTool("pen");
+    drag(pane, [100, 50], [90, 40]);
+    enterNumber(pane, "Layer width (px)", "300");
+    pane.controls?.querySelector<HTMLButtonElement>('[aria-label="Stroke color: #ff0000"]')?.click();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="No color"]')?.click();
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(3);
+    expect(deps.lastPath.get()).toBe("");
   });
 
   it("is undone and redone point by point, and drawn on after either", async () => {

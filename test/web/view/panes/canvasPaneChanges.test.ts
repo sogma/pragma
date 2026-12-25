@@ -173,6 +173,7 @@ function setup(content = NOW) {
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand: fakeWand(),
     lastLine: memorySetting(""),
+    lastPath: memorySetting(""),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),

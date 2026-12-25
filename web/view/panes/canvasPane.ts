@@ -249,7 +249,7 @@ import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { bindFrameStats, type StatsSwitch } from "../../lib/frameStats.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
-import { isRestyled, lastLineText, lookAt, readLastLine } from "../../lib/lastLine.ts";
+import { isRestyled, keepsLook, lastText, lookAt, lookFrom, readLast } from "../../lib/lastLook.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
 import { followBox } from "../../lib/maskFollow.ts";
@@ -333,6 +333,7 @@ import {
   canvasEraser,
   canvasFillModel,
   canvasLastLine,
+  canvasLastPath,
   canvasPen,
   canvasSelectionBrush,
   canvasToolsColumn,
@@ -723,8 +724,9 @@ export interface CanvasPaneDeps {
   pen: Setting<PenLook>;
   /** How the Magic wand is set, in every group, and what reads a layer for it. */
   wand: CanvasWandDeps;
-  /** What a new line starts like, in every group. */
+  /** What a new line starts like, in every group, and a new path. */
   lastLine: Setting<string>;
+  lastPath: Setting<string>;
   /** A command's chord as a user reads it, for a tooltip. */
   shortcutFor(command: string): string | undefined;
 }
@@ -1008,6 +1010,7 @@ export function canvasPane(
         selectionBrush: canvasSelectionBrush,
         wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
         lastLine: canvasLastLine,
+        lastPath: canvasLastPath,
         pen: canvasPen,
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
@@ -3003,7 +3006,7 @@ export function createCanvasPane(
     const { shape } = tools;
     const from = canvasPoint(event.clientX, event.clientY);
     const start = { x: Math.round(from.x), y: Math.round(from.y) };
-    const last = shape === "line" ? readLastLine(format, deps.lastLine.get()) : undefined;
+    const last = shape === "line" ? readLast(format, deps.lastLine.get(), isLine) : undefined;
     const drawnIn = (box: LinePlace) => ({ ...box, ...(last && lookAt(last, box)) });
     const newLayer = (box: LinePlace): CanvasShapeLayer => ({
       kind: "shape",
@@ -3075,15 +3078,17 @@ export function createCanvasPane(
     return { ...layer, ...boxAround(line, layer.rotation) };
   }
 
-  const newPath = (line: PathLine): PathLayer => ({
-    kind: "shape",
-    name: freeName("Path"),
-    shape: "path",
-    color: "none",
-    ...boxAround(line),
-    opacity: 1,
-    stroke: { ...NEW_STROKE, position: "center" },
-  });
+  function newPath(line: PathLine): PathLayer {
+    const last = format && readLast(format, deps.lastPath.get(), isPath);
+    return {
+      kind: "shape",
+      name: freeName("Path"),
+      shape: "path",
+      ...boxAround(line),
+      opacity: 1,
+      ...(last ? lookFrom(last) : { color: "none", stroke: { ...NEW_STROKE, position: "center" } }),
+    };
+  }
 
   const fitsLayer = ({ width, height }: Size) => width <= MAX_LAYER_SIDE && height <= MAX_LAYER_SIDE;
 
@@ -4264,7 +4269,7 @@ export function createCanvasPane(
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
-    if (selected) noteLine(layerAtPath(was, selected), selected);
+    if (selected) noteLook(layerAtPath(was, selected), selected);
     pen.restore(shown.pen);
     draw();
     if (fitted && !isInfinite()) fitCanvas();
@@ -4478,13 +4483,14 @@ export function createCanvasPane(
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
     commit(replaceAt(layers, at, changed(at, layer, change)));
-    noteLine(layer, at);
+    noteLook(layer, at);
   }
 
-  // The next line starts like one that was restyled.
-  function noteLine(was: CanvasLayer | undefined, at: LayerPath): void {
+  // The next line or path starts like the one that was restyled.
+  function noteLook(was: CanvasLayer | undefined, at: LayerPath): void {
     const now = layerAtPath(layers, at);
-    if (format && isLine(now) && isRestyled(was, now)) deps.lastLine.set(lastLineText(format, now));
+    if (!format || !keepsLook(now) || !isRestyled(was, now)) return;
+    (isLine(now) ? deps.lastLine : deps.lastPath).set(lastText(format, now));
   }
 
   // A change that waited, on the server or a drag's end, lands only on the

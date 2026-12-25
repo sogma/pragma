@@ -1337,6 +1337,16 @@ test("draws a path with the Pen, undoes a point, moves one and closes it, the ed
   await page.reload();
   await expect(items).toHaveCount(3);
   expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
+
+  // The next path starts like this one, after a reload too.
+  await stage.focus();
+  await page.keyboard.press("p");
+  await click(4, 10);
+  await click(16, 10);
+  await expect(names).toHaveText(["Path 2", "Path", "Dot", "Side"]);
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-y="10" data-width="12" data-height="1" .*data-path="M0 0 L100 0" data-stroke="5 #000000 center"/);
   await tools.locator(".canvas-tools-close").click();
 });
 
