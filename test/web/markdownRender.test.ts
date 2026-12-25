@@ -214,6 +214,43 @@ describe("a list in reading view", () => {
   });
 });
 
+describe("a table in reading view", () => {
+  const rows = (...lines: string[]) =>
+    [...render(lines.join("\n")).querySelectorAll("tr")].map((row) =>
+      [...row.children].map((cell) => cell.textContent),
+    );
+
+  it("keeps a blank cell in its place, in the headings and in the rows", () => {
+    expect(
+      rows("| | Line | Status |", "| --- | --- | --- |", "| 1 | | known |", "| 2 | open | |", "| | | |", "|| a ||"),
+    ).toEqual([
+      ["", "Line", "Status"],
+      ["1", "", "known"],
+      ["2", "open", ""],
+      ["", "", ""],
+      ["", "a", ""],
+    ]);
+  });
+
+  it("takes a row with no pipe at its ends, and an escaped pipe as text", () => {
+    expect(rows("a | b | c", "--- | --- | ---", "1 | | 3", "x \\| y | | z")).toEqual([
+      ["a", "b", "c"],
+      ["1", "", "3"],
+      ["x | y", "", "z"],
+    ]);
+  });
+
+  it("keeps a blank cell in a table inside a quote and a list", () => {
+    const table = ["| | b |", "| --- | --- |", "| 1 | |"];
+    const cells = [
+      ["", "b"],
+      ["1", ""],
+    ];
+    expect(rows(...table.map((line) => `> ${line}`))).toEqual(cells);
+    expect(rows(...table.map((line, index) => `${index ? "  " : "- "}${line}`))).toEqual(cells);
+  });
+});
+
 describe("a paragraph's line breaks in reading view", () => {
   const marked = (markdown: string) =>
     [...render(markdown).querySelectorAll(".soft-break")].map((mark) => mark.parentElement?.localName);

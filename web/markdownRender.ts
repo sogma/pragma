@@ -283,6 +283,20 @@ function appendProse(doc: string, from: number, to: number, container: Node, res
   if (to > pos) container.appendChild(document.createTextNode(doc.slice(pos, to)));
 }
 
+// A table row's cells in order, undefined where one is blank: the parser
+// reports nothing there but the pipes on either side, and skipping it would
+// slide the rest of the row under the wrong headings.
+function rowCells(row: SyntaxNode): (SyntaxNode | undefined)[] {
+  const cells: (SyntaxNode | undefined)[] = [];
+  let before: string | undefined;
+  for (let part = row.firstChild; part; part = part.nextSibling) {
+    if (part.name === "TableCell") cells.push(part);
+    else if (part.name === "TableDelimiter" && before === part.name) cells.push(undefined);
+    before = part.name;
+  }
+  return cells;
+}
+
 // Walks `node`'s children, rendering the ones with dedicated handling and
 // re-emitting everything else as literal text — including the gaps between
 // children, where all of Lezer's inline prose lives, since plain text is no
@@ -608,10 +622,9 @@ function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: M
         if (row.name === "TableHeader" || row.name === "TableRow") {
           const tr = blockElement("tr", row, resolvers);
           const cellTag = row.name === "TableHeader" ? "th" : "td";
-          for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
-            if (cell.name !== "TableCell") continue;
+          for (const cell of rowCells(row)) {
             const cellEl = document.createElement(cellTag);
-            appendInlineChildren(cell, doc, cellEl, resolvers);
+            if (cell) appendInlineChildren(cell, doc, cellEl, resolvers);
             tr.appendChild(cellEl);
           }
           if (row.name === "TableHeader") {
