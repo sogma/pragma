@@ -223,6 +223,7 @@ function setup(
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    showStats: memorySetting(false),
     painted,
     brushes,
     shortcutFor: (command: string) =>
@@ -5961,6 +5962,33 @@ describe("the Tools column", () => {
     deps.toolsColumn.set(false);
     expect(stageOf(pane)?.dataset.tool).toBe("move");
     expect(group.reportReadout.mock.calls.at(-1)?.[0]).toBe("2 layers · 4 × 4");
+  });
+});
+
+describe("the frame stats", () => {
+  it("shows while its setting is on, and stays while the pointer is away", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    onTestFinished(() => pane.dispose());
+    await open();
+    const readout = pane.element.querySelector<HTMLElement>(".canvas-stat");
+    expect(readout?.hidden).toBe(true);
+
+    deps.showStats.set(true);
+    expect(readout?.hidden).toBe(false);
+    expect(readout?.textContent).toMatch(/ fps · .+ ms$/);
+    expect(readout?.closest(".fades-when-away")).toBeNull();
+
+    deps.showStats.set(false);
+    expect(readout?.hidden).toBe(true);
+  });
+
+  it("asks for no more frames once the pane is gone", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    pane.dispose();
+    const frames = vi.spyOn(window, "requestAnimationFrame");
+    deps.showStats.set(true);
+    expect(frames).not.toHaveBeenCalled();
   });
 });
 

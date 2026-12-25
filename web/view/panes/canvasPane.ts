@@ -210,6 +210,7 @@ import { afterFilm, createFilmStage } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
+import { bindFrameStats, type StatsSwitch } from "../../lib/frameStats.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
@@ -294,6 +295,7 @@ import {
   lastCanvasSize,
   penPressure,
   type Setting,
+  showStats,
 } from "../../services/settings.ts";
 import type { PlacedOpenOptions, Tabs } from "../../services/tabs.ts";
 import type { PendingKind, ThreadReviews } from "../../services/threadReviews.ts";
@@ -650,6 +652,8 @@ export interface CanvasPaneDeps {
   metadataProperties(): MetadataProperties;
   /** Whether the Tools column shows, in every group. */
   toolsColumn: Setting<boolean>;
+  /** Whether the frame stats show (Settings → Advanced → Show stats). */
+  showStats: StatsSwitch;
   /** The images painted in this window. */
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
@@ -921,6 +925,7 @@ export function canvasPane(
         managePresets: () => void commands.run(MANAGE_PRESETS, commandContext(), { kind: "sizes" }),
         metadataProperties,
         toolsColumn: canvasToolsColumn,
+        showStats,
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         shortcutFor: (command) => keybindings.labelFor(command),
@@ -1153,6 +1158,10 @@ export function createCanvasPane(
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
+  // Never `.fades-when-away`: it is read while a slider in the Right Sidebar
+  // is dragged, with the pointer outside the group.
+  const statsReadout = el("div", "stat-box canvas-stat");
+  const stats = bindFrameStats(statsReadout, deps.showStats);
   const proof = createCanvasProof(box, deps, () => {
     setPixelView(false);
     group.announce("Pixel view couldn't be loaded. Showing Vector view.");
@@ -1220,6 +1229,7 @@ export function createCanvasPane(
     stage,
     hint,
     notice,
+    statsReadout,
     ...scrollbars.elements,
     zoom.element,
     ...fill.elements,
@@ -7737,6 +7747,7 @@ export function createCanvasPane(
       resizes.disconnect();
       panZoom.destroy();
       scrollbars.dispose();
+      stats.dispose();
       adjustmentPanel?.dispose?.();
       window.clearTimeout(rescaling);
       window.clearTimeout(nameWait);

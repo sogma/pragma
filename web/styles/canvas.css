@@ -323,6 +323,14 @@
   max-width: calc(100% - 24px);
 }
 
+/* Wears .stat-box for the box. In from the corner far enough to clear the
+   scrollbar along the bottom (stage-scrollbars.css). */
+.canvas-stat {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+}
+
 /* The Marquee, Lasso, Shape and Gradient tools aim at a point, the Type tool
    places text and the Hand tool drags the view. */
 .canvas-stage:is(

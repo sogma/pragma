@@ -164,6 +164,7 @@ function setup(content = NOW) {
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),

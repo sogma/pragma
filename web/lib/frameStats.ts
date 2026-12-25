@@ -1,4 +1,4 @@
-// A canvas's frame stats (Settings → Advanced → Show stats): how many
+// A drawn view's frame stats (Settings → Advanced → Show stats): how many
 // frames the page drew in the last half second, as a rate, and the longest
 // gap between two of them, the number a stall shows up in. It counts only
 // while the readout is on screen and the switch is on, so a hidden one asks

@@ -123,6 +123,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    showStats: memorySetting(false),
     painted,
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100, size: 20 }),

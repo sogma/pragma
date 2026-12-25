@@ -127,6 +127,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
