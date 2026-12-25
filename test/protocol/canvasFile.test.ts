@@ -1073,6 +1073,25 @@ describe("a shape layer", () => {
     ]);
   });
 
+  it("writes a path's line, which it can't do without", () => {
+    const path: CanvasShapeLayer = { ...SQUARE, name: "Path", shape: "path", path: "M0 100 C20 40 60 0 100 0 Z" };
+    const html = newCanvasHtml({ ...SIZE, layers: [path, { ...path, rotation: 30 }] }, PATH);
+    expect(flatTags(html).match(/<li [^>]*data-shape="path"[^>]*>/g)?.[1]).toMatch(
+      /data-rotation="30" data-color="#c0392b" data-path="M0 100 C20 40 60 0 100 0 Z"/,
+    );
+    expect(parseCanvasFile(html)?.layers).toEqual([
+      { ...path, key: 0 },
+      { ...path, rotation: 30, key: 1 },
+    ]);
+    const spelled = page(
+      '<li data-kind="shape" data-name="S" data-shape="path" data-width="9" data-height="9" data-path="M0,0L50 , 5"></li>',
+    );
+    expect(parseCanvasFile(spelled)?.layers[0]).toMatchObject({ path: "M0 0 L50 5" });
+    const written = parseCanvasFile(spelled) as ParsedCanvas;
+    const moved = { ...written.layers[0], x: 3 } as CanvasLayer;
+    expect(writeCanvas(written, { width: 10, height: 10, layers: [moved] }, PATH)).toContain('data-path="M0,0L50 , 5"');
+  });
+
   it("reads four radii alike as one, four zeros as none, and keeps the bytes they were written in", () => {
     const rectangle = (radius: string) =>
       page(
@@ -1126,6 +1145,7 @@ describe("a shape layer", () => {
     const box = 'data-width="4" data-height="4"';
     expect(refused(box)).toBe('Layer "S" names no shape.');
     expect(refused('data-shape="star" data-width="4"')).toBe('Layer "S" needs data-width and data-height.');
+    expect(refused(`data-shape="path" ${box}`)).toBe('Layer "S" needs data-path.');
     expect(refused(`data-shape="ellipse" ${box} data-corner-radius="5"`)).toBe(
       'Layer "S" uses data-corner-radius, which this version of Pragma can\'t draw.',
     );
@@ -1137,6 +1157,7 @@ describe("a shape layer", () => {
       ["rectangle", "data-direction"],
       ["line", "data-corner-radius"],
       ["line", "data-rotation"],
+      ["star", "data-path"],
     ]) {
       expect(refused(`data-shape="${shape}" ${box} ${attribute}="5"`)).toBe(
         `Layer "S" uses ${attribute}, which this version of Pragma can't draw.`,
@@ -1170,6 +1191,8 @@ describe("a shape layer", () => {
       ["line", "data-arrowheads", "none bar 24"],
       ["line", "data-arrowheads", "none bar 1001"],
       ["line", "data-arrowheads", "none bar 50 50"],
+      ["path", "data-path", "M0 0"],
+      ["path", "data-path", "M0 0 Q1 1 2 2"],
     ]) {
       const set = attribute === "data-shape" ? "" : ` ${attribute}="${value}"`;
       expect(refused(`data-shape="${shape}" ${box}${set}`)).toBe(

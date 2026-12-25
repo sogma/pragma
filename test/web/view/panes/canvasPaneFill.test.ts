@@ -13,6 +13,7 @@ import {
 import { fillName } from "../../../../web/canvasFill.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { paintedImage, readPixels } from "../../../../web/lib/paint.ts";
+import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -127,6 +128,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    pen: memorySetting(PEN_DEFAULTS),
     showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand: fakeWand(),

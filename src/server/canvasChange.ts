@@ -26,11 +26,13 @@ export const CANVAS_GUIDE =
   "(`visible` or `hidden`). An image layer names its file in `data-src`, one that is there already; a text layer is " +
   '`data-kind="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
   '`data-font-family`, and `data-width` to wrap; a shape is `data-kind="shape"` with `data-shape` (`rectangle`, ' +
-  "`ellipse`, `triangle`, `polygon`, `star` or `line`), `data-width`, `data-height` and `data-color`. These sit at " +
-  "`data-x` and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A line has no rotation: " +
+  "`ellipse`, `triangle`, `polygon`, `star`, `line` or `path`), `data-width`, `data-height` and `data-color`. These sit " +
+  "at `data-x` and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A line has no rotation: " +
   "`data-direction` (`right`, `left`, `up`, `down`, or two as in `down-right`) says which way it runs through its box, " +
   "from corner to corner or straight through a side of 1, `data-thickness` how thick it is, and " +
-  '`data-arrowheads="none triangle"` puts a head on its end. One color over the whole canvas, as ' +
+  '`data-arrowheads="none triangle"` puts a head on its end. A path is drawn by `data-path`, an SVG path in percent of ' +
+  "its box, as in `M0 100 C20 40 60 0 100 0 L100 100 Z`: an M, then L and C, and a Z to close it. One color over the " +
+  "whole canvas, as " +
   'for a background, is `data-kind="solid"` with `data-color`. A group is ' +
   '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
   'as `data-filter="grayscale(100%)"`, over everything beneath it. The user locks a layer with `data-lock="locked"` ' +

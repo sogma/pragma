@@ -256,6 +256,18 @@ describe("what changed in a layer, in words", () => {
         "Arrowhead size: 100% → 150%",
       ],
     ],
+    [
+      "a path closed with one more point",
+      box("a", { shape: "path", path: "M0 0 L100 0" }),
+      box("a", { shape: "path", path: "M0 0 L100 0 L50 100 Z" }),
+      ["Path: Open → Closed", "Points: 2 → 3"],
+    ],
+    [
+      "a path's points moved, and its box with them",
+      box("a", { shape: "path", path: "M0 0 L100 0 L50 100 Z" }),
+      box("a", { shape: "path", path: "M0 20 L100 0 L50 100 Z", height: 12 }),
+      ["Path: Reshaped", "Size: 10 × 10 → 10 × 12"],
+    ],
     ["corners", box("a"), box("a", { cornerRadii: [8, 8, 0, 0] }), ["Corners: 0 px → 8, 8, 0, 0 px"]],
     [
       "an effect added, and one changed",

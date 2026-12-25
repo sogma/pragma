@@ -30,7 +30,7 @@
 }
 
 /* Handles over a picture that isn't there would offer an edit it can't take. */
-.canvas-stage.is-loading :is(.canvas-selection, .canvas-gradient-line) {
+.canvas-stage.is-loading :is(.canvas-selection, .canvas-gradient-line, .canvas-pen) {
   visibility: hidden;
 }
 

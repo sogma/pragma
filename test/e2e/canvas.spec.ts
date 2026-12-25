@@ -1263,6 +1263,83 @@ test("draws a line by a drag, pulls an end by its handle and gives it a head, th
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("draws a path with the Pen, undoes a point, moves one and closes it, the editor, the file from disk and the PNG agreeing", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const tools = page.locator(".canvas-tools");
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const items = page.locator(".editor-canvas .canvas-box > li");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+  const click = async (x: number, y: number) => {
+    await page.mouse.move(...point(x, y));
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  await stage.focus();
+  await page.keyboard.press("p");
+  await expect(tools.locator('button[data-tool="pen"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(stage).toHaveCSS("cursor", /^url\("data:image\/svg/);
+  await click(4, 24);
+  await expect(items).toHaveCount(2);
+  await click(16, 24);
+  await expect(names).toHaveText(["Path", "Dot", "Side"]);
+  await click(16, 30);
+  await page.keyboard.press("ControlOrMeta+z");
+  await click(16, 36);
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-width="12" data-height="12" .*data-path="M0 0 L100 0 L100 100"/);
+  await click(4, 36);
+  await page.mouse.move(...point(4, 24));
+  await expect(readout).toHaveText("Click to close the path");
+  await click(4, 24);
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-path="M0 0 L100 0 L100 100 L0 100 Z"/);
+  await expect(stage).toHaveAttribute("data-tool", "pen");
+
+  // A drag moves the point, and Controls says where it is.
+  await page.mouse.move(...point(4, 36));
+  await page.mouse.down();
+  await page.mouse.move(...point(4, 32), { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByLabel("Point Y", { exact: true })).toHaveValue("32");
+  await page.getByLabel("Point Y", { exact: true }).fill("36");
+  await page.getByLabel("Point Y", { exact: true }).press("Enter");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-path="M0 0 L100 0 L100 100 L0 100 Z"/);
+  await page.getByLabel("Stroke width", { exact: true }).fill("5");
+  await page.getByLabel("Stroke width", { exact: true }).press("Enter");
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-stroke="5 #000000 center"');
+
+  // Its stroke along the top and the left, clear of the selection's own line,
+  // and nothing inside it or around it.
+  const drawn = [
+    [10 / 20, 25 / 40],
+    [5 / 20, 30 / 40],
+    [10 / 20, 30 / 40],
+    [10 / 20, 39 / 40],
+  ] as const;
+  const BLACK: Rgb = [0, 0, 0];
+  const wanted = [BLACK, BLACK, BLUE, BLUE];
+  await page.mouse.move(at.x - 60, at.y);
+  expectNear(await asPng(request, canvasPath, drawn), wanted, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), drawn), wanted, "the file from disk");
+  await page.reload();
+  await expect(items).toHaveCount(3);
+  expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
+  await tools.locator(".canvas-tools-close").click();
+});
+
 test("fills the canvas along a drag with the Gradient tool, moves an end by its handle, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
@@ -1955,7 +2032,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const folder = `canvas-${Date.now()}`;
   left = { folder };
   const canvasPath = `${folder}/shapes.canvas.html`;
-  await put(root, `${folder}/paper.png`, await solid("#ffffff", 660, 60));
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 660, 120));
   const shape = (name: CanvasShapeLayer["shape"], x: number, fields: Partial<CanvasShapeLayer> = {}) =>
     ({
       kind: "shape",
@@ -1995,9 +2072,27 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
       ...{ thickness: 10, direction: "up-right" },
       gradient: gradient("linear 0 100 100 0, #ff0000 1 0, #0000ff 1 100"),
     }),
+    // A second row: a closed curve turned over, a stroke outside it; an open
+    // path, filled straight across its ends; one that goes around its middle
+    // twice, in an outside stroke alone.
+    shape("path", 10, {
+      y: 70,
+      ...{ path: "M0 100 C0 -33 100 -33 100 100 Z", rotation: 180 },
+      stroke: { width: 4, color: "#0000ff", position: "outside" },
+    }),
+    shape("path", 70, {
+      y: 70,
+      path: "M0 0 L100 0 L100 100",
+      stroke: { width: 6, color: "#0000ff", position: "center" },
+    }),
+    shape("path", 130, {
+      y: 70,
+      ...{ color: "none", path: "M0 0 L100 0 L100 100 L0 100 L0 0 L100 0 L100 100 L0 100 Z" },
+      stroke: { width: 4, color: "#0000ff", position: "outside" },
+    }),
     { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
   ];
-  await put(root, canvasPath, newCanvasHtml({ width: 660, height: 60, layers }, canvasPath));
+  await put(root, canvasPath, newCanvasHtml({ width: 660, height: 120, layers }, canvasPath));
   // Each shape's fill and a corner of its box it leaves clear, clear of the
   // selected triangle's handles too; the star's stroke past its top point; the
   // ellipse's within its edge.
@@ -2008,7 +2103,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   // A quarter and three quarters down the turned linear gradient; the radial
   // one's middle and halfway out. The last ellipse's middle and near its edge,
   // both within a stroke as wide as it is.
-  const at = (x: number, y: number) => [(x + 0.5) / 660, (y + 0.5) / 60] as const;
+  const at = (x: number, y: number) => [(x + 0.5) / 660, (y + 0.5) / 120] as const;
   const points = [
     at(30, 45),
     at(15, 15),
@@ -2042,6 +2137,19 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     at(619, 39),
     at(640, 20),
     at(614, 14),
+    // The turned curve's top edge with the stroke over it, its middle, and the
+    // corner of its box it leaves clear.
+    at(30, 67),
+    at(30, 90),
+    at(13, 106),
+    // The open path's line, what it goes around, no line across its ends.
+    at(90, 70),
+    at(100, 80),
+    at(85, 87),
+    at(80, 100),
+    // Beside the last one's edge, and its middle.
+    at(127, 90),
+    at(150, 90),
   ];
   const WHITE: Rgb = [255, 255, 255];
   const wanted: Rgb[] = [
@@ -2055,6 +2163,9 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     [191, 0, 64],
     [64, 0, 191],
     WHITE,
+    ...[BLUE, RED, WHITE],
+    ...[BLUE, RED, WHITE, WHITE],
+    ...[BLUE, WHITE],
   ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
@@ -2298,7 +2409,7 @@ test("zoom reuses Film and the Navigator picture, then an edit draws Film once f
   expect(samples).toBeGreaterThan(0);
 });
 
-test("a gradient shape shows in the Navigator, and under Film with its twin above", async ({ page, request }) => {
+test("a gradient and a path's outside stroke show in the Navigator, and under Film", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;
   left = { folder };
@@ -2318,20 +2429,37 @@ test("a gradient shape shows in the Navigator, and under Film with its twin abov
     height: 60,
     opacity: 1,
   });
+  // Drawn twice as wide, its inner half cut away by a mask: uncut, it would
+  // cover the middle.
+  const frame: CanvasLayer = {
+    kind: "shape",
+    shape: "path",
+    name: "Frame",
+    path: "M0 0 L100 0 L100 100 L0 100 Z",
+    color: "none",
+    stroke: { width: 10, color: "#ff0000", position: "outside" },
+    x: 90,
+    y: 40,
+    width: 20,
+    height: 20,
+    opacity: 1,
+  };
   const film = { ...DEFAULT_FILM, grainOff: true, bloomOff: true };
   const sky: CanvasLayer = { kind: "solid", name: "Sky", color: "#0000ff", opacity: 1 };
   const balls: Record<string, CanvasLayer[]> = {
-    plain: [ball("Right", 120), ball("Left", 20), sky],
+    plain: [ball("Right", 120), ball("Left", 20), frame, sky],
     film: [
       ball("Right", 120),
       { kind: "adjustment", name: "Film", filter: "film", film, opacity: 1 },
       ball("Left", 20),
+      frame,
       sky,
     ],
   };
   const points = [
     [0.25, 0.5],
     [0.75, 0.5],
+    [0.425, 0.5],
     [0.5, 0.5],
   ] as const;
   for (const [name, layers] of Object.entries(balls)) {
@@ -2351,11 +2479,11 @@ test("a gradient shape shows in the Navigator, and under Film with its twin abov
     await expect(box.locator(":scope > li")).toHaveCount(layers.length);
     await canvasPanels(page);
     const shown = async (picture: Promise<Buffer>) =>
-      (await sample(await picture, points)).map(([red, , blue]) => (red > 150 && blue < 100 ? "ball" : "sky"));
-    const both = ["ball", "ball", "sky"];
-    await expect.poll(() => shown(box.screenshot()), { message: `${name} on the canvas` }).toEqual(both);
+      (await sample(await picture, points)).map(([red, , blue]) => (red > 150 && blue < 100 ? "red" : "sky"));
+    const all = ["red", "red", "red", "sky"];
+    await expect.poll(() => shown(box.screenshot()), { message: `${name} on the canvas` }).toEqual(all);
     const small = page.locator(".canvas-navigator-picture");
-    await expect.poll(() => shown(small.screenshot()), { message: `${name} in the Navigator` }).toEqual(both);
+    await expect.poll(() => shown(small.screenshot()), { message: `${name} in the Navigator` }).toEqual(all);
   }
 });
 

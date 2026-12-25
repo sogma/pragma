@@ -86,12 +86,12 @@ const BUILD_PREFIXED = /-webkit-(mask|appearance)\b/;
 // data-color-theme.
 const TOKEN_BLOCK_SELECTOR =
   /^(:root|html\[data-theme="dark"\])$|^(html\[data-theme="(light|dark)"\] )?\[data-color-theme(="[\w-]+")?\]$/;
-// Every glyph is a token in the first two files, at one stroke weight, and every
+// Every glyph is a token in the icon files, at one stroke weight, and every
 // vendor's or Pragma's own mark one in the last; a rule carrying its own copy
 // of an SVG, or a heavier copy for a small control, is how one surface's glyph
 // drifts from another's.
 const ICONS_FILE = "web/styles/icons.css";
-const LINE_ICONS_FILE = "web/styles/canvas-line-icons.css";
+const ICON_FILES = [ICONS_FILE, "web/styles/canvas-line-icons.css", "web/styles/canvas-pen-icons.css"];
 const MARKS_FILE = "web/styles/brand-marks.css";
 const ICON_STROKE = "1.5";
 // The --pragma-* palette is read only by stylesheets, which reach it through
@@ -271,8 +271,8 @@ describe("ratchet: design tokens", () => {
     expect(radii.length, `Pixel radii: ${radii.join(", ")}. ${advice}`).toBeLessThanOrEqual(RADIUS_PX_CEILING);
   });
 
-  it(`the stylesheets have no inline SVG outside ${ICONS_FILE}, ${LINE_ICONS_FILE} and ${MARKS_FILE}`, () => {
-    const sheets = [ICONS_FILE, LINE_ICONS_FILE, MARKS_FILE].map((file) => path.join(root, file));
+  it(`the stylesheets have no inline SVG outside ${ICON_FILES.join(", ")} and ${MARKS_FILE}`, () => {
+    const sheets = [...ICON_FILES, MARKS_FILE].map((file) => path.join(root, file));
     const found = styleFiles()
       .filter((file) => !sheets.includes(file))
       .filter((file) => readFileSync(file, "utf8").includes("data:image/svg+xml"))
@@ -287,8 +287,8 @@ describe("ratchet: design tokens", () => {
     expect(found, "Style it in a stylesheet, through an alias like --view-space.").toEqual([]);
   });
 
-  it(`every glyph in ${ICONS_FILE} and ${LINE_ICONS_FILE} strokes at ${ICON_STROKE}`, () => {
-    const css = [ICONS_FILE, LINE_ICONS_FILE].map((file) => readFileSync(path.join(root, file), "utf8")).join("");
+  it(`every glyph in ${ICON_FILES.join(", ")} strokes at ${ICON_STROKE}`, () => {
+    const css = ICON_FILES.map((file) => readFileSync(path.join(root, file), "utf8")).join("");
     const off = [...css.matchAll(/--(icon-[\w-]+): url\("data:image\/svg\+xml,([^"]+)"\)/g)]
       .filter(([, , svg]) =>
         [...decodeURIComponent(svg).matchAll(/stroke-width='([\d.]+)'/g)].some(([, width]) => width !== ICON_STROKE),

@@ -122,6 +122,22 @@ describe("a canvas's picture version", () => {
     expect(alphas).toEqual([255, 255, 0, 0]);
   });
 
+  it("keeps a canvas with a path separate from a picture cached by a reader that leaves it out", async () => {
+    const path = { kind: "shape", name: "Path", shape: "path", x: 0, y: 0, width: 4, height: 4 } as const;
+    const file = await canvasAt("poster.canvas.html", [
+      { ...path, color: "#ff0000", opacity: 1, path: "M0 0 L50 0 L50 100 L0 100 Z" },
+    ]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0shape:1").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect([0, 1, 2, 3].map((x) => data[x * 4 + 3])).toEqual([255, 255, 0, 0]);
+  });
+
   it("keeps a canvas with a stroked shape separate from a picture cached with a hole in a wide stroke", async () => {
     const dot = { kind: "shape", name: "Dot", shape: "ellipse", x: 0, y: 0, width: 4, height: 4 } as const;
     const stroke = { width: 9, color: "#0000ff", position: "inside" } as const;

@@ -110,9 +110,11 @@ const COUPLED: Record<string, readonly (readonly string[])[]> = {
   image: [PLACE, [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"]],
   text: [PLACE, ["font", "fontFamily"]],
   shape: [PLACE, SIZE, ["shape", ...new Set(Object.values(SHAPE_SETTINGS).flat())]],
-  // Its ends.
-  line: [[...PLACE, ...SIZE, "shape", "direction"]],
+  // A line's ends or a path's points. Moving one moves the box around them
+  // all, so half of each edit would put them where neither had them.
+  drawn: [[...PLACE, ...SIZE, "shape", "direction", "path"]],
 };
+const isDrawn = (layer: CanvasLayer) => layer.kind === "shape" && (layer.shape === "line" || layer.shape === "path");
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
@@ -121,8 +123,7 @@ const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
 // adjustment's look is one value: another look has other keys.
 function units(layers: readonly CanvasLayer[]): string[][] {
   const keys = keysOf(layers).filter((key) => !OWN_KEYS.has(key));
-  const line = layers.some((layer) => layer.kind === "shape" && layer.shape === "line");
-  const kind = line ? "line" : kindOf(layers[0]);
+  const kind = layers.some(isDrawn) ? "drawn" : kindOf(layers[0]);
   const coupled = kind === "adjustment" ? [keys.filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
   const alone = keys.filter((key) => !coupled.some((unit) => unit.includes(key)));
   return [...coupled.map((unit) => [...unit]), ...alone.map((key) => [key])];

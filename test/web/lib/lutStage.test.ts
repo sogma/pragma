@@ -158,6 +158,19 @@ describe("sampling the input to an adjustment", () => {
     stage.dispose();
   });
 
+  it("gives a shape's mask an id of its own, and the stroke it cuts follows", async () => {
+    undo = drawingBrowser(false);
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    const root = document.createElement("ol");
+    root.innerHTML = `<li><svg><mask id="outside"></mask><path mask="url(#outside)"/></svg></li>`;
+    stage.sampler(vi.fn())?.draw(root, 10, 10);
+    const mask = root.querySelector("mask");
+    expect(mask?.id).not.toBe("outside");
+    expect(root.querySelector("svg > path")?.getAttribute("mask")).toBe(`url('#${mask?.id}')`);
+    stage.dispose();
+  });
+
   it("reads one pixel at the copy's full size, and none before the copy has painted", async () => {
     undo = drawingBrowser(false);
     const { createLutStage } = await import("../../../web/lib/lutStage.ts");

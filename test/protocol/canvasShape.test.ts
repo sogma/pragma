@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CanvasShape,
   isFilled,
+  isOpen,
   SHAPES,
   type ShapeStroke,
   shapeMarkup,
@@ -238,7 +239,7 @@ describe("a shape's stroke", () => {
     expect(shapeReach(star, { ...stroke, position: "inside" })).toBe(0);
     expect(shapeReach(star, { ...stroke, position: "outside" })).toBe(24);
     expect(shapeReach(star, { ...stroke, position: "center" })).toBe(12);
-    expect(shapeReach({ shape: "ellipse" }, { ...stroke, position: "outside" })).toBe(6);
+    expect(shapeReach({ ...star, shape: "ellipse" }, { ...stroke, position: "outside" })).toBe(6);
     expect(shapeSvg(star, { ...stroke, position: "outside" })).toContain(
       'width="248" height="148" viewBox="-24 -24 248 148"',
     );
@@ -246,7 +247,58 @@ describe("a shape's stroke", () => {
 
   it("writes nothing but numbers and the colors it is given", () => {
     for (const shape of SHAPES) {
-      expect(shapeMarkup({ ...box, shape }, { ...stroke, position: "outside" })).not.toMatch(/NaN|undefined|Infinity/);
+      const path = shape === "path" ? "M0 0 L100 50 L0 100 Z" : undefined;
+      expect(shapeMarkup({ ...box, shape, path }, { ...stroke, position: "outside" })).not.toMatch(
+        /NaN|undefined|Infinity/,
+      );
     }
+  });
+});
+
+describe("a path", () => {
+  const closed: CanvasShape = { ...box, shape: "path", path: "M0 0 L100 0 L100 100 L0 100 Z" };
+  const open: CanvasShape = { ...box, shape: "path", path: "M0 100 C20 0 80 0 100 100" };
+  const stroke = { width: 6, color: "#ffffff" };
+
+  it("runs along its line in its box's pixels, joined and ended round", () => {
+    expect(shapePath(open)).toBe("M0 100C40 0 160 0 200 100");
+    expect([isOpen(open), isOpen(closed), isOpen({ ...box, shape: "star" } as CanvasShape)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(shapeMarkup({ ...closed, color: "none" }, { ...stroke, position: "center" })).toBe(
+      `<path d="${shapePath(closed)}" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    );
+  });
+
+  it("has its stroke centered while it is open, wherever that is set to lie", () => {
+    const centered = shapeMarkup(open, { ...stroke, position: "center" });
+    expect(shapeMarkup(open, { ...stroke, position: "outside" })).toBe(centered);
+    expect(shapeMarkup(open, { ...stroke, position: "inside" })).toBe(centered);
+    expect([
+      shapeReach(open, { ...stroke, position: "outside" }),
+      shapeReach(open, { ...stroke, position: "inside" }),
+    ]).toEqual([3, 3]);
+  });
+
+  it("keeps an outside one off what an unfilled path goes around by a mask, whose id is its line's", () => {
+    const outside = { ...stroke, position: "outside" } as const;
+    const clear = shapeMarkup({ ...closed, color: "none" }, outside);
+    expect(clear).toMatch(/^<mask id="([^"]+)" maskUnits="userSpaceOnUse" x="-6" y="-6" width="212" height="112">/);
+    expect(clear).toContain('stroke-width="12"');
+    const idOf = (markup: string) => markup.match(/id="([^"]+)"/)?.[1];
+    expect(idOf(shapeMarkup({ ...closed, color: "none", path: "M0 0 L100 0 L0 100 Z" }, outside))).not.toBe(
+      idOf(clear),
+    );
+    expect(shapeMarkup(closed, outside)).not.toContain("<mask");
+  });
+
+  it("makes room for a line that leaves its box", () => {
+    const past = { ...closed, path: "M-10 0 L100 0 L100 120 Z" };
+    expect(shapeReach(past)).toBe(20);
+    expect(shapeReach(past, { ...stroke, position: "outside" })).toBe(26);
+    expect(shapeReach(closed)).toBe(0);
+    expect(shapeSvg(past)).toContain('width="240" height="140" viewBox="-20 -20 240 140"');
   });
 });

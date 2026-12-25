@@ -13,6 +13,7 @@ import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradi
 import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
 import type { LayerMask } from "../../src/protocol/canvasMask.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
+import { parsePath } from "../../src/protocol/canvasPath.ts";
 import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
@@ -236,6 +237,20 @@ function sayGradient(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
   return [...typed, ...line, ...sayStops(from.stops, to.stops)];
 }
 
+// No setting shows a path in numbers: whether it closes, how many points it
+// has, or that they moved.
+function sayPath(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  const [from, to] = [was, now].map((layer) =>
+    layer.kind === "shape" && layer.path !== undefined ? parsePath(layer.path) : undefined,
+  );
+  if (!from || !to) return came("Path", from, to);
+  const said = [
+    ...between("Path", from.closed ? "Closed" : "Open", to.closed ? "Closed" : "Open"),
+    ...between("Points", number(from.points.length), number(to.points.length)),
+  ];
+  return said.length ? said : [{ label: "Path", to: "Reshaped" }];
+}
+
 // ---- A mask ----
 
 const BOX = ["x", "y", "width", "height", "rotation"];
@@ -334,6 +349,7 @@ const OWN: readonly Field[] = [
   field("Tracking", ["tracking"], ({ tracking }) => number(Number(tracking ?? 0))),
   field("Align", ["align"], ({ align }) => word(align)),
   field("Shape", ["shape"], ({ shape }) => word(shape)),
+  { label: "Path", keys: ["path"], say: sayPath },
   field("Color", ["color"], (of) => color(of.color)),
   { label: "Gradient", keys: ["gradient"], say: sayGradient },
   { label: "Position", keys: ["x", "y"], say: sayPosition },

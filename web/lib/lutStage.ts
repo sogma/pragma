@@ -104,7 +104,7 @@ function ownIds(root: Element): void {
     each.id = id;
   }
   if (!renamed.size) return;
-  for (const name of ["style", "filter", "fill"]) {
+  for (const name of ["style", "filter", "fill", "mask"]) {
     for (const element of root.querySelectorAll(`[${name}*='url(']`)) {
       if (element.closest("[drawable]") !== root) continue;
       const value = element.getAttribute(name) ?? "";

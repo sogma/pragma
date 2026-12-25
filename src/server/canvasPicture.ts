@@ -229,6 +229,7 @@ export async function findCanvasInText(
   }
   if (all.some((layer) => layer.kind === "shape")) digest.update("\0shape:1");
   if (all.some((layer) => layer.kind === "shape" && layer.shape === "line")) digest.update("\0line:1");
+  if (all.some((layer) => layer.kind === "shape" && layer.shape === "path")) digest.update("\0path:1");
   // Where a stroke wider than its shape has no hole.
   if (all.some((layer) => layer.kind === "shape" && layer.stroke)) digest.update("\0shape-stroke:1");
   if (all.some((layer) => (layer.kind === "shape" || layer.kind === "gradient") && layer.gradient)) {

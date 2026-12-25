@@ -10,6 +10,7 @@ import {
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -100,6 +101,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
+    pen: memorySetting(PEN_DEFAULTS),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand,
     lastLine: memorySetting(""),

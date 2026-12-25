@@ -1,0 +1,120 @@
+/* The Pen tools (web/lib/canvasPen.ts): the path's line, points and handles
+   over the canvas, and a path's rows in the layer's settings
+   (web/lib/canvasPathFields.ts). */
+
+/* At screen size, so a line stays one pixel at any zoom. */
+.canvas-pen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.canvas-pen > path {
+  fill: none;
+  stroke: var(--canvas-handle-line);
+  stroke-width: 1;
+}
+
+/* The light edge keeps the line on a picture of its own color. */
+.canvas-pen > .canvas-pen-shade {
+  stroke: var(--canvas-handle-bg);
+  stroke-opacity: 0.55;
+  stroke-width: 2.5;
+}
+
+.canvas-pen > .canvas-pen-points {
+  fill: var(--canvas-handle-bg);
+}
+
+.canvas-pen > :is(.canvas-pen-picked, .canvas-pen-handles) {
+  fill: var(--canvas-handle-line);
+  stroke: var(--canvas-handle-bg);
+}
+
+.canvas-pen > .canvas-pen-start-shade {
+  stroke: var(--canvas-handle-bg);
+  stroke-width: 3;
+}
+
+.canvas-pen > .canvas-pen-start {
+  stroke-width: 1.5;
+}
+
+.canvas-stage[data-tool="pen"] {
+  cursor: var(--canvas-pen-cursor, crosshair);
+}
+
+.canvas-path-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+}
+
+.canvas-path-point {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+/* Tight, so that a 4-digit number fits at the panel's default width. */
+.canvas-path-point .number-box {
+  gap: 4px;
+  padding-inline-end: 3px;
+}
+
+/* Its labels are short, and the Point row needs the room for its fields. */
+.canvas-layer-settings-body.path > .canvas-field:not(.canvas-paint) {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+/* Too narrow for a 4-digit X and Y beside the label. */
+@container layer-settings (width < 290px) {
+  .canvas-layer-settings-body.path > .canvas-field:has(> .canvas-path-row) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+}
+
+/* The track takes the row's height, not its own 28px. */
+.canvas-path-point .segmented-option {
+  height: auto;
+}
+
+.canvas-path-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.canvas-path-select::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-marquee) center / contain no-repeat;
+}
+
+.canvas-path-open {
+  --segmented-icon: var(--icon-path-open);
+}
+
+.canvas-path-closed {
+  --segmented-icon: var(--icon-path-closed);
+}
+
+.canvas-point-corner {
+  --segmented-icon: var(--icon-point-corner);
+}
+
+.canvas-point-smooth {
+  --segmented-icon: var(--icon-point-smooth);
+}
+
+.canvas-point-mirrored {
+  --segmented-icon: var(--icon-point-mirrored);
+}

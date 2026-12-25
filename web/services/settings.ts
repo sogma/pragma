@@ -2,6 +2,7 @@ import { CHAT_MODES, type ChatMode } from "../../src/protocol/api.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS, readBrush } from "../lib/brushSettings.ts";
 import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
+import { readPen } from "../lib/penSettings.ts";
 import type { Volume } from "../lib/videoPlayer.ts";
 import { readWand } from "../lib/wandSettings.ts";
 
@@ -252,12 +253,13 @@ function createToolSetting<T>(key: string, read: (stored: string | null) => T): 
   };
 }
 
-// How the Canvas's Brush, Eraser and Magic wand were last set.
+// How the Canvas's Brush, Eraser, Magic wand and Freeform pen were last set.
 export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => readBrush(stored, BRUSH_DEFAULTS));
 export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
 export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
 // The last line on a Canvas, as web/lib/lastLine.ts writes and reads it.
 export const canvasLastLine = createStringSetting("pragma:canvas-line");
+export const canvasPen = createToolSetting("pragma:canvas-pen", readPen);
 // Whether a pen that reports pressure was ever used here: no browser says
 // that one is there before it touches.
 export const penPressure = createBooleanSetting("pragma:pen-pressure", (stored) => stored === "true");

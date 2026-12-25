@@ -33,6 +33,7 @@ import {
   type ShownArea,
   shownMask,
 } from "./canvasMask.ts";
+import { parsePath, pathText } from "./canvasPath.ts";
 import {
   arrowheadWords,
   type CanvasShape,
@@ -564,6 +565,7 @@ const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
   thickness: "data-thickness",
   lineStyle: "data-line-style",
   arrowheads: "data-arrowheads",
+  path: "data-path",
 };
 const FILL_ATTRIBUTES = [
   "data-id",
@@ -1210,6 +1212,13 @@ function readShape(
   const set: { -readonly [setting in ShapeSetting]?: CanvasShape[setting] } = {};
   for (const setting of settings) {
     const text = value(tag, SHAPE_SETTING_ATTRIBUTES[setting])?.trim();
+    if (setting === "path") {
+      if (text === undefined) return refuse(`${label} needs data-path.`);
+      const line = parsePath(text);
+      if (!line) return cant("data-path");
+      set.path = pathText(line);
+      continue;
+    }
     if (text === undefined) continue;
     if (setting === "direction" || setting === "lineStyle" || setting === "arrowheads") {
       const read = readLineSetting(setting, text);

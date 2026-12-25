@@ -1,7 +1,7 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
 // stage does. Move picks and drags layers, Marquee, Lasso and Magic wand
-// select an area, Brush and Eraser paint, Type places text, Shape and Gradient
-// draw one and Hand pans.
+// select an area, Brush and Eraser paint, Pen draws a path, Type places text,
+// Shape and Gradient draw one and Hand pans.
 //
 // A tool with more than one shape holds them in a menu: pointing at its button
 // opens it in the tooltip's place, and a click on the tool in use, or a
@@ -9,6 +9,7 @@
 import type { GradientType } from "../../src/protocol/canvasGradient.ts";
 import type { ShapeName } from "../../src/protocol/canvasShape.ts";
 import type { MenuItem } from "../services/menus.ts";
+import type { PenTool } from "./canvasPen.ts";
 import type { PickerMenus } from "./picker.ts";
 import {
   columnButton,
@@ -21,15 +22,18 @@ import {
 import { TOOLTIP_DELAY_MS } from "./tooltip.ts";
 
 export type CanvasTool =
-  "move" | "marquee" | "lasso" | "wand" | "brush" | "eraser" | "type" | "shape" | "gradient" | "hand";
+  "move" | "marquee" | "lasso" | "wand" | "brush" | "eraser" | "pen" | "type" | "shape" | "gradient" | "hand";
 export type MarqueeShape = "rectangle" | "ellipse";
 export type LassoShape = "freehand" | "polygon";
+/** What the Shape tool draws: every shape but a path, which the Pen does. */
+export type ToolShape = Exclude<ShapeName, "path">;
 
 export interface CanvasToolState {
   tool: CanvasTool;
   marquee: MarqueeShape;
   lasso: LassoShape;
-  shape: ShapeName;
+  pen: PenTool;
+  shape: ToolShape;
   gradient: GradientType;
 }
 
@@ -48,7 +52,7 @@ interface ToolEntry {
   key: string;
   shapes: readonly Shape[];
   // Where a tool with shapes keeps the one in use.
-  shapeOf?: "marquee" | "lasso" | "shape" | "gradient";
+  shapeOf?: "marquee" | "lasso" | "pen" | "shape" | "gradient";
   menuLabel?: string;
   // Changes the layers, so it needs a canvas that can change.
   adds?: true;
@@ -108,6 +112,20 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
     key: "E",
     adds: true,
     shapes: [{ id: "eraser", name: "Eraser", glyph: "eraser" }],
+  },
+  {
+    tool: "pen",
+    command: "canvas.penTool",
+    label: "Pen tool",
+    key: "P",
+    adds: true,
+    shapeOf: "pen",
+    menuLabel: "Pen tools",
+    shapes: [
+      { id: "pen", name: "Pen", glyph: "pen" },
+      { id: "freeform", name: "Freeform pen", glyph: "pen-freeform" },
+      { id: "curvature", name: "Curvature pen", glyph: "pen-curvature" },
+    ],
   },
   {
     tool: "type",

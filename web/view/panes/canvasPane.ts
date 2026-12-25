@@ -59,9 +59,11 @@ import {
   shownMask,
 } from "../../../src/protocol/canvasMask.ts";
 import { matchLayers } from "../../../src/protocol/canvasMerge.ts";
+import type { PathLine } from "../../../src/protocol/canvasPath.ts";
 import {
   type CornerRadii,
   isFilled,
+  isOpen,
   SHAPE_DEFAULTS,
   SHAPE_LIMITS,
   SHAPE_SETTINGS,
@@ -166,6 +168,7 @@ import {
   effectKeys,
   effectList,
   joinNames,
+  NEW_STROKE,
 } from "../../lib/canvasEffects.ts";
 import { createFilmFields } from "../../lib/canvasFilmFields.ts";
 import { addStop, createGradientEditor, type GradientEditor, gradientAs, moveStop } from "../../lib/canvasGradient.ts";
@@ -214,6 +217,9 @@ import { createCanvasLoading, pictureReady } from "../../lib/canvasLoading.ts";
 import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
+import { areaIn, boxAround, isOnPath, isPath, lineOf, type PathLayer } from "../../lib/canvasPath.ts";
+import { createPathFields } from "../../lib/canvasPathFields.ts";
+import { createCanvasPen, type PenShown } from "../../lib/canvasPen.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
@@ -225,6 +231,7 @@ import {
   type CanvasToolState,
   createCanvasToolColumn,
   TOGGLE_TOOLS,
+  type ToolShape,
 } from "../../lib/canvasTools.ts";
 import { type CanvasWandDeps, createCanvasWand, WAND_NEEDS_LAYER } from "../../lib/canvasWand.ts";
 import { readableTextColor } from "../../lib/color.ts";
@@ -278,6 +285,8 @@ import {
 import { boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
+import { penCursor } from "../../lib/penCursor.ts";
+import { MOST_SMOOTHING, PEN_DEFAULTS, type PenLook } from "../../lib/penSettings.ts";
 import {
   createPickerButton,
   openPickerMenu,
@@ -322,6 +331,7 @@ import {
   canvasEraser,
   canvasFillModel,
   canvasLastLine,
+  canvasPen,
   canvasToolsColumn,
   canvasWand,
   lastCanvasSize,
@@ -356,7 +366,7 @@ const TOOLBAR_CLEARANCE = 60;
 const COLUMN_CLEARANCE = 28;
 
 // Which of the Controls tab's sections are open, held across canvases.
-const sections = { settings: true, brush: true, wand: true };
+const sections = { settings: true, brush: true, wand: true, pen: true };
 
 // What the settings' heading calls each kind of layer.
 const LAYER_TYPES = {
@@ -553,7 +563,7 @@ const SHAPE_THUMB = 18;
 const THUMB_SLOT = 34;
 const THUMB_ROOM = 1;
 // Each shape as the readout names it.
-const SHAPE_NOUNS: Record<ShapeName, string> = {
+const SHAPE_NOUNS: Record<ToolShape, string> = {
   rectangle: "a rectangle",
   ellipse: "an ellipse",
   triangle: "a triangle",
@@ -705,6 +715,8 @@ export interface CanvasPaneDeps {
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
   brushes: BrushPanelDeps;
+  /** How the Freeform pen is set. */
+  pen: Setting<PenLook>;
   /** How the Magic wand is set, in every group, and what reads a layer for it. */
   wand: CanvasWandDeps;
   /** What a new line starts like, in every group. */
@@ -877,6 +889,7 @@ export function canvasPane(
     ...CANVAS_TOOLS.map(({ command, label, tool, key }) => ({ id: command, label, tool, key })),
     { id: "canvas.switchMarquee", label: "Switch marquee shape", tool: "marquee", shape: "other", key: "Shift+M" },
     { id: "canvas.switchLasso", label: "Switch lasso shape", tool: "lasso", shape: "other", key: "Shift+L" },
+    { id: "canvas.switchPen", label: "Switch pen", tool: "pen", shape: "other", key: "Shift+P" },
     { id: "canvas.switchShape", label: "Switch shape", tool: "shape", shape: "other", key: "Shift+U" },
   ];
   for (const { id, label, tool, shape, key } of toolCommands) {
@@ -990,6 +1003,7 @@ export function canvasPane(
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
         lastLine: canvasLastLine,
+        pen: canvasPen,
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
@@ -1027,6 +1041,7 @@ interface ShownEdit {
   onMask: boolean;
   origin: { x: number; y: number };
   area: SelectedArea | undefined;
+  pen: PenShown;
 }
 
 // One drawing of the canvas: the layers as they are, or beside them the
@@ -1101,6 +1116,7 @@ export function createCanvasPane(
     tool: "move",
     marquee: "rectangle",
     lasso: "freehand",
+    pen: "pen",
     shape: "rectangle",
     gradient: "linear",
   };
@@ -1127,6 +1143,7 @@ export function createCanvasPane(
     onMask: currentMask() !== undefined,
     origin,
     area: area.selected(),
+    pen: pen.shown(),
   });
   const properties = deps.metadataProperties();
   // The types the open canvas's context gives its metadata's keys.
@@ -1255,8 +1272,28 @@ export function createCanvasPane(
     },
     deps.wand,
   );
+  const pen = createCanvasPen({
+    toCanvas: canvasPoint,
+    toStage: stagePoint,
+    zoom: () => view.zoom,
+    tool: () => (tools.tool === "pen" && canEdit() ? tools.pen : undefined),
+    path: (drawn) => penLine(drawn),
+    stroked: () => {
+      const layer = pathDrawn?.layer ?? (selected && layerAtPath(layers, selected));
+      return !!layer && isPath(layer) && !!layer.stroke;
+    },
+    preview: drawPath,
+    cancel: dropPath,
+    keep: keepPath,
+    smoothing: () => smoothingTried ?? deps.pen.get().smoothing,
+    changed() {
+      stage.style.setProperty("--canvas-pen-cursor", penCursor(pen.mark() ?? "place"));
+      drawReadout();
+      if (layerPanel?.fields === "path") layerPanel.show();
+    },
+  });
   const ring = createBrushRing();
-  stage.append(viewport, area.element, ring.element, wand.tip);
+  stage.append(viewport, area.element, pen.element, ring.element, wand.tip);
   const toolColumn = createCanvasToolColumn({
     contextMenu: deps.contextMenu,
     shortcutFor: deps.shortcutFor,
@@ -1283,6 +1320,11 @@ export function createCanvasPane(
     if (event.key !== "g" && event.key !== "G") return;
     event.preventDefault();
     toggleGuides(picks.guides);
+  });
+  stage.addEventListener("keydown", (event) => {
+    if (event.target !== stage || event.key !== "Enter" || !pen.drawing() || pen.busy()) return;
+    event.preventDefault();
+    pen.end();
   });
   const hint = el("p", "canvas-hint", "Drop an image here from the desktop or the space, or add one with + in Layers.");
   hint.hidden = true;
@@ -1411,6 +1453,7 @@ export function createCanvasPane(
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
+    pen.redraw();
     drawRing();
     fill.moved();
     changeSaid.redraw();
@@ -1476,6 +1519,7 @@ export function createCanvasPane(
   // or shows it at 100% when fitted. With a polygon under way it closes the
   // polygon, and with any other tool but Move it does nothing. Nor does one
   // whose first click placed a shape, which left Move picked for the second.
+  // On a path it picks the pen that moves its points.
   stage.addEventListener("dblclick", (event) => {
     if (area.drawing()) {
       area.finish();
@@ -1486,6 +1530,11 @@ export function createCanvasPane(
     if (at && layerAtPath(layers, at)?.kind === "text" && canEdit()) {
       select(at);
       startTyping(at);
+      return;
+    }
+    if (at && isPath(layerAtPath(layers, at)) && canEdit()) {
+      pickTool("pen", tools.pen === "freeform" ? "pen" : undefined);
+      select(at);
       return;
     }
     if (fitted) void panZoom.scaleTo(1, { duration: 200 });
@@ -2313,6 +2362,7 @@ export function createCanvasPane(
     showTint(shown ? layer : undefined, rect);
     scrollbars.setContent(contentBox(reach));
     showGradientLine(shown && canEditLayer(selected) ? layer : undefined);
+    pen.redraw();
     // The outline and its handles are Move's, and typing's: another tool's
     // press never reaches them.
     const mask = movesMask(layer) ? layer.mask : undefined;
@@ -2623,7 +2673,9 @@ export function createCanvasPane(
     if (isImage(layer) && !imageOf(layer)) return false;
     const size = sizeOf(layer, at);
     if (!size) return false;
-    if (isLine(layer)) return isOnLine(layer, canvasPoint(event.clientX, event.clientY), LINE_SLACK / view.zoom);
+    const slack = LINE_SLACK / view.zoom;
+    if (isLine(layer)) return isOnLine(layer, canvasPoint(event.clientX, event.clientY), slack);
+    if (isPath(layer)) return isOnPath(layer, canvasPoint(event.clientX, event.clientY), slack);
     const rect = box.getBoundingClientRect();
     const offset = offsetOf(layer, size);
     const position = placed(layer);
@@ -2658,6 +2710,7 @@ export function createCanvasPane(
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
       else if (tools.tool === "wand") wand.press(event);
       else if (isPaintTool(tools.tool)) paint(event, tools.tool);
+      else if (tools.tool === "pen") pen.press(event);
       else if (tools.tool === "shape") drawShape(event);
       else if (tools.tool === "gradient") drawGradient(event);
       // The pan takes the press itself; this holds its cursor past the edge.
@@ -2674,7 +2727,7 @@ export function createCanvasPane(
   let added = false;
   let addedBefore = false;
   // Whether this press, on nothing that takes one itself, is close enough to a
-  // line to take that. The class keeps the pan from starting there.
+  // line or a path to take that. The class keeps the pan from starting there.
   let nearLine = false;
   stage.addEventListener(
     "pointerdown",
@@ -2686,7 +2739,8 @@ export function createCanvasPane(
         stage.classList.remove("nopan");
         const takes = canEdit() && !loading.active() && !(event.target as Element).closest(".nopan");
         const at = takes ? layerAt(event) : undefined;
-        nearLine = at !== undefined && isLine(layerAtPath(layers, at));
+        const pressed = at && layerAtPath(layers, at);
+        nearLine = isLine(pressed) || isPath(pressed);
         stage.classList.toggle("nopan", nearLine);
       }
       if (editing && (event.button === 1 || editing.item.contains(event.target as Node))) return;
@@ -2905,7 +2959,7 @@ export function createCanvasPane(
 
   // The box a drag from `from` to `to` draws; `regular` keeps the shape's own
   // proportions by the side dragged farther.
-  function shapeBox(shape: ShapeName, from: { x: number; y: number }, to: { x: number; y: number }, regular: boolean) {
+  function shapeBox(shape: ToolShape, from: { x: number; y: number }, to: { x: number; y: number }, regular: boolean) {
     const [left, top] = [Math.round(from.x), Math.round(from.y)];
     let width = Math.abs(Math.round(to.x) - left);
     let height = Math.abs(Math.round(to.y) - top);
@@ -2920,7 +2974,7 @@ export function createCanvasPane(
 
   // The box a click places, regular and a quarter of the canvas's shorter side,
   // or a level line as long.
-  function clickedBox(shape: ShapeName, point: { x: number; y: number }): LinePlace {
+  function clickedBox(shape: ToolShape, point: { x: number; y: number }): LinePlace {
     const { width, height } = canvasSize();
     const longer = Math.max(8, Math.min(width, height) / 4);
     if (shape === "line") {
@@ -2993,6 +3047,98 @@ export function createCanvasPane(
       select(at);
     };
     followDrawing(event, show, end);
+  }
+
+  // ---- Drawing a path ----
+
+  // The path the Pen tools and the settings change: the selected layer's, as a
+  // preview draws it with `drawn`.
+  function penLine(drawn = false): PathLine | undefined {
+    const layer = selected && layerAtPath(drawn ? staged : layers, selected);
+    if (!layer || !isPath(layer) || !drawnSelection(layer) || currentMask() || !canEditLayer(selected))
+      return undefined;
+    return lineOf(layer);
+  }
+
+  // `layer` along `line`, its mask left where it lies: what changes is the
+  // line, not the layer's place.
+  function pathAlong(layer: PathLayer, line: PathLine): PathLayer {
+    return { ...layer, ...boxAround(line, layer.rotation) };
+  }
+
+  const newPath = (line: PathLine): PathLayer => ({
+    kind: "shape",
+    name: freeName("Path"),
+    shape: "path",
+    color: "none",
+    ...boxAround(line),
+    opacity: 1,
+    stroke: { ...NEW_STROKE, position: "center" },
+  });
+
+  const fitsLayer = ({ width, height }: Size) => width <= MAX_LAYER_SIDE && height <= MAX_LAYER_SIDE;
+
+  // The layer a press draws the path on, held till it lets go.
+  let pathDrawn: { at: LayerPath; layer: PathLayer; item: HTMLElement; stack: number } | undefined;
+
+  function drawPath(line: PathLine, fresh: boolean): void {
+    if (!pathDrawn) {
+      const at = fresh ? above() : selected;
+      const was = at && (fresh ? newPath(line) : layerAtPath(layers, at));
+      if (!at || !was || !isPath(was)) return;
+      const started = startDrawing(fresh ? insertAt(layers, at, was) : layers, at);
+      if (!started) return;
+      pathDrawn = { at, layer: was, ...started };
+    }
+    const layer = pathAlong(pathDrawn.layer, line);
+    if (!fitsLayer(layer)) return;
+    placeLayer(pathDrawn.item, layer, pathDrawn.at, pathDrawn.stack);
+    reachOver(extent(layer, layer));
+    maskPreview(pathDrawn.at, layer);
+  }
+
+  function dropPath(): void {
+    if (!pathDrawn) return;
+    pathDrawn = undefined;
+    endDrag(path);
+    drawStage();
+  }
+
+  function keepPath(line: PathLine | undefined, fresh: boolean, then: () => void): void {
+    if (pathDrawn) {
+      pathDrawn = undefined;
+      endDrag(path);
+    }
+    const at = fresh ? above() : selected;
+    const was = at && layerAtPath(layers, at);
+    if (!at || (!fresh && !isPath(was))) return;
+    const layer = line && (fresh || !isPath(was) ? newPath(line) : pathAlong(was, line));
+    if (layer && !fitsLayer(layer)) {
+      group.announce(`A path stops at ${MAX_LAYER_SIDE} pixels a side.`);
+      drawStage();
+      return;
+    }
+    const next = !layer ? removeAt(layers, at) : fresh ? insertAt(layers, at, layer) : replaceAt(layers, at, layer);
+    const change = prepareChange(next, canvasSize(), {});
+    if (!change) return;
+    then();
+    if (fresh) selected = at;
+    selectedPart = undefined;
+    maskPicked = undefined;
+    change.apply();
+  }
+
+  // Selects what the path goes around, for a fill or a mask.
+  function selectPath(at: LayerPath): void {
+    const layer = layerAtPath(layers, at);
+    const line = layer && isPath(layer) ? lineOf(layer) : undefined;
+    const shape = line && areaIn(line, isInfinite() ? undefined : canvasSize());
+    if (!shape) {
+      group.announce("The path goes around nothing on the canvas.");
+      return;
+    }
+    pen.end();
+    area.take({ shiftKey: false, altKey: false }).end(onePart(shape));
   }
 
   // ---- Painting ----
@@ -4071,6 +4217,7 @@ export function createCanvasPane(
   function panBy(shift: { x: number; y: number }): void {
     origin = { x: origin.x + shift.x, y: origin.y + shift.y };
     area.move(shift);
+    pen.move(shift);
     const kept = { ...view, x: view.x - shift.x * view.zoom, y: view.y - shift.y * view.zoom };
     if (fitted) fittedView = kept;
     void panZoom.setViewport(kept);
@@ -4106,6 +4253,7 @@ export function createCanvasPane(
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
     if (selected) noteLine(layerAtPath(was, selected), selected);
+    pen.restore(shown.pen);
     draw();
     if (fitted && !isInfinite()) fitCanvas();
     // A step can bring back a link the files looked up don't hold, which
@@ -4144,10 +4292,11 @@ export function createCanvasPane(
     const focused = document.activeElement;
     if (!canEdit() || loading.active() || !focused || takesTyping(focused)) return false;
     if (edit === "delete") {
+      if (stage.contains(focused) && pen.canDeletePoint()) return true;
       return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
     }
     if (![element, layersPart, layersActions, controlsPart].some((part) => part.contains(focused))) return false;
-    return edit === "undo" ? history.canUndo() || area.busy() : history.canRedo();
+    return edit === "undo" ? history.canUndo() || area.busy() || pen.canTakeBack() : history.canRedo();
   }
 
   function keyEdit(edit: CanvasKeyEdit): void {
@@ -4161,7 +4310,12 @@ export function createCanvasPane(
       area.clear();
       return;
     }
+    if (edit === "undo" && pen.canTakeBack()) {
+      pen.takeBack();
+      return;
+    }
     if (edit === "delete") {
+      if (stage.contains(document.activeElement) && pen.deletePoint()) return;
       if (currentPart()) removePart();
       else if (currentMask()) removeMask();
       else if (selected) deleteLayer(selected);
@@ -4274,6 +4428,7 @@ export function createCanvasPane(
   // adjustments or effects opens those too. `onMask` picks its mask, where it
   // has one, for the tools and the settings to work on.
   function select(at: LayerPath | undefined, part?: LayerPart, onMask = false): void {
+    if (!samePath(at, selected)) pen.reset();
     openGroupsTo(at);
     const layer = at && layerAtPath(layers, at);
     if (layer && part) setFxFolded(layer, false);
@@ -4776,6 +4931,34 @@ export function createCanvasPane(
   const wandPart = el("div", "canvas-wand-section");
   const wandToggle = sectionToggle(el("span", "section-label", "Magic wand"), "wand");
   wandPart.append(wandToggle, wand.element);
+  const penPart = el("div", "canvas-pen-section");
+  const penToggle = sectionToggle(el("span", "section-label", "Freeform pen"), "pen");
+  // A smoothing the slider is trying, before it is kept.
+  let smoothingTried: number | undefined;
+  const trySmoothing = (value: number | undefined, kept = false) => {
+    smoothingTried = value;
+    pen.refit(kept);
+  };
+  const smoothing = createSliderRow({
+    label: "Smoothing",
+    min: 0,
+    max: MOST_SMOOTHING,
+    reset: PEN_DEFAULTS.smoothing,
+    preview: (value) => trySmoothing(value),
+    change(value) {
+      deps.pen.set({ smoothing: value });
+      trySmoothing(undefined, true);
+    },
+    cancel() {
+      smoothingTried = undefined;
+      dropPath();
+    },
+  });
+  penPart.append(penToggle, smoothing.element);
+  function showSmoothing(): void {
+    smoothing.show(deps.pen.get().smoothing);
+    smoothing.setDisabled(!canEdit());
+  }
 
   function sectionToggle(label: HTMLElement, which: keyof typeof sections): HTMLButtonElement {
     const toggle = el("button", "canvas-section-toggle");
@@ -4799,6 +4982,8 @@ export function createCanvasPane(
     brushPanel.element.hidden = !sections.brush;
     wandToggle.setAttribute("aria-expanded", String(sections.wand));
     wand.element.hidden = !sections.wand;
+    penToggle.setAttribute("aria-expanded", String(sections.pen));
+    smoothing.element.hidden = !sections.pen;
   }
 
   function drawBrush(): void {
@@ -4811,6 +4996,9 @@ export function createCanvasPane(
     }
     if (!parsed || tool !== "wand") wandPart.remove();
     else if (!wandPart.parentNode) settings.before(wandPart);
+    if (!parsed || tool !== "pen" || tools.pen !== "freeform") penPart.remove();
+    else if (!penPart.parentNode) settings.before(penPart);
+    showSmoothing();
     wand.pick(parsed !== undefined && tool === "wand");
     applySections();
     drawRing();
@@ -6949,7 +7137,7 @@ export function createCanvasPane(
         fill.show(layer.gradient, disabled);
         if (!layer.gradient) fill.stops.element.remove();
         else if (!fill.stops.element.isConnected) fillRow.after(fill.stops.element);
-        stroke.show(layer.stroke, !disabled);
+        stroke.show(layer.stroke, !disabled, isOpen(layer));
       },
     };
   }
@@ -6980,6 +7168,20 @@ export function createCanvasPane(
     };
   }
 
+  // The path's ends and its picked point, which the pen changes.
+  function pathFields(at: LayerPath) {
+    return createPathFields({
+      preview(change) {
+        const line = pen.with(change);
+        const layer = layerAtPath(layers, at);
+        if (line && layer && isPath(layer)) drawStage(replaceAt(layers, at, pathAlong(layer, line)));
+      },
+      change: (change) => pen.change(change),
+      cancel: () => drawStage(),
+      select: () => selectPath(at),
+    });
+  }
+
   function shapeSettings(
     at: LayerPath,
     shape: Exclude<ShapeName, "line">,
@@ -7003,6 +7205,7 @@ export function createCanvasPane(
     place.append(x.element, y.element, width.element, lock.element, height.element);
     const rotation = rotationSetting(at);
     const corners = shape === "rectangle" ? cornerFields(at, current, preview) : undefined;
+    const points = shape === "path" ? pathFields(at) : undefined;
     // A value at its default stays out of the file.
     const own = SHAPE_SETTINGS[shape].flatMap((setting) => {
       if (!isNumberSetting(setting)) return [];
@@ -7026,6 +7229,7 @@ export function createCanvasPane(
         field("Rotation", rotation.element),
         ...(corners ? [corners.element] : []),
         ...own.map(({ label, box }) => field(label, box.element)),
+        ...(points?.rows.map(([label, element]) => field(label, element)) ?? []),
       ],
       show() {
         const layer = current();
@@ -7045,6 +7249,7 @@ export function createCanvasPane(
         lock.show(disabled);
         rotation.show(layer);
         corners?.show(disabled);
+        points?.show(!isOpen(layer), disabled ? undefined : pen.picked(), !disabled);
       },
     };
   }
@@ -7195,7 +7400,7 @@ export function createCanvasPane(
     if (!parsed) return;
     drawSettingsHead();
     if (mask && selected) {
-      settingsBody.classList.remove("adjustment", "shape", "line");
+      settingsBody.classList.remove("adjustment", "shape", "line", "path");
       removeEffectButton.setAttribute("aria-label", "Remove the mask");
       effectPanel = undefined;
       if (!maskPanel) {
@@ -7207,7 +7412,7 @@ export function createCanvasPane(
     }
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && takesEffects(layer) && format) {
-      settingsBody.classList.remove("adjustment", "shape", "line");
+      settingsBody.classList.remove("adjustment", "shape", "line", "path");
       removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
       if (!effectPanel) {
         effectPanel = { at: selected, fields: effectFields(selected, format.EFFECT_LIMITS) };
@@ -7217,8 +7422,9 @@ export function createCanvasPane(
       return;
     }
     settingsBody.classList.toggle("adjustment", !!look);
-    settingsBody.classList.toggle("shape", !look && layer?.kind === "shape" && !isLine(layer));
+    settingsBody.classList.toggle("shape", !look && layer?.kind === "shape" && !isLine(layer) && !isPath(layer));
     settingsBody.classList.toggle("line", !look && isLine(layer));
+    settingsBody.classList.toggle("path", !look && isPath(layer));
     if (look && selected && adjust !== undefined) {
       const name = lookItem(look.filter).label;
       removeEffectButton.setAttribute("aria-label", `Remove the ${name === "LUT" ? name : name.toLowerCase()}`);
@@ -7635,9 +7841,16 @@ export function createCanvasPane(
     }
     stopTyping();
     dropDrawing();
+    leavePen();
     tools.tool = tool;
     if (!deps.toolsColumn.get()) deps.toolsColumn.set(true);
     drawTool();
+  }
+
+  // The path being drawn stays as it is.
+  function leavePen(): void {
+    pen.cancel();
+    pen.end();
   }
 
   function drawTool(): void {
@@ -7656,6 +7869,7 @@ export function createCanvasPane(
     const on = deps.toolsColumn.get() && parsed !== undefined;
     if (!deps.toolsColumn.get() && tools.tool !== "move") {
       dropDrawing();
+      leavePen();
       tools.tool = "move";
       drawTool();
     }
@@ -7710,7 +7924,8 @@ export function createCanvasPane(
     }
     const { width, height } = canvasSize();
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
-    const next = wand.reading() ? "Reading the layer…" : area.hint(currentPlatform() === "mac" ? "Option" : "Alt");
+    const altName = currentPlatform() === "mac" ? "Option" : "Alt";
+    const next = wand.reading() ? "Reading the layer…" : area.hint(altName);
     if (next) {
       group.reportReadout(next);
       return;
@@ -7738,6 +7953,11 @@ export function createCanvasPane(
       const own = ownsPixels(layer) ? `“${layer.name}”` : undefined;
       if (tools.tool === "brush") group.reportReadout(own ? `Drag to paint on ${own}` : "Drag to paint on a new layer");
       else group.reportReadout(own ? `Drag to erase on ${own}` : "Select a painted layer or a mask to erase");
+      return;
+    }
+    const pens = pen.hint(altName);
+    if (pens) {
+      group.reportReadout(pens);
       return;
     }
     if (tools.tool === "shape" && canEdit()) {
@@ -7963,6 +8183,7 @@ export function createCanvasPane(
       adjustmentPanel = undefined;
       setPixelView(false);
       area.set(undefined);
+      pen.reset();
       compareLine.reset();
       selected = layers.length ? [0] : undefined;
       fitted = true;
@@ -8004,6 +8225,7 @@ export function createCanvasPane(
   function endEdits(): void {
     stopTyping();
     dropDrawing();
+    leavePen();
     dropDrag?.();
   }
 
@@ -8160,6 +8382,7 @@ export function createCanvasPane(
       stopTyping();
       swap(undefined);
       area.set(undefined);
+      pen.reset();
       measuring = undefined;
       history.closed();
       path = undefined;
@@ -8211,10 +8434,18 @@ export function createCanvasPane(
     },
     toolbarChange: proposals.controls,
     toolbarBelow: toolColumn.element,
-    hasTransient: () => dropDrawn !== undefined || fill.isOpen() || area.busy() || area.current() !== undefined,
+    hasTransient: () =>
+      dropDrawn !== undefined ||
+      fill.isOpen() ||
+      pen.busy() ||
+      pen.drawing() ||
+      area.busy() ||
+      area.current() !== undefined,
     dismissTransient() {
       if (dropDrawn) dropDrawn();
       else if (fill.isOpen()) fill.close();
+      else if (pen.busy()) pen.cancel();
+      else if (pen.drawing()) pen.end();
       else area.clear();
     },
     selectedFile() {
@@ -8258,6 +8489,7 @@ export function createCanvasPane(
       toolColumn.dispose();
       area.dispose();
       wand.dispose();
+      pen.dispose();
       fill.dispose();
       offLibraries();
       offPresets();

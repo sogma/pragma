@@ -194,6 +194,47 @@ describe("a line", () => {
   });
 });
 
+describe("a path", () => {
+  const path = { shape: "path", x: 10, y: 10, width: 20, height: 20, color: "#ff0000", opacity: 1 } as const;
+  const draw = async (fields: Partial<StackShape>) =>
+    pixelsOf(
+      (await processor.flatten({ width: 40, height: 40, layers: [{ kind: "shape", ...path, ...fields }] })).data,
+    );
+  const clear = [0, 0, 0, 0];
+  const red = [255, 0, 0, 255];
+  const white = [255, 255, 255, 255];
+  const stroke = { width: 4, color: "#ffffff" };
+
+  it("fills what an open one goes around, its stroke round at its ends and only along its line", async () => {
+    const open = await draw({
+      path: "M0 0 L100 0 L100 100",
+      effects: { stroke: { ...stroke, position: "outside" } },
+    });
+    expect([open(20, 9), open(20, 10), open(26, 15), open(15, 22)]).toEqual([white, white, red, clear]);
+    const wide = await draw({ path: "M0 0 L100 0", effects: { stroke: { ...stroke, width: 8, position: "center" } } });
+    // The end's round cap, clear in the corner a square one would fill.
+    expect([wide(7, 10), wide(6, 6)]).toEqual([white, clear]);
+  });
+
+  it("fills one that crosses itself wherever it goes around, an outside stroke off all of it", async () => {
+    // Twice around the same square, whose middle an even count would leave out.
+    const twice = "M0 0 L100 0 L100 100 L0 100 L0 0 L100 0 L100 100 L0 100 Z";
+    const filled = await draw({ path: twice });
+    expect([filled(20, 20), filled(9, 20)]).toEqual([red, clear]);
+    const outline = await draw({ path: twice, color: "none", effects: { stroke: { ...stroke, position: "outside" } } });
+    expect([outline(20, 20), outline(11, 20), outline(8, 20), outline(5, 20)]).toEqual([clear, clear, white, clear]);
+    const inside = await draw({ path: twice, effects: { stroke: { ...stroke, position: "inside" } } });
+    expect([inside(9, 20), inside(11, 20), inside(20, 20)]).toEqual([clear, white, red]);
+  });
+
+  it("draws a line that leaves its box whole, a turned one too", async () => {
+    const past = await draw({ path: "M0 0 L150 0 L150 100 L0 100 Z" });
+    expect([past(38, 20), past(20, 32)]).toEqual([red, clear]);
+    const turned = await draw({ path: "M0 0 L150 0 L150 100 L0 100 Z", rotation: 90 });
+    expect([turned(20, 38), turned(38, 20)]).toEqual([red, clear]);
+  });
+});
+
 describe("a shape's stroke wider than the shape", () => {
   const SIDE = 60;
   const OFF = 40;

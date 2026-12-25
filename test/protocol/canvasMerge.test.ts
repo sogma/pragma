@@ -122,6 +122,18 @@ describe("a canvas change merged with the live canvas", () => {
     expect(kept).toEqual([{ kind: "value", layer: live.layers[0], keys: ["y", "height", "direction"] }]);
   });
 
+  it("takes a path's points and the box around them as one", () => {
+    const path = (over: object = {}): CanvasLayer => ({
+      ...{ kind: "shape", shape: "path", id: "p", name: "Path", color: "none", opacity: 1 },
+      ...{ x: 10, y: 10, width: 90, height: 40, path: "M0 0 L100 100", ...over },
+    });
+    const changed = canvas([path({ width: 120, path: "M0 0 L75 100 L100 0", color: "#ff0000" })]);
+    const live = canvas([path({ y: 5, height: 45, path: "M0 100 L100 0" })]);
+    const { canvas: merged, kept } = mergeCanvasChange(canvas([path()]), changed, live);
+    expect(merged.layers[0]).toMatchObject({ y: 5, width: 90, height: 45, path: "M0 100 L100 0", color: "#ff0000" });
+    expect(kept).toEqual([{ kind: "value", layer: live.layers[0], keys: ["width", "path"] }]);
+  });
+
   it("drops a value the change clears", () => {
     const shadowed = { ...title, shadow: { angle: 0, distance: 4, blur: 4, color: "#000000", opacity: 1 } };
     const base = canvas([shadowed]);

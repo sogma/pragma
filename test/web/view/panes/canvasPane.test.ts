@@ -32,9 +32,11 @@ import {
   type EraserSettings,
 } from "../../../../web/lib/brushSettings.ts";
 import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
+import { lineOf, type PathLayer } from "../../../../web/lib/canvasPath.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
+import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
@@ -236,11 +238,13 @@ function setup(
     brushes,
     wand: fakeWand(),
     lastLine: memorySetting(""),
+    pen: memorySetting(PEN_DEFAULTS),
     shortcutFor: (command: string) =>
       ({
         "canvas.moveTool": "V",
         "canvas.marqueeTool": "M",
         "canvas.lassoTool": "L",
+        "canvas.penTool": "P",
         "canvas.typeTool": "T",
         "canvas.shapeTool": "U",
         "canvas.gradientTool": "Shift+G",
@@ -713,10 +717,13 @@ describe("a canvas still loading", () => {
     const at = { pointerId: 1, button: 0, bubbles: true, clientX: 50, clientY: 50 };
     stageOf(pane).dispatchEvent(new MouseEvent("click", at));
     expect(selectedRow(setUp)).toBe("Over");
-    pane.pickTool("shape");
-    stageOf(pane).dispatchEvent(new PointerEvent("pointerdown", at));
-    window.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: 90, clientY: 90 }));
-    window.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: 90, clientY: 90 }));
+    // A path is a layer from its second point.
+    for (const tool of ["shape", "pen", "pen"] as const) {
+      pane.pickTool(tool);
+      stageOf(pane).dispatchEvent(new PointerEvent("pointerdown", at));
+      window.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: 90, clientY: 90 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: 90, clientY: 90 }));
+    }
     expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
 
@@ -5986,6 +5993,7 @@ describe("the Tools column", () => {
       "Magic wand tool",
       "Brush tool",
       "Eraser tool",
+      "Pen tool",
       "Type tool",
       "Rectangle tool",
       "Linear gradient tool",
@@ -7277,6 +7285,224 @@ describe("a line", () => {
     const paths = pane.layers.element.querySelectorAll(".canvas-layer-thumb.shape svg path");
     expect(paths).toHaveLength(1);
     expect(paths[0].getAttribute("d")?.match(/M/g)).toHaveLength(1);
+  });
+});
+
+describe("a path", () => {
+  const PATH_LAYER: CanvasShapeLayer = {
+    kind: "shape",
+    name: "Path",
+    shape: "path",
+    x: 100,
+    y: 50,
+    width: 200,
+    height: 100,
+    color: "none",
+    opacity: 1,
+    path: "M0 0 L100 0 L100 100 Z",
+    stroke: { width: 4, color: "#ff0000", position: "center" },
+  };
+  const opened = async (layers: CanvasLayer[], size: { width: number; height: number; infinite?: boolean } = SIZE) => {
+    const setUp = setup(newCanvasHtml({ ...size, layers }, PATH), BOTH);
+    await setUp.open();
+    return setUp;
+  };
+  const press = (pane: CanvasPane, x: number, y: number, more?: PointerEventInit) => {
+    stageOf(pane)?.dispatchEvent(at("pointermove", x, y, more));
+    stageOf(pane)?.dispatchEvent(at("pointerdown", x, y, more));
+  };
+  const click = (pane: CanvasPane, x: number, y: number, more?: PointerEventInit) => {
+    press(pane, x, y, more);
+    letGo(pane, x, y);
+  };
+  const drag = (pane: CanvasPane, ...points: [number, number][]) => {
+    press(pane, ...points[0]);
+    for (const [x, y] of points.slice(1)) moveTo(x, y);
+    letGo(pane, ...(points.at(-1) as [number, number]));
+  };
+  const key = (pane: CanvasPane, name: string) =>
+    stageOf(pane)?.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  const first = (saved: string | undefined) => layersIn(saved)[0] as CanvasShapeLayer;
+  const button = (pane: CanvasPane, name: string) =>
+    [...(pane.controls?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (each) => (each.getAttribute("aria-label") ?? each.textContent) === name,
+    ) as HTMLButtonElement;
+
+  it("is drawn above the selected layer with a stroke and no color, the Pen staying picked", async () => {
+    const { pane, stage, group, deps, saved } = await opened([UNDER]);
+    pane.pickTool("pen");
+    click(pane, 20, 30);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    press(pane, 120, 30);
+    // Drawn while the press is held, and kept as it lifts.
+    expect(stage()).toHaveLength(2);
+    expect(stage()[0].querySelector("path")?.getAttribute("d")).toBe("M0 0L100 0");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    letGo(pane, 120, 30);
+    expect(first(saved())).toMatchObject({
+      ...{ name: "Path", shape: "path", x: 20, y: 30, width: 100, height: 1, path: "M0 0 L100 0", color: "none" },
+      stroke: { width: 3, color: "#000000", position: "center" },
+    });
+    drag(pane, [120, 130], [80, 130]);
+    click(pane, 20, 30);
+    expect(first(saved())).toMatchObject({ x: 20, y: 30, width: 118 });
+    expect(first(saved()).path).toMatch(/^M0 0 L.* C.* Z$/);
+    expect(layersIn(saved())).toHaveLength(2);
+    expect(stageOf(pane)?.dataset.tool).toBe("pen");
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Click to delete the point, or drag to move it");
+    click(pane, 200, 200);
+    click(pane, 250, 200);
+    expect(layersIn(saved()).map(({ name }) => name)).toEqual(["Path 2", "Path", UNDER.name]);
+  });
+
+  it("is undone and redone point by point, and drawn on after either", async () => {
+    const { pane, saved } = await opened([UNDER]);
+    pane.pickTool("pen");
+    for (const [x, y] of [
+      [20, 20],
+      [60, 20],
+      [60, 60],
+    ])
+      click(pane, x, y);
+    pane.keyEdit("undo");
+    expect(first(saved()).path).toBe("M0 0 L100 0");
+    pane.keyEdit("undo");
+    expect(layersIn(saved())).toHaveLength(1);
+    pane.keyEdit("redo");
+    expect(first(saved()).path).toBe("M0 0 L100 0");
+    click(pane, 20, 60);
+    expect(first(saved())).toMatchObject({ width: 40, height: 40, path: "M0 0 L100 0 L0 100" });
+  });
+
+  it("ends with Enter, and drops its first point with Escape or another tool", async () => {
+    const { pane, group, saved, deps } = await opened([UNDER]);
+    pane.pickTool("pen");
+    click(pane, 20, 20);
+    pane.pickTool("move");
+    pane.pickTool("pen");
+    click(pane, 60, 20);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    click(pane, 90, 20);
+    expect(first(saved())).toMatchObject({ x: 60, width: 30 });
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag for a curve from this point");
+    key(pane, "Enter");
+    moveTo(200, 200);
+    click(pane, 200, 200);
+    click(pane, 200, 240);
+    expect(layersIn(saved())).toHaveLength(3);
+  });
+
+  it("opens its points by a double-click with Move, on its line and not in its empty box", async () => {
+    const { pane } = await opened([PATH_LAYER]);
+    const twice = (x: number, y: number) => {
+      click(pane, x, y);
+      stageOf(pane)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: x, clientY: y }));
+    };
+    twice(110, 140);
+    expect(stageOf(pane)?.dataset.tool).toBe("move");
+    twice(200, 51);
+    expect(stageOf(pane)?.dataset.tool).toBe("pen");
+    expect(pane.element.querySelector(".canvas-pen-points")?.getAttribute("d")?.match(/M/g)).toHaveLength(3);
+    expect(pane.element.querySelector<HTMLElement>(".canvas-selection")?.hidden).toBe(true);
+  });
+
+  it("moves one point of a turned path and leaves the others where they are drawn", async () => {
+    const { pane, saved } = await opened([{ ...PATH_LAYER, path: "M0 0 L100 0 L100 100 L0 100 Z", rotation: 90 }]);
+    pane.pickTool("pen");
+    // Turned about 200, 100, its corners lie at 250, 0 and on around.
+    drag(pane, [250, 200], [270, 220]);
+    const places = lineOf(first(saved()) as PathLayer)?.points.map(({ x, y }) => [Math.round(x), Math.round(y)]);
+    expect(places).toEqual([
+      [250, 0],
+      [270, 220],
+      [150, 200],
+      [150, 0],
+    ]);
+    expect(first(saved()).rotation).toBe(90);
+  });
+
+  it("sets its picked point and whether it closes, and offers no side for an open one's stroke", async () => {
+    const { pane, saved } = await opened([PATH_LAYER]);
+    const point = (axis: "X" | "Y") => numberField(pane, `Point ${axis}`) as HTMLInputElement;
+    expect([point("X").disabled, button(pane, "Corner").disabled]).toEqual([true, true]);
+    pane.pickTool("pen");
+    drag(pane, [300, 50], [310, 60]);
+    expect([point("X").value, point("Y").value]).toEqual(["310", "60"]);
+    enterNumber(pane, "Point X", "300");
+    enterNumber(pane, "Point Y", "50");
+    expect(first(saved())).toMatchObject({ x: 100, y: 50, width: 200, height: 100, path: "M0 0 L100 0 L100 100 Z" });
+    button(pane, "Mirrored").click();
+    expect(button(pane, "Mirrored").getAttribute("aria-pressed")).toBe("true");
+    expect(first(saved()).path).toMatch(/C.*C.*Z$/);
+    button(pane, "Corner").click();
+    expect(button(pane, "Outside").disabled).toBe(false);
+    button(pane, "Open").click();
+    expect(first(saved()).path).toBe("M0 0 L100 0 L100 100");
+    expect([button(pane, "Outside").disabled, button(pane, "Mirrored").disabled]).toEqual([true, false]);
+  });
+
+  it("becomes a selection, one that goes around nothing excepted", async () => {
+    const { pane, group } = await opened([PATH_LAYER]);
+    button(pane, "Make Selection").click();
+    expect(group.reportReadout.mock.lastCall?.[0]).toMatch(/^Selection 200 × 100 /);
+    const straight = await opened([{ ...PATH_LAYER, height: 1, path: "M0 0 L100 0" }]);
+    button(straight.pane, "Make Selection").click();
+    expect(straight.group.reportReadout.mock.lastCall?.[0]).not.toContain("Selection");
+  });
+
+  it("loses its picked point to Delete before it goes itself", async () => {
+    const { pane, saved } = await opened([PATH_LAYER, UNDER]);
+    pane.pickTool("pen");
+    drag(pane, [300, 50], [310, 50]);
+    pane.keyEdit("delete");
+    expect(first(saved()).path).toBe("M0 0 L100 100 Z");
+    key(pane, "Escape");
+    pane.keyEdit("delete");
+    expect(layersIn(saved()).map(({ name }) => name)).toEqual([UNDER.name]);
+  });
+
+  it("keeps a mask where it lies as its points move", async () => {
+    const mask = { src: "poster.canvas/mask.png", x: 100, y: 50, width: 200, height: 100 };
+    const { pane, saved } = await opened([{ ...PATH_LAYER, mask }]);
+    pane.pickTool("pen");
+    drag(pane, [100, 50], [80, 20]);
+    expect(first(saved())).toMatchObject({ x: 80, y: 20, mask });
+  });
+
+  it("is left alone while it is locked: a press draws another", async () => {
+    const { pane, saved } = await opened([{ ...PATH_LAYER, locked: true }]);
+    pane.pickTool("pen");
+    expect(pane.element.querySelector(".canvas-pen-points")?.getAttribute("d")).toBe("");
+    click(pane, 300, 50);
+    click(pane, 320, 80);
+    expect(layersIn(saved())).toHaveLength(2);
+    expect(layersIn(saved())[1]).toMatchObject(PATH_LAYER);
+  });
+
+  it("follows a freehand drag, and evens the last one out again as Smoothing moves", async () => {
+    const { pane, saved, deps } = await opened([UNDER]);
+    pane.pickTool("pen", "freeform");
+    press(pane, 20, 100);
+    for (let x = 1; x <= 100; x++) moveTo(20 + x * 2, 100 + Math.round(20 * Math.sin(x / 6) + 2 * Math.sin(x * 2)));
+    letGo(pane, 220, 100);
+    const curves = () => first(saved()).path?.match(/C/g)?.length ?? 0;
+    const before = curves();
+    enterNumber(pane, "Smoothing", "0");
+    expect(deps.pen.get()).toEqual({ smoothing: 0 });
+    expect(curves()).toBeGreaterThan(before);
+    pane.keyEdit("undo");
+    expect(curves()).toBe(before);
+  });
+
+  it("grows an infinite canvas, and goes on where the pointer is", async () => {
+    const { pane, saved } = await opened([{ ...UNDER, x: 0, y: 0 }], { ...SIZE, infinite: true });
+    pane.pickTool("pen");
+    click(pane, -50, -40);
+    click(pane, -50, 60);
+    const line = lineOf(first(saved()) as PathLayer);
+    expect(line?.points).toHaveLength(2);
+    expect(line?.points[1]).toMatchObject({ y: (line?.points[0].y ?? 0) + 100 });
+    expect(pane.element.querySelector(".canvas-pen-line")?.getAttribute("d")).toContain("M-50 -40");
   });
 });
 

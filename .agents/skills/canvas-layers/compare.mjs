@@ -119,7 +119,7 @@ function cases() {
     over(`shape ${name}`, { kind: "shape", name, opacity: 1, ...box, color: "#e08030", ...fields });
   };
   const outlined = (position, width = 7) => ({ stroke: { width, color: "#204080", position } });
-  for (const each of SHAPES.filter((name) => name !== "line")) {
+  for (const each of SHAPES.filter((name) => name !== "line" && name !== "path")) {
     shape(each, { shape: each });
     for (const position of STROKE_POSITIONS) {
       shape(`${each} stroke ${position}`, { shape: each, ...outlined(position) });
@@ -163,6 +163,26 @@ function cases() {
   };
   for (const [name, each] of Object.entries(curved))
     for (const position of STROKE_POSITIONS) shape(`${name} wide ${position}`, { ...each, ...outlined(position, 160) });
+  // Open, closed, crossing itself, bent tightly and past its own box.
+  const paths = {
+    open: "M0 80 C20 -40 40 0 50 50 C60 100 80 120 100 20",
+    closed: "M0 50 C0 -10 60 0 100 0 L70 60 L100 100 C40 100 0 110 0 50 Z",
+    crossing: "M10 0 C90 90 100 100 60 100 C20 100 0 90 90 0 C100 60 0 60 10 0 Z",
+    looped: "M0 100 C130 0 -30 0 100 100",
+    outside: "M0 0 C-60 60 60 160 100 100 L100 0 Z",
+  };
+  for (const [name, line] of Object.entries(paths)) {
+    const drawn = { shape: "path", path: line };
+    shape(`path ${name}`, drawn);
+    for (const position of STROKE_POSITIONS) {
+      shape(`path ${name} stroke ${position}`, { ...drawn, ...outlined(position) });
+      shape(`path ${name} stroke ${position} unfilled`, { ...drawn, color: "none", ...outlined(position) });
+      shape(`path ${name} stroke ${position} turned 30`, { ...drawn, rotation: 30, ...outlined(position) });
+      shape(`path ${name} stroke ${position} turned 90`, { ...drawn, rotation: 90, ...outlined(position, 6) });
+      shape(`path ${name} wide ${position}`, { ...drawn, color: "none", ...outlined(position, 160) });
+      shape(`path ${name} broad ${position}`, { ...drawn, ...outlined(position, 40) });
+    }
+  }
   shape("polygon of 5", { shape: "polygon", sides: 5 });
   shape("star of 9", { shape: "star", points: 9, innerRadius: 70, ...outlined("center") });
   const stop = (color, opacity, place) => ({ color, opacity, place });
