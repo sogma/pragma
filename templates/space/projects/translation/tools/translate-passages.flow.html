@@ -31,7 +31,7 @@
     "typeVersion": "1.0",
     "position": {"x":302,"y":-382},
     "config": {
-      "text": "Translate the English passage into the target language and locale in the client's style guide. Follow its voice and conventions. Wherever the glossary lists a term, use its Translation, never one under Avoid. Where the passage repeats or closely matches an English passage in the translation memory, reuse that approved wording and change only what differs. Preserve the passage's meaning and formatting. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{passage}}"
+      "text": "Translate the English passage into the target language and locale in the client's style guide. Follow its voice and conventions. Wherever the glossary lists a term, use its Translation, never one under Avoid. Where the passage repeats or closely matches an English passage in the translation memory, reuse that approved wording and change only what differs. Preserve the passage's meaning and formatting. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{source}}"
     },
     "size": {"width":562,"height":248}
   },
@@ -42,24 +42,14 @@
     "config": {}
   },
   {
-    "id": "getField-1",
-    "type": "getField",
-    "position": {"x":617,"y":260},
-    "config": {
-      "field1Key": "source",
-      "fieldSlots": []
-    }
-  },
-  {
     "id": "templateVariables-1",
     "type": "templateVariables",
     "position": {"x":938,"y":185},
     "config": {
       "var1Name": "guide",
-      "var2Name": "passage",
-      "varSlots": [2,3,4],
-      "var3Name": "glossary",
-      "var4Name": "memory"
+      "var2Name": "glossary",
+      "varSlots": [2,3],
+      "var3Name": "memory"
     }
   },
   {
@@ -189,10 +179,9 @@
 ],
 "edges": [
   {"id":"e-button-1-selected_rows-forEach-1-list","source":"button-1","sourcePort":"selected_rows","target":"forEach-1","targetPort":"list"},
-  {"id":"e-forEach-1-item-getField-1-object","source":"forEach-1","sourcePort":"item","target":"getField-1","targetPort":"object"},
+  {"id":"e-forEach-1-item-templateVariables-1-object","source":"forEach-1","sourcePort":"item","target":"templateVariables-1","targetPort":"object"},
   {"id":"e-text-1-text-templateVariables-1-source","source":"text-1","sourcePort":"text","target":"templateVariables-1","targetPort":"source"},
   {"id":"e-loadNote-1-body-templateVariables-1-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-1","targetPort":"var_1"},
-  {"id":"e-getField-1-field_1-templateVariables-1-var_2","source":"getField-1","sourcePort":"field_1","target":"templateVariables-1","targetPort":"var_2"},
   {"id":"e-templateVariables-1-text-prompt-1-text","source":"templateVariables-1","sourcePort":"text","target":"prompt-1","targetPort":"text"},
   {"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},
   {"id":"e-forEach-1-item-updateRow-1-row","source":"forEach-1","sourcePort":"item","target":"updateRow-1","targetPort":"row"},
@@ -206,8 +195,8 @@
   {"id":"e-forEach-3-item-templateVariables-3-object","source":"forEach-3","sourcePort":"item","target":"templateVariables-3","targetPort":"object"},
   {"id":"e-text-3-text-templateVariables-3-source","source":"text-3","sourcePort":"text","target":"templateVariables-3","targetPort":"source"},
   {"id":"e-templateVariables-3-text-forEachEnd-3-value_1","source":"templateVariables-3","sourcePort":"text","target":"forEachEnd-3","targetPort":"value_1"},
-  {"id":"e-forEachEnd-2-list_1-templateVariables-1-var_3","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_3"},
-  {"id":"e-forEachEnd-3-list_1-templateVariables-1-var_4","source":"forEachEnd-3","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_4"}
+  {"id":"e-forEachEnd-2-list_1-templateVariables-1-var_2","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_2"},
+  {"id":"e-forEachEnd-3-list_1-templateVariables-1-var_3","source":"forEachEnd-3","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_3"}
 ],
 "viewport": {"x":35,"y":158,"zoom":0.38},
 "appModeActive": false

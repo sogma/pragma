@@ -47,23 +47,16 @@
     "type": "getField",
     "position": {"x":625,"y":480},
     "config": {
-      "field1Key": "passage",
-      "field2Key": "question",
-      "field3Key": "answer",
-      "fieldSlots": [2,3]
+      "field1Key": "answer",
+      "fieldSlots": []
     },
-    "label": "The query"
+    "label": "The answer"
   },
   {
     "id": "templateVariables-1",
     "type": "templateVariables",
     "position": {"x":950,"y":210},
-    "config": {
-      "var1Name": "passage",
-      "var2Name": "question",
-      "var3Name": "answer",
-      "varSlots": [2,3]
-    },
+    "config": {},
     "label": "Term prompt for this query"
   },
   {
@@ -118,10 +111,7 @@
     "config": {
       "var1Name": "guide",
       "var2Name": "term",
-      "var3Name": "passage",
-      "var4Name": "question",
-      "var5Name": "answer",
-      "varSlots": [2,3,4,5]
+      "varSlots": [2]
     },
     "label": "Translation prompt for this query"
   },
@@ -160,20 +150,16 @@
   {"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},
   {"id":"e-forEach-1-item-updateRow-1-row","source":"forEach-1","sourcePort":"item","target":"updateRow-1","targetPort":"row"},
   {"id":"e-button-1-path-updateRow-1-path","source":"button-1","sourcePort":"path","target":"updateRow-1","targetPort":"path"},
-  {"id":"e-getField-1-field_1-templateVariables-1-var_1","source":"getField-1","sourcePort":"field_1","target":"templateVariables-1","targetPort":"var_1"},
-  {"id":"e-getField-1-field_2-templateVariables-1-var_2","source":"getField-1","sourcePort":"field_2","target":"templateVariables-1","targetPort":"var_2"},
-  {"id":"e-getField-1-field_3-templateVariables-1-var_3","source":"getField-1","sourcePort":"field_3","target":"templateVariables-1","targetPort":"var_3"},
+  {"id":"e-forEach-1-item-templateVariables-1-object","source":"forEach-1","sourcePort":"item","target":"templateVariables-1","targetPort":"object"},
   {"id":"e-text-2-text-templateVariables-2-source","source":"text-2","sourcePort":"text","target":"templateVariables-2","targetPort":"source"},
   {"id":"e-loadNote-1-body-templateVariables-2-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-2","targetPort":"var_1"},
   {"id":"e-generateText-1-text-templateVariables-2-var_2","source":"generateText-1","sourcePort":"text","target":"templateVariables-2","targetPort":"var_2"},
-  {"id":"e-getField-1-field_1-templateVariables-2-var_3","source":"getField-1","sourcePort":"field_1","target":"templateVariables-2","targetPort":"var_3"},
-  {"id":"e-getField-1-field_2-templateVariables-2-var_4","source":"getField-1","sourcePort":"field_2","target":"templateVariables-2","targetPort":"var_4"},
-  {"id":"e-getField-1-field_3-templateVariables-2-var_5","source":"getField-1","sourcePort":"field_3","target":"templateVariables-2","targetPort":"var_5"},
+  {"id":"e-forEach-1-item-templateVariables-2-object","source":"forEach-1","sourcePort":"item","target":"templateVariables-2","targetPort":"object"},
   {"id":"e-templateVariables-2-text-prompt-2-text","source":"templateVariables-2","sourcePort":"text","target":"prompt-2","targetPort":"text"},
   {"id":"e-prompt-2-prompt-generateText-2-prompt","source":"prompt-2","sourcePort":"prompt","target":"generateText-2","targetPort":"prompt"},
   {"id":"e-generateText-1-text-addRow-1-source","source":"generateText-1","sourcePort":"text","target":"addRow-1","targetPort":"source"},
   {"id":"e-generateText-2-text-addRow-1-translation","source":"generateText-2","sourcePort":"text","target":"addRow-1","targetPort":"translation"},
-  {"id":"e-getField-1-field_3-addRow-1-note","source":"getField-1","sourcePort":"field_3","target":"addRow-1","targetPort":"note"},
+  {"id":"e-getField-1-field_1-addRow-1-note","source":"getField-1","sourcePort":"field_1","target":"addRow-1","targetPort":"note"},
   {"id":"e-addRow-1-path-updateRow-1-added_to","source":"addRow-1","sourcePort":"path","target":"updateRow-1","targetPort":"added_to"}
 ],
 "viewport": {"x":35,"y":158,"zoom":0.33}
