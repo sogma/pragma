@@ -212,7 +212,7 @@ import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
-import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles } from "../../lib/lutStage.ts";
+import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
 import { followBox } from "../../lib/maskFollow.ts";
 import {
   flatMask,
@@ -1059,10 +1059,13 @@ export function createCanvasPane(
   const textInk = createCanvasTextInk(deps.fetchTextOutlines, textMeasured);
   // The SVG filters that strokes and adjustments name.
   const filters = el("div", "canvas-filters");
-  const filmStage = createFilmStage((look) => {
-    const read = cubeOf(look);
-    return typeof read === "object" && "lut" in read ? read.lut : undefined;
-  });
+  const filmStage = createFilmStage(
+    (look) => {
+      const read = cubeOf(look);
+      return typeof read === "object" && "lut" in read ? read.lut : undefined;
+    },
+    () => dragging,
+  );
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
   // A mask's picture is no part of the box, so a LUT over a masked layer
   // hears of a new one by this attribute.
@@ -1258,7 +1261,7 @@ export function createCanvasPane(
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
     showSelectionName();
     moveDotGrid(element, next);
-    box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
+    viewport.classList.toggle("canvas-viewport-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
@@ -5819,7 +5822,7 @@ export function createCanvasPane(
         change: (levels) => edits.change({ levels }),
         cancel: () => drawStage(),
       });
-      const sampler = lutStage.sampler(editor.sample);
+      const sampler = lutStage.sampler((image) => editor.sample(samplePixels(image)));
       if (sampler) {
         sampler.element.className = "canvas-levels-sample";
         editor.element.append(sampler.element);
@@ -6075,8 +6078,26 @@ export function createCanvasPane(
   function copyStage() {
     const { width, height } = canvasSize();
     if (!format || !width || !height) return;
-    const scope = { layers: staged, path: [] };
-    const root = copyBeneath(scope, format.stackPositions(staged), Number.POSITIVE_INFINITY, width, height);
+    // Sample a finished backdrop as pixels. Cloning its drawable children
+    // would run every lower adjustment again for the navigator and scopes.
+    // Walk only the branches leading to one, including masked groups.
+    function snapshot(item: Element): HTMLElement {
+      if (item instanceof HTMLCanvasElement && item.hasAttribute("data-backdrop")) {
+        const bitmap = el("canvas", item.className);
+        bitmap.width = item.width;
+        bitmap.height = item.height;
+        if (item.width && item.height) bitmap.getContext("2d")?.drawImage(item, 0, 0);
+        return bitmap;
+      }
+      const nested = item.querySelector("canvas[data-backdrop]");
+      const copy = item.cloneNode(!nested) as HTMLElement;
+      if (nested) copy.append(...Array.from(item.children, snapshot));
+      else copyPaintings(item, copy);
+      copy.removeAttribute("contenteditable");
+      copy.classList.remove("editing");
+      return copy;
+    }
+    const root = stageCopy(Array.from(box.children, snapshot), width, height);
     return { root, area: reach ?? { x: 0, y: 0, width, height } };
   }
 

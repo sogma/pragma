@@ -23,8 +23,9 @@ interface Picture {
 // The stage keeps a bounded preview. The full layer still determines the
 // pitch, and the server works through the original pixels in tiles.
 const MAX_PIXELS = 2048 * 2048;
-function previewScale(width: number, height: number) {
-  return Math.min(1, 8192 / Math.max(width, height), Math.sqrt(MAX_PIXELS / (width * height)));
+const DRAG_PIXELS = 512 * 512;
+function previewScale(width: number, height: number, limit = MAX_PIXELS) {
+  return Math.min(1, 8192 / Math.max(width, height), Math.sqrt(limit / (width * height)));
 }
 
 function filmIndex(looks: readonly LayerAdjustment[]) {
@@ -74,10 +75,11 @@ function adjust(
   context.putImageData(pixels, 0, 0);
 }
 
-export function createFilmStage(cube: Cube) {
+export function createFilmStage(cube: Cube, dragging: () => boolean) {
   const pictures = new Map<string, Picture>();
   const used = new Set<string>();
   let renderer: FilmRenderer | undefined;
+  let drawn = 0;
   let sample: HTMLCanvasElement | undefined;
   let selected: string | undefined;
   let center = { x: 0.5, y: 0.5 };
@@ -143,6 +145,7 @@ export function createFilmStage(cube: Cube) {
     picture.finish?.(picture.output);
     picture.settings = settings;
     if (picture.index !== undefined) picture.output.dataset.drawn = settings;
+    if (picture.backdrop) picture.output.dataset.drawn = String(++drawn);
   }
 
   function draw(key: string, layer: CanvasImageLayer, img: HTMLImageElement, format: Format) {
@@ -167,7 +170,7 @@ export function createFilmStage(cube: Cube) {
         const input = el("canvas");
         input.width = Math.max(1, Math.round(width * scale));
         input.height = Math.max(1, Math.round(height * scale));
-        const context = input.getContext("2d", { willReadFrequently: true });
+        const context = input.getContext("2d");
         if (!context) return;
         context.drawImage(img, 0, 0, input.width, input.height);
         const frame = { x: 0, y: 0, width, height, scale };
@@ -195,19 +198,24 @@ export function createFilmStage(cube: Cube) {
   // a grain drag never feeds last frame's Film back into its own input.
   function backdrop(key: string, width: number, height: number, film: LayerFilm) {
     used.add(key);
-    const scale = previewScale(width, height);
-    const frame = { x: 0, y: 0, width, height, scale };
+    const full = previewScale(width, height);
+    const draft = previewScale(width, height, DRAG_PIXELS);
     const backdrop = { film };
+    let scale = full;
     return {
-      scale,
+      scale() {
+        scale = dragging() ? draft : full;
+        return scale;
+      },
       paint(output: HTMLCanvasElement, primary: boolean) {
+        const frame = { x: 0, y: 0, width, height, scale };
         const input = el("canvas");
         input.width = output.width;
         input.height = output.height;
-        const context = input.getContext("2d", { willReadFrequently: true });
+        const context = input.getContext("2d");
         if (!context) return;
         context.drawImage(output, 0, 0);
-        const picture = { input, output, frame, backdrop };
+        const picture = { input, output, frame, backdrop: primary ? backdrop : undefined };
         paint(picture, backdrop.film);
         if (primary) {
           pictures.set(key, picture);

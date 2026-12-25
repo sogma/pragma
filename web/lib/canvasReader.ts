@@ -2,7 +2,7 @@
 // pixels small, the part of it on screen, and the color at a point. Each is
 // followed only while something listens.
 import { el } from "./dom.ts";
-import type { LutStage, StageSampler } from "./lutStage.ts";
+import { type LutStage, type StageSampler, samplePixels } from "./lutStage.ts";
 
 interface Point {
   x: number;
@@ -17,7 +17,8 @@ export interface CanvasArea extends Point {
 
 /** The canvas small, in sRGB: empty pixels if the browser refused the read. */
 export interface CanvasSample {
-  pixels: Uint8ClampedArray;
+  bitmap: HTMLCanvasElement | undefined;
+  readonly pixels: Uint8ClampedArray;
   width: number;
   height: number;
   /** What it covers: the canvas, or more while a layer is dragged past an
@@ -136,28 +137,66 @@ export function createCanvasReader(source: CanvasReaderSource) {
   }
 
   // Also hears an image or a font that lands in the copy after its first paint.
-  function sampled(pixels: Uint8ClampedArray): void {
+  function sampled(image: HTMLCanvasElement | undefined): void {
     painting = false;
     if (!sampler || !reading()) return;
-    const { width, height } = sampler.element;
-    latest = { pixels, width, height, area };
-    for (const listener of samples) listener(latest);
+    if (samples.size) {
+      latest = snapshot(image, sampler.element.width, sampler.element.height);
+      for (const listener of samples) listener(latest);
+    }
     tellColor();
     if (stale) changed();
   }
 
-  const changes = new MutationObserver(changed);
+  // A color probe can clear the sampler before a scope opens. Keep a
+  // GPU snapshot so Navigator alone never has to read the pixels back.
+  function snapshot(image: HTMLCanvasElement | undefined, width: number, height: number): CanvasSample {
+    let bitmap: HTMLCanvasElement | undefined;
+    if (image) {
+      bitmap = el("canvas");
+      bitmap.width = width;
+      bitmap.height = height;
+      bitmap.getContext("2d")?.drawImage(image, 0, 0);
+    }
+    let pixels: Uint8ClampedArray | undefined;
+    return {
+      bitmap,
+      width,
+      height,
+      area,
+      get pixels() {
+        pixels ??= samplePixels(bitmap);
+        return pixels;
+      },
+    };
+  }
+
+  // A backdrop's nested drawables are inputs. Sample its finished bitmap
+  // when the outer canvas signals a paint, never a half-built copy.
+  const changes = new MutationObserver((records) => {
+    const visible = records.some(({ target, attributeName }) => {
+      const item = target instanceof Element ? target : target.parentElement;
+      const backdrop = item?.closest("canvas[data-backdrop]");
+      if (!backdrop) return true;
+      return (
+        target === backdrop &&
+        attributeName === "data-drawn" &&
+        !backdrop.parentElement?.closest("canvas[data-backdrop]")
+      );
+    });
+    if (visible) changed();
+  });
 
   function follow(): void {
     changes.disconnect();
     if (reading() || views.size) {
       changes.observe(box, { subtree: true, childList: true, attributes: true, characterData: true });
     }
+    if (!samples.size) latest = undefined;
     if (reading()) return;
     window.clearTimeout(timer);
     timer = 0;
     painting = stale = false;
-    latest = undefined;
     sampler?.element.remove();
     sampler?.element.replaceChildren();
   }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { grayLut } from "../../../src/protocol/looks.ts";
 
 // jsdom draws no HTML in a canvas: these stand in for a browser that does,
 // with a GPU or without one.
@@ -46,6 +47,47 @@ describe("whether the stage draws a LUT file's look", () => {
   });
 });
 
+it("on zoom redraws from the first resized LUT, or from the bottom for a pending mask change", async () => {
+  undo = drawingBrowser(true);
+  const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+  const box = document.createElement("ol");
+  let zoom = 1;
+  const stage = createLutStage(box, () => zoom);
+  const copied: string[] = [];
+  const layer = (key: string) => ({
+    key,
+    item: box.appendChild(document.createElement("li")),
+    width: 100,
+    height: 80,
+    beneath() {
+      copied.push(key);
+      return document.createElement("ol");
+    },
+  });
+  const film = (key: string) => ({ ...layer(key), scale: () => 1, paint: vi.fn() });
+  const under = film("under");
+  const lut = { ...layer("lut"), lut: grayLut([1, 0, 0], 2) };
+  stage.draw([under, lut, film("over")]);
+  expect(copied.splice(0)).toEqual(["under", "lut", "over"]);
+  zoom = 1.001;
+  stage.rescale();
+  expect(copied).toEqual([]);
+  zoom = 2;
+  stage.rescale();
+  expect(copied.splice(0)).toEqual(["lut", "over"]);
+  expect(under.item.querySelector("canvas")?.width).toBe(100);
+  expect(lut.item.querySelector("canvas")?.width).toBe(200);
+  box.dataset.masks = "1";
+  stage.rescale();
+  expect(copied.splice(0)).toEqual(["under", "lut", "over"]);
+  box.dataset.masks = "2";
+  await Promise.resolve();
+  stage.rescale();
+  await new Promise<number>(requestAnimationFrame);
+  expect(copied).toEqual(["under", "lut", "over"]);
+  stage.dispose();
+});
+
 describe("sampling the input to an adjustment", () => {
   it("offers no sampler where a canvas cannot draw HTML", async () => {
     const { createLutStage } = await import("../../../web/lib/lutStage.ts");
@@ -56,10 +98,10 @@ describe("sampling the input to an adjustment", () => {
 
   it("reads a bounded copy without WebGL, and clears the sample on a refused read", async () => {
     undo = drawingBrowser(false);
-    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const { createLutStage, samplePixels } = await import("../../../web/lib/lutStage.ts");
     const stage = createLutStage(document.createElement("ol"), () => 4);
     const sample = vi.fn();
-    const sampler = stage.sampler(sample);
+    const sampler = stage.sampler((image) => sample(samplePixels(image)));
     if (!sampler) throw new Error("No sampler");
     const { element } = sampler;
     const pixels = new Uint8ClampedArray([12, 34, 56, 255]);

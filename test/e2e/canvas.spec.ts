@@ -16,6 +16,7 @@ import {
   newCanvasHtml,
   parseCanvasFile,
 } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { canvasPinLayers, loadCanvasConfig } from "../../src/protocol/loadCanvasNode.ts";
@@ -1911,6 +1912,111 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   await page.reload();
   await expect.poll(async () => (await seen())[1][0]).toBeGreaterThan(110);
   expectNear(await seen(), png, "the reopened composite");
+});
+
+test("zoom reuses Film and the Navigator picture, then an edit draws Film once for both", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/zoom.canvas.html`;
+  const width = 256;
+  const height = 192;
+  await put(root, `${folder}/light.png`, await solid("#ffffff", width / 2, height));
+  await put(root, `${folder}/dark.png`, await solid("#505050", width, height));
+  const film = { ...DEFAULT_FILM, grainOff: true, bloomOff: true };
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Film", filter: "film", film, opacity: 1 },
+    { name: "Light", src: "light.png", x: width / 2, y: 0, opacity: 1 },
+    { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  await page.clock.install();
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, layers.length);
+  const rows = await canvasPanels(page);
+  const navigator = page.locator(".canvas-navigator-picture");
+  const red = () =>
+    navigator.evaluate((canvas: HTMLCanvasElement) => canvas.getContext("2d")?.getImageData(118, 96, 1, 1).data[0]);
+  const zoom = async (percent: number) => {
+    const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+    await field.fill(String(percent));
+    await field.press("Enter");
+    await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", String(percent / 100));
+  };
+  await zoom(125);
+  await expect.poll(red).toBeGreaterThan(110);
+  await page.clock.runFor(400);
+
+  // Count writes to the actual Film output, including any second rendering
+  // in a sampled copy. Copying the finished bitmap needs no backdrop.
+  const calls = await page.evaluateHandle(() => {
+    const count = { film: 0, samples: 0 };
+    const context = CanvasRenderingContext2D.prototype;
+    context.drawImage = new Proxy(context.drawImage, {
+      apply(draw, target: CanvasRenderingContext2D, args) {
+        if (target.canvas.matches(".canvas-film-layer[data-backdrop]")) count.film++;
+        return Reflect.apply(draw, target, args);
+      },
+    });
+    const canvas = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint(): void };
+    const paint = canvas.requestPaint;
+    canvas.requestPaint = function () {
+      if (this.matches(".canvas-sample")) count.samples++;
+      paint.call(this);
+    };
+    return count;
+  });
+  await zoom(175);
+  await zoom(400);
+  expect(await calls.jsonValue()).toEqual({ film: 0, samples: 0 });
+  // Cross the pixelated-view threshold and run past the zoom debounce.
+  await page.clock.runFor(400);
+  expect(await calls.jsonValue()).toEqual({ film: 0, samples: 0 });
+  await rows.getByRole("button", { name: "Hide Light" }).click();
+  await expect.poll(red).toBe(80);
+  await page.clock.runFor(400);
+  const { film: draws, samples } = await calls.jsonValue();
+  expect(draws).toBe(1);
+  expect(samples).toBeGreaterThan(0);
+});
+
+test("Film uses a smaller backdrop during a layer drag and restores detail at the new position", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/drag.canvas.html`;
+  const width = 800;
+  const height = 400;
+  await put(root, `${folder}/light.png`, await solid("#ffffff", width / 2, height));
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },
+    { name: "Light", src: "light.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const film = box.locator(".canvas-film-layer");
+  const image = () =>
+    film.evaluate((canvas: HTMLCanvasElement) => {
+      const alpha = (x: number) => canvas.getContext("2d")?.getImageData(canvas.width * x, 50, 1, 1).data[3];
+      return [canvas.width, alpha(0.25), alpha(0.75)];
+    });
+  await expect.poll(image).toEqual([width, 255, 0]);
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  await page.mouse.move(at.x + at.width / 4, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + (3 * at.width) / 4, at.y + at.height / 2, { steps: 4 });
+  await expect.poll(image).toEqual([expect.any(Number), 0, 255]);
+  expect((await image())[0]).toBeLessThan(width);
+  await page.mouse.up();
+  await expect.poll(image).toEqual([width, 0, 255]);
 });
 
 test("draws blurs alike in the editor, from disk and as its PNG, one keeping its edges opaque to the canvas's border", async ({

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCanvasReader } from "../../../web/lib/canvasReader.ts";
+import { type CanvasSample, createCanvasReader } from "../../../web/lib/canvasReader.ts";
 import type { LutStage } from "../../../web/lib/lutStage.ts";
 
 beforeEach(() => {
@@ -8,6 +8,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -23,12 +24,12 @@ function setup({ reads = true } = {}) {
   stage.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
   const view = { x: 0, y: 0, zoom: 1 };
   const element = Object.assign(document.createElement("canvas"), { width: 100, height: 50 });
-  let paint = () => {};
+  let paint = (_image?: HTMLCanvasElement) => {};
   const draw = vi.fn();
   // The pixel's place as its color, so a test sees which one was read.
   const pixel = vi.fn((x: number, y: number): Uint8ClampedArray | undefined => new Uint8ClampedArray([x, y, 0, 255]));
   const sampler = ((onSample) => {
-    paint = () => onSample(new Uint8ClampedArray(4));
+    paint = (image) => onSample(image);
     return reads ? { element, draw, pixel } : undefined;
   }) as LutStage["sampler"];
   const area = { x: 0, y: 0, width: 100, height: 50 };
@@ -54,10 +55,32 @@ function setup({ reads = true } = {}) {
     await Promise.resolve();
   };
   const ring = () => stage.querySelector<HTMLElement>(".canvas-probe");
-  return { ...made, stage, element, paint: () => paint(), draw, pixel, area, copy, panTo, view, point, change, ring };
+  return { ...made, stage, element, paint, draw, pixel, area, copy, panTo, view, point, change, ring };
 }
 
 describe("a canvas's pixels", () => {
+  it("keeps a snapshot for Navigator and reads it only once when a scope needs it", () => {
+    const { reader, element, paint } = setup();
+    const data = new Uint8ClampedArray([20, 40, 60, 255]);
+    const getImageData = vi.fn(() => ({ data }));
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      getImageData,
+    } as unknown as CanvasRenderingContext2D);
+    const heard = vi.fn<(sample: CanvasSample) => void>();
+    reader.onSample(heard);
+    vi.runAllTimers();
+    paint(element);
+    const sample = heard.mock.calls[0][0];
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(element, 0, 0);
+    expect(sample.bitmap).not.toBe(element);
+    expect(getImageData).not.toHaveBeenCalled();
+    expect(sample.pixels).toBe(data);
+    expect(sample.pixels).toBe(data);
+    expect(getImageData).toHaveBeenCalledTimes(1);
+  });
+
   it("are read only while something listens", async () => {
     const { reader, copy, change, element, paint } = setup();
     await change();

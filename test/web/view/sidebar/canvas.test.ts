@@ -122,6 +122,7 @@ const openCanvas = (path: string, reader?: CanvasReader, layers = reader && fake
 });
 
 const SAMPLE: CanvasSample = {
+  bitmap: document.createElement("canvas"),
   pixels: new Uint8ClampedArray([1, 2, 3, 255]),
   width: 1,
   height: 1,
@@ -302,6 +303,21 @@ describe("the Canvas view", () => {
     const { tell } = setup();
     tell.sample({ ...SAMPLE, pixels: new Uint8ClampedArray() });
     expect(drawn().at(-1)).toEqual(["histogram", false]);
+  });
+
+  it("draws Navigator without reading the pixels until Scopes opens", () => {
+    const { button, tell } = setup();
+    button("Scopes").click();
+    const read = vi.fn(() => SAMPLE.pixels);
+    tell.sample({
+      ...SAMPLE,
+      get pixels() {
+        return read();
+      },
+    });
+    expect(read).not.toHaveBeenCalled();
+    button("Scopes").click();
+    expect(read).toHaveBeenCalled();
   });
 
   it("frames the part on screen, cut to the canvas", () => {

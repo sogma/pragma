@@ -71,7 +71,7 @@
 }
 
 .canvas-layer-adjustment-glyph.film {
-  mask-image: var(--icon-camera);
+  mask-image: var(--icon-film);
 }
 
 .canvas-layer-thumb.text {

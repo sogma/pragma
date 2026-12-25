@@ -40,7 +40,7 @@ export const LOOKS = [
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
   { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
-  { filter: "film", label: "Film", glyph: "var(--icon-camera)", group: "looks" },
+  { filter: "film", label: "Film", glyph: "var(--icon-film)", group: "looks" },
   { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
 ] as const;
 export const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];

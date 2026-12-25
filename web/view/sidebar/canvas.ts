@@ -114,11 +114,11 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
 
   function drawNavigator(): void {
     if (!sample) return;
-    const { pixels, width, height, area } = sample;
+    const { bitmap, width, height, area } = sample;
     map.style.setProperty("--canvas-ratio", String(area.width / area.height));
     picture.width = width;
     picture.height = height;
-    if (pixels.length) picture.getContext("2d")?.putImageData(new ImageData(pixels.slice(), width, height), 0, 0);
+    if (bitmap) picture.getContext("2d")?.drawImage(bitmap, 0, 0);
     placeFrame();
   }
 

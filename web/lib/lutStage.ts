@@ -53,7 +53,7 @@ export type BackdropDraw = {
   /** A fresh copy of what lies beneath it, as a layer list holding the
    * SVG filters its layers name. */
   beneath(): HTMLElement;
-} & ({ lut: Lut } | { scale: number; paint(canvas: HTMLCanvasElement, primary: boolean): void });
+} & ({ lut: Lut } | { scale(): number; paint(canvas: HTMLCanvasElement, primary: boolean): void });
 
 export interface StageSampler {
   element: HTMLCanvasElement;
@@ -63,6 +63,19 @@ export interface StageSampler {
   pixel(x: number, y: number): Uint8ClampedArray | undefined;
 }
 
+/** Only histogram and scope measurements need a CPU read of the sample. */
+export function samplePixels(image: HTMLCanvasElement | undefined): Uint8ClampedArray {
+  try {
+    const context = image?.getContext("2d");
+    if (image && context) return context.getImageData(0, 0, image.width, image.height).data;
+  } catch {
+    // The browser can display an image but refuse access to its pixels.
+  }
+  return new Uint8ClampedArray();
+}
+
+type OnSample = (image: HTMLCanvasElement | undefined) => void;
+
 export interface LutStage {
   /** Draws these, lowest first, once the stage is built. */
   draw(draws: readonly BackdropDraw[]): void;
@@ -70,8 +83,8 @@ export interface LutStage {
   needsCopy(key: string): boolean;
   /** Draws them again at the screen pixels a canvas pixel spans now. */
   rescale(): void;
-  /** The input to an adjustment in sRGB, empty if the browser refused the read. */
-  sampler(onSample: (pixels: Uint8ClampedArray) => void): StageSampler | undefined;
+  /** The image is reused by the next paint or color probe. */
+  sampler(onSample: OnSample): StageSampler | undefined;
   dispose(): void;
 }
 
@@ -137,6 +150,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     const looked = renderer.draw(canvas, canvas.width, canvas.height, draw.lut);
     context.clearRect(0, 0, canvas.width, canvas.height);
     if (looked) context.drawImage(looked, 0, 0);
+    if (canvas.parentElement === draw.item) canvas.dataset.drawn = String(++serial);
   }
 
   function watch(canvas: PaintedCanvas): void {
@@ -158,6 +172,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   }
 
   function fill(canvas: PaintedCanvas, draw: BackdropDraw): void {
+    if ("scale" in draw) sized(canvas, draw.width, draw.height, draw.scale());
     mount(canvas, draw.beneath());
     watch(canvas);
   }
@@ -183,32 +198,33 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     width: number,
     height: number,
     by = Math.min(scale(), Math.sqrt(MAX_PIXELS / (width * height))),
-  ): void {
+  ): boolean {
     const across = Math.max(1, Math.round(width * by));
     const down = Math.max(1, Math.round(height * by));
+    if (canvas.width === across && canvas.height === down) return false;
     if (canvas.width !== across) canvas.width = across;
     if (canvas.height !== down) canvas.height = down;
+    return true;
   }
 
-  function sampler(onSample: (pixels: Uint8ClampedArray) => void): StageSampler | undefined {
+  function sampler(onSample: OnSample): StageSampler | undefined {
     if (!drawsHtml()) return;
     const element = drawable();
-    const contextOf = () => element.getContext("2d", { willReadFrequently: true }) as ElementDrawing | null;
+    const contextOf = () => element.getContext("2d") as ElementDrawing | null;
     let full = { width: 0, height: 0 };
     element.addEventListener("paint", () => {
       const context = contextOf();
       const root = element.firstElementChild;
       if (!context || !root) return;
       const { width, height } = element;
-      let pixels: Uint8ClampedArray;
       try {
         context.reset();
         context.drawElementImage(root, 0, 0, width, height);
-        pixels = context.getImageData(0, 0, width, height).data;
       } catch {
-        pixels = new Uint8ClampedArray();
+        onSample(undefined);
+        return;
       }
-      onSample(pixels);
+      onSample(element);
     });
     return {
       element,
@@ -237,13 +253,21 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     };
   }
 
-  // Lowest first, so a copy of a lower layer's canvas holds what it drew.
+  function cancelFrame(): void {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  }
+
+  // Film keeps its pixel size through zoom. Start at the first resized LUT
+  // unless a change to the artwork, including a painted mask, is pending.
   function fillAll(resize: boolean): void {
+    let redraw = !resize || !!frame || changed(observer.takeRecords());
+    cancelFrame();
     for (const draw of draws) {
       const canvas = canvases.get(draw.key);
       if (!canvas) continue;
-      if (resize && "lut" in draw) sized(canvas, draw.width, draw.height);
-      fill(canvas, draw);
+      if (resize && "lut" in draw && sized(canvas, draw.width, draw.height)) redraw = true;
+      if (redraw) fill(canvas, draw);
     }
     observer.takeRecords();
   }
@@ -252,24 +276,26 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   // every copy is made again on the next frame. Changes to the copies
   // themselves are this stage's own.
   const observer = new MutationObserver((records) => {
-    if (frame || records.every((record) => insideCopy(record.target))) return;
+    if (frame || !changed(records)) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       fillAll(false);
     });
   });
+  const changed = (records: MutationRecord[]) => records.some((record) => !insideCopy(record.target));
   const insideCopy = (node: Node) =>
     (node instanceof Element ? node : node.parentElement)?.closest("canvas[data-backdrop]") !== null;
 
   return {
     draw(next) {
+      cancelFrame();
       draws = next;
       byKey = new Map(next.map((draw) => [draw.key, draw]));
       const kept = new Map<string, PaintedCanvas>();
       for (const draw of next) {
         const held = canvases.get(draw.key);
         const canvas = held && held.classList.contains("canvas-lut") === "lut" in draw ? held : made(draw);
-        sized(canvas, draw.width, draw.height, "scale" in draw ? draw.scale : undefined);
+        if ("lut" in draw) sized(canvas, draw.width, draw.height);
         draw.item.append(canvas);
         fill(canvas, draw);
         kept.set(draw.key, canvas);
@@ -284,7 +310,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     sampler,
     dispose() {
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      cancelFrame();
       renderer?.dispose();
       canvases.clear();
     },

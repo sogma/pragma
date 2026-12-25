@@ -62,7 +62,7 @@ function* sweep(from: Float32Array, to: Float32Array, width: number, height: num
   }
 }
 
-function boxes(radius: number): number[] {
+export function filmBoxes(radius: number): number[] {
   const r = (Math.sqrt(1 + 4 * radius * radius) - 1) / 2;
   return [1 / 6, 1 / 2, 5 / 6].map((f) => Math.floor(r + f));
 }
@@ -126,16 +126,16 @@ function* scatter(light: Float32Array, grid: LightGrid, radius: number, threshol
   const broad = emission.slice(),
     narrow = emission.slice(),
     spare = new Float32Array(light.length);
-  yield* blur(broad, spare, width, height, boxes((radius * 1.58) / step));
+  yield* blur(broad, spare, width, height, filmBoxes((radius * 1.58) / step));
   if (light.length >= SLICE) yield;
-  yield* blur(narrow, spare, width, height, boxes((radius * 0.44) / step));
+  yield* blur(narrow, spare, width, height, filmBoxes((radius * 0.44) / step));
   for (let i = 0; i < light.length; i++) {
     narrow[i] = Math.max(0, 0.65 * narrow[i] + 0.35 * broad[i] - emission[i]);
   }
   return { radius, threshold, map: narrow };
 }
 
-function noiseTile(seed: number) {
+export function filmNoise(seed: number) {
   let state = seed;
   const random = () => {
     state = (Math.imul(1664525, state) + 1013904223) | 0;
@@ -146,10 +146,8 @@ function noiseTile(seed: number) {
   return { seed, map };
 }
 
-// Only the seed changes the texture. Keep this cache on the picture being
-// edited so a drag changes uniforms without rebuilding or uploading maps.
-export function createFilmSource(
-  pixels: Bytes,
+export function filmParameters(
+  film: LayerFilm,
   width: number,
   height: number,
   frame: FilmFrame = { x: 0, y: 0, width, height },
@@ -162,21 +160,51 @@ export function createFilmSource(
   const left = ((x % step) + step) % step,
     top = ((y % step) + step) % step;
   const grid = { step, left, top, width: Math.ceil((left + width) / step), height: Math.ceil((top + height) / step) };
-  const soft = boxes(Math.min(MAX_SOFTNESS, Math.max(1, edge / 1024)) * scale);
-  let noise: ReturnType<typeof noiseTile> | undefined;
+  const soft = filmBoxes(Math.min(MAX_SOFTNESS, Math.max(1, edge / 1024)) * scale);
+  const pitch = FILM_SCALE[film.format];
+  const amp = film.grainOff ? 0 : film.grain * 0.17 * pitch ** 0.28;
+  const red = film.halationOff ? 0 : film.halation / 100;
+  const strength = film.bloomOff ? 0 : film.bloom * 2.2;
+  const softness = film.softnessOff ? 0 : film.softness / 100;
+  const tint = Number.parseInt(film.tint.slice(1), 16);
+  const radius = film.radius * pitch * scale,
+    bloomRadius = film.bloomRadius * pitch * scale;
+  return {
+    width,
+    height,
+    x,
+    y,
+    grid,
+    soft,
+    amp,
+    softness,
+    strength,
+    red,
+    radius,
+    bloomRadius,
+    size: pitch * Math.max(0.5, edge / 1536) * 1.32 * film.size * scale,
+    roughness: film.roughness * 0.0075,
+    chroma: film.chroma * 0.009,
+    tint: [red * (tint >> 16) * 2.52, red * ((tint >> 8) & 255) * 2.52, red * (tint & 255) * 2.52],
+  };
+}
+
+// Only the seed changes the texture. Keep this cache on the picture being
+// edited so a drag changes uniforms without rebuilding or uploading maps.
+export function createFilmSource(
+  pixels: Bytes,
+  width: number,
+  height: number,
+  frame: FilmFrame = { x: 0, y: 0, width, height },
+) {
+  let noise: ReturnType<typeof filmNoise> | undefined;
   let light: Float32Array | undefined;
   let halo: Scatter | undefined;
   let glow: Scatter | undefined;
   return function* prepare(film: LayerFilm) {
-    const pitch = FILM_SCALE[film.format];
-    const amp = film.grainOff ? 0 : film.grain * 0.17 * pitch ** 0.28;
-    const red = film.halationOff ? 0 : film.halation / 100;
-    const strength = film.bloomOff ? 0 : film.bloom * 2.2;
-    const softness = film.softnessOff ? 0 : film.softness / 100;
-    const tint = Number.parseInt(film.tint.slice(1), 16);
-    const radius = film.radius * pitch * scale,
-      bloomRadius = film.bloomRadius * pitch * scale;
-    if (amp && noise?.seed !== film.seed) noise = noiseTile(film.seed);
+    const params = filmParameters(film, width, height, frame);
+    const { amp, grid, red, strength, radius, bloomRadius } = params;
+    if (amp && noise?.seed !== film.seed) noise = filmNoise(film.seed);
     if ((red || strength) && !light) light = yield* emit(pixels, width, height, grid);
     if (light && red && (halo?.radius !== radius || halo.threshold !== film.threshold)) {
       halo = yield* scatter(light, grid, radius, film.threshold);
@@ -185,23 +213,11 @@ export function createFilmSource(
       glow = yield* scatter(light, grid, bloomRadius, film.bloomThreshold);
     }
     return {
+      ...params,
       pixels,
-      width,
-      height,
-      x,
-      y,
-      grid,
-      soft,
-      amp,
-      softness,
-      strength,
       noise: amp ? noise : undefined,
       halo: red ? halo?.map : undefined,
       glow: strength ? glow?.map : undefined,
-      size: pitch * Math.max(0.5, edge / 1536) * 1.32 * film.size * scale,
-      roughness: film.roughness * 0.0075,
-      chroma: film.chroma * 0.009,
-      tint: [red * (tint >> 16) * 2.52, red * ((tint >> 8) & 255) * 2.52, red * (tint & 255) * 2.52],
     };
   };
 }

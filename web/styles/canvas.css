@@ -29,6 +29,21 @@
   transform-origin: 0 0;
 }
 
+/* Inheriting the grid, overlay positions or grabbing cursor makes the
+   browser repaint the HTML inside each adjustment on a pan or zoom. */
+.editor-canvas .canvas-box,
+.editor-canvas .canvas-sample {
+  --canvas-zoom: initial;
+  --dot-x: initial;
+  --dot-y: initial;
+  --dot-step: initial;
+  --dot-fade: initial;
+}
+
+.editor-canvas canvas[layoutsubtree] {
+  cursor: auto;
+}
+
 /* The clear parts' checker, behind the canvas: the canvas's own
    background would be part of what an adjustment filters.
 
@@ -103,7 +118,7 @@
   pointer-events: none;
 }
 
-.canvas-box-pixels + .canvas-proof {
+.canvas-viewport-pixels > .canvas-proof {
   image-rendering: pixelated;
 }
 
