@@ -3786,3 +3786,42 @@ test("a generative fill covers a stroke just painted, takes a stroke itself, and
   await expect.poll(text).toBe(written);
   await expect.poll(files).toEqual([]);
 });
+
+test("Compare splits the canvas at a line: without the selected layer before it, with it after", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  // Either side of the middle, both on the green square.
+  const sides = [
+    [0.35, 0.325],
+    [0.65, 0.325],
+  ] as const;
+  await inEditor(page, canvasPath, sides);
+  const written = await fileText(root, canvasPath)();
+  await canvasPanels(page);
+  const box = page.locator(".canvas-side:not(.canvas-original) > .canvas-box");
+  const shown = async () => sample(await box.screenshot(), sides);
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+
+  await compare.click();
+  await loaded(page, ".canvas-original img");
+  expectNear(await shown(), [RED, HALF_GREEN_ON_RED], "the split canvas");
+
+  // Past the square, all of it is on the side without it.
+  const grip = await page.locator(".canvas-compare-grip").boundingBox();
+  const drawn = await box.boundingBox();
+  if (!grip || !drawn) throw new Error("no line");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(drawn.x + drawn.width * 0.9, grip.y, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByRole("slider", { name: "Compare line" })).toHaveAttribute("aria-valuenow", "90");
+  expectNear(await shown(), [RED, RED], "the original");
+
+  await compare.click();
+  expectNear(await shown(), [HALF_GREEN_ON_RED, HALF_GREEN_ON_RED], "the canvas after");
+  expect(await fileText(root, canvasPath)()).toBe(written);
+});

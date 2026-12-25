@@ -83,6 +83,7 @@
 @import "./styles/canvas-controls.css" layer(components);
 @import "./styles/canvas-layer-thumbs.css" layer(components);
 @import "./styles/canvas-changes.css" layer(components);
+@import "./styles/canvas-compare.css" layer(components);
 @import "./styles/canvas-fill.css" layer(components);
 @import "./styles/canvas-mask.css" layer(components);
 @import "./styles/canvas-layer-settings.css" layer(components);

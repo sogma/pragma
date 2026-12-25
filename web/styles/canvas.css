@@ -38,6 +38,7 @@
   --dot-y: initial;
   --dot-step: initial;
   --dot-fade: initial;
+  --canvas-compare: initial;
 }
 
 .editor-canvas canvas[layoutsubtree] {
@@ -118,7 +119,7 @@
   pointer-events: none;
 }
 
-.canvas-viewport-pixels > .canvas-proof {
+.canvas-viewport-pixels .canvas-proof {
   image-rendering: pixelated;
 }
 

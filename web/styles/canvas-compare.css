@@ -1,0 +1,78 @@
+/* The selected layer compared with the canvas without it
+   (web/lib/canvasCompare.ts): two drawings of the canvas that meet at a
+   line. Both are clipped, not the upper one alone: through a clear part of
+   it the original would show. */
+.canvas-original {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.canvas-viewport-split > .canvas-side {
+  clip-path: inset(-100000px -100000px -100000px var(--canvas-compare));
+}
+
+.canvas-viewport-split > .canvas-original {
+  clip-path: inset(-100000px calc(100% - var(--canvas-compare)) -100000px -100000px);
+}
+
+.canvas-layers-compare-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-compare) center / contain no-repeat;
+}
+
+/* No width of its own, so its strokes keep theirs at any zoom. */
+.canvas-compare-line {
+  position: absolute;
+  top: 0;
+  left: var(--canvas-compare);
+  width: 0;
+  outline: none;
+  cursor: ew-resize;
+}
+
+/* What a press lands on, then the line itself. */
+.canvas-compare-line::before,
+.canvas-compare-line::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 13px;
+  transform: translateX(-50%) scaleX(calc(1 / var(--canvas-zoom, 1)));
+}
+
+.canvas-compare-line::after {
+  width: 2px;
+  background: var(--canvas-handle-bg);
+  box-shadow:
+    1px 0 var(--canvas-mark-shade),
+    -1px 0 var(--canvas-mark-shade);
+}
+
+.canvas-compare-grip {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  width: 8px;
+  height: 32px;
+  border: 1px solid var(--canvas-mark-shade);
+  border-radius: var(--control-radius);
+  background: var(--canvas-handle-bg);
+  transform: translate(-50%, -50%) scale(calc(1 / var(--canvas-zoom, 1)));
+}
+
+.canvas-compare-line:focus-visible .canvas-compare-grip {
+  outline: 2px solid var(--canvas-handle-line);
+}
+
+/* Another tool draws across the line: only the grip takes its press. */
+.canvas-stage:not([data-tool="move"]) .canvas-compare-line {
+  pointer-events: none;
+}
+
+.canvas-stage:not([data-tool="move"]) .canvas-compare-grip {
+  pointer-events: auto;
+}

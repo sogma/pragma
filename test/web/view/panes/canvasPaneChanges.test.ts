@@ -359,6 +359,23 @@ describe("a canvas pending in the sandbox", () => {
     expect(picked()).toBeUndefined();
   });
 
+  it("compares a layer in Edited alone, and picks the comparing up again there", async () => {
+    const { pane, show, press } = await pending();
+    const compare = pane.layers.actions.querySelector(".canvas-layers-compare") as HTMLButtonElement;
+    const split = () => pane.element.querySelector(".canvas-viewport-split") !== null;
+    press("Sun");
+    compare.click();
+    expect([compare.disabled, split()]).toEqual([false, true]);
+    for (const view of ["changes", "original"] as const) {
+      show(view);
+      press("Sun");
+      expect([compare.disabled, split()]).toEqual([true, false]);
+    }
+    show("edited");
+    press("Sun");
+    expect([compare.disabled, split()]).toEqual([false, true]);
+  });
+
   it("ends a shut group over changes in a dot, and keeps it shut between the three", async () => {
     const { pane, show, rows } = await pending();
     pane.layers.element.querySelector<HTMLElement>("button.canvas-layer-fold")?.click();

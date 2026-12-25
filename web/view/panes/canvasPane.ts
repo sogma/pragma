@@ -148,6 +148,7 @@ import {
 import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMarks.ts";
 import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
 import { createCanvasChangeSaid } from "../../lib/canvasChangeSaid.ts";
+import { createCompareLine, layersWithout } from "../../lib/canvasCompare.ts";
 import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
@@ -974,6 +975,28 @@ interface ShownEdit {
   area: SelectedArea | undefined;
 }
 
+// One drawing of the canvas: the layers as they are, or beside them the
+// original the selected one is compared with.
+interface StageSide {
+  /** Holds the box, so clipping it changes nothing inside the box: a change
+   * there has every LUT and Film over the layers drawn again. */
+  clip: HTMLElement;
+  box: HTMLElement;
+  filters: HTMLElement;
+  /** Each layer's element, by its path. */
+  items: Map<string, HTMLElement>;
+  /** The elements drawing each still, kept across draws so a redraw never
+   * reloads one: a still two layers draw takes an element for each. */
+  pictures: Map<string, HTMLImageElement[]>;
+  /** Each painted layer's element, kept across draws, by its layer: one shows
+   * only what differs from the version it showed before. */
+  paintings: { key: string; view: PaintView }[];
+  text: ReturnType<typeof createCanvasTextInk>;
+  film: ReturnType<typeof createFilmStage>;
+  lut: ReturnType<typeof createLutStage>;
+  masks: "stage" | "original";
+}
+
 export function createCanvasPane(
   group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showControls" | "fileWork">,
   deps: CanvasPaneDeps,
@@ -1037,16 +1060,8 @@ export function createCanvasPane(
   // Each image's size as the browser draws it, its stored orientation
   // applied, by its still's address.
   const sizes = new Map<string, Size>();
-  // The elements drawing each still, kept across draws so a redraw never
-  // reloads one: a still two layers draw takes an element for each.
-  const elements = new Map<string, HTMLImageElement[]>();
-  // Each painted layer's element, kept across draws, by its layer: one shows
-  // only what differs from the version it showed before.
-  let paintViews: { key: string; view: PaintView }[] = [];
   // The image a stroke is changing, and the file name it goes by meanwhile.
   let stroking: { src: string; image: PaintedImage } | undefined;
-  // Each layer's element on the stage, by its path.
-  const stageItems = new Map<string, HTMLElement>();
   // How far an infinite canvas's refits have moved every layer: an Undo or
   // Redo across a refit pans by the difference, so the layers stay where
   // they are on screen.
@@ -1072,24 +1087,14 @@ export function createCanvasPane(
   // The checker lies behind the canvas, not on it: the canvas's own
   // background is part of what an adjustment filters.
   const checker = el("div", "canvas-checker");
-  const box = el("ol", "canvas-box");
-  box.dataset.role = "layers";
-  const textInk = createCanvasTextInk(deps.fetchTextOutlines, textMeasured);
-  // The SVG filters that strokes and adjustments name.
-  const filters = el("div", "canvas-filters");
-  const filmStage = createFilmStage(
-    (look) => {
-      const read = cubeOf(look);
-      return typeof read === "object" && "lut" in read ? read.lut : undefined;
-    },
-    () => dragging,
-  );
-  const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
+  const edited = createSide("stage", textMeasured);
+  const { box, filters, items: stageItems, text: textInk, film: filmStage, lut: lutStage } = edited;
   // A mask's picture is no part of the box, so a LUT over a masked layer
   // hears of a new one by this attribute.
   let maskDraws = 0;
   const masks = createCanvasMasks(() => {
-    box.dataset.masks = String(++maskDraws);
+    maskDraws++;
+    for (const side of sides()) side.box.dataset.masks = String(maskDraws);
   });
   const tint = createMaskTint();
   const outline = el("div", "canvas-selection nopan");
@@ -1133,7 +1138,28 @@ export function createCanvasPane(
   guidesBox.append(guides.element);
   const changeMarks = createCanvasChangeMarks();
   const gradientLine = createGradientLine();
-  viewport.append(checker, box, tint.element, guidesBox, outline, gradientLine.element, changeMarks.element);
+  // Under the outline, so the selection's handles take a press before it.
+  const compareLine = createCompareLine(viewport, {
+    size: canvasSize,
+    edges() {
+      const { left, top, right, bottom } = stage.getBoundingClientRect();
+      const [from, to] = [canvasPoint(left, top), canvasPoint(right, bottom)];
+      return { left: from.x, top: from.y, right: to.x, bottom: to.y };
+    },
+    shift: () => origin.x,
+    zoom: () => view.zoom,
+    toCanvas: (clientX) => canvasPoint(clientX, 0).x,
+  });
+  viewport.append(
+    checker,
+    edited.clip,
+    tint.element,
+    guidesBox,
+    compareLine.element,
+    outline,
+    gradientLine.element,
+    changeMarks.element,
+  );
   const area = createCanvasArea({
     toCanvas: canvasPoint,
     toStage: stagePoint,
@@ -1284,6 +1310,9 @@ export function createCanvasPane(
   // A LUT file's look and a painted image are drawn again at a new zoom once
   // it settles, not at each step of a gesture.
   let rescaling = 0;
+  // Dragging a scrollbar ends a pan at each of its steps, so the compare line
+  // waits for the last.
+  let settling = 0;
   // Fitted until a gesture moves it: a fitted canvas fits again as the
   // stage or the canvas resizes.
   let fitted = true;
@@ -1293,9 +1322,11 @@ export function createCanvasPane(
     if (next.zoom !== view.zoom) {
       window.clearTimeout(rescaling);
       rescaling = window.setTimeout(() => {
-        for (const painting of paintViews) painting.view.fit(view.zoom);
         masks.fit(view.zoom);
-        lutStage.rescale();
+        for (const side of sides()) {
+          for (const painting of side.paintings) painting.view.fit(view.zoom);
+          side.lut.rescale();
+        }
       }, 150);
     }
     view = next;
@@ -1311,6 +1342,8 @@ export function createCanvasPane(
     fill.moved();
     changeSaid.redraw();
     reading.moved();
+    window.clearTimeout(settling);
+    compareLine.place();
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -1320,6 +1353,8 @@ export function createCanvasPane(
     onPanZoom: apply,
     onPanZoomEnd: (next) => {
       if (next.x !== fittedView.x || next.y !== fittedView.y || next.zoom !== fittedView.zoom) fitted = false;
+      window.clearTimeout(settling);
+      settling = window.setTimeout(compareLine.settle, 150);
     },
     // Lit, not picked: picking Hand would end typing and drop a polygon
     // under way, which a pan leaves alone.
@@ -1385,7 +1420,11 @@ export function createCanvasPane(
   });
   const resizes = new ResizeObserver(() => {
     if (fitted) fitCanvas();
-    else changeSaid.redraw();
+    else {
+      changeSaid.redraw();
+      compareLine.place();
+      compareLine.settle();
+    }
     fill.moved();
     reading.moved();
   });
@@ -1464,7 +1503,13 @@ export function createCanvasPane(
 
   // A layer's derived style, as the file writes it but for a text layer's
   // faces. Its mask is left to the caller.
-  function placeLayer(item: HTMLElement, layer: PlacedLayer | CanvasGradientLayer, at: LayerPath, stack: number): void {
+  function placeLayer(
+    item: HTMLElement,
+    layer: PlacedLayer | CanvasGradientLayer,
+    at: LayerPath,
+    stack: number,
+    side = edited,
+  ): void {
     if (!format) return;
     if (layer.kind === "gradient") {
       item.setAttribute("style", format.gradientStyle(layer, stack));
@@ -1477,7 +1522,7 @@ export function createCanvasPane(
       // Built from the parsed numbers and colors, never from the file's text.
       content.innerHTML = format.shapeHtml(layer);
       const frame = format.vignetteFrame(layer, canvasSize());
-      if (frame) frameVignettes(item, layer, frame);
+      if (frame) frameVignettes(item, layer, frame, side);
       return;
     }
     if (layer.kind !== "text") {
@@ -1497,8 +1542,9 @@ export function createCanvasPane(
     );
     if (path && !typed) {
       const glyphs = { item, content };
-      const frame = textInk.draw(pathKey(at), glyphs, path, layer, fontOf(layer), dragging || staged !== resting());
-      if (frame) frameVignettes(item, layer, frame);
+      const preview = dragging || staged !== resting();
+      const frame = side.text.draw(pathKey(at), glyphs, path, layer, fontOf(layer), preview);
+      if (frame) frameVignettes(item, layer, frame, side);
     }
   }
 
@@ -1506,14 +1552,14 @@ export function createCanvasPane(
   // adds the filters a frame new to the stage needs. A filter read back from a
   // style has its ids in double quotes. A masked layer's are on its content.
   const frames = new WeakMap<HTMLElement, VignetteFrame>();
-  function frameVignettes(item: HTMLElement, layer: LayerAdjustments, frame: VignetteFrame): void {
+  function frameVignettes(item: HTMLElement, layer: LayerAdjustments, frame: VignetteFrame, side: StageSide): void {
     frames.set(item, frame);
     for (const look of layer.adjustments ?? []) {
       if (look.filter !== "vignette" || look.hidden) continue;
       const boxed = format?.lookFilter(look);
       const framed = format?.lookFilter(look, frame);
       if (!boxed || !framed) continue;
-      const drawn = filters.firstElementChild;
+      const drawn = side.filters.firstElementChild;
       if (!drawn?.querySelector(`[id="${framed.id}"]`)) drawn?.insertAdjacentHTML("beforeend", framed.html);
       for (const each of new Set([item, contentOf(item)])) {
         each.style.filter = each.style.filter.replace(`"#${boxed.id}"`, `"#${framed.id}"`);
@@ -1537,9 +1583,15 @@ export function createCanvasPane(
     return masks.pictureOf(paintedAt(src), image && stillOf(image), width);
   }
 
-  // Every mask in the page, by what it is for: the stage's own, the list's
-  // thumbnails and the tint, each redrawn apart from the others.
-  let shownMasks: Record<"stage" | "thumbs" | "tint", readonly ShownMask[]> = { stage: [], thumbs: [], tint: [] };
+  // Every mask in the page, by what it is for: the stage's own, the original
+  // side's, the list's thumbnails and the tint, each redrawn apart from the
+  // others.
+  let shownMasks: Record<StageSide["masks"] | "thumbs" | "tint", readonly ShownMask[]> = {
+    stage: [],
+    original: [],
+    thumbs: [],
+    tint: [],
+  };
   function holdMasks(part: keyof typeof shownMasks, held: readonly ShownMask[]): void {
     if (!held.length && !shownMasks[part].length) return;
     shownMasks = { ...shownMasks, [part]: held };
@@ -1549,27 +1601,27 @@ export function createCanvasPane(
 
   // Draws the masks of `tree` on its elements. Text being typed in goes
   // without its own.
-  function maskStage(tree: readonly CanvasLayer[]): void {
+  function maskStage(tree: readonly CanvasLayer[], side = edited): void {
     if (!format) return;
     const nodes = layerNodes(tree).filter(({ layer }) => shownMask(layer));
     if (!nodes.length) {
-      holdMasks("stage", []);
+      holdMasks(side.masks, []);
       return;
     }
     masks.fit(view.zoom);
-    const drawn = format.layerMasks(tree, canvasSize(), maskPicture, reach);
+    const drawn = format.layerMasks(tree, canvasSize(), maskPicture, side === edited ? reach : undefined);
     const held: ShownMask[] = [];
     for (const { layer, path: at } of nodes) {
       const mask = drawn.get(layer);
-      const item = stageItems.get(pathKey(at));
+      const item = side.items.get(pathKey(at));
       if (!mask || !item || item === editing?.item) continue;
-      held.push({ owner: maskOwner("stage", layer, at), mask });
-      maskItem(item, layer, mask);
+      held.push({ owner: maskOwner(side.masks, layer, at), mask });
+      maskItem(item, layer, mask, side);
     }
-    holdMasks("stage", held);
+    holdMasks(side.masks, held);
   }
 
-  function maskItem(item: HTMLElement, layer: CanvasLayer, mask: DrawnMask): void {
+  function maskItem(item: HTMLElement, layer: CanvasLayer, mask: DrawnMask, side: StageSide): void {
     if (!takesEffects(layer)) {
       item.style.setProperty("mask", `url("#${mask.id}")`);
       return;
@@ -1590,7 +1642,7 @@ export function createCanvasPane(
     content.parentElement?.setAttribute("style", styles.outer);
     content.setAttribute("style", styles.inner);
     const frame = frames.get(item);
-    if (frame) frameVignettes(item, layer, frame);
+    if (frame) frameVignettes(item, layer, frame, side);
   }
 
   // The masks of an edit shown in place, the layer at `at` as `preview` has
@@ -1604,16 +1656,20 @@ export function createCanvasPane(
   }
 
   // The element for the `nth` use of a still in one draw.
-  function pictureOf(image: CanvasLayerImage, nth: number): HTMLImageElement {
+  function pictureOf(image: CanvasLayerImage, nth: number, side: StageSide): HTMLImageElement {
     const url = stillOf(image);
-    const held = elements.get(url) ?? [];
-    elements.set(url, held);
+    const held = side.pictures.get(url) ?? [];
+    side.pictures.set(url, held);
     const kept = held[nth];
     if (kept) return kept;
     const img = el("img");
     img.alt = "";
     img.draggable = false;
     img.addEventListener("load", () => {
+      if (side !== edited) {
+        redrawOriginal();
+        return;
+      }
       const fresh = !sizes.has(url);
       sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
       if (fresh) proposals.factsChanged();
@@ -1689,12 +1745,23 @@ export function createCanvasPane(
   function setPixelView(on: boolean): void {
     pixelView = on;
     viewToggle.setAttribute("aria-pressed", String(on));
-    viewToggle.dataset.tooltip = on ? "Turn off pixel view" : "Turn on pixel view";
+    showViewToggle();
     updateProof();
   }
 
+  // The picture is of the canvas itself, never of what stands in for it, and
+  // it would cover the original beside the canvas.
+  function showViewToggle(): void {
+    viewToggle.disabled = !parsed || !!parsed.readOnly || standIn !== undefined || split;
+    viewToggle.dataset.tooltip = split
+      ? "Pixel view is off while you compare"
+      : pixelView
+        ? "Turn off pixel view"
+        : "Turn on pixel view";
+  }
+
   function updateProof(): void {
-    if (!pixelView || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
+    if (!pixelView || !path || dragging || editing || standIn || split || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
@@ -1717,6 +1784,32 @@ export function createCanvasPane(
     return standIn?.stage ?? layers;
   }
 
+  function createSide(name: StageSide["masks"], textLoaded: () => void): StageSide {
+    const clip = el("div", "canvas-side");
+    const box = el("ol", "canvas-box");
+    box.dataset.role = "layers";
+    clip.append(box);
+    return {
+      clip,
+      box,
+      // The SVG filters that strokes and adjustments name.
+      filters: el("div", "canvas-filters"),
+      items: new Map(),
+      pictures: new Map(),
+      paintings: [],
+      text: createCanvasTextInk(deps.fetchTextOutlines, textLoaded),
+      film: createFilmStage(
+        (look) => {
+          const read = cubeOf(look);
+          return typeof read === "object" && "lut" in read ? read.lut : undefined;
+        },
+        () => dragging,
+      ),
+      lut: createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom),
+      masks: name,
+    };
+  }
+
   // `tree` stands in for the layers while an edit is previewed.
   function drawStage(tree: readonly CanvasLayer[] = resting()): void {
     if (!format) return;
@@ -1724,31 +1817,51 @@ export function createCanvasPane(
       redrawHeld = true;
       return;
     }
-    const drawn = format;
+    // Asked for with the layers it shows already, or with the saved ones, it
+    // draws a file that landed, which the original side has to draw too.
+    if (tree === staged || tree === resting()) originalDrawn = undefined;
     staged = tree;
+    const { width, height } = canvasSize();
+    const infinite = isInfinite();
+    checker.hidden = infinite;
+    placeGuides(width, height);
+    element.classList.toggle("dot-grid", infinite);
+    const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
+    restaging = true;
+    drawSide(edited, tree);
+    restaging = false;
+    updateProof();
+    filmStage.select(
+      selected && lookOf(selectedLayer(), currentAdjust())?.filter === "film" ? pathKey(selected) : undefined,
+    );
+    typed?.();
+    hint.hidden = !parsed || parsed.readOnly !== undefined || standIn !== undefined || layers.length > 0;
+    drawSelection();
+  }
+
+  function drawSide(side: StageSide, tree: readonly CanvasLayer[]): void {
+    if (!format) return;
+    const drawn = format;
     const { width, height } = canvasSize();
     // An infinite canvas's layers show past its size while one is dragged
     // there. The file's own stylesheet clips them, and an unlayered sheet
     // beats every layer of the app's, so only the element's style can lift it.
     const infinite = isInfinite();
-    box.setAttribute("style", `${drawn.listStyle(width, height, tree)}${infinite ? "; overflow: visible" : ""}`);
-    box.classList.toggle("canvas-box-infinite", infinite);
-    checker.hidden = infinite;
-    placeGuides(width, height);
+    side.box.setAttribute("style", `${drawn.listStyle(width, height, tree)}${infinite ? "; overflow: visible" : ""}`);
+    side.box.classList.toggle("canvas-box-infinite", infinite);
     // Built from the parsed numbers and names, never from the file's text.
-    filters.innerHTML = drawn.canvasFilters(tree, { width, height }) ?? "";
-    element.classList.toggle("dot-grid", infinite);
+    side.filters.innerHTML = drawn.canvasFilters(tree, { width, height }) ?? "";
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
-    const paintings: typeof paintViews = [];
-    stageItems.clear();
+    const paintings: StageSide["paintings"] = [];
+    side.items.clear();
     const items = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
       list.map((layer, index) => {
         const at = [...parent, index];
         // A press on a layer drags it, so the pan leaves it alone.
         const item = el("li", canEdit() ? "nopan" : undefined);
         item.dataset.name = layer.name;
-        stageItems.set(pathKey(at), item);
+        side.items.set(pathKey(at), item);
         if (layer.kind === "group") {
           item.dataset.kind = "group";
           const style = drawn.groupStyle(layer, stacks.get(layer), { width, height });
@@ -1771,69 +1884,64 @@ export function createCanvasPane(
         }
         if (layer.kind === "text") {
           // The element typed in stays, so the caret and the typing do.
-          const typed = editing && samePath(editing.at, at) ? editing.item : undefined;
+          const typed = side === edited && editing && samePath(editing.at, at) ? editing.item : undefined;
           const text = typed ?? el("li", canEdit() ? "nopan" : undefined);
           text.dataset.name = layer.name;
           text.dataset.kind = "text";
-          placeLayer(text, layer, at, stacks.get(layer) ?? 1);
-          stageItems.set(pathKey(at), text);
+          placeLayer(text, layer, at, stacks.get(layer) ?? 1, side);
+          side.items.set(pathKey(at), text);
           return text;
         }
         if (layer.kind === "shape" || layer.kind === "gradient") {
           item.dataset.kind = layer.kind;
           // A gradient covers the canvas but takes no press, as an adjustment.
           if (layer.kind === "gradient") item.classList.remove("nopan");
-          placeLayer(item, layer, at, stacks.get(layer) ?? 1);
+          placeLayer(item, layer, at, stacks.get(layer) ?? 1, side);
           return item;
         }
         let placed = imageDrawing(layer);
         const image = imageOf(layer);
         const pixels = paintedAt(layer.src);
         if (pixels) {
-          const painting = paintingOf(layer, pixels, paintings);
+          const painting = paintingOf(layer, pixels, paintings, side);
           paintings.push(painting);
           item.append(painting.view.element);
         } else if (image) {
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
-          const img = sized(pictureOf(image, nth), layer);
-          const canvas = filmStage.draw(pathKey(at), placed, img, drawn);
+          const img = sized(pictureOf(image, nth, side), layer);
+          const canvas = side.film.draw(pathKey(at), placed, img, drawn);
           if (canvas) placed = afterFilm(placed, drawn);
           item.append(canvas ?? img);
         }
         item.setAttribute("style", drawn.layerStyle(placed, stacks.get(layer) ?? 1));
         return item;
       });
-    const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
-    restaging = true;
     const drawing = items(tree, []);
-    maskStage(tree);
-    box.replaceChildren(...drawing);
-    textInk.prune(stageItems);
-    updateProof();
-    restaging = false;
-    lutStage.draw(drawsHtml() ? backdropDraws(tree, stacks, width, height) : []);
-    filmStage.finish();
-    filmStage.select(
-      selected && lookOf(selectedLayer(), currentAdjust())?.filter === "film" ? pathKey(selected) : undefined,
-    );
-    typed?.();
-    for (const [url, held] of elements) {
+    maskStage(tree, side);
+    side.box.replaceChildren(...drawing);
+    side.text.prune(side.items);
+    side.lut.draw(drawsHtml() ? backdropDraws(tree, stacks, width, height, side) : []);
+    side.film.finish();
+    for (const [url, held] of side.pictures) {
       const used = uses.get(url) ?? 0;
-      if (used === 0) elements.delete(url);
+      if (used === 0) side.pictures.delete(url);
       else held.length = Math.min(held.length, used);
     }
-    paintViews = paintings;
-    hint.hidden = !parsed || parsed.readOnly !== undefined || standIn !== undefined || layers.length > 0;
-    drawSelection();
+    side.paintings = paintings;
   }
 
   // The element drawing `pixels`, one `taken` doesn't hold: the one that
   // shows them already, else the layer's own.
-  function paintingOf(layer: CanvasImageLayer, pixels: PaintedImage, taken: typeof paintViews) {
+  function paintingOf(
+    layer: CanvasImageLayer,
+    pixels: PaintedImage,
+    taken: StageSide["paintings"],
+    { paintings }: StageSide,
+  ) {
     const key = layer.id ?? layer.name;
-    const free = paintViews.filter(({ view }) => !taken.some((each) => each.view === view));
+    const free = paintings.filter(({ view }) => !taken.some((each) => each.view === view));
     const painting =
       (free.find((each) => each.view.shown === pixels) ?? free.find((each) => each.key === key))?.view ??
       createPaintView();
@@ -2111,6 +2219,7 @@ export function createCanvasPane(
   function drawSelection(preview?: CanvasLayer): void {
     drawChangeMarks();
     showChangeSaid();
+    drawOriginal(preview);
     const layer = preview ?? (selected && layerAtPath(staged, selected));
     const shown = selected && layer && drawnSelection(layer);
     let rect: DOMRect | undefined;
@@ -2166,6 +2275,74 @@ export function createCanvasPane(
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
+  }
+
+  // ---- The selected layer compared with the canvas without it ----
+
+  // Asked for with the Compare button, held while the window is open and in no
+  // file, as the tint is.
+  let comparing = false;
+  // Whether the canvas is split now: only while a layer that shows is selected.
+  let split = false;
+  let original: StageSide | undefined;
+  // What the original side draws, as text: a drag on the selected layer's
+  // sliders changes nothing there, so it is left alone.
+  let originalDrawn: string | undefined;
+
+  function sides(): StageSide[] {
+    return original ? [edited, original] : [edited];
+  }
+
+  // Text being typed in shows whole, or its caret could be under the original.
+  function originalLayers(preview: CanvasLayer | undefined): CanvasLayer[] | undefined {
+    if (!comparing || !parsed || standIn || editing || !selected) return undefined;
+    const layer = preview ?? layerAtPath(staged, selected);
+    if (!layer || !drawnSelection(layer)) return undefined;
+    const tree = preview ? replaceAt(staged, selected, preview) : staged;
+    return layersWithout(tree, selected, currentMask() ? "mask" : currentPart());
+  }
+
+  function drawOriginal(preview?: CanvasLayer): void {
+    const tree = originalLayers(preview);
+    if (tree) {
+      const drawn = JSON.stringify([canvasSize(), isInfinite(), tree]);
+      if (!original) {
+        original = createSide("original", redrawOriginal);
+        original.clip.classList.add("canvas-original");
+        edited.clip.before(original.clip);
+        filters.after(original.filters);
+      }
+      if (drawn !== originalDrawn) {
+        originalDrawn = drawn;
+        drawSide(original, tree);
+      }
+    }
+    if (split !== !!tree) {
+      split = !!tree;
+      viewport.classList.toggle("canvas-viewport-split", split);
+      showViewToggle();
+      updateProof();
+    }
+    if (original) original.clip.hidden = !split;
+    compareLine.show(split);
+  }
+
+  function redrawOriginal(): void {
+    originalDrawn = undefined;
+    drawOriginal();
+  }
+
+  function dropOriginal(): void {
+    if (!original) return;
+    const { clip, filters: named, text, film, lut } = original;
+    original = undefined;
+    originalDrawn = undefined;
+    holdMasks("original", []);
+    clip.remove();
+    named.remove();
+    text.prune();
+    film.dispose();
+    lut.dispose();
   }
 
   // Whether what the selected layer's mask hides is tinted, held while the
@@ -2379,7 +2556,7 @@ export function createCanvasPane(
     "pointerdown",
     (event) => {
       if (event.button !== 0 || tools.tool === "move" || !parsed) return;
-      if (editing?.item.contains(event.target as Node)) return;
+      if ([editing?.item, compareLine.element].some((each) => each?.contains(event.target as Node))) return;
       event.stopPropagation();
       typingAtPress = editing !== undefined;
       if (tools.tool === "marquee") area.press(event, tools.marquee);
@@ -2875,7 +3052,7 @@ export function createCanvasPane(
       if (!staging) {
         staging = startDrawing(own ? replaceAt(layers, at, next) : insertAt(layers, at, next), at);
       } else {
-        const { view } = paintViews.find((each) => each.view.shown === stroke.live) ?? {};
+        const { view } = edited.paintings.find((each) => each.view.shown === stroke.live) ?? {};
         placeLayer(staging.item, next, at, staging.stack);
         const { width, height } = placed(next);
         view?.size({ width: width ?? boxWidth(stroke.live.frame), height: height ?? boxHeight(stroke.live.frame) });
@@ -4336,7 +4513,17 @@ export function createCanvasPane(
     tintButton.setAttribute("aria-pressed", String(tinting));
     drawSelection();
   });
-  layersActions.append(tintButton, addButton);
+  const compareButton = iconButton("canvas-layers-compare icon-toggle", "Compare", "Compare with the original");
+  compareButton.setAttribute("aria-pressed", "false");
+  compareButton.append(el("span", "canvas-layers-compare-glyph"));
+  compareButton.addEventListener("click", () => {
+    comparing = !comparing;
+    compareButton.setAttribute("aria-pressed", String(comparing));
+    drawSelection();
+    if (!comparing) dropOriginal();
+  });
+  // Compare stays put beside the plus: the tint comes and goes with the masks.
+  layersActions.append(tintButton, compareButton, addButton);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");
@@ -5077,6 +5264,8 @@ export function createCanvasPane(
     controlsPart.toggleAttribute("data-empty", !parsed);
     noLayers.hidden = layers.length > 0;
     addButton.disabled = !canEdit();
+    // A change under review has an original of its own.
+    compareButton.disabled = standIn !== undefined || !layers.length;
     if (!held) return;
     const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
     (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
@@ -6095,6 +6284,7 @@ export function createCanvasPane(
     stacks: ReadonlyMap<CanvasLayer, number>,
     width: number,
     height: number,
+    side: StageSide,
   ): BackdropDraw[] {
     const found: { draw: BackdropDraw; depth: number; stack: number }[] = [];
     const walk = (list: readonly CanvasLayer[], parent: LayerPath, scope: Scope, depth: number, shown: boolean) => {
@@ -6108,13 +6298,13 @@ export function createCanvasPane(
         }
         if (!visible || layer.kind !== "adjustment") return;
         const key = pathKey(at);
-        const item = stageItems.get(key);
+        const item = side.items.get(key);
         if (!item) return;
         const stack = stacks.get(layer) ?? 1;
-        const beneath = () => copyBeneath(scope, stacks, stack, width, height);
+        const beneath = () => copyBeneath(scope, stacks, stack, width, height, side);
         const base = { key, item, width, height, beneath };
         if (layer.filter === "film" && format?.adjustmentChange(layer)) {
-          const film = filmStage.backdrop(key, width, height, layer.film);
+          const film = side.film.backdrop(key, width, height, layer.film);
           item.style.backdropFilter = "";
           if (layer.blend) item.style.mixBlendMode = layer.blend;
           found.push({ draw: { ...base, ...film }, depth, stack });
@@ -6137,11 +6327,12 @@ export function createCanvasPane(
     below: number,
     width: number,
     height: number,
+    side = edited,
   ): HTMLElement {
     const copies = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
       list.flatMap((layer, index) => {
         const at = [...parent, index];
-        const item = stageItems.get(pathKey(at));
+        const item = side.items.get(pathKey(at));
         if (!item) return [];
         if (layer.kind === "group" && !format?.isIsolated(layer)) {
           const inner = copies(layer.layers, at);
@@ -6158,7 +6349,7 @@ export function createCanvasPane(
         copy.classList.remove("editing");
         return [copy];
       });
-    return stageCopy(copies(scope.layers, scope.path), width, height);
+    return stageCopy(copies(scope.layers, scope.path), width, height, side);
   }
 
   // All of it as drawn now, a preview or a change shown in its place included.
@@ -6188,16 +6379,16 @@ export function createCanvasPane(
     return { root, area: reach ?? { x: 0, y: 0, width, height } };
   }
 
-  function stageCopy(items: HTMLElement[], width: number, height: number): HTMLElement {
+  function stageCopy(items: HTMLElement[], width: number, height: number, side = edited): HTMLElement {
     const root = el("ol");
     root.dataset.role = "layers";
     root.setAttribute("style", `width: ${width}px; height: ${height}px; filter: opacity(1)`);
     root.append(...items);
-    const svg = filters.firstElementChild;
+    const svg = side.filters.firstElementChild;
     if (svg) root.append(svg.cloneNode(true));
     const masked = masks.copyFor(root);
     if (masked) root.append(masked);
-    if (!reach) return root;
+    if (!reach || side !== edited) return root;
     // Stretched past an infinite canvas's edge, the copy spans the same area,
     // the canvas's corner where it falls in it.
     root.style.position = "absolute";
@@ -7357,8 +7548,7 @@ export function createCanvasPane(
     notice.textContent = problem || "";
     const unread = !parsed || !!parsed.readOnly;
     if (unread) setPixelView(false);
-    // The picture is of the canvas itself, never of what stands in for it.
-    viewToggle.disabled = unread || standIn !== undefined;
+    showViewToggle();
     drawStage();
     drawList();
     drawSettings();
@@ -7542,6 +7732,7 @@ export function createCanvasPane(
       adjustmentPanel = undefined;
       setPixelView(false);
       area.set(undefined);
+      compareLine.reset();
       selected = layers.length ? [0] : undefined;
       fitted = true;
     }
@@ -7730,8 +7921,9 @@ export function createCanvasPane(
       luts = {};
       selected = maskPicked = undefined;
       renaming = undefined;
-      elements.clear();
-      paintViews = [];
+      dropOriginal();
+      edited.pictures.clear();
+      edited.paintings = [];
       basis = undefined;
       stageItems.clear();
       staged = [];
@@ -7827,7 +8019,9 @@ export function createCanvasPane(
       stats.dispose();
       adjustmentPanel?.dispose?.();
       window.clearTimeout(rescaling);
+      window.clearTimeout(settling);
       window.clearTimeout(nameWait);
+      dropOriginal();
       reading.dispose();
       links.dispose();
       filmStage.dispose();

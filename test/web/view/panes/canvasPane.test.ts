@@ -14,6 +14,7 @@ import {
   type CanvasLayer,
   type CanvasShapeLayer,
   type CanvasTextLayer,
+  type LayerAdjustment,
   type ParsedCanvas,
   parseCanvasFile,
   TEXT_DEFAULTS,
@@ -691,6 +692,151 @@ describe("Pixel view", () => {
     expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
     expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel view"));
     pane.dispose();
+  });
+});
+
+describe("Compare", () => {
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+  const LOOKED = layer({
+    ...{ name: "Under", src: "art/under.png" },
+    adjustments: [
+      { filter: "grayscale", amount: 100 },
+      { filter: "invert", amount: 100 },
+    ] as LayerAdjustment[],
+  });
+  const page = (...layers: CanvasLayer[]) => newCanvasHtml({ width: 100, height: 80, layers }, PATH);
+
+  async function compared(content: string) {
+    const all = setup(content, BOTH);
+    const { pane, open } = all;
+    const find = <T extends HTMLElement>(selector: string) => pane.element.querySelector<T>(selector);
+    const names = (side: string) =>
+      [...pane.element.querySelectorAll<HTMLElement>(`${side} > .canvas-box > li`)].map((item) => item.dataset.name);
+    vi.spyOn(find(".canvas-stage") as HTMLElement, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 600, 400),
+    );
+    await open();
+    const button = document.querySelector(".canvas-layers-compare") as HTMLButtonElement;
+    const pick = (selector: string, index = 0) => {
+      const row = pane.layers.element.querySelectorAll(selector)[index];
+      row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }));
+      window.dispatchEvent(new PointerEvent("pointerup"));
+    };
+    return {
+      ...{ ...all, button, pick },
+      line: () => find(".canvas-compare-line") as HTMLElement,
+      split: () => find(".canvas-viewport")?.classList.contains("canvas-viewport-split"),
+      original: () => names(".canvas-original"),
+      edited: () => names(".canvas-side:not(.canvas-original)"),
+      style: () => find(".canvas-original li:last-child")?.getAttribute("style") ?? "",
+    };
+  }
+
+  it("draws the canvas without the selected layer on the left, all of it on the right, and saves nothing", async () => {
+    const { button, line, split, original, edited, pick, deps } = await compared(page(WARM, TOP, UNDER));
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-pressed")]).toEqual(["Compare", "false"]);
+    expect([split(), line().hidden, original()]).toEqual([false, true, []]);
+
+    button.click();
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect([split(), line().hidden]).toEqual([true, false]);
+    expect(original()).toEqual(["Top", "Under"]);
+    expect(edited()).toEqual(["Warm", "Top", "Under"]);
+
+    pick(".canvas-layer-row", 1);
+    expect(original()).toEqual(["Warm", "Under"]);
+
+    button.click();
+    expect([split(), line().hidden, original()]).toEqual([false, true, []]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("keeps a layer with adjustments and takes off the one selected, or all of them", async () => {
+    const { button, original, pick, style } = await compared(page(LOOKED));
+    button.click();
+    expect(original()).toEqual(["Under"]);
+    expect(style()).not.toContain("filter");
+
+    pick(".canvas-layer-part", 1);
+    expect(style()).toContain("grayscale");
+    expect(style()).not.toContain("invert");
+  });
+
+  it("shows no line with nothing selected or a hidden layer, and stays on", async () => {
+    const { button, split, pick, pane } = await compared(page(TOP, UNDER));
+    button.click();
+    const eye = () => pane.layers.element.querySelector<HTMLElement>(".canvas-layer-row .canvas-layer-eye");
+    eye()?.click();
+    expect([split(), button.getAttribute("aria-pressed")]).toEqual([false, "true"]);
+    eye()?.click();
+    expect(split()).toBe(true);
+    pick(".canvas-layer-row", 1);
+    expect(split()).toBe(true);
+    const stage = pane.element.querySelector(".canvas-stage") as HTMLElement;
+    stage.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 590, clientY: 390 }));
+    expect([split(), button.getAttribute("aria-pressed")]).toEqual([false, "true"]);
+  });
+
+  it("leaves the original alone while the selected layer's own settings are dragged", async () => {
+    const { button, original, pane, edited } = await compared(page(WARM, TOP, UNDER));
+    button.click();
+    const under = () => pane.element.querySelector(".canvas-original li:last-child");
+    const before = under();
+    const amount = pane.controls?.querySelector('input[aria-label="Sepia"]') as HTMLInputElement;
+    amount.value = "80";
+    amount.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(under()).toBe(before);
+    expect([original(), edited()]).toEqual([
+      ["Top", "Under"],
+      ["Warm", "Top", "Under"],
+    ]);
+  });
+
+  it("starts in the middle, follows a drag and the arrows, and starts again on another canvas", async () => {
+    const { button, line, pane, group } = await compared(page(WARM, UNDER));
+    button.click();
+    const place = () =>
+      pane.element.querySelector<HTMLElement>(".canvas-viewport")?.style.getPropertyValue("--canvas-compare");
+    const at = () => Number(line().getAttribute("aria-valuenow"));
+    expect(at()).toBe(50);
+
+    line().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+    expect(at()).toBe(60);
+    const was = place();
+    const point = (type: string, clientX: number) =>
+      new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX });
+    line().dispatchEvent(point("pointerdown", 100));
+    line().dispatchEvent(point("pointermove", 80));
+    expect(at()).toBeLessThan(60);
+    expect(place()).not.toBe(was);
+    line().dispatchEvent(point("pointerup", 80));
+    const kept = at();
+    line().dispatchEvent(point("pointermove", 20));
+    expect(at()).toBe(kept);
+    // The press is the line's: it selects no layer.
+    line().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 590, clientY: 390 }));
+    expect(line().hidden).toBe(false);
+    expect(group.announce).not.toHaveBeenCalled();
+
+    await openOther(pane, page(WARM, UNDER));
+    expect([line().hidden, at()]).toEqual([false, 50]);
+  });
+
+  it("keeps Pixel view off while it splits the canvas, and gives it back after", async () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:picture", revokeObjectURL: vi.fn() });
+    HTMLImageElement.prototype.decode = vi.fn(async () => {});
+    onTestFinished(() => void Reflect.deleteProperty(HTMLImageElement.prototype, "decode"));
+    const { button, pane } = await compared(page(WARM, UNDER));
+    const pixels = pane.element.querySelector('button[aria-label="Pixel view"]') as HTMLButtonElement;
+    const proof = () => pane.element.querySelector(".canvas-proof");
+    pixels.click();
+    await vi.waitFor(() => expect(proof()).not.toBeNull());
+
+    button.click();
+    expect([proof(), pixels.disabled, pixels.getAttribute("aria-pressed")]).toEqual([null, true, "true"]);
+    button.click();
+    expect(pixels.disabled).toBe(false);
+    await vi.waitFor(() => expect(proof()).not.toBeNull());
   });
 });
 
@@ -2972,11 +3118,9 @@ describe("adjustment layers", () => {
   it("lies over the canvas, its checker behind it, never on it", async () => {
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH), BOTH);
     await open();
-    const viewport = pane.element.querySelector(".canvas-viewport");
-    expect([...(viewport?.children ?? [])].slice(0, 2).map((child) => child.className)).toEqual([
-      "canvas-checker",
-      "canvas-box",
-    ]);
+    const checker = pane.element.querySelector(".canvas-viewport")?.firstElementChild;
+    expect(checker?.className).toBe("canvas-checker");
+    expect(checker?.nextElementSibling?.firstElementChild?.className).toBe("canvas-box");
   });
 });
 
@@ -5731,7 +5875,8 @@ describe("guides", () => {
     expect(box?.style.getPropertyValue("--canvas-guides-width")).toBe("1080");
     expect(box?.style.getPropertyValue("--canvas-guides-height")).toBe("1350");
     expect(box?.previousElementSibling?.classList.contains("canvas-mask-tint")).toBe(true);
-    expect(box?.nextElementSibling?.classList.contains("canvas-selection")).toBe(true);
+    expect(box?.nextElementSibling?.classList.contains("canvas-compare-line")).toBe(true);
+    expect(box?.nextElementSibling?.nextElementSibling?.classList.contains("canvas-selection")).toBe(true);
 
     pane.clearInput();
     expect(overlay(pane)?.hidden).toBe(true);
