@@ -141,14 +141,16 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     deps,
   );
   onTestFinished(() => pane.dispose());
-  const controls = pane.controls as HTMLElement;
-  document.body.replaceChildren(pane.element, controls);
+  // The list of layers and the selected one's settings, in the two sidebars.
+  const panels = document.createElement("div");
+  panels.append(pane.layers.element, pane.layers.actions, pane.controls as HTMLElement);
+  document.body.replaceChildren(pane.element, panels);
   await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
 
-  const find = <T extends HTMLElement>(selector: string) => controls.querySelector<T>(selector) as T;
+  const find = <T extends HTMLElement>(selector: string) => panels.querySelector<T>(selector) as T;
   const stage = pane.element.querySelector(".canvas-stage") as HTMLElement;
   const row = (name: string) =>
-    [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
+    [...panels.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
       (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
     ) as HTMLElement;
   // The canvas lies at the window's corner at 100%, so its pixels are the pointer's.
@@ -187,10 +189,10 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     return ((tiles.get(key) as Uint32Array)[(((line % 64) + 64) % 64) * 64 + (((column % 64) + 64) % 64)] ?? 0) & 255;
   };
   const picked = () =>
-    [...controls.querySelectorAll(".canvas-layer-thumb.picked")].map((each) => each.getAttribute("aria-label"));
+    [...panels.querySelectorAll(".canvas-layer-thumb.picked")].map((each) => each.getAttribute("aria-label"));
   return {
     ...{ pane, deps, stage, find, row, drag, press, menuOf, pickMask, contextMenu, announce, reportReadout },
-    ...{ dragOn, item, edit, layersNow, layer, mask, shows, picked, controls, painted, content },
+    ...{ dragOn, item, edit, layersNow, layer, mask, shows, picked, panels, painted, content },
   };
 }
 
@@ -344,11 +346,11 @@ describe("moving a mask and its layer", () => {
 
 describe("a mask's controls", () => {
   it("shows its settings while it is picked, and writes only what isn't as it starts", async () => {
-    const { pickMask, press, find, controls, mask } = await setup([image("sky", { mask: MASK })]);
+    const { pickMask, press, find, panels, mask } = await setup([image("sky", { mask: MASK })]);
     pickMask("sky");
-    expect(find(".canvas-layer-settings .section-label").textContent).toBe("Mask");
+    expect(find(".canvas-settings-type").textContent).toBe("Mask");
     const enter = (label: string, value: string) => {
-      const input = controls.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      const input = panels.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
       input.value = value;
       input.dispatchEvent(new Event("input"));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -362,9 +364,9 @@ describe("a mask's controls", () => {
     const use = find(".canvas-mask-use [role='switch']");
     use.click();
     expect(mask()?.hidden).toBe(true);
-    expect(controls.querySelector(".canvas-mask-off")).not.toBeNull();
+    expect(panels.querySelector(".canvas-mask-off")).not.toBeNull();
     press("sky");
-    expect(find(".canvas-layer-settings .section-label").textContent).not.toBe("Mask");
+    expect(find(".canvas-settings-type").textContent).not.toBe("Mask");
   });
 
   it("deletes from the mask's own menu", async () => {

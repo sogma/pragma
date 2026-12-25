@@ -16,7 +16,13 @@ export interface FoldSectionSpec {
   onToggle(open: boolean): void;
 }
 
-export function createFoldSection(spec: FoldSectionSpec): HTMLElement {
+export interface FoldSection {
+  readonly element: HTMLElement;
+  // As a click on its heading does, `onToggle` included.
+  setOpen(open: boolean): void;
+}
+
+export function createFoldSection(spec: FoldSectionSpec): FoldSection {
   const section = el("section", "fold-section");
   const heading = el("div", "fold-section-heading");
   const toggle = createSectionToggle(spec.title, spec.glyph);
@@ -30,11 +36,12 @@ export function createFoldSection(spec: FoldSectionSpec): HTMLElement {
     if (spec.action) spec.action.hidden = !open;
   };
   show(spec.open.get());
-  toggle.addEventListener("click", () => {
-    const open = !spec.open.get();
+  const setOpen = (open: boolean) => {
+    if (open === spec.open.get()) return;
     spec.open.set(open);
     show(open);
     spec.onToggle(open);
-  });
-  return section;
+  };
+  toggle.addEventListener("click", () => setOpen(!spec.open.get()));
+  return { element: section, setOpen };
 }

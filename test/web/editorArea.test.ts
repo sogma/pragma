@@ -432,6 +432,7 @@ describe("editor area", () => {
     const harness = await setup();
     const { tabs, workspace, area } = harness;
     const readers: Record<string, object> = { "art/a.canvas.html": {}, "art/b.canvas.html": {} };
+    const layers = {};
     applets["art/b.canvas.html"] = { ...applets["art/a.canvas.html"], path: "art/b.canvas.html" } as FileResponse;
     for (const name of ["broken", "gone"]) {
       const path = `art/${name}.canvas.html`;
@@ -462,6 +463,7 @@ describe("editor area", () => {
           get reader() {
             return readers[path ?? ""];
           },
+          layers,
         } as unknown as EditorPane;
       },
     });
@@ -474,16 +476,22 @@ describe("editor area", () => {
     await tabs.openEntry("art/a.canvas.html");
     expect(shown()?.path).toBe("art/a.canvas.html");
     expect(shown()?.reader).toBe(readers["art/a.canvas.html"]);
+    expect(shown()?.layers).toBe(layers);
 
     await tabs.openToSide("b.md");
     expect(shown()?.path).toBe("art/a.canvas.html");
+    // What works on it from outside gives its group the focus first.
+    const beside = workspace.focusedGroup().id;
+    shown()?.focus();
+    expect(workspace.focusedGroup().id).toBe(workspace.groups()[0].id);
+    tabs.focusGroup(beside);
     await tabs.openEntry("art/b.canvas.html");
     expect(shown()?.path).toBe("art/b.canvas.html");
     tabs.focusGroup(workspace.groups()[0].id);
     expect(shown()?.path).toBe("art/a.canvas.html");
 
     await tabs.openEntry("art/broken.canvas.html");
-    expect(shown()).toEqual({ path: "art/broken.canvas.html", reader: undefined });
+    expect(shown()).toMatchObject({ path: "art/broken.canvas.html", reader: undefined, layers: undefined });
     await tabs.openEntry("art/gone.canvas.html");
     expect(shown()?.path).toBe("art/b.canvas.html");
     await tabs.openEntry("a.md");

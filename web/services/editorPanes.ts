@@ -66,10 +66,10 @@ export interface EditorPane {
   // can keep none, so the tab says so; `data-empty` while it keeps none,
   // which dims the tab. Absent for a kind that never does.
   readonly properties?: HTMLElement;
-  // The open document's controls (a canvas's layers and the selected layer's
-  // settings), mounted in the right sidebar's Controls tab while the pane is,
-  // like the above. Carries `data-empty` while it has none to show. Absent
-  // for a kind that has none.
+  // The open document's controls (the settings of a canvas's selected layer),
+  // mounted in the right sidebar's Controls tab while the pane is, like the
+  // above. Carries `data-empty` while it has none to show. Absent for a kind
+  // that has none.
   readonly controls?: HTMLElement;
   // The open document's async jobs, mounted in the right sidebar's Tools tab
   // while the pane is, like the above. Carries `data-empty` while it has

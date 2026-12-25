@@ -31,23 +31,10 @@
 }
 
 /* The Brush's and the Eraser's section in a canvas's Controls tab
-   (web/lib/canvasBrush.ts), between the list and the layer's settings. */
-.canvas-brush-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 0 14px;
-  border-top: 1px solid var(--border-color);
-}
-
+   (web/lib/canvasBrush.ts), over the layer's settings. */
 .canvas-brush[hidden],
 .canvas-brush-look > .canvas-text-swatch[hidden] {
   display: none;
-}
-
-.canvas-brush-section > .canvas-section-toggle {
-  flex: none;
-  min-height: 24px;
 }
 
 .canvas-brush {

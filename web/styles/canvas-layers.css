@@ -1,91 +1,39 @@
-/* A canvas's Controls tab (web/view/panes/canvasPane.ts): the headings that
-   fold what they head, the list of layers, and the strip of Blend and
-   Opacity that opens the selected layer's settings. */
+/* The list of a canvas's layers (web/view/panes/canvasPane.ts), as the
+   Canvas view shows it (canvas-view.css). It scrolls under its heading.
 
-/* The tab scrolls under its heading, which lies over it as the chat's does
-   (frost-header.css). A stacking context of its own, as the chat is, so
-   the heading stays under the resize strip at the column's edge
-   (right-sidebar.css). */
+   The scrollbar's 8px room (scrollbars.css) is kept whether the bar shows or
+   not and stands in for the end padding, so rows end 8px from the panel's
+   edge, as they start. Firefox draws its own bar and keeps the padding. */
 .canvas-layers {
-  --frost-header-height: 32px;
   --canvas-layer-row-end: 6px;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  isolation: isolate;
-}
-
-/* The scrollbar's 8px room (scrollbars.css) is kept whether the bar shows
-   or not and stands in for most of the end padding, so rows end 10px from
-   the panel's edge, as they start. The heading's end padding is that 10px
-   and the rows' own less 2px, + being 4px wider than an eye, so + sits over
-   their eyes. Firefox draws its own bar and keeps the whole padding. */
-.canvas-layers-body {
-  --scroll-end-padding: 10px;
+  --scroll-end-fade-height: 24px;
+  --scroll-end-padding: 8px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--frost-header-height) 10px var(--scroll-end-padding);
+  padding: 2px 8px var(--scroll-end-padding);
 }
 
 @supports selector(::-webkit-scrollbar) {
-  .canvas-layers-body {
-    padding-inline-end: 2px;
+  .canvas-layers {
+    padding-inline-end: 0;
     scrollbar-gutter: stable;
   }
 }
 
-.canvas-layers-head,
-.canvas-layer-settings-head {
+/* The heading's end is 8px in, as a row's is. + is 4px wider than an eye, so
+   this puts it over the eyes. */
+.canvas-layers-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 0 4px;
-}
-
-.canvas-layers-head {
-  height: var(--frost-header-height);
-  padding: 4px calc(10px + var(--canvas-layer-row-end) - 2px) 4px 10px;
-}
-
-.canvas-section-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.canvas-section-toggle .disclosure {
-  width: 12px;
-  height: 12px;
-}
-
-.canvas-section-toggle:hover .section-label,
-.canvas-section-toggle[aria-expanded="true"] .section-label {
-  color: var(--text-primary);
-}
-
-.canvas-section-toggle:hover .disclosure,
-.canvas-section-toggle[aria-expanded="true"] .disclosure {
-  background-color: var(--text-primary);
+  margin-inline-end: calc(var(--canvas-layer-row-end, 6px) - 2px);
 }
 
 .canvas-layers-add,
-.canvas-effect-remove {
+.canvas-layers-tint {
   width: 24px;
   height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
 }
 
 .canvas-layers-add-glyph {
@@ -95,39 +43,8 @@
   mask: var(--icon-plus) center / contain no-repeat;
 }
 
-.canvas-layer-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.canvas-strip-blend {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-}
-
-.canvas-strip-blend .picker {
-  flex: 1;
-  min-width: 0;
-}
-
-.canvas-strip-opacity {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
-/* The strip gives Opacity no width, so its number takes one: three digits
-   and a percent sign, which is wider than a digit. */
-.canvas-strip-opacity .number-box-input {
-  flex: none;
-  width: 4.6ch;
-}
-
 .canvas-layer-list-wrap {
   position: relative;
-  padding: 0 0 6px;
 }
 
 .canvas-layer-list,

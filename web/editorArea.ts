@@ -635,21 +635,31 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // The focused group's pane first, so a document open on both sides takes
   // a proposal where the user is working.
   function visiblePanes(): EditorPane[] {
-    const groups = [workspace.focusedGroup(), ...workspace.groups().filter((group) => !isFocused(group))];
-    return groups.flatMap((group) => parts.get(group.id)?.view.activePane() ?? []);
+    return visibleGroups().flatMap((group) => parts.get(group.id)?.view.activePane() ?? []);
+  }
+  function visibleGroups(): EditorGroup[] {
+    return [workspace.focusedGroup(), ...workspace.groups().filter((group) => !isFocused(group))];
   }
 
   const canvasOnScreen = new Emitter<OpenCanvas | undefined>(undefined);
   function followCanvas(): void {
     // One whose file is gone shows none, and doesn't hide the other group's.
-    const pane = visiblePanes()
-      .filter(isCanvasPane)
-      .find((each) => each.path() !== undefined);
-    const path = pane?.path();
-    const reader = pane?.isOpen() ? pane.reader : undefined;
+    const [shown] = visibleGroups().flatMap(({ id }) => {
+      const pane = parts.get(id)?.view.activePane();
+      const path = isCanvasPane(pane) ? pane.path() : undefined;
+      return isCanvasPane(pane) && path !== undefined ? [{ id, pane, path }] : [];
+    });
+    const read = shown?.pane.isOpen() ? shown.pane : undefined;
     const was = canvasOnScreen.get();
-    if (path === was?.path && reader === was?.reader) return;
-    canvasOnScreen.set(path === undefined ? undefined : { path, reader });
+    if (shown?.path === was?.path && read?.reader === was?.reader) return;
+    canvasOnScreen.set(
+      shown && {
+        path: shown.path,
+        reader: read?.reader,
+        layers: read?.layers,
+        focus: () => tabs.focusGroup(shown.id),
+      },
+    );
   }
 
   function dropGroup(group: EditorGroup): void {

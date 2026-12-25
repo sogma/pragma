@@ -9,7 +9,7 @@ it("opens and folds from its heading, keeping the state and hiding its action wh
   const action = document.createElement("button");
   const onToggle = vi.fn();
   const section = createFoldSection({ title: "Scopes", glyph: "levels", body, action, open, onToggle });
-  const toggle = section.querySelector<HTMLButtonElement>("button");
+  const toggle = section.element.querySelector<HTMLButtonElement>("button");
   expect([body.hidden, action.hidden, toggle?.getAttribute("aria-expanded")]).toEqual([true, true, "false"]);
   toggle?.click();
   expect([kept, body.hidden, action.hidden, toggle?.getAttribute("aria-expanded")]).toEqual([
@@ -23,4 +23,9 @@ it("opens and folds from its heading, keeping the state and hiding its action wh
   expect(kept).toBe(true);
   toggle?.click();
   expect(onToggle).toHaveBeenLastCalledWith(false);
+  // Asked to open from outside, it does as a click would, once.
+  section.setOpen(true);
+  section.setOpen(true);
+  expect([kept, body.hidden, toggle?.getAttribute("aria-expanded")]).toEqual([true, false, "true"]);
+  expect(onToggle).toHaveBeenCalledTimes(3);
 });

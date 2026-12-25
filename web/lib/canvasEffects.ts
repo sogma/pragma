@@ -1,6 +1,6 @@
 // A canvas layer's effects: a blur, a stroke, an inner and an outer glow and
-// a shadow, one of each. Each is listed under its layer in the Controls tab, and
-// the one selected there shows its fields in place of the layer's settings.
+// a shadow, one of each. Each is listed under its layer, and the one selected
+// there shows its fields in place of the layer's settings.
 import type {
   BlurEdges,
   CanvasLayer,

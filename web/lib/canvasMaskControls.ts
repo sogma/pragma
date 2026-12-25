@@ -1,5 +1,5 @@
-// A layer mask's controls in a canvas's Controls tab: its thumbnail and the
-// chain that ties it to its layer, in the layer's row, and its settings.
+// A layer mask's controls: its thumbnail and the chain that ties it to its
+// layer, in the layer's row, and its settings in the Controls tab.
 import { type LayerMask, MASK_LIMITS } from "../../src/protocol/canvasMask.ts";
 import { maskDrawing, svgShape } from "./canvasMaskDrawing.ts";
 import { el, iconButton } from "./dom.ts";

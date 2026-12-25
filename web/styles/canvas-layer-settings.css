@@ -1,23 +1,5 @@
 /* The selected layer's settings in a canvas's Controls tab and the labeled
    fields the canvas's own settings share. */
-.canvas-layer-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 0 14px;
-  border-top: 1px solid var(--border-color);
-}
-
-.canvas-layer-settings-head {
-  min-height: 24px;
-  padding: 0;
-}
-
-.canvas-layer-settings-head > .canvas-section-toggle {
-  flex: none;
-  margin-right: auto;
-}
-
 .canvas-layer-settings-body {
   container: layer-settings / inline-size;
   display: flex;

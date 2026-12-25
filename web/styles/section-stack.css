@@ -176,6 +176,10 @@
   --glyph: var(--icon-clock);
 }
 
+.stack-section-glyph[data-glyph="list-tree"] {
+  --glyph: var(--icon-list-tree);
+}
+
 .stack-section-glyph[data-glyph="levels"] {
   --glyph: var(--icon-levels);
 }

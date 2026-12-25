@@ -47,11 +47,26 @@ export interface CanvasReader {
   wheelAt(point: Point, turn: WheelEvent): void;
 }
 
+/** The list of a canvas's layers, which a view outside its pane shows. */
+export interface CanvasLayersPart {
+  readonly element: HTMLElement;
+  /** What the list's heading holds. */
+  readonly actions: HTMLElement;
+  /** Told by the view as the list comes into sight or goes out of it. */
+  setInSight(inSight: boolean): void;
+  /** Hears that the pane wants the list in sight. */
+  onReveal(listener: () => void): () => void;
+}
+
 /** The canvas on screen. */
 export interface OpenCanvas {
   path: string;
-  /** Undefined for a file that isn't a canvas Pragma can read. */
+  /** Undefined, as `layers` is, for a file that isn't a canvas Pragma can
+   * read. */
   reader: CanvasReader | undefined;
+  layers: CanvasLayersPart | undefined;
+  /** Gives its editor group the focus, as a press on the canvas does. */
+  focus(): void;
 }
 
 export interface CanvasReaderSource {

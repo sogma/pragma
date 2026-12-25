@@ -69,7 +69,7 @@
 }
 
 /* The Controls tab gives its whole box to the pane's controls, which scroll
-   under their own heading (canvas-layers.css). */
+   on their own (canvas-controls.css). */
 #inspector-controls {
   padding: 0;
   gap: 0;

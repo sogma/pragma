@@ -23,6 +23,8 @@ const SIZE = { width: 640, height: 400 };
 const DRIFT = 6;
 const ROWS = 2;
 
+const canvasApp = (page: Page) => page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
+
 async function spaceRoot(request: APIRequestContext): Promise<string> {
   return ((await (await request.get("/api/space/info")).json()) as { path: string }).path;
 }
@@ -347,7 +349,7 @@ test("keeps a linked font throughout rotation when only the server can load it",
   expect(shapes).toBe(1);
 });
 
-test("adds text from the Controls tab, typed on the canvas, which the PNG sets as the editor does", async ({
+test("adds text from the list of layers, typed on the canvas, which the PNG sets as the editor does", async ({
   page,
   request,
 }) => {
@@ -371,6 +373,7 @@ test("adds text from the Controls tab, typed on the canvas, which the PNG sets a
   await openFolder(page, folder);
   await (await treeRow(page, canvasPath)).click();
   await expect(page.getByRole("tabpanel", { name: "Controls" })).toBeVisible();
+  await canvasApp(page).click();
   await page.locator(".canvas-layers-add").click();
   await page.getByRole("menuitem", { name: "Text" }).click();
   const typed = page.locator(".canvas-box li.editing");
@@ -430,6 +433,7 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await expect(typed).toHaveText("One\nTwo\nThree");
   await page.keyboard.press("Escape");
   await expect(typed).toHaveCount(0);
+  await canvasApp(page).click();
   await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("One");
 
   // A quarter turn exchanges the infinite canvas's sides, leaving the

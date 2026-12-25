@@ -1,0 +1,131 @@
+/* A canvas's Controls tab (web/view/panes/canvasPane.ts): the headings that
+   fold what they head, and the strip of Blend and Opacity that opens the
+   selected layer's settings.
+
+   A stacking context of its own, as the chat is, so what it holds stays under
+   the resize strip at the column's edge (right-sidebar.css). The scrollbar's
+   8px room (scrollbars.css) is kept whether the bar shows or not and stands in
+   for most of the end padding. Firefox draws its own bar and keeps the whole
+   padding. */
+.canvas-controls {
+  --scroll-end-padding: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px var(--scroll-end-padding);
+  isolation: isolate;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .canvas-controls {
+    padding-inline-end: 2px;
+    scrollbar-gutter: stable;
+  }
+}
+
+/* Its sections, the picked brush's and the layer's settings. */
+.canvas-controls > * {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 14px;
+}
+
+.canvas-controls > * + * {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.canvas-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.canvas-section-toggle .disclosure {
+  width: 12px;
+  height: 12px;
+}
+
+.canvas-section-toggle:hover .section-label,
+.canvas-section-toggle[aria-expanded="true"] .section-label {
+  color: var(--text-primary);
+}
+
+.canvas-section-toggle:hover .disclosure,
+.canvas-section-toggle[aria-expanded="true"] .disclosure {
+  background-color: var(--text-primary);
+}
+
+.canvas-layer-settings-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.canvas-settings-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Last, so it keeps the end whatever buttons come before it. */
+.canvas-settings-type {
+  flex: none;
+  margin-inline-start: 4px;
+  color: var(--text-muted);
+}
+
+.canvas-settings-action {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.canvas-settings-show-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-list-tree) center / contain no-repeat;
+}
+
+.canvas-layer-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-strip-blend {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.canvas-strip-blend .picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-strip-opacity {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+/* The strip gives Opacity no width, so its number takes one: three digits
+   and a percent sign, which is wider than a digit. */
+.canvas-strip-opacity .number-box-input {
+  flex: none;
+  width: 4.6ch;
+}

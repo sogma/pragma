@@ -1,16 +1,14 @@
-// The Canvas app: what the canvas on screen measures, over the canvases
-// edited last. The whole of it small with the part on screen framed, its
-// color scopes, and the color under the pointer. It reads the focused group's
-// canvas, or the other group's while the focused one shows something else,
-// and nothing at all while it is hidden.
-import { basenameOf } from "../../../src/protocol/rootedPath.ts";
+// The Canvas app: the layers of the canvas on screen over what it measures,
+// the whole of it small with the part on screen framed, its color scopes, and
+// the color under the pointer. It reads the focused group's canvas, or the
+// other group's while the focused one shows something else, and nothing at all
+// while it is hidden. With no canvas on screen it lists those edited last.
 import { fetchRecentCanvases } from "../../core/apiClient.ts";
-import { displayName } from "../../core/paths.ts";
 import * as workspace from "../../core/workspace.ts";
 import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
 import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
-import { createEntryIcon, el, iconButton } from "../../lib/dom.ts";
+import { el } from "../../lib/dom.ts";
 import { createFoldSection } from "../../lib/foldSection.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
@@ -39,7 +37,7 @@ export interface CanvasViewDeps {
   tabs: Pick<Tabs, "onActivate" | "onGroupClosed">;
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
   // Says when the view shows and hides, the whole sidebar included.
-  sidebar: Pick<SidebarViewsService, "subscribe">;
+  sidebar: Pick<SidebarViewsService, "subscribe" | "activate">;
   open(path: string, place: OpenPlace | undefined): void;
   // Asks for a name and a size, and makes it beside the document in front.
   newCanvas(): void;
@@ -63,14 +61,44 @@ const canvasesShowing = () =>
 export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   const panel = el("section", "sidebar-panel canvas-view");
   panel.hidden = true;
-  const file = el("span", "canvas-view-file");
-  const fileName = el("span", "canvas-view-file-name");
-  file.append(createEntryIcon({ glyph: "canvas" }), fileName);
-  const titleRow = el("div", "sidebar-title-row");
-  const newCanvas = iconButton("sidebar-title-action", "New Canvas");
-  newCanvas.append(el("span", "sidebar-title-action-icon"));
-  newCanvas.addEventListener("click", () => deps.newCanvas());
-  titleRow.append(el("h2", "sidebar-title", "Canvas"), file, newCanvas);
+
+  // ---- Layers ----
+
+  // The canvas's own list and heading buttons, moved in while it is the one
+  // on screen. Its keys and its settings are the focused group's, so a press
+  // or the keyboard here takes the focus to its group.
+  const layersBody = el("div", "canvas-view-layers");
+  const layersActions = el("span");
+  for (const part of [layersBody, layersActions]) {
+    part.addEventListener("pointerdown", () => canvas?.focus(), { capture: true });
+    part.addEventListener("focusin", () => canvas?.focus());
+  }
+  const layers = createFoldSection({
+    title: "Layers",
+    glyph: "list-tree",
+    body: layersBody,
+    action: layersActions,
+    open: settings.canvasLayersOpen,
+    onToggle: tellInSight,
+  });
+  layers.element.classList.add("canvas-view-layers-section");
+
+  function tellInSight(): void {
+    canvas?.layers?.setInSight(showing && settings.canvasLayersOpen.get());
+  }
+
+  let unwatch: (() => void) | undefined;
+  function mountLayers(): void {
+    unwatch?.();
+    const part = canvas?.layers;
+    layersBody.replaceChildren(...(part ? [part.element] : []));
+    layersActions.replaceChildren(...(part ? [part.actions] : []));
+    unwatch = part?.onReveal(() => {
+      layers.setOpen(true);
+      deps.sidebar.activate(CANVAS_VIEW_ID);
+    });
+    tellInSight();
+  }
 
   // ---- Navigator ----
 
@@ -291,8 +319,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   const recent = createRecentCanvases({
     fetch: deps.fetchRecent ?? fetchRecentCanvases,
     open: deps.open,
-    isOnScreen: (path) => canvasesShowing().includes(path),
-    isShowing: () => showing && settings.canvasRecentOpen.get(),
+    isShowing: () => showing && !canvas && settings.canvasRecentOpen.get(),
     onState(state) {
       recentState = state;
       arrange();
@@ -335,21 +362,29 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     open: settings.canvasRecentOpen,
     onToggle: () => recent.writeTimes(),
   });
-  sections.append(reason, ...measures, recentSection);
+  const newCanvas = newCanvasButton();
+  newCanvas.classList.add("canvas-view-new");
+  sections.append(layers.element, reason, ...measures.map(({ element }) => element), newCanvas, recentSection.element);
   const empty = el("div", "sidebar-panel-empty");
-  const make = el("button", "btn", "New Canvas");
-  make.type = "button";
-  make.addEventListener("click", () => deps.newCanvas());
-  empty.append(el("p", undefined, "No canvases in this space yet."), make);
-  panel.append(titleRow, sections, empty);
+  empty.append(el("p", undefined, "No canvases in this space yet."), newCanvasButton());
+  panel.append(el("h2", "sidebar-title", "Canvas"), sections, empty);
+
+  function newCanvasButton(): HTMLButtonElement {
+    const button = el("button", "btn", "New Canvas");
+    button.type = "button";
+    button.addEventListener("click", () => deps.newCanvas());
+    return button;
+  }
 
   // Before the list's first read ends, neither it nor its empty state shows.
   function arrange(): void {
     const unread = canvas && unreadable(canvas.reader);
     reason.hidden = !unread;
     reason.textContent = unread ?? "";
-    for (const section of measures) section.hidden = !canvas || unread !== undefined;
-    recentSection.hidden = recentState !== "listed" && recentState !== "failed";
+    layers.element.hidden = !canvas?.layers;
+    for (const { element } of measures) element.hidden = !canvas || unread !== undefined;
+    const lists = !canvas && (recentState === "listed" || recentState === "failed");
+    newCanvas.hidden = recentSection.element.hidden = !lists;
     recentFailed.hidden = recentState !== "failed";
     empty.hidden = canvas !== undefined || recentState !== "empty";
     sections.hidden = !empty.hidden;
@@ -383,18 +418,24 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   }
 
   function setCanvas(next: OpenCanvas | undefined): void {
+    const was = canvas;
     canvas = next;
     sample = shown = undefined;
-    file.hidden = !next;
-    if (next) {
-      const name = basenameOf(next.path);
-      fileName.textContent = displayName({ name, type: "file" }, settings.showExtensions.get());
+    if (next?.layers !== was?.layers) {
+      was?.layers?.setInSight(false);
+      mountLayers();
     }
     arrange();
-    recent.follow(next?.path);
+    if (was && !next) readRecent();
     drawColor(undefined);
     placeFrame();
     follow();
+  }
+
+  function readRecent(): void {
+    if (!showing || canvas) return;
+    recent.writeTimes();
+    recent.refresh();
   }
 
   function unreadable(reader: CanvasReader | undefined): string | undefined {
@@ -404,16 +445,14 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
 
   settings.canvasScope.subscribe(arrangeScopes);
   settings.canvasScopesAll.subscribe(arrangeScopes);
-  settings.showExtensions.subscribe(() => setCanvas(canvas));
   deps.canvas.subscribe(setCanvas);
   deps.sidebar.subscribe(({ activeId, hidden }) => {
     const now = activeId === CANVAS_VIEW_ID && !hidden;
     if (now === showing) return;
     showing = now;
+    tellInSight();
     follow();
-    if (!now) return;
-    recent.writeTimes();
-    recent.refresh();
+    readRecent();
   });
   new ResizeObserver(drawScopes).observe(scopesBody);
 
@@ -426,8 +465,6 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       };
     },
   };
-  // One leaving the group beside is no change of the canvas read here.
-  onScreen.onChange(() => recent.follow(canvas?.path));
 
   return {
     id: CANVAS_VIEW_ID,
@@ -440,7 +477,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       description: "Show even when no canvas is open.",
     },
     noteSpaceChanged() {
-      if (showing) recent.refresh();
+      if (showing && !canvas) recent.refresh();
     },
   };
 }

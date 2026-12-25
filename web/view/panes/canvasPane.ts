@@ -1,7 +1,7 @@
 // A canvas's tab (docs/protocol.md's "Canvases"): the canvas on a plain
-// stage, panned and zoomed as a Flow's graph is, its layers and its size
-// settings in the inspector's Controls tab, its metadata in Properties and its
-// facts in Info.
+// stage, panned and zoomed as a Flow's graph is, its layers in the Canvas view,
+// the selected one's settings or its own in the inspector's Controls tab, its
+// metadata in Properties and its facts in Info.
 //
 // The stage draws the parsed canvas with the file's own stylesheet and each
 // layer's derived style, built here, never by mounting the file's bytes, so a
@@ -187,7 +187,7 @@ import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../l
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
-import { type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
+import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
@@ -210,7 +210,6 @@ import { afterFilm, createFilmStage } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
-import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles } from "../../lib/lutStage.ts";
@@ -319,7 +318,17 @@ const ROTATE_HANDLE_CLEARANCE = 10;
 const SELECTION_NAME_ROOM = 40;
 
 // Which of the Controls tab's sections are open, held across canvases.
-const sections = { list: true, settings: true, brush: true };
+const sections = { settings: true, brush: true };
+
+// What the settings' heading calls each kind of layer.
+const LAYER_TYPES = {
+  group: "Group",
+  text: "Text",
+  shape: "Shape",
+  gradient: "Gradient",
+  adjustment: "Adjustment",
+  image: "Image",
+};
 
 // How far each group's layers sit in from it in the list.
 const INDENT = 14;
@@ -654,6 +663,8 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   path(): string | undefined;
   /** The canvas as a view outside the pane reads it. */
   readonly reader: CanvasReader;
+  /** The list of its layers, for such a view to show. */
+  readonly layers: CanvasLayersPart;
   /** Selects the topmost layer using the file at `file` and shows it. */
   revealFile(file: string): void;
   /** Shows a line of the assistant's change to the canvas. */
@@ -947,7 +958,6 @@ interface SaveOptions {
 interface ShownEdit {
   selected: LayerPath | undefined;
   onMask: boolean;
-  showingCanvas: boolean;
   origin: { x: number; y: number };
 }
 
@@ -1004,8 +1014,6 @@ export function createCanvasPane(
     shape: "rectangle",
     gradient: "linear",
   };
-  // The settings section shows the canvas's own, not a layer's.
-  let showingCanvas = false;
   // Canvas Size's anchor, kept as the pane shows another canvas: where the
   // layers stay as the size changes, as a share of each side.
   const sizing = { anchor: [0.5, 0.5] as [number, number] };
@@ -1032,7 +1040,7 @@ export function createCanvasPane(
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
-  const shownNow = (): ShownEdit => ({ selected, onMask: currentMask() !== undefined, showingCanvas, origin });
+  const shownNow = (): ShownEdit => ({ selected, onMask: currentMask() !== undefined, origin });
   const properties = deps.metadataProperties();
   // The types the open canvas's context gives its metadata's keys.
   let types: MetadataTypes | undefined;
@@ -1138,11 +1146,7 @@ export function createCanvasPane(
     event.preventDefault();
     toggleGuides(picks.guides);
   });
-  const hint = el(
-    "p",
-    "canvas-hint",
-    "Drop an image here from the desktop or the space, or add one in the Controls tab.",
-  );
+  const hint = el("p", "canvas-hint", "Drop an image here from the desktop or the space, or add one with + in Layers.");
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
@@ -1996,7 +2000,7 @@ export function createCanvasPane(
 
   // The selected layer's mask, while it is picked in place of the layer.
   function currentMask(): LayerMask | undefined {
-    if (showingCanvas || currentPart() || !maskPicked || !samePath(maskPicked, selected)) return undefined;
+    if (currentPart() || !maskPicked || !samePath(maskPicked, selected)) return undefined;
     return selectedLayer()?.mask;
   }
 
@@ -2228,13 +2232,13 @@ export function createCanvasPane(
     changeMarks.show(drawn, before);
   }
 
-  // What changed of the layer picked, or of the canvas itself while its row
-  // is. A hidden layer's shows where the layer would, and an adjustment's
+  // What changed of the layer picked, or of the canvas itself while none is.
+  // A hidden layer's shows where the layer would, and an adjustment's
   // under the canvas it covers.
   function showChangeSaid(): void {
-    const at = showingCanvas ? undefined : selected;
+    const at = selected;
     const layer = at && layerAtPath(layers, at);
-    const said = showingCanvas ? standIn?.said : layer && standIn?.marks.get(layer)?.said;
+    const said = layer ? standIn?.marks.get(layer)?.said : standIn?.said;
     const { width, height } = canvasSize();
     const lies = said?.length && layer && at && boundsOf({ ...layer, hidden: false }, at);
     changeSaid.show(said ?? [], lies || new DOMRect(0, 0, width, height));
@@ -3717,7 +3721,6 @@ export function createCanvasPane(
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
-    showingCanvas = shown.showingCanvas;
     draw();
     if (fitted && !isInfinite()) fitCanvas();
     // A step can bring back a link the files looked up don't hold, which
@@ -3737,8 +3740,8 @@ export function createCanvasPane(
     );
   }
 
-  // Keys are the canvas's while focus is on its stage or in its Controls tab,
-  // never in a field that takes typing, which keeps its own Undo and Delete.
+  // Keys are the canvas's while focus is on its stage, its layers or its
+  // settings, never in a field that takes typing, which keeps its own Undo and Delete.
   // Delete takes a layer only from the stage or the list of layers: a
   // focused slider or button keeps the key.
   function canKeyEdit(edit: CanvasKeyEdit): boolean {
@@ -3747,7 +3750,7 @@ export function createCanvasPane(
     if (edit === "delete") {
       return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
     }
-    if (!element.contains(focused) && !layersPart.contains(focused)) return false;
+    if (![element, layersPart, layersActions, controlsPart].some((part) => part.contains(focused))) return false;
     return edit === "undo" ? history.canUndo() : history.canRedo();
   }
 
@@ -3875,7 +3878,6 @@ export function createCanvasPane(
     selected = at;
     selectedPart = at && part ? { at, part } : undefined;
     maskPicked = onMask ? at : undefined;
-    showingCanvas = false;
     readyBasis();
     drawList();
     drawSettings();
@@ -4236,13 +4238,11 @@ export function createCanvasPane(
     deps.pickImage(addButton, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
   }
 
-  // ---- The Controls tab ----
+  // ---- The list of layers ----
 
-  const layersPart = el("div", "canvas-layers");
-  const layersBody = el("div", "canvas-layers-body scroll-end-fade");
-  layersPart.append(layersBody);
-  const head = createFrostHeader(layersBody, "canvas-layers-head");
-  const listToggle = sectionToggle("Layers", "list");
+  // Shown by the Canvas view, which owns its heading.
+  const layersPart = el("div", "canvas-layers scroll-end-fade");
+  const layersActions = el("span", "canvas-layers-actions");
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
@@ -4254,7 +4254,29 @@ export function createCanvasPane(
     tintButton.setAttribute("aria-pressed", String(tinting));
     drawSelection();
   });
-  head.append(listToggle, tintButton, addButton);
+  layersActions.append(tintButton, addButton);
+  const listWrap = el("div", "canvas-layer-list-wrap");
+  const list = el("div", "canvas-layer-list");
+  list.setAttribute("role", "tree");
+  list.setAttribute("aria-label", "Layers");
+  list.tabIndex = 0;
+  const dropLine = el("div", "canvas-layer-drop");
+  dropLine.hidden = true;
+  listWrap.append(list, dropLine);
+  const noLayers = el("p", "stack-section-message", "No layers yet.");
+  layersPart.append(noLayers, listWrap);
+  let listInSight = false;
+  const listWanted = new Set<() => void>();
+
+  // Brings the list up from wherever the sidebar was, for what is about to
+  // happen in one of its rows.
+  function showList(): void {
+    for (const listener of listWanted) listener();
+  }
+
+  // ---- The Controls tab ----
+
+  const controlsPart = el("div", "canvas-controls scroll-end-fade");
   // Settings with both a Blend and an Opacity open with this one line, a
   // layer's of any kind and its blur's, so it stays put as the selection
   // moves between them. The fields after it are what each has besides.
@@ -4284,37 +4306,39 @@ export function createCanvasPane(
   const opacitySlot = el("div", "canvas-strip-opacity");
   opacitySlot.append(opacityField.element);
   strip.append(blendSlot, opacitySlot);
-  const listWrap = el("div", "canvas-layer-list-wrap");
-  const list = el("div", "canvas-layer-list");
-  list.setAttribute("role", "tree");
-  list.setAttribute("aria-label", "Layers");
-  list.tabIndex = 0;
-  const dropLine = el("div", "canvas-layer-drop");
-  dropLine.hidden = true;
-  listWrap.append(list, dropLine);
+  // Headed by the name of what is selected, with its type at the end.
   const settings = el("div", "canvas-layer-settings");
-  const settingsToggle = sectionToggle("Layer", "settings");
-  const settingsHeading = settingsToggle.lastElementChild as HTMLElement;
+  const settingsName = el("span", "canvas-settings-name");
+  const settingsToggle = sectionToggle(settingsName, "settings");
+  const settingsType = el("span", "canvas-settings-type");
   const settingsHead = el("div", "canvas-layer-settings-head");
-  const removeEffectButton = iconButton("canvas-effect-remove", "Remove the effect", "Remove");
+  const showButton = iconButton("canvas-settings-action", "Show in Layers");
+  showButton.append(el("span", "canvas-settings-show-glyph"));
+  showButton.addEventListener("click", () => {
+    showList();
+    revealRow(true);
+    list.focus({ preventScroll: true });
+  });
+  const removeEffectButton = iconButton("canvas-settings-action", "Remove the effect", "Remove");
   removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
   removeEffectButton.addEventListener("click", () => (currentMask() ? removeMask() : removePart()));
-  settingsHead.append(settingsToggle, removeEffectButton);
+  settingsHead.append(settingsToggle, showButton, removeEffectButton, settingsType);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
   // The picked brush's own, above the layer's settings: those are long
   // enough to push it out of view. In the panel only while one is picked, as
   // its Size and Opacity share their names with the layer's.
   const brushPart = el("div", "canvas-brush-section");
-  const brushToggle = sectionToggle("Brush", "brush");
+  const brushLabel = el("span", "section-label", "Brush");
+  const brushToggle = sectionToggle(brushLabel, "brush");
   const brushPanel = createBrushPanel(deps.brushes);
   brushPart.append(brushToggle, brushPanel.element);
-  layersBody.append(listWrap, settings);
+  controlsPart.append(settings);
 
-  function sectionToggle(label: string, which: keyof typeof sections): HTMLButtonElement {
+  function sectionToggle(label: HTMLElement, which: keyof typeof sections): HTMLButtonElement {
     const toggle = el("button", "canvas-section-toggle");
     toggle.type = "button";
-    toggle.append(el("span", "disclosure"), el("span", "section-label", label));
+    toggle.append(el("span", "disclosure"), label);
     toggle.addEventListener("click", () => {
       sections[which] = !sections[which];
       applySections();
@@ -4326,9 +4350,7 @@ export function createCanvasPane(
   let stripShown = false;
 
   function applySections(): void {
-    listToggle.setAttribute("aria-expanded", String(sections.list));
     settingsToggle.setAttribute("aria-expanded", String(sections.settings));
-    listWrap.hidden = !sections.list;
     strip.hidden = !(stripShown && sections.settings);
     settingsBody.hidden = !sections.settings;
     brushToggle.setAttribute("aria-expanded", String(sections.brush));
@@ -4340,7 +4362,7 @@ export function createCanvasPane(
     if (!parsed || !isPaintTool(tool)) brushPart.remove();
     else {
       if (!brushPart.parentNode) settings.before(brushPart);
-      (brushToggle.lastElementChild as HTMLElement).textContent = tool === "brush" ? "Brush" : "Eraser";
+      brushLabel.textContent = tool === "brush" ? "Brush" : "Eraser";
       brushPanel.show(tool, canEdit(), currentMask() !== undefined);
     }
     applySections();
@@ -4446,6 +4468,7 @@ export function createCanvasPane(
     mark.append(glyph);
     mark.addEventListener("click", () => {
       select(at, part);
+      group.showControls();
       revealSettings(strip);
       flash(strip);
     });
@@ -4651,13 +4674,13 @@ export function createCanvasPane(
     if (samePath(at, selected)) paintLabel(selectionName, color);
   }
 
-  // Asked from the stage, it shows the Controls tab first, as a rename does.
+  // Asked from the stage, it brings the list up first, as a rename does.
   //
   // Each pick redraws the list, leaving the picker on an eye no longer on
   // the page: a preview finds the row's eye anew, and closing hands focus
   // to it, since with focus on the page Undo wouldn't reach the canvas.
   function pickLabelColor(at: LayerPath): void {
-    group.showControls();
+    showList();
     let asked = layerAtPath(layers, at);
     const eye = eyeAt(at);
     if (!asked || !eye) return;
@@ -4875,7 +4898,7 @@ export function createCanvasPane(
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     const thumbMasks: ShownMask[] = [];
     list.replaceChildren(
-      ...(standIn?.said.length ? [canvasChangeRow(standIn.said, showingCanvas)] : []),
+      ...(standIn?.said.length ? [canvasChangeRow(standIn.said, !selectedLayer())] : []),
       ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
         const mark = standIn?.marks.get(layer);
         const row = el("div", "canvas-layer-row");
@@ -4931,7 +4954,8 @@ export function createCanvasPane(
     );
     holdMasks("thumbs", thumbMasks);
     tintButton.hidden = !layerNodes(layers).some(({ layer }) => layer.mask);
-    layersPart.toggleAttribute("data-empty", !parsed);
+    controlsPart.toggleAttribute("data-empty", !parsed);
+    noLayers.hidden = layers.length > 0;
     addButton.disabled = !canEdit();
     if (!held) return;
     const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
@@ -5197,9 +5221,9 @@ export function createCanvasPane(
     return imageOf(layer)?.path;
   }
 
-  // A rename asked from the stage types in the Controls tab's row.
+  // A rename asked from the stage types in the layer's row.
   function renameShown(at: LayerPath): void {
-    group.showControls();
+    showList();
     startRename(at);
   }
 
@@ -5510,7 +5534,7 @@ export function createCanvasPane(
   // no adjustment of a layer and no mask has both.
   function selectedMix(): Mix | undefined {
     const layer = selectedLayer();
-    if (!selected || !layer || showingCanvas || currentMask()) return undefined;
+    if (!selected || !layer || currentMask()) return undefined;
     const at = selected;
     const part = currentPart();
     if (!part) {
@@ -6582,16 +6606,16 @@ export function createCanvasPane(
     rotationField = undefined;
     drawStrip();
     const layer = selectedLayer();
-    const effect = showingCanvas ? undefined : currentEffect();
-    const adjust = showingCanvas ? undefined : currentAdjust();
+    const effect = currentEffect();
+    const adjust = currentAdjust();
     const mask = currentMask();
     // The look the settings edit: the selected adjustment layer's, or the
     // layer's own selected in its list.
-    const look = showingCanvas || effect || mask ? undefined : lookOf(layer, adjust);
+    const look = effect || mask ? undefined : lookOf(layer, adjust);
     filmStage.select(selected && look?.filter === "film" ? pathKey(selected) : undefined);
     removeEffectButton.hidden = !effect && adjust === undefined && !mask;
     removeEffectButton.disabled = !canEditLayer(selected);
-    const kept = !showingCanvas && !effect && !look && !mask && layerPanel?.fields === panelFields(layer);
+    const kept = !effect && !look && !mask && layerPanel?.fields === panelFields(layer);
     if (!kept || !samePath(layerPanel?.at, selected)) layerPanel = undefined;
     if (
       adjustmentPanel &&
@@ -6605,9 +6629,9 @@ export function createCanvasPane(
     if (!mask || !samePath(maskPanel?.at, selected)) maskPanel = undefined;
     settings.hidden = !parsed;
     if (!parsed) return;
+    drawSettingsHead();
     if (mask && selected) {
       settingsBody.classList.remove("adjustment", "shape");
-      settingsHeading.textContent = "Mask";
       removeEffectButton.setAttribute("aria-label", "Remove the mask");
       effectPanel = undefined;
       if (!maskPanel) {
@@ -6620,7 +6644,6 @@ export function createCanvasPane(
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && takesEffects(layer) && format) {
       settingsBody.classList.remove("adjustment", "shape");
-      settingsHeading.textContent = EFFECT_NAMES[effect];
       removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
       if (!effectPanel) {
         effectPanel = { at: selected, fields: effectFields(selected, format.EFFECT_LIMITS) };
@@ -6630,34 +6653,18 @@ export function createCanvasPane(
       return;
     }
     settingsBody.classList.toggle("adjustment", !!look);
-    settingsBody.classList.toggle("shape", !look && !showingCanvas && layer?.kind === "shape");
+    settingsBody.classList.toggle("shape", !look && layer?.kind === "shape");
     if (look && selected && adjust !== undefined) {
       const name = lookItem(look.filter).label;
-      settingsHeading.textContent = name;
       removeEffectButton.setAttribute("aria-label", `Remove the ${name === "LUT" ? name : name.toLowerCase()}`);
       drawLook({ at: selected, index: adjust }, look);
       return;
     }
-    if (showingCanvas) {
-      settingsHeading.textContent = "Canvas";
+    if (!selected || !layer) {
       if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
       drawCanvasFields();
       return;
     }
-    if (!selected || !layer) {
-      settings.hidden = true;
-      settingsBody.replaceChildren();
-      return;
-    }
-    const headings = {
-      group: "Group",
-      text: "Text",
-      shape: "Shape",
-      gradient: "Gradient",
-      adjustment: "Adjustment",
-      image: "Layer",
-    };
-    settingsHeading.textContent = headings[layer.kind ?? "image"];
     // A group has Blend and Opacity alone.
     if (layer.kind === "group") {
       settingsBody.replaceChildren();
@@ -6705,6 +6712,23 @@ export function createCanvasPane(
       ...(image.owned ? [] : [linkedImageField(image.path)]),
       fitting,
     );
+  }
+
+  // A mask, an adjustment or an effect goes by its layer's name, as its type.
+  function drawSettingsHead(): void {
+    const layer = selectedLayer();
+    settingsName.textContent = layer?.name ?? stripExtension(basenameOf(path ?? ""));
+    settingsType.textContent = layer ? typeOf(layer) : "Canvas";
+    showButton.hidden = !layer || listInSight;
+  }
+
+  function typeOf(layer: CanvasLayer): string {
+    const effect = currentEffect();
+    const adjust = currentAdjust();
+    const look = adjust === undefined ? undefined : lookOf(layer, adjust);
+    if (currentMask()) return "Mask";
+    if (effect) return EFFECT_NAMES[effect];
+    return look ? lookItem(look.filter).label : LAYER_TYPES[layer.kind ?? "image"];
   }
 
   let maskPanel: { at: LayerPath; fields: MaskFields } | undefined;
@@ -6756,7 +6780,7 @@ export function createCanvasPane(
   changeSizeButton.addEventListener("click", () => changeSize());
   canvasFields.append(summary, changeSizeButton);
   const offPresets = onPresetsChanged(() => {
-    if (showingCanvas && parsed) drawCanvasFields();
+    if (parsed && !selectedLayer()) drawCanvasFields();
   });
 
   const sizeSources = () => presetSources("sizes", pragmaSizeRows(pragmaSizes()));
@@ -6816,7 +6840,7 @@ export function createCanvasPane(
       showCanvasSettings();
       return;
     }
-    const layer = showingCanvas ? undefined : selectedLayer();
+    const layer = selectedLayer();
     const size = layer && sizeOf(layer, selected);
     const sized = isPlaced(layer) && size && size.width > 0 && size.height > 0;
     const selection = layer && {
@@ -6885,7 +6909,6 @@ export function createCanvasPane(
   function showCanvasSettings(focus = true): void {
     if (!parsed) return;
     selected = undefined;
-    showingCanvas = true;
     sections.settings = true;
     applySections();
     group.showControls();
@@ -7016,12 +7039,8 @@ export function createCanvasPane(
       stage.focus({ preventScroll: true });
       return;
     }
-    sections.list = true;
-    applySections();
-    group.showControls();
-    revealRow();
-    const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (row) flash(row);
+    showList();
+    revealRow(true);
   }
 
   // Centers `bounds` when all of it is out of view.
@@ -7379,7 +7398,6 @@ export function createCanvasPane(
       setPixelView(false);
       area.clear();
       selected = layers.length ? [0] : undefined;
-      showingCanvas = isBlank();
       fitted = true;
     }
     draw();
@@ -7424,7 +7442,6 @@ export function createCanvasPane(
     carryFolds(nowOf);
     selectLayer(picked && nowOf.get(picked));
     if (next?.picked) {
-      showingCanvas = next.picked === "canvas";
       selectLayer(next.picked === "canvas" ? undefined : next.picked);
       openGroupsTo(selected);
     }
@@ -7454,8 +7471,10 @@ export function createCanvasPane(
     if (!next && measuring && !textInk.pending()) textMeasured();
   }
 
-  function revealRow(): void {
-    list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  function revealRow(flashed = false): void {
+    const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    row?.scrollIntoView?.({ block: "nearest" });
+    if (row && flashed) flash(row);
   }
 
   const proposals = createCanvasProposals({
@@ -7532,7 +7551,7 @@ export function createCanvasPane(
     kind: "canvas",
     element,
     inspector: info.section,
-    controls: layersPart,
+    controls: controlsPart,
     links: links.element,
     tools: fill.tools,
     properties: properties.section,
@@ -7566,7 +7585,6 @@ export function createCanvasPane(
       luts = {};
       selected = maskPicked = undefined;
       renaming = undefined;
-      showingCanvas = false;
       elements.clear();
       paintViews = [];
       basis = undefined;
@@ -7585,6 +7603,18 @@ export function createCanvasPane(
     },
     path: () => path,
     reader: reading.reader,
+    layers: {
+      element: layersPart,
+      actions: layersActions,
+      setInSight(inSight) {
+        listInSight = inSight;
+        drawSettingsHead();
+      },
+      onReveal(listener) {
+        listWanted.add(listener);
+        return () => listWanted.delete(listener);
+      },
+    },
     title: () => parsed?.name || undefined,
     spaceChanged() {
       filesDue = standIn !== undefined;

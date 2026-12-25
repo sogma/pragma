@@ -147,7 +147,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
   const pane = createCanvasPane(group, deps);
   onTestFinished(() => pane.dispose());
   const tools = pane.tools as HTMLElement;
-  document.body.replaceChildren(pane.element, pane.controls as HTMLElement, tools);
+  document.body.replaceChildren(pane.element, pane.layers.element, pane.controls as HTMLElement, tools);
   const show = (path = PATH) => pane.setInput({ kind: "canvas", path }, { isCurrent: () => true });
   if (open) await show();
 
@@ -174,8 +174,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     ask().click();
     await vi.waitFor(() => expect(request).toHaveBeenCalled());
   };
-  const names = () =>
-    [...(pane.controls?.querySelectorAll(".canvas-layer-name") ?? [])].map((each) => each.textContent);
+  const names = () => [...pane.layers.element.querySelectorAll(".canvas-layer-name")].map((each) => each.textContent);
   const rows = () =>
     [...tools.querySelectorAll(".flow-jobs-section")].map((section) => [
       section.querySelector(".flow-jobs-heading")?.textContent,
@@ -354,7 +353,7 @@ describe("a fill under way", () => {
     expect(names()).toEqual([PROMPT, "grade", "sky"]);
     expect(layers()[0]).toMatchObject({ name: PROMPT, src: "poster.canvas/1.png", ...PLACE, opacity: 1 });
     expect(shown(card())).toBe(false);
-    expect(pane.controls?.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe("grade");
+    expect(pane.layers.element.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe("grade");
   });
 
   it("stops from the card, giving the selection and the prompt back", async () => {
@@ -415,13 +414,13 @@ describe("a fill under way", () => {
 describe("a finished fill", () => {
   it("adds its layer above the selected one, selects it and offers another try", async () => {
     const { pane, start, lands, names, card, ask, prompt, find, rows } = await setup();
-    const row = pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1];
+    const row = pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")[1];
     row?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     await start();
     await lands();
     expect(names()).toEqual(["grade", PROMPT, "sky"]);
-    expect(pane.controls?.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe(PROMPT);
+    expect(pane.layers.element.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe(PROMPT);
     expect(shown(card())).toBe(true);
     expect(ask().textContent).toBe("Try again");
     expect(prompt().readOnly).toBe(false);
@@ -475,7 +474,7 @@ describe("a finished fill", () => {
     const held = deps.painted.of(layer.mask?.src ?? "");
     expect(held && [...readPixels(held, { left: 0, top: 0, right: 2, bottom: 1 })]).toEqual([0xff000000, 0xffffffff]);
     // The layer is what is picked, and its mask is beside it in the row.
-    const row = pane.controls?.querySelector('[aria-selected="true"]');
+    const row = pane.layers.element.querySelector('[aria-selected="true"]');
     expect(row?.querySelector(".canvas-layer-name")?.textContent).toBe(PROMPT);
     expect(row?.querySelector(".canvas-layer-mask")?.getAttribute("aria-pressed")).toBe("false");
     find(".canvas-stage").focus();
@@ -497,10 +496,10 @@ describe("a finished fill", () => {
     const { pane, start, find, lands, names } = await setup(page([image("grade", { mask }), image("sky")]));
     await start();
     find(".canvas-fill-close").click();
-    pane.controls?.querySelector<HTMLElement>(".canvas-layer-mask")?.click();
+    pane.layers.element.querySelector<HTMLElement>(".canvas-layer-mask")?.click();
     await lands();
     expect(names()).toEqual([PROMPT, "grade", "sky"]);
-    const picked = pane.controls?.querySelector('.canvas-layer-mask[aria-pressed="true"]');
+    const picked = pane.layers.element.querySelector('.canvas-layer-mask[aria-pressed="true"]');
     expect(picked?.closest(".canvas-layer-row")?.querySelector(".canvas-layer-name")?.textContent).toBe("grade");
   });
 
@@ -572,7 +571,7 @@ describe("a finished fill", () => {
     const row = () => tools.querySelector<HTMLElement>(".flow-jobs-row");
     expect(row()?.dataset.tooltip).toBe("Select its layer");
     row()?.click();
-    expect(pane.controls?.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe(PROMPT);
+    expect(pane.layers.element.querySelector('[aria-selected="true"] .canvas-layer-name')?.textContent).toBe(PROMPT);
     find(".canvas-stage").focus();
     pane.keyEdit("undo");
     row()?.click();
@@ -636,7 +635,7 @@ describe("a fill whose canvas can't take it yet", () => {
     const { pane, start, answer, deps, find, names } = await setup(page([painted, image("sky")]));
     await start();
     find(".canvas-fill-close").click();
-    const row = pane.controls?.querySelector<HTMLElement>(".canvas-layer-row");
+    const row = pane.layers.element.querySelector<HTMLElement>(".canvas-layer-row");
     row?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     pane.pickTool("brush");
@@ -656,7 +655,7 @@ describe("a fill whose canvas can't take it yet", () => {
     const group: CanvasGroup = { kind: "group", name: "set", opacity: 1, isolation: "pass-through", layers: [] };
     const { pane, start, answer, layers, find, tools } = await setup(page([image("grade"), image("sky"), group]));
     const press = (index: number) => {
-      const row = pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row")[index];
+      const row = pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")[index];
       row?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
       window.dispatchEvent(new PointerEvent("pointerup"));
     };

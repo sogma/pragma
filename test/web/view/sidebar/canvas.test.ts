@@ -6,6 +6,7 @@ import * as workspace from "../../../../web/core/workspace.ts";
 import type {
   CanvasArea,
   CanvasColor,
+  CanvasLayersPart,
   CanvasReader,
   CanvasSample,
   OpenCanvas,
@@ -37,6 +38,7 @@ beforeEach(() => {
   settings.canvasScope.set("histogram");
   settings.canvasScopesAll.set(false);
   for (const open of [
+    settings.canvasLayersOpen,
     settings.canvasScopesOpen,
     settings.canvasNavigatorOpen,
     settings.canvasColorOpen,
@@ -90,6 +92,35 @@ function fakeReader(readsPixels = true) {
   return { reader, listening, tell, centerOn, wheelAt };
 }
 
+function fakeLayers(name = "Sky") {
+  const wanted = new Set<() => void>();
+  const element = document.createElement("div");
+  element.className = "canvas-layers";
+  element.append(Object.assign(document.createElement("button"), { textContent: name }));
+  const actions = document.createElement("span");
+  actions.append(Object.assign(document.createElement("button"), { textContent: `Add to ${name}` }));
+  const setInSight = vi.fn();
+  const layers: CanvasLayersPart = {
+    element,
+    actions,
+    setInSight,
+    onReveal(listener) {
+      wanted.add(listener);
+      return () => wanted.delete(listener);
+    },
+  };
+  return { layers, setInSight, wanted };
+}
+
+// A canvas as the editor hands it out: one of a file that can't be read has
+// neither a reader nor layers.
+const openCanvas = (path: string, reader?: CanvasReader, layers = reader && fakeLayers().layers): OpenCanvas => ({
+  path,
+  reader,
+  layers,
+  focus: vi.fn(),
+});
+
 const SAMPLE: CanvasSample = {
   pixels: new Uint8ClampedArray([1, 2, 3, 255]),
   width: 1,
@@ -104,11 +135,12 @@ const RECENT: RecentCanvas[] = [
 
 function setup({ open = true, showing = true, reads = true, recent = RECENT } = {}) {
   const read = fakeReader(reads);
-  const canvas = new Emitter<OpenCanvas | undefined>(
-    open ? { path: "art/poster.canvas.html", reader: read.reader } : undefined,
-  );
+  const list = fakeLayers();
+  const shown = open ? openCanvas("art/poster.canvas.html", read.reader, list.layers) : undefined;
+  const canvas = new Emitter<OpenCanvas | undefined>(shown);
   const state = (activeId: string, hidden = false): SidebarState => ({ views: [], activeId, hidden });
-  const sidebar = new Emitter<SidebarState>(state(showing ? CANVAS_VIEW_ID : "space"));
+  const activate = vi.fn();
+  const sidebar = Object.assign(new Emitter<SidebarState>(state(showing ? CANVAS_VIEW_ID : "space")), { activate });
   const heardTabs = new Emitter<void>(undefined);
   const onTabs = (listener: unknown) => heardTabs.subscribe(listener as () => void);
   const tabs = { onActivate: onTabs, onGroupClosed: onTabs };
@@ -129,12 +161,11 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
         : (section.querySelector(".stack-section-title")?.textContent ?? []),
     );
   const rows = () =>
-    [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent")].map((row) => ({
-      name: row.querySelector(".canvas-recent-name")?.textContent,
-      current: row.getAttribute("aria-current"),
-    }));
-  const switchedTab = () => heardTabs.set();
-  return { view, canvas, sidebar, state, $, button, sections, rows, fetchRecent, switchedTab, ...asked, ...read };
+    [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent-name")].map((name) => name.textContent);
+  return {
+    ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, fetchRecent },
+    ...{ ...asked, ...read, ...list },
+  };
 }
 
 // On the page now: the settings are the app's own, so an earlier test's view
@@ -162,12 +193,63 @@ describe("the Canvas view", () => {
     group.tabs = was;
   });
 
-  it("names the canvas it reads, over Navigator, Scopes, Color and Recent", async () => {
-    const { $, canvas, sections } = setup();
-    await vi.waitFor(() => expect(sections()).toEqual(["Navigator", "Scopes", "Color", "Recent"]));
-    expect($(".canvas-view-file-name").textContent).toBe("poster");
-    canvas.set({ path: "art/cover.canvas.html", reader: fakeReader().reader });
-    expect($(".canvas-view-file-name").textContent).toBe("cover");
+  it("holds the canvas's Layers over Navigator, Scopes and Color, and lists the recent ones with none open", async () => {
+    const { $, canvas, sections, button } = setup();
+    expect($(".sidebar-title").textContent).toBe("Canvas");
+    expect(sections()).toEqual(["Layers", "Navigator", "Scopes", "Color"]);
+    expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
+    canvas.set(undefined);
+    await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
+    expect(button("New Canvas").closest("[hidden]")).toBeNull();
+  });
+
+  it("shows the layers of the canvas on screen and their heading's buttons, another's in their place", () => {
+    const { $, canvas, layers, setInSight, wanted } = setup();
+    expect($(".canvas-view-layers").firstElementChild).toBe(layers.element);
+    expect(layers.actions.closest(".fold-section-heading")).not.toBeNull();
+    const next = fakeLayers("Sea");
+    canvas.set(openCanvas("cover.canvas.html", fakeReader().reader, next.layers));
+    expect([...$(".canvas-view-layers").children]).toEqual([next.layers.element]);
+    expect([layers.actions.isConnected, next.layers.actions.isConnected]).toEqual([false, true]);
+    expect([setInSight.mock.lastCall, next.setInSight.mock.lastCall]).toEqual([[false], [true]]);
+    expect([wanted.size, next.wanted.size]).toEqual([0, 1]);
+    canvas.set(undefined);
+    expect([$(".canvas-view-layers").childElementCount, next.wanted.size]).toEqual([0, 0]);
+  });
+
+  it("says whether the list can be seen as the section folds and the view hides", () => {
+    const { sidebar, state, button, setInSight } = setup();
+    expect(setInSight).toHaveBeenLastCalledWith(true);
+    button("Layers").click();
+    expect(setInSight).toHaveBeenLastCalledWith(false);
+    button("Layers").click();
+    expect(setInSight).toHaveBeenLastCalledWith(true);
+    sidebar.set(state(CANVAS_VIEW_ID, true));
+    expect(setInSight).toHaveBeenLastCalledWith(false);
+    sidebar.set(state("space"));
+    expect(setInSight).toHaveBeenLastCalledWith(false);
+  });
+
+  it("comes up with the section open when the canvas asks for its list", () => {
+    settings.canvasLayersOpen.set(false);
+    const { wanted, sidebar, button } = setup({ showing: false });
+    expect(sidebar.activate).not.toHaveBeenCalled();
+    for (const ask of wanted) ask();
+    expect(sidebar.activate).toHaveBeenCalledExactlyOnceWith(CANVAS_VIEW_ID);
+    expect(button("Layers").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("gives the canvas's group the focus from a press or the keyboard in its layers, not in its measures", () => {
+    const { button, shown } = setup();
+    const press = (name: string) => button(name).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("Navigator");
+    expect(shown?.focus).not.toHaveBeenCalled();
+    press("Sky");
+    expect(shown?.focus).toHaveBeenCalledTimes(1);
+    press("Add to Sky");
+    expect(shown?.focus).toHaveBeenCalledTimes(2);
+    button("Sky").focus();
+    expect(shown?.focus).toHaveBeenCalledTimes(3);
   });
 
   it("listens to the canvas only while it shows, and only for its open sections", () => {
@@ -190,7 +272,7 @@ describe("the Canvas view", () => {
   it("lets go of one canvas as another takes its place", () => {
     const { canvas, listening } = setup();
     const next = fakeReader();
-    canvas.set({ path: "art/next.canvas.html", reader: next.reader });
+    canvas.set(openCanvas("art/next.canvas.html", next.reader));
     expect(listening()).toEqual([0, 0, 0]);
     expect(next.listening()).toEqual([1, 1, 1]);
   });
@@ -297,69 +379,46 @@ describe("the Canvas view", () => {
     expect(values()).toEqual(["R–G–B–", "H–S–L–"]);
   });
 
-  it("says why there is nothing to read, over the list, and nothing with no canvas open", async () => {
+  it("says why there is nothing to read, and nothing with no canvas open", async () => {
     const { canvas, $, sections } = setup({ open: false });
     const reason = $(".canvas-view-reason");
     await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
     expect(reason.hidden).toBe(true);
-    canvas.set({ path: "a.canvas.html", reader: undefined });
+    canvas.set(openCanvas("a.canvas.html"));
     expect([reason.hidden, reason.textContent]).toEqual([false, "This file isn't a canvas Pragma can read."]);
-    canvas.set({ path: "a.canvas.html", reader: fakeReader(false).reader });
+    expect(sections()).toEqual([]);
+    // Its layers can still be worked on.
+    canvas.set(openCanvas("a.canvas.html", fakeReader(false).reader));
     expect(reason.textContent).toBe("This browser can't read a canvas's colors. The desktop app can.");
-    expect(sections()).toEqual(["Recent"]);
-    canvas.set({ path: "a.canvas.html", reader: fakeReader().reader });
-    expect([reason.hidden, sections()]).toEqual([true, ["Navigator", "Scopes", "Color", "Recent"]]);
+    expect(sections()).toEqual(["Layers"]);
+    canvas.set(openCanvas("a.canvas.html", fakeReader().reader));
+    expect([reason.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color"]]);
   });
 
-  it("lists the recent canvases, the one on screen marked, and opens the one clicked", async () => {
-    const { canvas, rows, open, view } = setup();
-    await vi.waitFor(() =>
-      expect(rows()).toEqual([
-        { name: "poster", current: "true" },
-        { name: "cover", current: null },
-      ]),
-    );
+  it("lists the recent canvases and opens the one clicked", async () => {
+    const { rows, open, view } = setup({ open: false });
+    await vi.waitFor(() => expect(rows()).toEqual(["poster", "cover"]));
     view.panel.querySelectorAll<HTMLElement>(".canvas-recent")[1].click();
     expect(open).toHaveBeenCalledWith("cover.canvas.html", undefined);
-    canvas.set({ path: "cover.canvas.html", reader: undefined });
-    expect(rows().map((row) => row.current)).toEqual([null, "true"]);
-    canvas.set(undefined);
-    expect(rows().map((row) => row.current)).toEqual([null, null]);
   });
 
-  it("reads the list as it shows and at each change in the space, never while hidden", async () => {
-    const { sidebar, state, fetchRecent, view } = setup({ showing: false });
+  it("reads the list as it shows and at each change in the space, never while hidden or with a canvas open", async () => {
+    const { sidebar, state, canvas, shown, fetchRecent, view } = setup({ showing: false });
+    view.noteSpaceChanged();
+    sidebar.set(state(CANVAS_VIEW_ID));
     view.noteSpaceChanged();
     expect(fetchRecent).not.toHaveBeenCalled();
-    sidebar.set(state(CANVAS_VIEW_ID));
+    canvas.set(undefined);
     await vi.waitFor(() => expect(view.panel.querySelector(".canvas-recent")).not.toBeNull());
     expect(fetchRecent).toHaveBeenCalledTimes(1);
     view.noteSpaceChanged();
     expect(fetchRecent).toHaveBeenCalledTimes(2);
-  });
-
-  it("draws a canvas's picture again once its tab in the group beside leaves", async () => {
-    const group = workspace.focusedGroup();
-    const was = group.tabs;
-    group.tabs = [{ kind: "canvas", path: "cover.canvas.html" }];
-    group.activeTabIndex = 0;
-    const drawnAt = (canvasPicture: string, year: number): RecentCanvas[] => [
-      { path: "cover.canvas.html", modified: `${year}-06-01T10:00:00.000Z`, canvasPicture, width: 3, height: 2 },
-    ];
-    const { view, fetchRecent, switchedTab, $ } = setup({ recent: drawnAt("v1", 2024) });
-    const src = () => view.panel.querySelector(".canvas-recent img")?.getAttribute("src");
-    await vi.waitFor(() => expect(src()).toContain("v=v1"));
-    fetchRecent.mockResolvedValue({ canvases: drawnAt("v2", 2025) });
+    canvas.set(shown);
     view.noteSpaceChanged();
-    await vi.waitFor(() => expect($(".canvas-recent").dataset.tooltip).toContain("2025"));
-    expect(src()).toContain("v=v1");
-    group.tabs = [{ kind: "empty" }];
-    switchedTab();
-    expect(src()).toContain("v=v2");
-    group.tabs = was;
+    expect(fetchRecent).toHaveBeenCalledTimes(2);
   });
 
-  it("offers a first canvas in a space with none, and lists nothing under one open from elsewhere", async () => {
+  it("offers a first canvas in a space with none, and nothing of the kind with one open from elsewhere", async () => {
     const { $, button, canvas, newCanvas, sections } = setup({ open: false, recent: [] });
     const empty = $(".sidebar-panel-empty");
     expect(empty.hidden).toBe(true);
@@ -369,7 +428,7 @@ describe("the Canvas view", () => {
     empty.querySelector("button")?.click();
     button("New Canvas").click();
     expect(newCanvas).toHaveBeenCalledTimes(2);
-    canvas.set({ path: "lib:art/poster.canvas.html", reader: fakeReader().reader });
-    expect([empty.hidden, sections()]).toEqual([true, ["Navigator", "Scopes", "Color"]]);
+    canvas.set(openCanvas("lib:art/poster.canvas.html", fakeReader().reader));
+    expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color"]]);
   });
 });

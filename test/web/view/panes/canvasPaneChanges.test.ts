@@ -181,9 +181,9 @@ function setup(content = NOW) {
     fileWork: fakeFileWork(),
   };
   const pane = createCanvasPane(groupDeps, deps);
-  const controls = pane.controls as HTMLElement;
+  const list = pane.layers.element;
   const bar = pane.toolbarChange as HTMLElement;
-  document.body.replaceChildren(pane.element, controls, bar, pane.inspector as HTMLElement);
+  document.body.replaceChildren(pane.element, list, pane.controls as HTMLElement, bar, pane.inspector as HTMLElement);
   const button = (name: string) => bar.querySelector(`.edit-proposal-show-${name}`) as HTMLButtonElement;
   return {
     pane,
@@ -197,7 +197,7 @@ function setup(content = NOW) {
     pressed: () => ["original", "changes", "edited"].find((as) => button(as).getAttribute("aria-pressed") === "true"),
     count: () => button("changes").dataset.tooltip,
     rows: () =>
-      [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row")].map(
+      [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].map(
         (row) => `${row.dataset.pending ?? "-"} ${row.querySelector(".canvas-layer-name")?.textContent}`,
       ),
     // What the label on the stage says, and where it lies.
@@ -207,14 +207,14 @@ function setup(content = NOW) {
     },
     saidAt: () => (pane.element.querySelector(".canvas-change-said") as HTMLElement).style.transform,
     press: (name: string) => {
-      const row = [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
+      const row = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
         (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
       );
       row?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
       window.dispatchEvent(new PointerEvent("pointerup"));
     },
     picked: () =>
-      controls.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent ?? undefined,
+      list.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent ?? undefined,
     marks: () =>
       [...pane.element.querySelectorAll<HTMLElement>(".canvas-change-mark")].map((mark) =>
         [mark.dataset.pending, mark.querySelector(".canvas-change-label-name")?.textContent, mark.classList[1]]
@@ -285,7 +285,7 @@ describe("a canvas pending in the sandbox", () => {
     expect(said()).toEqual(["Size", "44 → 56"]);
     press("Sun");
     expect(said()).toEqual(["Position", "300, 90 → 150, 40"]);
-    const row = pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"]');
+    const row = pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"]');
     expect(row?.textContent).toBe("Sun");
     expect(row?.getAttribute("aria-description")).toBe("Changed; Position 300, 90 → 150, 40");
     for (const name of ["Birds", "Date", "Sky"]) {
@@ -358,10 +358,10 @@ describe("a canvas pending in the sandbox", () => {
 
   it("ends a shut group over changes in a dot, and keeps it shut between the three", async () => {
     const { pane, show, rows } = await pending();
-    (pane.controls as HTMLElement).querySelector<HTMLElement>("button.canvas-layer-fold")?.click();
+    pane.layers.element.querySelector<HTMLElement>("button.canvas-layer-fold")?.click();
     show("changes");
     expect(rows()).toEqual(["create Date", "edit Title", "delete Birds", "- Light", "- Sky"]);
-    expect(pane.controls?.querySelectorAll(".canvas-change-inside")).toHaveLength(1);
+    expect(pane.layers.element.querySelectorAll(".canvas-change-inside")).toHaveLength(1);
     show("original");
     expect(rows()).toEqual(["- Title", "- Birds", "- Light", "- Sky"]);
   });
@@ -411,9 +411,9 @@ describe("a canvas pending in the sandbox", () => {
   it("puts what changed of the canvas itself in a row of its own", async () => {
     const { pane, show, said, group: host } = await pending(changed(NOW, (layers) => layers, { width: 960 }));
     show("changes");
-    const row = pane.controls?.querySelector(".canvas-change-canvas");
+    const row = pane.layers.element.querySelector(".canvas-change-canvas");
     row?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
-    expect(pane.controls?.querySelector(".canvas-change-canvas")?.getAttribute("aria-selected")).toBe("true");
+    expect(pane.layers.element.querySelector(".canvas-change-canvas")?.getAttribute("aria-selected")).toBe("true");
     expect(said()).toEqual(["Size", "480 × 320 → 960 × 320"]);
     expect(host.showControls).toHaveBeenCalled();
   });

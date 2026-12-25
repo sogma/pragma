@@ -267,10 +267,12 @@ export const skillsSectionHeight = createSizeSetting("pragma:skills-section-heig
 export const historySectionOpen = createBooleanSetting("pragma:history-section-open", (stored) => stored === "true");
 export const historySectionHeight = createSizeSetting("pragma:history-section-height");
 
-// The Canvas view's sections, open by default, and what its Scopes show.
-export const canvasScopesOpen = createBooleanSetting("pragma:canvas-scopes-open", (stored) => stored !== "false");
+// The Canvas view's sections, and what its Scopes show. Scopes and Color start
+// folded, which leaves the layers their room.
+export const canvasLayersOpen = createBooleanSetting("pragma:canvas-layers-open", (stored) => stored !== "false");
 export const canvasNavigatorOpen = createBooleanSetting("pragma:canvas-navigator-open", (stored) => stored !== "false");
-export const canvasColorOpen = createBooleanSetting("pragma:canvas-color-open", (stored) => stored !== "false");
+export const canvasScopesOpen = createBooleanSetting("pragma:canvas-scopes-open", (stored) => stored === "true");
+export const canvasColorOpen = createBooleanSetting("pragma:canvas-color-open", (stored) => stored === "true");
 export const canvasRecentOpen = createBooleanSetting("pragma:canvas-recent-open", (stored) => stored !== "false");
 export const canvasScope = createSetting<ColorScope>("pragma:canvas-scope", (stored) =>
   stored === "waveform" || stored === "parade" || stored === "vectorscope" ? stored : "histogram",

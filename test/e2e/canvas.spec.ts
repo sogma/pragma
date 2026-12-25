@@ -240,7 +240,7 @@ test("cancels removal of a linked image, confirms it and restores the image from
   await expect(layers).toHaveCount(3);
   expect(await text()).toBe(imported);
   expect(await readFile(image)).toEqual(bytes);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   await rows.first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await warning.getByRole("button", { name: "Remove images" }).click();
@@ -315,10 +315,10 @@ test("owns a desktop drop on the starter poster through undo, redo, reopen and d
   expectNear(await sample(await box.screenshot()), orange, "the editor after redo");
   await page.reload();
   expectNear(await inEditor(page, canvasPath, POINTS, 9), orange, "the reopened editor");
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   await rows.first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename…" }).click();
-  const field = page.locator("#inspector-controls .canvas-layer-rename");
+  const field = page.locator(".canvas-view .canvas-layer-rename");
   await field.fill("Background");
   await field.press("Enter");
   await expect.poll(() => readFile(poster, "utf8")).toContain('data-name="Background"');
@@ -422,7 +422,7 @@ test("keeps same-named desktop drops separate and refreshes an owned image chang
     POINTS.map(() => RED),
     "the updated PNG",
   );
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const linked = page.getByRole("tabpanel", { name: "Controls" }).locator(".canvas-linked");
   await expect(rows.locator(".canvas-layer-link")).toHaveCount(2);
   await rows.nth(2).click();
@@ -452,7 +452,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  await controlsTab(page);
+  await canvasPanels(page);
 
   const opacity = page.getByRole("textbox", { name: "Opacity" });
   await opacity.fill("100");
@@ -670,12 +670,17 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
   await expect(width).toHaveValue("40");
 });
 
-async function controlsTab(page: Page) {
+// Opens both sidebars on the canvas: its layers, whose rows it returns, and
+// the selected one's settings.
+async function canvasPanels(page: Page) {
   if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
-  const controls = page.getByRole("tabpanel", { name: "Controls" });
-  await expect(controls).toBeVisible();
-  return controls.locator(".canvas-layer-row");
+  await expect(page.getByRole("tabpanel", { name: "Controls" })).toBeVisible();
+  const view = page.locator(".canvas-view");
+  if (!(await view.isVisible())) await railApp(page).click();
+  return view.locator(".canvas-layer-row");
 }
+
+const railApp = (page: Page) => page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
 
 const fileText = (root: string, canvasPath: string) => async () =>
   flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
@@ -755,7 +760,7 @@ test("drags the selected group together, then picks an individual layer with a c
     [0.875, 0.75],
   ] as const;
   expectNear(await inEditor(page, canvasPath, points), [RED, RED, BLUE, BLUE], "before");
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   await rows.first().click();
   const box = page.locator(".editor-canvas .canvas-box");
   const at = await box.boundingBox();
@@ -782,7 +787,7 @@ test("hides a layer from its row's eye, which the editor, the file from disk and
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
 
   await rows.first().locator(".canvas-layer-eye").click();
@@ -805,7 +810,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const names = rows.locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const menu = (label: string) => page.locator(".context-menu button", { hasText: label });
@@ -832,12 +837,12 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
     "Delete",
   ]);
   await menu("Rename…").click();
-  const field = page.locator("#inspector-controls .canvas-layer-rename");
+  const field = page.locator(".canvas-view .canvas-layer-rename");
   await expect(field).toBeFocused();
   await field.fill("Spot");
   await field.press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toContain('data-name="Spot"');
-  await expect(page.locator("#inspector-controls .canvas-layer-list")).toBeFocused();
+  await expect(page.locator(".canvas-view .canvas-layer-list")).toBeFocused();
 
   // F2 renames the selected layer too, and Escape keeps its name.
   await page.keyboard.press("F2");
@@ -878,9 +883,9 @@ test("selects no layer from empty stage, deletes the one clicked with Delete, an
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const names = rows.locator(".canvas-layer-name");
-  const chosen = page.locator('#inspector-controls .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const chosen = page.locator('.canvas-view .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
   const text = fileText(root, canvasPath);
   const written = await text();
   const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
@@ -918,9 +923,9 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const names = rows.locator(".canvas-layer-name");
-  const chosen = page.locator('#inspector-controls .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const chosen = page.locator('.canvas-view .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
   const text = fileText(root, canvasPath);
   const written = await text();
   const readout = page.locator(".editor-statusbar-wordcount").first();
@@ -1075,7 +1080,7 @@ test("draws a shape by a drag with the Shape tool, strokes it and places one by 
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const names = rows.locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const written = await text();
@@ -1162,7 +1167,7 @@ test("fills the canvas along a drag with the Gradient tool, moves an end by its 
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const written = await text();
   const readout = page.locator(".editor-statusbar-wordcount").first();
@@ -1254,7 +1259,7 @@ test("paints a new layer with the Brush, takes part of it back with the Eraser, 
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const written = await text();
   const linked = await readFile(path.join(root, folder, "art/dot.png"));
@@ -1330,7 +1335,7 @@ test("paints on a dropped photo itself, as a new file, and brings the photo back
   await noteTabs(page);
   await inEditor(page, canvasPath);
   await desktopDrop(page, "sun.png", photo);
-  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
   await expect(names).toHaveCount(3);
   const text = fileText(root, canvasPath);
   await expect.poll(text).toContain("poster.canvas/");
@@ -1368,7 +1373,7 @@ test("adds a mask from a layer's menu, hides part of the layer with the Eraser, 
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const written = await text();
   const files = () => readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => []);
@@ -1762,7 +1767,7 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath, POINTS, 1);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   await rows.locator(".canvas-layer-name").click({ button: "right" });
   await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Film", exact: true }).click();
@@ -1830,7 +1835,7 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   await page.reload();
   await expect(render).toBeVisible();
   expectNear(await sample(await box.screenshot(), points), png, "the reopened editor");
-  await controlsTab(page);
+  await canvasPanels(page);
   await page.locator(".canvas-layer-part-name", { hasText: "Film" }).click();
   await expect(size).toBeDisabled();
   await format(16);
@@ -1880,9 +1885,9 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   await noteTabs(page);
   const points = [40, 118, 176].map((x) => [(x + 0.5) / width, 0.5] as const);
   const plain = await inEditor(page, canvasPath, points);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const box = page.locator(".editor-canvas .canvas-box");
-  await page.locator("#inspector-controls .canvas-layers-add").click();
+  await page.locator(".canvas-view .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Film", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Film", "Light", "Dark"]);
@@ -2458,10 +2463,10 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  await page.locator("#inspector-controls .canvas-layers-add").click();
+  await page.locator(".canvas-view .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Levels", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Levels", "Dot", "Side"]);
@@ -2498,7 +2503,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await expect.poll(text).toContain(neutral);
 });
 
-test("lists the space's canvases by last edit on the rail's Canvas app with none open, opens one from it, and makes one beside it", async ({
+test("lists the space's canvases by last edit on the rail's Canvas app with none open, opens one from it, and offers a new one", async ({
   page,
   request,
 }) => {
@@ -2506,8 +2511,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app with none
   await page.goto("/");
   await noteTabs(page);
   await page.getByRole("button", { name: "New tab" }).first().click();
-  const rail = page.locator("#rail");
-  await rail.getByRole("button", { name: "Canvas", exact: true }).click();
+  await railApp(page).click();
   const view = page.locator(".canvas-view");
   const headings = view.locator(".stack-section-title:visible");
   const rows = view.locator(".canvas-recent");
@@ -2522,21 +2526,15 @@ test("lists the space's canvases by last edit on the rail's Canvas app with none
     )
     .toBeGreaterThan(0);
 
+  // Open, it has its layers in the list's place.
   await rows.first().click();
-  await expect(headings).toHaveText(["Navigator", "Scopes", "Color", "Recent"]);
-  await expect(rows.first()).toHaveAttribute("aria-current", "true");
-
-  // Beside the canvas in front, with the sidebar left on the app.
-  await view.getByRole("button", { name: "New Canvas" }).first().click();
-  await expect(page.locator(".dialog-title")).toHaveText(`New Canvas ${folder}/projects`);
-  await page.locator(".size-dialog-name").fill("cover");
-  await page.keyboard.press("Enter");
-  await expect(view.locator(".canvas-view-file-name")).toHaveText("cover");
-  await expect(rows.first()).toContainText("cover");
-  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  await expect(headings).toHaveText(["Layers", "Navigator", "Scopes", "Color"]);
+  await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
 
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(headings).toHaveText(["Recent"]);
+  await view.getByRole("button", { name: "New Canvas" }).click();
+  await expect(page.locator(".dialog-title")).toContainText("New Canvas");
 });
 
 test("adds the Canvas app to the rail only while a canvas shows once its switch is off, reads the color pointed at in it, and takes both away with the canvas", async ({
@@ -2550,7 +2548,7 @@ test("adds the Canvas app to the rail only while a canvas shows once its switch 
   await page.getByRole("switch", { name: "Canvas on the rail" }).click();
   await page.keyboard.press("Escape");
   await noteTabs(page);
-  const icon = page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
+  const icon = railApp(page);
   // An earlier test's tab may still be showing a canvas.
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(icon).toHaveCount(0);
@@ -2559,8 +2557,10 @@ test("adds the Canvas app to the rail only while a canvas shows once its switch 
 
   await icon.click();
   const view = page.locator(".canvas-view");
-  await expect(view.locator(".canvas-view-file-name")).toHaveText("poster");
+  await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
+  await view.getByRole("button", { name: "Scopes" }).click();
   await expect(view.locator(".canvas-scope:visible")).toHaveCount(1);
+  await view.getByRole("button", { name: "Color" }).click();
   const box = page.locator(".editor-canvas .canvas-box");
   const size = await box.boundingBox();
   if (!size) throw new Error("no canvas");
@@ -2584,12 +2584,51 @@ test("adds the Canvas app to the rail only while a canvas shows once its switch 
   await expect(page.locator("#tree")).toBeVisible();
 });
 
+test("heads the settings with the layer picked and brings its row up, and works on the canvas from its list with a note focused beside it", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/plan.md`, "The plan.\n");
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  const heading = controls.locator(".canvas-settings-name, .canvas-settings-type");
+  await expect(heading).toHaveText(["Dot", "Image"]);
+  await expect(page.locator("#tree")).toBeVisible();
+
+  const show = controls.getByRole("button", { name: "Show in Layers" });
+  await show.click();
+  const list = page.locator(".canvas-view .canvas-layer-list");
+  await expect(list).toBeFocused();
+  await expect(show).toBeHidden();
+  await page.keyboard.press("ArrowDown");
+  await expect(heading).toHaveText(["Side", "Image"]);
+
+  // The note takes the right sidebar, and a press in the list gives it back.
+  await (await treeRow(page, `${folder}/plan.md`)).click({ modifiers: ["ControlOrMeta", "Alt"] });
+  await expect(page.locator(".editor-group")).toHaveCount(2);
+  await expect(controls).toBeHidden();
+  await railApp(page).click();
+  await list.locator(".canvas-layer-name", { hasText: "Dot" }).click();
+  await expect(heading).toHaveText(["Dot", "Image"]);
+  await list.locator(".canvas-layer-eye").first().click();
+  await expect.poll(fileText(root, canvasPath)).toMatch(/data-name="Dot"[^>]*hidden/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(fileText(root, canvasPath)).not.toMatch(/data-name="Dot"[^>]*hidden/);
+  // Closing its last tab closes the group beside, which the next test must not find.
+  await page.locator("#header-tabs > .editor-group-tabs").nth(1).locator(".editor-tab-close").click();
+  await expect(page.locator(".editor-group")).toHaveCount(1);
+});
+
 test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click();
   for (const name of ["Invert", "Levels"]) {
     await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click({ button: "right" });
@@ -2625,10 +2664,10 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  await page.locator("#inspector-controls .canvas-layers-add").click();
+  await page.locator(".canvas-view .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Curves", "Dot", "Side"]);
@@ -2707,7 +2746,7 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");
 });
 
-test("adds an adjustment from the Controls tab, its amount picked from its list, the canvas's clear parts left clear", async ({
+test("adds an adjustment from the list of layers, its amount picked from its list, the canvas's clear parts left clear", async ({
   page,
   request,
 }) => {
@@ -2715,11 +2754,11 @@ test("adds an adjustment from the Controls tab, its amount picked from its list,
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
 
-  await page.locator("#inspector-controls .canvas-layers-add").click();
+  await page.locator(".canvas-view .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Invert", exact: true }).click();
   await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="adjustment" data-name="Invert"');
@@ -2768,12 +2807,12 @@ test("adds an adjustment from the Controls tab, its amount picked from its list,
   expectNear(await sample(await page.screenshot({ clip: area }), corners), under, "the checker");
 });
 
-test("sets a blend mode and wraps a layer in a group from the Controls tab", async ({ page, request }) => {
+test("sets a blend mode and wraps a layer in a group from the sidebars", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
   const strip = page.locator("#inspector-controls .canvas-layer-strip");
@@ -2843,7 +2882,7 @@ test("scales a portrait to the canvas before applying percentages in the editor,
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  await controlsTab(page);
+  await canvasPanels(page);
   const box = page.locator(".editor-canvas .canvas-box");
   const chooseFit = async (mode: string) => {
     await page.getByRole("button", { name: /^Scaling:/ }).click();
@@ -2941,7 +2980,7 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 
   // Typed with the ratio locked, then drawn at its own size again.
-  await controlsTab(page);
+  await canvasPanels(page);
   const width = page.locator('.canvas-layer-settings input[aria-label="Layer width (%)"]');
   await expect(width).toHaveValue("150");
   await width.fill("40%");
@@ -3000,7 +3039,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
   const box = page.locator(".editor-canvas .canvas-box");
   const at = await box.boundingBox();
@@ -3142,7 +3181,7 @@ test("keeps an SVG's colors in the canvas, Layers and Pixel view when the editor
   const png = await asPng(request, canvasPath, center);
   expect(png).toEqual([[28, 28, 26]]);
   expect(await inEditor(page, canvasPath, center, 1)).toEqual(png);
-  const thumb = (await controlsTab(page)).locator(".canvas-layer-thumb img");
+  const thumb = (await canvasPanels(page)).locator(".canvas-layer-thumb img");
   expect(await sample(await thumb.screenshot(), center)).toEqual(png);
   const pixelView = page.getByRole("button", { name: "Pixel view" });
   await pixelView.click();
@@ -3421,7 +3460,7 @@ test("a generative fill lands with the mask of what changed, which Undo and Redo
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await controlsTab(page);
+  const rows = await canvasPanels(page);
   const text = fileText(root, canvasPath);
   const written = await text();
   const files = async () => (await readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => [])).sort();
@@ -3490,7 +3529,7 @@ test("a generative fill covers a stroke just painted, takes a stroke itself, and
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const names = (await controlsTab(page)).locator(".canvas-layer-name");
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const written = await text();
   const files = async () =>
