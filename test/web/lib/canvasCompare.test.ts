@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // What the original side of a compared canvas leaves out, and where its line
 // lies as the view moves.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { CanvasGroup, CanvasLayer } from "../../../src/protocol/canvasFile.ts";
 import { createCompareLine, layersWithout } from "../../../web/lib/canvasCompare.ts";
 
@@ -159,6 +159,34 @@ describe("the line", () => {
     view.size = { width: 1040, height: 400 };
     line.place();
     expect(at()).toBe(540);
+  });
+
+  it("fades while a drag goes further than placing it takes, and is back once it ends", () => {
+    const { line, at } = setup();
+    document.body.append(line.element);
+    onTestFinished(() => line.element.remove());
+    line.show("Film");
+    const send = (type: string, clientX: number) =>
+      line.element.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, clientX }));
+    const faded = () => line.element.classList.contains("is-comparing");
+    // 500 across are in view.
+    send("pointerdown", 250);
+    send("pointermove", 264);
+    expect([at(), faded()]).toEqual([264, false]);
+    send("pointermove", 266);
+    expect(faded()).toBe(true);
+    send("pointermove", 250);
+    expect([at(), faded()]).toEqual([250, true]);
+    send("pointerup", 250);
+    expect(faded()).toBe(false);
+
+    send("pointerdown", 250);
+    send("pointermove", 100);
+    send("pointercancel", 100);
+    expect(faded()).toBe(false);
+
+    line.element.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+    expect([at(), faded()]).toEqual([500, false]);
   });
 
   it("stays put with no part of the canvas in sight", () => {

@@ -4547,8 +4547,7 @@ export function createCanvasPane(
     drawSelection();
     if (!comparing) dropOriginal();
   });
-  // Compare stays put beside the plus: the tint comes and goes with the masks.
-  layersActions.append(tintButton, compareButton, addButton);
+  layersActions.append(compareButton, tintButton, addButton);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");

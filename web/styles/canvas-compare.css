@@ -1,7 +1,11 @@
 /* The selected layer compared with the canvas without it
    (web/lib/canvasCompare.ts): two drawings of the canvas that meet at a
    line. Both are clipped, not the upper one alone: through a clear part of
-   it the original would show. */
+   it the original would show.
+
+   The original runs a screen pixel under the other side. Edges that only
+   met would each cover part of a pixel and let what lies beneath through as
+   a hairline, once the line over them fades. */
 .canvas-original {
   position: absolute;
   top: 0;
@@ -13,7 +17,7 @@
 }
 
 .canvas-viewport-split > .canvas-original {
-  clip-path: inset(-100000px calc(100% - var(--canvas-compare)) -100000px -100000px);
+  clip-path: inset(-100000px calc(100% - var(--canvas-compare) - 1px / var(--canvas-zoom, 1)) -100000px -100000px);
 }
 
 .canvas-layers-compare-glyph {
@@ -50,6 +54,13 @@
   box-shadow:
     1px 0 var(--canvas-mark-shade),
     -1px 0 var(--canvas-mark-shade);
+  transition: opacity 150ms ease-out;
+}
+
+/* The two sides' colors meet with nothing between them while a drag compares
+   them. The grip stays, to say where. */
+.canvas-compare-line.is-comparing::after {
+  opacity: 0;
 }
 
 .canvas-compare-grip {

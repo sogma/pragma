@@ -56,6 +56,9 @@ const LOST_PX = 8;
 const LABEL_INSET = 12;
 const LABEL_HEIGHT = 24;
 const LABEL_ROOM = 40;
+// How much of the canvas's width in view a drag crosses before the line fades:
+// less is placing it, more is comparing.
+const FADE_SHARE = 0.03;
 
 /** The line lies in `viewport`, which holds its place as `--canvas-compare`
  * for the two drawings to end at (web/styles/canvas-compare.css). */
@@ -153,16 +156,22 @@ export function createCompareLine(viewport: HTMLElement, view: CompareView) {
   element.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.stopPropagation();
-    const grabbed = view.toCanvas(event.clientX) - across();
+    const from = across();
+    const grabbed = view.toCanvas(event.clientX) - from;
     element.setPointerCapture?.(event.pointerId);
     const move = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId === event.pointerId) moveTo(view.toCanvas(moveEvent.clientX) - grabbed);
+      if (moveEvent.pointerId !== event.pointerId) return;
+      moveTo(view.toCanvas(moveEvent.clientX) - grabbed);
+      const { left, right } = inView();
+      // Faded till the drag ends, so going back over the start keeps it away.
+      if (Math.abs(across() - from) > (right - left) * FADE_SHARE) element.classList.add("is-comparing");
     };
     const stop = (stopEvent: PointerEvent) => {
       if (stopEvent.pointerId !== event.pointerId) return;
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", stop);
       element.removeEventListener("pointercancel", stop);
+      element.classList.remove("is-comparing");
     };
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", stop);
