@@ -10,16 +10,26 @@ import type {
 } from "../../src/protocol/canvasFile.ts";
 import { FILM_EMULSIONS, FILM_SCALE, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradient.ts";
+import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
 import type { LayerMask } from "../../src/protocol/canvasMask.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
-import type { CornerRadii, ShapeSetting } from "../../src/protocol/canvasShape.ts";
+import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
 import { blendName } from "../core/canvasLayerTree.ts";
 import { shortValue } from "../editProposal.ts";
 import { EFFECT_NAMES, EFFECT_ORDER } from "./canvasEffects.ts";
 import type { Stops } from "./canvasGradient.ts";
-import { type LookKind, lookItem, SHAPE_FIELDS, SLIDERS } from "./canvasLayerFields.ts";
+import {
+  ARROWHEAD_NAMES,
+  LINE_STYLE_NAMES,
+  type LookKind,
+  lookItem,
+  type NumberSetting,
+  SHAPE_FIELDS,
+  SLIDERS,
+} from "./canvasLayerFields.ts";
+import { arrowheadsOf, endsOf, isLine, type LineLayer } from "./canvasLine.ts";
 import { lookLabel } from "./videoLut.ts";
 
 /** A value that differs: `from` is left out where only `to` says it, as in
@@ -299,7 +309,7 @@ const field = (label: string, keys: readonly string[], say: (of: Values) => stri
   say: (was, now) => between(label, say(valuesOf(was)), say(valuesOf(now))),
 });
 
-const shapeField = (setting: Exclude<ShapeSetting, "cornerRadii">): Field => {
+const shapeField = (setting: NumberSetting): Field => {
   const { label, unit: mark = "" } = SHAPE_FIELDS[setting];
   return field(label, [setting], (of) => (of[setting] === undefined ? "Default" : unit(mark)(of[setting])));
 };
@@ -326,7 +336,7 @@ const OWN: readonly Field[] = [
   field("Shape", ["shape"], ({ shape }) => word(shape)),
   field("Color", ["color"], (of) => color(of.color)),
   { label: "Gradient", keys: ["gradient"], say: sayGradient },
-  field("Position", ["x", "y"], ({ x, y }) => `${number(Number(x))}, ${number(Number(y))}`),
+  { label: "Position", keys: ["x", "y"], say: sayPosition },
   { label: "Size", keys: ["width", "height", "scaleX", "scaleY"], say: saySize },
   field("Scaling", ["replacementFit"], ({ replacementFit }) => word(replacementFit ?? "free")),
   field("Alignment", ["replacementAlign"], ({ replacementAlign }) => word(replacementAlign ?? "center")),
@@ -336,6 +346,10 @@ const OWN: readonly Field[] = [
   shapeField("sides"),
   shapeField("points"),
   shapeField("innerRadius"),
+  { label: "Direction", keys: ["direction"], say: sayDirection },
+  shapeField("thickness"),
+  field("Line style", ["lineStyle"], ({ lineStyle }) => LINE_STYLE_NAMES[(lineStyle ?? "solid") as LineStyle]),
+  { label: "Arrowheads", keys: ["arrowheads"], say: sayArrowheads },
 ];
 
 // What every kind sets.
@@ -360,6 +374,41 @@ const APART = new Set<string>(["adjustments", "scaleCanvas", ...EFFECT_ORDER]);
 const unnamed = (keys: readonly string[]) =>
   keys.filter((key) => !APART.has(key) && !EVERY.some((each) => each.keys.includes(key)));
 
+const placeWords = (x: unknown, y: unknown): string => `${number(Number(x))}, ${number(Number(y))}`;
+
+function sayPosition(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  if (isLine(was) && isLine(now)) return sayEnds(was, now);
+  const [from, to] = [valuesOf(was), valuesOf(now)];
+  return between("Position", placeWords(from.x, from.y), placeWords(to.x, to.y));
+}
+
+// A line's box and direction are its two ends, which its settings show. The
+// first of the fields that differ says both, and the rest say nothing.
+function sayEnds(was: LineLayer, now: LineLayer): SaidChange[] {
+  const [from, to] = [endsOf(was), endsOf(now)];
+  return [
+    ...between("Start", placeWords(from.from.x, from.from.y), placeWords(to.from.x, to.from.y)),
+    ...between("End", placeWords(from.to.x, from.to.y), placeWords(to.to.x, to.to.y)),
+  ];
+}
+
+const samePosition = (was: LineLayer, now: LineLayer) => was.x === now.x && was.y === now.y;
+
+function sayDirection(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  if (!isLine(was) || !isLine(now) || !samePosition(was, now)) return [];
+  return was.width === now.width && was.height === now.height ? sayEnds(was, now) : [];
+}
+
+function sayArrowheads(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  const [from, to] = [was, now].map((layer) => arrowheadsOf(layer.kind === "shape" ? layer : {}));
+  const named = (name: ArrowheadName) => ARROWHEAD_NAMES[name];
+  return [
+    ...between("Start arrowhead", named(from.start), named(to.start)),
+    ...between("End arrowhead", named(from.end), named(to.end)),
+    ...between("Arrowhead size", `${from.size}%`, `${to.size}%`),
+  ];
+}
+
 function saySize(was: CanvasLayer, now: CanvasLayer, facts: LayerFacts): SaidChange[] {
   if (isImage(was) && isImage(now)) return sayImageSize(was, now, facts);
   if (was.kind === "text" && now.kind === "text") {
@@ -367,6 +416,7 @@ function saySize(was: CanvasLayer, now: CanvasLayer, facts: LayerFacts): SaidCha
     return between("Box width", say(was.width), say(now.width));
   }
   if (was.kind !== "shape" || now.kind !== "shape") return [];
+  if (isLine(was) && isLine(now)) return samePosition(was, now) ? sayEnds(was, now) : [];
   return between("Size", sizeWords(was.width, was.height), sizeWords(now.width, now.height));
 }
 

@@ -12,6 +12,17 @@ import { type HTMLElement, parse } from "node-html-parser";
 import { filmValue, type LayerFilm, parseFilm } from "./canvasFilm.ts";
 import { gradientText, type LayerGradient, parseGradient } from "./canvasGradient.ts";
 import {
+  ARROWHEADS,
+  type ArrowheadName,
+  LINE_DEFAULTS,
+  LINE_DIRECTIONS,
+  LINE_LIMITS,
+  LINE_STYLES,
+  type LineDirection,
+  type LineSettings,
+  type LineStyle,
+} from "./canvasLine.ts";
+import {
   type DrawnMask,
   drawMask,
   type LayerMask,
@@ -23,6 +34,7 @@ import {
   shownMask,
 } from "./canvasMask.ts";
 import {
+  arrowheadWords,
   type CanvasShape,
   SHAPE_DEFAULTS,
   SHAPE_LIMITS,
@@ -31,6 +43,7 @@ import {
   type ShapeName,
   type ShapeSetting,
   shapeElement,
+  shapeFrame,
 } from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
 import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
@@ -259,7 +272,8 @@ export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", alig
 /** The tracking a text layer may set, in thousandths of an em. */
 export const TEXT_LIMITS = { tracking: { min: -1000, max: 10000 } } as const;
 
-/** A shape stretched to its box, whose top left corner is at `x`, `y`. */
+/** A shape stretched to its box, whose top left corner is at `x`, `y`. A line
+ * is placed by its ends, and never turned. */
 export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjustments, CanvasShape {
   kind: "shape";
   x: number;
@@ -546,6 +560,10 @@ const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
   sides: "data-sides",
   points: "data-points",
   innerRadius: "data-inner-radius",
+  direction: "data-direction",
+  thickness: "data-thickness",
+  lineStyle: "data-line-style",
+  arrowheads: "data-arrowheads",
 };
 const FILL_ATTRIBUTES = [
   "data-id",
@@ -607,6 +625,9 @@ const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const FILL = /^(?:none|#[0-9a-fA-F]{6})$/;
 const SHAPE = new RegExp(`^(?:${SHAPES.join("|")})$`);
+const DIRECTION = new RegExp(`^(?:${Object.keys(LINE_DIRECTIONS).join("|")})$`);
+const LINE_STYLE = new RegExp(`^(?:${LINE_STYLES.join("|")})$`);
+const ARROWHEAD = new RegExp(`^(?:${ARROWHEADS.join("|")})$`);
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
 const REPLACEMENT_FIT = new RegExp(`^(?:${REPLACEMENT_FITS.join("|")})$`);
 const REPLACEMENT_ALIGN = new RegExp(`^(?:${Object.keys(REPLACEMENT_ANCHORS).join("|")})$`);
@@ -1098,6 +1119,36 @@ function readText(
   };
 }
 
+// What a line sets in words, left out at its default, or undefined for a value
+// the host can't draw.
+function readLineSetting(
+  setting: Exclude<keyof LineSettings, "thickness">,
+  text: string,
+): Partial<LineSettings> | undefined {
+  if (setting === "direction") {
+    if (!DIRECTION.test(text)) return undefined;
+    return text === LINE_DEFAULTS.direction ? {} : { direction: text as LineDirection };
+  }
+  if (setting === "lineStyle") {
+    if (!LINE_STYLE.test(text)) return undefined;
+    return text === LINE_DEFAULTS.lineStyle ? {} : { lineStyle: text as LineStyle };
+  }
+  const [start, end, size = String(LINE_DEFAULTS.arrowheads.size), ...rest] = text.split(/\s+/);
+  const { min, max } = LINE_LIMITS.arrowheadSize;
+  if (rest.length || end === undefined || ![start, end].every((name) => ARROWHEAD.test(name))) return undefined;
+  if (!WHOLE.test(size) || Number(size) < min || Number(size) > max) return undefined;
+  const arrowheads = { start: start as ArrowheadName, end: end as ArrowheadName, size: Number(size) };
+  return arrowheadText(arrowheads) ? { arrowheads } : {};
+}
+
+// The size follows only where it isn't the usual one, or nothing at all does.
+function arrowheadText(arrowheads: NonNullable<LineSettings["arrowheads"]>): string | undefined {
+  const [start, end, size] = arrowheadWords(arrowheads);
+  const usual = LINE_DEFAULTS.arrowheads;
+  if (size !== usual.size) return `${start} ${end} ${size}`;
+  return start === usual.start && end === usual.end ? undefined : `${start} ${end}`;
+}
+
 // A shape layer's element as one, or why the host can't draw it. The `<svg>`
 // in it is derived, and never read.
 function readShape(
@@ -1117,10 +1168,10 @@ function readShape(
   if (shape === undefined) return refuse(`${label} names no shape.`);
   if (!SHAPE.test(shape)) return cant("data-shape");
   const settings = SHAPE_SETTINGS[shape as ShapeName];
-  const taken = new Set(settings.map((setting) => SHAPE_SETTING_ATTRIBUTES[setting]));
-  const unknown = tag.attributes.find(
-    ({ name }) => name.startsWith("data-") && !SHAPE_ATTRIBUTES.has(name) && !taken.has(name),
-  );
+  const taken = new Set([...SHAPE_ATTRIBUTES, ...settings.map((setting) => SHAPE_SETTING_ATTRIBUTES[setting])]);
+  // Its two ends already say which way it lies.
+  if (shape === "line") taken.delete("data-rotation");
+  const unknown = tag.attributes.find(({ name }) => name.startsWith("data-") && !taken.has(name));
   if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
   if (value(tag, "data-width") === undefined || value(tag, "data-height") === undefined) {
     return refuse(`${label} needs data-width and data-height.`);
@@ -1160,6 +1211,12 @@ function readShape(
   for (const setting of settings) {
     const text = value(tag, SHAPE_SETTING_ATTRIBUTES[setting])?.trim();
     if (text === undefined) continue;
+    if (setting === "direction" || setting === "lineStyle" || setting === "arrowheads") {
+      const read = readLineSetting(setting, text);
+      if (!read) return cant(SHAPE_SETTING_ATTRIBUTES[setting]);
+      Object.assign(set, read);
+      continue;
+    }
     const { min, max } = SHAPE_LIMITS[setting];
     const words = text.split(/\s+/);
     const numbers = words.map(Number);
@@ -1829,7 +1886,7 @@ export function shapeStyle(layer: Omit<CanvasShapeLayer, "kind" | "name">, stack
     `left: ${layer.x}px`,
     `top: ${layer.y}px`,
     ...imageTransform(layer),
-    ...effectStyle(layer, { outlined: "shape", frame: boxFrame(layer) }),
+    ...effectStyle(layer, { outlined: "shape", frame: shapeFrame(layer) }),
     ...drawing(layer, stack),
   ].join("; ");
 }
@@ -2353,10 +2410,10 @@ const boxFrame = ({ width, height }: Size): VignetteFrame => ({ x: 0, y: 0, widt
 
 /** What a vignette of a layer's own fills, where that isn't its element and
  * all it paints: the canvas for a group, whose element is an empty box, and
- * its box for a shape, whose stroke may paint past it. */
+ * its frame for a shape, whose stroke may paint past it. */
 export function vignetteFrame(layer: CanvasLayer, canvas: Size): VignetteFrame | undefined {
   if (layer.kind === "group") return boxFrame(canvas);
-  return layer.kind === "shape" ? boxFrame(layer) : undefined;
+  return layer.kind === "shape" ? shapeFrame(layer) : undefined;
 }
 
 /** A layer's shown adjustments as its `filter` lists them, in order. `frame`
@@ -3051,7 +3108,8 @@ function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, la
 function settingText(layer: CanvasShapeLayer, setting: ShapeSetting): string | undefined {
   const set = layer[setting];
   if (set === undefined || set === SHAPE_DEFAULTS[setting]) return undefined;
-  if (typeof set === "number") return String(set);
+  if (typeof set !== "object") return String(set);
+  if ("start" in set) return arrowheadText(set);
   if (new Set(set).size > 1) return set.join(" ");
   return set[0] ? String(set[0]) : undefined;
 }

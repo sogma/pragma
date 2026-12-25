@@ -57,6 +57,14 @@
   visibility: visible;
 }
 
+/* No taller than a name, so the button stands as high as one that shows it. */
+.picker-choice-glyph {
+  width: 20px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--glyph) center / 20px no-repeat;
+}
+
 .picker-choice:has(> .label-pill) {
   display: flex;
   align-items: center;

@@ -35,7 +35,7 @@ function setup() {
   const menu = () => document.querySelector<HTMLElement>(".context-menu");
   const row = (label: string) =>
     [...(menu()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((item) => item.textContent === label);
-  return { button, picker, pick, menu, row };
+  return { button, picker, pick, contextMenu, menu, row };
 }
 
 describe("createPickerButton", () => {
@@ -111,6 +111,24 @@ describe("wireChoicePicker", () => {
     expect(row()?.disabled).toBe(false);
     row()?.click();
     expect(pick).toHaveBeenCalledWith("all");
+  });
+
+  it("draws a choice's glyph alone in the button, its name in the tooltip, and beside its name in the menu", () => {
+    const { contextMenu, menu, row } = setup();
+    const button = document.createElement("button");
+    document.body.append(button);
+    const choices = [
+      { value: "none", label: "None", glyph: "var(--icon-none)" },
+      { value: "bar", label: "Bar", glyph: "var(--icon-bar)" },
+    ];
+    const picker = wireChoicePicker(button, choices, { role: "End", contextMenu, className: "ends", pick: vi.fn() });
+    picker.show("bar");
+    const current = button.querySelector<HTMLElement>(".picker-choice.current");
+    expect([current?.textContent, current?.style.getPropertyValue("--glyph")]).toEqual(["", "var(--icon-bar)"]);
+    expect([button.getAttribute("aria-label"), button.dataset.tooltip]).toEqual(["End: Bar", "End: Bar"]);
+    button.click();
+    expect(menu()?.classList.contains("ends")).toBe(true);
+    expect(row("None")?.querySelector(".context-menu-icon")).not.toBeNull();
   });
 
   it("parts its choices by family, and tries the one pointed at until the pointer or the menu leaves it", () => {

@@ -127,6 +127,7 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
       { id: "triangle", name: "Triangle", glyph: "shape-triangle" },
       { id: "polygon", name: "Polygon", glyph: "shape-polygon" },
       { id: "star", name: "Star", glyph: "star" },
+      { id: "line", name: "Line", glyph: "shape-line" },
     ],
   },
   {

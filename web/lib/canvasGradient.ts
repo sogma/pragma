@@ -11,7 +11,8 @@ import {
   type GradientType,
   type LayerGradient,
 } from "../../src/protocol/canvasGradient.ts";
-import { SHAPE_DEFAULTS, shapeMarkup } from "../../src/protocol/canvasShape.ts";
+import { LINE_DEFAULTS, LINE_DIRECTIONS } from "../../src/protocol/canvasLine.ts";
+import { type CanvasShape, SHAPE_DEFAULTS, shapeMarkup } from "../../src/protocol/canvasShape.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { hexToRgb, rgbToHex } from "./color.ts";
 import { el, iconButton } from "./dom.ts";
@@ -19,30 +20,40 @@ import { createNumberBox } from "./numberBox.ts";
 
 export type Stops = readonly GradientStop[];
 
-// Where each type runs until a drag sets its line.
-const FIRST_LINES: Record<GradientType, Pick<LayerGradient, "from" | "to">> = {
+type Run = Pick<LayerGradient, "from" | "to">;
+const FIRST_LINES: Record<GradientType, Run> = {
   linear: { from: { x: 50, y: 0 }, to: { x: 50, y: 100 } },
   radial: { from: { x: 50, y: 50 }, to: { x: 100, y: 50 } },
 };
 
+/** Where a gradient runs until a drag sets its line. On a line shape, from its
+ * start or its middle to its end: its box can be a pixel tall. */
+export function firstLine(type: GradientType, { shape, direction }: Pick<Holder, "shape" | "direction">): Run {
+  if (shape !== "line") return FIRST_LINES[type];
+  const { x, y } = LINE_DIRECTIONS[direction ?? LINE_DEFAULTS.direction];
+  const middle = { x: 50, y: 50 };
+  const from = type === "linear" ? { x: 50 - 50 * x, y: 50 - 50 * y } : middle;
+  return { from, to: { x: 50 + 50 * x, y: 50 + 50 * y } };
+}
+
+/** Whether nobody drew the gradient's line since its first one. */
+export function isFirstLine({ type, from, to }: LayerGradient, layer: Holder): boolean {
+  const first = firstLine(type, layer);
+  return from.x === first.from.x && from.y === first.from.y && to.x === first.to.x && to.y === first.to.y;
+}
+
+type Holder = Partial<Pick<CanvasShape, "color" | "gradient" | "shape" | "direction">>;
+
 /** The layer's gradient as `type`, or a first one: a shape's own color, else
  * black, fading to clear. A line nobody drew moves to where the other type
  * starts. */
-export function gradientAs(
-  type: GradientType,
-  layer: { color?: string; gradient?: LayerGradient } = {},
-): LayerGradient {
+export function gradientAs(type: GradientType, layer: Holder = {}): LayerGradient {
   const { gradient } = layer;
-  if (gradient) {
-    const { from, to } = FIRST_LINES[gradient.type];
-    const undrawn =
-      gradient.from.x === from.x && gradient.from.y === from.y && gradient.to.x === to.x && gradient.to.y === to.y;
-    return { ...gradient, type, ...(undrawn ? FIRST_LINES[type] : {}) };
-  }
+  if (gradient) return { ...gradient, type, ...(isFirstLine(gradient, layer) ? firstLine(type, layer) : {}) };
   const color = layer.color && layer.color !== "none" ? layer.color : SHAPE_DEFAULTS.color;
   return {
     type,
-    ...FIRST_LINES[type],
+    ...firstLine(type, layer),
     stops: [
       { color, opacity: 1, place: 0 },
       { color, opacity: 0, place: 100 },

@@ -61,6 +61,15 @@ describe("a layer's gradient as another type", () => {
     expect(turned).toMatchObject({ type: "radial", from: { x: 50, y: 50 }, to: { x: 100, y: 50 }, stops: first.stops });
     expect(gradientAs("linear", { color: "#c0392b", gradient: turned })).toEqual(first);
   });
+
+  it("runs along a line shape, from its start or its middle to its end", () => {
+    const line = { shape: "line", direction: "up-left", color: "#c0392b" } as const;
+    const first = gradientAs("linear", line);
+    expect(first).toMatchObject({ from: { x: 100, y: 100 }, to: { x: 0, y: 0 } });
+    const radial = gradientAs("radial", { ...line, gradient: first });
+    expect(radial).toMatchObject({ from: { x: 50, y: 50 }, to: { x: 0, y: 0 } });
+    expect(gradientAs("linear", { shape: "line" })).toMatchObject({ from: { x: 0, y: 50 }, to: { x: 100, y: 50 } });
+  });
 });
 
 describe("a stop between two others", () => {

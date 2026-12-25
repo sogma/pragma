@@ -25,6 +25,7 @@ import {
   takesEffects,
 } from "./canvasFile.ts";
 import { type LayerMask, maskBlur, shownMask } from "./canvasMask.ts";
+import { SHAPE_SETTINGS } from "./canvasShape.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
   CanvasRenderer,
@@ -270,9 +271,10 @@ async function stackOf(
       continue;
     }
     if (layer.kind === "shape") {
-      const { shape, width, height, color, gradient, cornerRadii, cornerRadius, sides, points, innerRadius } = layer;
+      const { shape, width, height, color, gradient } = layer;
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
-      const drawn = { shape, width, height, color, gradient, cornerRadii, cornerRadius, sides, points, innerRadius };
+      const settings = Object.fromEntries(SHAPE_SETTINGS[shape].map((setting) => [setting, layer[setting]]));
+      const drawn = { shape, width, height, color, gradient, ...settings };
       const changes = await changesOf(layer, assets);
       const effects = drawnEffects(layer);
       stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, mask, effects });

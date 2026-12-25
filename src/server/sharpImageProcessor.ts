@@ -3,7 +3,7 @@
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
 import { vectorSize } from "../protocol/canvasCompile.ts";
-import { shapeReach, shapeSvg } from "../protocol/canvasShape.ts";
+import { shapeFrame, shapeReach, shapeSvg } from "../protocol/canvasShape.ts";
 import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
@@ -129,12 +129,14 @@ export function createSharpImageProcessor(): ImageProcessor {
     if (layer.kind === "shape") {
       const { width, height, effects } = layer;
       const by = shapeReach(layer, effects?.stroke);
-      const frame = { left: x, top: y, right: x + width, bottom: y + height };
+      const filled = shapeFrame(layer);
+      const [left, top] = [x + filled.x, y + filled.y];
+      const frame = { left, top, right: left + filled.width, bottom: top + filled.height };
       const box = grow(frame, { left: by, top: by, right: by, bottom: by });
       const content = { mediaType: "image/svg+xml" as const, data: Buffer.from(shapeSvg(layer, effects?.stroke)) };
       const turn = rotation ? layerTurn(layer, width, height, rotation, true) : undefined;
       // With a native size only the part inside the picture is rasterized.
-      return { box, frame, content, turn, native: { width: width + 2 * by, height: height + 2 * by } };
+      return { box, frame, content, turn, native: { width: filled.width + 2 * by, height: filled.height + 2 * by } };
     }
     const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
     const native = {

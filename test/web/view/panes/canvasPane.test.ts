@@ -6192,18 +6192,32 @@ describe("the Shape tool", () => {
     expect(stageOf(pane)?.dataset.tool).toBe("shape");
   });
 
-  it("moves to the next shape with its switch, round to the first, and lists all five", async () => {
+  it("moves to the next shape with its switch, round to the first, and lists all six", async () => {
     const { pane, deps } = await opened();
     const button = (pane.toolbarBelow as HTMLElement).querySelector<HTMLButtonElement>('button[data-tool="shape"]');
-    const labels = Array.from({ length: 5 }, () => {
+    const labels = Array.from({ length: 6 }, () => {
       pane.pickTool("shape", "other");
       return button?.getAttribute("aria-label");
     });
-    expect(labels).toEqual(["Ellipse tool", "Triangle tool", "Polygon tool", "Star tool", "Rectangle tool"]);
+    expect(labels).toEqual([
+      "Ellipse tool",
+      "Triangle tool",
+      "Polygon tool",
+      "Star tool",
+      "Line tool",
+      "Rectangle tool",
+    ]);
     button?.click();
     const menu = deps.contextMenu.open.mock.calls.at(-1)?.[0] as { items: MenuItem[]; ariaLabel: string };
     expect(menu.ariaLabel).toBe("Shape tools");
-    expect(menu.items.map((item) => item.label)).toEqual(["Rectangle", "Ellipse", "Triangle", "Polygon", "Star"]);
+    expect(menu.items.map((item) => item.label)).toEqual([
+      "Rectangle",
+      "Ellipse",
+      "Triangle",
+      "Polygon",
+      "Star",
+      "Line",
+    ]);
   });
 
   it("keeps a rectangle's corners unlinked through edits and Undo, and links those of one drawn in its place", async () => {
@@ -6827,6 +6841,170 @@ describe("a shape layer's settings", () => {
     expect(first(saved())).toMatchObject({ x: 10, y: 20, width: 200, height: 100 });
     drag(20, -40, true);
     expect(first(saved())).toMatchObject({ x: 10, y: 20, width: 220, height: 60 });
+  });
+});
+
+describe("a line", () => {
+  const LINE: CanvasShapeLayer = {
+    kind: "shape",
+    name: "Line",
+    shape: "line",
+    x: 100,
+    y: 50,
+    width: 200,
+    height: 1,
+    color: "#c0392b",
+    opacity: 1,
+  };
+  const opened = async (layers: CanvasLayer[]) => {
+    const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
+    await setUp.open();
+    return setUp;
+  };
+  const press = (target: Element | null | undefined, x: number, y: number) =>
+    target?.dispatchEvent(at("pointerdown", x, y));
+  const drag = (pane: CanvasPane, target: Element | null | undefined, ...points: [number, number][]) => {
+    press(target, ...points[0]);
+    for (const [x, y] of points.slice(1)) moveTo(x, y);
+    letGo(pane, ...(points.at(-1) as [number, number]));
+  };
+  const handles = (pane: CanvasPane) =>
+    [...pane.element.querySelectorAll<HTMLElement>(".canvas-selection .canvas-handle")].filter((each) => !each.hidden);
+  const end = (pane: CanvasPane, name: "from" | "to") =>
+    handles(pane).find((each) => each.dataset.end === name) as HTMLElement;
+  const first = (saved: string | undefined) => layersIn(saved)[0] as CanvasShapeLayer;
+  const box = (pane: CanvasPane, name: string) =>
+    pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+
+  it("is drawn from press to release, saying its length and angle, and placed level by a click", async () => {
+    const { pane, stage, group, saved } = await opened([UNDER]);
+    pane.pickTool("shape", "line");
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to draw a line, or click to place one");
+    press(stageOf(pane), 130, 40);
+    moveTo(100, 80);
+    expect(stage()[0].querySelector("path")).not.toBeNull();
+    expect(group.reportReadout).toHaveBeenLastCalledWith("50 px · 127°");
+    moveTo(90, 42, { shiftKey: true });
+    letGo(pane, 90, 42);
+    expect(first(saved())).toMatchObject({ name: "Line", shape: "line", x: 90, y: 40, width: 40, height: 1 });
+    expect(first(saved())).toMatchObject({ direction: "left", color: "#000000" });
+    expect(stageOf(pane)?.dataset.tool).toBe("move");
+
+    pane.pickTool("shape");
+    press(stageOf(pane), 200, 100);
+    letGo(pane, 200, 100);
+    expect(first(saved())).toMatchObject({ name: "Line 2", x: 175, y: 100, width: 50, height: 1 });
+    expect(first(saved())).not.toHaveProperty("direction");
+  });
+
+  it("has a handle at each end alone, which pulls that end and leaves the other", async () => {
+    const { pane, group, deps, saved } = await opened([LINE]);
+    expect(handles(pane).map((each) => each.dataset.end)).toEqual(["from", "to"]);
+    press(end(pane, "to"), 300, 50);
+    moveTo(300, 150);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("224 px · 27°");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    letGo(pane, 300, 150);
+    expect(first(saved())).toMatchObject({ x: 100, y: 50, width: 200, height: 100, direction: "down-right" });
+    drag(pane, end(pane, "from"), [100, 50], [350, 160]);
+    expect(first(saved())).toMatchObject({ x: 300, y: 150, width: 50, height: 10, direction: "up-left" });
+    pane.keyEdit("undo");
+    expect([box(pane, "Start X")?.value, box(pane, "Start Y")?.value]).toEqual(["100", "50"]);
+  });
+
+  it("puts a pulled end back when the pointer is lost", async () => {
+    const { pane, deps, stage } = await opened([LINE]);
+    const drawn = stage()[0].outerHTML;
+    press(end(pane, "to"), 300, 50);
+    moveTo(300, 150);
+    window.dispatchEvent(at("pointercancel", 300, 150));
+    expect(stage()[0].outerHTML).toBe(drawn);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("takes a press close by, on bare stage too, which moves it whole and keeps the pan from starting", async () => {
+    const { pane, saved } = await opened([{ ...LINE, thickness: 1 }]);
+    const stage = stageOf(pane);
+    press(stage, 200, 60);
+    expect(stage?.classList.contains("nopan")).toBe(false);
+    moveTo(220, 90);
+    letGo(pane, 220, 90);
+    expect(saved()).toBeUndefined();
+    press(stage, 200, 55);
+    expect(stage?.classList.contains("nopan")).toBe(true);
+    moveTo(220, 85);
+    letGo(pane, 220, 85);
+    expect(first(saved())).toMatchObject({ x: 120, y: 80, width: 200, height: 1 });
+  });
+
+  it("is picked by a click near it, not in the rest of its box", async () => {
+    const slanted = { ...LINE, height: 100, direction: "down-right" } as const;
+    const { pane } = await opened([slanted]);
+    const outline = pane.element.querySelector<HTMLElement>(".canvas-selection");
+    const click = (x: number, y: number) => {
+      press(stageOf(pane), x, y);
+      letGo(pane, x, y);
+    };
+    click(290, 55);
+    expect(outline?.hidden).toBe(true);
+    click(203, 100);
+    expect(outline?.hidden).toBe(false);
+    expect(handles(pane)).toHaveLength(2);
+  });
+
+  it("sets its thickness, style and each end in the Controls tab, a default left out of the file", async () => {
+    const { pane, deps, saved } = await opened([LINE]);
+    expect(heading(pane)).toBe("Shape");
+    const inputs = [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body input") ?? [])];
+    expect(inputs.map((each) => each.getAttribute("aria-label"))).toEqual([
+      "Stroke width",
+      "Thickness",
+      "Start X",
+      "Start Y",
+      "End X",
+      "End Y",
+      "Arrowhead size",
+    ]);
+    const pick = (name: string, label: string) => {
+      const buttons = [...(pane.controls?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+      buttons.find((each) => each.getAttribute("aria-label")?.startsWith(name))?.click();
+      const menu = deps.contextMenu.open.mock.calls.at(-1)?.[0] as { items: MenuItem[] };
+      menu.items.find((item) => item.label === label)?.run?.({} as never, undefined);
+    };
+    enterNumber(pane, "Thickness", "12");
+    expect(box(pane, "Arrowhead size")?.disabled).toBe(true);
+    pick("End arrowhead", "Triangle");
+    expect(box(pane, "Arrowhead size")?.disabled).toBe(false);
+    enterNumber(pane, "Arrowhead size", "150");
+    pane.controls?.querySelector<HTMLButtonElement>('button[aria-label="Dashed"]')?.click();
+    enterNumber(pane, "End Y", "90");
+    expect(first(saved())).toMatchObject({
+      ...{ x: 100, y: 50, width: 200, height: 40, direction: "down-right" },
+      ...{ thickness: 12, lineStyle: "dashed", arrowheads: { start: "none", end: "triangle", size: 150 } },
+    });
+    enterNumber(pane, "Thickness", "4");
+    enterNumber(pane, "Arrowhead size", "100");
+    pick("End arrowhead", "None");
+    pane.controls?.querySelector<HTMLButtonElement>('button[aria-label="Solid"]')?.click();
+    enterNumber(pane, "End Y", "50");
+    expect(saved()).not.toMatch(/data-(direction|thickness|line-style|arrowheads)/);
+  });
+
+  it("holds a locked one as it is, with no handles", async () => {
+    const { pane } = await opened([{ ...LINE, locked: true }]);
+    expect(handles(pane)).toEqual([]);
+    const controls = pane.controls?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+      ".canvas-layer-settings-body :is(input, button)",
+    );
+    expect(controls?.length).toBeGreaterThan(10);
+    for (const control of controls ?? []) expect(control.disabled).toBe(true);
+  });
+
+  it("draws its thumbnail as thick as any, within its square", async () => {
+    const { pane } = await opened([{ ...LINE, thickness: 1, lineStyle: "dotted" as const }]);
+    const paths = pane.layers.element.querySelectorAll(".canvas-layer-thumb.shape svg path");
+    expect(paths).toHaveLength(1);
+    expect(paths[0].getAttribute("d")?.match(/M/g)).toHaveLength(1);
   });
 });
 

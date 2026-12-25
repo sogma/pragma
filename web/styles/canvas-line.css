@@ -1,0 +1,78 @@
+/* A canvas line: the handles at its ends and its rows in the layer's settings
+   (web/lib/canvasLineFields.ts). */
+
+/* Its handles are its outline: a box around a leaning line would be mostly
+   empty canvas. */
+.canvas-selection.is-line::before {
+  content: none;
+}
+
+.canvas-line-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  cursor: move;
+}
+
+.canvas-line-handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+/* Wide enough for Thickness, and no wider: Start and End need the room. */
+.canvas-layer-settings-body.line > .canvas-field {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.canvas-line-row {
+  display: grid;
+  gap: 6px;
+}
+
+.canvas-line-drawn {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.canvas-line-end {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+/* Too narrow for a 4-digit X and Y beside the label. With Thickness over its
+   fields too, the other labels need no more than any layer's. */
+@container layer-settings (width < 280px) {
+  .canvas-layer-settings-body.line > .canvas-field {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .canvas-layer-settings-body.line > .canvas-field:has(> .canvas-line-row) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+}
+
+/* The track takes the row's height, not its own 28px. */
+.canvas-line-drawn .segmented-option {
+  height: auto;
+}
+
+.canvas-line-solid {
+  --segmented-icon: var(--icon-line-solid);
+}
+
+.canvas-line-dashed {
+  --segmented-icon: var(--icon-line-dashed);
+}
+
+.canvas-line-dotted {
+  --segmented-icon: var(--icon-line-dotted);
+}
+
+.canvas-line-head {
+  --picker-gap: 4px;
+}
+
+/* A start points the other way. */
+.canvas-line-starts :is(.picker-choice-glyph, .context-menu-icon) {
+  scale: -1 1;
+}

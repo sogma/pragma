@@ -166,6 +166,34 @@ describe("a shape", () => {
   });
 });
 
+describe("a line", () => {
+  const line = { shape: "line", x: 4, y: 20, width: 40, height: 1, color: "#ff0000", opacity: 1 } as const;
+  const draw = async (fields: Partial<StackShape>) =>
+    pixelsOf(
+      (await processor.flatten({ width: 48, height: 40, layers: [{ kind: "shape", ...line, ...fields }] })).data,
+    );
+  const clear = [0, 0, 0, 0];
+  const red = [255, 0, 0, 255];
+  const white = [255, 255, 255, 255];
+
+  it("draws past its box by its thickness, its heads and its stroke", async () => {
+    const thick = await draw({ thickness: 8 });
+    expect([thick(20, 15), thick(20, 16), thick(20, 23), thick(20, 24)]).toEqual([clear, red, red, clear]);
+    const headed = await draw({ thickness: 4, arrowheads: { start: "none", end: "bar", size: 200 } });
+    expect([headed(41, 4), headed(41, 35), headed(38, 6)]).toEqual([red, red, clear]);
+    const stroke = { width: 2, color: "#ffffff", position: "outside" } as const;
+    const stroked = await draw({ thickness: 8, effects: { stroke } });
+    expect([stroked(20, 13), stroked(20, 14), stroked(20, 16)]).toEqual([clear, white, red]);
+  });
+
+  it("leaves the gaps of a dashed one clear, and its corners off its own way", async () => {
+    const dashed = await draw({ thickness: 4, lineStyle: "dashed" });
+    expect([dashed(5, 20), dashed(18, 20), dashed(42, 20)]).toEqual([red, clear, red]);
+    const slanted = await draw({ y: 4, height: 32, direction: "up-right", thickness: 6 });
+    expect([slanted(24, 20), slanted(6, 6), slanted(42, 34)]).toEqual([red, clear, clear]);
+  });
+});
+
 describe("a shape's stroke wider than the shape", () => {
   const SIDE = 60;
   const OFF = 40;

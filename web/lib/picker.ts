@@ -108,6 +108,9 @@ export interface PickerChoice {
   group?: string;
   // The entry its row stands for, drawn as every surface draws that entry.
   entryIcon?: EntryIcon;
+  // Its row's glyph, an --icon-* token. The button draws the glyph alone, its
+  // name in the tooltip.
+  glyph?: string;
   // How far in its row sits, for choices that hold one another, as a folder
   // holds the next: a tree's step for each. Absent is the menu's edge.
   depth?: number;
@@ -128,6 +131,8 @@ export interface ChoicePickerOptions {
   // "end" for a picker at the end of its row, so the menu's right edge
   // meets the button's.
   align?: "start" | "end";
+  // Added to the menu, for a picker's own rows.
+  className?: string;
   // Runs on a pick, once the picker names it.
   pick(value: string): void;
   // A choice tried while its row is pointed at or reached by the arrow
@@ -149,7 +154,10 @@ export function wireChoicePicker(
   name.classList.add("picker-choices");
   const labels = choices.map((choice) => {
     const label = el("span", "picker-choice");
-    if (choice.pill) label.append(el("span", "picker-choice-name", choice.label), labelPill(choice.pill));
+    if (choice.glyph) {
+      label.classList.add("picker-choice-glyph");
+      label.style.setProperty("--glyph", choice.glyph);
+    } else if (choice.pill) label.append(el("span", "picker-choice-name", choice.label), labelPill(choice.pill));
     else label.textContent = choice.label;
     return label;
   });
@@ -163,6 +171,7 @@ export function wireChoicePicker(
     const choice = choices[index];
     const name = choice?.pill ? `${choice.label}, ${choice.pill}` : (choice?.label ?? next);
     button.setAttribute("aria-label", `${options.role}: ${name}`);
+    if (choice?.glyph) button.dataset.tooltip = `${options.role}: ${name}`;
   };
   const items = () =>
     choices.map(
@@ -173,6 +182,7 @@ export function wireChoicePicker(
         ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
         ...(choice.group ? { group: choice.group } : {}),
         ...(choice.entryIcon ? { icon: true, entryIcon: choice.entryIcon } : {}),
+        ...(choice.glyph ? { glyph: choice.glyph } : {}),
         ...(choice.depth
           ? { className: "context-menu-indented", style: { "--menu-depth": String(choice.depth) } }
           : {}),
@@ -185,7 +195,12 @@ export function wireChoicePicker(
       }),
     );
   button.addEventListener("click", () => {
-    togglePickerMenu(options.contextMenu, button, { items, ariaLabel: options.role, align: options.align });
+    togglePickerMenu(options.contextMenu, button, {
+      items,
+      ariaLabel: options.role,
+      align: options.align,
+      className: options.className,
+    });
   });
   show(choices[0]?.value ?? "");
   return {

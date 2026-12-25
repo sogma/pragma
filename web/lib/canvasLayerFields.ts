@@ -2,6 +2,7 @@
 // numbers, as the layer's settings, the list and a drawn change say them.
 import type { AdjustmentFilter, AdjustmentLayerLook, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
 import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { VIGNETTE_LIMITS, type Vignette } from "../../src/protocol/vignette.ts";
 import type { SliderTrack } from "./sliderRow.ts";
@@ -94,12 +95,22 @@ export const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignett
 };
 
 // A shape's own numbers, in the order its panel lists them.
-export const SHAPE_FIELDS: Record<
-  Exclude<ShapeSetting, "cornerRadii">,
-  { label: string; glyph: string; unit?: string }
-> = {
+export type NumberSetting = "cornerRadius" | "sides" | "points" | "innerRadius" | "thickness";
+export const isNumberSetting = (setting: ShapeSetting): setting is NumberSetting => setting in SHAPE_FIELDS;
+export const SHAPE_FIELDS: Record<NumberSetting, { label: string; glyph: string; unit?: string }> = {
   sides: { label: "Sides", glyph: "var(--icon-shape-polygon)" },
   points: { label: "Points", glyph: "var(--icon-star)" },
   innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
   cornerRadius: { label: "Corner radius", glyph: "var(--icon-corner-radius)", unit: " px" },
+  thickness: { label: "Thickness", glyph: "var(--icon-line-thickness)", unit: " px" },
+};
+
+/** A line's styles and heads, in the order their controls list them. */
+export const LINE_STYLE_NAMES: Record<LineStyle, string> = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
+export const ARROWHEAD_NAMES: Record<ArrowheadName, string> = {
+  none: "None",
+  triangle: "Triangle",
+  open: "Open",
+  circle: "Circle",
+  bar: "Bar",
 };

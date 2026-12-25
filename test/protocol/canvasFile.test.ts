@@ -1039,6 +1039,40 @@ describe("a shape layer", () => {
     ]);
   });
 
+  it("writes a line by its box, its direction and what else it sets, and none of that at its default", () => {
+    const line: CanvasShapeLayer = { ...SQUARE, name: "Line", shape: "line", height: 1 };
+    const layers: CanvasShapeLayer[] = [
+      line,
+      { ...line, name: "Route", height: 80, direction: "up-left", thickness: 12, lineStyle: "dashed" },
+      { ...line, name: "Arrow", arrowheads: { start: "none", end: "triangle", size: 100 } },
+      { ...line, name: "Span", arrowheads: { start: "bar", end: "open", size: 250 }, lineStyle: "dotted" },
+    ];
+    const html = newCanvasHtml({ ...SIZE, layers }, PATH);
+    const [plain, route, arrow, span] = flatTags(html).match(/<li [^>]*data-shape="line"[^>]*>/g) ?? [];
+    expect(plain).not.toMatch(/data-(direction|thickness|line-style|arrowheads|rotation)/);
+    expect(route).toContain('data-direction="up-left" data-thickness="12" data-line-style="dashed"');
+    expect(arrow).toContain('data-arrowheads="none triangle"');
+    expect(span).toContain('data-line-style="dotted" data-arrowheads="bar open 250"');
+    expect(parseCanvasFile(html)?.layers).toEqual(layers.map((layer, key) => ({ ...layer, key })));
+    const defaults = page(
+      '<li data-kind="shape" data-name="S" data-shape="line" data-width="9" data-height="1" data-direction="right" data-thickness="4" data-line-style="solid" data-arrowheads="none none 100"></li>',
+    );
+    expect(parseCanvasFile(defaults)?.layers).toEqual([
+      {
+        kind: "shape",
+        name: "S",
+        shape: "line",
+        x: 0,
+        y: 0,
+        width: 9,
+        height: 1,
+        color: "#000000",
+        opacity: 1,
+        key: 0,
+      },
+    ]);
+  });
+
   it("reads four radii alike as one, four zeros as none, and keeps the bytes they were written in", () => {
     const rectangle = (radius: string) =>
       page(
@@ -1098,6 +1132,16 @@ describe("a shape layer", () => {
     expect(refused(`data-shape="ellipse" ${box} data-sides="5"`)).toBe(
       'Layer "S" uses data-sides, which this version of Pragma can\'t draw.',
     );
+    for (const [shape, attribute] of [
+      ["ellipse", "data-thickness"],
+      ["rectangle", "data-direction"],
+      ["line", "data-corner-radius"],
+      ["line", "data-rotation"],
+    ]) {
+      expect(refused(`data-shape="${shape}" ${box} ${attribute}="5"`)).toBe(
+        `Layer "S" uses ${attribute}, which this version of Pragma can't draw.`,
+      );
+    }
     for (const [shape, attribute, value] of [
       ["heart", "data-shape", "heart"],
       ["ellipse", "data-color", "red"],
@@ -1116,6 +1160,16 @@ describe("a shape layer", () => {
       ["star", "data-points", "2"],
       ["star", "data-inner-radius", "0"],
       ["star", "data-inner-radius", "101"],
+      ["line", "data-direction", "north"],
+      ["line", "data-thickness", "0"],
+      ["line", "data-thickness", "1001"],
+      ["line", "data-thickness", "1.5"],
+      ["line", "data-line-style", "wavy"],
+      ["line", "data-arrowheads", "triangle"],
+      ["line", "data-arrowheads", "none arrow"],
+      ["line", "data-arrowheads", "none bar 24"],
+      ["line", "data-arrowheads", "none bar 1001"],
+      ["line", "data-arrowheads", "none bar 50 50"],
     ]) {
       const set = attribute === "data-shape" ? "" : ` ${attribute}="${value}"`;
       expect(refused(`data-shape="${shape}" ${box}${set}`)).toBe(

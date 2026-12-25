@@ -230,6 +230,32 @@ describe("what changed in a layer, in words", () => {
     ["opacity and what it does to a group", group("a", []), group("a", [], { opacity: 0.8 }), ["Opacity: 100% → 80%"]],
     ["a blend", image("a"), image("a", { blend: "multiply" }), ["Blend: Normal → Multiply"]],
     ["visibility", image("a"), image("a", { hidden: true }), ["Visibility: Visible → Hidden"]],
+    [
+      "a line's ends, not its box",
+      box("a", { shape: "line", x: 10, y: 20, width: 100, height: 1 }),
+      box("a", { shape: "line", x: 10, y: 20, width: 100, height: 40, direction: "down-right" }),
+      ["End: 110, 20 → 110, 60"],
+    ],
+    [
+      "a line turned about",
+      box("a", { shape: "line" }),
+      box("a", { shape: "line", direction: "left" }),
+      ["Start: 0, 5 → 10, 5", "End: 10, 5 → 0, 5"],
+    ],
+    [
+      "what else a line sets",
+      box("a", { shape: "line" }),
+      box("a", {
+        ...{ shape: "line", thickness: 12, lineStyle: "dotted" },
+        arrowheads: { start: "none", end: "open", size: 150 },
+      }),
+      [
+        "Thickness: Default → 12 px",
+        "Line style: Solid → Dotted",
+        "End arrowhead: None → Open",
+        "Arrowhead size: 100% → 150%",
+      ],
+    ],
     ["corners", box("a"), box("a", { cornerRadii: [8, 8, 0, 0] }), ["Corners: 0 px → 8, 8, 0, 0 px"]],
     [
       "an effect added, and one changed",

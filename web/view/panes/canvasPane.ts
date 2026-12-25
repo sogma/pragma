@@ -68,6 +68,7 @@ import {
   type ShapeName,
   type ShapeSetting,
   shapeElement,
+  shapeFrame,
   shapeProportion,
 } from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
@@ -180,6 +181,7 @@ import {
 } from "../../lib/canvasGradientLine.ts";
 import {
   adjustmentOf,
+  isNumberSetting,
   LAYER_LOOKS,
   type LayerLookKind,
   LOOKS,
@@ -192,6 +194,22 @@ import {
   VIGNETTE,
 } from "../../lib/canvasLayerFields.ts";
 import { createLevelsEditor } from "../../lib/canvasLevels.ts";
+import {
+  endAt,
+  endsOf,
+  isLine,
+  isOnLine,
+  isSamePlace,
+  type LineLayer,
+  type LineMove,
+  type LinePlace,
+  lineAcross,
+  lineBox,
+  movedEnd,
+  placeBetween,
+  sayLine,
+} from "../../lib/canvasLine.ts";
+import { createLineFields, createLineHandles } from "../../lib/canvasLineFields.ts";
 import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
@@ -438,7 +456,13 @@ const STOP_PULL = 40;
 // whose box follows its lines.
 const turnsWhole = (layer: PlacedLayer) => layer.kind !== "text";
 
+// What the layer draws in, turned as it is. A line draws past the box between
+// its ends.
 function extent(layer: PlacedLayer, { width, height }: Size) {
+  if (isLine(layer)) {
+    const { x, y, ...size } = shapeFrame(layer);
+    return { x: layer.x + x, y: layer.y + y, ...size };
+  }
   return rotatedBox({ x: layer.x, y: layer.y, width, height }, layer.rotation, turnsWhole(layer));
 }
 
@@ -532,7 +556,12 @@ const SHAPE_NOUNS: Record<ShapeName, string> = {
   triangle: "a triangle",
   polygon: "a polygon",
   star: "a star",
+  line: "a line",
 };
+// A line's thickness in its thumbnail, and how far from one a press still lands
+// on it, in screen pixels.
+const LINE_THUMB = 2;
+const LINE_SLACK = 6;
 // A rectangle's corners as its panel lays them out, two to a row, each with
 // its place among the radii, which go clockwise.
 const RADIUS_BOXES = [
@@ -1125,7 +1154,7 @@ export function createCanvasPane(
   // The outline as drawn, in canvas pixels, and the pointer over the stage:
   // the name shows only while the pointer is on the selection or a handle,
   // and never while a drag draws it, so it stays off what's being changed.
-  let drawnOutline: { rect: DOMRect; rotation: number; dragged: boolean } | undefined;
+  let drawnOutline: { rect: DOMRect; rotation: number; dragged: boolean; line?: LineLayer } | undefined;
   let pointer: { x: number; y: number; onHandle: boolean } | undefined;
   // It shows as a tooltip does: once the pointer has rested, at once when it
   // comes back soon after the name hid, and waited for anew after a drag.
@@ -1148,6 +1177,8 @@ export function createCanvasPane(
   rotateHandle.dataset.tooltip = "Rotate · Hold Shift for 15° steps";
   rotateHandle.addEventListener("pointerdown", rotateFrom);
   outline.append(rotateHandle);
+  const lineHandles = createLineHandles(pullEnd);
+  outline.append(...lineHandles.elements);
   // The tab's context's guides, over the layers and under the selection's
   // handles (web/styles/canvas.css).
   const guidesBox = el("div", "canvas-guides");
@@ -2256,8 +2287,8 @@ export function createCanvasPane(
       if (size) {
         const offset = offsetOf(layer, size);
         const { x, y } = placed(layer);
-        rect = new DOMRect(x + offset.x, y + offset.y, size.width, size.height);
         reach = DOMRect.fromRect(extent(placed(layer), size));
+        rect = isLine(layer) ? reach : new DOMRect(x + offset.x, y + offset.y, size.width, size.height);
       }
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
     if (dragging && preview && reach) reachOver(reach);
@@ -2278,7 +2309,11 @@ export function createCanvasPane(
       showSelectionName();
       return;
     }
-    const scalable = isPlaced(layer) && !mask && canEditLayer(selected);
+    const held = isPlaced(layer) && !mask && canEditLayer(selected);
+    const line = held && isLine(layer) ? layer : undefined;
+    const scalable = held && !line;
+    outline.classList.toggle("is-line", line !== undefined);
+    lineHandles.show(line, rect);
     const rotation = (mask ?? (isPlaced(layer) ? layer : undefined))?.rotation ?? 0;
     const cursor = (direction: number) =>
       ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][(Math.round(rotation / 45) + direction) % 4];
@@ -2298,7 +2333,7 @@ export function createCanvasPane(
       height: `${rect.height}px`,
       transform: rotation ? `rotate(${rotation}deg)` : "",
     });
-    drawnOutline = { rect, rotation, dragged: preview !== undefined };
+    drawnOutline = { rect, rotation, dragged: preview !== undefined, line };
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
@@ -2426,6 +2461,7 @@ export function createCanvasPane(
   }
 
   function boxOf(layer: PlacedLayer, size: Size): MarkBox {
+    if (isLine(layer)) return lineBox(endsOf(layer), lineAcross(layer).across);
     const offset = offsetOf(layer, size);
     const { x, y } = placed(layer);
     return { x: x + offset.x, y: y + offset.y, ...size, rotation: layer.rotation ?? 0 };
@@ -2529,9 +2565,10 @@ export function createCanvasPane(
   function pointsAtSelection(): boolean {
     if (!pointer || !drawnOutline || drawnOutline.dragged || outline.hidden) return false;
     if (pointer.onHandle) return true;
-    const { rect, rotation } = drawnOutline;
+    const { rect, rotation, line } = drawnOutline;
     const origin = box.getBoundingClientRect();
     const at = { x: (pointer.x - origin.left) / view.zoom, y: (pointer.y - origin.top) / view.zoom };
+    if (line) return isOnLine(line, at, LINE_SLACK / view.zoom);
     const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     const { x, y } = rotatePoint(at, center, -rotation);
     return x >= rect.left && y >= rect.top && x < rect.right && y < rect.bottom;
@@ -2569,6 +2606,7 @@ export function createCanvasPane(
     if (isImage(layer) && !imageOf(layer)) return false;
     const size = sizeOf(layer, at);
     if (!size) return false;
+    if (isLine(layer)) return isOnLine(layer, canvasPoint(event.clientX, event.clientY), LINE_SLACK / view.zoom);
     const rect = box.getBoundingClientRect();
     const offset = offsetOf(layer, size);
     const position = placed(layer);
@@ -2617,12 +2655,21 @@ export function createCanvasPane(
   // Whether this press added a shape, and whether the one before it did.
   let added = false;
   let addedBefore = false;
+  // Whether this press, on nothing that takes one itself, is close enough to a
+  // line to take that. The class keeps the pan from starting there.
+  let nearLine = false;
   stage.addEventListener(
     "pointerdown",
     (event) => {
       addedBefore = added;
       added = false;
       pressedAt = { x: event.clientX, y: event.clientY };
+      if (tools.tool === "move") {
+        stage.classList.remove("nopan");
+        const at = canEdit() && !(event.target as Element).closest(".nopan") ? layerAt(event) : undefined;
+        nearLine = at !== undefined && isLine(layerAtPath(layers, at));
+        stage.classList.toggle("nopan", nearLine);
+      }
       if (editing && (event.button === 1 || editing.item.contains(event.target as Node))) return;
       stage.focus({ preventScroll: true });
     },
@@ -2680,6 +2727,10 @@ export function createCanvasPane(
     if (!layer.mask || layer.mask.unlinked || "mask" in change || !isPlaced(layer) || !isPlaced(next)) return next;
     const textMoves = ["x", "y", "rotation"];
     if (layer.kind === "text" && !Object.keys(change).every((key) => textMoves.includes(key))) return next;
+    // Along the line, so a thicker one leaves it alone.
+    if (isLine(layer) && isLine(next)) {
+      return { ...next, mask: followBox(layer.mask, lineBox(endsOf(layer)), lineBox(endsOf(next))) };
+    }
     const was = sizeOf(layer, at);
     const now = layer.kind === "text" ? was : sizeOf(next, at);
     if (!was || !now) return next;
@@ -2690,7 +2741,7 @@ export function createCanvasPane(
   // picks the individual layer, even when a lock prevents the group moving.
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !canEdit() || !format) return;
-    if (!(event.target as Element).closest(".canvas-box li")) return;
+    if (!nearLine && !(event.target as Element).closest(".canvas-box li")) return;
     if (editing?.item.contains(event.target as Node)) return;
     stopTyping();
     const at = pressedLayer(event, "drag");
@@ -2752,8 +2803,9 @@ export function createCanvasPane(
 
   // Drops what a press is drawing.
   let dropDrawn: (() => void) | undefined;
-  // The box of the shape being drawn, for the readout.
-  let drawingShape: Size | undefined;
+  // The measure of the shape being drawn or of the line whose end is moved,
+  // for the readout.
+  let drawingSays: string | undefined;
 
   function dropDrawing(): void {
     dropDrawn?.();
@@ -2791,7 +2843,7 @@ export function createCanvasPane(
       window.removeEventListener("keydown", key);
       window.removeEventListener("keyup", key);
       dropDrawn = undefined;
-      drawingShape = undefined;
+      drawingSays = undefined;
       const current = dragging ? endDrag(opened) : opened === path;
       // The click this press ends in is the drawing's, not a layer's to select.
       dragEnded = true;
@@ -2846,10 +2898,15 @@ export function createCanvasPane(
     return { x: to.x < from.x ? left - size.width : left, y: to.y < from.y ? top - size.height : top, ...size };
   }
 
-  // The box a click places, regular and a quarter of the canvas's shorter side.
-  function clickedBox(shape: ShapeName, point: { x: number; y: number }) {
+  // The box a click places, regular and a quarter of the canvas's shorter side,
+  // or a level line as long.
+  function clickedBox(shape: ShapeName, point: { x: number; y: number }): LinePlace {
     const { width, height } = canvasSize();
     const longer = Math.max(8, Math.min(width, height) / 4);
+    if (shape === "line") {
+      const from = { x: Math.round(point.x - longer / 2), y: Math.round(point.y) };
+      return placeBetween({ from, to: { ...from, x: from.x + layerSide(longer) } });
+    }
     const ratio = shapeProportion({ shape });
     const size = { width: layerSide(longer * Math.min(1, ratio)), height: layerSide(longer / Math.max(1, ratio)) };
     return { x: Math.round(point.x - size.width / 2), y: Math.round(point.y - size.height / 2), ...size };
@@ -2862,7 +2919,8 @@ export function createCanvasPane(
     if (!format || !canEdit() || dragging) return;
     const { shape } = tools;
     const from = canvasPoint(event.clientX, event.clientY);
-    const newLayer = (box: { x: number; y: number } & Size): CanvasShapeLayer => ({
+    const start = { x: Math.round(from.x), y: Math.round(from.y) };
+    const newLayer = (box: LinePlace): CanvasShapeLayer => ({
       kind: "shape",
       name: freeName(
         CANVAS_TOOLS.find((each) => each.tool === "shape")?.shapes.find(({ id }) => id === shape)?.name ?? "",
@@ -2874,29 +2932,33 @@ export function createCanvasPane(
     });
     let live: { at: LayerPath; layer: CanvasShapeLayer; item: HTMLElement; stack: number } | undefined;
     const show = (to: { x: number; y: number }, regular: boolean) => {
-      const box = shapeBox(shape, from, to, regular);
-      drawingShape = box;
+      const box =
+        shape === "line"
+          ? placeBetween({ from: start, to: endAt(start, to, regular, MAX_LAYER_SIDE) })
+          : shapeBox(shape, from, to, regular);
+      const layer: CanvasShapeLayer = { ...(live?.layer ?? newLayer(box)), ...box };
+      drawingSays = isLine(layer) ? sayLine(endsOf(layer)) : `${box.width} × ${box.height}`;
       if (live) {
-        live.layer = { ...live.layer, ...box };
+        live.layer = layer;
         placeLayer(live.item, live.layer, live.at, live.stack);
       } else {
         const at = above();
-        const layer = newLayer(box);
         const started = startDrawing(insertAt(layers, at, layer), at);
         if (!started) return;
         live = { at, layer, ...started };
       }
-      reachOver(box);
+      reachOver(extent(layer, layer));
       if (live) maskPreview(live.at, live.layer);
       drawReadout();
     };
     const end = (keep: boolean) => {
       const layer = live ? live.layer : keep && onCanvas(from) ? newLayer(clickedBox(shape, from)) : undefined;
       const { width, height } = canvasSize();
+      const drawn = layer && extent(layer, layer);
       const shows =
-        layer &&
+        drawn &&
         (isInfinite() ||
-          (layer.x < width && layer.y < height && layer.x + layer.width > 0 && layer.y + layer.height > 0));
+          (drawn.x < width && drawn.y < height && drawn.x + drawn.width > 0 && drawn.y + drawn.height > 0));
       if (!keep || !shows || !canEdit()) {
         if (live) drawStage();
         drawReadout();
@@ -3607,6 +3669,35 @@ export function createCanvasPane(
           drawStage();
           drawSettings();
         }
+      },
+    );
+  }
+
+  // A drag on one of a line's ends moves it, the other staying put.
+  function pullEnd(end: LineEnd, event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const target = handleTarget();
+    if (!target || !isLine(target.layer)) return;
+    const { at, layer, item, stack } = target;
+    const ends = endsOf(layer);
+    const fixed = ends[end === "from" ? "to" : "from"];
+    let next: LineMove | undefined;
+    followHandle(
+      event,
+      (by, moveEvent) => {
+        const point = { x: ends[end].x + by.x, y: ends[end].y + by.y };
+        next = movedEnd(layer, end, endAt(fixed, point, moveEvent.shiftKey, MAX_LAYER_SIDE));
+        const preview = changed(at, layer, next);
+        placeLayer(item, preview, at, stack);
+        drawSelection(preview);
+        drawingSays = sayLine(endsOf(preview));
+        drawReadout();
+      },
+      (keep) => {
+        drawingSays = undefined;
+        if (keep && next && !isSamePlace(layer, next)) changeLater(at, layer, next);
+        else drawStage();
+        drawReadout();
       },
     );
   }
@@ -5137,6 +5228,7 @@ export function createCanvasPane(
       const filled = isFilled(layer);
       canvas.innerHTML = shapeElement({
         ...layer,
+        ...(isLine(layer) ? { thickness: LINE_THUMB, lineStyle: undefined } : {}),
         width: Math.max(1, layer.width * scale),
         height: Math.max(1, layer.height * scale),
         cornerRadii: layer.cornerRadii?.map((radius) => radius * scale) as CornerRadii | undefined,
@@ -6789,10 +6881,16 @@ export function createCanvasPane(
     };
   }
 
-  function shapeSettings(at: LayerPath, shape: ShapeName, limits: CanvasFormat["EFFECT_LIMITS"]): LayerPanel {
-    const { current, preview, number, x, y } = panelParts(at, isShape);
+  // A shape's color, its gradient's stops under it, and its stroke.
+  function paintFields(
+    at: LayerPath,
+    name: string,
+    limits: CanvasFormat["EFFECT_LIMITS"],
+    current: () => CanvasShapeLayer | undefined,
+    preview: (change: LayerChange) => void,
+  ) {
     const color = createCanvasSwatch({
-      label: "Shape color",
+      label: `${name} color`,
       none: "none",
       preview: (color) => preview({ color }),
       change: (color) => changeLayer(at, { color }),
@@ -6811,6 +6909,53 @@ export function createCanvasPane(
     });
     const strokeRow = field("Stroke", stroke.element);
     for (const row of [fillRow, strokeRow]) row.classList.add("canvas-paint");
+    return {
+      rows: [fillRow, strokeRow],
+      stops: fill.stops,
+      show(layer: CanvasShapeLayer, disabled: boolean): void {
+        color.show(layer.color, !disabled);
+        color.element.hidden = !!layer.gradient;
+        fill.show(layer.gradient, disabled);
+        if (!layer.gradient) fill.stops.element.remove();
+        else if (!fill.stops.element.isConnected) fillRow.after(fill.stops.element);
+        stroke.show(layer.stroke, !disabled);
+      },
+    };
+  }
+
+  // A line is placed by its ends, where another shape has a box and a turn.
+  function lineSettings(at: LayerPath, limits: CanvasFormat["EFFECT_LIMITS"]): LayerPanel {
+    const { current, preview } = panelParts(at, isLine);
+    const paint = paintFields(at, "Line", limits, current, preview);
+    const line = createLineFields({
+      menus: deps.contextMenu,
+      most: MAX_LAYER_SIDE,
+      current,
+      preview,
+      change: (change) => changeLayer(at, change),
+      cancel: () => drawStage(),
+    });
+    return {
+      at,
+      fields: "line",
+      stops: paint.stops,
+      nodes: [...paint.rows, ...line.rows.map(([label, element]) => field(label, element))],
+      show() {
+        const layer = current();
+        if (!layer) return;
+        paint.show(layer, !canEditLayer(at));
+        line.show(layer, canEditLayer(at));
+      },
+    };
+  }
+
+  function shapeSettings(
+    at: LayerPath,
+    shape: Exclude<ShapeName, "line">,
+    limits: CanvasFormat["EFFECT_LIMITS"],
+  ): LayerPanel {
+    const { current, preview, number, x, y } = panelParts(at, isShape);
+    const paint = paintFields(at, "Shape", limits, current, preview);
     const range = { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px", compact: true };
     const side = (name: "width" | "height", letter: string) =>
       number(`Layer ${name}`, { letter }, range, (next) => {
@@ -6829,7 +6974,7 @@ export function createCanvasPane(
     const corners = shape === "rectangle" ? cornerFields(at, current, preview) : undefined;
     // A value at its default stays out of the file.
     const own = SHAPE_SETTINGS[shape].flatMap((setting) => {
-      if (setting === "cornerRadii") return [];
+      if (!isNumberSetting(setting)) return [];
       const { label, glyph, unit } = SHAPE_FIELDS[setting];
       const box = number(
         label,
@@ -6843,10 +6988,9 @@ export function createCanvasPane(
     return {
       at,
       fields: shape,
-      stops: fill.stops,
+      stops: paint.stops,
       nodes: [
-        fillRow,
-        strokeRow,
+        ...paint.rows,
         place,
         field("Rotation", rotation.element),
         ...(corners ? [corners.element] : []),
@@ -6856,12 +7000,7 @@ export function createCanvasPane(
         const layer = current();
         if (!layer) return;
         const disabled = !canEditLayer(at);
-        color.show(layer.color, !disabled);
-        color.element.hidden = !!layer.gradient;
-        fill.show(layer.gradient, disabled);
-        if (!layer.gradient) fill.stops.element.remove();
-        else if (!fill.stops.element.isConnected) fillRow.after(fill.stops.element);
-        stroke.show(layer.stroke, !disabled);
+        paint.show(layer, disabled);
         for (const [box, value] of [
           [x, layer.x],
           [y, layer.y],
@@ -7025,7 +7164,7 @@ export function createCanvasPane(
     if (!parsed) return;
     drawSettingsHead();
     if (mask && selected) {
-      settingsBody.classList.remove("adjustment", "shape");
+      settingsBody.classList.remove("adjustment", "shape", "line");
       removeEffectButton.setAttribute("aria-label", "Remove the mask");
       effectPanel = undefined;
       if (!maskPanel) {
@@ -7037,7 +7176,7 @@ export function createCanvasPane(
     }
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && takesEffects(layer) && format) {
-      settingsBody.classList.remove("adjustment", "shape");
+      settingsBody.classList.remove("adjustment", "shape", "line");
       removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
       if (!effectPanel) {
         effectPanel = { at: selected, fields: effectFields(selected, format.EFFECT_LIMITS) };
@@ -7047,7 +7186,8 @@ export function createCanvasPane(
       return;
     }
     settingsBody.classList.toggle("adjustment", !!look);
-    settingsBody.classList.toggle("shape", !look && layer?.kind === "shape");
+    settingsBody.classList.toggle("shape", !look && layer?.kind === "shape" && !isLine(layer));
+    settingsBody.classList.toggle("line", !look && isLine(layer));
     if (look && selected && adjust !== undefined) {
       const name = lookItem(look.filter).label;
       removeEffectButton.setAttribute("aria-label", `Remove the ${name === "LUT" ? name : name.toLowerCase()}`);
@@ -7072,7 +7212,9 @@ export function createCanvasPane(
           layer.kind === "text"
             ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
             : layer.kind === "shape"
-              ? shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
+              ? layer.shape === "line"
+                ? lineSettings(at, format.EFFECT_LIMITS)
+                : shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
               : layer.kind === "solid"
                 ? solidSettings(at)
                 : gradientSettings(at);
@@ -7547,8 +7689,8 @@ export function createCanvasPane(
       group.reportReadout(`Selection ${picked.width} × ${picked.height} · ${width} × ${height}`, sizeAction);
       return;
     }
-    if (drawingShape) {
-      group.reportReadout(`${drawingShape.width} × ${drawingShape.height}`);
+    if (drawingSays) {
+      group.reportReadout(drawingSays);
       return;
     }
     if (tools.tool === "wand") {

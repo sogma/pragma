@@ -20,6 +20,7 @@ import { chromium, firefox } from "@playwright/test";
 import sharp from "sharp";
 import { BLEND_MODES, newCanvasHtml, STROKE_POSITIONS } from "../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
+import { ARROWHEADS, LINE_DIRECTIONS, LINE_STYLES } from "../../../src/protocol/canvasLine.ts";
 import { SHAPES } from "../../../src/protocol/canvasShape.ts";
 import { parseCurves } from "../../../src/protocol/curves.ts";
 import { parseLevels } from "../../../src/protocol/levels.ts";
@@ -118,7 +119,7 @@ function cases() {
     over(`shape ${name}`, { kind: "shape", name, opacity: 1, ...box, color: "#e08030", ...fields });
   };
   const outlined = (position, width = 7) => ({ stroke: { width, color: "#204080", position } });
-  for (const each of SHAPES) {
+  for (const each of SHAPES.filter((name) => name !== "line")) {
     shape(each, { shape: each });
     for (const position of STROKE_POSITIONS) {
       shape(`${each} stroke ${position}`, { shape: each, ...outlined(position) });
@@ -205,6 +206,35 @@ function cases() {
     outerGlow: { size: 10, spread: 30, color: "#ffe680", opacity: 0.8 },
     shadow: { angle: 120, distance: 8, blur: 6, color: "#000000", opacity: 0.4 },
   };
+  // A line has no turn, so its ends give it the angles between pixels.
+  const drawn = (name, fields) => shape(`line ${name}`, { shape: "line", thickness: 9, ...fields });
+  const headed = (start, end, size = 100) => ({ arrowheads: { start, end, size } });
+  for (const direction of Object.keys(LINE_DIRECTIONS))
+    drawn(`${direction}`, {
+      ...(direction.includes("-") ? {} : ["left", "right"].includes(direction) ? { height: 1 } : { width: 1 }),
+      direction,
+      ...headed("bar", "triangle"),
+    });
+  for (const lineStyle of LINE_STYLES) {
+    for (const head of ARROWHEADS) {
+      const line = { direction: "down-right", lineStyle, ...headed("none", head) };
+      drawn(`${lineStyle} ${head}`, line);
+      for (const position of STROKE_POSITIONS) {
+        drawn(`${lineStyle} ${head} stroke ${position}`, { ...line, ...outlined(position, 3) });
+        drawn(`${lineStyle} ${head} wide ${position}`, { ...line, color: "none", ...outlined(position, 40) });
+      }
+    }
+    const both = { direction: "up-right", lineStyle, ...headed("open", "circle", 150) };
+    for (const [type, line] of Object.entries(lines))
+      drawn(`${lineStyle} gradient ${type}`, { ...both, gradient: { type, ...line, stops: fades.clear } });
+    drawn(`${lineStyle} effects`, { ...both, ...outlined("outside", 3), ...effects });
+  }
+  drawn("too short for its heads", {
+    width: 12,
+    height: 5,
+    direction: "down-right",
+    ...headed("triangle", "triangle"),
+  });
   shape("star effects", { shape: "star", ...outlined("outside"), ...effects });
   shape("star effects unfilled", { shape: "star", color: "none", ...outlined("center"), ...effects });
   shape("star effects turned", { shape: "star", rotation: 30, ...outlined("outside"), ...effects });

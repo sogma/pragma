@@ -2,15 +2,26 @@
 // in the file, on the stage and in the server's picture, so a stroke lies
 // alike in all three (docs/protocol.md's "Canvas layers").
 import { gradientId, gradientMarkup, type LayerGradient } from "./canvasGradient.ts";
+import {
+  type Arc,
+  type Arrowheads,
+  LINE_DEFAULTS,
+  LINE_LIMITS,
+  type LineSettings,
+  lineOutline,
+  outlineFrame,
+  type Point,
+} from "./canvasLine.ts";
 
-export const SHAPES = ["rectangle", "ellipse", "triangle", "polygon", "star"] as const;
+export const SHAPES = ["rectangle", "ellipse", "triangle", "polygon", "star", "line"] as const;
 export type ShapeName = (typeof SHAPES)[number];
 
 /** A rectangle's corner radii in pixels, clockwise from the top left. */
 export type CornerRadii = readonly [number, number, number, number];
 
-/** A shape filling a box. A setting at its default is absent. */
-export interface CanvasShape {
+/** A shape filling a box, or a line through one. A setting at its default is
+ * absent. */
+export interface CanvasShape extends LineSettings {
   shape: ShapeName;
   width: number;
   height: number;
@@ -32,7 +43,7 @@ export interface CanvasShape {
   innerRadius?: number;
 }
 
-export type ShapeSetting = "cornerRadii" | "cornerRadius" | "sides" | "points" | "innerRadius";
+export type ShapeSetting = "cornerRadii" | "cornerRadius" | "sides" | "points" | "innerRadius" | keyof LineSettings;
 
 export const SHAPE_DEFAULTS = {
   color: "#000000",
@@ -41,6 +52,7 @@ export const SHAPE_DEFAULTS = {
   sides: 6,
   points: 5,
   innerRadius: 38,
+  ...LINE_DEFAULTS,
 } as const;
 
 /** The least and the most a setting takes, each corner's radius on its own. */
@@ -50,6 +62,7 @@ export const SHAPE_LIMITS = {
   sides: { min: 3, max: 100 },
   points: { min: 3, max: 100 },
   innerRadius: { min: 1, max: 100 },
+  thickness: LINE_LIMITS.thickness,
 } as const;
 
 /** What each shape sets besides its box and color. */
@@ -59,6 +72,7 @@ export const SHAPE_SETTINGS: Record<ShapeName, readonly ShapeSetting[]> = {
   triangle: ["cornerRadius"],
   polygon: ["sides", "cornerRadius"],
   star: ["points", "innerRadius", "cornerRadius"],
+  line: ["direction", "thickness", "lineStyle", "arrowheads"],
 };
 
 /** A stroke along a shape's outline. */
@@ -66,11 +80,6 @@ export interface ShapeStroke {
   width: number;
   color: string;
   position: "outside" | "center" | "inside";
-}
-
-interface Point {
-  x: number;
-  y: number;
 }
 
 const rounded = (n: number) => String(Math.round(n * 1000) / 1000);
@@ -102,24 +111,14 @@ function boundsOf(points: readonly Point[]) {
 export const isFilled = ({ color, gradient }: Pick<CanvasShape, "color" | "gradient">) =>
   gradient !== undefined || color !== "none";
 
-const hasCorners = (shape: ShapeName) => shape !== "rectangle" && shape !== "ellipse";
+const hasSides = (shape: ShapeName) => shape === "triangle" || shape === "polygon" || shape === "star";
 
 /** The width over the height at which the shape is regular: a square, a
  * circle, or a polygon or star with equal sides. */
 export function shapeProportion(shape: Omit<CanvasShape, "width" | "height" | "color">): number {
-  if (!hasCorners(shape.shape)) return 1;
+  if (!hasSides(shape.shape)) return 1;
   const { width, height } = boundsOf(corners(shape));
   return width / height;
-}
-
-// A corner's arc: around `middle` from `start` by `turn` radians, clockwise
-// above 0. A square corner's starts and ends at the corner.
-interface Arc {
-  start: Point;
-  end: Point;
-  middle: Point;
-  radius: number;
-  turn: number;
 }
 
 // The arcs that round each of `points` by its radius, each meeting both its
@@ -196,9 +195,11 @@ function cornerArcs(shape: Omit<CanvasShape, "color">): Arc[] {
 }
 
 /** The outline as an SVG path, touching all four sides of its box but where a
- * rounded point ends short of one. */
+ * rounded point ends short of one. A line's runs past the box by half its
+ * thickness and by its heads. */
 export function shapePath(shape: Omit<CanvasShape, "color">): string {
   const { width, height } = shape;
+  if (shape.shape === "line") return lineOutline(shape).map(arcsPath).join("");
   if (shape.shape !== "ellipse") return arcsPath(cornerArcs(shape));
   const arc = `A${rounded(width / 2)} ${rounded(height / 2)} 0 1 1`;
   const middle = rounded(height / 2);
@@ -209,8 +210,8 @@ export function shapePath(shape: Omit<CanvasShape, "color">): string {
 // stroke's far edge then strays from a true arc by a fraction of a pixel.
 const STEP = Math.PI / 60;
 
-function arcSteps({ start, middle, turn }: Arc): Point[] {
-  const count = Math.ceil(Math.abs(turn) / STEP) || 1;
+function arcSteps({ start, middle, turn }: Arc, step = STEP): Point[] {
+  const count = Math.ceil(Math.abs(turn) / step) || 1;
   const from = { x: start.x - middle.x, y: start.y - middle.y };
   return Array.from({ length: count + 1 }, (_, i) => {
     const cos = Math.cos((turn * i) / count);
@@ -236,30 +237,62 @@ function ellipseSteps(width: number, height: number): Point[] {
 // steps have joins that fill it. A narrower line keeps the arcs, which take
 // far less of the file.
 function strokePath(shape: CanvasShape, half: number): string {
+  if (shape.shape === "line")
+    return lineOutline(shape)
+      .map((ring) => lineStrokePath(ring, half))
+      .join("");
   const path = shapePath(shape);
   if (!path.includes("A")) return path;
   const steps =
-    shape.shape === "ellipse" ? ellipseSteps(shape.width, shape.height) : cornerArcs(shape).flatMap(arcSteps);
+    shape.shape === "ellipse"
+      ? ellipseSteps(shape.width, shape.height)
+      : cornerArcs(shape).flatMap((arc) => arcSteps(arc));
   const { width, height } = boundsOf(steps);
-  if (2 * half <= Math.max(width, height)) return path;
-  // Steps can be a hundredth of a pixel long, whose direction needs more
-  // decimals than a place does.
+  return 2 * half <= Math.max(width, height) ? path : stepsPath(steps);
+}
+
+// Steps can be a hundredth of a pixel long, whose direction needs more decimals
+// than a place does.
+function stepsPath(steps: readonly Point[]): string {
   const places = steps.map(({ x, y }) => `${Number(x.toFixed(5))} ${Number(y.toFixed(5))}`);
   return `M${places.filter((place, i) => place !== places.at(i - 1)).join("L")}Z`;
 }
 
-/** The farthest a stroke draws past the shape's box, in whole pixels. An SVG
+// A head's or a dot's circle has the hole however long the line is. A dotted
+// line has hundreds, so each takes no more steps than keep the stroke's far
+// edge within a twentieth of a pixel of round.
+function lineStrokePath(ring: readonly Arc[], half: number): string {
+  if (!ring.some(({ radius }) => radius > 0 && radius < half)) return arcsPath(ring);
+  return stepsPath(
+    ring.flatMap((arc) => arcSteps(arc, Math.max(STEP, 2 * Math.acos(1 - 0.05 / Math.max(1, arc.radius + half))))),
+  );
+}
+
+/** What the shape's fill lies in, in whole pixels from its box's corner: the
+ * box, or a line's outline. */
+export function shapeFrame(shape: Omit<CanvasShape, "color">): { x: number; y: number; width: number; height: number } {
+  if (shape.shape === "line") return outlineFrame(lineOutline(shape));
+  return { x: 0, y: 0, width: shape.width, height: shape.height };
+}
+
+/** The farthest a stroke draws past the shape's frame, in whole pixels. An SVG
  * miter ends at 4 times half the width of the line it joins. */
-export function shapeReach(shape: Pick<CanvasShape, "shape">, stroke?: ShapeStroke): number {
+export function shapeReach({ shape }: Pick<CanvasShape, "shape">, stroke?: ShapeStroke): number {
   if (!stroke || stroke.position === "inside") return 0;
   const half = stroke.position === "outside" ? stroke.width : stroke.width / 2;
-  return Math.ceil(half * (hasCorners(shape.shape) ? 4 : 1));
+  return Math.ceil(half * (shape === "rectangle" || shape === "ellipse" ? 1 : 4));
 }
+
+/** A line's arrowheads in the order its attribute says them. */
+export const arrowheadWords = ({ start, end, size }: Arrowheads) => [start, end, size] as const;
 
 // A clip's id holds every value that changes it, as a filter's does: shapes
 // alike on one page may share the first one's.
 function clipId(shape: CanvasShape, { position, width }: ShapeStroke): string {
-  const settings = SHAPE_SETTINGS[shape.shape].flatMap((setting) => shape[setting] ?? SHAPE_DEFAULTS[setting]);
+  const settings = SHAPE_SETTINGS[shape.shape].map((setting) => {
+    const set = shape[setting] ?? SHAPE_DEFAULTS[setting];
+    return typeof set === "object" ? ("start" in set ? arrowheadWords(set) : set).join("-") : set;
+  });
   return ["shape", position, width, shape.shape, ...settings, shape.width, shape.height].join("-");
 }
 
@@ -278,16 +311,17 @@ export function shapeMarkup(shape: CanvasShape, stroke?: ShapeStroke): string {
   const fill = gradient ? gradientMarkup(gradient, shape) + filled : filled;
   if (!stroke) return fill;
   const { width, color, position } = stroke;
-  const line = (wide: number, clip = "") =>
+  const along = (wide: number, clip = "") =>
     `<path d="${strokePath(shape, wide / 2)}" fill="none" stroke="${color}" stroke-width="${wide}"${clip}/>`;
-  if (position === "center") return fill + line(width);
+  if (position === "center") return fill + along(width);
   const opaque = gradient ? gradient.stops.every(({ opacity }) => opacity === 1) : filled;
-  if (position === "outside" && opaque) return line(2 * width) + fill;
+  if (position === "outside" && opaque) return along(2 * width) + fill;
   const id = clipId(shape, stroke);
   const by = shapeReach(shape, stroke);
-  const around = `M${-by} ${-by}H${shape.width + by}V${shape.height + by}H${-by}Z`;
+  const { x, y, width: wide, height: high } = shapeFrame(shape);
+  const around = `M${x - by} ${y - by}H${x + wide + by}V${y + high + by}H${x - by}Z`;
   const kept = position === "inside" ? `<path d="${path}"/>` : `<path clip-rule="evenodd" d="${around}${path}"/>`;
-  return `<clipPath id="${id}">${kept}</clipPath>${fill}${line(2 * width, ` clip-path="url(#${id})"`)}`;
+  return `<clipPath id="${id}">${kept}</clipPath>${fill}${along(2 * width, ` clip-path="url(#${id})"`)}`;
 }
 
 /** The shape as a layer's element holds it. Its style is its own: the
@@ -298,11 +332,12 @@ export function shapeElement(shape: CanvasShape, stroke?: ShapeStroke): string {
   return `<svg width="${width}" height="${height}" aria-hidden="true" style="display: block; overflow: visible">${shapeMarkup(shape, stroke)}</svg>`;
 }
 
-/** The shape as an SVG of its own, `shapeReach` larger than its box on each
+/** The shape as an SVG of its own, `shapeReach` larger than its frame on each
  * side. */
 export function shapeSvg(shape: CanvasShape, stroke?: ShapeStroke): string {
   const by = shapeReach(shape, stroke);
-  const width = shape.width + 2 * by;
-  const height = shape.height + 2 * by;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${-by} ${-by} ${width} ${height}">${shapeMarkup(shape, stroke)}</svg>`;
+  const frame = shapeFrame(shape);
+  const width = frame.width + 2 * by;
+  const height = frame.height + 2 * by;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${frame.x - by} ${frame.y - by} ${width} ${height}">${shapeMarkup(shape, stroke)}</svg>`;
 }

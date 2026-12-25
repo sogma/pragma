@@ -109,6 +109,19 @@ describe("a canvas change merged with the live canvas", () => {
     expect(kept).toEqual([{ kind: "value", layer: layerNamed(live.layers, "Sun"), keys: ["y"] }]);
   });
 
+  it("takes a line's two ends as one, and what it looks like apart from them", () => {
+    const line = (over: object = {}): CanvasLayer => ({
+      ...{ kind: "shape", shape: "line", id: "l", name: "Line", color: "#000000", opacity: 1 },
+      ...{ x: 10, y: 10, width: 90, height: 1, ...over },
+    });
+    const pulled = canvas([line({ y: 5, height: 5, direction: "up-right", thickness: 9 })]);
+    const live = canvas([line({ width: 60 })]);
+    const { canvas: merged, kept } = mergeCanvasChange(canvas([line()]), pulled, live);
+    expect(merged.layers[0]).toMatchObject({ y: 10, width: 60, height: 1, thickness: 9 });
+    expect(merged.layers[0]).not.toHaveProperty("direction");
+    expect(kept).toEqual([{ kind: "value", layer: live.layers[0], keys: ["y", "height", "direction"] }]);
+  });
+
   it("drops a value the change clears", () => {
     const shadowed = { ...title, shadow: { angle: 0, distance: 4, blur: 4, color: "#000000", opacity: 1 } };
     const base = canvas([shadowed]);

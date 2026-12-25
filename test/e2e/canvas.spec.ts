@@ -1161,6 +1161,86 @@ test("draws a shape by a drag with the Shape tool, strokes it and places one by 
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("draws a line by a drag, pulls an end by its handle and gives it a head, the editor, the file from disk and the PNG agreeing", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const tools = page.locator(".canvas-tools");
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const items = page.locator(".editor-canvas .canvas-box > li");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+
+  await stage.focus();
+  await page.keyboard.press("u");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+U");
+  await expect(tools.locator('button[data-tool="shape"]')).toHaveAttribute("aria-label", "Line tool");
+  await page.mouse.move(...point(3, 24));
+  await page.mouse.down();
+  await page.mouse.move(...point(12, 34), { steps: 4 });
+  await expect(readout).toHaveText("13 px · 48°");
+  await page.mouse.up();
+  await expect(names).toHaveText(["Line", "Dot", "Side"]);
+  await expect(stage).toHaveAttribute("data-tool", "move");
+
+  // Shift holds it level as its end is pulled.
+  const handles = page.locator(".canvas-line-handle:visible");
+  await expect(handles).toHaveCount(2);
+  await handles.last().hover();
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...point(17, 25), { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-x="3" data-y="24" data-width="14" data-height="1"/);
+
+  const set = async (label: string, value: string) => {
+    await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByLabel(label, { exact: true }).press("Enter");
+  };
+  await set("Thickness", "2");
+  await page.getByRole("button", { name: "End arrowhead: None" }).click();
+  await page.getByRole("menuitemradio", { name: "Circle" }).click();
+  await set("End Y", "34");
+  await set("Start Y", "34");
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-y="34" data-width="14" data-height="1" .*data-thickness="2" data-arrowheads="none circle"/);
+
+  // A press between its ends drags it whole.
+  await page.mouse.move(...point(5, 34));
+  await page.mouse.down();
+  await page.mouse.move(...point(5, 30), { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-x="3" data-y="30"/);
+
+  // The line, its head past its thickness, and clear above and below the line.
+  const drawn = [
+    [6 / 20, 30 / 40],
+    [13 / 20, 27.5 / 40],
+    [6 / 20, 27.5 / 40],
+    [6 / 20, 33 / 40],
+  ] as const;
+  const BLACK: Rgb = [0, 0, 0];
+  const wanted = [BLACK, BLACK, BLUE, BLUE];
+  await page.mouse.move(at.x - 60, at.y);
+  expectNear(await asPng(request, canvasPath, drawn), wanted, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), drawn), wanted, "the file from disk");
+  await page.reload();
+  await expect(items).toHaveCount(3);
+  expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
+  await tools.locator(".canvas-tools-close").click();
+});
+
 test("fills the canvas along a drag with the Gradient tool, moves an end by its handle, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
@@ -1853,7 +1933,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const folder = `canvas-${Date.now()}`;
   left = { folder };
   const canvasPath = `${folder}/shapes.canvas.html`;
-  await put(root, `${folder}/paper.png`, await solid("#ffffff", 540, 60));
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 660, 60));
   const shape = (name: CanvasShapeLayer["shape"], x: number, fields: Partial<CanvasShapeLayer> = {}) =>
     ({
       kind: "shape",
@@ -1882,9 +1962,20 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     shape("rectangle", 370, { rotation: 90, gradient: gradient("linear 0 50 100 50, #ff0000 1 0, #0000ff 1 100") }),
     shape("ellipse", 430, { gradient: gradient("radial 50 50 100 50, #ff0000 1 0, #ff0000 0 100") }),
     shape("ellipse", 490, { stroke: { width: 40, color: "#0000ff", position: "inside" } }),
+    // A dashed line with a triangle at its end, then a slanted one whose
+    // gradient runs along it.
+    shape("line", 550, {
+      ...{ y: 20, width: 50, height: 1, thickness: 4, lineStyle: "dashed" },
+      arrowheads: { start: "none", end: "triangle", size: 100 },
+      stroke: { width: 3, color: "#0000ff", position: "outside" },
+    }),
+    shape("line", 610, {
+      ...{ thickness: 10, direction: "up-right" },
+      gradient: gradient("linear 0 100 100 0, #ff0000 1 0, #0000ff 1 100"),
+    }),
     { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
   ];
-  await put(root, canvasPath, newCanvasHtml({ width: 540, height: 60, layers }, canvasPath));
+  await put(root, canvasPath, newCanvasHtml({ width: 660, height: 60, layers }, canvasPath));
   // Each shape's fill and a corner of its box it leaves clear, clear of the
   // selected triangle's handles too; the star's stroke past its top point; the
   // ellipse's within its edge.
@@ -1895,7 +1986,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   // A quarter and three quarters down the turned linear gradient; the radial
   // one's middle and halfway out. The last ellipse's middle and near its edge,
   // both within a stroke as wide as it is.
-  const at = (x: number, y: number) => [(x + 0.5) / 540, (y + 0.5) / 60] as const;
+  const at = (x: number, y: number) => [(x + 0.5) / 660, (y + 0.5) / 60] as const;
   const points = [
     at(30, 45),
     at(15, 15),
@@ -1918,6 +2009,17 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     at(460, 30),
     at(510, 30),
     at(494, 30),
+    // The first dash and the stroke over it, the gap after it, the head and the
+    // clear beside its tip.
+    at(555, 20),
+    at(555, 16),
+    at(566, 20),
+    at(586, 23),
+    at(598, 12),
+    // A quarter along the slanted one, three quarters, and a corner off its way.
+    at(619, 39),
+    at(640, 20),
+    at(614, 14),
   ];
   const WHITE: Rgb = [255, 255, 255];
   const wanted: Rgb[] = [
@@ -1927,6 +2029,10 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     [255, 6, 6],
     [255, 134, 134],
     ...[BLUE, BLUE],
+    ...[RED, BLUE, WHITE, RED, WHITE],
+    [191, 0, 64],
+    [64, 0, 191],
+    WHITE,
   ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
