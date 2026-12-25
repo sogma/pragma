@@ -48,7 +48,7 @@ describe("the History section", () => {
     const { history, setCount } = section();
     history.refresh();
     await vi.waitFor(() =>
-      expect(history.body.querySelector(".stack-section-message")?.textContent).toBe("No earlier versions yet."),
+      expect(history.body.querySelector(".section-message")?.textContent).toBe("No earlier versions yet."),
     );
     expect(setCount).toHaveBeenLastCalledWith("");
   });
@@ -99,7 +99,7 @@ describe("the History section", () => {
     files.push({ path: "a.md", latest: NOW });
     const { history, rows } = section();
     await history.reveal("plans/new.md");
-    const message = history.body.querySelector<HTMLElement>(".stack-section-message");
+    const message = history.body.querySelector<HTMLElement>(".section-message");
     expect(message?.textContent).toBe("No earlier versions of new yet.");
     expect(message?.hidden).toBe(false);
     expect(message?.classList.contains("flash")).toBe(true);
@@ -153,9 +153,7 @@ describe("the History section", () => {
     expect(rows()[1].dataset.tooltip).toBe(".agents/skills/review/refs/style.md, deleted");
 
     await history.reveal(".agents/skills/critique/SKILL.md");
-    expect(history.body.querySelector(".stack-section-message")?.textContent).toBe(
-      "No earlier versions of critique yet.",
-    );
+    expect(history.body.querySelector(".section-message")?.textContent).toBe("No earlier versions of critique yet.");
   });
 });
 

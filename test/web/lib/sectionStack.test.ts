@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSectionAction, createSectionStack, type StackSectionSpec } from "../../../web/lib/sectionStack.ts";
+import { createSectionStack, type StackSectionSpec } from "../../../web/lib/sectionStack.ts";
 
 function stored<T>(initial: T) {
   let value = initial;
@@ -34,14 +34,13 @@ function setup(specs: ReturnType<typeof spec>[], saved: readonly string[] = []) 
   document.body.append(scroller, stack.element);
   const parts = stack.sections.map((section) => ({
     section,
-    toggle: section.element.querySelector(".stack-section-toggle") as HTMLButtonElement,
+    toggle: section.element.querySelector(".section-toggle") as HTMLButtonElement,
     handle: section.element.querySelector(".resize-handle") as HTMLElement,
   }));
   return { stack, scroller, parts, order };
 }
 
-const titles = (stack: HTMLElement) =>
-  [...stack.querySelectorAll(".stack-section-title")].map((title) => title.textContent);
+const titles = (stack: HTMLElement) => [...stack.querySelectorAll(".section-title")].map((title) => title.textContent);
 
 // Carries a header from y 0 to `clientY`, and lets go unless told not to.
 function carry(header: HTMLElement, clientY: number, release = true): void {
@@ -95,9 +94,9 @@ describe("section stack", () => {
     const [{ section, toggle, handle }] = parts;
     expect(section.element.classList.contains("open")).toBe(false);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.querySelector(".stack-section-title")?.textContent).toBe("Tags");
-    expect(toggle.querySelector<HTMLElement>(".stack-section-glyph")?.dataset.glyph).toBe("tags");
-    expect(tags.body.hidden).toBe(true);
+    expect(toggle.querySelector(".section-title")?.textContent).toBe("Tags");
+    expect(toggle.querySelector<HTMLElement>(".section-glyph")?.dataset.glyph).toBe("tags");
+    expect(tags.body.inert).toBe(true);
     expect(tags.body.getAttribute("role")).toBe("region");
     expect(tags.body.getAttribute("aria-label")).toBe("Tags");
     expect(handle.hidden).toBe(true);
@@ -114,13 +113,13 @@ describe("section stack", () => {
     expect(section.isOpen()).toBe(true);
     expect(section.element.classList.contains("open")).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(tags.body.hidden).toBe(false);
+    expect(tags.body.inert).toBe(false);
     expect(handle.hidden).toBe(false);
     expect(tags.onOpen).toHaveBeenCalledTimes(1);
 
     toggle.click();
     expect(tags.open.set).toHaveBeenLastCalledWith(false);
-    expect(tags.body.hidden).toBe(true);
+    expect(tags.body.inert).toBe(true);
     expect(tags.onOpen).toHaveBeenCalledTimes(1);
   });
 
@@ -150,7 +149,7 @@ describe("section stack", () => {
     const [{ section, toggle }] = parts;
     const count = section.element.querySelector(".stack-section-count") as HTMLElement;
     expect([...section.header.children].map((child) => child.className)).toEqual([
-      "stack-section-toggle",
+      "section-toggle",
       "stack-section-actions",
       "stack-section-count",
     ]);
@@ -176,18 +175,8 @@ describe("section stack", () => {
     const [{ section }] = parts;
     expect(section.header.classList.contains("frost-header")).toBe(true);
     expect(section.header.nextElementSibling).toBe(tags.body);
-    expect(section.header.parentElement?.classList.contains("stack-section-clip")).toBe(true);
+    expect(section.header.parentElement?.classList.contains("section-clip")).toBe(true);
     expect(tags.body.classList.contains("frost-header-scroller")).toBe(true);
-  });
-
-  it("makes a header action from a label and a glyph", () => {
-    const run = vi.fn();
-    const action = createSectionAction("Empty Trash", "trash", run);
-    expect(action.getAttribute("aria-label")).toBe("Empty Trash");
-    expect(action.classList.contains("icon-button")).toBe(true);
-    expect(action.querySelector<HTMLElement>(".stack-section-glyph")?.dataset.glyph).toBe("trash");
-    action.click();
-    expect(run).toHaveBeenCalledTimes(1);
   });
 
   // The line between two open sections moves between them alone.

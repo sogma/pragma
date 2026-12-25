@@ -438,7 +438,7 @@ function enterNumber(pane: { controls?: HTMLElement }, label: string, value: str
 describe("an open canvas", () => {
   it("hands out its list of layers and what the list's heading holds, its controls the settings alone", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
-    const none = pane.layers.element.querySelector<HTMLElement>(".stack-section-message");
+    const none = pane.layers.element.querySelector<HTMLElement>(".section-message");
     await open();
     expect(rows()).toHaveLength(2);
     expect(none?.hidden).toBe(true);

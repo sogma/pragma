@@ -4578,7 +4578,7 @@ export function createCanvasPane(
   const dropLine = el("div", "canvas-layer-drop");
   dropLine.hidden = true;
   listWrap.append(list, dropLine);
-  const noLayers = el("p", "stack-section-message", "No layers yet.");
+  const noLayers = el("p", "section-message", "No layers yet.");
   layersPart.append(noLayers, listWrap);
   let listInSight = false;
   const listWanted = new Set<() => void>();

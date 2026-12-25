@@ -14,7 +14,7 @@ import { openColorPicker } from "../../lib/colorPicker.ts";
 import { actionable, el } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
-import { createSectionAction } from "../../lib/sectionStack.ts";
+import { createSectionAction } from "../../lib/section.ts";
 import { createTagPill } from "../../lib/tagPill.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
@@ -57,7 +57,7 @@ function listed(tags: TagVocabulary): ListedTag[] {
 
 export function createTagsSection(deps: TagsSectionDeps): TagsSection {
   const body = el("div", "tags-section");
-  const message = el("p", "stack-section-message");
+  const message = el("p", "section-message");
   message.hidden = true;
   const list = el("div", "tags-section-list");
   list.hidden = true;

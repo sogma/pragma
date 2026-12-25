@@ -1,0 +1,191 @@
+/* A fraction of the available height, so a resize during a slide still
+   follows the pointer. Content-sized sections slide a grid row instead. */
+@property --section-reveal {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.sidebar-section {
+  --section-header-height: 26px;
+  --section-closed: calc(var(--section-header-height) + 1px);
+  --section-slide: var(--panel-slide-duration) var(--panel-slide-easing);
+  border-top: 1px solid var(--border-color);
+  transition: --section-reveal var(--section-slide);
+}
+
+.sidebar-section.open {
+  --section-reveal: 1;
+}
+
+.section-clip {
+  min-height: 0;
+  overflow: clip;
+}
+
+.section-clip > [inert] {
+  visibility: hidden;
+  transition: visibility var(--panel-slide-duration) step-end;
+}
+
+.section-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--section-header-height);
+  padding-inline-end: 8px;
+}
+
+/* Spaced as a tree row is, chevron then glyph, so the title lines up with
+   the names of the tree's top-level folders. */
+.section-toggle {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* Turns as long as the section slides. */
+.section-chevron {
+  margin-inline-end: 2px;
+  transition-duration: var(--panel-slide-duration);
+}
+
+.section-glyph {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.section-glyph[data-glyph="tag"] {
+  --glyph: var(--icon-tag);
+}
+
+.section-glyph[data-glyph="trash"] {
+  --glyph: var(--icon-trash);
+}
+
+.section-glyph[data-glyph="archive"] {
+  --glyph: var(--icon-archive);
+}
+
+.section-glyph[data-glyph="archive-restore"] {
+  --glyph: var(--icon-archive-restore);
+}
+
+.section-glyph[data-glyph="pin"] {
+  --glyph: var(--icon-pin);
+}
+
+.section-glyph[data-glyph="plus"] {
+  --glyph: var(--icon-plus);
+}
+
+.section-glyph[data-glyph="template"] {
+  --glyph: var(--icon-template);
+}
+
+.section-glyph[data-glyph="history"] {
+  --glyph: var(--icon-history);
+}
+
+.section-glyph[data-glyph="skill"] {
+  --glyph: var(--icon-graduation-cap);
+}
+
+.section-glyph[data-glyph="file-plus"] {
+  --glyph: var(--icon-file-plus);
+}
+
+.section-glyph[data-glyph="folder-plus"] {
+  --glyph: var(--icon-folder-plus);
+}
+
+.section-glyph[data-glyph="clock"] {
+  --glyph: var(--icon-clock);
+}
+
+.section-glyph[data-glyph="list-tree"] {
+  --glyph: var(--icon-list-tree);
+}
+
+.section-glyph[data-glyph="levels"] {
+  --glyph: var(--icon-levels);
+}
+
+.section-glyph[data-glyph="compass"] {
+  --glyph: var(--icon-compass);
+}
+
+.section-glyph[data-glyph="eyedropper"] {
+  --glyph: var(--icon-eyedropper);
+}
+
+.section-glyph[data-glyph="layout-grid"] {
+  --glyph: var(--icon-layout-grid);
+}
+
+/* In a folder icon's column, so in its grey. */
+.section-toggle > .section-glyph {
+  margin-inline-end: 4px;
+  background-color: var(--text-muted);
+}
+
+.section-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Only the toggle takes the open colour. Action buttons use the same glyphs
+   and keep their own hover and pressed states. */
+.section-toggle[aria-expanded="true"] > :is(.section-chevron, .section-glyph) {
+  background-color: var(--text-primary);
+}
+
+.section-toggle[aria-expanded="true"] > .section-title {
+  color: var(--text-primary);
+}
+
+.section-action {
+  width: 22px;
+  height: 22px;
+}
+
+/* Animate the clip's own row. On the outer flex item a fractional track
+   would shrink twice, leaving a gap below the visible content. The zero
+   minimum lets the clip close over the body's padding too. */
+.fold-section > .section-clip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0fr);
+  transition: grid-template-rows var(--section-slide);
+}
+
+.fold-section.open > .section-clip {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.fold-section-body {
+  align-self: start;
+  padding: 4px 8px 12px;
+}
+
+/* A section with nothing to list says so in one muted line, where its rows
+   would start. */
+.section-message {
+  margin: 0;
+  padding: 4px;
+  color: var(--text-muted);
+}

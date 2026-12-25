@@ -67,7 +67,7 @@ async function shown(answer: SpaceTagsResponse) {
   await Promise.resolve();
   const rows = () => [...section.body.querySelectorAll<HTMLElement>(".tags-section-row")];
   const rowOf = (name: string) => rows().find((row) => row.dataset.tagName === name) as HTMLElement;
-  const empty = section.body.querySelector(".stack-section-message") as HTMLElement;
+  const empty = section.body.querySelector(".section-message") as HTMLElement;
   const add = section.actions[0] as HTMLButtonElement;
   const pillOf = (name: string) => rowOf(name).querySelector(".tags-section-pill") as HTMLElement;
   return { section, ...vocab, ...menus, commands: deps.commands, rows, rowOf, pillOf, empty, add };
@@ -89,7 +89,7 @@ describe("createTagsSection", () => {
     const vocab = vocabulary({ tags: [tag("art")] });
     const section = createTagsSection({ tags: vocab.tags, contextMenu: menu().contextMenu, ...commandDeps() });
     expect(section.actions.map((action) => action.getAttribute("aria-label"))).toEqual(["Add tag"]);
-    expect(section.body.querySelector<HTMLElement>(".stack-section-message")?.hidden).toBe(true);
+    expect(section.body.querySelector<HTMLElement>(".section-message")?.hidden).toBe(true);
     expect(section.body.querySelectorAll(".tags-section-row")).toHaveLength(0);
     expect(vocab.tags.read).not.toHaveBeenCalled();
   });

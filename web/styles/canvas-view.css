@@ -17,16 +17,21 @@
 /* The layers take the height the sections under them leave, and scroll on
    their own. In a short window they keep about four rows, and all of the
    sections scroll. */
-.canvas-view-layers-section.open {
-  flex: 1;
-  min-height: 170px;
+.canvas-view-layers-section {
+  flex: var(--section-reveal) 0 var(--section-closed);
+  min-height: calc(var(--section-closed) + (170px - var(--section-closed)) * var(--section-reveal));
   display: flex;
   flex-direction: column;
 }
 
-.canvas-view-layers.fold-section-body {
+/* The section itself slides, so its list always fills the clip. */
+.canvas-view-layers-section > .section-clip {
   flex: 1;
-  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.canvas-view-layers.fold-section-body {
+  align-self: stretch;
   display: flex;
   padding: 0;
 }
@@ -35,7 +40,7 @@
    where open layers push it. */
 .canvas-view-sections:not(:has(> .canvas-view-layers-section.open:not([hidden])))
   > .fold-section:not(.open):nth-last-child(1 of .fold-section:not([hidden])) {
-  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 1px var(--border-color);
 }
 
 .canvas-view-new {
@@ -229,7 +234,7 @@
   padding-inline: 0;
 }
 
-.canvas-recent-body > .stack-section-message {
+.canvas-recent-body > .section-message {
   padding-inline: 8px;
 }
 

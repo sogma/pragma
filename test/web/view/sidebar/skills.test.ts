@@ -117,7 +117,7 @@ function section() {
   skills.showCountIn(setCount);
   const body = skills.body;
   const rows = () => [...body.querySelectorAll<HTMLElement>(".skill-row > .node-label")];
-  const message = () => body.querySelector<HTMLElement>(".stack-section-message");
+  const message = () => body.querySelector<HTMLElement>(".section-message");
   const trust = () => body.querySelector<HTMLElement>(".skills-trust");
   return {
     skills,
@@ -233,7 +233,7 @@ describe("the user's own skills in the section", () => {
     answer = { version: "v1", trusted: true, skills: [review], user: [] };
     const { body, rows } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
-    const message = body.querySelector<HTMLElement>(".skills-group.is-user .stack-section-message");
+    const message = body.querySelector<HTMLElement>(".skills-group.is-user .section-message");
     expect(message?.hidden).toBe(false);
     expect(message?.textContent).toBe("No user skills yet.");
   });

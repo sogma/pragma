@@ -20,7 +20,8 @@ import { scopeOfEntry } from "../../core/spaceTree.ts";
 import { buildSpinner, countText, createEntryIcon, el, iconButton } from "../../lib/dom.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
-import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
+import { createSectionAction, sectionGlyph } from "../../lib/section.ts";
+import { createSectionStack } from "../../lib/sectionStack.ts";
 import { createSinceClock, type SinceTime } from "../../lib/sinceClock.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
@@ -228,8 +229,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     toggle.setAttribute("aria-expanded", String(open));
     toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "thread")}`);
     if (!names && pathTitle(key) !== name) toggle.dataset.tooltip = pathTitle(key);
-    const icon = names ? el("span", "stack-section-glyph") : createEntryIcon(scopeIconAt(key));
-    if (names) icon.dataset.glyph = "pin";
+    const icon = names ? sectionGlyph("pin") : createEntryIcon(scopeIconAt(key));
     icon.classList.add("threads-group-icon");
     toggle.append(
       el("span", "disclosure threads-group-chevron"),

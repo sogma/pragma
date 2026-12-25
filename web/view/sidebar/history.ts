@@ -42,7 +42,7 @@ export interface HistorySection {
 
 export function createHistorySection(deps: HistorySectionDeps): HistorySection {
   const body = el("div", "history-section");
-  const message = el("p", "stack-section-message");
+  const message = el("p", "section-message");
   message.hidden = true;
   const list = el("ul", "history-list");
   list.dataset.tooltipWait = "";

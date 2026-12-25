@@ -9,8 +9,7 @@ import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } 
 import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
 import { el } from "../../lib/dom.ts";
-import { createFoldSection } from "../../lib/foldSection.ts";
-import { createSectionAction } from "../../lib/sectionStack.ts";
+import { createSection, createSectionAction } from "../../lib/section.ts";
 import { createSegmented } from "../../lib/segmented.ts";
 import { createRecentCanvases, type RecentState } from "../../services/recentCanvases.ts";
 import * as settings from "../../services/settings.ts";
@@ -78,7 +77,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     part.addEventListener("pointerdown", () => canvas?.focus(), { capture: true });
     part.addEventListener("focusin", () => canvas?.focus());
   }
-  const layers = createFoldSection({
+  const layers = createSection({
     title: "Layers",
     glyph: "list-tree",
     body: layersBody,
@@ -319,7 +318,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   // ---- Recent ----
 
   const recentBody = el("div", "canvas-recent-body");
-  const recentMessage = el("p", "stack-section-message");
+  const recentMessage = el("p", "section-message");
   let recentState: RecentState;
   const recentSetting = () => (canvas ? settings.canvasRecentUnderOpen : settings.canvasRecentOpen);
   const recent = createRecentCanvases({
@@ -339,14 +338,14 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   const sections = el("div", "canvas-view-sections scroll-end-fade");
   const reason = el("p", "canvas-view-reason");
   const measures = [
-    createFoldSection({
+    createSection({
       title: "Navigator",
       glyph: "compass",
       body: navigatorBody,
       open: settings.canvasNavigatorOpen,
       onToggle: follow,
     }),
-    createFoldSection({
+    createSection({
       title: "Scopes",
       glyph: "levels",
       body: scopesBody,
@@ -354,7 +353,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       open: settings.canvasScopesOpen,
       onToggle: follow,
     }),
-    createFoldSection({
+    createSection({
       title: "Color",
       glyph: "eyedropper",
       body: colorBody,
@@ -362,7 +361,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       onToggle: follow,
     }),
   ];
-  const recentSection = createFoldSection({
+  const recentSection = createSection({
     title: "Recent",
     glyph: "clock",
     body: recentBody,

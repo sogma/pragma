@@ -81,7 +81,8 @@ import { createInlineError } from "../../lib/inlineError.ts";
 import { oneAtATime, savedInOrder } from "../../lib/oneAtATime.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
-import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
+import { createSectionAction } from "../../lib/section.ts";
+import { createSectionStack } from "../../lib/sectionStack.ts";
 import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
 import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
@@ -321,7 +322,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // Its rows' hints wait their delay, as the tree's do.
   trashList.dataset.tooltipWait = "";
   const trashEmpty = document.createElement("p");
-  trashEmpty.className = "stack-section-message";
+  trashEmpty.className = "section-message";
   trashEmpty.textContent = "The trash is empty.";
   const trashBody = document.createElement("div");
   trashBody.append(trashEmpty, trashList);
@@ -719,7 +720,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     const sources = presetSources(kind);
     if (sources.length === 0) {
       const empty = document.createElement("p");
-      empty.className = "stack-section-message presets-empty";
+      empty.className = "section-message presets-empty";
       empty.textContent = "empty";
       block.append(empty);
     }

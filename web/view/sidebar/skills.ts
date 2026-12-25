@@ -65,7 +65,7 @@ import {
   SIDE_CLICKS,
   SIDE_KEYS,
 } from "../../lib/openPlace.ts";
-import { createSectionAction } from "../../lib/sectionStack.ts";
+import { createSectionAction } from "../../lib/section.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.ts";
@@ -177,7 +177,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   const trustButton = el("button", "btn", "Trust space");
   trustButton.type = "button";
   trust.append(trustWords, trustButton);
-  const message = el("p", "stack-section-message");
+  const message = el("p", "section-message");
   message.hidden = true;
   const list = el("ul", "skills-list");
   list.dataset.tooltipWait = "";
@@ -185,7 +185,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   const spaceTitle = el("div", "skills-group-title", "Space");
   const spaceGroup = el("div", "skills-group");
   spaceGroup.append(spaceTitle, trust, message, list);
-  const userMessage = el("p", "stack-section-message", "No user skills yet.");
+  const userMessage = el("p", "section-message", "No user skills yet.");
   const userList = el("ul", "skills-list");
   userList.dataset.tooltipWait = "";
   const userGroup = el("div", "skills-group is-user");

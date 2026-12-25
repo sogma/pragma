@@ -61,10 +61,8 @@
   visibility: hidden;
 }
 
-/* A context's header is drawn as a section stack header is (section-stack.css),
-   so the two read as one kind of section: the line above, chevron then icon,
-   the name as a section label, the count at the end. It stays at the top
-   while its threads scroll under it. */
+/* Match the sidebar headings (section.css), with the divider on the sticky
+   header so it stays in view while its threads scroll underneath. */
 .threads-group-header {
   position: sticky;
   top: 0;

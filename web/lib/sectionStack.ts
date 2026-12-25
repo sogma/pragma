@@ -11,26 +11,16 @@
 // aside, and it lands in its slot when let go. Escape puts it back.
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
 import { el } from "./dom.ts";
-import { createFrostHeader } from "./frostHeader.ts";
 import { carryFrom } from "./listCarry.ts";
 import { pixelToken, wirePanelResize } from "./panelResize.ts";
 import { mergeOrder, sameOrder } from "./savedOrder.ts";
+import { createSection, type SectionSpec, type Stored } from "./section.ts";
 
-export interface Stored<T> {
-  get(): T;
-  set(value: T): void;
-}
-
-export interface StackSectionSpec {
+export interface StackSectionSpec extends Omit<SectionSpec, "action" | "onToggle"> {
   // Its name in the saved order.
   id: string;
-  title: string;
-  // One of web/styles/section-stack.css's glyphs, drawn after the chevron.
-  glyph: string;
-  body: HTMLElement;
   // In the header, shown while the section is open and pointed at or focused.
   actions?: HTMLElement[];
-  open: Stored<boolean>;
   // Where a drag left it, in px; absent keeps the stylesheet's default.
   height: Stored<number | undefined>;
   // After a click opens it. A section that starts open is its owner's to fill.
@@ -58,32 +48,6 @@ export interface SectionStack extends Disposable {
   resetOrder(): void;
 }
 
-/** An icon button for a section's header, drawn with one of its glyphs. */
-export function createSectionAction(label: string, glyph: string, run: () => void): HTMLButtonElement {
-  const button = el("button", "icon-button stack-section-action");
-  button.type = "button";
-  button.setAttribute("aria-label", label);
-  const icon = el("span", "stack-section-glyph");
-  icon.dataset.glyph = glyph;
-  button.append(icon);
-  button.addEventListener("click", run);
-  return button;
-}
-
-/** What a click opens a section by: its chevron, glyph and title. */
-export function createSectionToggle(title: string, glyph: string): HTMLButtonElement {
-  const toggle = el("button", "stack-section-toggle");
-  toggle.type = "button";
-  const icon = el("span", "stack-section-glyph");
-  icon.dataset.glyph = glyph;
-  toggle.append(
-    el("span", "disclosure stack-section-chevron"),
-    icon,
-    el("span", "section-label stack-section-title", title),
-  );
-  return toggle;
-}
-
 export function createSectionStack(
   scroller: HTMLElement,
   specs: readonly StackSectionSpec[],
@@ -93,74 +57,39 @@ export function createSectionStack(
   const element = el("div", "section-stack");
 
   const parts = specs.map((spec) => {
-    const section = el("section", "stack-section");
     const handle = el("div", "resize-handle ns");
-    spec.body.classList.add("stack-section-body", "scroll-end-fade");
-    spec.body.setAttribute("role", "region");
-    spec.body.setAttribute("aria-label", spec.title);
-    const clip = el("div", "stack-section-clip");
-    clip.append(spec.body);
-    const header = createFrostHeader(spec.body, "stack-section-header");
-    const toggle = createSectionToggle(spec.title, spec.glyph);
     const actions = el("span", "stack-section-actions");
     actions.append(...(spec.actions ?? []));
+    const onToggle = (open: boolean) => {
+      if (open) spec.onOpen?.();
+    };
+    const section = store.add(createSection({ ...spec, action: actions, onToggle }, { handle }));
     // Past the actions, so outside the toggle, which can't hold buttons. The
     // toggle's name carries the count instead, so it is read out once.
     const count = el("span", "stack-section-count");
     count.setAttribute("aria-hidden", "true");
-    header.append(toggle, actions, count);
-    section.append(handle, clip);
-    element.append(section);
+    section.header.append(count);
+    element.append(section.element);
 
-    const setHeight = (px: number) => section.style.setProperty("--section-height", `${px}px`);
+    const setHeight = (px: number) => section.element.style.setProperty("--section-height", `${px}px`);
     const stored = spec.height.get();
     if (stored !== undefined) setHeight(stored);
-    const show = (open: boolean) => {
-      section.classList.toggle("open", open);
-      toggle.setAttribute("aria-expanded", String(open));
-      spec.body.hidden = !open;
-      handle.hidden = !open;
-    };
-    show(spec.open.get());
-    const setOpen = (open: boolean) => {
-      if (open === spec.open.get()) return;
-      spec.open.set(open);
-      show(open);
-      if (open) spec.onOpen?.();
-    };
-    // A click anywhere on the header but its actions opens or closes the
-    // section, the count past them included.
-    store.add(
-      listen(header, "click", (event) => {
-        if (!actions.contains(event.target as Node)) setOpen(!spec.open.get());
-      }),
-    );
 
-    const part: StackSection & {
-      spec: StackSectionSpec;
-      handle: HTMLElement;
-      toggle: HTMLButtonElement;
-      actions: HTMLElement;
-      setHeight(px: number): void;
-    } = {
-      element: section,
-      header,
+    return {
+      ...section,
       spec,
       handle,
-      toggle,
       actions,
       setHeight,
       isOpen: () => spec.open.get(),
-      setCount: (text) => {
+      setCount(text: string) {
         count.textContent = text;
-        toggle.setAttribute("aria-label", text ? `${spec.title} ${text}` : spec.title);
+        section.toggle.setAttribute("aria-label", text ? `${spec.title} ${text}` : spec.title);
       },
-      setHidden: (hidden) => {
-        section.hidden = hidden;
+      setHidden(hidden: boolean) {
+        section.element.hidden = hidden;
       },
-      setOpen,
     };
-    return part;
   });
 
   type Part = (typeof parts)[number];
@@ -227,7 +156,7 @@ export function createSectionStack(
 
   for (const part of parts) {
     // What the edge trades with, fixed when a drag starts.
-    let above: (typeof parts)[number] | undefined;
+    let above: Part | undefined;
     let pair = 0;
     store.add(
       wirePanelResize({

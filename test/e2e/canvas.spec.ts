@@ -2795,7 +2795,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await page.getByRole("button", { name: "New tab" }).first().click();
   await railApp(page).click();
   const view = page.locator(".canvas-view");
-  const headings = view.locator(".stack-section-title:visible");
+  const headings = view.locator(".section-title:visible");
   const rows = view.locator(".canvas-recent");
   await expect(headings).toHaveText(["Recent"]);
   await expect(rows.first()).toContainText(`${folder}/projects`);
@@ -2820,6 +2820,45 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await expect(headings).toHaveText(["Recent"]);
   await view.getByRole("button", { name: "New Canvas" }).click();
   await expect(page.locator(".dialog-title")).toContainText("New Canvas");
+});
+
+test("slides Layers and content-sized sections open and shut with their contents visible to the edge", async ({
+  page,
+  request,
+}) => {
+  const { canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await inEditor(page, canvasPath);
+  const view = page.locator(".canvas-view");
+  for (const name of ["Layers", "Scopes"]) {
+    const toggle = view.getByRole("button", { name, exact: true });
+    const open = (await toggle.getAttribute("aria-expanded")) === "true";
+    for (const opening of [!open, open]) {
+      const slide = await toggle.evaluate((button: HTMLButtonElement) => {
+        const section = button.closest("section");
+        const clip = section?.querySelector(".section-clip");
+        const body = clip?.firstElementChild;
+        if (!section || !clip || !body) throw new Error("missing section body");
+        const before = section.getBoundingClientRect().height;
+        button.click();
+        // Seek all parts together within one frame, independent of machine speed.
+        const moves = section.getAnimations({ subtree: true }).filter((move) => move instanceof CSSTransition);
+        for (const move of moves) move.currentTime = Number(move.effect?.getTiming().duration) / 4;
+        const { height, bottom } = section.getBoundingClientRect();
+        const gap = bottom - clip.getBoundingClientRect().bottom;
+        const visible = body.checkVisibility({ visibilityProperty: true });
+        for (const move of moves) move.finish();
+        return { before, height, gap, visible, after: section.getBoundingClientRect().height };
+      });
+      expect(slide.after > slide.before).toBe(opening);
+      expect(slide.height).toBeGreaterThan(Math.min(slide.before, slide.after) + 1);
+      expect(slide.height).toBeLessThan(Math.max(slide.before, slide.after) - 1);
+      expect(Math.abs(slide.gap)).toBeLessThan(1);
+      expect(slide.visible).toBe(true);
+    }
+  }
 });
 
 test("moves the rail to Canvas for a canvas made in the file tree, and leaves a closed sidebar closed", async ({

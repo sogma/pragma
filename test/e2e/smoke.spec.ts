@@ -252,7 +252,7 @@ test("previews a trashed note from its Trash row, then follows it out of the tra
 
   try {
     await page.goto("/");
-    const toggle = page.locator(".stack-section-toggle", { hasText: "Trash" });
+    const toggle = page.locator(".section-toggle", { hasText: "Trash" });
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     const row = page.locator(".trash-list .node-label", { hasText: name });
     await row.click();

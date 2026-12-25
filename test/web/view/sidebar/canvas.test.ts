@@ -159,9 +159,7 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
     ) as HTMLButtonElement;
   const sections = () =>
     [...view.panel.querySelectorAll<HTMLElement>(".fold-section")].flatMap((section) =>
-      section.hidden || section.closest("[hidden]")
-        ? []
-        : (section.querySelector(".stack-section-title")?.textContent ?? []),
+      section.hidden || section.closest("[hidden]") ? [] : (section.querySelector(".section-title")?.textContent ?? []),
     );
   const rows = () =>
     [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent-name")].map((name) => name.textContent);
@@ -247,7 +245,7 @@ describe("the Canvas view", () => {
   it("shows the layers of the canvas on screen and their heading's buttons, another's in their place", () => {
     const { $, canvas, layers, setInSight, wanted } = setup();
     expect($(".canvas-view-layers").firstElementChild).toBe(layers.element);
-    expect(layers.actions.closest(".fold-section-heading")).not.toBeNull();
+    expect(layers.actions.closest(".section-header")).not.toBeNull();
     const next = fakeLayers("Sea");
     canvas.set(openCanvas("cover.canvas.html", fakeReader().reader, next.layers));
     expect([...$(".canvas-view-layers").children]).toEqual([next.layers.element]);
@@ -533,7 +531,7 @@ describe("the Canvas view", () => {
     canvas.set(openCanvas("lib:art/poster.canvas.html", fakeReader().reader));
     expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
-    const message = $(".canvas-recent-body > .stack-section-message");
+    const message = $(".canvas-recent-body > .section-message");
     expect([message.hidden, message.textContent]).toEqual([false, "No canvases in this space yet."]);
   });
 });

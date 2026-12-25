@@ -39,7 +39,6 @@
 @import "./styles/source-control.css" layer(components);
 @import "./styles/search.css" layer(components);
 @import "./styles/section-stack.css" layer(components);
-@import "./styles/fold-section.css" layer(components);
 @import "./styles/history.css" layer(components);
 @import "./styles/skills.css" layer(components);
 @import "./styles/tags-section.css" layer(components);
@@ -201,6 +200,7 @@
 @import "./styles/frost-header.css" layer(primitives);
 @import "./styles/scroll-end-fade.css" layer(primitives);
 @import "./styles/disclosure.css" layer(primitives);
+@import "./styles/section.css" layer(primitives);
 @import "./styles/more-icon.css" layer(primitives);
 @import "./styles/match-mark.css" layer(primitives);
 @import "./styles/tooltip.css" layer(primitives);

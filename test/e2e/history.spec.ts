@@ -5,7 +5,7 @@ import { treeRow } from "./tree.ts";
 // The History section under the tree, opened whatever state an earlier test
 // left it in, and one file's versions there.
 async function versionsOf(page: Page, name: string) {
-  const toggle = page.locator(".stack-section-header", { hasText: "History" }).locator(".stack-section-toggle");
+  const toggle = page.locator(".section-header", { hasText: "History" }).locator(".section-toggle");
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   const file = page.locator(".history-file").filter({ has: page.locator(".node-name", { hasText: name }) });
   await file.locator(":scope > .node-label").click();
@@ -113,7 +113,7 @@ test("opens a skill file's history from its tab, and restores a version of it", 
 
   try {
     await page.goto("/");
-    const toggle = page.locator(".stack-section-header", { hasText: "Skills" }).locator(".stack-section-toggle");
+    const toggle = page.locator(".section-header", { hasText: "Skills" }).locator(".section-toggle");
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     await page.locator(".skill-row > .node-label", { hasText: name }).click();
     await page.locator(".skill-file > .node-label", { hasText: "SKILL.md" }).click();
