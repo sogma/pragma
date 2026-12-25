@@ -8,6 +8,7 @@ import type {
   CanvasTextLayer,
   LayerEffects,
 } from "../../src/protocol/canvasFile.ts";
+import { FILM_EMULSIONS, FILM_SCALE, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradient.ts";
 import type { LayerMask } from "../../src/protocol/canvasMask.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
@@ -67,9 +68,42 @@ const switched = (label: string, was: object, now: object): SaidChange[] =>
 
 // ---- Looks and effects ----
 
+function filmWords(film: LayerFilm): Record<string, string> {
+  const scale = FILM_SCALE[film.format];
+  const radius = (value: number) => `${Math.round(value * scale + 1e-9)} px`;
+  const enabled = (off?: boolean) => (off ? "Off" : "On");
+  return {
+    emulsion: FILM_EMULSIONS[film.emulsion].name,
+    format: `${film.format} mm`,
+    softness: enabled(film.softnessOff),
+    "softness amount": `${film.softness}%`,
+    grain: enabled(film.grainOff),
+    "grain amount": `${film.grain}%`,
+    "grain size": `${Math.round(film.size * scale * 10 + 1e-9) / 10}×`,
+    "grain roughness": `${film.roughness}%`,
+    "grain chroma": `${film.chroma}%`,
+    "grain seed": String(film.seed),
+    halation: enabled(film.halationOff),
+    "halation amount": `${film.halation}%`,
+    "halation radius": radius(film.radius),
+    "halation threshold": `${film.threshold}%`,
+    "halation tint": film.tint,
+    bloom: enabled(film.bloomOff),
+    "bloom amount": `${film.bloom}%`,
+    "bloom radius": radius(film.bloomRadius),
+    "bloom threshold": `${film.bloomThreshold}%`,
+  };
+}
+
 // The values of one look, or that it changed where they have no short words.
 function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidChange[] {
   const { label } = lookItem(now.filter);
+  if (now.filter === "film" && was.filter === "film") {
+    const before = filmWords(was.film);
+    return Object.entries(filmWords(now.film)).flatMap(([key, after]) =>
+      between(own ? `${label} ${key}` : capital(key), before[key], after),
+    );
+  }
   if (now.filter === "brightness-contrast" || now.filter === "hue-saturation" || now.filter === "vignette") {
     const [from, to] = [was, now].map((look) =>
       valuesOf(now.filter === "vignette" ? (valuesOf(look).vignette as object) : look),

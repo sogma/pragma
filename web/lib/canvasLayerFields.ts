@@ -1,6 +1,7 @@
 // A canvas layer's settings by name: each look and its sliders, and a shape's
 // numbers, as the layer's settings, the list and a drawn change say them.
 import type { AdjustmentFilter, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { VIGNETTE_LIMITS, type Vignette } from "../../src/protocol/vignette.ts";
 import type { SliderTrack } from "./sliderRow.ts";
@@ -39,6 +40,7 @@ export const LOOKS = [
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
   { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
+  { filter: "film", label: "Film", glyph: "var(--icon-camera)", group: "looks" },
   { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
 ] as const;
 export const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
@@ -49,6 +51,7 @@ export function newLook(kind: LookKind): AdjustmentLook {
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
   if (kind === "vignette") return { filter: "vignette", vignette: VIGNETTE };
+  if (kind === "film") return { filter: "film", film: DEFAULT_FILM };
   if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
   if (kind === "hue-saturation") return { filter: kind, hue: 0, saturation: 0, lightness: 0 };
   return { filter: kind, amount: adjustmentOf(kind).start };

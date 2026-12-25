@@ -9,6 +9,7 @@
 // stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import { filmValue, type LayerFilm, parseFilm } from "./canvasFilm.ts";
 import { gradientText, type LayerGradient, parseGradient } from "./canvasGradient.ts";
 import {
   type DrawnMask,
@@ -33,8 +34,11 @@ import {
 } from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
 import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
+import { filmId, filmSteps } from "./filmFilter.ts";
+import { drawsFilm, filmReach } from "./filmPixels.ts";
 import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
+import type { ColorChange } from "./pictureStack.ts";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
 import { readStartTag, type StartTag } from "./startTag.ts";
@@ -337,12 +341,16 @@ export interface CanvasSolidColorLayer extends LayerFields {
   color: string;
 }
 
-/** The one look that depends on where a pixel lies: how near the edge of its
- * frame (docs/protocol.md's "Canvas layers"). */
 export interface CanvasVignetteLayer extends LayerFields {
   kind: "adjustment";
   filter: "vignette";
   vignette: Vignette;
+}
+
+export interface CanvasFilmLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "film";
+  film: LayerFilm;
 }
 
 export type CanvasAdjustmentLayer =
@@ -353,6 +361,7 @@ export type CanvasAdjustmentLayer =
   | CanvasCurvesLayer
   | CanvasLevelsLayer
   | CanvasSolidColorLayer
+  | CanvasFilmLayer
   | CanvasVignetteLayer;
 
 type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevelsLayer, "filter" | "levels">;
@@ -371,6 +380,7 @@ export type AdjustmentLook =
   | HueSaturationLook
   | Pick<CanvasLutLayer, "filter" | "lut">
   | Pick<CanvasSolidColorLayer, "filter" | "color">
+  | Pick<CanvasFilmLayer, "filter" | "film">
   | VignetteLook
   | TableLook;
 
@@ -551,6 +561,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-levels",
   "data-solid-color",
   "data-vignette",
+  "data-film",
   ...MASK_ATTRIBUTES,
 ]);
 const GROUP_ATTRIBUTES = new Set([
@@ -1352,6 +1363,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
   const settings = inside("levels");
   const color = inside("solid-color");
   const oval = inside("vignette");
+  const emulsion = inside("film");
   const turned = inside("hue-saturation");
   const lut = inside("lut")
     ?.trim()
@@ -1367,6 +1379,9 @@ function readLook(entry: string): LayerAdjustment | undefined {
   } else if (oval !== undefined) {
     const vignette = parseVignette(oval);
     look = vignette && { filter: "vignette", vignette };
+  } else if (emulsion !== undefined) {
+    const film = parseFilm(emulsion);
+    look = film && { filter: "film", film };
   } else if (turned !== undefined) {
     look = readHueSaturation(turned);
   } else if (lut !== undefined) {
@@ -1390,6 +1405,7 @@ function lookValue(look: AdjustmentLook): string {
   if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
   if (look.filter === "solid-color") return `solid-color(${look.color})`;
   if (look.filter === "vignette") return `vignette(${formatVignette(look.vignette)})`;
+  if (look.filter === "film") return `film(${filmValue(look.film)})`;
   if (look.filter === "hue-saturation") return `hue-saturation(${hueSaturationValue(look)})`;
   if (look.filter !== "lut") return filterCss(look);
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -1398,7 +1414,7 @@ function lookValue(look: AdjustmentLook): string {
 
 /** Whether the layer draws its pixels through an adjustment of its own. */
 export function drawsAdjustments(layer: LayerAdjustments): boolean {
-  return layer.adjustments?.some((each) => !each.hidden) ?? false;
+  return layer.adjustments?.some((each) => !each.hidden && (each.filter !== "film" || drawsFilm(each.film))) ?? false;
 }
 
 // What a layer the canvas's size says besides what it draws, as an adjustment
@@ -1476,10 +1492,11 @@ function readAdjustment(
   const settings = value(tag, "data-levels");
   const color = value(tag, "data-solid-color");
   const oval = value(tag, "data-vignette");
+  const emulsion = value(tag, "data-film");
   const turned = value(tag, "data-hue-saturation");
-  if ([written, turned, lut, points, settings, color, oval].filter((each) => each !== undefined).length > 1) {
+  if ([written, turned, lut, points, settings, color, oval, emulsion].filter((each) => each !== undefined).length > 1) {
     return refuse(
-      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.`,
+      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color, data-vignette and data-film.`,
     );
   }
   const fields = { kind: "adjustment" as const, ...unboxed };
@@ -1508,13 +1525,18 @@ function readAdjustment(
     if (!vignette) return cant("data-vignette");
     return { ...fields, filter: "vignette", vignette };
   }
+  if (emulsion !== undefined) {
+    const film = parseFilm(emulsion);
+    if (!film) return cant("data-film");
+    return { ...fields, filter: "film", film };
+  }
   if (turned !== undefined) {
     const look = readHueSaturation(turned);
     if (!look) return cant("data-hue-saturation");
     return { ...fields, ...look };
   }
   if (written === undefined) {
-    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, solid color or vignette.`);
+    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, solid color, vignette or Film.`);
   }
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
@@ -1876,7 +1898,13 @@ export function layerMasks(
         const around = reach + (takesEffects(layer) ? effectsRead({ ...layer, blur: undefined }) : 0);
         masks.set(layer, drawMask(mask, pictureOf(mask), area, around, at));
       }
-      if (layer.kind === "group") walk(layer.layers, reach + effectsRead(layer));
+      if (layer.kind === "group") {
+        let inside = reach + effectsRead(layer);
+        for (const look of layer.adjustments ?? []) {
+          if (look.filter === "film" && !look.hidden) inside += filmReach(look.film);
+        }
+        walk(layer.layers, inside);
+      }
     }
   };
   walk(layers, 0);
@@ -2232,6 +2260,9 @@ function svgAdjustment(
   }
   if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
+  if (layer.filter === "film") {
+    return drawsFilm(layer.film) ? { id: `adjustment-${filmId(layer.film)}-${blend}` } : undefined;
+  }
   if (layer.filter === "vignette") {
     return drawsVignette(layer, blend) ? { id: `adjustment-${vignetteId(layer)}-${blend}` } : undefined;
   }
@@ -2294,6 +2325,7 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 // A vignette's id names a `frame` it is given, or two frames would share the
 // one filter.
 function svgLook(look: AdjustmentLook, frame?: VignetteFrame): { id: string; tables?: CurveTables } | undefined {
+  if (look.filter === "film") return drawsFilm(look.film) ? { id: filmId(look.film) } : undefined;
   if (look.filter === "vignette") {
     if (!drawsVignette(look)) return undefined;
     const box = frame && [frame.x, frame.y, frame.width, frame.height].map(formatNumber).join("_");
@@ -2324,6 +2356,19 @@ export function ownFilters(layer: LayerAdjustments, frame?: VignetteFrame): stri
     if (svg) return [`url('#${svg.id}')`];
     return isFunctionLook(look) ? [filterCss(look)] : [];
   });
+}
+
+/** Only a file LUT needs the host to supply its table. */
+export function adjustmentChange(look: AdjustmentLook, blend?: BlendMode): ColorChange | undefined {
+  if (look.filter === "film") return drawsFilm(look.film) ? { film: look.film } : undefined;
+  if (look.filter === "curves" || look.filter === "levels") {
+    const curves = adjustmentTables(look, blend);
+    return curves && { curves };
+  }
+  if (look.filter === "vignette") return drawsVignette(look, blend) ? { vignette: look.vignette } : undefined;
+  if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
+  const matrices = adjustmentMatrices(look);
+  return matrices && { matrices };
 }
 
 /** The color matrices a look draws through in turn, each result held to
@@ -2396,6 +2441,10 @@ const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte
 // restoring the backdrop's coverage. A layer's own filter spans the page, so
 // forcing its alpha to one would paint over everything around the layer.
 function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = false): string {
+  if (layer.filter === "film") {
+    const steps = filmSteps(layer.film);
+    return own ? `${steps}<feComposite in2="SourceGraphic" operator="in"/>` : steps;
+  }
   if (tables) {
     const channels = tables.map((table, i) => {
       const values = Array.from(table, (byte) => TRANSFER_VALUES[byte]).join(" ");
@@ -2744,6 +2793,7 @@ function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
   if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
   if (layer.filter === "solid-color") return ["data-solid-color", layer.color];
   if (layer.filter === "vignette") return ["data-vignette", formatVignette(layer.vignette)];
+  if (layer.filter === "film") return ["data-film", filmValue(layer.film)];
   if (layer.filter === "hue-saturation") return ["data-hue-saturation", hueSaturationValue(layer)];
   return ["data-filter", filterCss(layer)];
 }

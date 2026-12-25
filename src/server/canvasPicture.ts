@@ -236,7 +236,7 @@ export async function findCanvasInText(
   if (all.some((layer) => takesEffects(layer) && layer.adjustments)) digest.update("\0adjust:1");
   if (all.some((layer) => takesEffects(layer) && layer.blur)) digest.update("\0blur:1");
   if (masks.length) digest.update("\0mask:1");
-  for (const filter of ["levels", "solid-color", "vignette"]) {
+  for (const filter of ["levels", "solid-color", "vignette", "film"]) {
     const used = all.some((layer) => {
       if (layer.kind === "adjustment") return layer.filter === filter;
       return takesEffects(layer) && layer.adjustments?.some((look) => look.filter === filter);

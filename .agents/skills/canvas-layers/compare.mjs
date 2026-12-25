@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, firefox } from "@playwright/test";
 import sharp from "sharp";
 import { BLEND_MODES, newCanvasHtml, STROKE_POSITIONS } from "../../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
 import { SHAPES } from "../../../src/protocol/canvasShape.ts";
 import { parseCurves } from "../../../src/protocol/curves.ts";
 import { parseLevels } from "../../../src/protocol/levels.ts";
@@ -53,6 +54,7 @@ const LOOKS = {
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
   panchromatic: { filter: "lut", lut: "panchromatic" },
   vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40 } },
+  film: { filter: "film", film: { ...DEFAULT_FILM, grainOff: true } },
 };
 
 // Each case is the picture's own fields, or a layer laid over it. A new
@@ -62,6 +64,17 @@ function cases() {
   const own = (name, fields) => all.push({ name, fields });
   const over = (name, layer, height = SIDE) => all.push({ name, layer, height });
   for (const blend of BLEND_MODES) own(`blend ${blend}`, { blend, opacity: 0.7 });
+  const paper = { src: "paper.png", x: 0, y: 0 };
+  const grain = { filter: "film", film: { ...DEFAULT_FILM, softnessOff: true, bloomOff: true, halationOff: true } };
+  own("own film grain", { ...paper, adjustments: [grain] });
+  all.push({
+    name: "layer film grain",
+    fields: paper,
+    layer: { kind: "adjustment", name: "Film", opacity: 1, ...grain },
+  });
+  own("film between looks", { adjustments: [LOOKS.invert, LOOKS.film, LOOKS.panchromatic] });
+  for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
+    over(`layer film in ${blend}`, { kind: "adjustment", name: "Film", opacity: 0.6, blend, ...LOOKS.film });
   for (const edges of ["soft", "keep"]) {
     own(`blur ${edges}`, { blur: { radius: 6, edges } });
     for (const blend of BLEND_MODES) own(`blur ${edges} ${blend}`, { blur: { radius: 6, edges, blend, opacity: 0.6 } });
@@ -329,6 +342,10 @@ async function drawArt(folder) {
 
 const pixels = (png) => sharp(png).removeAlpha().raw().toBuffer();
 
+// On uniform paper compare the distribution of grain in each channel.
+// The file's noise and the export's differ in where they place each speck.
+const distribution = (data) => Buffer.concat([0, 1, 2].map((c) => data.filter((_, i) => i % 3 === c).sort()));
+
 async function main() {
   const args = process.argv.slice(2);
   const words = args.filter((arg) => !arg.startsWith("--"));
@@ -356,7 +373,11 @@ async function main() {
       await page.goto(pathToFileURL(file).href);
       await page.waitForFunction(() => [...document.images].every((img) => img.complete && img.naturalWidth));
       const shot = await page.locator('ol[data-role="layers"]').screenshot();
-      const [ours, theirs] = await Promise.all([pixels(png), pixels(shot)]);
+      const read = async (picture) => {
+        const data = await pixels(picture);
+        return name.endsWith("film grain") ? distribution(data) : data;
+      };
+      const [ours, theirs] = await Promise.all([read(png), read(shot)]);
       if (ours.length !== theirs.length) throw new Error(`${name}: the two pictures differ in size.`);
       const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;

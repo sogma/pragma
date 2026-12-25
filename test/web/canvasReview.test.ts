@@ -9,6 +9,7 @@ import type {
   CanvasShapeLayer,
   CanvasTextLayer,
 } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
 import { canvasDrawing } from "../../web/canvasReview.ts";
@@ -238,6 +239,53 @@ describe("what changed in a layer, in words", () => {
         blur: { radius: 8, edges: "soft" },
       }),
       ["Blur: Added", "Stroke width: 3 px → 5 px", "Stroke position: Outside → Inside"],
+    ],
+    [
+      "Film values in the selected format and the units of their controls",
+      image("a", { adjustments: [{ filter: "film", film: DEFAULT_FILM }] }),
+      image("a", {
+        adjustments: [
+          {
+            filter: "film",
+            hidden: true,
+            film: {
+              ...DEFAULT_FILM,
+              emulsion: "fast",
+              format: 8,
+              grain: 65,
+              seed: 190,
+              tint: "#ff6226",
+              bloomOff: true,
+            },
+          },
+        ],
+      }),
+      [
+        "Film: On → Off",
+        "Film emulsion: Unbacked → High speed",
+        "Film format: 35 mm → 8 mm",
+        "Film grain amount: 42% → 65%",
+        "Film grain size: 1.1× → 3.9×",
+        "Film grain seed: 47 → 190",
+        "Film halation radius: 18 px → 63 px",
+        "Film halation tint: #ff4821 → #ff6226",
+        "Film bloom: On → Off",
+        "Film bloom radius: 40 px → 140 px",
+      ],
+    ],
+    [
+      "a Film adjustment layer's settings and blend",
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "film", film: DEFAULT_FILM },
+      {
+        id: "a",
+        kind: "adjustment",
+        name: "a",
+        opacity: 0.6,
+        blend: "screen",
+        filter: "film",
+        film: { ...DEFAULT_FILM, grain: 65, halationOff: true },
+      },
+      ["Grain amount: 42% → 65%", "Halation: On → Off", "Opacity: 100% → 60%", "Blend: Normal → Screen"],
     ],
     [
       "a layer's own look",

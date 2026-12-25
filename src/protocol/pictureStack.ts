@@ -1,4 +1,5 @@
 import type { BlendMode, BlurEdges, StrokePosition, TextAlign } from "./canvasFile.ts";
+import type { LayerFilm } from "./canvasFilm.ts";
 import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
 import type { CurveTables } from "./curves.ts";
@@ -33,16 +34,16 @@ export interface Effects {
   shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
-/** Matrices with their last column added, each result held to [0, 1] before
- * the next and rounded to bytes after the last; a 3D LUT sampled between its
- * points; three curves indexed directly by the red, green and blue bytes; or
- * a vignette, framed by an image's, text's or shape's unturned box, or by the
- * stack for a group or an adjustment. */
+/** Matrices add their last column, clamp to [0, 1] after each and round
+ * to bytes after the last. LUTs interpolate and curves index channel bytes.
+ * Film and vignette use the unturned layer box, or the whole stack for a
+ * group or adjustment layer. Film also reads neighboring pixels. */
 export type ColorChange =
   | { matrices: readonly (readonly (readonly number[])[])[] }
   | { lut: Lut }
   | { curves: CurveTables }
-  | { vignette: Vignette };
+  | { vignette: Vignette }
+  | { film: LayerFilm };
 
 /** An SVG's text, which a stack draws at the size its layer gives. */
 export interface VectorPicture {

@@ -45,7 +45,7 @@
 /* An adjustment's labels run longer: Saturation. A shape's run longer still:
    Corner radius. Its color and stroke stand apart from those, over its
    place, and need the room for their fields. */
-.canvas-layer-settings-body.adjustment .canvas-field {
+.canvas-layer-settings-body.adjustment > .canvas-field {
   grid-template-columns: 88px minmax(0, 1fr);
 }
 

@@ -7,9 +7,9 @@
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
-import type { Lut } from "../protocol/lutFile.ts";
+import { applyFilmTiles, filmReach } from "../protocol/filmPixels.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
-import { type Vignette, vignetteDistance, vignetteShare } from "../protocol/vignette.ts";
+import { recolorFor } from "../protocol/recolor.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -30,7 +30,7 @@ export interface PixelLayer {
   opacity: number;
   blend?: BlendMode;
   changes?: readonly ColorChange[];
-  /** The layer's whole box, which frames a vignette: the pixels may be cut
+  /** The whole box for Film and vignette: the pixels may be cut
    * to the part a canvas shows. Absent, the pixels are all of it. */
   frame?: Rect;
   mask?: Coverage;
@@ -100,6 +100,21 @@ export async function composite(width: number, height: number, layers: readonly 
 const SLICE = 1 << 20;
 const handBack = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+const passesThrough = (group: PixelGroup) => !group.isolated && !group.effects && !group.changes && !group.mask;
+
+// Film clamps light at a photo's edge. Preserve the clear area around
+// cropped group content so a white edge inside the canvas doesn't act
+// like a full strip of light. Pass-through adjustments read this surface too.
+function backdropMargin(group: PixelGroup): number {
+  let margin = 0;
+  for (const change of group.changes ?? []) if ("film" in change) margin = Math.max(margin, filmReach(change.film));
+  for (const node of group.layers) {
+    if (node.kind === "adjustment" && "film" in node.change) margin = Math.max(margin, filmReach(node.change.film));
+    if (node.kind === "group" && passesThrough(node)) margin = Math.max(margin, backdropMargin(node));
+  }
+  return margin;
+}
+
 async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rect): Promise<void> {
   for (const node of layers.toReversed()) {
     if (node.opacity <= 0) continue;
@@ -113,15 +128,15 @@ async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rec
       if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
       continue;
     }
-    if (!node.isolated && !node.effects && !node.changes && !node.mask) {
+    if (passesThrough(node)) {
       await paint(surface, node.layers, canvas);
       continue;
     }
-    // Only as large as what the group draws, within what its effects read
-    // of it for the surface.
-    const within = node.effects ? grow(surfaceRect(surface), effectNeeds(node.effects)) : surfaceRect(surface);
-    const reach = clip(boundsOf(node.layers), within);
-    if (!reach) continue;
+    const within = readByLayer(surfaceRect(surface), node.effects, node.changes);
+    const bounds = clip(boundsOf(node.layers), within);
+    if (!bounds) continue;
+    const margin = backdropMargin(node);
+    const reach = margin ? union(clip(grow(bounds, even(margin)), canvas), bounds) : bounds;
     const width = reach.right - reach.left;
     const height = reach.bottom - reach.top;
     const own = { width, height, left: reach.left, top: reach.top, data: new Uint8Array(width * height * 4) };
@@ -403,17 +418,8 @@ async function blendOnto(
 // adjustment's mode at its opacity: what lies beneath a part the surface
 // leaves clear stays clear.
 async function adjust(surface: Surface, node: PixelAdjustment, canvas: Rect): Promise<void> {
-  const recolor = recolorFor(node.change, surfaceRect(surface), canvas);
-  const from = surface.data;
-  const data = new Uint8Array(from.length);
-  for (let at = 0; at < from.length; at += 4) {
-    if (at > 0 && at % (SLICE * 4) === 0) await handBack();
-    const alpha = from[at + 3];
-    if (alpha === 0) continue;
-    recolor(from, data, at);
-    data[at + 3] = alpha;
-  }
-  const changed = { pixels: { width: surface.width, height: surface.height, data }, x: surface.left, y: surface.top };
+  const below = { pixels: surface, x: surface.left, y: surface.top };
+  const changed = await withChanges(below, [node.change], canvas);
   const { pixels, x, y } = node.mask ? withMask(changed, node.mask) : changed;
   await blendOnto(surface, pixels, x, y, node.opacity, node.blend ?? "normal");
 }
@@ -535,128 +541,45 @@ function luminance({ data }: Pixels): Uint8Array {
   return light;
 }
 
-/** A layer's own pixels through each change in turn, each pixel's alpha
- * kept and its color rounded to bytes after each. `frame` is what a vignette
- * fills. */
+/** Process adjacent color mappings together. Film needs its neighbors'
+ * completed colors at its place in the sequence, and a separate target
+ * so each tile sees the same inputs. The frame anchors grain through crops. */
 export async function withChanges(layer: Placed, changes: readonly ColorChange[], frame: Rect): Promise<Placed> {
-  const recolors = changes.map((change) => recolorFor(change, rectOf(layer), frame));
-  const from = layer.pixels.data;
-  const data = new Uint8Array(from.length);
-  for (let at = 0; at < from.length; at += 4) {
-    if (at > 0 && at % (SLICE * 4) === 0) await handBack();
-    const alpha = from[at + 3];
-    if (alpha === 0) continue;
-    data.set(from.subarray(at, at + 3), at);
-    for (const recolor of recolors) recolor(data, data, at);
-    data[at + 3] = alpha;
+  const { width, height } = layer.pixels;
+  const rect = rectOf(layer);
+  let data = layer.pixels.data;
+  for (let i = 0; i < changes.length; ) {
+    const change = changes[i++];
+    if ("film" in change) {
+      const target = new Uint8Array(data.length);
+      const crop = {
+        x: layer.x - frame.left,
+        y: layer.y - frame.top,
+        width: frame.right - frame.left,
+        height: frame.bottom - frame.top,
+      };
+      await applyFilmTiles(data, width, height, change.film, crop, handBack, target);
+      data = target;
+      continue;
+    }
+    const recolors = [recolorFor(change, rect, frame)];
+    while (i < changes.length) {
+      const next = changes[i];
+      if ("film" in next) break;
+      recolors.push(recolorFor(next, rect, frame));
+      i++;
+    }
+    if (data === layer.pixels.data) data = new Uint8Array(data);
+    for (let at = 0; at < data.length; at += 4) {
+      if (at > 0 && at % (SLICE * 4) === 0) await handBack();
+      if (data[at + 3] === 0) continue;
+      for (const recolor of recolors) recolor(data, data, at);
+    }
   }
-  return { ...layer, pixels: { ...layer.pixels, data } };
-}
-
-// Each writes the color at `at` in `from`, changed, into `to`. None writes a
-// channel before reading those it needs, so `from` may be `to`.
-type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
-
-function recolorFor(change: ColorChange, pixels: Rect, frame: Rect): Recolor {
-  if ("vignette" in change) return darkenEdges(change.vignette, pixels, frame);
-  if ("lut" in change) return lookUp(change.lut);
-  if ("matrices" in change) return multiply(change.matrices);
-  const [red, green, blue] = change.curves;
-  return (from, to, at) => {
-    to[at] = red[from[at]];
-    to[at + 1] = green[from[at + 1]];
-    to[at + 2] = blue[from[at + 2]];
-  };
+  return { ...layer, pixels: { width, height, data } };
 }
 
 const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
-
-const unit = (value: number) => Math.min(1, Math.max(0, value));
-
-function multiply(matrices: readonly (readonly (readonly number[])[])[]): Recolor {
-  return (from, to, at) => {
-    let r = UNIT[from[at]];
-    let g = UNIT[from[at + 1]];
-    let b = UNIT[from[at + 2]];
-    for (const [red, green, blue] of matrices) {
-      const nextRed = unit(red[0] * r + red[1] * g + red[2] * b + red[3]);
-      const nextGreen = unit(green[0] * r + green[1] * g + green[2] * b + green[3]);
-      b = unit(blue[0] * r + blue[1] * g + blue[2] * b + blue[3]);
-      r = nextRed;
-      g = nextGreen;
-    }
-    to[at] = Math.round(r * 255);
-    to[at + 1] = Math.round(g * 255);
-    to[at + 2] = Math.round(b * 255);
-  };
-}
-
-// Each pixel's center is measured from the middle of `frame`.
-function darkenEdges(vignette: Vignette, pixels: Rect, frame: Rect): Recolor {
-  const squares = (from: number, to: number, start: number, end: number) =>
-    Float64Array.from({ length: to - from }, (_, i) => ((2 * (from + i + 0.5) - start - end) / (end - start)) ** 2);
-  const size = { width: frame.right - frame.left, height: frame.bottom - frame.top };
-  const across = squares(pixels.left, pixels.right, frame.left, frame.right);
-  const down = squares(pixels.top, pixels.bottom, frame.top, frame.bottom);
-  const width = across.length;
-  const color = vignette.amount < 0 ? 0 : 255;
-  const amount = Math.abs(vignette.amount) / 100;
-  return (from, to, at) => {
-    const index = at / 4;
-    const row = Math.floor(index / width);
-    const share =
-      amount * vignetteShare(vignette, vignetteDistance(vignette, across[index - row * width], down[row], size));
-    for (let c = 0; c < 3; c++) to[at + c] = Math.round(from[at + c] * (1 - share) + color * share);
-  };
-}
-
-// Each 8-bit value of a channel placed in the cube's input range, one
-// outside it taking the nearest edge's: the point below it along the axis,
-// and how far it lies toward the next.
-function axis(lut: Lut, channel: number): { below: Int32Array; toward: Float64Array } {
-  const last = lut.size - 1;
-  const min = lut.domainMin[channel];
-  const span = lut.domainMax[channel] - min;
-  const below = new Int32Array(256);
-  const toward = new Float64Array(256);
-  for (let value = 0; value < 256; value++) {
-    const placed = Math.min(1, Math.max(0, (UNIT[value] - min) / span)) * last;
-    const point = Math.min(Math.floor(placed), last - 1);
-    below[value] = point;
-    toward[value] = placed - point;
-  }
-  return { below, toward };
-}
-
-// The color between the eight points of the cube around it, weighed by how
-// near each lies: trilinear, as a GPU reads the players' cube.
-function lookUp(lut: Lut): Recolor {
-  const { size, table } = lut;
-  const [red, green, blue] = [0, 1, 2].map((channel) => axis(lut, channel));
-  const greenStep = size * 3;
-  const blueStep = size * size * 3;
-  return (from, to, at) => {
-    const r = from[at];
-    const g = from[at + 1];
-    const b = from[at + 2];
-    const fr = red.toward[r];
-    const fg = green.toward[g];
-    const fb = blue.toward[b];
-    const base = blue.below[b] * blueStep + green.below[g] * greenStep + red.below[r] * 3;
-    for (let c = 0; c < 3; c++) {
-      const p = base + c;
-      const near = lerp(lerp(table[p], table[p + 3], fr), lerp(table[p + greenStep], table[p + greenStep + 3], fr), fg);
-      const farBase = p + blueStep;
-      const far = lerp(
-        lerp(table[farBase], table[farBase + 3], fr),
-        lerp(table[farBase + greenStep], table[farBase + greenStep + 3], fr),
-        fg,
-      );
-      to[at + c] = byte(lerp(near, far, fb));
-    }
-  };
-}
-
 const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
 
 // ---- Effects, as a browser draws the filters the file derives ----
@@ -757,6 +680,14 @@ export function effectNeeds(effects: Effects): Margins {
     right: reads + Math.max(0, spread - shadow.x),
     bottom: reads + Math.max(0, spread - shadow.y),
   };
+}
+
+/** Each Film pass samples the previous one. Add their read margins before
+ * clipping a source, without expanding the visible alpha or its mask. */
+export function readByLayer(within: Rect, effects?: Effects, changes?: readonly ColorChange[]): Rect {
+  const base = effects ? grow(within, effectNeeds(effects)) : within;
+  const margin = changes?.reduce((sum, change) => sum + ("film" in change ? filmReach(change.film) : 0), 0);
+  return margin ? grow(base, even(margin)) : base;
 }
 
 // The layer with each effect in turn: the part in `within`. Each step is

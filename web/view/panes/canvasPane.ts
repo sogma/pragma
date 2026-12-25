@@ -26,6 +26,7 @@ import type {
   BlendMode,
   CanvasBrightnessContrastLayer,
   CanvasCurvesLayer,
+  CanvasFilmLayer,
   CanvasFilterLayer,
   CanvasGradientLayer,
   CanvasGroup,
@@ -158,6 +159,7 @@ import {
   effectList,
   joinNames,
 } from "../../lib/canvasEffects.ts";
+import { createFilmFields } from "../../lib/canvasFilmFields.ts";
 import { addStop, createGradientEditor, type GradientEditor, gradientAs, moveStop } from "../../lib/canvasGradient.ts";
 import {
   alongLine,
@@ -204,13 +206,14 @@ import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
+import { afterFilm, createFilmStage } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
-import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
+import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles } from "../../lib/lutStage.ts";
 import { followBox } from "../../lib/maskFollow.ts";
 import {
   flatMask,
@@ -364,6 +367,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
+  Partial<Pick<CanvasFilmLayer, "film">> &
   Partial<Pick<CanvasVignetteLayer, "vignette">> &
   LayerAdjustments &
   LayerEffects & {
@@ -446,6 +450,7 @@ type LookChange =
   | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
   | Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">>
   | Pick<CanvasSolidColorLayer, "color">
+  | Pick<CanvasFilmLayer, "film">
   | Pick<CanvasVignetteLayer, "vignette">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
@@ -1045,6 +1050,10 @@ export function createCanvasPane(
   const textInk = createCanvasTextInk(deps.fetchTextOutlines, textMeasured);
   // The SVG filters that strokes and adjustments name.
   const filters = el("div", "canvas-filters");
+  const filmStage = createFilmStage((look) => {
+    const read = cubeOf(look);
+    return typeof read === "object" && "lut" in read ? read.lut : undefined;
+  });
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
   // A mask's picture is no part of the box, so a LUT over a masked layer
   // hears of a new one by this attribute.
@@ -1422,7 +1431,13 @@ export function createCanvasPane(
       return;
     }
     if (layer.kind !== "text") {
-      item.setAttribute("style", format.layerStyle(imageDrawing(layer), stack));
+      const drawing = imageDrawing(layer);
+      const canvas = content.querySelector<HTMLCanvasElement>("canvas.canvas-film-render");
+      if (canvas && drawing.width && drawing.height) {
+        canvas.style.width = `${drawing.width}px`;
+        canvas.style.height = `${drawing.height}px`;
+      }
+      item.setAttribute("style", format.layerStyle(canvas ? afterFilm(drawing, format) : drawing, stack));
       return;
     }
     const typed = item === editing?.item;
@@ -1510,8 +1525,10 @@ export function createCanvasPane(
       return;
     }
     if (!format) return;
-    const styles = format.maskBoxStyles(layer, mask, canvasSize());
     let content = contentOf(item);
+    const masked =
+      isImage(layer) && content.querySelector("canvas.canvas-film-render") ? afterFilm(layer, format) : layer;
+    const styles = format.maskBoxStyles(masked, mask, canvasSize());
     if (content === item) {
       const outer = el("div");
       outer.dataset.role = "mask";
@@ -1550,7 +1567,14 @@ export function createCanvasPane(
       const fresh = !sizes.has(url);
       sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
       if (fresh) proposals.factsChanged();
-      if (fresh && !image.size && imageNodes().some(({ layer }) => layer.replacementFit && imageOf(layer) === image)) {
+      if (
+        imageNodes().some(
+          ({ layer }) =>
+            imageOf(layer) === image &&
+            (layer.adjustments?.some((look) => look.filter === "film" && !look.hidden) ||
+              (fresh && !image.size && layer.replacementFit)),
+        )
+      ) {
         drawStage();
         drawList();
       } else drawSelection();
@@ -1712,7 +1736,7 @@ export function createCanvasPane(
           placeLayer(item, layer, at, stacks.get(layer) ?? 1);
           return item;
         }
-        item.setAttribute("style", drawn.layerStyle(imageDrawing(layer), stacks.get(layer) ?? 1));
+        let placed = imageDrawing(layer);
         const image = imageOf(layer);
         const pixels = paintedAt(layer.src);
         if (pixels) {
@@ -1723,8 +1747,12 @@ export function createCanvasPane(
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
-          item.append(sized(pictureOf(image, nth), layer));
+          const img = sized(pictureOf(image, nth), layer);
+          const canvas = filmStage.draw(pathKey(at), placed, img, drawn);
+          if (canvas) placed = afterFilm(placed, drawn);
+          item.append(canvas ?? img);
         }
+        item.setAttribute("style", drawn.layerStyle(placed, stacks.get(layer) ?? 1));
         return item;
       });
     const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
@@ -1735,7 +1763,11 @@ export function createCanvasPane(
     textInk.prune(stageItems);
     updateProof();
     restaging = false;
-    lutStage.draw(showsLutFiles() ? lutDraws(tree, stacks, width, height) : []);
+    lutStage.draw(drawsHtml() ? backdropDraws(tree, stacks, width, height) : []);
+    filmStage.finish();
+    filmStage.select(
+      selected && lookOf(selectedLayer(), currentAdjust())?.filter === "film" ? pathKey(selected) : undefined,
+    );
     typed?.();
     for (const [url, held] of elements) {
       const used = uses.get(url) ?? 0;
@@ -4179,7 +4211,8 @@ export function createCanvasPane(
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, { kind: "adjustment", name: freeName(lookItem(kind).label), opacity: 1, ...look }));
     select(at);
-    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color") revealSettings();
+    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color" || look.filter === "film")
+      revealSettings();
   }
 
   // Opens the settings and brings `part` of them into view.
@@ -4337,7 +4370,7 @@ export function createCanvasPane(
       selectedPart = { at: target.at, part };
       changeLayer(target.at, { adjustments });
       select(target.at, part);
-      if (kind === "levels" || kind === "solid-color") revealSettings();
+      if (kind === "levels" || kind === "solid-color" || kind === "film") revealSettings();
     }, has);
   }
 
@@ -4675,7 +4708,7 @@ export function createCanvasPane(
       if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
       else {
         const glyph = el("span", "canvas-layer-adjustment-glyph");
-        if (["lut", "levels", "curves", "vignette"].includes(layer.filter)) glyph.classList.add(layer.filter);
+        if (["lut", "levels", "curves", "vignette", "film"].includes(layer.filter)) glyph.classList.add(layer.filter);
         canvas.append(glyph);
       }
       thumb.append(canvas);
@@ -5104,6 +5137,28 @@ export function createCanvasPane(
     });
   }
 
+  function adjustmentMoves(at: LayerPath, index: number): MenuItem[] {
+    const layer = layerAtPath(layers, at);
+    const looks = takesEffects(layer) && layer.adjustments;
+    if (!looks || looks.length < 2) return [];
+    return (["up", "down"] as const).map((direction) => {
+      const to = index + (direction === "up" ? -1 : 1);
+      return {
+        label: `Move ${direction}`,
+        glyph: `var(--icon-arrow-${direction})`,
+        group: "move",
+        disabled: () => !looks[to] || lockedAt(at),
+        run: () => {
+          if (!looks[to] || layerAtPath(layers, at) !== layer || !canEditLayer(at)) return;
+          const adjustments = [...looks];
+          [adjustments[index], adjustments[to]] = [looks[to], looks[index]];
+          changeLayer(at, { adjustments });
+          select(at, { adjust: to });
+        },
+      };
+    });
+  }
+
   // An adjustment's or effect's row, selected first as a layer's row is.
   function openPartMenu(row: HTMLElement, point: { x: number; y: number }): void {
     const at = rowPath(row);
@@ -5115,6 +5170,7 @@ export function createCanvasPane(
       at: point,
       ariaLabel: "effect" in part ? "Effect" : "Adjustment",
       items: [
+        ...("adjust" in part ? adjustmentMoves(at, part.adjust) : []),
         {
           label: "Delete",
           glyph: "var(--icon-trash)",
@@ -5646,7 +5702,13 @@ export function createCanvasPane(
     return {
       preview(change: LookChange) {
         const layer = found();
-        if (layer) drawStage(replaceAt(layers, at, { ...layer, ...lookFields(layer, index, change) } as CanvasLayer));
+        if (!layer) return;
+        const next = replaceAt(layers, at, { ...layer, ...lookFields(layer, index, change) } as CanvasLayer);
+        const key = pathKey(at);
+        if ("film" in change && !lutStage.needsCopy(key) && filmStage.preview(key, index, change.film)) {
+          staged = next;
+          updateProof();
+        } else drawStage(next);
       },
       change(change: LookChange) {
         const layer = found();
@@ -5663,6 +5725,18 @@ export function createCanvasPane(
     const edits = lookEdits(target, filter);
     function panel(element: HTMLElement, show: AdjustmentPanel["show"], dispose?: () => void): AdjustmentPanel {
       return { ...target, filter, element, show, dispose };
+    }
+    if (filter === "film") {
+      const fields = createFilmFields({
+        contextMenu: deps.contextMenu,
+        detail: filmStage.detail,
+        preview: (film) => edits.preview({ film }),
+        change: (film) => edits.change({ film }),
+        cancel: () => drawStage(),
+      });
+      return panel(fields.element, (look) => {
+        if (look.filter === "film") fields.show(look.film, canEditLayer(target.at));
+      });
     }
     if (filter === "solid-color") {
       const swatch = createCanvasSwatch({
@@ -5796,11 +5870,20 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (!item || !takesEffects(layer)) return;
     const copy = item.cloneNode(true) as HTMLElement;
-    copyPaintings(item, copy);
+    const rendered = isImage(layer) && contentOf(copy).querySelector("canvas.canvas-film-render");
+    let adjustments = layer.adjustments?.slice(0, index);
+    if (rendered && isImage(layer) && adjustments) {
+      const baked = (layer.adjustments?.length ?? 0) - (afterFilm(layer, format).adjustments?.length ?? 0);
+      if (adjustments.length < baked) rendered.replaceWith(sized(el("img"), layer));
+      else {
+        copyPaintings(item, copy);
+        adjustments = adjustments.slice(baked);
+      }
+    } else copyPaintings(item, copy);
     const frame = format.vignetteFrame(layer, { width, height });
     const content = contentOf(copy);
     copy.style.filter = copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
-    content.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
+    content.style.filter = format.ownFilters({ adjustments }, frame).join(" ");
     // A mask takes only what the adjustments made.
     if (content !== copy) content.parentElement?.style.setProperty("mask", "none");
     return stageCopy([copy], width, height);
@@ -5852,16 +5935,15 @@ export function createCanvasPane(
     return read instanceof Promise ? "loading" : read;
   }
 
-  // The LUT layers whose file's look the stage draws, lowest first: one in
-  // an isolated group before the layers above the group, whose copies of
-  // what lies beneath them hold its drawing.
-  function lutDraws(
+  // Draw the lowest adjustments first. A copy above an isolated group
+  // needs the adjustments inside that group to have their canvases.
+  function backdropDraws(
     tree: readonly CanvasLayer[],
     stacks: ReadonlyMap<CanvasLayer, number>,
     width: number,
     height: number,
-  ): LutDraw[] {
-    const found: { draw: LutDraw; depth: number; stack: number }[] = [];
+  ): BackdropDraw[] {
+    const found: { draw: BackdropDraw; depth: number; stack: number }[] = [];
     const walk = (list: readonly CanvasLayer[], parent: LayerPath, scope: Scope, depth: number, shown: boolean) => {
       list.forEach((layer, index) => {
         const at = [...parent, index];
@@ -5871,13 +5953,22 @@ export function createCanvasPane(
           else walk(layer.layers, at, { layers: layer.layers, path: at }, depth + 1, visible);
           return;
         }
-        if (!visible || layer.kind !== "adjustment" || layer.filter !== "lut") return;
-        const read = cubeOf(layer);
-        const item = stageItems.get(pathKey(at));
-        if (typeof read !== "object" || !("lut" in read) || !item) return;
+        if (!visible || layer.kind !== "adjustment") return;
+        const key = pathKey(at);
+        const item = stageItems.get(key);
+        if (!item) return;
         const stack = stacks.get(layer) ?? 1;
         const beneath = () => copyBeneath(scope, stacks, stack, width, height);
-        found.push({ draw: { key: pathKey(at), item, lut: read.lut, width, height, beneath }, depth, stack });
+        const base = { key, item, width, height, beneath };
+        if (layer.filter === "film" && format?.adjustmentChange(layer)) {
+          const film = filmStage.backdrop(key, width, height, layer.film);
+          item.style.backdropFilter = "";
+          if (layer.blend) item.style.mixBlendMode = layer.blend;
+          found.push({ draw: { ...base, ...film }, depth, stack });
+        } else if (layer.filter === "lut" && showsLutFiles()) {
+          const read = cubeOf(layer);
+          if (typeof read === "object" && "lut" in read) found.push({ draw: { ...base, lut: read.lut }, depth, stack });
+        }
       });
     };
     walk(tree, [], { layers: tree, path: [] }, 0, true);
@@ -6488,6 +6579,7 @@ export function createCanvasPane(
     // The look the settings edit: the selected adjustment layer's, or the
     // layer's own selected in its list.
     const look = showingCanvas || effect || mask ? undefined : lookOf(layer, adjust);
+    filmStage.select(selected && look?.filter === "film" ? pathKey(selected) : undefined);
     removeEffectButton.hidden = !effect && adjust === undefined && !mask;
     removeEffectButton.disabled = !canEditLayer(selected);
     const kept = !showingCanvas && !effect && !look && !mask && layerPanel?.fields === panelFields(layer);
@@ -7472,6 +7564,7 @@ export function createCanvasPane(
       stageItems.clear();
       staged = [];
       box.replaceChildren();
+      filmStage.clear();
       lutStage.draw([]);
       notice.hidden = true;
       hint.hidden = true;
@@ -7551,6 +7644,7 @@ export function createCanvasPane(
       window.clearTimeout(nameWait);
       reading.dispose();
       links.dispose();
+      filmStage.dispose();
       lutStage.dispose();
       masks.dispose();
       guides.dispose();

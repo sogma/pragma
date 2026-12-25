@@ -13,6 +13,7 @@ import {
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
@@ -564,6 +565,24 @@ describe("a canvas's vignettes", () => {
   });
 });
 
+describe("a canvas's Film adjustments", () => {
+  const look = { filter: "film", film: { ...DEFAULT_FILM, grain: 100 } } as const;
+  const adjustment = { kind: "adjustment", name: "Film", opacity: 1, ...look } as const;
+
+  it("draws Film both on a layer and over it, skipping hidden and disabled adjustments", async () => {
+    await put("art.png", await solid("#666666", 1, 1));
+    const name = "poster.canvas.html";
+    const art = layer("art.png");
+    const own = await pixel(name, [{ ...art, adjustments: [look] }]);
+    expect(own.data).not.toEqual([102, 102, 102, 255]);
+    expect((await pixel(name, [adjustment, art])).data).toEqual(own.data);
+    const none = { ...look.film, grain: 0, bloom: 0, softness: 0, halation: 0 };
+    const hidden = { ...art, opacity: 0.5, adjustments: [{ ...look, hidden: true }] };
+    const skipped = await pixel(name, [{ ...adjustment, film: none, blend: "multiply" }, hidden]);
+    expect(skipped.data).toEqual([102, 102, 102, 128]);
+  });
+});
+
 describe("cached pictures of adjustments", () => {
   it("keeps a blurred layer's picture separate from one cached by a reader that omits it", async () => {
     const name = "poster.canvas.html";
@@ -578,6 +597,7 @@ describe("cached pictures of adjustments", () => {
     { filter: "levels", levels: {} },
     { filter: "solid-color", color: "#3366cc" },
     { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } },
+    { filter: "film", film: DEFAULT_FILM },
   ] as const)("keeps both kinds of $filter separate from pictures cached by a reader that omits them", async (look) => {
     const name = "poster.canvas.html";
     const group = { kind: "group", name: "Color", isolation: "isolate", opacity: 1 } as const;

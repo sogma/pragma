@@ -3,6 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { filterMatrix } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
@@ -743,6 +744,24 @@ describe("ratchet: image library", () => {
     for (const x of [1, 2]) expect([0, 1, 2, 3].map((y) => down(x, y)[0])).toEqual([76, 167, 167, 76]);
     const cut = await pixelsOf((await processor.flatten({ width: 2, height: 2, layers: [{ ...layer, x: -2 }] })).data);
     expect([cut(0, 0)[0], cut(1, 0)[0]]).toEqual([167, 76]);
+  });
+
+  it("preserves Film grain and reads light outside the crop before turning a layer", async () => {
+    const data = await sharp(await solid("#303030", 128, 128))
+      .composite([{ input: await solid("#ffffff", 64, 128), left: 0, top: 0 }])
+      .png()
+      .toBuffer();
+    const changes = [{ film: { ...DEFAULT_FILM, radius: 4, bloom: 0, softness: 0 } }];
+    const layer = { picture: { mediaType: "image/png" as const, data }, x: 0, y: 0, opacity: 1, changes };
+    const full = await pixelsOf((await processor.flatten({ width: 128, height: 128, layers: [layer] })).data);
+    expect(full(64, 32)[0]).toBeGreaterThan(100);
+    for (const rotation of [0, 90]) {
+      const shift = rotation ? { x: -80, y: -64 } : { x: -64, y: -32 };
+      const cut = await processor.flatten({ width: 16, height: 16, layers: [{ ...layer, ...shift, rotation }] });
+      const at = await pixelsOf(cut.data);
+      for (let y = 0; y < 16; y++)
+        for (let x = 0; x < 16; x++) expect(rotation ? at(15 - y, x) : at(x, y)).toEqual(full(x + 64, y + 32));
+    }
   });
 
   it("blurs a turned layer as it would the layer unturned, keeping its edges or not", async () => {

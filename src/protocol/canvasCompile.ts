@@ -4,15 +4,12 @@
 import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
 import {
   type AdjustmentLook,
-  adjustmentMatrices,
-  adjustmentTables,
+  adjustmentChange,
   type BlendMode,
-  brightnessContrastTables,
   type CanvasFile,
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasTextLayer,
-  drawsVignette,
   everyLayer,
   imageScaling,
   isImageLayer,
@@ -208,15 +205,7 @@ async function changeOf(
   assets: CanvasAssets,
   blend?: BlendMode,
 ): Promise<ColorChange | undefined> {
-  if (look.filter === "curves" || look.filter === "levels") {
-    const curves = adjustmentTables(look, blend);
-    return curves && { curves };
-  }
-  if (look.filter === "vignette") return drawsVignette(look, blend) ? { vignette: look.vignette } : undefined;
-  if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
-  const matrices = adjustmentMatrices(look);
-  if (matrices) return { matrices };
-  if (look.filter !== "lut" || !isLutPath(look.lut)) return undefined;
+  if (look.filter !== "lut" || !isLutPath(look.lut)) return adjustmentChange(look, blend);
   const lut = await assets.lut(look.lut);
   return lut && { lut };
 }

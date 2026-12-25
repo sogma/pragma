@@ -17,6 +17,7 @@ import {
   isIsolated,
   type LayerAdjustment,
   type LayerBlur,
+  layerMasks,
   layerStyle,
   layerWithId,
   mapLayerPaths,
@@ -32,6 +33,7 @@ import {
   writeCanvasMetadata,
   newCanvasHtml as writeNewCanvas,
 } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM, filmValue } from "../../src/protocol/canvasFilm.ts";
 import { flatTags, withoutIds } from "../support/canvasLayout.ts";
 
 const PATH = "projects/poster.canvas.html";
@@ -1291,7 +1293,7 @@ describe("an adjustment layer", () => {
       );
     }
     expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
-      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels, solid color or vignette.',
+      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels, solid color, vignette or Film.',
     );
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
@@ -1399,7 +1401,7 @@ describe("an adjustment layer", () => {
         page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-hue-saturation="0 0 0"></li>'),
       )?.readOnly,
     ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.',
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color, data-vignette and data-film.',
     );
   });
 
@@ -1476,7 +1478,7 @@ describe("an adjustment layer", () => {
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
     ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.',
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color, data-vignette and data-film.',
     );
   });
 
@@ -1627,6 +1629,111 @@ describe("an adjustment layer", () => {
     expect(html).toContain('<filter id="adjustment-solid-color-ff9900-normal"');
     expect(html).not.toContain("adjustment-solid-color-3366cc-normal");
     expect(parseCanvasFile(html)?.layers[0]).toEqual(changed);
+  });
+
+  it("stores Film as an adjustment layer and in the order of a layer's own adjustments", () => {
+    const film = { ...DEFAULT_FILM, format: 16, size: 1.173469, grainOff: true, bloomOff: true } as const;
+    const value =
+      "unbacked 16 softness(22) grain(42 1.173469 38 22 47 off) halation(68 18 65 #ff4821) bloom(23 40 73 off)";
+    const look = { filter: "film", film } as const;
+    const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Film", opacity: 0.37, blend: "screen", ...look };
+    const adjustments: LayerAdjustment[] = [
+      { filter: "invert", amount: 30 },
+      look,
+      { filter: "grayscale", amount: 75 },
+      { ...look, hidden: true },
+    ];
+    const image: CanvasImageLayer = { ...BOTTLE, adjustments, blur: { radius: 2, edges: "soft" } };
+    const canvas = made([over, image]);
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.layers).toEqual([
+      { ...over, key: 0 },
+      { ...image, key: 1 },
+    ]);
+    expect(canvas.html.match(/data-film=/g)).toHaveLength(1);
+    expect(canvas.html).toContain(`data-film="${value}"`);
+    expect(canvas.html).toContain(`data-adjust="invert(30%); film(${value}); grayscale(75%); film(${value}) hidden"`);
+    expect(canvas.html).toMatch(/backdrop-filter: url\('#adjustment-film-[^']+-screen'\)/);
+    expect(canvas.html).toMatch(/filter: invert\(30%\) url\('#film-[^']+'\) grayscale\(75%\) blur\(2px\)/);
+    const changed = { ...over, key: 0, film: { ...film, seed: 82 } };
+    const edited = writeCanvas(canvas, { ...canvas, layers: [changed, canvas.layers[1]] }, PATH);
+    expect(parseCanvasFile(edited)?.layers).toEqual([changed, canvas.layers[1]]);
+  });
+
+  it("skips a hidden Film look and a Film with every component off, even on a blended adjustment", () => {
+    const film = { ...DEFAULT_FILM, softnessOff: true, grain: 0, halationOff: true, bloom: 0 };
+    const none = { filter: "film", film } as const;
+    const look = { filter: "film", film: DEFAULT_FILM } as const;
+    const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Off", opacity: 1, blend: "multiply", ...none };
+    const group: CanvasGroup = {
+      kind: "group",
+      name: "Pair",
+      isolation: "pass-through",
+      layers: [BEACH],
+      opacity: 1,
+      adjustments: [none, { ...look, hidden: true }],
+    };
+    const canvas = made([over, group]);
+    expect(canvas.html).not.toContain("<filter id=");
+    expect(canvas.html).not.toContain("backdrop-filter:");
+    expect(isIsolated(group)).toBe(false);
+    expect(isIsolated({ ...group, adjustments: [look] })).toBe(true);
+  });
+
+  it("reads a masked child's highlights for each Film pass on its group, before the group's own mask", () => {
+    const look = { filter: "film", film: DEFAULT_FILM } as const;
+    const mask = { src: "mask.png", x: 0, y: 0, ...SIZE };
+    const child = { ...BEACH, mask };
+    const padding = (adjustments: LayerAdjustment[]) => {
+      const group: CanvasGroup = {
+        kind: "group",
+        name: "Pair",
+        isolation: "isolate",
+        opacity: 1,
+        mask,
+        layers: [child],
+        adjustments,
+      };
+      const masks = layerMasks([group], SIZE, () => ({ key: mask.src }));
+      expect(masks.get(group)?.padding).toBe(SIZE.height);
+      return (masks.get(child)?.padding ?? 0) - SIZE.height;
+    };
+    const once = padding([look]);
+    expect(once).toBeGreaterThan(0);
+    expect(padding([look, { ...look, hidden: true }, look])).toBe(2 * once);
+  });
+
+  it("preserves untouched Film values and refuses malformed settings and Film as an effect", () => {
+    const value = filmValue(DEFAULT_FILM);
+    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="L" ${attrs}></li>`));
+    const written = value.replace("1.1", "1.100").replace("#ff4821", "#FF4821");
+    const parsed = read(`data-film="${written}"`);
+    if (!parsed) throw new Error("missing canvas");
+    expect(parsed.layers[0]).toMatchObject({ filter: "film", film: DEFAULT_FILM });
+    const renamed = writeCanvas(parsed, { ...SIZE, layers: [{ ...parsed.layers[0], name: "Other" }] }, PATH);
+    expect(renamed).toContain(`data-film="${written}"`);
+    expect(renamed).not.toContain("data-blend");
+    expect(renamed).not.toContain("data-opacity");
+    expect(read(`data-film="${value}" data-lut=""`)?.readOnly).toContain("sets more than one");
+    const image = (attrs: string) => parseCanvasFile(page(`<li data-src="a.png" ${attrs}></li>`));
+    expect(image(`data-film="${value}"`)?.readOnly).toContain("uses data-film");
+    for (const bad of [
+      "",
+      value.replace("unbacked", "constructor"),
+      value.replace(" 35 ", " 32 "),
+      value.replace("22)", "101)"),
+      value.replace("1.1", "0.29"),
+      value.replace("1.1", "3.01"),
+      value.replace("47)", "100000)"),
+      value.replace("18 65", "81 65"),
+      value.replace("#ff4821", "orange"),
+      value.replace("40 73", "181 73"),
+      `${value} 0.6 screen`,
+      `${value} hidden`,
+    ]) {
+      expect(read(`data-film="${bad}"`)?.readOnly, bad).toContain("sets data-film");
+      expect(image(`data-adjust="film(${bad})"`)?.readOnly, bad).toContain("sets data-adjust");
+    }
   });
 
   const OVAL = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;

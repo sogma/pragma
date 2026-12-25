@@ -1,7 +1,6 @@
-// A LUT file's look on a canvas's stage. A browser can't look a color up,
-// so each such layer's element holds a canvas that draws a copy of what
-// lies beneath it as HTML, then through the LUT on the GPU. Pragma's own
-// looks need none of this: their SVG filters draw them.
+// File LUTs and Film need the pixels under their adjustment layer.
+// Give each a drawable copy of that part of the stage, including any
+// lower adjustments, bounded by the nearest isolated group.
 
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { createLutRenderer, type LutRenderer } from "./videoLut.ts";
@@ -20,7 +19,7 @@ interface PaintedCanvas extends HTMLCanvasElement {
 
 let gpu: boolean | undefined;
 
-function drawsHtml(): boolean {
+export function drawsHtml(): boolean {
   return (
     typeof CanvasRenderingContext2D === "function" &&
     "drawElementImage" in CanvasRenderingContext2D.prototype &&
@@ -44,19 +43,17 @@ function drawsWebGl2(): boolean {
   return gl !== null;
 }
 
-/** A LUT layer whose file's look the stage draws. */
-export interface LutDraw {
+export type BackdropDraw = {
   /** Keeps its canvas across the stage's rebuilds. */
   key: string;
   /** Its element on the stage, which the canvas fills. */
   item: HTMLElement;
-  lut: Lut;
   width: number;
   height: number;
   /** A fresh copy of what lies beneath it, as a layer list holding the
    * SVG filters its layers name. */
   beneath(): HTMLElement;
-}
+} & ({ lut: Lut } | { scale: number; paint(canvas: HTMLCanvasElement, primary: boolean): void });
 
 export interface StageSampler {
   element: HTMLCanvasElement;
@@ -68,7 +65,9 @@ export interface StageSampler {
 
 export interface LutStage {
   /** Draws these, lowest first, once the stage is built. */
-  draw(draws: readonly LutDraw[]): void;
+  draw(draws: readonly BackdropDraw[]): void;
+  /** An edit underneath another copied backdrop needs a new copy. */
+  needsCopy(key: string): boolean;
   /** Draws them again at the screen pixels a canvas pixel spans now. */
   rescale(): void;
   /** The input to an adjustment in sRGB, empty if the browser refused the read. */
@@ -111,8 +110,8 @@ function ownIds(root: Element): void {
  * canvas pixel. */
 export function createLutStage(box: HTMLElement, scale: () => number): LutStage {
   let canvases = new Map<string, PaintedCanvas>();
-  let draws: readonly LutDraw[] = [];
-  let lutsByKey = new Map<string, Lut>();
+  let draws: readonly BackdropDraw[] = [];
+  let byKey = new Map<string, BackdropDraw>();
   let renderer: LutRenderer | undefined;
   let frame = 0;
   const watched = new WeakSet<HTMLCanvasElement>();
@@ -121,17 +120,21 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     const context = canvas.getContext("2d") as ElementDrawing | null;
     if (!context) return;
     context.reset();
-    const lut = lutsByKey.get(canvas.dataset.lut ?? "");
+    const draw = byKey.get(canvas.dataset.backdrop ?? "");
     const root = canvas.firstElementChild;
-    if (!lut || !root) return;
+    if (!draw || !root) return;
     try {
       context.drawElementImage(root, 0, 0, canvas.width, canvas.height);
     } catch {
       context.reset();
       return;
     }
+    if ("paint" in draw) {
+      draw.paint(canvas, canvas.parentElement === draw.item);
+      return;
+    }
     renderer ??= createLutRenderer();
-    const looked = renderer.draw(canvas, canvas.width, canvas.height, lut);
+    const looked = renderer.draw(canvas, canvas.width, canvas.height, draw.lut);
     context.clearRect(0, 0, canvas.width, canvas.height);
     if (looked) context.drawImage(looked, 0, 0);
   }
@@ -151,10 +154,10 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     root.inert = true;
     for (const drawn of [root, ...root.querySelectorAll("[drawable]")]) ownIds(drawn);
     canvas.replaceChildren(root);
-    for (const copy of root.querySelectorAll<PaintedCanvas>("canvas.canvas-lut")) watch(copy);
+    for (const copy of root.querySelectorAll<PaintedCanvas>("canvas[data-backdrop]")) watch(copy);
   }
 
-  function fill(canvas: PaintedCanvas, draw: LutDraw): void {
+  function fill(canvas: PaintedCanvas, draw: BackdropDraw): void {
     mount(canvas, draw.beneath());
     watch(canvas);
   }
@@ -168,10 +171,10 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     return canvas;
   }
 
-  function made(key: string): PaintedCanvas {
+  function made(draw: BackdropDraw): PaintedCanvas {
     const canvas = drawable();
-    canvas.className = "canvas-lut";
-    canvas.dataset.lut = key;
+    canvas.className = "lut" in draw ? "canvas-lut" : "canvas-film-layer";
+    canvas.dataset.backdrop = draw.key;
     return canvas;
   }
 
@@ -239,7 +242,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     for (const draw of draws) {
       const canvas = canvases.get(draw.key);
       if (!canvas) continue;
-      if (resize) sized(canvas, draw.width, draw.height);
+      if (resize && "lut" in draw) sized(canvas, draw.width, draw.height);
       fill(canvas, draw);
     }
     observer.takeRecords();
@@ -256,16 +259,17 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     });
   });
   const insideCopy = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest("canvas.canvas-lut") !== null;
+    (node instanceof Element ? node : node.parentElement)?.closest("canvas[data-backdrop]") !== null;
 
   return {
     draw(next) {
       draws = next;
-      lutsByKey = new Map(next.map((draw) => [draw.key, draw.lut]));
+      byKey = new Map(next.map((draw) => [draw.key, draw]));
       const kept = new Map<string, PaintedCanvas>();
       for (const draw of next) {
-        const canvas = canvases.get(draw.key) ?? made(draw.key);
-        sized(canvas, draw.width, draw.height);
+        const held = canvases.get(draw.key);
+        const canvas = held && held.classList.contains("canvas-lut") === "lut" in draw ? held : made(draw);
+        sized(canvas, draw.width, draw.height, "scale" in draw ? draw.scale : undefined);
         draw.item.append(canvas);
         fill(canvas, draw);
         kept.set(draw.key, canvas);
@@ -275,6 +279,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
       else observer.disconnect();
       observer.takeRecords();
     },
+    needsCopy: (key) => draws.at(-1)?.key !== key && byKey.has(key),
     rescale: () => fillAll(true),
     sampler,
     dispose() {

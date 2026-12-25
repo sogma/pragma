@@ -149,19 +149,22 @@ const MAX_COPY = 3840 * 2160;
 /** Draws the painted images of `from` into those of its clone, whose
  * canvases come empty. */
 export function copyPaintings(from: Element, clone: Element): void {
-  const copies = clone.querySelectorAll<HTMLCanvasElement>(".canvas-painting > canvas");
-  from.querySelectorAll<HTMLCanvasElement>(".canvas-painting > canvas").forEach((canvas, index) => {
-    const copy = copies[index];
-    if (!copy || !canvas.width || !canvas.height) return;
-    const scale = Math.min(1, Math.sqrt(MAX_COPY / (canvas.width * canvas.height)));
-    copy.width = Math.max(1, Math.round(canvas.width * scale));
-    copy.height = Math.max(1, Math.round(canvas.height * scale));
-    copy.getContext("2d")?.drawImage(canvas, 0, 0, copy.width, copy.height);
-    // A canvas drawn inside another one loses its place in the page unless
-    // it is placed by a transform.
-    copy.style.transform = `translate(${copy.style.left}, ${copy.style.top})`;
-    copy.style.left = copy.style.top = "0";
-  });
+  const copies = clone.querySelectorAll<HTMLCanvasElement>(".canvas-painting > canvas, canvas.canvas-film-render");
+  from
+    .querySelectorAll<HTMLCanvasElement>(".canvas-painting > canvas, canvas.canvas-film-render")
+    .forEach((canvas, index) => {
+      const copy = copies[index];
+      if (!copy || !canvas.width || !canvas.height) return;
+      const scale = Math.min(1, Math.sqrt(MAX_COPY / (canvas.width * canvas.height)));
+      copy.width = Math.max(1, Math.round(canvas.width * scale));
+      copy.height = Math.max(1, Math.round(canvas.height * scale));
+      copy.getContext("2d")?.drawImage(canvas, 0, 0, copy.width, copy.height);
+      // A canvas drawn inside another one loses its place in the page unless
+      // it is placed by a transform.
+      if (!copy.style.left && !copy.style.top) return;
+      copy.style.transform = `translate(${copy.style.left}, ${copy.style.top})`;
+      copy.style.left = copy.style.top = "0";
+    });
 }
 
 const THUMB_SIDE = 128;

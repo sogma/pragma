@@ -20,6 +20,7 @@ import {
   type PixelNode,
   type Placed,
   type Rect,
+  readByLayer,
   withChanges,
   withMaskAndEffects,
 } from "./compositing.ts";
@@ -47,7 +48,7 @@ interface Raster {
 
 interface Source {
   box: Rect;
-  /** What a vignette fills. */
+  /** The uncropped box that anchors Film and the vignette. */
   frame: Rect;
   content: Raster | VectorPicture | TextOutlines;
   turn?: Turn;
@@ -306,7 +307,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         if (layer.kind === "group") {
           const { isolated, opacity, blend, changes, effects } = layer;
           const mask = await covering(layer.mask, readByEffects(within, effects));
-          const reads = effects ? grow(within, effectNeeds(effects)) : within;
+          const reads = readByLayer(within, effects, changes);
           const layers: PixelNode[] = [];
           for (const each of layer.layers) {
             const decoded = await decode(each, reads);
@@ -324,7 +325,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         // colors change before the turn.
         if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
           const local = sourceBounds(within, turn);
-          const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
+          const base = await draw({ ...source, turn: undefined }, readByLayer(local, effects, changes));
           const changed = base && changes ? await withChanges(base, changes, frame) : base;
           const mask = await covering(layer.mask, readByEffects(local, effects), turn);
           const drawn = changed && (await withMaskAndEffects(changed, { mask, effects }, local));
@@ -335,7 +336,7 @@ export function createSharpImageProcessor(): ImageProcessor {
           const { x, y } = rotatePoint(effects.shadow, { x: 0, y: 0 }, turn.angle);
           effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
         }
-        const placed = await draw(source, effects ? grow(within, effectNeeds(effects)) : within);
+        const placed = await draw(source, readByLayer(within, effects, changes));
         const mask = placed && (await covering(layer.mask, readByEffects(within, effects)));
         return placed && { ...placed, opacity, blend, changes, frame, mask, effects };
       };

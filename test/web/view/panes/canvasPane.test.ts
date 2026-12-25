@@ -2581,6 +2581,7 @@ describe("adjustment layers", () => {
       "Curves",
       "LUT",
       "Vignette",
+      "Film",
       "Solid color",
     ]);
     sepia.run();
@@ -2854,6 +2855,25 @@ describe("adjustment layers", () => {
     hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(saved()).toContain('data-hue-saturation="0 100 -10"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
+  });
+
+  it("gives a standalone Film adjustment the layer's own blend and opacity", async () => {
+    const { open, pane, deps, rows, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH), BOTH);
+    await open();
+    addAdjustment(pane, deps, "Film").run();
+    expect(rows()[0]).toEqual(["Film", ""]);
+    expect(pane.controls?.querySelector(".canvas-layer-adjustment-glyph.film")).not.toBeNull();
+    enter(control<HTMLInputElement>(pane, "Grain size"), "2.1");
+    enter(control<HTMLInputElement>(pane, "Opacity"), "60");
+    menu(deps, picker(pane, "Blend mode"))
+      .find((item) => item.label === "Screen")
+      ?.run();
+    const file = saved();
+    expect(file).toContain('data-film="unbacked 35 ');
+    expect(file).toContain("grain(42 2.1 ");
+    expect(file).toContain('data-opacity="0.6"');
+    expect(file).toContain('data-blend="screen"');
+    expect(file).not.toContain("data-adjust=");
   });
 
   it("sets a vignette's Amount, Size and Softness on sliders, each change keeping the other two", async () => {
@@ -4969,6 +4989,7 @@ describe("a layer's own adjustments", () => {
       ["Curves", "looks", false],
       ["LUT", "looks", false],
       ["Vignette", "looks", false],
+      ["Film", "looks", false],
       ["Solid color", "fill", false],
     ]);
     expect(items[0].glyph).toBe("var(--icon-brightness)");
@@ -4994,6 +5015,83 @@ describe("a layer's own adjustments", () => {
       ["Top", ""],
       ["Under", ""],
     ]);
+  });
+
+  it("shows Film dimensions for the selected format and lets the layer handle blending", async () => {
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    add(pane, deps, "Film");
+    expect(heading(pane)).toBe("Film");
+    expect(
+      adjustMenu(pane, deps)
+        .find((item) => item.label === "Film")
+        ?.disabled?.(),
+    ).toBe(true);
+    const film = () => saved()?.match(/data-adjust="([^"]*)"/)?.[1];
+    const size = () => control<HTMLInputElement>(pane, "Grain size");
+    const gauge = (mm: number) =>
+      [...control(pane, "Film format").querySelectorAll("button")].find((b) => b.textContent === `${mm} mm`)?.click();
+    expect(size().value).toBe("1.1×");
+    gauge(16);
+    expect(size().value).toBe("2.2×");
+    expect(film()).toContain("unbacked 16 ");
+    enter(size(), "2.3");
+    gauge(35);
+    expect(size().value).toBe("1.2×");
+    gauge(16);
+    expect(size().value).toBe("2.3×");
+    expect(parts(pane)[0].querySelector(".canvas-layer-opacity")).toBeNull();
+    expect(saved()).toContain('data-opacity="0.8"');
+    expect(saved()).not.toContain("data-film");
+    control<HTMLButtonElement>(pane, "Hide the film").click();
+    expect(film()).toContain(")) hidden");
+    expect(stage()[0].getAttribute("style")).not.toContain("film-");
+    control<HTMLButtonElement>(pane, "Show the film").click();
+    expect(film()).toContain("grain(42 1.173469");
+    control<HTMLButtonElement>(pane, "Remove the film").click();
+    expect(film()).toBeUndefined();
+  });
+
+  it("moves Film before and after a color adjustment, keeping its selection and settings", async () => {
+    const { open, pane, deps, saved, stage } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH), BOTH);
+    await open();
+    pressRow(pane, 0);
+    add(pane, deps, "Invert");
+    add(pane, deps, "Film");
+    enter(control<HTMLInputElement>(pane, "Grain size"), "2.1");
+    const original = saved();
+    expect(original).toContain('data-adjust="invert(100%); film(');
+    const moves = () => {
+      parts(pane)
+        .find((part) => part.textContent === "Film")
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return deps.contextMenu.open.mock.calls.at(-1)?.[0].items as Row[];
+    };
+    expect(
+      moves()
+        .find((item) => item.label === "Move down")
+        ?.disabled?.(),
+    ).toBe(true);
+    moves()
+      .find((item) => item.label === "Move up")
+      ?.run?.();
+    expect(saved()).toContain('data-adjust="film(');
+    expect(stage()[0].style.filter).toMatch(/film-.*invert/);
+    expect(chosen(pane)).toBe("Film");
+    expect(control<HTMLInputElement>(pane, "Grain size").value).toBe("2.1×");
+    expect(
+      moves()
+        .find((item) => item.label === "Move up")
+        ?.disabled?.(),
+    ).toBe(true);
+    moves()
+      .find((item) => item.label === "Move down")
+      ?.run?.();
+    expect(saved()).toBe(original);
   });
 
   it("lists the adjustments over the effects, each under its label, the selected list's guide darker", async () => {

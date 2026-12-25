@@ -1740,6 +1740,174 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
 });
 
+test("previews Film on an image, keeps its grain edits across formats and draws the halo in all three pictures", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/film.canvas.html`;
+  const width = 256;
+  const height = 192;
+  const light = await solid("#ffffff", width / 2, height);
+  const scene = await sharp(await solid("#505050", width, height))
+    .composite([{ input: light, left: width / 2, top: 0 }])
+    .png()
+    .toBuffer();
+  await put(root, `${folder}/light.png`, scene);
+  const layers: CanvasLayer[] = [{ name: "Light", src: "light.png", x: 0, y: 0, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  const text = fileText(root, canvasPath);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  const rows = await controlsTab(page);
+  await rows.locator(".canvas-layer-name").click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Film", exact: true }).click();
+  const box = page.locator(".editor-canvas .canvas-box");
+  const render = box.locator("canvas.canvas-film-render");
+  const editor = page.locator("#inspector-controls .canvas-film");
+  const size = editor.getByRole("textbox", { name: "Grain size" });
+  const format = (mm: number) => editor.getByRole("button", { name: `${mm} mm`, exact: true }).click();
+  await expect(render).toBeVisible();
+  await expect(editor.locator(".canvas-film-detail")).toBeVisible();
+  await expect(size).toHaveValue("1.1×");
+  await format(16);
+  await expect(size).toHaveValue("2.2×");
+  await expect(editor.getByRole("textbox", { name: "Halation radius" })).toHaveValue("35 px");
+  await expect(editor.getByRole("textbox", { name: "Bloom radius" })).toHaveValue("78 px");
+  await expect.poll(text).toContain('data-adjust="film(unbacked 16 ');
+  const before = await text();
+  await editor.getByRole("button", { name: "Emulsion: Unbacked" }).click();
+  await page.locator(".context-menu button", { hasText: "High speed" }).hover();
+  await expect(size).toHaveValue("2.9×");
+  await page.keyboard.press("Escape");
+  await expect(size).toHaveValue("2.2×");
+  expect(await text()).toBe(before);
+
+  const grain = async () => sample(await box.screenshot(), POINTS);
+  const originalGrain = await grain();
+  const mark = editor.locator(".field-mark", { hasText: "Size" });
+  await mark.hover();
+  const handle = await mark.boundingBox();
+  if (!handle) throw new Error("No grain size handle");
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2 + 8, handle.y + handle.height / 2, { steps: 4 });
+  await expect(size).toHaveValue("2.6×");
+  expect(await grain()).not.toEqual(originalGrain);
+  expect(await text()).toBe(before);
+  await page.mouse.up();
+  await expect.poll(text).toContain("grain(42 1.326531 ");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(before);
+  expect(await grain()).toEqual(originalGrain);
+  await size.fill("2.3");
+  await size.press("Enter");
+  await format(35);
+  await expect(size).toHaveValue("1.2×");
+  await format(16);
+  await expect(size).toHaveValue("2.3×");
+  await expect(editor.locator(".picker.edited")).toBeVisible();
+
+  // Keep the scene's light scatter alone. A flat area far from the light
+  // stays gray, and the same gray near the light takes on the red halo.
+  await editor.getByRole("button", { name: "Grain enabled" }).click();
+  await expect(size).toBeDisabled();
+  await editor.getByRole("button", { name: "Bloom enabled" }).click();
+  await format(35);
+  await expect.poll(text).toContain("grain(42 1.173469 38 22 47 off)");
+  await expect.poll(text).toContain("bloom(23 40 73 off)");
+  await expect.poll(text).toContain('data-adjust="film(unbacked 35 ');
+  const points = [40, 118, 176].map((x) => [(x + 0.5) / width, 0.5] as const);
+  const png = await asPng(request, canvasPath, points);
+  expect(png[0]).toEqual([80, 80, 80]);
+  expect(png[1][0] - png[1][2]).toBeGreaterThan(30);
+  expect(png[2]).toEqual([255, 255, 255]);
+  expectNear(await sample(await box.screenshot(), points), png, "the Film preview");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), points), png, "the file from disk");
+  await page.reload();
+  await expect(render).toBeVisible();
+  expectNear(await sample(await box.screenshot(), points), png, "the reopened editor");
+  await controlsTab(page);
+  await page.locator(".canvas-layer-part-name", { hasText: "Film" }).click();
+  await expect(size).toBeDisabled();
+  await format(16);
+  await expect(size).toHaveValue("2.3×");
+  await rows.first().click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Invert", exact: true }).click();
+  await expect.poll(text).toContain("; invert(100%)");
+  const inverted = await asPng(request, canvasPath, points);
+  expectNear(await sample(await box.screenshot(), points), inverted, "invert after Film");
+  await page.locator(".canvas-layer-part-name", { hasText: "Film" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move down", exact: true }).click();
+  await expect.poll(text).toContain('data-adjust="invert(100%); film(');
+  const moved = await asPng(request, canvasPath, points);
+  expect(moved[1][0] - inverted[1][0]).toBeGreaterThan(30);
+  expectNear(await sample(await box.screenshot(), points), moved, "invert before Film");
+  await expect(size).toHaveValue("2.3×");
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(render).toHaveCount(2);
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Lock", exact: true }).click();
+  await page.locator(".canvas-layer-part-name", { hasText: "Film" }).first().click();
+  await expect(editor.getByRole("button", { name: "Grain enabled" })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "35 mm" })).toBeDisabled();
+});
+
+test("Film as an adjustment layer spreads light across layers and matches the exported composite", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/composite.canvas.html`;
+  const width = 256;
+  const height = 192;
+  await put(root, `${folder}/light.png`, await solid("#ffffff", width / 2, height));
+  await put(root, `${folder}/dark.png`, await solid("#505050", width / 2, height));
+  const layers: CanvasLayer[] = [
+    { name: "Light", src: "light.png", x: width / 2, y: 0, opacity: 1 },
+    { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  const text = fileText(root, canvasPath);
+  await page.goto("/");
+  await noteTabs(page);
+  const points = [40, 118, 176].map((x) => [(x + 0.5) / width, 0.5] as const);
+  const plain = await inEditor(page, canvasPath, points);
+  const rows = await controlsTab(page);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await page.locator("#inspector-controls .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Film", exact: true }).click();
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Film", "Light", "Dark"]);
+  const editor = page.locator("#inspector-controls .canvas-film");
+  await expect(editor.locator(".canvas-film-detail")).toBeVisible();
+  await editor.getByRole("button", { name: "Grain enabled" }).click();
+  await editor.getByRole("button", { name: "Bloom enabled" }).click();
+  await expect.poll(text).toContain('data-film="unbacked 35 ');
+  await expect.poll(text).toContain("bloom(23 40 73 off)");
+  const png = await asPng(request, canvasPath, points);
+  expect(png[1][0] - plain[1][0]).toBeGreaterThan(30);
+  const seen = async () => sample(await box.screenshot(), points);
+  await expect.poll(async () => (await seen())[1][0]).toBeGreaterThan(110);
+  expectNear(await seen(), png, "the Film adjustment");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), points), png, "the standalone composite");
+  await rows.first().getByRole("button", { name: "Hide Film" }).click();
+  expect(await seen()).toEqual(plain);
+  await rows.first().getByRole("button", { name: "Show Film" }).click();
+  await expect.poll(async () => (await seen())[1][0]).toBeGreaterThan(110);
+  await expect.poll(text).not.toContain('data-visibility="hidden"');
+  await page.reload();
+  await expect.poll(async () => (await seen())[1][0]).toBeGreaterThan(110);
+  expectNear(await seen(), png, "the reopened composite");
+});
+
 test("draws blurs alike in the editor, from disk and as its PNG, one keeping its edges opaque to the canvas's border", async ({
   page,
   request,

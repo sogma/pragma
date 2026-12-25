@@ -6,6 +6,7 @@ import {
   filterMatrix,
   hueSaturationMatrices,
 } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
@@ -253,6 +254,71 @@ describe("an adjustment", () => {
       ]);
     expect([...(await drawn(false))]).toEqual([0, 255, 255, 255, 255, 255, 0, 255]);
     expect([...(await drawn(true))]).toEqual([0, 255, 255, 255, 0, 0, 255, 255]);
+  });
+});
+
+describe("a Film adjustment", () => {
+  const change = { film: DEFAULT_FILM };
+  const film: PixelAdjustment = { kind: "adjustment", change, opacity: 1 };
+
+  it("runs Film in order between color mappings without changing coverage or the original pixels", async () => {
+    const pixels = solid([112, 88, 63, 128], 24, 16);
+    const plain = image([], { pixels });
+    const invert = { matrices: [filterMatrix("invert", 100)] };
+    const graded = { ...plain, changes: [change] };
+    const drawn = await composite(24, 16, [graded]);
+    expect(drawn).not.toEqual(pixels.data);
+    expect(drawn.every((v, i) => i % 4 !== 3 || v === 128)).toBe(true);
+    const group: PixelGroup = { kind: "group", layers: [plain], isolated: false, opacity: 1, changes: [change] };
+    expect(await composite(24, 16, [group])).toEqual(drawn);
+    const mask = { x: 0, y: 0, width: 24, height: 16, values: new Uint8Array(24 * 16).fill(128) };
+    const masked = await composite(24, 16, [{ ...graded, mask }]);
+    expect(masked.every((v, i) => (i % 4 === 3 ? v === 64 : v === drawn[i]))).toBe(true);
+    const reversed = image([], { pixels: solid([143, 167, 192, 128], 24, 16), changes: [invert, change, invert] });
+    const inverted = drawn.map((v, i) => (i % 4 === 3 ? v : 255 - v));
+    expect(await composite(24, 16, [reversed])).toEqual(inverted);
+    const twice = { ...plain, changes: [change, invert, change] };
+    const again = { ...graded, pixels: { ...pixels, data: inverted } };
+    expect(await composite(24, 16, [twice])).toEqual(await composite(24, 16, [again]));
+    expect(pixels.data).toEqual(solid([112, 88, 63, 128], 24, 16).data);
+  });
+
+  it("lets halation cross a layer boundary on the backdrop and respects isolation and a mask", async () => {
+    const change = { film: { ...DEFAULT_FILM, grain: 0, softness: 0, bloom: 0, radius: 4 } };
+    const over = { ...film, change };
+    const light = image([], { pixels: solid([255, 255, 255, 255], 12, 16) });
+    const dark = image([], { pixels: solid([40, 40, 40, 255], 12, 16), x: 12 });
+    const scene = await composite(24, 16, [over, light, dark]);
+    const edge = (8 * 24 + 12) * 4;
+    expect(scene[edge]).toBeGreaterThan(100);
+    expect(scene[edge]).toBeGreaterThan(scene[edge + 1]);
+    const group: PixelGroup = { kind: "group", isolated: true, opacity: 1, layers: [over, light] };
+    expect((await composite(24, 16, [group, dark]))[edge]).toBe(40);
+    expect(await composite(24, 16, [{ ...group, isolated: false }, dark])).toEqual(scene);
+    const mask = { x: 12, y: 8, width: 1, height: 1, values: Uint8Array.of(255) };
+    const part = await composite(24, 16, [{ ...over, mask }, light, dark]);
+    expect(part[edge]).toBe(scene[edge]);
+    expect(part[edge + 4]).toBe(40);
+  });
+
+  it("anchors grain to the canvas and keeps the transparent edges of a cropped group dark", async () => {
+    const layers = [
+      image([], { pixels: solid([255, 255, 255, 255], 8, 4), x: 6, y: 14 }),
+      image([], { pixels: solid([40, 40, 40, 255], 8, 4), x: 14, y: 14 }),
+    ];
+    const group: PixelGroup = { kind: "group", isolated: true, opacity: 1, layers };
+    const inside = { ...group, isolated: false, layers: [film] };
+    const expected = await composite(32, 32, [film, ...layers]);
+    expect(await composite(32, 32, [{ ...group, changes: [change] }])).toEqual(expected);
+    expect(await composite(32, 32, [{ ...group, layers: [inside, ...layers] }])).toEqual(expected);
+  });
+
+  it("blends an adjustment layer's copy over the original at its opacity", async () => {
+    const under = image([112, 88, 63, 128]);
+    const mix = { blend: "screen", opacity: 0.5 } as const;
+    const copy = { ...under, ...mix, changes: [change] };
+    expect(await pixel([{ ...film, ...mix }, under])).toEqual(await pixel([copy, under]));
+    expect(await pixel([film])).toEqual([0, 0, 0, 0]);
   });
 });
 

@@ -70,6 +70,10 @@
   mask-image: var(--icon-vignette);
 }
 
+.canvas-layer-adjustment-glyph.film {
+  mask-image: var(--icon-camera);
+}
+
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;
