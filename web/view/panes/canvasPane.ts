@@ -243,6 +243,7 @@ import {
   type PaintView,
   paintedThumb,
   readPicture,
+  readPictureFile,
 } from "../../lib/paintedCanvas.ts";
 import { boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
@@ -4123,16 +4124,23 @@ export function createCanvasPane(
     throw new Error("The canvas couldn't be saved, so it wasn't sent.");
   }
 
-  // A finished fill's layer, in one Undo step of its own. The layer it
-  // replaces is hidden under it, so an earlier try is never lost.
-  async function landFill({ picture, name, place, above: spot, replaces, select: picks }: FillLanding) {
+  // A finished fill's layer and its mask, in one Undo step of their own. The
+  // layer it replaces is hidden under it, so an earlier try is never lost.
+  async function landFill({ picture, mask, name, place, above: spot, replaces, select: picks }: FillLanding) {
     const opened = path;
     if (!opened || dropDrawn || dragging || editing) return undefined;
+    // One that can't be read is left out: the layer is whole without it.
+    const shows = mask && (await readPictureFile(mask).then(maskPixels, () => undefined));
+    if (path !== opened) return undefined;
     let at: LayerPath = [0];
     const written = await importLayer(
       picture,
       ({ src }) => {
         const layer: CanvasImageLayer = { name: freeName(name), src, ...place, opacity: 1 };
+        if (shows) {
+          const file = `${dirnameOf(src)}/${deps.painted.add(shows)}`;
+          layer.mask = maskWith(undefined, { image: shows, box: place }, file);
+        }
         const last = replaces === undefined ? undefined : nodeOf(replaces);
         at = last?.path ?? placeOf(spot);
         const rest = last ? replaceAt(layers, at, { ...last.layer, hidden: true }) : layers;
@@ -4142,6 +4150,7 @@ export function createCanvasPane(
         history.begin();
         if (selected) selected = afterInsertion(selected, at);
         if (selectedPart) selectedPart = { ...selectedPart, at: afterInsertion(selectedPart.at, at) };
+        if (maskPicked) maskPicked = afterInsertion(maskPicked, at);
         apply();
         if (picks) select(at);
       },

@@ -208,6 +208,16 @@ export async function readPicture(url: string): Promise<PaintedImage> {
   return paintedImage(new Uint32Array(context.getImageData(0, 0, width, height).data.buffer), width, height);
 }
 
+/** The pixels of an image that is no file of the space. */
+export async function readPictureFile(file: Blob): Promise<PaintedImage> {
+  const url = URL.createObjectURL(file);
+  try {
+    return await readPicture(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** What a stroke may change under a selected area, tile by tile. */
 export function maskOf(area: AreaShape, matrix: Matrix): ((left: number, top: number) => Uint8Array) | undefined {
   const canvas = el("canvas");

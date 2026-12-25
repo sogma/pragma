@@ -356,6 +356,28 @@ describe("painted images", () => {
     expect(existsSync(place(folder))).toBe(false);
   });
 
+  it("writes an imported layer with the mask made for it in one save, or neither", async () => {
+    const { src, token } = await prepare();
+    const mask = { src: painted(first), x: 0, y: 0, width: 7, height: 5 };
+    const written = newCanvasHtml(
+      { width: 20, height: 12, layers: [{ name: "Fill", x: 0, y: 0, opacity: 1, src, mask }] },
+      owner,
+    );
+    const options = { canvasImport: token, canvasPixels: [first] };
+    expect((await save(written, options)).status).toBe(400);
+    expect([bytes(owner).toString(), existsSync(place(folder))]).toEqual([initial, false]);
+    const shown = await png("#808080");
+    await send(first, shown);
+    expect((await save(written, options)).status).toBe(200);
+    expect(readdirSync(place(folder)).sort()).toEqual(["_manifest.json", first, path.basename(src)].sort());
+    expect([bytes(painted(first)), bytes(src)]).toEqual([shown, data]);
+    // Undo and Redo, each a save that names no image.
+    expect((await save(initial)).status).toBe(200);
+    expect(existsSync(place(folder))).toBe(false);
+    expect((await save(written)).status).toBe(200);
+    expect([bytes(painted(first)), bytes(src)]).toEqual([shown, data]);
+  });
+
   it("refuses a save whose image never came, as a failure to try again", async () => {
     const refused = await save(layered(painted(first)), { canvasPixels: [first] });
     expect(refused.status).toBe(400);

@@ -169,22 +169,35 @@ export function sentPixels(
   return { opaque: { width, height, data }, alpha };
 }
 
-/** The layer cut from what a model made: all of the area, and past it only as
- * much as what lies beneath shows, fading out, so the gray a clear part was
- * sent as never lands on the canvas. Undefined when nothing is left. */
-export function cutLayer(
-  made: Pixels,
+/** How much of each pixel a model made the layer holds: all of the area, and
+ * past it only as much as what lies beneath shows, fading out, so the gray a
+ * clear part was sent as never lands on the canvas. */
+export function layerAlpha(
   covered: Float32Array,
   beneath: Uint8Array,
-  window: FillWindow,
-): { pixels: Pixels; place: AreaBox } | undefined {
-  const { width, height } = made;
+  { sent: { width, height } }: FillWindow,
+): Uint8Array {
   const distances = distancesFrom(covered, width, height);
   const alpha = new Uint8Array(width * height);
-  let [left, top, right, bottom] = [width, height, 0, 0];
   for (let i = 0; i < alpha.length; i++) {
     const past = 1 - covered[i];
     alpha[i] = Math.round(255 * (covered[i] + past * fade(distances[i]) * (beneath[i] / 255)));
+  }
+  return alpha;
+}
+
+/** The layer cut from what a model made, and the picture of a mask of its
+ * size where `shown` says how much of each pixel shows. Undefined when nothing
+ * is left. */
+export function cutLayer(
+  made: Pixels,
+  alpha: Uint8Array,
+  window: FillWindow,
+  shown?: Uint8Array,
+): { pixels: Pixels; mask?: Pixels; place: AreaBox } | undefined {
+  const { width, height } = made;
+  let [left, top, right, bottom] = [width, height, 0, 0];
+  for (let i = 0; i < alpha.length; i++) {
     if (alpha[i] === 0) continue;
     const x = i % width;
     const y = (i - x) / width;
@@ -198,10 +211,12 @@ export function cutLayer(
   const down = onCanvasPixels(top, bottom, height, window.height);
   const cut = { width: across.to - across.from, height: down.to - down.from };
   const data = new Uint8Array(cut.width * cut.height * 4);
+  const mask = shown && new Uint8Array(data.length).fill(255);
   for (let row = 0; row < cut.height; row++) {
     for (let column = 0; column < cut.width; column++) {
       const from = (row + down.from) * width + column + across.from;
       const at = (row * cut.width + column) * 4;
+      mask?.fill(shown?.[from] ?? 0, at, at + 3);
       if (alpha[from] === 0) continue;
       data.set(made.data.subarray(from * 4, from * 4 + 3), at);
       data[at + 3] = alpha[from];
@@ -209,6 +224,7 @@ export function cutLayer(
   }
   return {
     pixels: { ...cut, data },
+    ...(mask && { mask: { ...cut, data: mask } }),
     place: { x: window.x + across.start, y: window.y + down.start, width: across.length, height: down.length },
   };
 }

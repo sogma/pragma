@@ -356,7 +356,9 @@ export async function saveCanvas(
     )
       conflict("This import is no longer valid. Drop the image again.");
     add.push(staged);
-  } else if (change.source !== "restored") {
+  }
+  if (change.source !== "restored") {
+    // An imported layer can come with a mask made here.
     const sent = new Set(body.canvasPixels);
     for (const name of sent) {
       if (!wanted.has(entryNameKey(name)) || previous.some((item) => item.name === name)) continue;

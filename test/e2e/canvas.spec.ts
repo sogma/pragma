@@ -3402,6 +3402,70 @@ test("a generative fill lands as a layer of its own over the selected area", asy
   expectNear(await asPng(request, canvasPath), [RED, BLUE, RED, BLUE], "the PNG");
 });
 
+test("a generative fill lands with the mask of what changed, which Undo and Redo take away and bring back with it", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.route("**/api/image-models", (route) => route.fulfill({ json: FILL_MODELS }));
+  await page.route("**/api/canvas/fill", async (route) => {
+    const mask = await sharp(await solid("#000000", 10, 10))
+      .composite([{ input: await solid("#ffffff", 5, 10), left: 0, top: 0 }])
+      .toColourspace("b-w")
+      .png()
+      .toBuffer();
+    const data = (await solid("#00ff00", 10, 10)).toString("base64");
+    const place = { x: 5, y: 28, width: 10, height: 10 };
+    await route.fulfill({ json: { data, mask: mask.toString("base64"), place, warnings: [] } });
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await controlsTab(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const files = async () => (await readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => [])).sort();
+  const points = [
+    [7.5 / 20, 33.5 / 40],
+    [12.5 / 20, 33.5 / 40],
+  ] as const;
+  const [, ground] = await asPng(request, canvasPath, points);
+
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("m");
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  await page.mouse.move(at.x + at.width * 0.25, at.y + at.height * 0.7);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width * 0.75, at.y + at.height * 0.95, { steps: 4 });
+  await page.mouse.up();
+  await page.locator(".canvas-fill-button").click();
+  await page.keyboard.type("A green door");
+  await page.keyboard.press("Enter");
+  await expect(rows.first().locator(".canvas-layer-mask")).toBeVisible();
+  await page.locator(".canvas-fill-close").click();
+  await expect.poll(text).toContain("data-mask=");
+  const landed = await text();
+  const [layer] = parseCanvasFile(landed)?.layers ?? [];
+  const both = ["_manifest.json", importedSrc(landed), layer.mask?.src ?? ""].map((each) => path.basename(each)).sort();
+  expect(await files()).toEqual(both);
+  const wanted: Rgb[] = [[0, 255, 0], ground];
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await expect.poll(files).toEqual([]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toBe(landed);
+  await expect.poll(files).toEqual(both);
+  await page.keyboard.press("v");
+  await page.mouse.move(at.x - 60, at.y);
+  await page.reload();
+  expectNear(await inEditor(page, canvasPath, points, 3), wanted, "the reopened editor");
+});
+
 // The fill is asked for right after the stroke, whose image is still on its
 // way: the host has to draw the stroke for the model all the same.
 test("a generative fill covers a stroke just painted, takes a stroke itself, and Undo takes each back", async ({

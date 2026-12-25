@@ -1172,9 +1172,12 @@ export interface CanvasFillRequestBody {
 }
 
 /** The layer's picture, a PNG in base64 that is clear outside the area, and
- * the box it is drawn in, in whole canvas pixels. */
+ * the box it is drawn in, in whole canvas pixels. `mask`, a PNG of the same
+ * size for the same box, shows what the model changed; it is left out where
+ * that is all of the area, or none of it. */
 export interface CanvasFillResponse {
   data: string;
+  mask?: string;
   place: AreaBox;
   warnings: string[];
 }

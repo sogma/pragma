@@ -13,7 +13,17 @@ import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts
 import { SetupError } from "../protocol/setupNeed.ts";
 import { RASTER_IMAGE_MEDIA_TYPES, type RasterImageMediaType } from "../protocol/types.ts";
 import { type FoundCanvas, findCanvasInText, pictureBeneath } from "./canvasPicture.ts";
-import { areaCoverage, cutLayer, type FillWindow, fillGround, fillWindow, maskPixels, sentPixels } from "./fillArea.ts";
+import {
+  areaCoverage,
+  cutLayer,
+  type FillWindow,
+  fillGround,
+  fillWindow,
+  layerAlpha,
+  maskPixels,
+  sentPixels,
+} from "./fillArea.ts";
+import { changedPixels } from "./fillMask.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "./generationLog.ts";
 import { type ImageProcessor, imageProcessor } from "./imageProcessor.ts";
 import { type ResolvedImageModel, resolveImageModel } from "./mediaModels.ts";
@@ -81,7 +91,7 @@ export async function fillCanvas(
   if (!covered.some((share) => share > 0)) throw new CanvasFillError("The selection is outside the canvas.", 400);
   const processor = imageProcessor();
   const drawn = await drawnBeneath(found, above, window, processor);
-  const { opaque, alpha } = sentPixels(window.sent, drawn);
+  const { opaque, alpha: beneath } = sentPixels(window.sent, drawn);
   const base = await processor.writePng(opaque, "opaque");
   const mask = await processor.writePng(maskPixels(covered, window.sent), "mask");
 
@@ -122,11 +132,14 @@ export async function fillCanvas(
   const made = await processor
     .readPixels({ mediaType: mediaType as RasterImageMediaType, data }, { size: window.sent })
     .catch((error: unknown) => failed(error, 502));
-  const layer = cutLayer(made, covered, alpha, window);
+  const alpha = layerAlpha(covered, beneath, window);
+  const layer = cutLayer(made, alpha, window, changedPixels({ sent: opaque, made, covered, alpha }));
   if (!layer) throw new CanvasFillError("The selection is too small to fill.", 400);
-  const picture = await processor.writePng(layer.pixels);
+  const inBase64 = async (...png: Parameters<ImageProcessor["writePng"]>) =>
+    Buffer.from((await processor.writePng(...png)).data).toString("base64");
   return {
-    data: Buffer.from(picture.data).toString("base64"),
+    data: await inBase64(layer.pixels),
+    ...(layer.mask && { mask: await inBase64(layer.mask, "mask") }),
     place: layer.place,
     warnings: result.warnings,
   };

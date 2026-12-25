@@ -135,7 +135,7 @@ describe("a canvas fill", () => {
     await put("blue.png", await solid("blue"));
     const response = await fill({ revision: await canvas([image("blue.png")]) });
     expect(response.status).toBe(200);
-    const { data, place, warnings } = (await response.json()) as CanvasFillResponse;
+    const { data, mask: shown, place, warnings } = (await response.json()) as CanvasFillResponse;
 
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://generativelanguage.googleapis.com/v1beta/interactions");
@@ -157,6 +157,32 @@ describe("a canvas fill", () => {
     expect(await pixelOf(layer, 350 - place.x, 240 - place.y)).toEqual(RED);
     expect((await pixelOf(layer, 0, Math.floor(place.height / 2)))[3]).toBeLessThan(10);
     expect(warnings).toEqual([]);
+    // All of the area is new, so the layer needs no mask.
+    expect(shown).toBeUndefined();
+  });
+
+  it("answers with a mask of the layer's size that shows only what the model changed", async () => {
+    await put("blue.png", await solid("blue"));
+    const door = { left: 330, top: 220, width: 40, height: 40 };
+    answer = async (base) => {
+      const [input, ground] = [await solid(`rgb(${RED.slice(0, 3).join(",")})`, door), await sharp(base).toBuffer()];
+      return made(
+        await sharp(ground)
+          .composite([{ input, ...door }])
+          .png()
+          .toBuffer(),
+      );
+    };
+    const response = await fill({ revision: await canvas([image("blue.png")]) });
+    const { data, mask, place } = (await response.json()) as CanvasFillResponse;
+    const picture = Buffer.from(mask ?? "", "base64");
+    const { width, height } = await sharp(Buffer.from(data, "base64")).metadata();
+    expect(await sharp(picture).metadata()).toMatchObject({ width, height, format: "png", channels: 1 });
+    const shownAt = async (x: number, y: number) => (await pixelOf(picture, x - place.x, y - place.y))[0];
+    expect(await shownAt(350, 240)).toBe(255);
+    expect(await shownAt(310, 210)).toBe(0);
+    // The layer keeps all of what was made, for the mask to be changed later.
+    expect(await pixelOf(Buffer.from(data, "base64"), 310 - place.x, 210 - place.y)).toEqual([0, 0, 255, 255]);
   });
 
   it("sends only what lies beneath the new layer, without its group's own look", async () => {

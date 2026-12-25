@@ -49,6 +49,8 @@ import type { Setting } from "./services/settings.ts";
 /** A fill's layer, as the canvas is to take it. */
 export interface FillLanding {
   picture: File;
+  /** What of it shows, a picture of its size; none when all of it does. */
+  mask?: Blob;
   name: string;
   /** Where it is drawn, in the canvas's pixels as they are now. */
   place: { x: number; y: number; width: number; height: number };
@@ -146,7 +148,7 @@ function movedArea(shape: AreaShape, by: AreaPoint): AreaShape {
   return { ...shape, points: shape.points.map(({ x, y }) => ({ x: x + by.x, y: y + by.y })) };
 }
 
-function pictureFile({ data }: CanvasFillResponse): File {
+function pictureFile(data: string): File {
   return new File([Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0))], "fill.png", { type: "image/png" });
 }
 
@@ -429,7 +431,8 @@ export function createCanvasFill(
     landing = true;
     try {
       const added = await view.land({
-        picture: pictureFile(made),
+        picture: pictureFile(made.data),
+        mask: made.mask === undefined ? undefined : pictureFile(made.mask),
         name: fillName(ask.prompt),
         place: { ...made.place, x: made.place.x + by.x, y: made.place.y + by.y },
         above: ask.above,

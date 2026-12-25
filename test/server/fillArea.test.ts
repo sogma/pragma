@@ -8,6 +8,7 @@ import {
   type FillWindow,
   fillGround,
   fillWindow,
+  layerAlpha,
   maskPixels,
   sentPixels,
 } from "../../src/server/fillArea.ts";
@@ -161,9 +162,11 @@ describe("the layer cut from what a model made", () => {
   const area = rectangle(80, 80, 40, 40);
   const covered = areaCoverage(area, whole(size, size));
   const red = flat(size, size, [200, 10, 10, 255]);
+  const solid = new Uint8Array(size * size).fill(255);
+  const clear = new Uint8Array(size * size);
 
   it("is solid past the area, then fades out before the picture's end", () => {
-    const layer = cutLayer(red, covered, new Uint8Array(size * size).fill(255), whole(size, size));
+    const layer = cutLayer(red, layerAlpha(covered, solid, whole(size, size)), whole(size, size));
     if (!layer) throw new Error("no layer");
     const { pixels, place } = layer;
     expect({ width: pixels.width, height: pixels.height }).toEqual({ width: place.width, height: place.height });
@@ -180,7 +183,7 @@ describe("the layer cut from what a model made", () => {
   });
 
   it("ends at the area where nothing lies beneath, leaving no gray around it", () => {
-    const layer = cutLayer(red, covered, new Uint8Array(size * size), whole(size, size));
+    const layer = cutLayer(red, layerAlpha(covered, clear, whole(size, size)), whole(size, size));
     expect(layer?.place).toEqual(box(80, 80, 40, 40));
     expect(layer?.pixels.data.every((value, i) => i % 4 !== 3 || value === 255)).toBe(true);
   });
@@ -188,7 +191,11 @@ describe("the layer cut from what a model made", () => {
   it("keeps a larger picture's pixels and gives the canvas's own box", () => {
     const window = { ...canvas(100, 100), sent: { width: 600, height: 600 } };
     const covered = areaCoverage(rectangle(40, 40, 20, 20), window);
-    const layer = cutLayer(flat(600, 600, [1, 2, 3, 255]), covered, new Uint8Array(360_000), window);
+    const layer = cutLayer(
+      flat(600, 600, [1, 2, 3, 255]),
+      layerAlpha(covered, new Uint8Array(360_000), window),
+      window,
+    );
     expect(layer?.place).toEqual(box(40, 40, 20, 20));
     expect(layer?.pixels).toMatchObject({ width: 120, height: 120 });
   });
@@ -196,8 +203,18 @@ describe("the layer cut from what a model made", () => {
   it("places a window's layer on the canvas, not on the window", () => {
     const window = { ...box(1000, 2000, size, size), sent: { width: size, height: size } };
     const covered = areaCoverage(rectangle(1080, 2080, 40, 40), window);
-    const layer = cutLayer(red, covered, new Uint8Array(size * size), window);
+    const layer = cutLayer(red, layerAlpha(covered, clear, window), window);
     expect(layer?.place).toEqual(box(1080, 2080, 40, 40));
+    expect(layer).not.toHaveProperty("mask");
+  });
+
+  it("cuts a mask's picture to the same box, in opaque grays", () => {
+    const shown = new Uint8Array(size * size);
+    shown[90 * size + 85] = 200;
+    const layer = cutLayer(red, layerAlpha(covered, clear, whole(size, size)), whole(size, size), shown);
+    expect(layer?.mask).toMatchObject({ width: 40, height: 40 });
+    const at = (10 * 40 + 5) * 4;
+    expect([...(layer?.mask?.data.subarray(at, at + 8) ?? [])]).toEqual([200, 200, 200, 255, 0, 0, 0, 255]);
   });
 });
 

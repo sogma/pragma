@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Generative fill on an open canvas: an area selected, a prompt asked, and
 // the layer that lands, with what the Tools tab lists meanwhile.
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import type { CanvasFileResponse, ImageModelsResponse } from "../../../../src/protocol/api.ts";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { CanvasFileResponse, CanvasFillResponse, ImageModelsResponse } from "../../../../src/protocol/api.ts";
 import {
   type CanvasGroup,
   type CanvasImageLayer,
@@ -12,6 +12,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { fillName } from "../../../../web/canvasFill.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { paintedImage, readPixels } from "../../../../web/lib/paint.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -28,6 +29,13 @@ vi.mock("../../../../web/lib/panZoom.ts", () => ({
     panAnywhere: vi.fn(),
     destroy: vi.fn(),
   }),
+}));
+
+// jsdom decodes no picture: a mask's file reads as white but for its corner.
+const readPictureFile = vi.hoisted(() => vi.fn());
+vi.mock("../../../../web/lib/paintedCanvas.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../web/lib/paintedCanvas.ts")>()),
+  readPictureFile,
 }));
 
 globalThis.ResizeObserver ??= class {
@@ -175,8 +183,8 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
         [...row.querySelectorAll(".flow-jobs-text > span")].map((each) => each.textContent),
       ),
     ]);
-  const lands = async () => {
-    answer().resolve(MADE);
+  const lands = async (made: CanvasFillResponse = MADE) => {
+    answer().resolve(made);
     await vi.waitFor(() => expect(tools.querySelector(".is-saved")).not.toBeNull());
   };
   // The layers as last written, whichever way it was.
@@ -189,7 +197,18 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
 
 const shown = (element: HTMLElement) => !element.hidden;
 
-afterEach(() => vi.useRealTimers());
+beforeEach(() => {
+  // jsdom has no 2D context and no object URLs, which a mask's picture asks for.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  let urls = 0;
+  URL.createObjectURL = () => `blob:fill-${++urls}`;
+  URL.revokeObjectURL = () => undefined;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("asking for a fill", () => {
   it("offers its button once a selection is finished, and never opens by itself", async () => {
@@ -438,6 +457,51 @@ describe("a finished fill", () => {
       ["grade", false],
       ["sky", false],
     ]);
+  });
+
+  it("lands with its mask over its own box, both in one save and one Undo step", async () => {
+    const { width, height } = PLACE;
+    const pixels = new Uint32Array(width * height).fill(0xffffffff);
+    pixels[0] = 0xff000000;
+    readPictureFile.mockResolvedValueOnce(paintedImage(pixels, width, height));
+    const { pane, deps, start, lands, layers, find } = await setup();
+    await start();
+    await lands({ ...MADE, mask: btoa("mask") });
+    const [layer] = layers();
+    expect(layer).toMatchObject({ name: PROMPT, src: "poster.canvas/1.png", mask: PLACE });
+    expect(layer.mask?.src).toMatch(/^poster\.canvas\/[0-9a-f]{32}\.png$/);
+    expect(deps.writeImport).toHaveBeenCalledOnce();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    const held = deps.painted.of(layer.mask?.src ?? "");
+    expect(held && [...readPixels(held, { left: 0, top: 0, right: 2, bottom: 1 })]).toEqual([0xff000000, 0xffffffff]);
+    // The layer is what is picked, and its mask is beside it in the row.
+    const row = pane.controls?.querySelector('[aria-selected="true"]');
+    expect(row?.querySelector(".canvas-layer-name")?.textContent).toBe(PROMPT);
+    expect(row?.querySelector(".canvas-layer-mask")?.getAttribute("aria-pressed")).toBe("false");
+    find(".canvas-stage").focus();
+    pane.keyEdit("undo");
+    expect(layers().map(({ name }) => name)).toEqual(["grade", "sky"]);
+  });
+
+  it("lands whole when its mask can't be read", async () => {
+    readPictureFile.mockRejectedValueOnce(new Error("no"));
+    const { start, lands, layers } = await setup();
+    await start();
+    await lands({ ...MADE, mask: btoa("mask") });
+    expect(layers()[0]).toMatchObject({ name: PROMPT, src: "poster.canvas/1.png" });
+    expect(layers()[0].mask).toBeUndefined();
+  });
+
+  it("leaves a mask picked elsewhere picked", async () => {
+    const mask = { src: "poster.canvas/shown.png", x: 0, y: 0, width: 400, height: 300 };
+    const { pane, start, find, lands, names } = await setup(page([image("grade", { mask }), image("sky")]));
+    await start();
+    find(".canvas-fill-close").click();
+    pane.controls?.querySelector<HTMLElement>(".canvas-layer-mask")?.click();
+    await lands();
+    expect(names()).toEqual([PROMPT, "grade", "sky"]);
+    const picked = pane.controls?.querySelector('.canvas-layer-mask[aria-pressed="true"]');
+    expect(picked?.closest(".canvas-layer-row")?.querySelector(".canvas-layer-name")?.textContent).toBe("grade");
   });
 
   it("pictures its row and names it as its layer, though the save is announced meanwhile", async () => {
