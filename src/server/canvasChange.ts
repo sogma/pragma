@@ -31,7 +31,9 @@ export const CANVAS_GUIDE =
   '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
   'as `data-filter="grayscale(100%)"`, over everything beneath it. The user locks a layer with `data-lock="locked"` ' +
   "to hold it: leave one, and everything in a locked group, exactly as it is, and if the request needs it changed, " +
-  "ask them to unlock it. The list's `data-width` and `data-height` are " +
+  "ask them to unlock it. A layer's `data-mask` names a picture that hides part of it, and `data-mask-box` (`x y " +
+  "width height`, whole pixels of the canvas) is the mask's own place: move it with the layer, unless " +
+  "`data-mask-link` is `unlinked`. The list's `data-width` and `data-height` are " +
   "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
   "section; an attribute it doesn't define is refused.";
 

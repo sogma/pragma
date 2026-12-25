@@ -78,30 +78,32 @@ export interface LutStage {
 
 let serial = 0;
 
-// A copy's backdrop filter draws only an SVG filter inside the copy, and an
-// id the page holds twice names the first: each copy's filters take ids of
-// their own, and its layers' styles name those. A style set through the DOM
+// A copy draws only the SVG masks and, behind a backdrop filter, the filters
+// inside it, and an id the page holds twice names the first: each copy's take
+// ids of their own, and what names them follows. A style set through the DOM
 // is written back by the browser in double quotes, so either quote, or none,
 // names one.
-function ownFilters(root: Element): void {
+function ownIds(root: Element): void {
   const renamed = new Map<string, string>();
-  for (const filter of root.querySelectorAll("filter[id]")) {
-    if (filter.closest("[drawable]") !== root) continue;
-    const id = `${filter.id}-${++serial}`;
-    renamed.set(filter.id, id);
-    filter.id = id;
+  for (const each of root.querySelectorAll("filter[id], mask[id]")) {
+    if (each.closest("[drawable]") !== root) continue;
+    const id = `${each.id}-${++serial}`;
+    renamed.set(each.id, id);
+    each.id = id;
   }
   if (!renamed.size) return;
-  for (const element of root.querySelectorAll("[style*='url(']")) {
-    if (element.closest("[drawable]") !== root) continue;
-    const style = element.getAttribute("style") ?? "";
-    element.setAttribute(
-      "style",
-      style.replace(/url\((['"]?)#([^'")]+)\1\)/g, (whole, _quote: string, id: string) => {
-        const next = renamed.get(id);
-        return next ? `url('#${next}')` : whole;
-      }),
-    );
+  for (const name of ["style", "filter"]) {
+    for (const element of root.querySelectorAll(`[${name}*='url(']`)) {
+      if (element.closest("[drawable]") !== root) continue;
+      const value = element.getAttribute(name) ?? "";
+      element.setAttribute(
+        name,
+        value.replace(/url\((['"]?)#([^'")]+)\1\)/g, (whole, _quote: string, id: string) => {
+          const next = renamed.get(id);
+          return next ? `url('#${next}')` : whole;
+        }),
+      );
+    }
   }
 }
 
@@ -147,7 +149,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   function mount(canvas: PaintedCanvas, root: HTMLElement): void {
     root.setAttribute("drawable", "");
     root.inert = true;
-    for (const drawn of [root, ...root.querySelectorAll("[drawable]")]) ownFilters(drawn);
+    for (const drawn of [root, ...root.querySelectorAll("[drawable]")]) ownIds(drawn);
     canvas.replaceChildren(root);
     for (const copy of root.querySelectorAll<PaintedCanvas>("canvas.canvas-lut")) watch(copy);
   }

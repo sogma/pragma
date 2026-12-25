@@ -823,7 +823,14 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
 
   const layerMenu = page.getByRole("menu", { name: "Layer" });
   await rows.first().click({ button: "right" });
-  await expect(layerMenu.getByRole("menuitem")).toHaveText(["Rename…", "Color…", "Duplicate", "Lock", "Delete"]);
+  await expect(layerMenu.getByRole("menuitem")).toHaveText([
+    "Rename…",
+    "Color…",
+    "Duplicate",
+    "Lock",
+    "Add Mask",
+    "Delete",
+  ]);
   await menu("Rename…").click();
   const field = page.locator("#inspector-controls .canvas-layer-rename");
   await expect(field).toBeFocused();
@@ -1347,6 +1354,157 @@ test("paints on a dropped photo itself, as a new file, and brings the photo back
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toContain(src);
   expect(await readFile(path.join(root, folder, "projects", src))).toEqual(photo);
+});
+
+test("adds a mask from a layer's menu, hides part of the layer with the Eraser, and the editor, the file from disk, the download and the PNG agree", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.addInitScript(() => {
+    const hard = { size: 8, hardness: 100, opacity: 100, pressure: true };
+    localStorage.setItem("pragma:canvas-eraser", JSON.stringify(hard));
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await controlsTab(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const files = () => readdir(path.join(root, folder, "projects/poster.canvas")).catch(() => []);
+  const maskSrc = async () => parseCanvasFile(await text())?.layers[1]?.mask?.src;
+
+  await rows.nth(1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add Mask" }).click();
+  await expect(rows.nth(1).locator(".canvas-layer-mask")).toHaveClass(/picked/);
+  await expect(page.locator(".editor-statusbar-wordcount").first()).toHaveText("Drag to hide parts of “Side”");
+  await expect.poll(maskSrc).toBeTruthy();
+  const added = (await maskSrc()) as string;
+
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  await page.mouse.move(at.x + 2 * zoom, at.y + 30 * zoom);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 18 * zoom, at.y + 30 * zoom, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(maskSrc).not.toBe(added);
+  const erased = (await maskSrc()) as string;
+  expect((await files()).sort()).toEqual(["_manifest.json", path.basename(erased)].sort());
+
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(maskSrc).toBe(added);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  expect(await files()).toEqual([]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(maskSrc).toBe(erased);
+
+  const drawn = [
+    [10.5 / 20, 30.5 / 40],
+    [10.5 / 20, 37.5 / 40],
+    [10.5 / 20, 2.5 / 40],
+  ] as const;
+  const wanted: Rgb[] = [[255, 255, 255], BLUE, RED];
+  await page.keyboard.press("v");
+  await page.mouse.move(at.x - 60, at.y);
+  const file = path.join(root, ...canvasPath.split("/"));
+  // What the mask hides is clear: white in each of the pages it is drawn on.
+  const flat = async (png: Buffer) => sample(await sharp(png).flatten({ background: "#ffffff" }).toBuffer(), drawn);
+  expectNear(await flat(await (await request.get(pictureUrl(canvasPath))).body()), wanted, "the PNG");
+  expectNear(await fromDisk(page, file, drawn), wanted, "the file from disk");
+  const download = await request.get(`/api/file/download?path=${encodeURIComponent(canvasPath)}`);
+  const downloaded = testInfo.outputPath("poster.canvas.html");
+  await writeFile(downloaded, await download.body());
+  expectNear(await fromDisk(page, downloaded, drawn), wanted, "the self-contained download");
+  await page.reload();
+  const [, ...shown] = await inEditor(page, canvasPath, drawn);
+  expectNear(shown, wanted.slice(1), "the reopened editor");
+});
+
+test("draws masks alike in the editor, from disk and as its PNG, on every kind of layer and under a LUT file's look", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/masks.canvas.html`;
+  // Shows the left half of a cell and hides the right.
+  const half = await sharp({ create: { width: CELL, height: CELL, channels: 3, background: "#000000" } })
+    .composite([{ input: await solid("#ffffff", CELL / 2, CELL), left: 0, top: 0 }])
+    .png()
+    .toBuffer();
+  await put(root, `${folder}/half.png`, half);
+  await put(root, `${folder}/red.png`, await solid("#ff0000", CELL, CELL));
+  await put(
+    root,
+    `${folder}/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  const GREEN: Rgb = [0, 255, 0];
+  const mask = (cell: number, fields: object = {}) => ({
+    mask: { src: "half.png", x: cell * CELL, y: 0, width: CELL, height: CELL, ...fields },
+  });
+  const red = (cell: number, fields: object = {}) =>
+    ({ name: `Red ${cell}`, src: "red.png", x: cell * CELL, y: 0, opacity: 1, ...fields }) as CanvasLayer;
+  const square = (cell: number, fields: object = {}) =>
+    ({
+      ...{ kind: "shape", shape: "rectangle", name: `Square ${cell}`, x: cell * CELL, y: 0 },
+      ...{ width: CELL, height: CELL, color: "#ff0000", opacity: 1, ...fields },
+    }) as CanvasLayer;
+  const group = (cell: number, layers: CanvasLayer[], fields: object = {}) =>
+    ({ kind: "group", name: `Group ${cell}`, opacity: 1, isolation: "isolate", layers, ...fields }) as CanvasLayer;
+  const look = (fields: object) => ({ kind: "adjustment", name: "Look", opacity: 1, ...fields }) as CanvasLayer;
+  const cells: [name: string, layer: CanvasLayer, shown: Rgb, hidden: Rgb][] = [
+    ["an image", red(0, mask(0)), RED, GREEN],
+    ["a shape", square(1, mask(1)), RED, GREEN],
+    ["a group", group(2, [red(2)], mask(2)), RED, GREEN],
+    ["a passed-through group", group(3, [red(3)], { isolation: "pass-through", ...mask(3) }), RED, GREEN],
+    ["a half-open mask", red(4, mask(4, { opacity: 0.5 })), RED, [128, 128, 0]],
+    ["a turned mask", red(5, mask(5, { rotation: 180 })), GREEN, RED],
+    ["a mask switched off", red(6, mask(6, { hidden: true })), RED, RED],
+    ["a mask whose picture is gone", red(7, mask(7, { src: "gone.png" })), GREEN, GREEN],
+    ["a turned layer", red(8, { rotation: 90, ...mask(8) }), RED, GREEN],
+    ["an adjustment", group(9, [look({ filter: "solid-color", color: "#0000ff", ...mask(9) }), red(9)]), BLUE, RED],
+    [
+      "a look over a masked layer",
+      group(10, [look({ filter: "lut", lut: "invert.cube" }), red(10, mask(10))]),
+      [0, 255, 255],
+      GREEN,
+    ],
+    [
+      "a masked look",
+      group(11, [look({ filter: "lut", lut: "invert.cube", ...mask(11) }), red(11)]),
+      [0, 255, 255],
+      RED,
+    ],
+  ];
+  const green = square(0, { name: "Ground", width: CELL * cells.length, color: "#00ff00" });
+  const layers = [...cells.map(([, layer]) => layer), green];
+  await put(root, canvasPath, newCanvasHtml({ width: CELL * cells.length, height: CELL, layers }, canvasPath));
+  const points = cells.flatMap((_, cell) => [0.25, 0.75].map((part) => [(cell + part) / cells.length, 0.5] as const));
+  const far = (seen: readonly Rgb[], count = cells.length) =>
+    cells.slice(0, count).flatMap(([name, , ...wanted], cell) =>
+      wanted.flatMap((color, side) => {
+        const drawn = seen[cell * 2 + side];
+        return color.some((channel, at) => Math.abs(channel - drawn[at]) > 3)
+          ? [`${name}, ${side ? "right" : "left"}: ${drawn.join()} for ${color.join()}`]
+          : [];
+      }),
+    );
+  expect(far(await asPng(request, canvasPath, points)), "the PNG").toEqual([]);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, points, layers.length);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect.poll(async () => far(await sample(await box.screenshot(), points)), { timeout: 10_000 }).toEqual([]);
+  // A browser opening the file draws no LUT file's look.
+  const file = path.join(root, ...canvasPath.split("/"));
+  expect(far(await fromDisk(page, file, points), cells.length - 2), "the file from disk").toEqual([]);
 });
 
 test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({

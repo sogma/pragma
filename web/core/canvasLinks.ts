@@ -1,6 +1,6 @@
 // The files a canvas draws from outside itself, for its Links tab: every
-// image, font and LUT file its layers name. An image the canvas owns is part
-// of the canvas, so it is no link.
+// image, mask, font and LUT file its layers name. An image or a mask the
+// canvas owns is part of the canvas, so it is no link.
 import type { CanvasLayerFont, CanvasLayerImage, CanvasLayerLut } from "../../src/protocol/api.ts";
 import type { AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { isLutFile } from "../../src/protocol/types.ts";
@@ -28,17 +28,19 @@ interface NamedFile extends FileUse {
 }
 
 function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts }: CanvasFiles): NamedFile[] {
+  const pictureOf = (src: string): NamedFile[] =>
+    images[src]?.owned ? [] : [{ at, written: src, path: images[src]?.path }];
   const lutOf = (look: AdjustmentLook, adjust?: number): NamedFile[] =>
     look.filter === "lut" && isLutFile(look.lut) ? [{ at, adjust, written: look.lut, path: luts[look.lut]?.path }] : [];
-  if (layer.kind === "adjustment") return lutOf(layer);
-  if (layer.kind === "gradient") return [];
-  const own = (layer.adjustments ?? []).flatMap(lutOf);
+  const mask = layer.mask ? pictureOf(layer.mask.src) : [];
+  if (layer.kind === "adjustment") return [...lutOf(layer), ...mask];
+  if (layer.kind === "gradient") return mask;
+  const own = [...(layer.adjustments ?? []).flatMap(lutOf), ...mask];
   if (layer.kind === "text") {
     return layer.font ? [{ at, written: layer.font, path: fonts[layer.font]?.path }, ...own] : own;
   }
   if (layer.kind === "shape" || layer.kind === "group") return own;
-  const image = images[layer.src];
-  return image?.owned ? own : [{ at, written: layer.src, path: image?.path }, ...own];
+  return [...pictureOf(layer.src), ...own];
 }
 
 /** Each file once, however its paths are written, counted where more than

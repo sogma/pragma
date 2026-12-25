@@ -41,15 +41,16 @@ export interface CanvasExportDeps {
   namesIn(folder: string): Promise<string[]>;
 }
 
-/** A layer the picture leaves out: its image or LUT file missing, its LUT
- * file unreadable, or one this host can't draw. */
+/** A layer the picture leaves out: its image, its mask or its LUT file
+ * missing, its LUT file unreadable, or one this host can't draw. */
 export interface LeftOutLayer {
   name: string;
-  why: "missing" | "missing LUT" | "unreadable LUT" | "undrawn";
+  why: "missing" | "missing mask" | "missing LUT" | "unreadable LUT" | "undrawn";
 }
 
 const LEFT_OUT_BECAUSE: Record<LeftOutLayer["why"], string> = {
   missing: "its image isn't in the space",
+  "missing mask": "its mask isn't in the space",
   "missing LUT": "its LUT file isn't in the space",
   "unreadable LUT": "its LUT file can't be read",
   undrawn: "Pragma can't draw it",

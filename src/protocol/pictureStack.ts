@@ -50,6 +50,23 @@ export interface VectorPicture {
   data: Uint8Array;
 }
 
+/** What hides part of a layer once its changes and its blur are drawn, before
+ * its other effects: the picture's luminance times its alpha in the box at
+ * `x`, `y`, turned about its center, running on past the box as its outermost
+ * pixels, blurred by `blur`, a Gaussian's standard deviation. White shows the
+ * layer and black hides it by `opacity`. Without a picture it is all black. */
+export interface StackMask {
+  picture?: Picture | VectorPicture;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Clockwise degrees. */
+  rotation?: number;
+  blur: number;
+  opacity: number;
+}
+
 /** A picture in a stack, drawn at `width` × `height`, or its own size
  * without them, with its top left corner at `x`, `y` in the stack's pixels,
  * at `opacity` from 0 to 1. A vector picture always has a size. */
@@ -69,6 +86,7 @@ export interface StackImage {
   blend?: BlendMode;
   /** The layer's own colors changed, each in turn, before its effects. */
   changes?: readonly ColorChange[];
+  mask?: StackMask;
   effects?: Effects;
 }
 
@@ -100,6 +118,8 @@ export interface StackText {
   blend?: BlendMode;
   /** A stroke drawn along the outlines changes color with the text. */
   changes?: readonly ColorChange[];
+  /** Hides a stroke along the outlines with the text. */
+  mask?: StackMask;
   /** A stroke outside or centered follows the glyphs' outlines. */
   effects?: Effects;
 }
@@ -121,6 +141,8 @@ export interface StackShape extends CanvasShape {
   blend?: BlendMode;
   /** The stroke changes color with the shape. */
   changes?: readonly ColorChange[];
+  /** Hides the stroke with the shape. */
+  mask?: StackMask;
   /** A stroke follows the shape's outline. */
   effects?: Effects;
 }
@@ -134,6 +156,8 @@ export interface StackGroup {
   blend?: BlendMode;
   /** Changes apply to the group as a whole before its effects. */
   changes?: readonly ColorChange[];
+  /** Hides part of the group as a whole, which is isolated. */
+  mask?: StackMask;
   effects?: Effects;
   /** Top first. */
   layers: readonly StackLayer[];
@@ -146,6 +170,8 @@ export interface StackAdjustment {
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
+  /** Where the adjustment applies. */
+  mask?: StackMask;
 }
 
 export type StackLayer = StackImage | StackText | StackShape | StackGroup | StackAdjustment;

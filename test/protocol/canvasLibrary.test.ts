@@ -36,6 +36,7 @@ const assets = () => ({
   image: vi.fn<CanvasAssets["image"]>(),
   fonts: vi.fn<CanvasAssets["fonts"]>(),
   lut: vi.fn<CanvasAssets["lut"]>(),
+  mask: vi.fn<CanvasAssets["mask"]>(),
 });
 const photo = { id: "photo", name: "Photo" };
 
@@ -182,6 +183,34 @@ describe("a host preparing a canvas", () => {
       await expect(compileCanvas(prepareCanvas(canvas(layer), path), host)).rejects.toThrow(/too large/);
     }
     expect(data).not.toHaveBeenCalled();
+  });
+
+  it("asks for each shown mask, and draws one that isn't there without a picture", async () => {
+    const mask = { src: "hide.png", x: 5, y: 6, width: 30, height: 20, softness: 9, opacity: 0.5 };
+    const text = { kind: "text", text: "Hi", size: 20, lineHeight: 1, color: "#000000", align: "left" } as const;
+    const off = { ...text, name: "Off", opacity: 1, x: 0, y: 0, mask: { ...mask, hidden: true } };
+    const source = canvas({ ...image, mask }, off, {
+      kind: "adjustment",
+      name: "Invert",
+      opacity: 1,
+      filter: "invert",
+      amount: 100,
+      mask: { ...mask, src: "gone.png" },
+    });
+    const prepared = prepareCanvas(source, path);
+    expect(canvasSources(prepared).masks.map(({ mask, drawn }) => [mask.src, drawn])).toEqual([
+      ["hide.png", true],
+      ["hide.png", false],
+      ["gone.png", true],
+    ]);
+    const host = assets();
+    host.image.mockResolvedValue({ mediaType: "image/png", data: new Uint8Array() });
+    host.fonts.mockResolvedValue([]);
+    const picture = { mediaType: "image/png" as const, data: new Uint8Array([7]) };
+    host.mask.mockImplementation(async ({ src }) => (src === "hide.png" ? picture : undefined));
+    const box = { x: 5, y: 6, width: 30, height: 20, blur: 4.5, opacity: 0.5 };
+    const { layers } = await compileCanvas(prepared, host);
+    expect(layers.map((layer) => layer.mask)).toEqual([{ ...box, picture }, undefined, box]);
   });
 
   it("refuses an ambiguous pin, the wrong kind or an invalid image before the host reads a file", () => {

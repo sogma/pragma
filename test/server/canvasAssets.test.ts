@@ -336,6 +336,26 @@ describe("painted images", () => {
     expect(bytes(painted(second))).toEqual(two);
   });
 
+  it("keeps a layer's mask as it keeps an image, on a layer that has none of its own too", async () => {
+    const invert = { kind: "adjustment", name: "Invert", filter: "invert", amount: 100, opacity: 1 } as const;
+    const mask = { src: painted(first), x: 0, y: 0, width: 4, height: 4 };
+    const written = newCanvasHtml({ width: 20, height: 12, layers: [{ ...invert, mask }] }, owner);
+    const masked = (name: string) => written.replaceAll(painted(first), painted(name));
+    const [one, two] = [await png("#000000"), await png("#ffffff")];
+    await send(first, one);
+    await send(second, two);
+    expect((await save(masked(first), { canvasPixels: [first] })).status).toBe(200);
+    expect((await save(masked(second), { canvasPixels: [second] })).status).toBe(200);
+    expect(readdirSync(place(folder)).sort()).toEqual(["_manifest.json", second]);
+    const read = await app.request(`/api/file?path=${encodeURIComponent(owner)}`);
+    expect(Object.keys((await read.json()).images)).toEqual([painted(second)]);
+    // Undo, though History is off and no image names the file.
+    expect((await save(masked(first))).status).toBe(200);
+    expect(bytes(painted(first))).toEqual(one);
+    expect((await save(initial)).status).toBe(200);
+    expect(existsSync(place(folder))).toBe(false);
+  });
+
   it("refuses a save whose image never came, as a failure to try again", async () => {
     const refused = await save(layered(painted(first)), { canvasPixels: [first] });
     expect(refused.status).toBe(400);

@@ -17,6 +17,13 @@ interface Ink {
   size: number;
 }
 
+/** The element with the layer's box, and what in it holds the glyphs: the
+ * element itself, or a mask's inner box. */
+export interface InkPlace {
+  item: HTMLElement;
+  content: HTMLElement;
+}
+
 interface Drawing {
   item: HTMLElement;
   key: string;
@@ -29,7 +36,7 @@ interface Drawing {
 
 // A corner drag scales the existing paths immediately. The final size
 // gets fresh outlines since variable fonts can change with optical size.
-function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTextSetting): VignetteFrame {
+function place({ item, content }: InkPlace, { image, layout, size }: Ink, layer: CanvasTextSetting): VignetteFrame {
   const scale = layer.size / size;
   item.style.width = `${layer.width ?? layout.boxWidth * scale}px`;
   item.style.height = `${layout.boxHeight * scale}px`;
@@ -37,7 +44,7 @@ function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTex
   image.style.top = `${layout.top * scale}px`;
   image.style.width = `${layout.width * scale}px`;
   image.style.height = `${layout.height * scale}px`;
-  if (image.parentElement !== item) item.replaceChildren(image);
+  if (image.parentElement !== content) content.replaceChildren(image);
   const { x, y, width, height } = layout.frame;
   return { x: x * scale, y: y * scale, width: width * scale, height: height * scale };
 }
@@ -84,12 +91,12 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     if (!pending()) settled();
   }
 
-  /** Draws the layer's glyphs in `item`, or its text while they load. The
+  /** Draws the layer's glyphs in its place, or its text while they load. The
    * glyphs' picture has blank margins a browser counts as painted, so the box
    * a vignette fills comes back with them. */
   function draw(
     id: string,
-    item: HTMLElement,
+    at: InkPlace,
     path: string,
     layer: CanvasTextSetting,
     file: CanvasLayerFont | undefined,
@@ -108,6 +115,7 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     };
     const signature = JSON.stringify([path, file?.path, file?.version, style, width === undefined]);
     const key = `${size}/${width}/${signature}`;
+    const { item, content } = at;
     let drawing = drawings.get(id);
     if (drawing?.key !== key) {
       const old = drawing?.style === signature ? drawing.ink : undefined;
@@ -124,8 +132,8 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
       }
     }
     drawing.item = item;
-    if (drawing.ink) return place(item, drawing.ink, layer);
-    item.textContent = text;
+    if (drawing.ink) return place(at, drawing.ink, layer);
+    content.textContent = text;
     return undefined;
   }
 

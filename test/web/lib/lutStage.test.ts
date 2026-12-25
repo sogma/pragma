@@ -85,6 +85,20 @@ describe("sampling the input to an adjustment", () => {
     stage.dispose();
   });
 
+  it("gives a copy's masks ids of their own, what softens them too", async () => {
+    undo = drawingBrowser(false);
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    const root = document.createElement("ol");
+    root.innerHTML = `<li style="mask: url(&quot;#m&quot;)"></li><svg><filter id="m-soft"></filter><mask id="m"><g filter="url(#m-soft)"></g></mask></svg>`;
+    stage.sampler(vi.fn())?.draw(root, 10, 10);
+    const [mask, soft] = ["mask", "filter"].map((name) => root.querySelector(name)?.id);
+    expect([mask, soft]).not.toEqual(["m", "m-soft"]);
+    expect(root.querySelector("li")?.getAttribute("style")).toBe(`mask: url('#${mask}')`);
+    expect(root.querySelector("g")?.getAttribute("filter")).toBe(`url('#${soft}')`);
+    stage.dispose();
+  });
+
   it("reads one pixel at the copy's full size, and none before the copy has painted", async () => {
     undo = drawingBrowser(false);
     const { createLutStage } = await import("../../../web/lib/lutStage.ts");

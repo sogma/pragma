@@ -219,6 +219,30 @@ describe("a canvas change merged with the live canvas", () => {
     expect(kept).toEqual([]);
   });
 
+  it("moves every mask with an infinite canvas's refit, and takes one a change adds as one value", () => {
+    const mask = { src: "hide.png", x: 0, y: 0, width: 10, height: 10 };
+    const look = { kind: "adjustment", id: "look", name: "Look", opacity: 1, filter: "invert", amount: 100 } as const;
+    const at = (x: number, y: number) =>
+      canvas(
+        [title, birds, look].map((layer) => ({
+          ...layer,
+          ...("x" in layer ? { x, y } : {}),
+          mask: { ...mask, x, y },
+        })) as CanvasLayer[],
+        { infinite: true },
+      );
+    expect(compareCanvases(at(0, 0), at(40, 5)).changes).toEqual([]);
+    const theirs = canvas(
+      at(0, 0).layers.map((layer) => ({ ...layer, mask: { ...mask, softness: 8 } })) as CanvasLayer[],
+      { infinite: true },
+    );
+    const merged = mergeCanvasChange(at(0, 0), theirs, at(40, 5));
+    expect(merged.canvas.layers.map((layer) => layer.mask)).toEqual(
+      [0, 1, 2].map(() => ({ ...mask, x: 40, y: 5, softness: 8 })),
+    );
+    expect(merged.changes.map((change) => "keys" in change && change.keys)).toEqual([["mask"], ["mask"], ["mask"]]);
+  });
+
   // A generator of its own, so a failure repeats.
   it("gives the change itself when nothing else changed, whatever it did", () => {
     let seed = 7;

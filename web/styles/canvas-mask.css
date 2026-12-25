@@ -1,0 +1,155 @@
+/* A layer's mask on a canvas: its thumbnail and chain in the Layers list and
+   its settings (web/lib/canvasMaskControls.ts), and over the stage its tint
+   (web/lib/canvasMaskDrawing.ts) and the box a drag moves it by. */
+
+/* What the stage's styles name. Never `display: none`, which takes the masks
+   away with it. */
+.canvas-masks {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* The boxes a masked layer draws in have the file's own box model, on the
+   stage and in each copy of it: the outer one's padding is taken back by its
+   margin, and an image stands on no line of text. */
+[data-role="layers"] [data-role="mask"],
+[data-role="layers"] [data-role="mask"] > div {
+  box-sizing: content-box;
+}
+
+[data-role="layers"] [data-role="mask"] > div > img {
+  display: block;
+  max-width: none;
+}
+
+/* A text layer's glyphs are placed over its box, which nothing fills. */
+[data-role="layers"] li[data-kind="text"] > [data-role="mask"],
+[data-role="layers"] li[data-kind="text"] > [data-role="mask"] > div {
+  height: 100%;
+}
+
+.canvas-mask-tint {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.canvas-mask-tint-sheet {
+  position: absolute;
+  overflow: hidden;
+  opacity: 0.5;
+  fill: var(--canvas-mask-tint);
+}
+
+/* A mask moved apart from its layer is dragged by its own box, clear or not.
+   The outline around it takes the press. */
+.canvas-selection.moves-mask {
+  pointer-events: auto;
+  cursor: move;
+}
+
+/* ---- The Layers list ---- */
+
+.canvas-layer-mask {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.canvas-layer-mask .canvas-layer-thumb-canvas {
+  background: none;
+}
+
+.canvas-mask-drawing,
+.canvas-mask-off {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Over the picture, whose own edge the miniature's ring is drawn under. */
+.canvas-layer-mask .canvas-layer-thumb-canvas::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+.canvas-mask-off {
+  z-index: 1;
+  fill: none;
+  stroke: white;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.canvas-mask-off > path + path {
+  stroke: var(--canvas-mask-slash);
+  stroke-width: 2;
+}
+
+/* Whichever of a layer's two thumbnails is picked: what a tool, the settings
+   and a drag act on. Its own box, as a folder's glyph is no miniature. */
+.canvas-layer-thumb.picked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(100% * min(1, var(--canvas-ratio, 1)));
+  height: calc(100% * min(1, 1 / var(--canvas-ratio, 1)));
+  border-radius: var(--control-radius);
+  box-shadow:
+    0 0 0 1px var(--canvas-row-fill),
+    0 0 0 3px var(--color-accent);
+  pointer-events: none;
+}
+
+/* It stands in the row's gaps on both sides, so the two thumbnails are a
+   pair with the chain between them. */
+.canvas-mask-chain,
+.canvas-mask-gap {
+  flex: none;
+  width: 14px;
+  height: 24px;
+  margin: 0 -6px;
+}
+
+.canvas-mask-chain {
+  color: var(--text-secondary);
+}
+
+.canvas-mask-chain-glyph {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-link) center / contain no-repeat;
+  transform: rotate(-45deg);
+}
+
+.canvas-mask-chain[aria-pressed="false"]:not(:hover, :focus-visible) {
+  opacity: 0;
+}
+
+.canvas-layers-tint-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-mask) center / contain no-repeat;
+}
+
+/* ---- The settings ---- */
+
+.canvas-mask-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-mask-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}

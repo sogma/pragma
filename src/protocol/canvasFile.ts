@@ -11,6 +11,17 @@ import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { gradientText, type LayerGradient, parseGradient } from "./canvasGradient.ts";
 import {
+  type DrawnMask,
+  drawMask,
+  type LayerMask,
+  MASK_ATTRIBUTES,
+  type MaskPicture,
+  maskValues,
+  readMask,
+  type ShownArea,
+  shownMask,
+} from "./canvasMask.ts";
+import {
   type CanvasShape,
   SHAPE_DEFAULTS,
   SHAPE_LIMITS,
@@ -69,6 +80,8 @@ interface LayerFields {
   locked?: boolean;
   /** A lowercase `#rrggbb` an editor marks the layer with. It draws nothing. */
   labelColor?: string;
+  /** What hides part of the layer. */
+  mask?: LayerMask;
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
@@ -446,6 +459,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-outer-glow",
   "data-shadow",
   "data-adjust",
+  ...MASK_ATTRIBUTES,
 ]);
 const TEXT_ATTRIBUTES = new Set([
   "data-id",
@@ -473,6 +487,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-outer-glow",
   "data-shadow",
   "data-adjust",
+  ...MASK_ATTRIBUTES,
 ]);
 const SHAPE_ATTRIBUTES = new Set([
   "data-id",
@@ -497,6 +512,7 @@ const SHAPE_ATTRIBUTES = new Set([
   "data-outer-glow",
   "data-shadow",
   "data-adjust",
+  ...MASK_ATTRIBUTES,
 ]);
 // Each taken by the shapes that have the setting alone. No shape has both of
 // the corner settings, which share one attribute.
@@ -517,6 +533,7 @@ const GRADIENT_ATTRIBUTES = new Set([
   "data-lock",
   "data-label-color",
   "data-blend",
+  ...MASK_ATTRIBUTES,
 ]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-id",
@@ -534,6 +551,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-levels",
   "data-solid-color",
   "data-vignette",
+  ...MASK_ATTRIBUTES,
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-id",
@@ -551,6 +569,7 @@ const GROUP_ATTRIBUTES = new Set([
   "data-outer-glow",
   "data-shadow",
   "data-adjust",
+  ...MASK_ATTRIBUTES,
 ]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
@@ -594,6 +613,8 @@ interface LayerSource {
   /** Where an `<img>`, an `<svg>` or a group's list goes when the layer has
    * none. */
   contentEnd: number;
+  /** The start and end tags of the two boxes a mask draws in. */
+  boxes?: { open: { start: number; end: number }; close: { start: number; end: number } };
 }
 
 interface ListSource {
@@ -729,10 +750,13 @@ function readList(
   for (const item of list.childNodes.filter((node): node is HTMLElement => isElement(node) && node.tagName === "LI")) {
     const key = found.sources.length;
     const itemTag = readStartTag(html, item.range[0]);
-    const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
-    const svg = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "SVG");
     const closed = closingTagStart(html, itemTag.end, item.range[1], "li");
-    const contentEnd = closed ?? item.range[1];
+    const boxes = closed === undefined ? undefined : maskBoxes(html, item);
+    const holder = boxes?.holder ?? item;
+    const img = holder.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
+    const svg = holder.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "SVG");
+    const contentStart = boxes?.open.end ?? itemTag.end;
+    const contentEnd = boxes?.close.start ?? closed ?? item.range[1];
     const layer: LayerSource = {
       start: item.range[0],
       end: item.range[1],
@@ -740,15 +764,16 @@ function readList(
       image: img && readStartTag(html, img.range[0]),
       svg: svg && { start: svg.range[0], end: svg.range[1] },
       contentEnd,
-      text: { start: itemTag.end, end: contentEnd },
+      text: { start: contentStart, end: contentEnd },
+      ...(boxes ? { boxes: { open: boxes.open, close: boxes.close } } : {}),
     };
     found.sources.push(layer);
     source.layers.push(layer);
-    const marked = item.childNodes.some(isElement);
+    const marked = holder.childNodes.some(isElement);
     const read = readLayer(
       itemTag,
       key,
-      closed === undefined ? undefined : decodeHTML(html.slice(itemTag.end, closed)).replace(/\r\n?/g, "\n"),
+      closed === undefined ? undefined : decodeHTML(html.slice(contentStart, contentEnd)).replace(/\r\n?/g, "\n"),
       marked,
     );
     if ("problem" in read) {
@@ -757,7 +782,7 @@ function readList(
       continue;
     }
     if (read.kind === "group") {
-      const inner = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "OL");
+      const inner = holder.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "OL");
       if (inner) {
         const within = readList(html, inner, found);
         layer.list = within.list;
@@ -768,6 +793,24 @@ function readList(
     layers.push(id === undefined ? read : { ...read, id });
   }
   return { list: source, layers };
+}
+
+// The two boxes a layer's content is drawn in while it has a mask, and the
+// inner one's element: derived, so read through. Anything else written beside
+// or between them leaves the layer's content as it is.
+function maskBoxes(html: string, item: HTMLElement) {
+  const sole = (parent: HTMLElement): HTMLElement | undefined => {
+    const [only, ...others] = parent.childNodes.filter((node) => isElement(node) || node.textContent.trim() !== "");
+    return isElement(only) && only.tagName === "DIV" && !others.length ? only : undefined;
+  };
+  const outer = sole(item);
+  const holder = outer?.getAttribute("data-role") === "mask" ? sole(outer) : undefined;
+  if (!outer || !holder) return undefined;
+  const open = { start: outer.range[0], end: readStartTag(html, holder.range[0]).end };
+  const start = closingTagStart(html, open.end, holder.range[1], "div");
+  if (start === undefined || closingTagStart(html, holder.range[1], outer.range[1], "div") === undefined)
+    return undefined;
+  return { holder, open, close: { start, end: outer.range[1] } };
 }
 
 // A layer's element as a layer, or why the host can't draw it, with the
@@ -797,6 +840,38 @@ function readLayer(
   if (id !== undefined && !LAYER_ID.test(id)) {
     return refuse(`${label} sets data-id to "${id}", which this version of Pragma can't read.`);
   }
+  const { mask, problem } = readMask((attribute) => value(tag, attribute));
+  if (problem) return refuse(maskProblem(tag, label, problem));
+  const read = readKind(tag, key, { named, name, label, refuse, content, marked, kind, src });
+  return mask && !("problem" in read) ? { ...read, mask } : read;
+}
+
+function maskProblem(tag: StartTag, label: string, attribute: string): string {
+  const written = value(tag, attribute);
+  if (written === undefined)
+    return `${label} sets data-mask without ${attribute}, which this version of Pragma can't draw.`;
+  if (value(tag, "data-mask") === undefined) {
+    return `${label} sets ${attribute} without data-mask, which this version of Pragma can't draw.`;
+  }
+  return `${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`;
+}
+
+// What a layer's element says as its kind, or why the host can't draw it.
+function readKind(
+  tag: StartTag,
+  key: number,
+  read: {
+    named: string | undefined;
+    name: string;
+    label: string;
+    refuse: (problem: string) => { problem: string; name: string };
+    content: string;
+    marked: boolean;
+    kind: string | undefined;
+    src: string | undefined;
+  },
+): CanvasLayer | { problem: string; name: string } {
+  const { named, name, label, refuse, content, marked, kind, src } = read;
   if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
   if (kind === "gradient") return readGradient(tag, key, { name, label, refuse });
   const angle = value(tag, "data-rotation") ?? "0";
@@ -1536,6 +1611,12 @@ export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] 
   return drawnLeaves(layers).filter(isImageLayer);
 }
 
+/** The pictures a layer names, as the file writes their paths: an image
+ * layer's own, then its mask's. */
+export function layerPictures(layer: CanvasLayer): string[] {
+  return [...(isImageLayer(layer) ? [layer.src] : []), ...(layer.mask ? [layer.mask.src] : [])];
+}
+
 export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
   return layer.kind === undefined || layer.kind === "image";
 }
@@ -1557,8 +1638,8 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
   );
 }
 
-/** The layers with each path they hold, an image's, a font file's and a LUT
- * file's, in groups too, passed through `next`. A LUT path keeps what it
+/** The layers with each path they hold, an image's, a mask's, a font file's
+ * and a LUT file's, in groups too, passed through `next`. A LUT path keeps what it
  * says when `next` names a file that isn't a LUT, which the layer couldn't
  * hold: the canvas would read as read-only. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
@@ -1566,10 +1647,14 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
     const lut = look.filter === "lut" && isLutPath(look.lut) ? next(look.lut) : undefined;
     return lut !== undefined && isLutPath(lut) ? { ...look, lut } : look;
   };
-  const own = (layer: LayerAdjustments) => (layer.adjustments ? { adjustments: layer.adjustments.map(nextLut) } : {});
+  const masked = ({ mask }: LayerFields) => (mask ? { mask: { ...mask, src: next(mask.src) } } : {});
+  const own = (layer: LayerFields & LayerAdjustments) => ({
+    ...(layer.adjustments ? { adjustments: layer.adjustments.map(nextLut) } : {}),
+    ...masked(layer),
+  });
   return layers.map((layer) => {
-    if (layer.kind === "adjustment") return nextLut(layer);
-    if (layer.kind === "gradient") return layer;
+    if (layer.kind === "adjustment") return { ...nextLut(layer), ...masked(layer) };
+    if (layer.kind === "gradient") return { ...layer, ...masked(layer) };
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text")
       return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
@@ -1579,15 +1664,16 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
 }
 
 /** Whether a group draws as one picture blended into what lies beneath it:
- * when marked so, and whenever its opacity, blending, adjustments or effects
- * need it to. */
+ * when marked so, and whenever its opacity, blending, mask, adjustments or
+ * effects need it to. */
 export function isIsolated(
-  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | keyof LayerEffects | "adjustments">,
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "mask" | keyof LayerEffects | "adjustments">,
 ): boolean {
   return (
     group.isolation === "isolate" ||
     group.opacity < 1 ||
     (group.blend ?? "normal") !== "normal" ||
+    shownMask(group) !== undefined ||
     drawsAdjustments(group) ||
     drawsEffects(group)
   );
@@ -1608,12 +1694,12 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
-/** Every layer's `data-src`, `data-font` and LUT file's `data-lut` or
- * `lut()` in `data-adjust` as written, one this host can't draw included:
+/** Every layer's `data-src`, `data-mask`, `data-font` and LUT file's
+ * `data-lut` or `lut()` in `data-adjust` as written, one this host can't draw included:
  * the paths the canvas holds, as a delete's warning and a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
   return (canvas.source?.layers ?? []).flatMap(({ tag }) => [
-    ...["data-src", "data-font", "data-lut"].flatMap((name) => {
+    ...["data-src", "data-mask", "data-font", "data-lut"].flatMap((name) => {
       const path = value(tag, name)?.trim();
       return path && (name !== "data-lut" || isLutPath(path)) ? [path] : [];
     }),
@@ -1683,7 +1769,17 @@ function imageTransform({
 export function layerStyle(
   layer: Pick<
     CanvasImageLayer,
-    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | keyof LayerEffects | "adjustments"
+    | "x"
+    | "y"
+    | "width"
+    | "height"
+    | "rotation"
+    | "opacity"
+    | "blend"
+    | "hidden"
+    | "mask"
+    | keyof LayerEffects
+    | "adjustments"
   >,
   stack: number,
 ): string {
@@ -1709,9 +1805,99 @@ export function shapeStyle(layer: Omit<CanvasShapeLayer, "kind" | "name">, stack
   ].join("; ");
 }
 
-/** A gradient layer's inline `style`. */
-export function gradientStyle(layer: Pick<LayerFields, "opacity" | "blend" | "hidden">, stack: number): string {
-  return drawing(layer, stack).join("; ");
+/** A gradient layer's inline `style`, its `mask` in the canvas's pixels as
+ * the element's are. */
+export function gradientStyle(
+  layer: Pick<LayerFields, "opacity" | "blend" | "hidden">,
+  stack: number,
+  mask?: DrawnMask,
+): string {
+  return [...maskStyle(mask), ...drawing(layer, stack)].join("; ");
+}
+
+const maskStyle = (mask: DrawnMask | undefined): string[] => (mask ? [`mask: url('#${mask.id}')`] : []);
+
+/** The styles of the two boxes a layer with a shown mask draws its content
+ * in: the outer one undoes the layer's turn and takes the mask, the inner one
+ * turns back and draws the layer's adjustments and blur. */
+export function maskBoxStyles(
+  layer: Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasGradientLayer>,
+  mask: DrawnMask,
+  canvas: Size,
+): { outer: string; inner: string } {
+  const { forth, back } = turnStyles(layer, canvas);
+  const filters = pixelFilters(layer, vignetteFrame(layer, canvas));
+  return {
+    outer: [`padding: ${mask.padding}px`, `margin: -${mask.padding}px`, ...maskStyle(mask), ...back].join("; "),
+    inner: [...forth, ...(filters.length ? [`filter: ${filters.join(" ")}`] : [])].join("; "),
+  };
+}
+
+// A layer's turn and what undoes it, each as its box's own `transform`. The
+// two undo each other whatever the box's size, which only a browser knows for
+// text and for an image at its own size.
+function turnStyles(layer: CanvasLayer, canvas: Size): { forth: string[]; back: string[] } {
+  if (layer.kind === "group" || !takesEffects(layer) || !layer.rotation) return { forth: [], back: [] };
+  const { rotation } = layer;
+  const turned = [`transform: rotate(-${rotation}deg)`];
+  if (layer.kind === "text") return { forth: [`transform: rotate(${rotation}deg)`], back: turned };
+  const drawn = layer.kind === "shape" ? layer : imageDrawing(layer, canvas);
+  const forth = imageTransform(drawn);
+  if (rotation !== 90 && rotation !== 270) return { forth, back: turned };
+  if (drawn.width !== undefined && drawn.height !== undefined) {
+    const { x, y } = rotationOffset(drawn.width, drawn.height, rotation);
+    return { forth, back: x ? [`transform: rotate(-${rotation}deg) translate(${-x}px, ${-y}px)`] : turned };
+  }
+  const shift = `round(${rotation === 90 ? "down" : "up"}, 50%, 1px)`;
+  return {
+    forth,
+    back: [
+      "transform-origin: 0 0",
+      `transform: translate(${shift}, ${shift}) rotate(-${rotation}deg) translate(round(down, -50%, 1px), round(up, -50%, 1px))`,
+    ],
+  };
+}
+
+/** Each shown mask as its layer's element draws it. `pictureOf` gives what a
+ * mask draws from. `area` is what shows of the canvas, all of it when left
+ * out: an editor drags a layer past an infinite one's edge. */
+export function layerMasks(
+  layers: readonly CanvasLayer[],
+  canvas: Size,
+  pictureOf: (mask: LayerMask) => MaskPicture,
+  area: ShownArea = canvas,
+): Map<CanvasLayer, DrawnMask> {
+  const masks = new Map<CanvasLayer, DrawnMask>();
+  const walk = (list: readonly CanvasLayer[], reach: number) => {
+    for (const layer of list) {
+      const mask = shownMask(layer);
+      if (mask) {
+        const at = boxCorner(layer, canvas);
+        const around = reach + (takesEffects(layer) ? effectsRead({ ...layer, blur: undefined }) : 0);
+        masks.set(layer, drawMask(mask, pictureOf(mask), area, around, at));
+      }
+      if (layer.kind === "group") walk(layer.layers, reach + effectsRead(layer));
+    }
+  };
+  walk(layers, 0);
+  return masks;
+}
+
+// Where the element of a layer that draws in a mask's boxes starts, before
+// its turn.
+function boxCorner(layer: CanvasLayer, canvas: Size): { x: number; y: number } | undefined {
+  if (!takesEffects(layer)) return undefined;
+  if (layer.kind === "group") return { x: 0, y: 0 };
+  const { x, y } = isImageLayer(layer) ? imageDrawing(layer, canvas) : layer;
+  return { x, y };
+}
+
+// At most how far past a pixel a layer's shown effects read what it draws: a
+// browser's blur reaches just under three deviations.
+function effectsRead(layer: LayerEffects): number {
+  const { blur, innerGlow, stroke, outerGlow, shadow } = shownEffects(layer) ?? {};
+  const blurred = (blur?.radius ?? 0) + (innerGlow?.size ?? 0) + (outerGlow?.size ?? 0) + (shadow?.blur ?? 0);
+  return 3 * blurred + (stroke?.width ?? 0) + (shadow?.distance ?? 0);
 }
 
 /** The `<svg>` a gradient layer's element holds: a rectangle the size of the
@@ -1749,27 +1935,37 @@ export function textStyle(
   ].join("; ");
 }
 
+// The filters that draw a layer's shown adjustments and blur, which its mask
+// hides part of.
+function pixelFilters(layer: LayerEffects & LayerAdjustments, frame?: VignetteFrame): string[] {
+  const { blur } = shownEffects(layer) ?? {};
+  const filters = ownFilters(layer, frame);
+  if (blur) filters.push(filtersBlur(blur) ? `url('#${blurId(blur)}')` : `blur(${blur.radius}px)`);
+  return filters;
+}
+
 // What draws a layer's shown adjustments and effects, in order: its
 // adjustments, its blur, its stroke as the filter its id names in the filters
-// block, then its shadow. A text layer's stroke outside or centered on its
-// edge is the text's own, and a shape's is in its `<svg>`: each follows the
-// outline and takes the adjustments and the blur too.
+// block, then its shadow. While it has a mask, the first two draw inside it.
+//
+// A text layer's stroke outside or centered on its edge is the text's own,
+// and a shape's is in its `<svg>`: each follows the outline and takes the
+// adjustments and the blur too.
 //
 // `backdrop` asks for the filter that bounds an adjustment's backdrop,
 // which any filter already does. `frame` is the canvas, for a group, or a
 // shape's box, which its stroke may draw past.
 function effectStyle(
-  layer: LayerEffects & LayerAdjustments,
+  layer: LayerEffects & LayerAdjustments & Pick<LayerFields, "mask">,
   {
     outlined,
     backdrop = false,
     frame,
   }: { outlined?: "text" | "shape"; backdrop?: boolean; frame?: VignetteFrame } = {},
 ): string[] {
-  const { blur, stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
+  const { stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
-  const filters: string[] = ownFilters(layer, frame);
-  if (blur) filters.push(filtersBlur(blur) ? `url('#${blurId(blur)}')` : `blur(${blur.radius}px)`);
+  const filters: string[] = shownMask(layer) ? [] : pixelFilters(layer, frame);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && outlined === "text" && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
@@ -1981,7 +2177,7 @@ export function fontFaces(
 export function groupStyle(
   group: Pick<
     CanvasGroup,
-    "isolation" | "opacity" | "blend" | "hidden" | "layers" | keyof LayerEffects | "adjustments"
+    "isolation" | "opacity" | "blend" | "hidden" | "layers" | "mask" | keyof LayerEffects | "adjustments"
   >,
   stack: number | undefined,
   canvas: Size,
@@ -1999,7 +2195,7 @@ function backdropRoot(layers: readonly CanvasLayer[]): string[] {
 }
 
 /** An adjustment layer's inline `style`: a box the canvas's size whose
- * backdrop filter draws it, then its opacity, visibility and stacking
+ * backdrop filter draws it, then its mask, opacity, visibility and stacking
  * position. A browser may not blend a backdrop-filtered element by
  * `mix-blend-mode`, so it has none. */
 export function adjustmentStyle(
@@ -2007,12 +2203,14 @@ export function adjustmentStyle(
   stack: number,
   width: number,
   height: number,
+  mask?: DrawnMask,
 ): string {
   const backdrop = backdropFilter(layer);
   return [
     `width: ${width}px`,
     `height: ${height}px`,
     ...(backdrop ? [`backdrop-filter: ${backdrop}`] : []),
+    ...maskStyle(mask),
     ...drawing({ ...layer, blend: undefined }, stack),
   ].join("; ");
 }
@@ -2237,11 +2435,15 @@ export function lookFilter(look: AdjustmentLook, frame?: VignetteFrame): { id: s
   };
 }
 
-/** The SVG filters derived from adjustments and effects. An adjustment
- * blends its result over what lies beneath and keeps the backdrop's
- * coverage, so its drawing composites as a layer's. A layer's own look
- * changes its pixels alone, over a region spanning any layer. */
-export function canvasFilters(layers: readonly CanvasLayer[], canvas: Size): string | undefined {
+/** The SVG filters derived from adjustments and effects, then the masks. An
+ * adjustment blends its result over what lies beneath and keeps the
+ * backdrop's coverage, so its drawing composites as a layer's. A layer's own
+ * look changes its pixels alone, over a region spanning any layer. */
+export function canvasFilters(
+  layers: readonly CanvasLayer[],
+  canvas: Size,
+  masks: ReadonlyMap<CanvasLayer, DrawnMask> = new Map(),
+): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
     const stroke = filtersStroke(layer);
@@ -2269,6 +2471,7 @@ export function canvasFilters(layers: readonly CanvasLayer[], canvas: Size): str
       `<filter id="${id}" x="0" y="0" width="1" height="1"${boxed} color-interpolation-filters="sRGB">${steps}<feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
     );
   }
+  for (const { parts } of masks.values()) for (const [id, html] of parts) filters.set(id, html);
   if (!filters.size) return undefined;
   const lines = [...filters.values()].map((filter) => `    ${filter}`).join("\n");
   return `<svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n${lines}\n  </svg>`;
@@ -2327,6 +2530,21 @@ interface Size {
   height: number;
 }
 
+// Each shown mask as the file at `canvasPath` draws it. Its id comes from its
+// path as written, so a download that puts the picture's bytes in place of its
+// URL keeps every id.
+function fileMasks(
+  layers: readonly CanvasLayer[],
+  canvas: Size,
+  canvasPath: string,
+  urlOf: (src: string) => string | undefined = () => undefined,
+): Map<CanvasLayer, DrawnMask> {
+  return layerMasks(layers, { width: canvas.width, height: canvas.height }, ({ src }) => ({
+    key: src,
+    url: urlOf(src) ?? derivedSrc(src, canvasPath),
+  }));
+}
+
 /** The file after `edit`, patched into the text `parsed` was read from, or
  * written whole for a blank file. Throws for a canvas read read-only. */
 export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: string): string {
@@ -2346,6 +2564,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     read,
     seen: new Set(),
     stacks: stackPositions(edit.layers),
+    masks: fileMasks(edit.layers, edit, canvasPath),
     canvasPath,
     size: { width: edit.width, height: edit.height },
     newId: idsBesides(everyLayer(parsed.layers)),
@@ -2372,7 +2591,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
   edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
-  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers, edit)));
+  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers, edit, writing.masks)));
   return applyEdits(html, edits);
 }
 
@@ -2433,19 +2652,22 @@ function facesEdits(
   return [];
 }
 
-/** A download inlines each available image and font face, keeping
+/** A download inlines each available image, mask and font face, keeping
  * the layer paths so the layers stay editable. */
 export function withInlinedFiles(
   parsed: ParsedCanvas,
   canvasPath: string,
   srcOf: (layer: CanvasImageLayer) => string | undefined,
   fontOf: (font: string) => string | undefined = () => undefined,
+  maskOf: (src: string) => string | undefined = () => undefined,
 ): string {
   const { html, source } = parsed;
   if (!source) return html;
   const faces = fontFaces(parsed.layers, canvasPath, (font) => fontOf(font) ?? derivedSrc(font, canvasPath));
   const edits = facesEdits(html, source, faces);
   const stacks = stackPositions(parsed.layers);
+  const masks = fileMasks(parsed.layers, parsed, canvasPath, maskOf);
+  if (masks.size) edits.push(...filtersEdits(html, source, canvasFilters(parsed.layers, parsed, masks)));
   for (const layer of everyLayer(parsed.layers)) {
     if (!isImageLayer(layer) || layer.key === undefined) continue;
     const from = source.layers[layer.key];
@@ -2463,7 +2685,7 @@ export function withInlinedFiles(
         ["src", url, true],
         ["width", size?.width, !!layer.replacementFit],
         ["height", size?.height, !!layer.replacementFit],
-        ["style", undefined, !!layer.replacementFit],
+        ["style", boxedImageStyle(layer), !!layer.replacementFit],
       ]);
       edits.push({ start: from.image.start, end: from.image.end, text });
     } else {
@@ -2536,11 +2758,19 @@ function patchAdjustment(
   const element = html.slice(from.start, from.end);
   const [oldName, oldValue] = adjustmentAttribute(was);
   const [name, next] = adjustmentAttribute(layer);
+  const style = adjustmentStyle(
+    layer,
+    writing.stacks.get(layer) ?? 1,
+    size.width,
+    size.height,
+    writing.masks.get(layer),
+  );
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
     [oldName, undefined, oldName !== name],
     [name, next, oldName !== name || oldValue !== next],
-    ["style", adjustmentStyle(layer, writing.stacks.get(layer) ?? 1, size.width, size.height), true],
+    ...maskAttributes(layer, was),
+    ["style", style, true],
   ]);
   return applyEdits(element, [{ start: 0, end: from.tag.end - from.start, text: tag }]);
 }
@@ -2583,6 +2813,45 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
   ];
 }
 
+// What a layer's element says about its mask, as drawingAttributes says it.
+function maskAttributes(layer: LayerFields, was?: LayerFields): [string, string | undefined, boolean][] {
+  const [now, before] = [maskValues(layer.mask), maskValues(was?.mask)];
+  return MASK_ATTRIBUTES.map((name) => [name, now[name], now[name] !== before[name]]);
+}
+
+// The start tags of the two boxes a layer draws its content in, none without
+// a mask that shows.
+function boxesHtml({ masks, size }: Pick<NewLayers, "masks" | "size">, layer: CanvasLayer): string | undefined {
+  const mask = masks.get(layer);
+  if (!mask || !takesEffects(layer)) return undefined;
+  const { outer, inner } = maskBoxStyles(layer, mask, size);
+  return `<div data-role="mask" style="${escapeHtml(outer)}"><div${inner ? ` style="${escapeHtml(inner)}"` : ""}>`;
+}
+
+const BOXES_END = "</div></div>";
+
+const inBoxes = (boxes: string | undefined, content: string) => (boxes ? `${boxes}${content}${BOXES_END}` : content);
+
+// `edits` to a layer's content, with what puts it in the boxes its mask draws
+// in, or takes it out of them.
+function boxedEdits(
+  writing: Writing,
+  from: LayerSource,
+  layer: CanvasLayer,
+  edits: { start: number; end: number; text: string }[],
+): { start: number; end: number; text: string }[] {
+  const boxes = boxesHtml(writing, layer);
+  const held = from.boxes;
+  if (!held && !boxes) return edits;
+  const { open, close } = held ?? {
+    open: { start: from.tag.end, end: from.tag.end },
+    close: { start: from.contentEnd, end: from.contentEnd },
+  };
+  if (held && boxes)
+    return writing.html.slice(open.start, open.end) === boxes ? edits : [{ ...open, text: boxes }, ...edits];
+  return [{ ...open, text: boxes ?? "" }, ...edits, { ...close, text: boxes ? BOXES_END : "" }];
+}
+
 // What a layer's element says about its adjustments and effects, as
 // drawingAttributes says it; a new layer's are all wanted.
 function effectAttributes(
@@ -2609,17 +2878,34 @@ function effectAttributes(
   ];
 }
 
-// A new layer's attributes for its effects.
-function newEffectAttributes(layer: LayerEffects & LayerAdjustments): [string, string][] {
-  return effectAttributes(layer).flatMap(([name, written]): [string, string][] =>
-    written === undefined ? [] : [[name, written]],
+// A new layer's attributes for its effects and its mask.
+function newEffectAttributes(layer: LayerFields & LayerEffects & LayerAdjustments): [string, string][] {
+  return [...writtenPairs(effectAttributes(layer)), ...maskPairs(layer)];
+}
+
+const maskPairs = (layer: LayerFields) => writtenPairs(maskAttributes(layer));
+
+const writtenPairs = (attributes: readonly [string, string | undefined, boolean][]) =>
+  attributes.flatMap(([name, written]): [string, string][] => (written === undefined ? [] : [[name, written]]));
+
+// A layer's element with `tag` for its start tag and `edits`, placed in the
+// file, made to its content.
+function patchElement(
+  writing: Writing,
+  from: LayerSource,
+  layer: CanvasLayer,
+  tag: string,
+  edits: { start: number; end: number; text: string }[],
+): string {
+  const all = [{ start: from.tag.start, end: from.tag.end, text: tag }, ...boxedEdits(writing, from, layer, edits)];
+  return applyEdits(
+    writing.html.slice(from.start, from.end),
+    all.map(({ start, end, text }) => ({ start: start - from.start, end: end - from.start, text })),
   );
 }
 
 function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, layer: CanvasImageLayer): string {
   const { html } = writing;
-  const element = html.slice(from.start, from.end);
-  const at = (n: number) => n - from.start;
   const drawn = imageDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
@@ -2639,9 +2925,10 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-scale-canvas", scaleCanvasValue(layer), scaleCanvasValue(layer) !== scaleCanvasValue(was)],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was.rotation],
     ...effectAttributes(layer, was),
+    ...maskAttributes(layer, was),
     ["style", layerStyle(drawn, writing.stacks.get(layer) ?? 1), true],
   ]);
-  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
+  const edits: { start: number; end: number; text: string }[] = [];
   const src = imageUrl(layer, derivedSrc(layer.src, writing.canvasPath));
   if (from.image) {
     const size = imageSize(drawn);
@@ -2649,13 +2936,17 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
       ["src", src, true],
       ["width", size?.width, true],
       ["height", size?.height, true],
-      ["style", undefined, !!layer.replacementFit || !!was.replacementFit],
+      [
+        "style",
+        boxedImageStyle(layer),
+        !!layer.replacementFit || !!was.replacementFit || !!shownMask(layer) || !!from.boxes,
+      ],
     ]);
-    edits.push({ start: at(from.image.start), end: at(from.image.end), text: image });
+    edits.push({ start: from.image.start, end: from.image.end, text: image });
   } else {
-    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src, drawn) });
+    edits.push({ start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, drawn) });
   }
-  return applyEdits(element, edits);
+  return patchElement(writing, from, layer, tag, edits);
 }
 
 // What a text layer's element says about its type, as `[name, value,
@@ -2683,20 +2974,15 @@ function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string,
 }
 
 function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, layer: CanvasTextLayer): string {
-  const { html } = writing;
-  const element = html.slice(from.start, from.end);
-  const at = (n: number) => n - from.start;
-  const tag = patchTag(html, from.tag, [
+  const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
     ...typeAttributes(layer, was),
     ...effectAttributes(layer, was),
+    ...maskAttributes(layer, was),
     ["style", textStyle(layer, writing.stacks.get(layer) ?? 1, fileFontFamily(layer)), true],
   ]);
-  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
-  if (layer.text !== was.text && from.text) {
-    edits.push({ start: at(from.text.start), end: at(from.text.end), text: escapeText(layer.text) });
-  }
-  return applyEdits(element, edits);
+  const said = layer.text !== was.text && from.text;
+  return patchElement(writing, from, layer, tag, said ? [{ ...said, text: escapeText(layer.text) }] : []);
 }
 
 // A shape's setting as its attribute holds it, or nothing at its default: a
@@ -2740,9 +3026,10 @@ function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, 
     ...drawingAttributes(layer, was),
     ...shapeAttributes(layer, was),
     ...effectAttributes(layer, was),
+    ...maskAttributes(layer, was),
     ["style", shapeStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
-  return patchDrawn(writing.html, from, tag, shapeHtml(layer));
+  return patchElement(writing, from, layer, tag, drawnEdits(from, shapeHtml(layer)));
 }
 
 function patchGradient(
@@ -2755,20 +3042,16 @@ function patchGradient(
   const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
     ["data-gradient", written, written !== gradientText(was.gradient)],
-    ["style", gradientStyle(layer, writing.stacks.get(layer) ?? 1), true],
+    ...maskAttributes(layer, was),
+    ["style", gradientStyle(layer, writing.stacks.get(layer) ?? 1, writing.masks.get(layer)), true],
   ]);
-  return patchDrawn(writing.html, from, tag, gradientHtml(layer.gradient, writing.size));
+  return patchElement(writing, from, layer, tag, drawnEdits(from, gradientHtml(layer.gradient, writing.size)));
 }
 
-// A layer's element with `tag` for its start tag and `svg` in place of the
-// `<svg>` it holds, or added where it holds none.
-function patchDrawn(html: string, from: LayerSource, tag: string, svg: string): string {
-  const at = (n: number) => n - from.start;
-  const drawn = from.svg ?? { start: from.contentEnd, end: from.contentEnd };
-  return applyEdits(html.slice(from.start, from.end), [
-    { start: at(from.tag.start), end: at(from.tag.end), text: tag },
-    { start: at(drawn.start), end: at(drawn.end), text: svg },
-  ]);
+// What puts `svg` in place of the `<svg>` a layer's element holds, or adds it
+// where it holds none.
+function drawnEdits(from: LayerSource, svg: string): { start: number; end: number; text: string }[] {
+  return [{ ...(from.svg ?? { start: from.contentEnd, end: from.contentEnd }), text: svg }];
 }
 
 // Text as an element's content: what would start markup or a character
@@ -2781,25 +3064,24 @@ function escapeText(text: string): string {
 // written with no list gets one once it holds a layer.
 function patchGroup(writing: Writing, from: LayerSource, was: CanvasGroup, group: CanvasGroup): string {
   const { html } = writing;
-  const element = html.slice(from.start, from.end);
-  const at = (n: number) => n - from.start;
   const style = groupStyle(group, writing.stacks.get(group), writing.size);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(group, was),
     ["data-isolation", group.isolation === "isolate" ? undefined : group.isolation, group.isolation !== was.isolation],
     ...effectAttributes(group, was),
+    ...maskAttributes(group, was),
     ["style", style || undefined, true],
   ]);
-  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
+  const edits: { start: number; end: number; text: string }[] = [];
   if (from.list) {
     const content = listContent(writing, from.list, group.layers);
-    edits.push({ start: at(from.list.contentStart), end: at(from.list.contentEnd), text: content });
+    edits.push({ start: from.list.contentStart, end: from.list.contentEnd, text: content });
   } else if (group.layers.length) {
     const indent = lineIndent(html, from.start);
     const list = newListHtml(group.layers, indent, (each, at) => writeLayer(writing, each, at));
-    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: `${list}\n${indent}` });
+    edits.push({ start: from.contentEnd, end: from.contentEnd, text: `${list}\n${indent}` });
   }
-  return applyEdits(element, edits);
+  return patchElement(writing, from, group, tag, edits);
 }
 
 // A start tag with each `[name, value, wanted]` set: a changed value
@@ -2944,12 +3226,18 @@ export function imageUrl(layer: CanvasImageLayer, src: string | undefined): stri
   return src;
 }
 
+// The stylesheet's rule for an image reaches only one straight inside its
+// layer's element.
+const boxedImageStyle = (layer: CanvasImageLayer) => (shownMask(layer) ? BOXED_IMAGE : undefined);
+const BOXED_IMAGE = "display: block; max-width: none";
+
 function imageHtml(src: string | undefined, layer: CanvasImageLayer): string {
   const size = imageSize(layer);
   const attributes = [
     ...(src === undefined ? [] : [`src="${escapeHtml(src)}"`]),
     'alt=""',
     ...(size ? [`width="${size.width}" height="${size.height}"`] : []),
+    ...(shownMask(layer) ? [`style="${BOXED_IMAGE}"`] : []),
   ];
   return `<img ${attributes.join(" ")}>`;
 }
@@ -2965,6 +3253,7 @@ export function imageSize(
 
 interface NewLayers {
   stacks: Map<CanvasLayer, number>;
+  masks: Map<CanvasLayer, DrawnMask>;
   canvasPath: string;
   size: Size;
   /** A new id, one no layer of the file has had. */
@@ -3010,11 +3299,12 @@ function newLayerHtml(
     const drawn = imageDrawing(layer, context.size);
     attributes.push(["style", layerStyle(drawn, stacks.get(layer) ?? 1)]);
     const src = imageUrl(layer, derivedSrc(layer.src, canvasPath));
-    return `${startTagHtml("li", attributes, indent)}${imageHtml(src, drawn)}</li>`;
+    return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), imageHtml(src, drawn))}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer), context.size);
   if (style) attributes.push(["style", style]);
-  return `${startTagHtml("li", attributes, indent)}${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
+  const list = inBoxes(boxesHtml(context, layer), `${newListHtml(layer.layers, indent, child)}\n${indent}`);
+  return `${startTagHtml("li", attributes, indent)}${list}</li>`;
 }
 
 // A new layer's opacity and blend mode, each left out at its default.
@@ -3034,7 +3324,8 @@ function statePairs(layer: Pick<CanvasLayer, "hidden" | "locked" | "labelColor">
   return pairs;
 }
 
-function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }: NewLayers, indent: string): string {
+function newAdjustmentHtml(layer: CanvasAdjustmentLayer, context: NewLayers, indent: string): string {
+  const { stacks, masks, size, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
     ["data-kind", "adjustment"],
@@ -3042,12 +3333,14 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }
     adjustmentAttribute(layer),
     ...drawingPairs(layer),
     ...statePairs(layer),
-    ["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)],
+    ...maskPairs(layer),
+    ["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height, masks.get(layer))],
   ];
   return `${startTagHtml("li", attributes, indent)}</li>`;
 }
 
-function newGradientHtml(layer: CanvasGradientLayer, { stacks, size, newId }: NewLayers, indent: string): string {
+function newGradientHtml(layer: CanvasGradientLayer, context: NewLayers, indent: string): string {
+  const { stacks, masks, size, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
     ["data-kind", "gradient"],
@@ -3055,12 +3348,14 @@ function newGradientHtml(layer: CanvasGradientLayer, { stacks, size, newId }: Ne
     ["data-gradient", gradientText(layer.gradient)],
     ...drawingPairs(layer),
     ...statePairs(layer),
-    ["style", gradientStyle(layer, stacks.get(layer) ?? 1)],
+    ...maskPairs(layer),
+    ["style", gradientStyle(layer, stacks.get(layer) ?? 1, masks.get(layer))],
   ];
   return `${startTagHtml("li", attributes, indent)}${gradientHtml(layer.gradient, size)}</li>`;
 }
 
-function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, indent: string): string {
+function newTextHtml(layer: CanvasTextLayer, context: NewLayers, indent: string): string {
+  const { stacks, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
     ["data-kind", "text"],
@@ -3068,10 +3363,11 @@ function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, inden
   ];
   attributes.push(...placedPairs(layer, typeAttributes(layer)));
   attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
-  return `${startTagHtml("li", attributes, indent)}${escapeText(layer.text)}</li>`;
+  return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), escapeText(layer.text))}</li>`;
 }
 
-function newShapeHtml(layer: CanvasShapeLayer, { stacks, newId }: NewLayers, indent: string): string {
+function newShapeHtml(layer: CanvasShapeLayer, context: NewLayers, indent: string): string {
+  const { stacks, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
     ["data-kind", "shape"],
@@ -3079,7 +3375,7 @@ function newShapeHtml(layer: CanvasShapeLayer, { stacks, newId }: NewLayers, ind
     ...placedPairs(layer, shapeAttributes(layer)),
     ["style", shapeStyle(layer, stacks.get(layer) ?? 1)],
   ];
-  return `${startTagHtml("li", attributes, indent)}${shapeHtml(layer)}</li>`;
+  return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), shapeHtml(layer))}</li>`;
 }
 
 // A new text or shape layer's `own` attributes, then what every layer drawn
@@ -3138,6 +3434,7 @@ export function newCanvasHtml(
 ): string {
   const context = {
     stacks: stackPositions(canvas.layers),
+    masks: fileMasks(canvas.layers, canvas, canvasPath),
     canvasPath,
     size: canvas,
     newId: idsBesides([]),
@@ -3156,7 +3453,7 @@ export function newCanvasHtml(
     "  ",
   );
   const faces = fontFaces(canvas.layers, canvasPath);
-  const filters = canvasFilters(canvas.layers, canvas);
+  const filters = canvasFilters(canvas.layers, canvas, context.masks);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>

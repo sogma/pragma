@@ -1,20 +1,50 @@
-/* Generative fill over a canvas's stage: the button under a selection and the
-   card it opens (web/lib/canvasFillCard.ts), and the areas being filled
+/* Generative fill over a canvas's stage: the buttons under a selection and the
+   card one opens (web/lib/canvasFillCard.ts), and the areas being filled
    (web/lib/canvasFillMarks.ts). */
 
 /* Both are moved by a transform from the stage's corner, so a move never
    lays them out again. */
-.canvas-fill-button,
+.canvas-area-buttons,
 .canvas-fill-card {
   position: absolute;
   left: 0;
   top: 0;
+}
+
+.canvas-area-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.canvas-area-buttons > .btn,
+.canvas-fill-card {
   box-shadow: var(--shadow-menu);
 }
 
-.btn.canvas-fill-button {
+.canvas-area-buttons > .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 32px;
   border-radius: var(--box-radius);
+}
+
+/* As large as Generative fill's die beside them. */
+.btn:is(.canvas-area-mask, .canvas-area-show, .canvas-area-hide)::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-mask) center / contain no-repeat;
+}
+
+.btn.canvas-area-show::before {
+  mask-image: var(--icon-eye);
+}
+
+.btn.canvas-area-hide::before {
+  mask-image: var(--icon-eye-off);
 }
 
 /* The chat composer's box and spacing, raised as a menu is. */

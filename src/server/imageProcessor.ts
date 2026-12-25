@@ -18,6 +18,7 @@ export type {
   StackGroup,
   StackImage,
   StackLayer,
+  StackMask,
   StackText,
   StackTextSetting,
   VectorPicture,

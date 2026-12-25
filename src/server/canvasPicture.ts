@@ -42,6 +42,7 @@ import {
   parseCanvasFile,
   takesEffects,
 } from "../protocol/canvasFile.ts";
+import type { LayerMask } from "../protocol/canvasMask.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
@@ -128,6 +129,15 @@ export interface FoundLutLayer {
   drawn: boolean;
 }
 
+/** A layer's mask with the picture its path lands on now: none where it
+ * names nothing that is there, which hides the layer. */
+export interface FoundMask {
+  layer: CanvasLayer;
+  mask: LayerMask;
+  image?: FoundImage;
+  drawn: boolean;
+}
+
 /** A text layer with the font it is set in now: its font file where that is
  * there, else its installed family where that is installed, else neither,
  * when it is set in the host's default font. */
@@ -147,6 +157,8 @@ export interface FoundCanvas extends PreparedCanvas {
   /** Every LUT naming a file, a layer's own included, in groups too, top
    * first. */
   luts: FoundLutLayer[];
+  /** Every mask, in groups too, top first. */
+  masks: FoundMask[];
   /** The flattened image's version. */
   version: string;
 }
@@ -201,6 +213,7 @@ export async function findCanvasInText(
     texts.push({ layer, drawn, ...(await textFace(spaceRoot, canvasPath, layer)) });
   }
   const luts = sources.luts.map((each) => ({ ...each, file: findLut(spaceRoot, each.lut, canvasPath) }));
+  const masks = sources.masks.map((each) => ({ ...each, image: findImage(spaceRoot, each.mask.src, canvasPath) }));
   const all = everyLayer(canvas.layers);
   const digest = createHash("sha256").update(text);
   // Readers that omit a layer must never share a cached picture with a
@@ -222,6 +235,7 @@ export async function findCanvasInText(
   }
   if (all.some((layer) => takesEffects(layer) && layer.adjustments)) digest.update("\0adjust:1");
   if (all.some((layer) => takesEffects(layer) && layer.blur)) digest.update("\0blur:1");
+  if (masks.length) digest.update("\0mask:1");
   for (const filter of ["levels", "solid-color", "vignette"]) {
     const used = all.some((layer) => {
       if (layer.kind === "adjustment") return layer.filter === filter;
@@ -235,7 +249,9 @@ export async function findCanvasInText(
     digest.update(file ? `\0${"filePath" in file ? file.filePath : file.path}\0${file.version}` : "\0-");
   }
   for (const { file } of luts) digest.update(file ? `\0${file.filePath}\0${file.version}` : "\0-");
-  return { canvas, replaced: prepared.replaced, layers, texts, luts, version: digest.digest("hex").slice(0, 32) };
+  for (const { image } of masks) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
+  const version = digest.digest("hex").slice(0, 32);
+  return { canvas, replaced: prepared.replaced, layers, texts, luts, masks, version };
 }
 
 /** Only drawn assets reach a grant check, before any cached picture or
@@ -245,6 +261,7 @@ export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasL
     ...drawnLayers(found).map(({ layer, image }) => ({ layer, file: image.path })),
     ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ layer, file: font.path }] : [])),
     ...found.luts.flatMap(({ layer, file, drawn }) => (file && drawn ? [{ layer, file: file.path }] : [])),
+    ...found.masks.flatMap(({ layer, image, drawn }) => (image && drawn ? [{ layer, file: image.path }] : [])),
   ];
   return files.map(({ layer, file }) => {
     const rooted = parseRootedPath(file);
@@ -516,8 +533,8 @@ export async function canvasExport(
 
 /** What the found canvas shows beneath a layer placed at the path `above`,
  * drawn now and never kept. A group the layer would join is drawn without its
- * own opacity, blending, effects and adjustments, which apply to the new layer
- * too. Undefined for a path the canvas doesn't have. */
+ * own opacity, blending, mask, effects and adjustments, which apply to the new
+ * layer too. Undefined for a path the canvas doesn't have. */
 export async function pictureBeneath(found: FoundCanvas, above: readonly number[]): Promise<Uint8Array | undefined> {
   const layers = layersBeneath(found.canvas.layers, above);
   return layers && flattenFound({ ...found, canvas: { ...found.canvas, layers } });
@@ -549,6 +566,7 @@ async function drawPicture(
 async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
+  const masks = new Map(found.masks.flatMap(({ mask, image }) => (image ? [[mask, image] as const] : [])));
   const luts = new Map(found.luts.flatMap(({ lut, file }) => (file ? [[lut, file] as const] : [])));
   const fonts = new Map<string, Promise<Uint8Array>>();
   const cubes = new Map<string, Promise<Lut | undefined>>();
@@ -558,14 +576,13 @@ async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
     fonts.set(key, held);
     return held;
   };
+  const source = (image: FoundImage | undefined) =>
+    image && { mediaType: image.mediaType, size: image.size, data: () => contentFiles.readBytes(image.filePath) };
   const picture = await renderCanvas(
     found,
     {
-      async image(layer) {
-        const image = images.get(layer);
-        if (!image) return undefined;
-        return { mediaType: image.mediaType, size: image.size, data: () => contentFiles.readBytes(image.filePath) };
-      },
+      image: async (layer) => source(images.get(layer)),
+      mask: async (mask) => source(masks.get(mask)),
       fonts: (layer) => textFonts(texts.get(layer), bytes),
       async lut(path) {
         const file = luts.get(path);

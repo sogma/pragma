@@ -1,8 +1,8 @@
-// Generative fill on the canvas on screen: the button under a finished
-// selection, the card it opens, the areas being filled and the canvas's rows
-// in the Tools tab, over the window's fills (services/canvasFills.ts). What it
-// needs of the canvas comes through `CanvasFillView`, so the pane alone reads
-// and writes the document.
+// Generative fill on the canvas on screen: the buttons under a finished
+// selection, a mask's among them, the card a fill opens, the areas being
+// filled and the canvas's rows in the Tools tab. What it needs of the canvas
+// comes through `CanvasFillView`, so the pane alone reads and writes the
+// document.
 import type { CanvasFillResponse } from "../src/protocol/api.ts";
 import { type AreaPoint, type AreaShape, areaBox } from "../src/protocol/canvasArea.ts";
 import { dirnameOf } from "../src/protocol/rootedPath.ts";
@@ -19,6 +19,8 @@ import {
 } from "./flow/jobRows.ts";
 import type { CanvasArea } from "./lib/canvasArea.ts";
 import {
+  type AreaMasking,
+  type AreaOffer,
   createCanvasFillCard,
   type FillAnchor,
   type FillCardNeighbors,
@@ -77,6 +79,12 @@ export interface CanvasFillView {
   select(layer: string): boolean;
   /** The box a layer is drawn in, in canvas pixels; none for a hidden one. */
   boxOf(layer: string): DOMRect | undefined;
+  /** What the selected area can do for the selected layer's mask. */
+  masking(): AreaMasking;
+  /** Gives the selected layer a mask that shows the selected area alone. */
+  addMask(): void;
+  /** Has the picked mask show the selected area, or hide it. */
+  showArea(shows: boolean): void;
   /** Writes what is still unsaved, and gives the revision on disk. */
   save(): Promise<string>;
   /** Adds the layer, giving its id, the name it took and the file it draws;
@@ -102,7 +110,7 @@ export interface CanvasFillDeps {
 }
 
 export interface CanvasFillControls {
-  /** The button and the card, over the stage. */
+  /** The buttons and the card, over the stage. */
   readonly elements: readonly HTMLElement[];
   /** The areas being filled, on the stage. */
   readonly marks: HTMLElement;
@@ -199,6 +207,8 @@ export function createCanvasFill(
         update();
         card.focus();
       },
+      addMask: () => pressed(view.addMask),
+      showArea: (shows) => pressed(() => view.showArea(shows)),
       close,
       ask,
       stop() {
@@ -219,6 +229,12 @@ export function createCanvasFill(
     neighbors,
   );
   const marks = createCanvasFillMarks();
+
+  // The button pressed goes with the area, so the canvas takes the keyboard.
+  function pressed(run: () => void): void {
+    run();
+    view.focus();
+  }
 
   const since = (from: AreaPoint): AreaPoint => {
     const now = view.origin();
@@ -270,7 +286,7 @@ export function createCanvasFill(
   }
   const noModel: InlineError = { message: NO_FILLER, need: { kind: "defaultModel", output: "image" } };
 
-  function showing(): FillCardState | "button" | undefined {
+  function showing(): FillCardState | AreaOffer | undefined {
     if (path === undefined) return undefined;
     if (subject?.kind === "fill") {
       const fill = fills.get(subject.id);
@@ -281,7 +297,7 @@ export function createCanvasFill(
     // Open, it stays through a moment that takes no edit, as another fill's
     // layer being written is: hidden, it would lose the words being typed.
     if (subject) return askState();
-    return view.canEdit() ? "button" : undefined;
+    return view.canEdit() ? { kind: "offer", masking: view.masking() } : undefined;
   }
 
   function drawCard(): void {
@@ -573,7 +589,7 @@ export function createCanvasFill(
   });
 
   return {
-    elements: [card.button, card.element],
+    elements: [card.buttons, card.element],
     marks: marks.element,
     tools,
     update,

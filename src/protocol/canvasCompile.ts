@@ -25,6 +25,7 @@ import {
   shownEffects,
   takesEffects,
 } from "./canvasFile.ts";
+import { type LayerMask, maskBlur, shownMask } from "./canvasMask.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
   CanvasRenderer,
@@ -33,6 +34,7 @@ import type {
   Picture,
   PictureStack,
   StackLayer,
+  StackMask,
   StackText,
   StackTextSetting,
   VectorPicture,
@@ -131,13 +133,14 @@ export interface CanvasSources {
   images: { layer: CanvasImageLayer; drawn: boolean }[];
   texts: { layer: CanvasTextLayer; drawn: boolean }[];
   luts: { layer: CanvasLayer; lut: string; drawn: boolean }[];
+  masks: { layer: CanvasLayer; mask: LayerMask; drawn: boolean }[];
 }
 
 /** Hidden sources count toward a document's version. Only drawn ones need
  * grants. Replacing a picture removes its original image alone, leaving
  * the layer's LUTs in effect and a text replacement's font in use. */
 export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSources {
-  const sources: CanvasSources = { images: [], texts: [], luts: [] };
+  const sources: CanvasSources = { images: [], texts: [], luts: [], masks: [] };
   function visit(layers: readonly CanvasLayer[], shown: boolean): void {
     for (const layer of layers) {
       const drawn = shown && !layer.hidden;
@@ -146,6 +149,7 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
           sources.luts.push({ layer, lut: look.lut, drawn: drawn && !look.hidden });
         }
       }
+      if (layer.mask) sources.masks.push({ layer, mask: layer.mask, drawn: drawn && !layer.mask.hidden });
       if (layer.kind === "group") visit(layer.layers, drawn);
       else if (layer.kind === "text") sources.texts.push({ layer, drawn });
       else if (isImageLayer(layer) && !replaced.has(layer)) sources.images.push({ layer, drawn });
@@ -163,10 +167,12 @@ export interface CanvasImageSource {
   size?: SvgSize;
 }
 
-/** Resolve only authorized assets. A missing image draws nothing and a
- * missing LUT leaves colors alone. Fonts include the host's default last. */
+/** Resolve only authorized assets. A missing image draws nothing, a missing
+ * mask hides its layer and a missing LUT leaves colors alone. Fonts include
+ * the host's default last. */
 export interface CanvasAssets {
   image(layer: CanvasImageLayer): Promise<CanvasImageSource | undefined>;
+  mask(mask: LayerMask): Promise<CanvasImageSource | undefined>;
   fonts(layer: CanvasTextLayer): Promise<StackText["fonts"]>;
   lut(path: string): Promise<Lut | undefined>;
 }
@@ -224,6 +230,18 @@ async function changesOf(layer: LayerAdjustments, assets: CanvasAssets): Promise
   return changes.length ? changes : undefined;
 }
 
+async function maskOf(layer: CanvasLayer, assets: CanvasAssets): Promise<StackMask | undefined> {
+  const mask = shownMask(layer);
+  if (!mask) return undefined;
+  const { x, y, width, height, rotation, opacity = 1 } = mask;
+  const source = await assets.mask(mask);
+  const picture = source && {
+    mediaType: source.mediaType,
+    data: typeof source.data === "function" ? await source.data() : source.data,
+  };
+  return { picture, x, y, width, height, rotation, blur: maskBlur(mask), opacity };
+}
+
 async function stackOf(
   layers: readonly CanvasLayer[],
   canvas: CanvasFile,
@@ -234,16 +252,17 @@ async function stackOf(
   for (const layer of layers) {
     if (layer.hidden) continue;
     const { blend, opacity } = layer;
+    const mask = await maskOf(layer, assets);
     if (layer.kind === "group") {
       const inner = await stackOf(layer.layers, canvas, replaced, assets);
       const changes = await changesOf(layer, assets);
       const effects = drawnEffects(layer);
-      stack.push({ kind: "group", isolated: isIsolated(layer), opacity, blend, changes, effects, layers: inner });
+      stack.push({ kind: "group", isolated: isIsolated(layer), opacity, blend, changes, mask, effects, layers: inner });
       continue;
     }
     if (layer.kind === "adjustment") {
       const change = await changeOf(layer, assets, blend);
-      if (change) stack.push({ kind: "adjustment", change, opacity, blend });
+      if (change) stack.push({ kind: "adjustment", change, opacity, blend, mask });
       continue;
     }
     if (layer.kind === "gradient") {
@@ -260,6 +279,7 @@ async function stackOf(
         gradient,
         opacity,
         blend,
+        mask,
       });
       continue;
     }
@@ -268,7 +288,8 @@ async function stackOf(
     if (layer.kind === "text") {
       const text = swap && "text" in swap ? swap.text : layer.text;
       const setting = textSetting({ ...layer, text }, await assets.fonts(layer));
-      stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend, changes: await changesOf(layer, assets) });
+      const changes = await changesOf(layer, assets);
+      stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend, changes, mask });
       continue;
     }
     if (layer.kind === "shape") {
@@ -276,7 +297,8 @@ async function stackOf(
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
       const drawn = { shape, width, height, color, gradient, cornerRadii, cornerRadius, sides, points, innerRadius };
       const changes = await changesOf(layer, assets);
-      stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, effects: drawnEffects(layer) });
+      const effects = drawnEffects(layer);
+      stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, mask, effects });
       continue;
     }
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
@@ -295,7 +317,7 @@ async function stackOf(
     const { width, height } = size ?? (mediaType === "image/svg+xml" ? checkLayerSize(layer, vectorSize(data)) : {});
     const changes = await changesOf(layer, assets);
     const effects = drawnEffects(layer);
-    stack.push({ picture, x, y, width, height, frame, rotation, opacity, blend, changes, effects });
+    stack.push({ picture, x, y, width, height, frame, rotation, opacity, blend, changes, mask, effects });
   }
   return stack;
 }

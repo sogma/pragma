@@ -33,11 +33,22 @@ export interface PixelLayer {
   /** The layer's whole box, which frames a vignette: the pixels may be cut
    * to the part a canvas shows. Absent, the pixels are all of it. */
   frame?: Rect;
+  mask?: Coverage;
   effects?: Effects;
 }
 
+/** How much of a layer its mask shows over the box at `x`, `y`: 255 all of
+ * it, 0 none. Past the box it shows none. */
+export interface Coverage {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  values: Uint8Array;
+}
+
 /** Layers drawn as one picture first when `isolated`, which a group with
- * changes or effects always is; otherwise each over what lies beneath the
+ * changes, a mask or effects always is; otherwise each over what lies beneath the
  * group. */
 export interface PixelGroup {
   kind: "group";
@@ -45,6 +56,7 @@ export interface PixelGroup {
   opacity: number;
   blend?: BlendMode;
   changes?: readonly ColorChange[];
+  mask?: Coverage;
   effects?: Effects;
   layers: readonly PixelNode[];
 }
@@ -56,6 +68,7 @@ export interface PixelAdjustment {
   change: ColorChange;
   opacity: number;
   blend?: BlendMode;
+  mask?: Coverage;
 }
 
 export type PixelNode = PixelLayer | PixelGroup | PixelAdjustment;
@@ -96,11 +109,11 @@ async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rec
     }
     if (node.kind !== "group") {
       const changed = node.changes ? await withChanges(node, node.changes, node.frame ?? rectOf(node)) : node;
-      const drawn = node.effects ? await withEffects(changed, node.effects, surfaceRect(surface)) : changed;
+      const drawn = await withMaskAndEffects(changed, node, surfaceRect(surface));
       if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
       continue;
     }
-    if (!node.isolated && !node.effects && !node.changes) {
+    if (!node.isolated && !node.effects && !node.changes && !node.mask) {
       await paint(surface, node.layers, canvas);
       continue;
     }
@@ -115,7 +128,7 @@ async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rec
     await paint(own, node.layers, canvas);
     const painted = { pixels: own, x: own.left, y: own.top };
     const placed = node.changes ? await withChanges(painted, node.changes, canvas) : painted;
-    const drawn = node.effects ? await withEffects(placed, node.effects, surfaceRect(surface)) : placed;
+    const drawn = await withMaskAndEffects(placed, node, surfaceRect(surface));
     if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
   }
 }
@@ -400,8 +413,126 @@ async function adjust(surface: Surface, node: PixelAdjustment, canvas: Rect): Pr
     recolor(from, data, at);
     data[at + 3] = alpha;
   }
-  const filtered = { width: surface.width, height: surface.height, data };
-  await blendOnto(surface, filtered, surface.left, surface.top, node.opacity, node.blend ?? "normal");
+  const changed = { pixels: { width: surface.width, height: surface.height, data }, x: surface.left, y: surface.top };
+  const { pixels, x, y } = node.mask ? withMask(changed, node.mask) : changed;
+  await blendOnto(surface, pixels, x, y, node.opacity, node.blend ?? "normal");
+}
+
+/** A layer's pixels blurred, then its mask, then its other effects, which
+ * follow what the mask leaves: the part in `within`. */
+export async function withMaskAndEffects(
+  layer: Placed,
+  { mask, effects }: { mask?: Coverage; effects?: Effects },
+  within: Rect,
+): Promise<Placed | undefined> {
+  if (!mask) return effects ? await withEffects(layer, effects, within) : layer;
+  const { blur, ...outer } = effects ?? {};
+  const around = Object.keys(outer).length > 0;
+  const read = around ? grow(within, effectNeeds(outer)) : within;
+  const blurred = blur ? await withEffects(layer, { blur }, read) : layer;
+  if (!blurred) return undefined;
+  const masked = withMask(blurred, mask);
+  return around ? await withEffects(masked, outer, within) : masked;
+}
+
+function withMask(layer: Placed, mask: Coverage): Placed {
+  const { width, height, data: from } = layer.pixels;
+  const data = new Uint8Array(from.length);
+  const { x: left, y: top } = mask;
+  const reach = clip(rectOf(layer), { left, top, right: left + mask.width, bottom: top + mask.height });
+  if (!reach) return { ...layer, pixels: { width, height, data } };
+  for (let y = reach.top; y < reach.bottom; y++) {
+    let at = ((y - layer.y) * width + (reach.left - layer.x)) * 4;
+    let shown = (y - top) * mask.width + (reach.left - left);
+    for (let x = reach.left; x < reach.right; x++, at += 4, shown++) {
+      const alpha = Math.round((from[at + 3] * mask.values[shown]) / 255);
+      if (alpha === 0) continue;
+      data[at] = from[at];
+      data[at + 1] = from[at + 1];
+      data[at + 2] = from[at + 2];
+      data[at + 3] = alpha;
+    }
+  }
+  return { ...layer, pixels: { width, height, data } };
+}
+
+/** Where a mask is read to cover `area`: in the unturned box, past its edges
+ * too. */
+export function maskReads(mask: { blur: number; turned?: (x: number, y: number) => Point }, area: Rect): Rect {
+  const read = grow(area, even(blurReach(mask.blur)));
+  if (!mask.turned) return read;
+  const { turned } = mask;
+  const corners = [read.left, read.right].flatMap((x) => [read.top, read.bottom].map((y) => turned(x, y)));
+  const [xs, ys] = [corners.map(({ x }) => x), corners.map(({ y }) => y)];
+  // A pixel is read between its middle and those of the ones around it.
+  return {
+    left: Math.floor(Math.min(...xs)) - 1,
+    top: Math.floor(Math.min(...ys)) - 1,
+    right: Math.ceil(Math.max(...xs)) + 1,
+    bottom: Math.ceil(Math.max(...ys)) + 1,
+  };
+}
+
+/** What a mask of `picture`, drawn at its box's size with its corner at `x`,
+ * `y`, shows over `area`. `turned` gives where in the unturned box a point of
+ * the canvas lies. */
+export async function maskCoverage(
+  picture: Pixels | undefined,
+  mask: { x: number; y: number; blur: number; opacity: number; turned?: (x: number, y: number) => Point },
+  area: Rect,
+): Promise<Coverage> {
+  const width = area.right - area.left;
+  const height = area.bottom - area.top;
+  const place = { x: area.left, y: area.top, width, height };
+  const rest = 1 - mask.opacity;
+  if (!picture) return { ...place, values: new Uint8Array(width * height).fill(byte(rest)) };
+  const spread = blurReach(mask.blur);
+  const read = grow(area, even(spread));
+  const across = read.right - read.left;
+  const plane = new Float32Array(across * (read.bottom - read.top));
+  const light = luminance(picture);
+  const last = { x: picture.width - 1, y: picture.height - 1 };
+  const held = (value: number, end: number) => Math.min(end, Math.max(0, value));
+  let at = 0;
+  for (let y = read.top; y < read.bottom; y++) {
+    if (y > read.top && at % SLICE < across) await handBack();
+    const row = held(y - mask.y, last.y) * picture.width;
+    for (let x = read.left; x < read.right; x++, at++) {
+      if (!mask.turned) {
+        plane[at] = light[row + held(x - mask.x, last.x)];
+        continue;
+      }
+      const point = mask.turned(x + 0.5, y + 0.5);
+      const u = held(point.x - mask.x - 0.5, last.x);
+      const v = held(point.y - mask.y - 0.5, last.y);
+      const [left, top] = [Math.floor(u), Math.floor(v)];
+      const [right, bottom] = [Math.min(last.x, left + 1), Math.min(last.y, top + 1) * picture.width];
+      const above = lerp(light[top * picture.width + left], light[top * picture.width + right], u - left);
+      plane[at] = lerp(above, lerp(light[bottom + left], light[bottom + right], u - left), v - top);
+    }
+  }
+  if (mask.blur > 0) await soften(plane, across, read.bottom - read.top, mask.blur);
+  const values = new Uint8Array(width * height);
+  for (let y = 0, to = 0; y < height; y++) {
+    let from = (y + spread) * across + spread;
+    for (let x = 0; x < width; x++) values[to++] = byte((Math.round(plane[from++]) / 255) * mask.opacity + rest);
+  }
+  return { ...place, values };
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+// Each pixel's luminance in sRGB as SVG weighs it, times its alpha.
+function luminance({ data }: Pixels): Uint8Array {
+  const light = new Uint8Array(data.length / 4);
+  for (let i = 0, at = 0; i < light.length; i++, at += 4) {
+    const level = 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
+    light[i] = Math.round((level * data[at + 3]) / 255);
+  }
+  return light;
 }
 
 /** A layer's own pixels through each change in turn, each pixel's alpha

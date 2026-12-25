@@ -11,6 +11,7 @@
 // another layer repeats) is known by its kind and name, in order.
 import { canonicalize } from "./canonical.ts";
 import type { CanvasFile, CanvasGroup, CanvasLayer } from "./canvasFile.ts";
+import { movedMask } from "./canvasMask.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
 
 /** What two canvases are compared by. */
@@ -111,7 +112,7 @@ export function matchLayers(was: readonly CanvasLayer[], now: readonly CanvasLay
 // ---- What a layer sets ----
 
 const OWN_KEYS = new Set(["kind", "key", "id", "layers"]);
-const SHARED_KEYS = new Set(["name", "opacity", "blend", "hidden", "locked", "labelColor"]);
+const SHARED_KEYS = new Set(["name", "opacity", "blend", "hidden", "locked", "labelColor", "mask"]);
 const PLACE = ["x", "y"];
 const SIZE = ["width", "height"];
 // Values that mean something only together, merged as one.
@@ -300,12 +301,17 @@ function shiftBetween(
   return { x, y };
 }
 
-/** The layers moved by `x`, `y`, those in groups too. */
-export function shifted(layers: readonly CanvasLayer[], { x, y }: { x: number; y: number }): CanvasLayer[] {
+/** The layers moved by `x`, `y`, those in groups and every mask too. */
+export function shifted(layers: readonly CanvasLayer[], by: { x: number; y: number }): CanvasLayer[] {
   return layers.map((layer) => {
-    if (layer.kind === "group") return { ...layer, layers: shifted(layer.layers, { x, y }) };
-    return isPlaced(layer) ? { ...layer, x: layer.x + x, y: layer.y + y } : layer;
+    const moved = laidAt(layer, by);
+    return moved.kind === "group" ? { ...moved, layers: shifted(moved.layers, by) } : moved;
   });
+}
+
+function laidAt(layer: CanvasLayer, by: { x: number; y: number }): CanvasLayer {
+  const placed = isPlaced(layer) ? { ...layer, x: layer.x + by.x, y: layer.y + by.y } : layer;
+  return placed.mask ? { ...placed, mask: movedMask(placed.mask, by) } : placed;
 }
 
 // ---- Comparing ----
@@ -336,7 +342,7 @@ export function compareCanvases(
       changes.push({ kind: "added", layer });
       continue;
     }
-    const lies = isPlaced(before) ? { ...before, x: before.x + shift.x, y: before.y + shift.y } : before;
+    const lies = laidAt(before, shift);
     const keys = changedKeys(lies, layer);
     const place = moved.get(layer);
     if (keys.length || place) {

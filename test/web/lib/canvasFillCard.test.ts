@@ -15,6 +15,8 @@ function setup() {
     modelButton: document.createElement("button"),
     imageUrl: (path: string) => `/raw/${path}`,
     open: vi.fn(),
+    addMask: vi.fn(),
+    showArea: vi.fn(),
     close: vi.fn(),
     ask: vi.fn(),
     stop: vi.fn(),
@@ -26,7 +28,7 @@ function setup() {
   const card = createCanvasFillCard(deps, { corner, column });
   sized(card.element, { offsetWidth: 380, offsetHeight: 100 });
   const host = sized(document.createElement("div"), { clientWidth: 800, clientHeight: 600 });
-  host.append(card.button, card.element);
+  host.append(card.buttons, card.element);
   document.body.replaceChildren(host);
   const prompt = card.element.querySelector("textarea") as HTMLTextAreaElement;
   const key = (init: KeyboardEventInit) => {
@@ -82,6 +84,24 @@ describe("the fill card", () => {
     column.getBoundingClientRect = () => new DOMRect(350, 40, 36, 260);
     card.place({ left: 100, top: 60, right: 300, bottom: 160 });
     expect(place()).toBe("translate(10px, 308px)");
+  });
+
+  it("offers a mask beside the fill, or Show and Hide in the place of both", () => {
+    const { deps, card } = setup();
+    const buttons = () => [...card.buttons.querySelectorAll("button")].filter((button) => !button.hidden);
+    const words = () => buttons().map((button) => button.textContent);
+    card.show({ kind: "offer", masking: undefined });
+    expect(words()).toEqual(["Generative fill"]);
+    card.show({ kind: "offer", masking: "add" });
+    expect(words()).toEqual(["Generative fill", "Add mask"]);
+    buttons()[1].click();
+    expect(deps.addMask).toHaveBeenCalledOnce();
+    card.show({ kind: "offer", masking: "edit" });
+    expect(words()).toEqual(["Show", "Hide"]);
+    for (const button of buttons()) button.click();
+    expect(deps.showArea.mock.calls).toEqual([[true], [false]]);
+    card.show(READY);
+    expect(card.buttons.hidden).toBe(true);
   });
 
   it("keeps the keyboard when the control holding it goes", () => {

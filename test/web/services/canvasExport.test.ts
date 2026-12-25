@@ -8,6 +8,9 @@ describe("leftOutText", () => {
     expect(leftOutText([{ name: "Logo", why: "missing" }])).toBe(
       'The export will leave out one layer: "Logo" (its image isn\'t in the space).',
     );
+    expect(leftOutText([{ name: "Sky", why: "missing mask" }])).toBe(
+      'The export will leave out one layer: "Sky" (its mask isn\'t in the space).',
+    );
     expect(
       leftOutText([
         { name: "Logo", why: "missing" },

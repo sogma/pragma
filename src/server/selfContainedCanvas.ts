@@ -1,8 +1,8 @@
 // A canvas as it leaves Pragma, by download or a drag out (docs/protocol.md's
-// "Writing a canvas"): its file with every image a layer links and every
-// font file its text is set in inlined, so it draws in any browser wherever
+// "Writing a canvas"): its file with every image and mask a layer links and
+// every font file its text is set in inlined, so it draws in any browser wherever
 // it is saved.
-import { everyLayer, isImageLayer, parseCanvasFile, withInlinedFiles } from "../protocol/canvasFile.ts";
+import { everyLayer, layerPictures, parseCanvasFile, withInlinedFiles } from "../protocol/canvasFile.ts";
 import { findLayerFonts, findLayerImages } from "./canvasPicture.ts";
 import { contentFiles } from "./contentFiles.ts";
 
@@ -18,7 +18,7 @@ export async function selfContainedCanvas(
   const parsed = parseCanvasFile(await contentFiles.readText(absolute));
   if (!parsed) return undefined;
   const layers = everyLayer(parsed.layers);
-  const srcs = layers.flatMap((layer) => (isImageLayer(layer) ? [layer.src] : []));
+  const srcs = layers.flatMap(layerPictures);
   const fonts = layers.flatMap((layer) => (layer.kind === "text" && layer.font ? [layer.font] : []));
   const inlined = new Map<string, string>();
   const files = [
@@ -36,5 +36,6 @@ export async function selfContainedCanvas(
     canvasPath,
     (layer) => inlined.get(layer.src),
     (font) => inlined.get(`font:${font}`),
+    (mask) => inlined.get(mask),
   );
 }

@@ -96,7 +96,8 @@
   flex-basis: 98px;
 }
 
-.canvas-brush-pressure {
+.canvas-brush-pressure,
+.canvas-mask-use {
   display: flex;
   align-items: center;
   justify-content: space-between;

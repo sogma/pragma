@@ -352,6 +352,89 @@ describe("a canvas's picture", () => {
   });
 });
 
+describe("a canvas's masks", () => {
+  // Black on its left half, white on its right.
+  const half = () =>
+    sharp(Buffer.from([0, 0, 255, 255]), { raw: { width: 4, height: 1, channels: 1 } })
+      .toColourspace("b-w")
+      .png()
+      .toBuffer();
+  const mask = { src: "hide.png", x: 0, y: 0, width: 4, height: 1 };
+  const red = { kind: "shape", shape: "rectangle", x: 0, y: 0, width: 4, height: 1, color: "#ff0000" } as const;
+  const drawn = async (layers: CanvasLayer[]) => {
+    const file = await canvasAt("poster.canvas.html", layers, { width: 4, height: 1 });
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const picture = sharp(await canvasPicture(found, root, file, store)).ensureAlpha();
+    const data = await picture.raw().toBuffer();
+    return { found, alphas: [3, 7, 11, 15].map((at) => data[at]), data: [...data] };
+  };
+
+  it("show a layer where they are white, by their opacity, and hide it whole when their file is gone", async () => {
+    await put("hide.png", await half());
+    const at = async (fields: object) =>
+      (await drawn([{ ...red, name: "Red", opacity: 1, mask: { ...mask, ...fields } }])).alphas;
+    expect(await at({})).toEqual([0, 0, 255, 255]);
+    expect(await at({ opacity: 0.6 })).toEqual([102, 102, 255, 255]);
+    expect(await at({ x: -1 })).toEqual([0, 255, 255, 255]);
+    expect(await at({ x: 3 })).toEqual([0, 0, 0, 0]);
+    expect(await at({ rotation: 180 })).toEqual([255, 255, 0, 0]);
+    expect(await at({ hidden: true })).toEqual([255, 255, 255, 255]);
+    expect(await at({ src: "gone.png" })).toEqual([0, 0, 0, 0]);
+  });
+
+  it("draw one scaled far past the canvas with its layer", async () => {
+    await put("hide.png", await half());
+    const at = async (x: number) =>
+      (await drawn([{ ...red, name: "Red", opacity: 1, mask: { ...mask, x, y: -9, width: 40_000, height: 30_000 } }]))
+        .alphas[2];
+    expect(await at(-12_000)).toBeLessThan(5);
+    expect(Math.abs((await at(-19_998)) - 127)).toBeLessThan(5);
+    expect(await at(-28_000)).toBeGreaterThan(250);
+  });
+
+  it("bound what an adjustment and a group change", async () => {
+    await put("hide.png", await half());
+    const invert = { kind: "adjustment", name: "Invert", filter: "invert", amount: 100, opacity: 1 } as const;
+    const beneath = { ...red, name: "Red", opacity: 1 };
+    expect((await drawn([{ ...invert, mask }, beneath])).data).toEqual(
+      [
+        [255, 0, 0, 255],
+        [255, 0, 0, 255],
+        [0, 255, 255, 255],
+        [0, 255, 255, 255],
+      ].flat(),
+    );
+    const group = { kind: "group", name: "Both", isolation: "pass-through", opacity: 1, layers: [invert] } as const;
+    expect((await drawn([{ ...group, layers: [invert, beneath], mask }])).data).toEqual(
+      [
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 255, 255, 255],
+        [0, 255, 255, 255],
+      ].flat(),
+    );
+  });
+
+  it("count toward the flattened image's version and the files a reader is asked for, one switched off only the first", async () => {
+    await put("hide.png", await half());
+    const layer = { ...red, name: "Red", opacity: 1, mask };
+    const { found } = await drawn([layer]);
+    const omitted = createHash("sha256")
+      .update(readFileSync(path.join(root, "poster.canvas.html")))
+      .update("\0shape:1")
+      .digest("hex")
+      .slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+    expect(canvasLayerReads(root, found).map(({ name, path }) => [name, path])).toEqual([["Red", "space:hide.png"]]);
+    await put("hide.png", await solid("#ffffff", 4, 1));
+    expect((await drawn([layer])).found.version).not.toBe(found.version);
+    const off = await drawn([{ ...layer, mask: { ...mask, hidden: true } }]);
+    expect(canvasLayerReads(root, off.found)).toEqual([]);
+  });
+});
+
 describe("a canvas's Curves layers", () => {
   const adjustment: CanvasCurvesLayer = {
     kind: "adjustment",

@@ -1,7 +1,8 @@
-// Generative fill's button and the card it opens, over a canvas's stage: the
-// prompt in the chat composer's look, the images it is made from and the
-// model, then what a fill under way or a failed one has to say. It draws what
-// it is told and reports what is pressed; web/canvasFill.ts decides.
+// What a selected area offers, over a canvas's stage: Generative fill and the
+// card it opens, and the mask it makes or changes. The card has the prompt in
+// the chat composer's look, the images it is made from and the model, then
+// what a fill under way or a failed one has to say. It draws what it is told
+// and reports what is pressed; web/canvasFill.ts decides.
 //
 // Beside the stage, not in it, so a press, a key or the wheel in the card
 // never reaches the canvas.
@@ -13,7 +14,17 @@ export type FillCardState =
   | { kind: "ask"; action: "Generate" | "Try again"; canAsk: boolean; canAddImage: boolean; error?: InlineError }
   | { kind: "going"; seconds: number };
 
-/** What the button or the card sits under: a box in the stage's own pixels. */
+/** What the area can do for the selected layer's mask: make one, or show or
+ * hide a part of the one that is picked, which takes Generative fill's place. */
+export type AreaMasking = "add" | "edit" | undefined;
+
+/** The buttons shown for a selected area. */
+export interface AreaOffer {
+  kind: "offer";
+  masking: AreaMasking;
+}
+
+/** What the buttons or the card sit under: a box in the stage's own pixels. */
 export interface FillAnchor {
   left: number;
   top: number;
@@ -30,6 +41,9 @@ export interface CanvasFillCardDeps {
   modelButton: HTMLButtonElement;
   imageUrl(path: string): string;
   open(): void;
+  addMask(): void;
+  /** Shows the layer in the selected area, or hides it there. */
+  showArea(shows: boolean): void;
   close(): void;
   ask(): void;
   stop(): void;
@@ -39,12 +53,12 @@ export interface CanvasFillCardDeps {
 }
 
 export interface CanvasFillCard {
-  readonly button: HTMLButtonElement;
+  readonly buttons: HTMLElement;
   readonly element: HTMLElement;
   draft(): FillDraft;
   setDraft(draft: FillDraft): void;
-  /** Shows the card as `state`, the button, or neither. */
-  show(state: FillCardState | "button" | undefined): void;
+  /** Shows the card as `state`, the buttons, or neither. */
+  show(state: FillCardState | AreaOffer | undefined): void;
   /** Moves what shows to under `anchor`, or over it with no room under it. */
   place(anchor: FillAnchor): void;
   focus(): void;
@@ -70,8 +84,19 @@ export interface FillCardNeighbors {
 }
 
 export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column }: FillCardNeighbors): CanvasFillCard {
-  const button = textButton("Generative fill", "btn btn-generate canvas-fill-button");
-  button.addEventListener("click", () => deps.open());
+  const buttons = el("div", "canvas-area-buttons");
+  buttons.setAttribute("role", "group");
+  buttons.setAttribute("aria-label", "Selection");
+  const offer = (label: string, className: string, run: () => void) => {
+    const button = textButton(label, `btn ${className}`);
+    button.addEventListener("click", run);
+    buttons.append(button);
+    return button;
+  };
+  const fill = offer("Generative fill", "btn-generate canvas-fill-button", () => deps.open());
+  const addMask = offer("Add mask", "canvas-area-mask", () => deps.addMask());
+  const showing = offer("Show", "canvas-area-show", () => deps.showArea(true));
+  const hiding = offer("Hide", "canvas-area-hide", () => deps.showArea(false));
 
   const element = el("div", "canvas-fill-card");
   element.setAttribute("role", "group");
@@ -110,7 +135,7 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
   going.append(status, stop);
 
   let references: string[] = [];
-  let shown: FillCardState | "button" | undefined;
+  let shown: FillCardState | AreaOffer | undefined;
   let anchor: FillAnchor | undefined;
   let problem: HTMLElement | undefined;
   let error: InlineError | undefined;
@@ -136,7 +161,7 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
     );
   }
 
-  const canAsk = () => typeof shown === "object" && shown.kind === "ask" && !ask.disabled;
+  const canAsk = () => shown?.kind === "ask" && !ask.disabled;
   prompt.addEventListener("input", () => deps.edited());
   prompt.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -145,11 +170,11 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
   });
 
   function place(): void {
-    const showing = shown === "button" ? button : shown && element;
-    const host = showing?.parentElement;
-    if (!showing || !host || !anchor) return;
-    const width = showing.offsetWidth;
-    const height = showing.offsetHeight;
+    const placed = shown?.kind === "offer" ? buttons : shown && element;
+    const host = placed?.parentElement;
+    if (!placed || !host || !anchor) return;
+    const width = placed.offsetWidth;
+    const height = placed.offsetHeight;
     const within = (at: number, room: number) => Math.round(Math.max(EDGE, Math.min(at, room - EDGE)));
     let left = within((anchor.left + anchor.right - width) / 2, host.clientWidth - width);
     const meets = corner.offsetWidth > 0 && left + width + EDGE > corner.offsetLeft;
@@ -169,16 +194,20 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
       else if (under <= room - EDGE) top = under;
     }
     // By `left`, it would wrap narrower the nearer it is to the far edge.
-    showing.style.transform = `translate(${left}px, ${top}px)`;
+    placed.style.transform = `translate(${left}px, ${top}px)`;
   }
 
-  function show(state: FillCardState | "button" | undefined): void {
+  function show(state: FillCardState | AreaOffer | undefined): void {
     // Its control under the keyboard may be gone in the new state, and the
     // canvas's keys with it.
     const focused = element.contains(document.activeElement);
-    const asked = typeof state === "object" ? state : undefined;
+    const offered = state?.kind === "offer" ? state : undefined;
+    const asked = state?.kind === "offer" ? undefined : state;
     shown = state;
-    button.hidden = state !== "button";
+    buttons.hidden = !offered;
+    fill.hidden = !offered || offered.masking === "edit";
+    addMask.hidden = offered?.masking !== "add";
+    showing.hidden = hiding.hidden = offered?.masking !== "edit";
     element.hidden = !asked;
     if (asked) {
       const busy = asked.kind === "going";
@@ -210,7 +239,7 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
   show(undefined);
 
   return {
-    button,
+    buttons,
     element,
     draft: () => ({ prompt: prompt.value.trim(), references }),
     setDraft(draft) {

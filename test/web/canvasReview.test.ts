@@ -14,6 +14,7 @@ import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvas
 import { canvasDrawing } from "../../web/canvasReview.ts";
 import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
 
+const MASK = { src: "poster.canvas/m.png", x: 0, y: 0, width: 480, height: 320 };
 const canvas = (layers: CanvasLayer[], over: Partial<CanvasContent> = {}): CanvasContent => ({
   metadata: [],
   width: 480,
@@ -302,6 +303,26 @@ describe("what changed in a layer, in words", () => {
       fade("a", "linear 0 0 100 0, #000000 1 0, #ff0000 1 50, #000000 0 100"),
       fade("a", "linear 0 0 100 0, #000000 1 0, #000000 0 90"),
       ["Stop 2: #ff0000 at 50% → None", "Stop 3 position: 100% → 90%"],
+    ],
+    ["a mask added", image("a"), image("a", { mask: MASK }), ["Mask: Added"]],
+    ["a mask removed", box("a", { mask: MASK }), box("a"), ["Mask: Removed"]],
+    [
+      "each setting of a mask",
+      image("a", { mask: MASK }),
+      image("a", { mask: { ...MASK, softness: 12, opacity: 0.6, unlinked: true, hidden: true } }),
+      ["Mask: On → Off", "Mask softness: 0 px → 12 px", "Mask opacity: 100% → 60%", "Mask link: Linked → Unlinked"],
+    ],
+    [
+      "a mask painted anew, and one moved alone",
+      image("a", { mask: { ...MASK, unlinked: true } }),
+      image("a", { mask: { ...MASK, src: "poster.canvas/n.png", x: 8, unlinked: true } }),
+      ["Mask picture: Changed", "Mask place: Moved"],
+    ],
+    [
+      "a mask that went with its layer, by the layer's place alone",
+      image("a", { mask: MASK }),
+      image("a", { x: 30, mask: { ...MASK, x: 30 } }),
+      ["Position: 0, 0 → 30, 0"],
     ],
     [
       "a shape's color giving way to a gradient",

@@ -47,6 +47,14 @@ import type {
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { GRADIENT_STOPS, type GradientType, type LayerGradient } from "../../../src/protocol/canvasGradient.ts";
+import {
+  type DrawnMask,
+  drawMask,
+  type LayerMask,
+  type MaskPicture,
+  movedMask,
+  shownMask,
+} from "../../../src/protocol/canvasMask.ts";
 import { matchLayers } from "../../../src/protocol/canvasMerge.ts";
 import {
   type CornerRadii,
@@ -173,6 +181,9 @@ import {
   VIGNETTE,
 } from "../../lib/canvasLayerFields.ts";
 import { createLevelsEditor } from "../../lib/canvasLevels.ts";
+import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
+import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
+import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
@@ -200,6 +211,16 @@ import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
+import { followBox } from "../../lib/maskFollow.ts";
+import {
+  flatMask,
+  invertedMask,
+  maskPixels,
+  onCanvasGrid,
+  type PlacedMask,
+  placeMask,
+  withArea,
+} from "../../lib/maskPixels.ts";
 import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
 import {
   type BrushStroke,
@@ -347,6 +368,7 @@ type LayerChange = Partial<
   LayerAdjustments &
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
+    mask?: LayerMask;
   };
 
 // What a locked layer still takes a change to.
@@ -918,6 +940,7 @@ interface SaveOptions {
 // What an Undo or Redo shows beside the text it restores.
 interface ShownEdit {
   selected: LayerPath | undefined;
+  onMask: boolean;
   showingCanvas: boolean;
   origin: { x: number; y: number };
 }
@@ -961,6 +984,9 @@ export function createCanvasPane(
   // The adjustment or effect selected in the list, which counts while its
   // layer is the one selected and still has it.
   let selectedPart: { at: LayerPath; part: LayerPart } | undefined;
+  // The layer whose mask is picked in place of the layer itself, which counts
+  // while it is the one selected and still has one.
+  let maskPicked: LayerPath | undefined;
   // The text layer being typed in on the stage, and its element.
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // What a press on the stage does, and each tool's shape. Move while the
@@ -1000,7 +1026,7 @@ export function createCanvasPane(
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
-  const shownNow = (): ShownEdit => ({ selected, showingCanvas, origin });
+  const shownNow = (): ShownEdit => ({ selected, onMask: currentMask() !== undefined, showingCanvas, origin });
   const properties = deps.metadataProperties();
   // The types the open canvas's context gives its metadata's keys.
   let types: MetadataTypes | undefined;
@@ -1020,7 +1046,14 @@ export function createCanvasPane(
   // The SVG filters that strokes and adjustments name.
   const filters = el("div", "canvas-filters");
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
-  const outline = el("div", "canvas-selection");
+  // A mask's picture is no part of the box, so a LUT over a masked layer
+  // hears of a new one by this attribute.
+  let maskDraws = 0;
+  const masks = createCanvasMasks(() => {
+    box.dataset.masks = String(++maskDraws);
+  });
+  const tint = createMaskTint();
+  const outline = el("div", "canvas-selection nopan");
   outline.hidden = true;
   // Hidden from a screen reader: the Layers list already names the selection.
   const selectionName = el("div", "overlay-label canvas-selection-name");
@@ -1061,7 +1094,7 @@ export function createCanvasPane(
   guidesBox.append(guides.element);
   const changeMarks = createCanvasChangeMarks();
   const gradientLine = createGradientLine();
-  viewport.append(checker, box, guidesBox, outline, gradientLine.element, changeMarks.element);
+  viewport.append(checker, box, tint.element, guidesBox, outline, gradientLine.element, changeMarks.element);
   const area = createCanvasArea({
     toCanvas: canvasPoint,
     toStage: stagePoint,
@@ -1146,6 +1179,13 @@ export function createCanvasPane(
         const node = nodeOf(layer);
         return node && boundsOf(node.layer, node.path);
       },
+      masking() {
+        if (currentMask()) return "edit";
+        const layer = selectedLayer();
+        return layer && !layer.mask && !currentPart() && canEditLayer(selected) ? "add" : undefined;
+      },
+      addMask: maskArea,
+      showArea,
       save: savedRevision,
       land: landFill,
       focus: () => stage.focus({ preventScroll: true }),
@@ -1156,7 +1196,17 @@ export function createCanvasPane(
   );
   // Under the area's line, which says what a press would select next.
   area.element.before(fill.marks);
-  element.append(sheet, filters, stage, hint, notice, ...scrollbars.elements, zoom.element, ...fill.elements);
+  element.append(
+    sheet,
+    filters,
+    masks.element,
+    stage,
+    hint,
+    notice,
+    ...scrollbars.elements,
+    zoom.element,
+    ...fill.elements,
+  );
 
   const reading = createCanvasReader({
     host: element,
@@ -1185,6 +1235,7 @@ export function createCanvasPane(
       window.clearTimeout(rescaling);
       rescaling = window.setTimeout(() => {
         for (const painting of paintViews) painting.view.fit(view.zoom);
+        masks.fit(view.zoom);
         lutStage.rescale();
       }, 150);
     }
@@ -1282,10 +1333,14 @@ export function createCanvasPane(
   resizes.observe(stage);
 
   function imageOf(layer: CanvasLayer): CanvasLayerImage | undefined {
-    if (!isImage(layer)) return undefined;
-    const image = paintedAt(layer.src);
-    if (!image || !path) return images[layer.src];
-    const name = basenameOf(layer.src);
+    return isImage(layer) ? imageAt(layer.src) : undefined;
+  }
+
+  // The file a layer's or a mask's path names, painted here or on disk.
+  function imageAt(src: string): CanvasLayerImage | undefined {
+    const image = paintedAt(src);
+    if (!image || !path) return images[src];
+    const name = basenameOf(src);
     const size = { width: boxWidth(image.frame), height: boxHeight(image.frame) };
     return { path: `${companionOf(path)}/${name}`, version: name, owned: true, size };
   }
@@ -1294,7 +1349,7 @@ export function createCanvasPane(
 
   // How a layer writes the folder of the images this canvas owns.
   function ownFolder(): string | undefined {
-    const held = imageNodes().find(({ layer }) => images[layer.src]?.owned)?.layer.src;
+    const held = picturePaths().find((src) => images[src]?.owned);
     const src = held ?? (path && writePathFrom(dirnameOf(path), parseRootedPath(`${companionOf(path)}/paint.png`)));
     return src && dirnameOf(src);
   }
@@ -1349,7 +1404,7 @@ export function createCanvasPane(
   }
 
   // A layer's derived style, as the file writes it but for a text layer's
-  // faces.
+  // faces. Its mask is left to the caller.
   function placeLayer(item: HTMLElement, layer: PlacedLayer | CanvasGradientLayer, at: LayerPath, stack: number): void {
     if (!format) return;
     if (layer.kind === "gradient") {
@@ -1357,10 +1412,11 @@ export function createCanvasPane(
       item.innerHTML = format.gradientHtml(layer.gradient, canvasSize());
       return;
     }
+    const content = contentOf(item);
     if (layer.kind === "shape") {
       item.setAttribute("style", format.shapeStyle(layer, stack));
       // Built from the parsed numbers and colors, never from the file's text.
-      item.innerHTML = format.shapeHtml(layer);
+      content.innerHTML = format.shapeHtml(layer);
       const frame = format.vignetteFrame(layer, canvasSize());
       if (frame) frameVignettes(item, layer, frame);
       return;
@@ -1369,17 +1425,24 @@ export function createCanvasPane(
       item.setAttribute("style", format.layerStyle(imageDrawing(layer), stack));
       return;
     }
-    item.setAttribute("style", format.textStyle(layer, stack, stageFamily(layer)));
-    if (path && item !== editing?.item) {
-      const frame = textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== resting());
+    const typed = item === editing?.item;
+    item.setAttribute(
+      "style",
+      format.textStyle(typed ? { ...layer, mask: undefined } : layer, stack, stageFamily(layer)),
+    );
+    if (path && !typed) {
+      const glyphs = { item, content };
+      const frame = textInk.draw(pathKey(at), glyphs, path, layer, fontOf(layer), dragging || staged !== resting());
       if (frame) frameVignettes(item, layer, frame);
     }
   }
 
   // Swaps the vignettes in `item`'s filter for ones that name their frame, and
   // adds the filters a frame new to the stage needs. A filter read back from a
-  // style has its ids in double quotes.
+  // style has its ids in double quotes. A masked layer's are on its content.
+  const frames = new WeakMap<HTMLElement, VignetteFrame>();
   function frameVignettes(item: HTMLElement, layer: LayerAdjustments, frame: VignetteFrame): void {
+    frames.set(item, frame);
     for (const look of layer.adjustments ?? []) {
       if (look.filter !== "vignette" || look.hidden) continue;
       const boxed = format?.lookFilter(look);
@@ -1387,8 +1450,86 @@ export function createCanvasPane(
       if (!boxed || !framed) continue;
       const drawn = filters.firstElementChild;
       if (!drawn?.querySelector(`[id="${framed.id}"]`)) drawn?.insertAdjacentHTML("beforeend", framed.html);
-      item.style.filter = item.style.filter.replace(`"#${boxed.id}"`, `"#${framed.id}"`);
+      for (const each of new Set([item, contentOf(item)])) {
+        each.style.filter = each.style.filter.replace(`"#${boxed.id}"`, `"#${framed.id}"`);
+      }
     }
+  }
+
+  // ---- Masks on the stage ----
+
+  // What holds a layer's own drawing: its element, or the inner of the two
+  // boxes a mask puts in it.
+  function contentOf(item: HTMLElement): HTMLElement {
+    const outer = item.firstElementChild;
+    return outer instanceof HTMLElement && outer.dataset.role === "mask"
+      ? (outer.firstElementChild as HTMLElement)
+      : item;
+  }
+
+  function maskPicture({ src, width }: LayerMask): MaskPicture {
+    const image = images[src];
+    return masks.pictureOf(paintedAt(src), image && stillOf(image), width);
+  }
+
+  // Every mask in the page, by what it is for: the stage's own, the list's
+  // thumbnails and the tint, each redrawn apart from the others.
+  let shownMasks: Record<"stage" | "thumbs" | "tint", readonly ShownMask[]> = { stage: [], thumbs: [], tint: [] };
+  function holdMasks(part: keyof typeof shownMasks, held: readonly ShownMask[]): void {
+    if (!held.length && !shownMasks[part].length) return;
+    shownMasks = { ...shownMasks, [part]: held };
+    masks.show(Object.values(shownMasks).flat());
+  }
+  const maskOwner = (use: string, layer: CanvasLayer, at: LayerPath) => `${use}/${layer.id ?? pathKey(at)}`;
+
+  // Draws the masks of `tree` on its elements. Text being typed in goes
+  // without its own.
+  function maskStage(tree: readonly CanvasLayer[]): void {
+    if (!format) return;
+    const nodes = layerNodes(tree).filter(({ layer }) => shownMask(layer));
+    if (!nodes.length) {
+      holdMasks("stage", []);
+      return;
+    }
+    masks.fit(view.zoom);
+    const drawn = format.layerMasks(tree, canvasSize(), maskPicture, reach);
+    const held: ShownMask[] = [];
+    for (const { layer, path: at } of nodes) {
+      const mask = drawn.get(layer);
+      const item = stageItems.get(pathKey(at));
+      if (!mask || !item || item === editing?.item) continue;
+      held.push({ owner: maskOwner("stage", layer, at), mask });
+      maskItem(item, layer, mask);
+    }
+    holdMasks("stage", held);
+  }
+
+  function maskItem(item: HTMLElement, layer: CanvasLayer, mask: DrawnMask): void {
+    if (!takesEffects(layer)) {
+      item.style.setProperty("mask", `url("#${mask.id}")`);
+      return;
+    }
+    if (!format) return;
+    const styles = format.maskBoxStyles(layer, mask, canvasSize());
+    let content = contentOf(item);
+    if (content === item) {
+      const outer = el("div");
+      outer.dataset.role = "mask";
+      content = el("div");
+      content.append(...item.childNodes);
+      outer.append(content);
+      item.append(outer);
+    }
+    content.parentElement?.setAttribute("style", styles.outer);
+    content.setAttribute("style", styles.inner);
+    const frame = frames.get(item);
+    if (frame) frameVignettes(item, layer, frame);
+  }
+
+  // The masks of an edit shown in place, the layer at `at` as `preview` has
+  // it: its own moves with it, and each one reaches as far as what shows.
+  function maskPreview(at: LayerPath, preview: CanvasLayer): void {
+    if (shownMasks.stage.length) maskStage(replaceAt(staged, at, preview));
   }
 
   function stillOf(image: CanvasLayerImage): string {
@@ -1588,7 +1729,9 @@ export function createCanvasPane(
       });
     const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
     restaging = true;
-    box.replaceChildren(...items(tree, []));
+    const drawing = items(tree, []);
+    maskStage(tree);
+    box.replaceChildren(...drawing);
     textInk.prune(stageItems);
     updateProof();
     restaging = false;
@@ -1684,6 +1827,7 @@ export function createCanvasPane(
     if (layer?.kind !== "text" || !item || !canEdit()) return;
     editing = { at, item };
     proof.clear();
+    if (shownMask(layer)) placeLayer(item, layer, at, format?.stackPositions(layers).get(layer) ?? 1);
     item.textContent = layer.text;
     item.style.width = layer.width === undefined ? "max-content" : `${layer.width}px`;
     item.style.removeProperty("height");
@@ -1808,6 +1952,27 @@ export function createCanvasPane(
     return layerNodes(layers).filter((node): node is LayerNode & { layer: PlacedLayer } => drawn.has(node.layer));
   }
 
+  // Each picture the layers draw from, a mask's too, as they write it.
+  function picturePaths(): string[] {
+    const named = layerNodes(layers).flatMap(({ layer }) => [
+      ...(isImage(layer) ? [layer.src] : []),
+      ...(layer.mask ? [layer.mask.src] : []),
+    ]);
+    return [...new Set(named)];
+  }
+
+  // The selected layer's mask, while it is picked in place of the layer.
+  function currentMask(): LayerMask | undefined {
+    if (showingCanvas || currentPart() || !maskPicked || !samePath(maskPicked, selected)) return undefined;
+    return selectedLayer()?.mask;
+  }
+
+  // Whether a drag moves `layer`'s mask alone: it is picked, and either
+  // unlinked or on a layer that covers the canvas and has no place to keep to.
+  function movesMask(layer: CanvasLayer | undefined): layer is CanvasLayer & { mask: LayerMask } {
+    return currentMask() !== undefined && !!layer?.mask && (layer.mask.unlinked === true || !takesEffects(layer));
+  }
+
   // Every image layer, in groups too, top first.
   function imageNodes(): (LayerNode & { layer: CanvasImageLayer })[] {
     return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer } => isImage(node.layer));
@@ -1878,20 +2043,25 @@ export function createCanvasPane(
       }
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
     if (dragging && preview && reach) reachOver(reach);
+    if (dragging && preview && selected) maskPreview(selected, preview);
+    showTint(shown ? layer : undefined, rect);
     scrollbars.setContent(contentBox(reach));
     showGradientLine(shown && canEditLayer(selected) ? layer : undefined);
     // The outline and its handles are Move's, and typing's: another tool's
     // press never reaches them.
+    const mask = movesMask(layer) ? layer.mask : undefined;
+    if (mask) rect = new DOMRect(mask.x, mask.y, mask.width, mask.height);
     if (tools.tool !== "move" && !editing) rect = undefined;
     // A marked layer has its mark's box, drawn heavier while it is picked.
     if (changeOf(selectedLayer())) rect = undefined;
+    outline.classList.toggle("moves-mask", !!rect && !!mask && canEditLayer(selected));
     outline.hidden = !rect;
     if (!rect || !layer) {
       showSelectionName();
       return;
     }
-    const scalable = isPlaced(layer) && canEditLayer(selected);
-    const rotation = isPlaced(layer) ? (layer.rotation ?? 0) : 0;
+    const scalable = isPlaced(layer) && !mask && canEditLayer(selected);
+    const rotation = (mask ?? (isPlaced(layer) ? layer : undefined))?.rotation ?? 0;
     const cursor = (direction: number) =>
       ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][(Math.round(rotation / 45) + direction) % 4];
     for (const [index, handle] of handles.entries()) {
@@ -1914,6 +2084,30 @@ export function createCanvasPane(
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
+  }
+
+  // Whether what the selected layer's mask hides is tinted, held while the
+  // window is open and in no file.
+  let tinting = false;
+
+  // `rect` is where the layer is drawn, before its turn.
+  function showTint(layer: CanvasLayer | undefined, rect: DOMRect | undefined): void {
+    const mask = tinting && layer ? shownMask(layer) : undefined;
+    const area = reach ?? { x: 0, y: 0, ...canvasSize() };
+    const box = layer && takesEffects(layer) ? rect : area;
+    if (!mask || !layer || !box || !area.width || !area.height) {
+      tint.show();
+      holdMasks("tint", []);
+      return;
+    }
+    const drawn = drawMask(mask, maskPicture(mask), area, 0);
+    holdMasks("tint", [{ owner: "tint", mask: drawn }]);
+    const { x, y, width, height } = box;
+    tint.show({
+      id: drawn.id,
+      area,
+      box: { x, y, width, height, rotation: isPlaced(layer) ? (layer.rotation ?? 0) : 0 },
+    });
   }
 
   // The box whose percents a gradient's line is kept in: the canvas, or a
@@ -2155,16 +2349,19 @@ export function createCanvasPane(
 
   // Groups have no position of their own. Move even hidden descendants
   // so showing them again keeps the layout. Adjustments and gradients span the
-  // canvas.
-  function translated(layer: CanvasLayer, dx: number, dy: number, previewAt?: LayerPath): CanvasLayer {
-    if (!takesEffects(layer)) return layer;
-    if (layer.kind === "group") {
+  // canvas. A mask goes with its layer while the two are linked, and with the
+  // group around them always, or the group would show another part of them.
+  function translated(layer: CanvasLayer, dx: number, dy: number, previewAt?: LayerPath, inGroup = false): CanvasLayer {
+    const mask = layer.mask && (inGroup || (takesEffects(layer) && !layer.mask.unlinked));
+    const kept = mask ? { ...layer, mask: movedMask(layer.mask as LayerMask, { x: dx, y: dy }) } : layer;
+    if (!takesEffects(kept)) return kept;
+    if (kept.kind === "group") {
       return {
-        ...layer,
-        layers: layer.layers.map((child, index) => translated(child, dx, dy, previewAt && [...previewAt, index])),
+        ...kept,
+        layers: kept.layers.map((child, index) => translated(child, dx, dy, previewAt && [...previewAt, index], true)),
       };
     }
-    const next = { ...layer, x: layer.x + dx, y: layer.y + dy };
+    const next = { ...kept, x: kept.x + dx, y: kept.y + dy };
     const item = previewAt && stageItems.get(pathKey(previewAt));
     if (item) {
       const { x, y } = placed(next);
@@ -2172,6 +2369,22 @@ export function createCanvasPane(
       item.style.top = `${y}px`;
     }
     return next;
+  }
+
+  // ---- A layer's box and its mask ----
+
+  // `layer` with `change` made, a linked mask kept in its place on the layer.
+  // Text's box follows what it says, so only a move or a turn carries its
+  // mask; what scales it whole passes the mask along.
+  function changed<Layer extends CanvasLayer>(at: LayerPath, layer: Layer, change: LayerChange): Layer {
+    const next = { ...layer, ...change } as Layer;
+    if (!layer.mask || layer.mask.unlinked || "mask" in change || !isPlaced(layer) || !isPlaced(next)) return next;
+    const textMoves = ["x", "y", "rotation"];
+    if (layer.kind === "text" && !Object.keys(change).every((key) => textMoves.includes(key))) return next;
+    const was = sizeOf(layer, at);
+    const now = layer.kind === "text" ? was : sizeOf(next, at);
+    if (!was || !now) return next;
+    return { ...next, mask: followBox(layer.mask, boxOf(layer, was), boxOf(next, now)) };
   }
 
   // Drag a selected group by its contents. A click without a drag still
@@ -2375,6 +2588,7 @@ export function createCanvasPane(
         live = { at, layer, ...started };
       }
       reachOver(box);
+      if (live) maskPreview(live.at, live.layer);
       drawReadout();
     };
     const end = (keep: boolean) => {
@@ -2446,8 +2660,17 @@ export function createCanvasPane(
       return;
     }
     const layer = selectedLayer();
-    const image = ownsPixels(layer) ? imageOf(layer) : undefined;
-    if (image && layer && isImage(layer) && !paintedAt(layer.src)) void basisOf(image);
+    const src = currentMask()?.src ?? (ownsPixels(layer) ? layer.src : undefined);
+    if (src !== undefined && images[src] && !paintedAt(src)) void basisOf(images[src]);
+  }
+
+  // How far the tool reaches at each point of a press.
+  function reachOf(tool: PaintTool, event: PointerEvent): (at: PointerEvent) => number {
+    const { size, pressure } = brushOf(tool).get();
+    // A pen that touches at 0.5 has no sensor: its whole stroke is as wide.
+    if (feelsPressure(event)) deps.brushes.penPressure.set(true);
+    const feels = pressure && event.pointerType === "pen" && deps.brushes.penPressure.get() && event.pressure !== 0.5;
+    return (at) => (size * (feels ? pressureShare(at.pressure) : 1)) / 2;
   }
 
   // Why the tool can't paint where it is asked to, in the user's words. A new
@@ -2456,7 +2679,7 @@ export function createCanvasPane(
     if (path && deps.reviews.owner(path)) return "Review the assistant's changes to this canvas before painting on it.";
     const layer = selectedLayer();
     if (tool === "eraser" && !own) {
-      if (!layer) return "Select a painted layer to erase.";
+      if (!layer) return "Select a painted layer or a mask to erase.";
       if (!isImage(layer) || !imageOf(layer)) return "The eraser works on painted layers.";
       if (!imageOf(layer)?.owned) return `“${layer.name}” is linked. The eraser can't change it.`;
       const vector = imageMediaTypeForPath(imageOf(layer)?.path ?? "") === "image/svg+xml";
@@ -2488,6 +2711,10 @@ export function createCanvasPane(
   // takes from what is there. One press is one Undo step.
   function paint(event: PointerEvent, tool: PaintTool): void {
     if (!format || !path || !canEdit() || dragging || dropDrawn) return;
+    if (currentMask()) {
+      paintMask(event, tool);
+      return;
+    }
     const opened = path;
     const picked = selectedLayer();
     const own = ownsPixels(picked) ? picked : undefined;
@@ -2503,10 +2730,8 @@ export function createCanvasPane(
     const before = own ? (paintedAt(own.src) ?? (image && basisOf(image))) : EMPTY_IMAGE;
     if (!before) return;
 
-    const { size, hardness, opacity, pressure } = brushOf(tool).get();
-    // A pen that touches at 0.5 has no sensor: its whole stroke is as wide.
-    if (feelsPressure(event)) deps.brushes.penPressure.set(true);
-    const feels = pressure && event.pointerType === "pen" && deps.brushes.penPressure.get() && event.pressure !== 0.5;
+    const { hardness, opacity } = brushOf(tool).get();
+    const radius = reachOf(tool, event);
     const selection = area.current();
     const name = own?.name ?? freeName("Paint");
     const live = `${folder}/${"0".repeat(32)}.png`;
@@ -2575,6 +2800,7 @@ export function createCanvasPane(
       }
       const { x, y, width = 0, height = 0 } = placed(next);
       if (place.step) reachOver({ x, y, width, height });
+      maskPreview(at, next);
     };
 
     const end = (stroke: BrushStroke | undefined, keep: boolean) => {
@@ -2600,15 +2826,216 @@ export function createCanvasPane(
     stage.setPointerCapture?.(event.pointerId);
     dropDrawn = followStroke(event, {
       stroke: before instanceof Promise ? before.then(begin) : begin(before),
-      point(each) {
-        const share = feels ? pressureShare(each.pressure) : 1;
-        return { ...canvasPoint(each.clientX, each.clientY), radius: (size * share) / 2 };
-      },
+      point: (each) => ({ ...canvasPoint(each.clientX, each.clientY), radius: radius(each) }),
       move: (stroke, { radius, ...point }) => stroke.move({ ...place.toBrush(point), radius }),
       drawn: show,
       end,
     });
   }
+
+  // ---- A mask's pixels ----
+
+  // Why the mask of the layer at `at` can't change its pixels, in the user's
+  // words.
+  function unchangeable(at: LayerPath, layer: CanvasLayer): string | undefined {
+    if (path && deps.reviews.owner(path))
+      return "Review the assistant's changes to this canvas before changing a mask.";
+    for (let depth = 1; depth <= at.length; depth++) {
+      const holder = layerAtPath(layers, at.slice(0, depth));
+      const verb = holder?.locked ? "Unlock" : holder?.hidden ? "Show" : undefined;
+      if (verb) return `${verb} “${holder?.name}” to change ${depth === at.length ? "its" : `“${layer.name}”'s`} mask.`;
+    }
+    return layer.mask?.hidden ? `Turn on “Use the mask” to change the mask of “${layer.name}”.` : undefined;
+  }
+
+  // What a mask's picture holds, on the canvas's own pixels where `onGrid`: a
+  // promise of it while the picture is read, nothing where there is none.
+  function pixelsOf(mask: LayerMask, onGrid: boolean): PlacedMask | Promise<PlacedMask> | undefined {
+    const held = paintedAt(mask.src) ?? (images[mask.src] && basisOf(images[mask.src]));
+    const ready = (read: PaintedImage): PlacedMask => {
+      const placed = { image: maskPixels(read), box: mask };
+      return onGrid ? onCanvasGrid(placed, canvasSize()) : placed;
+    };
+    return held instanceof Promise ? held.then(ready) : held && ready(held);
+  }
+
+  // `mask` with other pixels, under the file name `src`.
+  const maskWith = (mask: LayerMask | undefined, { box }: PlacedMask, src: string): LayerMask => {
+    const { x, y, width, height, rotation } = box;
+    return { ...mask, src, x, y, width, height, rotation };
+  };
+
+  // Gives the layer at `at` a mask with these pixels, made from `before`.
+  function setMask(at: LayerPath, layer: CanvasLayer, made: PlacedMask, before?: PaintedImage): void {
+    const folder = ownFolder();
+    if (folder === undefined) return;
+    const src = `${folder}/${deps.painted.add(made.image, before)}`;
+    const was = layer.mask?.src;
+    commit(replaceAt(layers, at, { ...layer, mask: maskWith(layer.mask, made, src) }));
+    // Its file goes with this save: one that comes back is a new one.
+    if (was !== undefined && deps.painted.of(was)) delete images[was];
+  }
+
+  // Redraws the picked mask by `edit`, once its picture is read. `done` hears
+  // that it landed.
+  function editMask(edit: (placed: PlacedMask) => PaintedImage | undefined, onGrid: boolean, done?: () => void): void {
+    const at = selected;
+    const layer = selectedLayer();
+    const mask = currentMask();
+    if (!at || !layer || !mask || !canEdit() || dragging) return;
+    const unread = `The mask of “${layer.name}” couldn't be read.`;
+    const problem = unchangeable(at, layer);
+    const before = problem ? undefined : pixelsOf(mask, onGrid);
+    if (!before) {
+      group.announce(problem ?? unread);
+      return;
+    }
+    const land = (placed: PlacedMask) => {
+      const now = layerAtPath(layers, at);
+      if (!now || !sameLayer(now, layer) || !canEditLayer(at) || dragging) return;
+      const image = edit(placed);
+      if (image) setMask(at, now, { image, box: placed.box }, placed.image);
+      done?.();
+    };
+    if (before instanceof Promise) before.then(land, () => group.announce(unread));
+    else land(before);
+  }
+
+  // A new mask shows all of its layer, for the Eraser to hide parts of it.
+  function addMask(at: LayerPath): void {
+    putMask(at, flatMask(canvasSize(), true));
+    pickTool("eraser");
+  }
+
+  // Keeps only the selected area of the selected layer.
+  function maskArea(): void {
+    const shape = area.current();
+    if (!shape || !selected) return;
+    const none = flatMask(canvasSize(), false);
+    putMask(selected, { ...none, image: withArea(none, shape, true) ?? none.image });
+    area.clear();
+  }
+
+  function putMask(at: LayerPath, made: PlacedMask): void {
+    const layer = layerAtPath(layers, at);
+    if (!layer || layer.mask || !canEditLayer(at) || !made.box.width || !made.box.height) return;
+    // Picked ahead of the edit, so a Redo picks it too.
+    selected = maskPicked = at;
+    selectedPart = undefined;
+    setMask(at, layer, made);
+    select(at, undefined, true);
+  }
+
+  function showArea(shows: boolean): void {
+    const shape = area.current();
+    if (shape) {
+      editMask(
+        (placed) => withArea(placed, shape, shows),
+        true,
+        () => void area.clear(),
+      );
+    }
+  }
+
+  const invertMask = () => editMask(({ image }) => invertedMask(image), false);
+
+  // Removing a mask selects its layer, all of which shows.
+  function removeMask(at = selected): void {
+    if (!at || !layerAtPath(layers, at)?.mask) return;
+    changeLayer(at, { mask: undefined });
+    select(at);
+  }
+
+  // The Brush shows the layer where it goes and the Eraser hides it, on the
+  // mask that is picked. One press is one Undo step.
+  function paintMask(event: PointerEvent, tool: PaintTool): void {
+    const opened = path;
+    const at = selected;
+    const layer = selectedLayer();
+    const mask = currentMask();
+    const folder = ownFolder();
+    if (!at || !layer || !mask || folder === undefined) return;
+    const unread = `The mask of “${layer.name}” couldn't be read.`;
+    const problem = unchangeable(at, layer);
+    const before = problem ? undefined : pixelsOf(mask, true);
+    if (!before) {
+      group.announce(problem ?? unread);
+      return;
+    }
+    const { hardness, opacity } = brushOf(tool).get();
+    const radius = reachOf(tool, event);
+    const selection = area.current();
+    const live = `${folder}/${"0".repeat(32)}.png`;
+    let base: PlacedMask | undefined;
+    let place = NEW_PAINT;
+    let drawn = false;
+
+    const begin = (from: PlacedMask): BrushStroke => {
+      base = from;
+      place = placeMask(from);
+      const canvas = boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
+      const allowed = selection ? clipBox(canvas, boxOnImage(place, areaBox(selection))) : canvas;
+      const value = tool === "brush" ? 255 : 0;
+      return beginStroke(from.image, {
+        erase: false,
+        color: [value, value, value],
+        opacity: opacity / 100,
+        hardness: hardness / 100,
+        pitch: place.pitch,
+        bounds: clipBox(allowed, from.image.frame),
+        mask: selection && maskOf(selection, place.matrix),
+      });
+    };
+
+    dropDrawn = followStroke(event, {
+      stroke: before instanceof Promise ? before.then(begin) : begin(before),
+      point: (each) => ({ ...canvasPoint(each.clientX, each.clientY), radius: radius(each) }),
+      move: (stroke, { radius, ...point }) => stroke.move({ ...place.toBrush(point), radius }),
+      drawn(stroke, box) {
+        if (path !== opened || !base) return;
+        stroking = { src: live, image: stroke.live };
+        if (drawn) masks.repaint(stroke.live, box);
+        else startDrawing(replaceAt(layers, at, { ...layer, mask: maskWith(mask, base, live) }), at);
+        drawn = true;
+      },
+      end(stroke, keep) {
+        dropDrawn = undefined;
+        const made = keep ? stroke?.end() : undefined;
+        const current = dragging ? endDrag(opened) : opened === path;
+        stroking = undefined;
+        if (!current) return;
+        const now = layerAtPath(layers, at);
+        if (made && base && now && canEditLayer(at) && sameLayer(now, layer)) {
+          setMask(at, now, { image: made, box: base.box }, base.image);
+          return;
+        }
+        if (drawn) drawStage();
+        if (!stroke && keep) group.announce(unread);
+      },
+    });
+    stage.setPointerCapture?.(event.pointerId);
+  }
+
+  // A mask that moves alone goes by the box drawn round it. A press that
+  // doesn't move is a click, which picks the layer under it.
+  outline.addEventListener("pointerdown", (event) => {
+    const at = selected;
+    const layer = selectedLayer();
+    if (event.button !== 0 || event.target !== outline || !at || !movesMask(layer) || !canEditLayer(at)) return;
+    const { mask } = layer;
+    let moved = mask;
+    followHandle(
+      event,
+      ({ x, y }) => {
+        moved = movedMask(mask, { x: Math.round(x), y: Math.round(y) });
+        drawSelection({ ...layer, mask: moved });
+      },
+      (keep) => {
+        if (keep && (moved.x !== mask.x || moved.y !== mask.y)) changeLater(at, layer, { mask: moved });
+        else drawStage();
+      },
+    );
+  });
 
   // A drag redraws the selected layer's gradient along its line, or adds a
   // gradient layer above it where it has none; one from the line's own handles
@@ -2652,6 +3079,7 @@ export function createCanvasPane(
       const preview: GradientHolder = { ...holder, gradient };
       live ??= startDrawing(added ? insertAt(layers, at, preview) : layers, at);
       if (live) placeLayer(live.item, preview, at, live.stack);
+      maskPreview(at, preview);
       showGradientLine(preview, stop);
     };
   }
@@ -2868,7 +3296,7 @@ export function createCanvasPane(
       (_, move) => {
         const raw = (layer.rotation ?? 0) + ((angle(move) - start) * 180) / Math.PI;
         rotation = normalizeRotation(move.shiftKey ? Math.round(raw / 15) * 15 : raw);
-        const preview = { ...layer, rotation };
+        const preview = changed(at, layer, { rotation });
         if (layer.kind === "text") item.style.transform = rotation ? `rotate(${rotation}deg)` : "";
         else placeLayer(item, preview, at, stack);
         drawSelection(preview);
@@ -2925,7 +3353,7 @@ export function createCanvasPane(
                 x: position.x + before.x - after.x,
                 y: position.y + before.y - after.y,
               };
-        const preview = { ...layer, ...next };
+        const preview = changed(at, layer, next ?? {});
         placeLayer(item, preview, at, stack);
         if (img && isImage(preview)) sized(img, preview);
         drawSelection(preview);
@@ -2948,7 +3376,8 @@ export function createCanvasPane(
   ): void {
     const { at, layer, item, stack } = target;
     const resize = resizeFrom(target, corner);
-    let next: Pick<CanvasTextLayer, "x" | "y" | "size" | "width"> = layer;
+    const was = boxOf(layer, target.from);
+    let next: Pick<CanvasTextLayer, "x" | "y" | "size" | "width" | "mask"> = layer;
     followHandle(
       event,
       (by) => {
@@ -2957,7 +3386,12 @@ export function createCanvasPane(
         const width = layer.width === undefined ? undefined : layerSide(Math.ceil((layer.width * size) / layer.size));
         // Its height is what its lines take, known once they are set.
         placeLayer(item, { ...layer, size, width }, at, stack);
-        next = { ...resize.position(textBox(item, layer.rotation)), size, width };
+        const now = textBox(item, layer.rotation);
+        next = { ...resize.position(now), size, width };
+        // Its box scales with its size, so the mask on it does too.
+        if (layer.mask && !layer.mask.unlinked) {
+          next = { ...next, mask: followBox(layer.mask, was, boxOf({ ...layer, ...next }, now)) };
+        }
         const preview = { ...layer, ...next };
         placeLayer(item, preview, at, stack);
         drawSelection(preview);
@@ -3018,7 +3452,7 @@ export function createCanvasPane(
   function resizeText(
     at: LayerPath,
     layer: CanvasTextLayer,
-    next: Pick<CanvasTextLayer, "x" | "y" | "width"> & { size?: number },
+    next: Pick<CanvasTextLayer, "x" | "y" | "width"> & { size?: number; mask?: LayerMask },
     resize: ReturnType<typeof resizeFrom>,
   ): void {
     const before = layers;
@@ -3248,6 +3682,7 @@ export function createCanvasPane(
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
     }
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
+    maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
     showingCanvas = shown.showingCanvas;
     draw();
@@ -3258,7 +3693,7 @@ export function createCanvasPane(
   }
 
   function unlooked(): boolean {
-    const srcs = imageNodes().map(({ layer }) => layer.src);
+    const srcs = picturePaths();
     const fontPaths = layerNodes(layers).flatMap(({ layer }) =>
       layer.kind === "text" && layer.font ? [layer.font] : [],
     );
@@ -3292,6 +3727,7 @@ export function createCanvasPane(
     }
     if (edit === "delete") {
       if (currentPart()) removePart();
+      else if (currentMask()) removeMask();
       else if (selected) deleteLayer(selected);
       return;
     }
@@ -3301,14 +3737,15 @@ export function createCanvasPane(
 
   // Fixed resizing already moves aligned images with their canvas anchor.
   // Freeze that anchor while fitting infinite bounds, then express the
-  // offsets against the new canvas when returning to Fixed.
-  function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number, refitting = false): CanvasLayer[] {
+  // offsets against the new canvas when returning to Fixed. `to` is the size a
+  // fixed canvas goes to: left out, the canvas is being refitted.
+  //
+  // Every mask moves with the canvas, linked or not, and one linked to an
+  // image that the new size scales follows it.
+  function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number, to?: Size): CanvasLayer[] {
     const canvas = canvasSize();
-    return list.map((layer) => {
-      if (layer.kind === "group") return { ...layer, layers: shiftLayers(layer.layers, dx, dy, refitting) };
-      if (!takesEffects(layer)) return layer;
-      if (!isImage(layer) || !layer.replacementFit) return { ...layer, x: layer.x + dx, y: layer.y + dy };
-      if (refitting) return { ...layer, x: layer.x + dx, y: layer.y + dy, scaleCanvas: layer.scaleCanvas ?? canvas };
+    const aligned = (layer: CanvasImageLayer): CanvasImageLayer => {
+      if (!to) return { ...layer, x: layer.x + dx, y: layer.y + dy, scaleCanvas: layer.scaleCanvas ?? canvas };
       if (!layer.scaleCanvas || !format) return layer;
       const [ax, ay] = format.REPLACEMENT_ANCHORS[layer.replacementAlign ?? "center"];
       return {
@@ -3317,6 +3754,20 @@ export function createCanvasPane(
         y: layer.y + Math.floor((layer.scaleCanvas.height - canvas.height) * ay),
         scaleCanvas: undefined,
       };
+    };
+    return list.map((layer) => {
+      const { mask } = layer;
+      const kept = mask ? { ...layer, mask: movedMask(mask, { x: dx, y: dy }) } : layer;
+      if (kept.kind === "group") return { ...kept, layers: shiftLayers(kept.layers, dx, dy, to) };
+      if (!takesEffects(kept)) return kept;
+      if (!isImage(kept) || !kept.replacementFit) return { ...kept, x: kept.x + dx, y: kept.y + dy };
+      const next = aligned(kept);
+      if (!to || !format || !mask || mask.unlinked || !isImage(layer)) return next;
+      const [was, now] = [imageDrawing(layer), format.imageDrawing(next, to, ownSize(next))];
+      const drawnIn = ({ x, y, width, height, rotation = 0 }: CanvasImageLayer) =>
+        width === undefined || height === undefined ? undefined : { x, y, width, height, rotation };
+      const [from, onto] = [drawnIn(was), drawnIn(now)];
+      return from && onto ? { ...next, mask: followBox(mask, from, onto) } : next;
     });
   }
 
@@ -3355,7 +3806,7 @@ export function createCanvasPane(
     const width = Math.ceil(Math.max(...rects.map((rect) => rect.right))) - left;
     const height = Math.ceil(Math.max(...rects.map((rect) => rect.bottom))) - top;
     return {
-      layers: shiftLayers(next, -left, -top, true),
+      layers: shiftLayers(next, -left, -top),
       size: { width: Math.min(MAX_CANVAS_SIDE, width), height: Math.min(MAX_CANVAS_SIDE, height) },
       shift: { x: -left, y: -top },
       capped: width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE,
@@ -3382,18 +3833,21 @@ export function createCanvasPane(
   }
 
   // Selecting a layer opens the groups it sits in; selecting one of its
-  // adjustments or effects opens those too.
-  function select(at: LayerPath | undefined, part?: LayerPart): void {
+  // adjustments or effects opens those too. `onMask` picks its mask, where it
+  // has one, for the tools and the settings to work on.
+  function select(at: LayerPath | undefined, part?: LayerPart, onMask = false): void {
     openGroupsTo(at);
     const layer = at && layerAtPath(layers, at);
     if (layer && part) setFxFolded(layer, false);
     selected = at;
     selectedPart = at && part ? { at, part } : undefined;
+    maskPicked = onMask ? at : undefined;
     showingCanvas = false;
     readyBasis();
     drawList();
     drawSettings();
     drawSelection();
+    drawBrush();
     // The Gradient tool's says whether it redraws the selected layer's.
     drawReadout();
     fill.update();
@@ -3418,7 +3872,7 @@ export function createCanvasPane(
   function changeLayer(at: LayerPath, change: LayerChange): void {
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
-    commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
+    commit(replaceAt(layers, at, changed(at, layer, change)));
   }
 
   // A change that waited, on the server or a drag's end, lands only on the
@@ -3750,7 +4204,15 @@ export function createCanvasPane(
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
-  head.append(listToggle, addButton);
+  const tintButton = iconButton("canvas-layers-tint icon-toggle", "Tint mask");
+  tintButton.setAttribute("aria-pressed", "false");
+  tintButton.append(el("span", "canvas-layers-tint-glyph"));
+  tintButton.addEventListener("click", () => {
+    tinting = !tinting;
+    tintButton.setAttribute("aria-pressed", String(tinting));
+    drawSelection();
+  });
+  head.append(listToggle, tintButton, addButton);
   // Settings with both a Blend and an Opacity open with this one line, a
   // layer's of any kind and its blur's, so it stays put as the selection
   // moves between them. The fields after it are what each has besides.
@@ -3794,7 +4256,7 @@ export function createCanvasPane(
   const settingsHead = el("div", "canvas-layer-settings-head");
   const removeEffectButton = iconButton("canvas-effect-remove", "Remove the effect", "Remove");
   removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
-  removeEffectButton.addEventListener("click", () => removePart());
+  removeEffectButton.addEventListener("click", () => (currentMask() ? removeMask() : removePart()));
   settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
@@ -3837,7 +4299,7 @@ export function createCanvasPane(
     else {
       if (!brushPart.parentNode) settings.before(brushPart);
       (brushToggle.lastElementChild as HTMLElement).textContent = tool === "brush" ? "Brush" : "Eraser";
-      brushPanel.show(tool, canEdit());
+      brushPanel.show(tool, canEdit(), currentMask() !== undefined);
     }
     applySections();
     drawRing();
@@ -3908,6 +4370,7 @@ export function createCanvasPane(
   function detailOf(layer: CanvasLayer): string {
     if (isImage(layer) && !imageOf(layer)) return "Missing";
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
+    if (layer.mask && !images[layer.mask.src] && !paintedAt(layer.mask.src)) return "Missing mask";
     if (layer.kind === "group" && format?.isIsolated(layer)) return "Isolated";
     return layer.kind === "adjustment" ? lookDetail(layer) : "";
   }
@@ -4311,6 +4774,33 @@ export function createCanvasPane(
     return thumb;
   }
 
+  // A layer's mask in its row: the chain, or its room on a layer that has no
+  // place of its own to keep to, and the mask's picture as its file has it.
+  function maskParts(at: LayerPath, layer: CanvasLayer, held: ShownMask[]): HTMLElement[] {
+    const { mask } = layer;
+    if (!mask) return [];
+    const picture = maskPicture(mask);
+    const canvas = canvasSize();
+    const plain = drawMask({ ...mask, softness: undefined, opacity: undefined }, picture, canvas, 0);
+    const there = picture.url !== undefined && canvas.width > 0 && canvas.height > 0;
+    if (there) held.push({ owner: maskOwner("thumb", layer, at), mask: plain, small: true });
+    const linked = !mask.unlinked;
+    return [
+      takesEffects(layer)
+        ? maskChain(layer.name, linked, canEditLayer(at), () =>
+            changeLayer(at, { mask: { ...mask, unlinked: linked || undefined } }),
+          )
+        : el("span", "canvas-mask-gap"),
+      maskThumb({
+        layer: layer.name,
+        mask,
+        picked: samePath(at, selected) && currentMask() !== undefined,
+        drawn: there ? { id: plain.id, canvas } : undefined,
+        pick: () => select(at, undefined, true),
+      }),
+    ];
+  }
+
   function shownParts(layer: CanvasLayer): LayerPart[] {
     return isFxFolded(layer) || standIn?.marks.get(layer)?.kind === "removed" ? [] : partsOf(layer);
   }
@@ -4335,10 +4825,13 @@ export function createCanvasPane(
       "canvas-layer-fold",
       "canvas-layer-fx",
       "canvas-layer-opacity",
+      "canvas-mask-chain",
+      "canvas-layer-mask",
     ].find((name) => focused?.classList.contains(name));
     const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(ROWS) : undefined;
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
+    const thumbMasks: ShownMask[] = [];
     list.replaceChildren(
       ...(standIn?.said.length ? [canvasChangeRow(standIn.said, showingCanvas)] : []),
       ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
@@ -4360,9 +4853,13 @@ export function createCanvasPane(
         // A detail is drawn only with text: an empty one would take a gap of
         // its own between the icons on either side.
         const detail = detailOf(layer);
+        const thumb = thumbOf(layer);
+        const layerPicked = samePath(at, selected) && !currentPart() && !currentMask();
+        thumb.classList.toggle("picked", layer.mask !== undefined && layerPicked);
         const parts = [
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
-          thumbOf(layer),
+          thumb,
+          ...maskParts(at, layer, thumbMasks),
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
         ];
         // One taken out has nothing left to set.
@@ -4390,6 +4887,8 @@ export function createCanvasPane(
         return block;
       }),
     );
+    holdMasks("thumbs", thumbMasks);
+    tintButton.hidden = !layerNodes(layers).some(({ layer }) => layer.mask);
     layersPart.toggleAttribute("data-empty", !parsed);
     addButton.disabled = !canEdit();
     if (!held) return;
@@ -4514,8 +5013,9 @@ export function createCanvasPane(
     if (!row || target.closest("input")) return;
     event.preventDefault();
     const at = rowPath(row);
-    if (!samePath(at, selected)) select(at);
     const point = { x: event.clientX, y: event.clientY };
+    if (target.closest(".canvas-layer-mask")) return openMaskMenu(at, point);
+    if (!samePath(at, selected)) select(at);
     const layer = layerAtPath(layers, at);
     if (!isImage(layer)) return openLayerMenu(at, point);
     const file = target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
@@ -4547,6 +5047,9 @@ export function createCanvasPane(
               group: "layer",
               run: () => changeLayer(at, { locked: layer.locked ? undefined : true }),
             },
+            ...(layer.mask || lockedAt(at)
+              ? []
+              : [{ label: "Add Mask", glyph: "var(--icon-mask)", group: "parts", run: () => addMask(at) }]),
             ...(target
               ? [
                   {
@@ -4580,6 +5083,24 @@ export function createCanvasPane(
           },
         ],
       }),
+    });
+  }
+
+  function openMaskMenu(at: LayerPath, point: { x: number; y: number }): void {
+    if (!samePath(at, selected) || !currentMask()) select(at, undefined, true);
+    if (!canEdit()) return;
+    deps.contextMenu.open({
+      at: point,
+      ariaLabel: "Mask",
+      items: [
+        {
+          label: "Delete",
+          glyph: "var(--icon-trash)",
+          danger: true,
+          disabled: () => lockedAt(at),
+          run: () => removeMask(at),
+        },
+      ],
     });
   }
 
@@ -4717,7 +5238,7 @@ export function createCanvasPane(
         mark: { letter },
         ...range,
         step: 1,
-        preview: (next) => drawStage(replaceAt(layers, at, { ...layer, ...set(next) })),
+        preview: (next) => drawStage(replaceAt(layers, at, changed(at, layer, set(next)))),
         change(next) {
           if (next === undefined) return;
           const focused = box.element.contains(document.activeElement);
@@ -4850,7 +5371,8 @@ export function createCanvasPane(
       reset: 0,
       preview(value) {
         const current = layerAtPath(layers, at);
-        if (isPlaced(current)) drawStage(replaceAt(layers, at, { ...current, rotation: normalizeRotation(value) }));
+        if (!isPlaced(current)) return;
+        drawStage(replaceAt(layers, at, changed(at, current, { rotation: normalizeRotation(value) })));
       },
       change(value) {
         // Enter keeps focus for another adjustment. An image's inspector
@@ -4919,11 +5441,11 @@ export function createCanvasPane(
     blended(value: string): LayerChange;
   }
 
-  // The selected blur's, or else the selected layer's own. No other effect
-  // and no adjustment of a layer has both.
+  // The selected blur's, or else the selected layer's own. No other effect,
+  // no adjustment of a layer and no mask has both.
   function selectedMix(): Mix | undefined {
     const layer = selectedLayer();
-    if (!selected || !layer || showingCanvas) return undefined;
+    if (!selected || !layer || showingCanvas || currentMask()) return undefined;
     const at = selected;
     const part = currentPart();
     if (!part) {
@@ -5276,8 +5798,11 @@ export function createCanvasPane(
     const copy = item.cloneNode(true) as HTMLElement;
     copyPaintings(item, copy);
     const frame = format.vignetteFrame(layer, { width, height });
-    copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
-    copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
+    const content = contentOf(copy);
+    copy.style.filter = copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
+    content.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
+    // A mask takes only what the adjustments made.
+    if (content !== copy) content.parentElement?.style.setProperty("mask", "none");
     return stageCopy([copy], width, height);
   }
 
@@ -5408,6 +5933,8 @@ export function createCanvasPane(
     root.append(...items);
     const svg = filters.firstElementChild;
     if (svg) root.append(svg.cloneNode(true));
+    const masked = masks.copyFor(root);
+    if (masked) root.append(masked);
     if (!reach) return root;
     // Stretched past an infinite canvas's edge, the copy spans the same area,
     // the canvas's corner where it falls in it.
@@ -5592,7 +6119,7 @@ export function createCanvasPane(
     };
     const preview = (change: LayerChange) => {
       const layer = current();
-      if (layer) drawStage(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
+      if (layer) drawStage(replaceAt(layers, at, changed(at, layer, change)));
     };
     const number = (
       label: string,
@@ -5957,12 +6484,13 @@ export function createCanvasPane(
     const layer = selectedLayer();
     const effect = showingCanvas ? undefined : currentEffect();
     const adjust = showingCanvas ? undefined : currentAdjust();
+    const mask = currentMask();
     // The look the settings edit: the selected adjustment layer's, or the
     // layer's own selected in its list.
-    const look = showingCanvas || effect ? undefined : lookOf(layer, adjust);
-    removeEffectButton.hidden = !effect && adjust === undefined;
+    const look = showingCanvas || effect || mask ? undefined : lookOf(layer, adjust);
+    removeEffectButton.hidden = !effect && adjust === undefined && !mask;
     removeEffectButton.disabled = !canEditLayer(selected);
-    const kept = !showingCanvas && !effect && !look && layerPanel?.fields === panelFields(layer);
+    const kept = !showingCanvas && !effect && !look && !mask && layerPanel?.fields === panelFields(layer);
     if (!kept || !samePath(layerPanel?.at, selected)) layerPanel = undefined;
     if (
       adjustmentPanel &&
@@ -5973,8 +6501,21 @@ export function createCanvasPane(
       adjustmentPanel.dispose?.();
       adjustmentPanel = undefined;
     }
+    if (!mask || !samePath(maskPanel?.at, selected)) maskPanel = undefined;
     settings.hidden = !parsed;
     if (!parsed) return;
+    if (mask && selected) {
+      settingsBody.classList.remove("adjustment", "shape");
+      settingsHeading.textContent = "Mask";
+      removeEffectButton.setAttribute("aria-label", "Remove the mask");
+      effectPanel = undefined;
+      if (!maskPanel) {
+        maskPanel = { at: selected, fields: maskSettings(selected) };
+        settingsBody.replaceChildren(maskPanel.fields.element);
+      }
+      maskPanel.fields.show(mask, canEditLayer(selected));
+      return;
+    }
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && takesEffects(layer) && format) {
       settingsBody.classList.remove("adjustment", "shape");
@@ -6063,6 +6604,23 @@ export function createCanvasPane(
       ...(image.owned ? [] : [linkedImageField(image.path)]),
       fitting,
     );
+  }
+
+  let maskPanel: { at: LayerPath; fields: MaskFields } | undefined;
+  function maskSettings(at: LayerPath): MaskFields {
+    const withChange = (change: Partial<LayerMask>): LayerChange => {
+      const mask = layerAtPath(layers, at)?.mask;
+      return mask ? { mask: { ...mask, ...change } } : {};
+    };
+    return createMaskFields({
+      preview(change) {
+        const layer = layerAtPath(layers, at);
+        if (layer) drawStage(replaceAt(layers, at, changed(at, layer, withChange(change))));
+      },
+      change: (change) => changeLayer(at, withChange(change)),
+      cancel: () => drawStage(),
+      invert: invertMask,
+    });
   }
 
   function linkedImageField(file: string): HTMLElement {
@@ -6218,7 +6776,7 @@ export function createCanvasPane(
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
     if (!format) return;
-    commit(shiftLayers(layers, dx, dy), next, ppi, infinite);
+    commit(shiftLayers(layers, dx, dy, next), next, ppi, infinite);
     deps.lastSize.set(next);
     if (fitted) fitCanvas();
   }
@@ -6314,9 +6872,9 @@ export function createCanvasPane(
   });
   // An image painted here is the canvas's own before a save has it on disk.
   function files(): CanvasFiles {
-    const painted = imageNodes().flatMap(({ layer }) => {
-      const image = paintedAt(layer.src) && imageOf(layer);
-      return image ? [[layer.src, image] as const] : [];
+    const painted = picturePaths().flatMap((src) => {
+      const image = paintedAt(src) && imageAt(src);
+      return image ? [[src, image] as const] : [];
     });
     return { images: { ...images, ...Object.fromEntries(painted) }, fonts, luts };
   }
@@ -6487,9 +7045,13 @@ export function createCanvasPane(
     }
     if (isPaintTool(tools.tool) && canEdit()) {
       const layer = selectedLayer();
+      if (layer && currentMask()) {
+        group.reportReadout(`Drag to ${tools.tool === "brush" ? "show" : "hide"} parts of “${layer.name}”`);
+        return;
+      }
       const own = ownsPixels(layer) ? `“${layer.name}”` : undefined;
       if (tools.tool === "brush") group.reportReadout(own ? `Drag to paint on ${own}` : "Drag to paint on a new layer");
-      else group.reportReadout(own ? `Drag to erase on ${own}` : "Select a painted layer to erase");
+      else group.reportReadout(own ? `Drag to erase on ${own}` : "Select a painted layer or a mask to erase");
       return;
     }
     if (tools.tool === "shape" && canEdit()) {
@@ -6571,6 +7133,15 @@ export function createCanvasPane(
     });
   }
 
+  // The masks the flattened image draws, each with its layer's name.
+  function drawnMasks(list: readonly CanvasLayer[]): { layer: CanvasLayer; mask: LayerMask }[] {
+    return list.flatMap((layer) => {
+      if (layer.hidden) return [];
+      const mask = shownMask(layer);
+      return [...(mask ? [{ layer, mask }] : []), ...(layer.kind === "group" ? drawnMasks(layer.layers) : [])];
+    });
+  }
+
   let imageRequest = 0;
   // Each layer's image, font and LUT file where it lands now: one replaced
   // since, or put back, draws again.
@@ -6579,7 +7150,7 @@ export function createCanvasPane(
     const request = ++imageRequest;
     const load = loads;
     const at = path;
-    const srcs = [...new Set(imageNodes().map(({ layer }) => layer.src))];
+    const srcs = picturePaths();
     const fontSrcs = [
       ...new Set(layerNodes(layers).flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []))),
     ];
@@ -6625,6 +7196,9 @@ export function createCanvasPane(
       ...(format?.drawnImages(own) ?? [])
         .filter((layer) => !imageOf(layer))
         .map((layer) => ({ name: layer.name, why: "missing" as const })),
+      ...drawnMasks(own)
+        .filter(({ layer, mask }) => !imageAt(mask.src) && (!isImage(layer) || imageOf(layer)))
+        .map(({ layer }) => ({ name: layer.name, why: "missing mask" as const })),
       ...lutsLeftOut.flat(),
       ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
     ];
@@ -6760,6 +7334,7 @@ export function createCanvasPane(
   function selectLayer(layer: CanvasLayer | undefined): void {
     const at = layer && layerNodes(layers).find((node) => node.layer === layer)?.path;
     selectedPart = selectedPart && at && samePath(selectedPart.at, selected) ? { ...selectedPart, at } : undefined;
+    maskPicked = maskPicked && samePath(maskPicked, selected) ? at : undefined;
     selected = at;
   }
 
@@ -6888,7 +7463,7 @@ export function createCanvasPane(
       images = {};
       fonts = {};
       luts = {};
-      selected = undefined;
+      selected = maskPicked = undefined;
       renaming = undefined;
       showingCanvas = false;
       elements.clear();
@@ -6977,6 +7552,7 @@ export function createCanvasPane(
       reading.dispose();
       links.dispose();
       lutStage.dispose();
+      masks.dispose();
       guides.dispose();
       textInk.prune();
       proof.clear();

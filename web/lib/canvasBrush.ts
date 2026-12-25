@@ -22,7 +22,8 @@ export interface BrushPanelDeps {
 
 export interface BrushPanel {
   element: HTMLElement;
-  show(tool: PaintTool, editable: boolean): void;
+  /** `onMask` says the tool works on a mask, which takes no color. */
+  show(tool: PaintTool, editable: boolean, onMask: boolean): void;
   dispose(): void;
 }
 
@@ -48,6 +49,7 @@ const near = (a: Ink, b: Ink) => a.reduce((sum, value, i) => sum + Math.abs(valu
 export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps): BrushPanel {
   let tool: PaintTool = "brush";
   let editable = true;
+  let masking = false;
   // A number being stepped or dragged, or a color pointed at, not kept yet.
   let trying: Partial<BrushSettings> = {};
   const settings = (): BrushSettings => ({ ...brush.get(), ...(tool === "eraser" && eraser.get()), ...trying });
@@ -112,7 +114,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
     const own = hexChannels(color);
     const paint = beginStroke(EMPTY_IMAGE, {
       erase: false,
-      color: tool === "eraser" || near(own, channels(backgroundColor)) ? channels(text) : own,
+      color: tool === "eraser" || masking || near(own, channels(backgroundColor)) ? channels(text) : own,
       opacity: opacity / 100,
       hardness: hardness / 100,
       pitch: { x: 1, y: 1 },
@@ -145,7 +147,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
   function draw(): void {
     const now = settings();
     const felt = penPressure.get();
-    swatch.element.hidden = tool === "eraser";
+    swatch.element.hidden = tool === "eraser" || masking;
     swatch.show(now.color, editable);
     for (const name of ["size", "hardness", "opacity"] as const) {
       boxes[name].show(now[name]);
@@ -168,10 +170,11 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
 
   return {
     element,
-    show(next, canEdit) {
+    show(next, canEdit, onMask) {
       if (next !== tool) trying = {};
       tool = next;
       editable = canEdit;
+      masking = onMask;
       draw();
     },
     dispose() {

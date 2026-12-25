@@ -37,7 +37,10 @@ const HARD_EDGE_OVER = 0.015;
 // A layer over the whole canvas rounds at every pixel, a shape at under a third
 // of them.
 const WHOLE_CANVAS_MEAN = 1;
-const hardEdged = (name) => name.endsWith("vignette hard") || name.startsWith("shape ");
+// Firefox blurs a mask this wide from a smaller copy.
+const WIDEST_BLUR_MEAN = 2;
+const hardEdged = (name) =>
+  name.endsWith("vignette hard") || name.startsWith("shape ") || name.includes("image turned 30");
 
 const LOOKS = {
   "brightness-contrast": { filter: "brightness-contrast", brightness: 130, contrast: 120 },
@@ -188,6 +191,84 @@ function cases() {
   shape("star effects turned", { shape: "star", rotation: 30, ...outlined("outside"), ...effects });
   const fading = { type: "linear", ...lines.linear, stops: fades.clear };
   shape("gradient effects", { shape: "star", gradient: fading, ...outlined("outside"), ...effects });
+  // A mask over the whole canvas, one of its own size elsewhere, and what each
+  // of its settings and its layer's change of the drawing.
+  const whole = { src: "mask.png", x: 0, y: 0, width: SIDE, height: SIDE };
+  const part = { src: "mask-part.png", x: 60, y: 50, width: 90, height: 70 };
+  const masks = {
+    whole,
+    soft: { ...whole, softness: 30 },
+    softest: { ...whole, softness: 250 },
+    faint: { ...whole, opacity: 0.6, softness: 10 },
+    part,
+    "part soft": { ...part, softness: 24 },
+    "part turned": { ...part, rotation: 25 },
+    "part turned soft": { ...part, rotation: 25, softness: 12, opacity: 0.8 },
+    "part quarter": { ...part, rotation: 90 },
+    // Smooth, since a browser and the server resample speckles apart.
+    "part stretched": { ...part, src: "mask-smooth.png", x: 20, width: 170, height: 60 },
+    "part outside": { ...part, x: 150, y: -30 },
+  };
+  const box = { x: 40, y: 45, width: 121, height: 96 };
+  const star = { shape: "star", color: "#e08030", ...box };
+  const fade = { type: "linear", ...lines.linear, stops: fades.solid };
+  const inner = (more = []) => [...more, { kind: "shape", name: "Star", opacity: 1, ...star }];
+  const inverted = { kind: "adjustment", name: "Invert", opacity: 1, ...LOOKS.invert };
+  for (const [name, mask] of Object.entries(masks)) {
+    own(`mask ${name} image`, { mask });
+    own(`mask ${name} image effects`, { mask, adjustments: [LOOKS.sepia], ...outlined("outside", 5), ...effects });
+    shape(`mask ${name} shape`, { ...star, mask });
+    over(`mask ${name} gradient`, { kind: "gradient", name, opacity: 0.8, blend: "multiply", gradient: fade, mask });
+    over(`mask ${name} adjustment`, { kind: "adjustment", name, opacity: 1, ...LOOKS.invert, mask });
+    over(`mask ${name} group`, { kind: "group", name, opacity: 1, isolation: "pass-through", layers: inner(), mask });
+  }
+  for (const [name, mask] of Object.entries({ whole, turned: masks["part turned soft"] })) {
+    for (const rotation of [90, 180, 270])
+      own(`mask ${name} image turned ${rotation}`, { src: "tall.png", rotation, mask });
+    const flat = { src: "flat.png", rotation: 30, mask };
+    own(`mask ${name} image turned 30`, flat);
+    own(`mask ${name} image turned 30 shadow`, { ...flat, shadow: effects.shadow });
+    own(`mask ${name} image turned effects`, { rotation: 30, mask, ...outlined("inside", 5), ...effects });
+    shape(`mask ${name} shape turned`, { ...star, rotation: 30, ...outlined("center"), ...effects, mask });
+    shape(`mask ${name} shape turned 90`, { ...star, rotation: 90, ...outlined("center"), ...effects, mask });
+    over(`mask ${name} group effects`, {
+      kind: "group",
+      name,
+      opacity: 1,
+      isolation: "isolate",
+      layers: inner(),
+      ...effects,
+      mask,
+    });
+    over(`mask ${name} adjustment multiply`, {
+      kind: "adjustment",
+      name,
+      opacity: 0.6,
+      blend: "multiply",
+      ...LOOKS.invert,
+      mask,
+    });
+    // An adjustment in the group stops at the mask's group, and is masked too.
+    over(`mask ${name} adjustment inside`, {
+      kind: "group",
+      name,
+      opacity: 1,
+      isolation: "isolate",
+      layers: inner([inverted]),
+      mask,
+    });
+  }
+  own("mask inside keep", { mask: masks.soft, ...outlined("inside", 9), blur: { radius: 6, edges: "keep" } });
+  // Off the canvas, where a stroke would follow a mask that stopped there.
+  own("mask at the edge", { x: -50, y: 90, mask: { ...whole, src: "white.png" }, ...outlined("inside", 9) });
+  over("mask on both", {
+    kind: "group",
+    name: "Both",
+    opacity: 1,
+    isolation: "isolate",
+    layers: [{ ...inner()[0], mask: part }],
+    mask: whole,
+  });
   // A steeper vignette is off in Firefox on an image of one color too.
   for (const position of STROKE_POSITIONS)
     shape(`own vignette stroke ${position}`, {
@@ -222,6 +303,26 @@ async function drawArt(folder) {
   await sharp(data, { raw }).extract(wide).png().toFile(path.join(folder, "wide.png"));
   const tall = { left: 40, top: 0, width: 61, height: ART };
   await sharp(data, { raw }).extract(tall).png().toFile(path.join(folder, "tall.png"));
+  // Fading to the right and speckled, with stripes that run to its edges.
+  const masked = async (name, width, height, speckled = true) => {
+    const gray = Buffer.alloc(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const marks = speckled ? (Math.floor((x + y) / 16) % 2 ? 60 : -60) + noise() : y;
+        const lit = (x * 255) / width + marks;
+        gray[y * width + x] = Math.max(0, Math.min(255, Math.round(lit)));
+      }
+    }
+    const grayscale = sharp(gray, { raw: { width, height, channels: 1 } }).toColourspace("b-w");
+    await grayscale.png().toFile(path.join(folder, `${name}.png`));
+  };
+  await masked("mask", SIDE, SIDE);
+  await masked("mask-part", 90, 70);
+  await masked("mask-smooth", 90, 70, false);
+  const flat = { width: 80, height: 60, channels: 3, background: "#e08030" };
+  await sharp({ create: flat }).png().toFile(path.join(folder, "flat.png"));
+  const white = { width: SIDE, height: SIDE, channels: 3, background: "#ffffff" };
+  await sharp({ create: white }).png().toFile(path.join(folder, "white.png"));
   const paper = { width: SIDE, height: SIDE, channels: 3, background: "#c8b890" };
   await sharp({ create: paper }).png().toFile(path.join(folder, "paper.png"));
 }
@@ -233,7 +334,8 @@ async function main() {
   const words = args.filter((arg) => !arg.startsWith("--"));
   const inFirefox = args.includes("--firefox");
   const named = cases().filter(({ name }) => words.every((word) => name.split(" ").includes(word)));
-  const picked = named.filter(({ layer }) => !(inFirefox && layer?.kind === "adjustment"));
+  const adjusts = (layer) => layer?.kind === "adjustment" || !!layer?.layers?.some(adjusts);
+  const picked = named.filter(({ layer }) => !(inFirefox && adjusts(layer)));
   if (!picked.length) throw new Error(`No case to compare names ${words.join(" and ")}.`);
   const folder = await mkdtemp(path.join(os.tmpdir(), "canvas-compare-"));
   const space = path.join(folder, "space");
@@ -259,7 +361,8 @@ async function main() {
       const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
       const over = apart.filter((each) => each > 6).length / apart.length;
-      const limit = layer?.kind === "gradient" ? WHOLE_CANVAS_MEAN : LIMITS.mean;
+      const wide = inFirefox && name.startsWith("mask softest");
+      const limit = wide ? WIDEST_BLUR_MEAN : layer?.kind === "gradient" ? WHOLE_CANVAS_MEAN : LIMITS.mean;
       const bad = mean > limit || over > (hardEdged(name) ? HARD_EDGE_OVER : LIMITS.over);
       if (bad) {
         failed++;

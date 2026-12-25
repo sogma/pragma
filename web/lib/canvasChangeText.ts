@@ -9,6 +9,7 @@ import type {
   LayerEffects,
 } from "../../src/protocol/canvasFile.ts";
 import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradient.ts";
+import type { LayerMask } from "../../src/protocol/canvasMask.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
 import type { CornerRadii, ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -191,6 +192,27 @@ function sayGradient(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
   return [...typed, ...line, ...sayStops(from.stops, to.stops)];
 }
 
+// ---- A mask ----
+
+const BOX = ["x", "y", "width", "height", "rotation"];
+const sameBox = (was: object, now: object) => BOX.every((key) => valuesOf(was)[key] === valuesOf(now)[key]);
+const linkOf = ({ unlinked }: LayerMask) => (unlinked ? "Unlinked" : "Linked");
+
+function sayMask(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  const [from, to] = [was.mask, now.mask];
+  if (!from || !to) return came("Mask", from, to);
+  // One that went with its layer is told by the layer's own place.
+  const followed = !to.unlinked && !sameBox(was, now);
+  return [
+    ...switched("Mask", from, to),
+    ...came("Mask picture", from.src, to.src),
+    ...(followed || sameBox(from, to) ? [] : [{ label: "Mask place", to: "Moved" }]),
+    ...between("Mask softness", unit(" px")(from.softness ?? 0), unit(" px")(to.softness ?? 0)),
+    ...between("Mask opacity", share(from.opacity), share(to.opacity)),
+    ...between("Mask link", linkOf(from), linkOf(to)),
+  ];
+}
+
 // ---- A layer's own values ----
 
 const sizeWords = (width: number, height: number): string => `${number(width)} × ${number(height)}`;
@@ -290,6 +312,7 @@ const SHARED: readonly Field[] = [
     keys: ["blend", "isolation"],
     say: (was, now, facts) => between("Blend", blendOf(was, facts), blendOf(now, facts)),
   },
+  { label: "Mask", keys: ["mask"], say: sayMask },
   field("Visibility", ["hidden"], ({ hidden }) => (hidden ? "Hidden" : "Visible")),
   field("Lock", ["locked"], ({ locked }) => (locked ? "Locked" : "Unlocked")),
   field("Label color", ["labelColor"], ({ labelColor }) => color(labelColor)),

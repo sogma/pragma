@@ -3715,9 +3715,12 @@ describe("a layer's menu", () => {
   const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
-  const OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Adjustment", "Add Effect"], after: ["Delete"] };
-  // An adjustment layer takes no adjustments or effects of its own.
-  const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock"], after: ["Delete"] };
+  const OWN = {
+    own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask", "Add Adjustment", "Add Effect"],
+    after: ["Delete"],
+  };
+  // An adjustment layer takes a mask, and no adjustments or effects of its own.
+  const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask"], after: ["Delete"] };
   type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
@@ -5474,7 +5477,7 @@ describe("guides", () => {
     const box = guides?.parentElement;
     expect(box?.style.getPropertyValue("--canvas-guides-width")).toBe("1080");
     expect(box?.style.getPropertyValue("--canvas-guides-height")).toBe("1350");
-    expect(box?.previousElementSibling?.classList.contains("canvas-box")).toBe(true);
+    expect(box?.previousElementSibling?.classList.contains("canvas-mask-tint")).toBe(true);
     expect(box?.nextElementSibling?.classList.contains("canvas-selection")).toBe(true);
 
     pane.clearInput();

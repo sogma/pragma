@@ -40,6 +40,16 @@ describe("the files a canvas links", () => {
     });
   });
 
+  it("lists a mask's picture on a layer of any kind, unless it is the canvas's own", () => {
+    const masked = (src: string) => ({ mask: { src, x: 0, y: 0, width: 10, height: 10 } });
+    const look = { ...lut("noir"), ...masked("../art/sky.png") } as CanvasLayer;
+    expect(linksOf(look, image("lib:stock/sea.png", masked("poster.canvas/own.png")))).toEqual({
+      found: [{ path: "art/sky.png" }, { path: "lib:stock/sea.png" }],
+      missing: [],
+    });
+    expect(linksOf({ ...text(), ...masked("gone.png") } as CanvasLayer).missing).toEqual(["gone.png"]);
+  });
+
   it("lists a file once however its path is written, counting the layers that use it", () => {
     const twice = [lut("/luts/warm.cube"), lut("/luts/warm.cube")].map((look) => ({ ...look, name: undefined }));
     expect(linksOf(image("../art/sky.png"), image("/art/sky.png")).found).toEqual([{ path: "art/sky.png", count: 2 }]);

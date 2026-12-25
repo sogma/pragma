@@ -29,6 +29,7 @@ export {
   type ReplacementFit,
   writeCanvas,
 } from "./canvasFile.ts";
+export type { LayerMask } from "./canvasMask.ts";
 export { type Lut, readLutFile } from "./lutFile.ts";
 export type {
   CanvasRenderer,
@@ -41,6 +42,7 @@ export type {
   StackGroup,
   StackImage,
   StackLayer,
+  StackMask,
   StackText,
   StackTextSetting,
   VectorPicture,

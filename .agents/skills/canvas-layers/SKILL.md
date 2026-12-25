@@ -30,7 +30,8 @@ the repository root.
 | Refines a setting that exists | More words in that setting's value, optional and last | Blur's opacity and mode |
 | Helps the person editing and draws nothing | An attribute the renderers ignore | `data-label-color` |
 | Acts through the pointer and saves nothing | A tool in `web/lib/canvasTools.ts` | Marquee |
-| Changes an image's own pixels | A stroke in `web/lib/paint.ts`, saved as a PNG the canvas owns: the format gains nothing | Brush |
+| Changes an image's or a mask's own pixels | A stroke in `web/lib/paint.ts`, saved as a PNG the canvas owns: the format gains nothing | Brush |
+| Changes how a picture hides part of a layer | A `data-mask-*` attribute, in `src/protocol/canvasMask.ts` | `data-mask-softness` |
 
 ## Settle before writing code
 
@@ -42,8 +43,8 @@ State an answer to each of these with the design, and quote the
   layers beneath. An effect that must, such as a shadow in Multiply, has no
   place in the file as it stands.
 - **Where does it fall in the order?** A layer's adjustments draw first, then
-  blur, inner glow, stroke, outer glow and shadow. Each works on the result
-  of the ones before.
+  blur, its mask, inner glow, stroke, outer glow and shadow. Each works on the
+  result of the ones before.
 - **Which kinds take it?** Decide for image, text, shape, gradient, group and
   adjustment. A group's effects and adjustments isolate it. A gradient layer
   and an adjustment cover the canvas, so neither takes a box, effects or
@@ -85,6 +86,10 @@ All in `src/protocol/canvasFile.ts`:
   `src/protocol/canvasShape.ts`, one SVG for both drawings, so a shape needs
   no second set of math. A gradient layer is that SVG's rectangle at the
   canvas's size.
+- CSS masks an element after its `filter`. A masked layer's adjustments and
+  blur therefore draw in a box inside it, and its other effects on the `<li>`.
+  The editor draws the same boxes, with mask pictures of its own
+  (`web/lib/canvasMasks.ts`), since one still loading hides its layer.
 - An SVG filter's id holds every value that changes its result, because
   layers with equal settings share one filter.
 - Browsers keep premultiplied 8-bit pixels. Where a blurred alpha rounds to

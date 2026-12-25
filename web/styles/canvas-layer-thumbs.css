@@ -104,9 +104,10 @@
   mask: var(--icon-triangle-alert) center / contain no-repeat;
 }
 
-/* A linked image's badge, hung on the miniature's bottom-right corner, its
-   center 1px in. Placed from --canvas-ratio as the miniature is sized, and
-   held 4px above the slot's foot so the disc stays inside its 40px row.
+/* A linked image's badge, hung on the miniature's bottom-left corner, its
+   center 1px in, clear of a mask's thumbnail. Placed from --canvas-ratio as
+   the miniature is sized, and held 4px above the slot's foot so the disc
+   stays inside its 40px row.
 
    The disc is the row's own fill, hover, selection and label color
    included: a fixed fill or a ring would read as a box over the picture.
@@ -115,7 +116,8 @@
    smaller and its lines fade, and a heavier copy isn't allowed. */
 .canvas-layer-link {
   position: absolute;
-  left: calc(50% * (1 + min(1, var(--canvas-ratio, 1))) - 8px);
+  z-index: 1;
+  left: calc(50% * (1 - min(1, var(--canvas-ratio, 1))) - 6px);
   top: calc(min(50% * (1 + min(1, 1 / var(--canvas-ratio, 1))) - 1px, 100% - 4px) - 7px);
   width: 14px;
   height: 14px;

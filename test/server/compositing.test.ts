@@ -14,6 +14,7 @@ import {
   effectNeeds,
   effectReach,
   grow,
+  maskCoverage,
   type PixelAdjustment,
   type PixelGroup,
   type PixelLayer,
@@ -610,5 +611,48 @@ describe("a layer's effects", () => {
       layers: [block(1, -3, 0)],
     };
     expect(await drawn(3, 1, [thrown])).toEqual([".k."]);
+  });
+});
+
+describe("a layer's mask", () => {
+  const AREA = { left: 0, top: 0, right: 6, bottom: 2 };
+  type Mask = Parameters<typeof maskCoverage>[1];
+  const row = async (picture: Pixels | undefined, mask: Mask, area = AREA) => {
+    const { values, width } = await maskCoverage(picture, mask, area);
+    return [...values.subarray(0, width)];
+  };
+  // White on the left half, black on the right.
+  const half: Pixels = {
+    width: 4,
+    height: 2,
+    data: Uint8Array.from({ length: 32 }, (_, i) => (i % 4 === 3 || (i >> 2) % 4 < 2 ? 255 : 0)),
+  };
+
+  it("shows a layer by the picture's brightness and alpha, its edge run on past it", async () => {
+    expect(await row(half, { x: 1, y: 0, blur: 0, opacity: 1 })).toEqual([255, 255, 255, 0, 0, 0]);
+    expect(await row(solid([255, 0, 0, 255], 2, 2), { x: 0, y: 0, blur: 0, opacity: 1 })).toEqual(Array(6).fill(54));
+    expect(await row(solid([255, 255, 255, 51], 2, 2), { x: 0, y: 0, blur: 0, opacity: 1 })).toEqual(Array(6).fill(51));
+  });
+
+  it("hides less at a lower opacity, never showing less", async () => {
+    expect(await row(half, { x: 1, y: 0, blur: 0, opacity: 0.6 })).toEqual([255, 255, 255, 102, 102, 102]);
+    expect(await row(undefined, { x: 0, y: 0, blur: 0, opacity: 0.6 })).toEqual(Array(6).fill(102));
+  });
+
+  it("softens evenly about an edge, and leaves what is flat as it is", async () => {
+    const wide = { left: -30, top: 0, right: 34, bottom: 1 };
+    const soft = await row(half, { x: 0, y: 0, blur: 4, opacity: 1 }, wide);
+    expect([soft[0], soft.at(-1)]).toEqual([255, 0]);
+    expect(Math.abs(soft[31] + soft[32] - 255)).toBeLessThanOrEqual(1);
+    expect(soft).toEqual([...soft].sort((a, b) => b - a));
+    expect(await row(solid([255, 255, 255, 255], 2, 2), { x: 0, y: 0, blur: 4, opacity: 1 })).toEqual(
+      Array(6).fill(255),
+    );
+  });
+
+  it("reads a turned picture where the turn puts it", async () => {
+    // A half turn about the picture's middle, at 2, 1.
+    const turned = (x: number, y: number) => ({ x: 4 - x, y: 2 - y });
+    expect(await row(half, { x: 0, y: 0, blur: 0, opacity: 1, turned })).toEqual([0, 0, 255, 255, 255, 255]);
   });
 });

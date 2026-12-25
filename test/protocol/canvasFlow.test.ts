@@ -43,6 +43,7 @@ it("renders wired text in the layer's font and passes the saved canvas propertie
     fonts: async (layer) => (layer.font === "display.woff2" ? fonts : []),
     image: vi.fn(),
     lut: vi.fn(),
+    mask: vi.fn(),
   };
   const flatten = vi.fn<CanvasRenderer["flatten"]>().mockResolvedValue({
     mediaType: "image/png",

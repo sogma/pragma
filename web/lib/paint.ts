@@ -84,13 +84,14 @@ interface StrokeTile {
 }
 
 const KEY_SPAN = 65_536;
-const tileKey = (column: number, row: number) => (row + KEY_SPAN / 2) * KEY_SPAN + column + KEY_SPAN / 2;
+/** What a tile goes by, counted in tiles from the first version's corner. */
+export const tileKey = (column: number, row: number) => (row + KEY_SPAN / 2) * KEY_SPAN + column + KEY_SPAN / 2;
 const tileLeft = (key: number) => ((key % KEY_SPAN) - KEY_SPAN / 2) * TILE;
 const tileTop = (key: number) => (Math.floor(key / KEY_SPAN) - KEY_SPAN / 2) * TILE;
 
 export const boxWidth = (box: PaintBox) => box.right - box.left;
 export const boxHeight = (box: PaintBox) => box.bottom - box.top;
-const isEmpty = (box: PaintBox) => box.right <= box.left || box.bottom <= box.top;
+export const isEmpty = (box: PaintBox) => box.right <= box.left || box.bottom <= box.top;
 
 export function joinBoxes(a: PaintBox, b: PaintBox): PaintBox {
   if (isEmpty(a)) return b;
@@ -239,11 +240,23 @@ export function changedBox(a: PaintedImage, b: PaintedImage): PaintBox | undefin
   return changed;
 }
 
-/** The bytes `image` holds that `before` doesn't. */
+/** Whether a tile of `box` isn't the same one in both images. */
+export function tilesDiffer(a: PaintedImage, b: PaintedImage, box: PaintBox): boolean {
+  for (let row = Math.floor(box.top / TILE); row * TILE < box.bottom; row++) {
+    for (let column = Math.floor(box.left / TILE); column * TILE < box.right; column++) {
+      const key = tileKey(column, row);
+      if (a.tiles.get(key) !== b.tiles.get(key)) return true;
+    }
+  }
+  return false;
+}
+
+/** The bytes `image` holds that `before` doesn't. One tile can stand in many
+ * places. */
 export function addedBytes(image: PaintedImage, before?: PaintedImage): number {
-  let tiles = 0;
-  for (const [key, tile] of image.tiles) if (before?.tiles.get(key) !== tile) tiles++;
-  return tiles * TILE_PIXELS * 4;
+  const tiles = new Set<Uint32Array>();
+  for (const [key, tile] of image.tiles) if (before?.tiles.get(key) !== tile) tiles.add(tile);
+  return tiles.size * TILE_PIXELS * 4;
 }
 
 /** The image shrunk to fit `side`, each pixel the mean of a few it covers. */

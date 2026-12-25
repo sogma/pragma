@@ -3,7 +3,7 @@ import { mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CanvasImportResponse, PutFileRequestBody, PutFileResponse } from "../protocol/api.ts";
 import { SVG_HEAD } from "../protocol/canvasCompile.ts";
-import { everyLayer, isImageLayer, layerAddress, parseCanvasFile } from "../protocol/canvasFile.ts";
+import { everyLayer, isImageLayer, layerAddress, layerPictures, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { copyName, entryNameKey, newEntryNameProblem, uploadedFileName } from "../protocol/entryName.ts";
 import { formatWrittenPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, sameRoot } from "../protocol/rootedPath.ts";
@@ -384,9 +384,8 @@ export async function saveCanvas(
     // An absolute link can't establish ownership. It can still be the
     // last layer using an image after its relative link is removed.
     const address = formatWithinRoot(target, filePath);
-    for (const layer of everyLayer(parsed.layers)) {
-      if (!isImageLayer(layer)) continue;
-      const held = layerAddress(layer.src, address);
+    for (const src of everyLayer(parsed.layers).flatMap(layerPictures)) {
+      const held = layerAddress(src, address);
       if (
         held &&
         !held.folder &&

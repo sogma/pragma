@@ -9,16 +9,19 @@ import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
 import {
+  type Coverage,
   clip,
   composite,
   type Effects,
   effectNeeds,
   grow,
+  maskCoverage,
+  maskReads,
   type PixelNode,
   type Placed,
   type Rect,
   withChanges,
-  withEffects,
+  withMaskAndEffects,
 } from "./compositing.ts";
 import type {
   EncodeOptions,
@@ -27,6 +30,7 @@ import type {
   NamedBox,
   Picture,
   StackLayer,
+  StackMask,
   StackTextSetting,
   VectorPicture,
 } from "./imageProcessor.ts";
@@ -62,6 +66,11 @@ function outline(layer: StackTextSetting, preview = false) {
 const BOX = "#e3ff39";
 const INK = "#1c1c1a";
 const EDGE = "rgba(0, 0, 0, 0.55)";
+
+// The most a mask's picture is drawn at before it is stretched to its box:
+// its pixels in all, and along one side.
+const MASK_PIXELS = 0x1fff * 0x1fff;
+const MASK_SIDE = 0x3fff;
 
 export function createSharpImageProcessor(): ImageProcessor {
   let loading: Promise<Sharp> | undefined;
@@ -188,6 +197,41 @@ export function createSharpImageProcessor(): ImageProcessor {
     return { x: area.left, y: area.top, pixels: await extract(image, { left: 0, top: 0, ...window }) };
   };
 
+  // What a layer's mask shows over `area`: of a turned layer, in the pixels it
+  // has before its turn. A picture is drawn at its box's own size, so a turned
+  // box is read between its pixels, as is one drawn smaller: a mask grows with
+  // its layer well past what the canvas shows of it.
+  const covering = async (mask: StackMask | undefined, area: Rect, turn?: Turn): Promise<Coverage | undefined> => {
+    if (!mask) return undefined;
+    const { picture, x, y, width, height, rotation = 0 } = mask;
+    const held = Math.sqrt(MASK_PIXELS / (width * height));
+    const within = (side: number) => Math.max(1, Math.round(side * Math.min(1, held, MASK_SIDE / side)));
+    const size = { width: within(width), height: within(height) };
+    const box = { left: x, top: y, right: x + size.width, bottom: y + size.height };
+    const content = picture && (picture.mediaType === "image/svg+xml" ? picture : await open(picture));
+    const native = content && "mediaType" in content ? size : undefined;
+    const center = { x: x + width / 2, y: y + height / 2 };
+    const whole = size.width === width && size.height === height;
+    const straight = !rotation && !turn && whole;
+    const turned = (px: number, py: number) => {
+      const placed = turn ? rotatePoint({ x: px, y: py }, turn.center, turn.angle) : { x: px, y: py };
+      const { x: dx, y: dy } = turn?.offset ?? { x: 0, y: 0 };
+      const point = rotatePoint({ x: placed.x + dx, y: placed.y + dy }, center, -rotation);
+      return { x: x + ((point.x - x) * size.width) / width, y: y + ((point.y - y) * size.height) / height };
+    };
+    const placed = { ...mask, turned: straight ? undefined : turned };
+    // Only the part `area` reads, or the edge nearest to it, which runs on.
+    const reads = maskReads(placed, area);
+    const window = {
+      left: Math.max(box.left, Math.min(box.right - 1, reads.left)),
+      top: Math.max(box.top, Math.min(box.bottom - 1, reads.top)),
+      right: Math.min(box.right, Math.max(box.left + 1, reads.right)),
+      bottom: Math.min(box.bottom, Math.max(box.top + 1, reads.bottom)),
+    };
+    const drawn = content && (await draw({ box, frame: box, content, native }, window));
+    return maskCoverage(drawn?.pixels, { ...placed, x: window.left, y: window.top }, area);
+  };
+
   return {
     async inspectImage(picture) {
       if (picture.mediaType === "image/svg+xml") {
@@ -261,15 +305,16 @@ export function createSharpImageProcessor(): ImageProcessor {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
           const { isolated, opacity, blend, changes, effects } = layer;
+          const mask = await covering(layer.mask, readByEffects(within, effects));
           const reads = effects ? grow(within, effectNeeds(effects)) : within;
           const layers: PixelNode[] = [];
           for (const each of layer.layers) {
             const decoded = await decode(each, reads);
             if (decoded) layers.push(decoded);
           }
-          return { kind: "group", isolated, opacity, blend, changes, effects, layers };
+          return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
         }
-        if (layer.kind === "adjustment") return layer;
+        if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within) };
         const source = await sourceOf(layer);
         if (!source) return undefined;
         const { turn, frame } = source;
@@ -281,7 +326,8 @@ export function createSharpImageProcessor(): ImageProcessor {
           const local = sourceBounds(within, turn);
           const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
           const changed = base && changes ? await withChanges(base, changes, frame) : base;
-          const drawn = changed && (effects ? await withEffects(changed, effects, local) : changed);
+          const mask = await covering(layer.mask, readByEffects(local, effects), turn);
+          const drawn = changed && (await withMaskAndEffects(changed, { mask, effects }, local));
           const placed = drawn && (await rotatePixels(drawn, turn, within));
           return placed && { ...placed, opacity, blend };
         }
@@ -290,7 +336,8 @@ export function createSharpImageProcessor(): ImageProcessor {
           effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
         }
         const placed = await draw(source, effects ? grow(within, effectNeeds(effects)) : within);
-        return placed && { ...placed, opacity, blend, changes, frame, effects };
+        const mask = placed && (await covering(layer.mask, readByEffects(within, effects)));
+        return placed && { ...placed, opacity, blend, changes, frame, mask, effects };
       };
       const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
       const layers: PixelNode[] = [];
@@ -329,6 +376,12 @@ function transformedVector(
   const width = area.right - area.left;
   const height = area.bottom - area.top;
   return `${svg.slice(0, root.tag.start)}<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${area.left} ${area.top} ${width} ${height}"><g transform="${transform}">${svg.slice(root.tag.start)}</g></svg>`;
+}
+
+// What a layer's effects but its blur, which its mask comes after, read to
+// draw the part in `within`.
+function readByEffects(within: Rect, effects: Effects | undefined): Rect {
+  return effects ? grow(within, effectNeeds({ ...effects, blur: undefined })) : within;
 }
 
 // A layer's effects but a stroke drawn along its outlines: any of a shape's,

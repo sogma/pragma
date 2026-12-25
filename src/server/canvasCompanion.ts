@@ -1,5 +1,5 @@
 import path from "node:path";
-import { everyLayer, isImageLayer, layerAddress, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
+import { everyLayer, layerAddress, layerPictures, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { entryNameKey, newEntryNameProblem } from "../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../protocol/rootedPath.ts";
 import { imageMediaTypeForPath, isCanvasFile } from "../protocol/types.ts";
@@ -36,12 +36,14 @@ export function ownedName(filePath: string, src: string): string | undefined {
     : undefined;
 }
 
+/** The canvas's own pictures: its layers' images and their masks. */
 export function companionImages(filePath: string, canvas: ParsedCanvas) {
-  return everyLayer(canvas.layers).flatMap((layer) => {
-    if (!isImageLayer(layer)) return [];
-    const name = ownedName(filePath, layer.src);
-    return name ? [{ name, id: layer.id }] : [];
-  });
+  return everyLayer(canvas.layers).flatMap((layer) =>
+    layerPictures(layer).flatMap((src) => {
+      const name = ownedName(filePath, src);
+      return name ? [{ name, id: layer.id }] : [];
+    }),
+  );
 }
 
 function matches(names: readonly string[], name: string): string[] {
