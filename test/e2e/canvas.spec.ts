@@ -1615,6 +1615,92 @@ test("selects by color with the Magic wand, joins the Marquee and Lasso to it, s
   await selects(1200, 800);
 });
 
+test("adds to a Selection brush stroke by a tap and a Marquee, cuts a gap with Alt and paints only inside the result", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.addInitScript(() => {
+    const brush = { size: 8, hardness: 100, opacity: 100, color: "#ffff00", pressure: false };
+    localStorage.setItem("pragma:canvas-brush", JSON.stringify(brush));
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const overlay = stage.locator(".canvas-area-overlay");
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  const size = controls.getByRole("textbox", { name: "Size", exact: true });
+  await stage.focus();
+  await page.keyboard.press("q");
+  await expect(page.getByRole("button", { name: "Selection brush tool" })).toHaveAttribute("aria-pressed", "true");
+  await expect(controls.getByRole("button", { name: "Add", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(size).toHaveValue("40 px");
+  await expect(controls.getByRole("slider", { name: "Overlay opacity" })).toHaveValue("45");
+  await size.fill("5");
+  await size.press("Enter");
+  await stage.focus();
+  await page.keyboard.press("]");
+  await expect(size).toHaveValue("6 px");
+
+  const at = await stage.locator(".canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+  const drag = async (x: number, y: number, toX: number, toY: number) => {
+    await page.mouse.move(...point(x, y));
+    await page.mouse.down();
+    await page.mouse.move(...point(toX, toY), { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(10, 23, 10, 36);
+  await expect(overlay).toBeVisible();
+  const tint = async () => sample(await stage.locator(".canvas-box").screenshot(), [[0.5, 27.5 / SIZE.height]]);
+  expect((await tint())[0][0]).toBeGreaterThan(60);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(overlay).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(overlay).toBeVisible();
+  await page.mouse.click(...point(10, 14));
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...point(10, 29));
+  await page.mouse.down();
+  expectNear(await tint(), [BLUE], "live subtraction");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+
+  await page.keyboard.press("m");
+  await page.keyboard.down("Shift");
+  await drag(8, 3, 12, 7);
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("q");
+  await expect(overlay).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(overlay).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(overlay).toBeVisible();
+  expect(await text()).toBe(written);
+  expect(existsSync(path.join(root, folder, "projects/poster.canvas"))).toBe(false);
+
+  await page.keyboard.press("b");
+  await expect(overlay).toBeHidden();
+  await expect(stage.locator(".canvas-area-ants")).toBeVisible();
+  await expect(size).toHaveValue("8 px");
+  await drag(10, 3, 10, 37);
+  await expect.poll(text).toContain('data-name="Paint"');
+  // The Marquee, an untouched pixel, the tap, then the stroke on both sides of its gap.
+  const column = [5, 9, 14, 25, 29, 34].map((y) => [0.5, y / SIZE.height] as const);
+  const yellow: Rgb = [255, 255, 0];
+  expectNear(
+    await asPng(request, canvasPath, column),
+    [yellow, HALF_GREEN_ON_RED, yellow, yellow, BLUE, yellow],
+    "the PNG",
+  );
+});
+
 test("paints a new layer with the Brush, takes part of it back with the Eraser, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

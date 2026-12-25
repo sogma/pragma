@@ -11,7 +11,7 @@
   pointer-events: none;
 }
 
-.canvas-stage:is([data-tool="brush"], [data-tool="eraser"]).has-ring {
+.canvas-stage:is([data-tool="selectionBrush"], [data-tool="brush"], [data-tool="eraser"]).has-ring {
   cursor: none;
 }
 
@@ -81,6 +81,11 @@
 
 .canvas-brush-numbers > .number-box:first-child {
   flex-basis: 98px;
+}
+
+.canvas-selection-brush .segmented,
+.canvas-selection-brush .segmented-option {
+  flex: 1 0 auto;
 }
 
 .canvas-brush-pressure,

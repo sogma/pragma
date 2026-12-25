@@ -13,6 +13,7 @@ import type { LayerMask } from "../../../../src/protocol/canvasMask.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import type { PaintedImage } from "../../../../web/lib/paint.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
+import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -126,6 +127,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
     pen: memorySetting(PEN_DEFAULTS),
+    selectionBrush: memorySetting(SELECTION_BRUSH_DEFAULTS),
     showStats: memorySetting(false),
     painted,
     wand: fakeWand(),

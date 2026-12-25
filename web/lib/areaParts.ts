@@ -25,6 +25,8 @@ export interface AreaPart {
   takes?: true;
   /** The wand's press for it, which another tolerance takes again. */
   press?: LayerPress;
+  /** A thin stroke can fall between pixel centers when the parts are joined. */
+  brushSize?: number;
 }
 
 /** Never changed once made, so one kept to come back to stays as it was. */
@@ -114,7 +116,11 @@ function joinedOutlines(parts: readonly AreaPart[]) {
   const top = Math.min(...added.map(({ y }) => y));
   const across = Math.max(...added.map(({ x, width }) => x + width)) - left;
   const down = Math.max(...added.map(({ y, height }) => y + height)) - top;
-  const cell = Math.ceil(Math.sqrt((across * down) / MOST_CELLS)) || 1;
+  // Aim for four samples across the smallest brush without exceeding the
+  // join's budget. Whole subdivisions keep pixel-aligned edges on the grid.
+  const smallest = parts.reduce((size, part) => Math.min(size, part.brushSize ?? size), 4);
+  const budget = Math.sqrt(MOST_CELLS / (across * down));
+  const cell = budget < 1 ? Math.ceil(1 / budget) : 1 / Math.min(Math.ceil(4 / smallest), Math.floor(budget));
   const width = Math.ceil(across / cell);
   const height = Math.ceil(down / cell);
   const cover = new Uint8Array(width * height);

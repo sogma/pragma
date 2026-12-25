@@ -3,6 +3,7 @@ import { BRUSH_DEFAULTS, ERASER_DEFAULTS, readBrush } from "../lib/brushSettings
 import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { readPen } from "../lib/penSettings.ts";
+import { readSelectionBrush } from "../lib/selectionBrushSettings.ts";
 import type { Volume } from "../lib/videoPlayer.ts";
 import { readWand } from "../lib/wandSettings.ts";
 
@@ -253,9 +254,10 @@ function createToolSetting<T>(key: string, read: (stored: string | null) => T): 
   };
 }
 
-// How the Canvas's Brush, Eraser, Magic wand and Freeform pen were last set.
+// Each Canvas tool keeps its own settings across groups.
 export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => readBrush(stored, BRUSH_DEFAULTS));
 export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
+export const canvasSelectionBrush = createToolSetting("pragma:canvas-selection-brush", readSelectionBrush);
 export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
 // The last line on a Canvas, as web/lib/lastLine.ts writes and reads it.
 export const canvasLastLine = createStringSetting("pragma:canvas-line");

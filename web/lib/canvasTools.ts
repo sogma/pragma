@@ -1,7 +1,6 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
-// stage does. Move picks and drags layers, Marquee, Lasso and Magic wand
-// select an area, Brush and Eraser paint, Pen draws a path, Type places text,
-// Shape and Gradient draw one and Hand pans.
+// stage does. The Selection brush shares an area with the Marquee, Lasso
+// and Magic wand, so it stays available even where the Brush can't paint.
 //
 // A tool with more than one shape holds them in a menu: pointing at its button
 // opens it in the tooltip's place, and a click on the tool in use, or a
@@ -22,7 +21,18 @@ import {
 import { TOOLTIP_DELAY_MS } from "./tooltip.ts";
 
 export type CanvasTool =
-  "move" | "marquee" | "lasso" | "wand" | "brush" | "eraser" | "pen" | "type" | "shape" | "gradient" | "hand";
+  | "move"
+  | "marquee"
+  | "lasso"
+  | "wand"
+  | "selectionBrush"
+  | "brush"
+  | "eraser"
+  | "pen"
+  | "type"
+  | "shape"
+  | "gradient"
+  | "hand";
 export type MarqueeShape = "rectangle" | "ellipse";
 export type LassoShape = "freehand" | "polygon";
 /** What the Shape tool draws: every shape but a path, which the Pen does. */
@@ -96,6 +106,13 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
     label: "Magic wand tool",
     key: "W",
     shapes: [{ id: "wand", name: "Magic wand", glyph: "magic-wand" }],
+  },
+  {
+    tool: "selectionBrush",
+    command: "canvas.selectionBrushTool",
+    label: "Selection brush tool",
+    key: "Q",
+    shapes: [{ id: "selectionBrush", name: "Selection brush", glyph: "selection-brush" }],
   },
   {
     tool: "brush",

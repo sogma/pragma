@@ -329,6 +329,7 @@
   [data-tool="marquee"],
   [data-tool="lasso"],
   [data-tool="wand"],
+  [data-tool="selectionBrush"],
   [data-tool="brush"],
   [data-tool="eraser"],
   [data-tool="shape"],
@@ -361,9 +362,13 @@
   pointer-events: none;
 }
 
-.canvas-area path {
+.canvas-area > path {
   fill: none;
   stroke-width: 1;
+}
+
+.canvas-area-overlay {
+  color: var(--canvas-mask-tint);
 }
 
 .canvas-area-ground {

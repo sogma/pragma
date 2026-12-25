@@ -37,6 +37,7 @@ import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
+import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
@@ -239,11 +240,13 @@ function setup(
     wand: fakeWand(),
     lastLine: memorySetting(""),
     pen: memorySetting(PEN_DEFAULTS),
+    selectionBrush: memorySetting(SELECTION_BRUSH_DEFAULTS),
     shortcutFor: (command: string) =>
       ({
         "canvas.moveTool": "V",
         "canvas.marqueeTool": "M",
         "canvas.lassoTool": "L",
+        "canvas.selectionBrushTool": "Q",
         "canvas.penTool": "P",
         "canvas.typeTool": "T",
         "canvas.shapeTool": "U",
@@ -5991,6 +5994,7 @@ describe("the Tools column", () => {
       "Rectangle marquee tool",
       "Lasso tool",
       "Magic wand tool",
+      "Selection brush tool",
       "Brush tool",
       "Eraser tool",
       "Pen tool",
@@ -6002,6 +6006,7 @@ describe("the Tools column", () => {
     ]);
     expect(button(pane, "move")?.getAttribute("aria-pressed")).toBe("true");
     expect(button(pane, "marquee")?.dataset.tooltip).toBe("Rectangle marquee tool (M)");
+    expect(button(pane, "selectionBrush")?.dataset.tooltip).toBe("Selection brush tool (Q)");
 
     column(pane).querySelector<HTMLButtonElement>(".canvas-tools-close")?.click();
     expect(deps.toolsColumn.get()).toBe(false);

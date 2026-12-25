@@ -5,7 +5,7 @@ import type { Setting } from "../services/settings.ts";
 import { BRUSH_LIMITS, type BrushSettings, type EraserSettings, pressureShare } from "./brushSettings.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
-import { createNumberBox } from "./numberBox.ts";
+import { createNumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { beginStroke, EMPTY_IMAGE, readPixels } from "./paint.ts";
 import { createSwitch } from "./toggleRow.ts";
 
@@ -46,6 +46,29 @@ const SWATCH_ROOM = 40;
 const NEAR = 75;
 const near = (a: Ink, b: Ink) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) < NEAR;
 
+const fields = {
+  size: { label: "Size", glyph: "brush-size", unit: " px" },
+  hardness: { label: "Hardness", glyph: "brush-hardness", unit: "%" },
+  opacity: { label: "Opacity", glyph: "opacity", unit: "%" },
+};
+
+export function createBrushBox(
+  name: keyof typeof fields,
+  actions: Pick<NumberBoxOptions, "preview" | "change" | "cancel">,
+) {
+  const { label, glyph, unit } = fields[name];
+  return createNumberBox({
+    label,
+    mark: { glyph: `var(--icon-${glyph})` },
+    ...BRUSH_LIMITS[name],
+    step: 1,
+    unit,
+    // Doubling a large brush should take the same drag as doubling a small one.
+    ...(name === "size" && { drag: (from: number, steps: number) => from * 1.02 ** steps }),
+    ...actions,
+  });
+}
+
 export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps): BrushPanel {
   let tool: PaintTool = "brush";
   let editable = true;
@@ -75,24 +98,13 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
   const look = el("div", "canvas-brush-look");
   look.append(stroke, swatch.element);
 
-  const box = (name: "size" | "hardness" | "opacity", label: string, glyph: string, unit: string) =>
-    createNumberBox({
-      label,
-      mark: { glyph: `var(--icon-${glyph})` },
-      ...BRUSH_LIMITS[name],
-      step: 1,
-      unit,
-      // Each step is a share of the size: 1000 is as near to 500 as 10 to 5.
-      ...(name === "size" && { drag: (from: number, steps: number) => from * 1.02 ** steps }),
+  const box = (name: keyof typeof fields) =>
+    createBrushBox(name, {
       preview: (value) => attempt({ [name]: value }),
       change: (value) => (value === undefined ? attempt({}) : keep({ [name]: value })),
       cancel: () => attempt({}),
     });
-  const boxes = {
-    size: box("size", "Size", "brush-size", " px"),
-    hardness: box("hardness", "Hardness", "brush-hardness", "%"),
-    opacity: box("opacity", "Opacity", "opacity", "%"),
-  };
+  const boxes = { size: box("size"), hardness: box("hardness"), opacity: box("opacity") };
   const numbers = el("div", "canvas-brush-numbers");
   numbers.append(boxes.size.element, boxes.hardness.element, boxes.opacity.element);
 

@@ -1,5 +1,5 @@
 // The area a canvas's selection tools take, in canvas pixels, for a tool to
-// act inside: one the Marquee, the Lasso and the Magic wand share. Drawn over
+// act inside: shared by Marquee, Lasso, Magic wand and Selection brush. Drawn over
 // the stage at screen size, so its dashes stay one pixel at any zoom: each
 // pan or zoom draws it again.
 //
@@ -9,12 +9,21 @@
 // draws the Lasso's sides straight.
 //
 // A fixed canvas holds the area inside its edges; an infinite one doesn't.
-import { type AreaBox, type AreaShape, areaBox, type AreaPoint as Point } from "../../src/protocol/canvasArea.ts";
+import {
+  type AreaBox,
+  type AreaShape,
+  areaBox,
+  outlinesOf,
+  type AreaPoint as Point,
+} from "../../src/protocol/canvasArea.ts";
 import { type AreaPart, joined, type LayerPress, movedSelection, onePart, type SelectedArea } from "./areaParts.ts";
+import { brushArea } from "./brushArea.ts";
+import { type AreaStroke, createBrushOverlay } from "./brushOverlay.ts";
+import type { SelectionBrushSettings } from "./selectionBrushSettings.ts";
 
 export type { Point };
 
-export type AreaTool = "rectangle" | "ellipse" | "freehand" | "polygon";
+export type AreaTool = "rectangle" | "ellipse" | "freehand" | "polygon" | "selectionBrush";
 type AreaMode = "new" | "add" | "subtract";
 
 export interface CanvasAreaDeps {
@@ -26,6 +35,8 @@ export interface CanvasAreaDeps {
   bounds(): { width: number; height: number } | undefined;
   // The selection tool picked, while the next press on the stage is its own.
   waiting(): AreaTool | "wand" | undefined;
+  /** The brush stays picked while its Controls have focus. */
+  brush(): SelectionBrushSettings | undefined;
   // The area, what is being drawn or what a press would do changed: at each
   // step of a Marquee's drag too.
   changed(): void;
@@ -91,6 +102,7 @@ export interface CanvasArea {
 }
 
 type Drawing =
+  | ({ tool: "selectionBrush"; pointerId: number } & AreaStroke)
   | { tool: "rectangle" | "ellipse"; mode: AreaMode; anchor: Point; shape?: AreaShape }
   // The outline's points so far, and where the straight side that follows the
   // pointer ends. A Lasso's has that side only while Alt draws it.
@@ -106,8 +118,9 @@ const CLOSE = 8;
 const STEP = 1.5;
 // A line whose path takes more characters than this moves in steps.
 const LONG_LINE = 100_000;
-// The + or − lies below and to the right of the pointer, clear of its cross.
+// The sign sits inside a large brush ring, otherwise clear of the pointer's cross.
 const SIGN = { add: "M6 2v8M2 6h8", subtract: "M2 6h8", x: 9, y: 8 };
+const IN_RING = { x: -6, y: -6 };
 
 export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   const element = document.createElementNS(SVG, "svg");
@@ -119,6 +132,8 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     element.append(part);
     return part;
   };
+  const overlay = createBrushOverlay(deps);
+  element.append(overlay.element);
   const ground = drawnAs("canvas-area-ground");
   const ants = drawnAs("canvas-area-ants");
   const start = drawnAs("canvas-area-start", "circle");
@@ -156,7 +171,15 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   /** How the area under way joins, or how one pressed now would. */
   function joins(): AreaMode {
     if (drawing) return drawing.mode;
-    return deps.waiting() ? modeOf(keys) : "new";
+    const tool = deps.waiting();
+    if (tool === "selectionBrush") return brushMode();
+    return tool ? modeOf(keys) : "new";
+  }
+
+  function brushMode(): AreaStroke["mode"] {
+    if (keys.alt) return "subtract";
+    if (keys.shift) return "add";
+    return deps.brush()?.mode ?? "add";
   }
 
   // ---- Drawing it ----
@@ -171,7 +194,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
 
   // Points that fall on one screen pixel are one, and an outline past the
   // stage's edges is left out: the wand's can have very many.
-  function outlinesPath(outlines: readonly number[][]): string {
+  function outlinesPath(outlines: readonly number[][], align = onRow): string {
     const zoom = deps.zoom();
     const from = deps.toStage({ x: 0, y: 0 });
     const { clientWidth: right, clientHeight: bottom } = element;
@@ -181,8 +204,8 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
       let [above, below, before, after] = [true, true, true, true];
       let d = "";
       for (let i = 0; i < outline.length; i += 2) {
-        const x = onRow(outline[i] * zoom + from.x);
-        const y = onRow(outline[i + 1] * zoom + from.y);
+        const x = align(outline[i] * zoom + from.x);
+        const y = align(outline[i + 1] * zoom + from.y);
         if (x === lastX && y === lastY) continue;
         [lastX, lastY] = [x, y];
         before &&= x < 0;
@@ -220,7 +243,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   }
 
   function drawnPath(): string {
-    if (!drawing || drawing.tool === "wand") return "";
+    if (!drawing || drawing.tool === "wand" || drawing.tool === "selectionBrush") return "";
     if (!("points" in drawing)) return drawing.shape ? pathOf(drawing.shape) : "";
     const { points, side } = drawing;
     return `M${(side ? [...points, side] : points).map(screen).join(" L")}`;
@@ -228,7 +251,10 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
 
   function redraw(): void {
     const shown = shownArea();
-    const d = [shown && pathOf(shown), drawnPath()].filter(Boolean).join(" ");
+    const brush = deps.brush();
+    const tint = brush && shown ? outlinesPath(outlinesOf(shown), (at) => at) : "";
+    overlay.show(tint, brush?.opacity, drawing?.tool === "selectionBrush" ? drawing : undefined);
+    const d = brush ? "" : [shown && pathOf(shown), drawnPath()].filter(Boolean).join(" ");
     for (const line of [ground, ants]) {
       line.setAttribute("d", d);
       (line as SVGElement).style.display = d ? "" : "none";
@@ -251,9 +277,11 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     for (const sign of signs) sign.style.display = mode === "new" ? "none" : "";
     if (mode === "new") return;
     const { x, y } = deps.toStage(deps.toCanvas(pointer.x, pointer.y));
+    const brush = deps.brush();
+    const offset = brush && brush.size * deps.zoom() >= 20 ? IN_RING : SIGN;
     for (const sign of signs) {
       sign.setAttribute("d", SIGN[mode]);
-      sign.setAttribute("transform", `translate(${x + SIGN.x} ${y + SIGN.y})`);
+      sign.setAttribute("transform", `translate(${x + offset.x} ${y + offset.y})`);
     }
   }
 
@@ -279,16 +307,22 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
 
   function finish(): void {
     if (!drawing || drawing.tool === "wand") return;
-    const { mode } = drawing;
-    const shape = drawnShape(drawing);
+    const done = drawing;
     drawing = undefined;
     pressed = undefined;
+    const shape = done.tool === "selectionBrush" ? brushArea(done.trail, done.size, deps.bounds()) : drawnShape(done);
     // A click that draws nothing deselects, unless it was to add or take away.
-    if (mode === "new") keep(shape && onePart(shape));
-    else keep(shape ? joined(area, { shape, ...(mode === "subtract" && { takes: true }) }) : area);
+    if (done.mode === "new") keep(shape && onePart(shape));
+    else if (!shape) keep(area);
+    else {
+      const part: AreaPart = { shape };
+      if (done.tool === "selectionBrush") part.brushSize = done.size;
+      if (done.mode === "subtract") part.takes = true;
+      keep(joined(area, part));
+    }
   }
 
-  function drawnShape(from: Exclude<Drawing, { tool: "wand" }>): AreaShape | undefined {
+  function drawnShape(from: Exclude<Drawing, { tool: "wand" | "selectionBrush" }>): AreaShape | undefined {
     if ("points" in from) return from.points.length >= 3 ? { kind: "polygon", points: from.points } : undefined;
     const { width = 0, height = 0 } = from.shape ? areaBox(from.shape) : {};
     return width >= 1 && height >= 1 ? from.shape : undefined;
@@ -362,6 +396,15 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   // What is being drawn, as the pointer and the keys are now.
   function follow(): void {
     if (!drawing || drawing.tool === "wand") return;
+    if (drawing.tool === "selectionBrush") {
+      const point = deps.toCanvas(pointer.x, pointer.y);
+      const last = drawing.trail[drawing.trail.length - 1];
+      if (Math.hypot(last.x - point.x, last.y - point.y) * deps.zoom() >= STEP) {
+        drawing.trail.push(point);
+        overlay.extend(point);
+      }
+      return;
+    }
     if (!("points" in drawing)) {
       if (!pressed?.dragged) return;
       drawing.shape = { kind: drawing.tool, ...boxTo(drawing.anchor, drawing.tool) };
@@ -394,14 +437,24 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   }
 
   function press(event: PointerEvent, tool: AreaTool): void {
+    if (drawing?.tool === "selectionBrush") return;
     pointer = { x: event.clientX, y: event.clientY };
     altTaken ||= event.altKey;
     // An outline under way goes on only with the tool that draws it.
     if (drawing?.tool !== tool) leave();
     hear(event.shiftKey, event.altKey);
-    const point = here();
-    if (tool !== "polygon") pressed = { ...pointer, dragged: false };
-    if (drawing) corner(point);
+    const point = tool === "selectionBrush" ? deps.toCanvas(pointer.x, pointer.y) : here();
+    if (tool === "selectionBrush") {
+      const brush = deps.brush();
+      if (!brush) return;
+      drawing = {
+        tool,
+        pointerId: event.pointerId,
+        mode: brushMode(),
+        size: brush.size,
+        trail: [point],
+      };
+    } else if (drawing) corner(point);
     else {
       const mode = modeOf(keys);
       Object.assign(spent, { shift: mode !== "new" && keys.shift, alt: mode !== "new" && keys.alt });
@@ -411,11 +464,13 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
         drawing = { tool, mode, points: [point], side: straight ? point : undefined };
       }
     }
+    if (tool !== "polygon") pressed = { ...pointer, dragged: false };
     if (drawing) drawn();
     else pressed = undefined;
   }
 
   const moved = (event: PointerEvent) => {
+    if (drawing?.tool === "selectionBrush" && drawing.pointerId !== event.pointerId) return;
     if (!drawing && !deps.waiting()) return;
     pointer = { x: event.clientX, y: event.clientY };
     hear(event.shiftKey, event.altKey);
@@ -428,6 +483,12 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
 
   const lifted = (event: PointerEvent) => {
     if (!pressed || !drawing) return;
+    if (drawing.tool === "selectionBrush") {
+      if (drawing.pointerId !== event.pointerId) return;
+      const to = deps.toCanvas(event.clientX, event.clientY);
+      const last = drawing.trail[drawing.trail.length - 1];
+      if (last.x !== to.x || last.y !== to.y) drawing.trail.push(to);
+    }
     // Heard while it still counts as pressed: Alt let go with the button
     // keeps the side it drew.
     hear(event.shiftKey, event.altKey);
@@ -442,13 +503,18 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     if (drawing) drawn();
   };
 
-  const cancelled = () => {
+  const cancelled = (event: PointerEvent) => {
+    if (drawing?.tool === "selectionBrush" && drawing.pointerId !== event.pointerId) return;
     if (pressed) drop();
   };
 
   const takesAlt = () => {
     const tool = drawing ? drawing.tool : deps.waiting();
-    return tool === "freehand" || (tool !== undefined && (drawing !== undefined || area !== undefined));
+    return (
+      tool === "freehand" ||
+      tool === "selectionBrush" ||
+      (tool !== undefined && (drawing !== undefined || area !== undefined))
+    );
   };
   const keyed = (event: KeyboardEvent) => {
     const down = event.type === "keydown";
@@ -465,6 +531,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   // Another window taking the keyboard counts as letting go, since the keys'
   // own events go there.
   const blurred = () => {
+    if (drawing?.tool === "selectionBrush") drop();
     altTaken = false;
     hear(false, false);
   };
@@ -550,6 +617,10 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   function hint(alt: string): string | undefined {
     const mode = joins();
     const adds = mode === "add";
+    if (drawing?.tool === "selectionBrush" || deps.waiting() === "selectionBrush") {
+      if (!drawing && !keys.alt && !keys.shift) return undefined;
+      return adds ? "Adding to the selection" : "Subtracting from the selection";
+    }
     if (drawing && "points" in drawing) {
       if (drawing.tool === "polygon") return "Click to add a point · click the first point or double-click to close";
       if (drawing.side) {
@@ -580,7 +651,8 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     },
     pathOf,
     size() {
-      const shape = (drawing && drawing.tool !== "wand" && drawnShape(drawing)) || shownArea();
+      const shape =
+        (drawing && drawing.tool !== "wand" && drawing.tool !== "selectionBrush" && drawnShape(drawing)) || shownArea();
       if (!shape) return undefined;
       const { width, height } = areaBox(shape);
       return { width: Math.round(width), height: Math.round(height) };

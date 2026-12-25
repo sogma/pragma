@@ -3,6 +3,7 @@
 // reads and takes, and its settings in the Controls tab.
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CanvasFileResponse } from "../../../../src/protocol/api.ts";
+import { coveredRows } from "../../../../src/protocol/canvasArea.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
@@ -11,6 +12,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
+import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -102,6 +104,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
     pen: memorySetting(PEN_DEFAULTS),
+    selectionBrush: memorySetting(SELECTION_BRUSH_DEFAULTS),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand,
     lastLine: memorySetting(""),
@@ -180,7 +183,18 @@ async function setup(content = page([image("grade"), image("sky")])) {
     row.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
+  const askForFill = async () => {
+    find<HTMLElement>(".canvas-fill-button")?.click();
+    const prompt = find<HTMLTextAreaElement>(".canvas-fill-prompt") as HTMLTextAreaElement;
+    prompt.value = "A caravan";
+    prompt.dispatchEvent(new Event("input", { bubbles: true }));
+    find<HTMLElement>(".canvas-fill-ask")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    find<HTMLElement>(".canvas-fill-ask")?.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    return request.mock.calls[0][0].area;
+  };
   return {
+    askForFill,
     ...{ pane, deps, group, wand, request, answer, find, stage, press, move, lift, marquee, said, size, click, box },
     ...{ opacity, select, layers: () => parseCanvasFile(saved)?.layers ?? [] },
   };
@@ -250,15 +264,9 @@ describe("Undo over selections", () => {
   });
 
   it("brings a fill's area back, and counts one given back by a failed fill once", async () => {
-    const { pane, marquee, find, stage, size, request, answer } = await setup();
+    const { pane, marquee, stage, size, askForFill, answer } = await setup();
     marquee([80, 60], [170, 130]);
-    find<HTMLElement>(".canvas-fill-button")?.click();
-    const prompt = find<HTMLTextAreaElement>(".canvas-fill-prompt") as HTMLTextAreaElement;
-    prompt.value = "A caravan";
-    prompt.dispatchEvent(new Event("input", { bubbles: true }));
-    find<HTMLElement>(".canvas-fill-ask")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    find<HTMLElement>(".canvas-fill-ask")?.click();
-    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    await askForFill();
     expect(pane.hasArea()).toBe(false);
     stage.focus();
     answer().reject(new Error("No."));
@@ -266,6 +274,26 @@ describe("Undo over selections", () => {
     expect(size()).toBe("Selection 90 × 70");
     pane.keyEdit("undo");
     expect(pane.hasArea()).toBe(false);
+  });
+
+  it("hands Fill the brushed selection with its hole, independent of the overlay opacity", async () => {
+    const { pane, deps, find, press, lift, askForFill } = await setup();
+    pane.pickTool("selectionBrush");
+    press(60, 80);
+    lift(140, 80);
+    deps.selectionBrush.set({ ...deps.selectionBrush.get(), mode: "subtract", size: 10 });
+    press(100, 80);
+    lift(100, 80);
+    deps.selectionBrush.set({ ...deps.selectionBrush.get(), opacity: 5 });
+    expect(find<SVGElement>(".canvas-area-overlay")?.style.opacity).toBe("0.05");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    const shape = await askForFill();
+    const box = { x: 0, y: 80, width: 200, height: 1 };
+    const shares: number[] = [];
+    coveredRows(shape, box, box, (_, row) => {
+      for (const x of [10, 60, 100, 140, 180]) shares.push(row[x]);
+    });
+    expect(shares).toEqual([0, 1, 0, 1, 0]);
   });
 
   it("keeps an area over the layers as an infinite canvas moves them all", async () => {

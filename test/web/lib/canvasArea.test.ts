@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import type { AreaShape } from "../../../src/protocol/canvasArea.ts";
+import { type AreaShape, coveredRows } from "../../../src/protocol/canvasArea.ts";
 import { type AreaTool, createCanvasArea } from "../../../web/lib/canvasArea.ts";
+import { SELECTION_BRUSH_DEFAULTS, type SelectionBrushSettings } from "../../../web/lib/selectionBrushSettings.ts";
 
 const ALT = { altKey: true };
 const NO_KEYS = { shiftKey: false, altKey: false };
@@ -15,6 +16,7 @@ function made() {
   const changed = vi.fn();
   const kept = vi.fn();
   const waits: { tool?: AreaTool | "wand" } = {};
+  const brush: SelectionBrushSettings = { ...SELECTION_BRUSH_DEFAULTS, size: 10 };
   const same = (x: number, y: number) => ({ x, y });
   const area = createCanvasArea({
     toCanvas: same,
@@ -22,6 +24,7 @@ function made() {
     zoom: () => 1,
     bounds: () => ({ width: 400, height: 200 }),
     waiting: () => waits.tool,
+    brush: () => (waits.tool === "selectionBrush" ? brush : undefined),
     changed,
     kept,
   });
@@ -63,8 +66,79 @@ function made() {
       ?.getAttribute("d")
       ?.match(/[\d.]+ [\d.]+/g)
       ?.map((pair) => pair.split(" ").map((each) => Number(each) - 0.5));
-  return { area, changed, kept, waits, press, move, lift, click, key, letGoOfAlt, drawn, points, outline };
+  return { area, changed, kept, waits, brush, press, move, lift, click, key, letGoOfAlt, drawn, points, outline };
 }
+
+describe("the Selection brush", () => {
+  it("keeps a one-pixel hole between pixel centers through later strokes", () => {
+    const { area, brush, waits, click } = made();
+    area.set({ kind: "rectangle", x: 0, y: 0, width: 100, height: 100 });
+    waits.tool = "selectionBrush";
+    brush.size = 1;
+    click(50, 50, ALT, waits.tool);
+    brush.size = 10;
+    click(100, 75, {}, waits.tool);
+    const shape = area.current();
+    if (!shape) throw new Error("Expected a brushed area");
+    const box = { x: 49, y: 49, width: 2, height: 2 };
+    let hole = 4;
+    coveredRows(shape, box, box, (_, shares) => {
+      hole -= shares[0] + shares[1];
+    });
+    expect(hole).toBeGreaterThan(0.5);
+    expect(hole).toBeLessThan(1);
+  });
+
+  it("keeps a fast stroke up to its release, once, at the size and mode of its press", () => {
+    const { area, brush, waits, press, lift, kept, key } = made();
+    waits.tool = "selectionBrush";
+    press(30, 25, {}, waits.tool);
+    expect(area.busy()).toBe(true);
+    expect(area.current()).toBeUndefined();
+    brush.size = 30;
+    key("keydown", "Alt", ALT);
+    expect(area.hint("Alt")).toBe("Adding to the selection");
+    lift(70, 25, ALT);
+    expect(area.size()).toEqual({ width: 50, height: 10 });
+    expect(area.hint("Alt")).toBe("Subtracting from the selection");
+    expect(kept).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it("lets Shift add in Subtract mode and previews a cut without changing the selection", () => {
+    const { area, brush, waits, press, click, move, kept } = made();
+    waits.tool = "selectionBrush";
+    brush.mode = "subtract";
+    click(50, 50, {}, waits.tool);
+    expect(kept).not.toHaveBeenCalled();
+    click(50, 50, { shiftKey: true }, waits.tool);
+    const first = area.selected();
+    expect(first?.shape).toEqual({ kind: "ellipse", x: 45, y: 45, width: 10, height: 10 });
+    press(45, 50, {}, waits.tool);
+    move(55, 50);
+    expect(area.element.querySelector("mask path")?.getAttribute("stroke")).toBe("black");
+    expect(area.selected()).toBe(first);
+    expect(area.clear()).toBe(true);
+    expect(area.busy()).toBe(false);
+    expect(area.selected()).toBe(first);
+    expect(kept).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a second pointer and drops unfinished strokes on cancellation or blur", () => {
+    const { area, waits, press, lift, move, kept } = made();
+    waits.tool = "selectionBrush";
+    for (const event of [new PointerEvent("pointercancel", { pointerId: 1 }), new Event("blur")]) {
+      press(50, 50, { pointerId: 1 }, waits.tool);
+      press(10, 10, { pointerId: 2 }, waits.tool);
+      move(20, 20, { pointerId: 2 });
+      lift(20, 20, { pointerId: 2 });
+      expect(area.busy()).toBe(true);
+      window.dispatchEvent(event);
+      expect(area.busy()).toBe(false);
+      lift(60, 60, { pointerId: 1 });
+      expect(kept).not.toHaveBeenCalled();
+    }
+  });
+});
 
 describe("the Lasso", () => {
   it("draws freehand while pressed, and closes as the button lifts", () => {

@@ -143,7 +143,7 @@ import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import { movedSelection, onePart, type SelectedArea } from "../../lib/areaParts.ts";
-import { type EraserSettings, feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
+import { feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
 import { type AreaTool, createCanvasArea } from "../../lib/canvasArea.ts";
 import {
   type BrushPanelDeps,
@@ -222,6 +222,7 @@ import { createPathFields } from "../../lib/canvasPathFields.ts";
 import { createCanvasPen, type PenShown } from "../../lib/canvasPen.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
+import { createSelectionBrushPanel } from "../../lib/canvasSelectionBrush.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
@@ -296,6 +297,7 @@ import {
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
+import type { SelectionBrushSettings } from "../../lib/selectionBrushSettings.ts";
 import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
@@ -332,6 +334,7 @@ import {
   canvasFillModel,
   canvasLastLine,
   canvasPen,
+  canvasSelectionBrush,
   canvasToolsColumn,
   canvasWand,
   lastCanvasSize,
@@ -366,7 +369,7 @@ const TOOLBAR_CLEARANCE = 60;
 const COLUMN_CLEARANCE = 28;
 
 // Which of the Controls tab's sections are open, held across canvases.
-const sections = { settings: true, brush: true, wand: true, pen: true };
+const sections = { settings: true, brush: true, selectionBrush: true, wand: true, pen: true };
 
 // What the settings' heading calls each kind of layer.
 const LAYER_TYPES = {
@@ -715,6 +718,7 @@ export interface CanvasPaneDeps {
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
   brushes: BrushPanelDeps;
+  selectionBrush: Setting<SelectionBrushSettings>;
   /** How the Freeform pen is set. */
   pen: Setting<PenLook>;
   /** How the Magic wand is set, in every group, and what reads a layer for it. */
@@ -766,7 +770,7 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   /** Picks a tool, in `shape` for one with shapes, or its next shape for
    * "other". */
   pickTool(tool: CanvasTool, shape?: string): void;
-  /** Whether the Brush or the Eraser is picked. */
+  /** Whether the picked tool takes the brush size keys. */
   paints(): boolean;
   /** Makes the picked one of them a step larger or smaller. */
   sizeBrush(by: 1 | -1): void;
@@ -1001,6 +1005,7 @@ export function canvasPane(
         showStats,
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
+        selectionBrush: canvasSelectionBrush,
         wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
         lastLine: canvasLastLine,
         pen: canvasPen,
@@ -1241,12 +1246,15 @@ export function createCanvasPane(
     gradientLine.element,
     changeMarks.element,
   );
+  let selectionBrushTried: SelectionBrushSettings | undefined;
+  const selectionBrush = () => selectionBrushTried ?? deps.selectionBrush.get();
   const area = createCanvasArea({
     toCanvas: canvasPoint,
     toStage: stagePoint,
     zoom: () => view.zoom,
     bounds: () => (isInfinite() ? undefined : canvasSize()),
     waiting: waitingTool,
+    brush: () => (tools.tool === "selectionBrush" ? selectionBrush() : undefined),
     changed() {
       drawReadout();
       fill.update();
@@ -2709,6 +2717,7 @@ export function createCanvasPane(
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
       else if (tools.tool === "wand") wand.press(event);
+      else if (tools.tool === "selectionBrush") area.press(event, tools.tool);
       else if (isPaintTool(tools.tool)) paint(event, tools.tool);
       else if (tools.tool === "pen") pen.press(event);
       else if (tools.tool === "shape") drawShape(event);
@@ -3147,7 +3156,10 @@ export function createCanvasPane(
 
   function drawRing(): void {
     const { tool } = tools;
-    const across = isPaintTool(tool) && canEdit() && !loading.active() ? brushOf(tool).get().size * view.zoom : 0;
+    let size = 0;
+    if (tool === "selectionBrush") size = selectionBrush().size;
+    else if (isPaintTool(tool) && canEdit()) size = brushOf(tool).get().size;
+    const across = loading.active() ? 0 : size * view.zoom;
     const frame = stage.getBoundingClientRect();
     const at = pointer && { x: pointer.x - frame.left, y: pointer.y - frame.top };
     stage.classList.toggle("has-ring", ring.place(at, across));
@@ -4931,6 +4943,17 @@ export function createCanvasPane(
   const wandPart = el("div", "canvas-wand-section");
   const wandToggle = sectionToggle(el("span", "section-label", "Magic wand"), "wand");
   wandPart.append(wandToggle, wand.element);
+  const selectionBrushPart = el("div", "canvas-selection-brush-section");
+  const selectionBrushToggle = sectionToggle(el("span", "section-label", "Selection brush"), "selectionBrush");
+  function showSelectionBrush(tried?: SelectionBrushSettings): void {
+    selectionBrushTried = tried;
+    if (tools.tool !== "selectionBrush") return;
+    area.redraw();
+    drawRing();
+    drawReadout();
+  }
+  const selectionBrushPanel = createSelectionBrushPanel(deps.selectionBrush, showSelectionBrush);
+  selectionBrushPart.append(selectionBrushToggle, selectionBrushPanel.element);
   const penPart = el("div", "canvas-pen-section");
   const penToggle = sectionToggle(el("span", "section-label", "Freeform pen"), "pen");
   // A smoothing the slider is trying, before it is kept.
@@ -4980,6 +5003,8 @@ export function createCanvasPane(
     settingsBody.hidden = !sections.settings;
     brushToggle.setAttribute("aria-expanded", String(sections.brush));
     brushPanel.element.hidden = !sections.brush;
+    selectionBrushToggle.setAttribute("aria-expanded", String(sections.selectionBrush));
+    selectionBrushPanel.element.hidden = !sections.selectionBrush;
     wandToggle.setAttribute("aria-expanded", String(sections.wand));
     wand.element.hidden = !sections.wand;
     penToggle.setAttribute("aria-expanded", String(sections.pen));
@@ -4996,6 +5021,8 @@ export function createCanvasPane(
     }
     if (!parsed || tool !== "wand") wandPart.remove();
     else if (!wandPart.parentNode) settings.before(wandPart);
+    if (!parsed || tool !== "selectionBrush") selectionBrushPart.remove();
+    else if (!selectionBrushPart.parentNode) settings.before(selectionBrushPart);
     if (!parsed || tool !== "pen" || tools.pen !== "freeform") penPart.remove();
     else if (!penPart.parentNode) settings.before(penPart);
     showSmoothing();
@@ -7858,6 +7885,7 @@ export function createCanvasPane(
     stage.classList.toggle("nopan", tools.tool !== "move" && tools.tool !== "hand");
     panZoom.panAnywhere(tools.tool === "hand");
     toolColumn.update();
+    area.redraw();
     readyBasis();
     drawBrush();
     drawSelection();
@@ -7888,10 +7916,11 @@ export function createCanvasPane(
   // the stage counts too, unless text is being typed.
   function waitingTool(): AreaTool | "wand" | undefined {
     const { tool } = tools;
-    if (!parsed || (tool !== "marquee" && tool !== "lasso" && tool !== "wand")) return undefined;
+    if (!parsed || (tool !== "marquee" && tool !== "lasso" && tool !== "wand" && tool !== "selectionBrush"))
+      return undefined;
     const focused = document.activeElement;
     if (!holdsToolKeys() && !(stage.matches(":hover") && !(focused && takesTyping(focused)))) return undefined;
-    return tool === "wand" ? tool : tools[tool];
+    return tool === "wand" || tool === "selectionBrush" ? tool : tools[tool];
   }
 
   // The Type tool's click: on a text layer it types there, elsewhere it
@@ -7942,6 +7971,14 @@ export function createCanvasPane(
     if (tools.tool === "wand") {
       const on = wandLayer() && `Click to select on “${selectedLayer()?.name}” · drag sideways for tolerance`;
       group.reportReadout(on ?? WAND_NEEDS_LAYER);
+      return;
+    }
+    if (tools.tool === "selectionBrush") {
+      group.reportReadout(
+        selectionBrush().mode === "add"
+          ? `Paint to select · hold ${altName} to subtract`
+          : "Paint to subtract · hold Shift to add",
+      );
       return;
     }
     if (isPaintTool(tools.tool) && canEdit()) {
@@ -8469,12 +8506,13 @@ export function createCanvasPane(
     holdsToolKeys,
     pickTool,
     revealFile,
-    paints: () => parsed !== undefined && isPaintTool(tools.tool),
+    paints: () => parsed !== undefined && (isPaintTool(tools.tool) || tools.tool === "selectionBrush"),
     sizeBrush(by) {
-      const resize = <T extends EraserSettings>(setting: Setting<T>) =>
+      const resize = <T extends { size: number }>(setting: Setting<T>) =>
         setting.set({ ...setting.get(), size: steppedSize(setting.get().size, by) });
       if (tools.tool === "brush") resize(deps.brushes.brush);
       else if (tools.tool === "eraser") resize(deps.brushes.eraser);
+      else if (tools.tool === "selectionBrush") resize(deps.selectionBrush);
     },
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
@@ -8496,6 +8534,7 @@ export function createCanvasPane(
       offGone();
       for (const off of offBrushes) off();
       brushPanel.dispose();
+      selectionBrushPanel.dispose();
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();
