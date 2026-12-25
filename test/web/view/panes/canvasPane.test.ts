@@ -210,7 +210,6 @@ function setup(
     describe: vi.fn(async () => undefined),
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
-    focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
@@ -6881,7 +6880,7 @@ describe("a canvas's Links tab", () => {
     );
   });
 
-  it("lists the notes linking to the canvas, once saves have landed, and opens one at its mention", async () => {
+  it("lists the notes linking to the canvas, once saves have landed, and opens one", async () => {
     const mention = { line: 3, text: "see [[poster]]", at: 6, length: 6 };
     const canvas = setup(newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH), BOTH);
     const { pane, deps } = canvas;
@@ -6902,11 +6901,8 @@ describe("a canvas's Links tab", () => {
       expect.objectContaining({ menu: LINKED_FROM_MENU, arg: { file: "notes/a.md", target: PATH } }),
     );
 
-    const revealLine = vi.fn();
-    deps.focusedDocumentPane.mockReturnValue({ path: () => "notes/a.md", revealLine });
-    pane.links?.querySelector<HTMLElement>(".inspector-link-mention")?.click();
-    await vi.waitFor(() => expect(revealLine).toHaveBeenCalledWith(3, "poster", 6));
-    expect(deps.openPath).toHaveBeenCalledWith("notes/a.md");
+    pane.links?.querySelector<HTMLElement>('.inspector-link[data-tooltip="notes/a.md"]')?.click();
+    expect(deps.openPath).toHaveBeenCalledWith("notes/a.md", expect.objectContaining({ place: undefined }));
   });
 
   it("reveals the topmost layer using a file on the stage, opening the group it sits in", async () => {

@@ -89,7 +89,6 @@ import {
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
 import { imageMediaTypeForPath, isFountainFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
-  type BacklinkMention,
   type FileResponse,
   fetchPropertyValues,
   fetchSkillFile,
@@ -328,7 +327,7 @@ export interface DocumentPane extends EditorPane {
   // Selects and flashes the text's next mention of `path` after the one the
   // selection is on, wrapping, or its first when the selection is on none.
   revealMention(path: string): void;
-  revealLine(line: number, text?: string, at?: number): void;
+  revealLine(line: number, text?: string): void;
   revealPassage(hit: Passage): void;
   // Draws a proposed rewrite of the whole file over its text, out of reading
   // view, for the user to accept or reject change by change, or with
@@ -674,7 +673,6 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       open: (path, from, place) => deps.openPath(path, { from, place }),
       showMenu: (file, at) => showLinkedFileMenu(file, at),
       showLinkingMenu: (file, at) => showLinkingNoteMenu(file, at),
-      openMention: (file, mention) => void openMention(file, mention),
       async openPassage(hit, place) {
         await deps.openPath(hit.path, { place });
         // The destination can be another group. Jump after the tab's own
@@ -1077,16 +1075,11 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     deps.contextMenu.open({ menu: LINKED_FROM_MENU, arg: { file, target }, at, ariaLabel: "Linking note actions" });
   }
 
-  function revealLine(line: number, text?: string, at?: number): void {
+  function revealLine(line: number, text?: string): void {
     leaveOriginal(view);
     const offset = lineOffset();
     const target = view.state.doc.line(Math.min(Math.max(1, line - offset), view.state.doc.lines));
-    let found = -1;
-    if (text && at !== undefined && target.text.slice(at, at + text.length).toLowerCase() === text.toLowerCase()) {
-      found = at;
-    } else if (text) {
-      found = target.text.toLowerCase().indexOf(text.toLowerCase());
-    }
+    const found = text ? target.text.toLowerCase().indexOf(text.toLowerCase()) : -1;
     const anchor = target.from + Math.max(0, found);
     const head = found === -1 ? anchor : anchor + (text?.length ?? 0);
     view.dispatch({
@@ -1094,14 +1087,6 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       effects: [EditorView.scrollIntoView(anchor, { y: "center" }), flashRange(anchor, head)],
     });
     view.focus();
-  }
-
-  // The note opens in this group, in place of the document Links listed, and
-  // the mention is selected once this pane shows it.
-  async function openMention(file: string, mention: BacklinkMention): Promise<void> {
-    await deps.openPath(file);
-    if (current?.model?.path !== file) return;
-    revealLine(mention.line, mention.text.slice(mention.at, mention.at + mention.length), mention.at);
   }
 
   let linksTimer: ReturnType<typeof setTimeout> | undefined;

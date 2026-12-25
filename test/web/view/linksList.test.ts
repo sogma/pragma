@@ -27,7 +27,6 @@ function setup(document?: string, note?: ReturnType<LinksListDeps["note"]>) {
     open: vi.fn(),
     showMenu: vi.fn(),
     showLinkingMenu: vi.fn(),
-    openMention: vi.fn(),
     openPassage: vi.fn(),
     document: () => document,
     note: () => note,
@@ -208,12 +207,6 @@ describe("the Links tab's list", () => {
     expect(list.element.querySelector(".inspector-link-place [data-tooltip]")).toBeNull();
   });
 
-  it("gives a linked file and a missing target no chevron", () => {
-    const { list } = setup();
-    list.render({ found: [{ path: "world/Lina.md" }], missing: ["Ghost"] });
-    expect(list.element.querySelector(".inspector-link-toggle")).toBeNull();
-  });
-
   it("reveals a row: scrolls it into view and flashes it", () => {
     const { list } = setup();
     list.render({
@@ -261,17 +254,10 @@ describe("Related passages", () => {
 });
 
 describe("Backlinks", () => {
-  const plan = "See [[plan]] and [[Plan]].";
+  const mentions = [{ line: 1, text: "[[plan]]", at: 2, length: 4 }];
   const backlinks = [
-    {
-      path: "drafts/a.md",
-      mentions: [
-        { line: 3, text: plan, at: 6, length: 4 },
-        { line: 3, text: plan, at: 19, length: 4 },
-        { line: 7, text: "Then [[plan]] again.", at: 7, length: 4 },
-      ],
-    },
-    { path: "b.md", mentions: [{ line: 1, text: "[[plan]]", at: 2, length: 4 }] },
+    { path: "drafts/a.md", mentions },
+    { path: "b.md", mentions },
   ];
 
   it("lists the notes linking here after the links, under Backlinks", () => {
@@ -283,24 +269,13 @@ describe("Backlinks", () => {
     ]);
   });
 
-  it("shows a note's lines on its chevron, each once with its mentions marked, and opens one at its first", () => {
-    const { list, deps } = setup();
-    list.render({ found: [], missing: [] }, [], backlinks);
-    const item = list.element
-      .querySelector('.inspector-link[data-tooltip="drafts/a.md"]')
-      ?.closest(".inspector-link-item");
-    const lines = item?.querySelector<HTMLElement>(".inspector-link-mentions");
-    const toggle = item?.querySelector<HTMLElement>(".inspector-link-toggle");
-    expect(toggle?.matches(".icon-button[aria-label='Mentions']")).toBe(true);
-    expect(lines?.hidden).toBe(true);
-    toggle?.click();
-    expect(lines?.hidden).toBe(false);
-    const buttons = [...(lines?.querySelectorAll<HTMLElement>(".inspector-link-mention") ?? [])];
-    expect(buttons.map((button) => button.textContent)).toEqual([plan, "Then [[plan]] again."]);
-    expect(buttons.map((button) => button.dataset.tooltip)).toEqual(["Line 3", "Line 7"]);
-    expect([...buttons[0].querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["plan", "Plan"]);
-    buttons[0].click();
-    expect(deps.openMention).toHaveBeenCalledWith("drafts/a.md", backlinks[0].mentions[0]);
+  it("draws every row as the file alone, with nothing before it", () => {
+    const { list } = setup();
+    list.render({ found: [{ path: "notes/x.md" }], missing: ["Ghost"] }, [], backlinks);
+    const rows = [...list.element.querySelectorAll(".inspector-link-item")].map((item) =>
+      [...item.children].map((child) => child.classList[0]),
+    );
+    expect(rows).toEqual([["inspector-link"], ["inspector-link"], ["inspector-link"], ["inspector-link"]]);
   });
 
   it("opens a linking note on click, and offers its own menu on right-click", () => {
@@ -321,15 +296,5 @@ describe("Backlinks", () => {
     expect(list.element.hasAttribute("data-empty")).toBe(false);
     list.render({ found: [], missing: [] }, [], []);
     expect(list.element.hasAttribute("data-empty")).toBe(true);
-  });
-
-  it("starts a long line a little before its first mention", () => {
-    const { list } = setup();
-    const text = `${"x".repeat(100)} [[plan]]`;
-    list.render({ found: [], missing: [] }, [], [{ path: "c.md", mentions: [{ line: 1, text, at: 103, length: 4 }] }]);
-    const snippet = list.element.querySelector(".inspector-link-mention")?.textContent ?? "";
-    expect(snippet.startsWith("…")).toBe(true);
-    expect(snippet.endsWith("[[plan]]")).toBe(true);
-    expect(snippet.length).toBeLessThan(text.length);
   });
 });

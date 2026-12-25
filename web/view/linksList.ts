@@ -4,20 +4,13 @@
 //
 // A row names its file with the folder it is in beneath, and its tooltip has
 // the whole path and the file's description. It acts like a tree row, a click
-// opening it in place and a right-click opening its menu. A linking note's
-// chevron shows the lines that mention the open document.
+// opening it in place and a right-click opening its menu.
 import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { noteProse } from "../../src/protocol/markdownTitle.ts";
 import { basenameOf, dirnameOf, isLibraryPath, isWithin } from "../../src/protocol/rootedPath.ts";
 import { hasKnownKind } from "../../src/protocol/types.ts";
 import { wikilinkName } from "../../src/protocol/wikilink.ts";
-import {
-  type Backlink,
-  type BacklinkMention,
-  type ClassLinks,
-  fetchRelatedPassages,
-  type Passage,
-} from "../core/apiClient.ts";
+import { type Backlink, type ClassLinks, fetchRelatedPassages, type Passage } from "../core/apiClient.ts";
 import { libraryName, onLibraryNames } from "../core/libraries.ts";
 import { entryIconAt, type ListedLinks, projectFolderOf, scopeOfEntry } from "../core/spaceTree.ts";
 import { type Disposable, DisposableStore, listen } from "../lib/disposable.ts";
@@ -33,10 +26,8 @@ import type { OpenSource } from "../services/tabs.ts";
 export interface LinksListDeps {
   open: (path: string, from?: OpenSource, place?: OpenPlace) => void;
   showMenu: (path: string, at: { x: number; y: number }) => void;
-  // A linking note's menu, which acts on the note and its mentions.
+  // A linking note's menu, which can also show where it links here.
   showLinkingMenu: (path: string, at: { x: number; y: number }) => void;
-  // Opens a linking note at one of its mentions.
-  openMention: (path: string, mention: BacklinkMention) => void;
   // The open document's rooted path: rows write their folders from its context.
   document: () => string | undefined;
   note: () => Pick<DocumentModel, "path" | "title" | "body"> | undefined;
@@ -145,40 +136,10 @@ function group(title: string, rows: HTMLElement[]): HTMLElement {
   return section;
 }
 
-function line(toggle: HTMLElement, row: HTMLElement): HTMLElement {
-  const element = el("div", "inspector-link-line");
-  element.append(toggle, row);
+function item(row: HTMLElement): HTMLElement {
+  const element = el("div", "inspector-link-item");
+  element.append(row);
   return element;
-}
-
-function item(...children: HTMLElement[]): HTMLElement {
-  const element = document.createElement("div");
-  element.className = "inspector-link-item";
-  element.append(...children);
-  return element;
-}
-
-// Characters of a line kept before its first mention: enough to read the
-// mention in, few enough that one deep in a paragraph still shows in the
-// panel's narrow column.
-const LEAD_CHARS = 40;
-
-// A line as written, from a little before its first mention, each marked.
-function mentionSnippet(text: string, mentions: readonly BacklinkMention[]): DocumentFragment {
-  const fragment = document.createDocumentFragment();
-  let at = Math.max(0, mentions[0].at - LEAD_CHARS);
-  if (at > 0) fragment.append("…");
-  for (const mention of mentions) {
-    if (mention.at < at) continue;
-    fragment.append(text.slice(at, mention.at));
-    const mark = document.createElement("mark");
-    mark.className = "match-mark";
-    mark.textContent = text.slice(mention.at, mention.at + mention.length);
-    fragment.append(mark);
-    at = mention.at + mention.length;
-  }
-  fragment.append(text.slice(at));
-  return fragment;
 }
 
 // Searches are snapshots. A redraw from typing or a late backlink response
@@ -189,7 +150,7 @@ function relatedPassages(deps: LinksListDeps, store: DisposableStore, host: HTML
   toggle.type = "button";
   toggle.append(span("disclosure"), span("section-label", "Related passages"));
   const refresh = iconButton("inspector-related-refresh", "Refresh related passages");
-  const header = el("div", "inspector-link-line");
+  const header = el("div", "inspector-related-header");
   header.append(toggle, refresh);
   section.prepend(header);
   body.className = "inspector-related-body";
@@ -316,9 +277,6 @@ export function createLinksList(deps: LinksListDeps): LinksList {
   const related = relatedPassages(deps, store, element);
   const grouped = el("div", "inspector-link-groups");
   element.append(grouped);
-  // The linking notes opened to their mentions, kept across redraws and
-  // documents, so a row stays open while typing.
-  const expandedLinking = new Set<string>();
 
   // A file's row: its icon, its name over its folder, and how often it is
   // linked where that is worth saying.
@@ -357,48 +315,18 @@ export function createLinksList(deps: LinksListDeps): LinksList {
       event.preventDefault();
       deps.showMenu(path, { x: event.clientX, y: event.clientY });
     });
-    const found = item(line(span("inspector-link-toggle-space"), row));
+    const found = item(row);
     found.dataset.path = path;
     return found;
   }
 
-  function linkingRow({ path, mentions }: Backlink, context: string): HTMLElement {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "icon-button inspector-link-toggle";
-    toggle.setAttribute("aria-label", "Mentions");
-    toggle.append(span("disclosure"));
+  function linkingRow(path: string, context: string): HTMLElement {
     const row = fileRow(path, context);
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.showLinkingMenu(path, { x: event.clientX, y: event.clientY });
     });
-    // One per line, opening at the line's first mention.
-    const lines = document.createElement("div");
-    lines.className = "inspector-link-mentions";
-    const byLine = new Map<number, BacklinkMention[]>();
-    for (const mention of mentions) byLine.set(mention.line, [...(byLine.get(mention.line) ?? []), mention]);
-    for (const [number, onLine] of byLine) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "inspector-link-mention";
-      button.dataset.tooltip = `Line ${number}`;
-      button.append(mentionSnippet(onLine[0].text, onLine));
-      button.addEventListener("click", () => deps.openMention(path, onLine[0]));
-      lines.append(button);
-    }
-    function apply(): void {
-      const open = expandedLinking.has(path);
-      toggle.setAttribute("aria-expanded", String(open));
-      lines.hidden = !open;
-    }
-    toggle.addEventListener("click", () => {
-      if (expandedLinking.has(path)) expandedLinking.delete(path);
-      else expandedLinking.add(path);
-      apply();
-    });
-    apply();
-    return item(line(toggle, row), lines);
+    return item(row);
   }
 
   function missingRow(target: string): HTMLElement {
@@ -406,7 +334,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row.className = "inspector-link missing";
     row.dataset.tooltip = "No file by this name";
     row.append(span("inspector-link-name", target));
-    return item(line(span("inspector-link-toggle-space"), row));
+    return item(row);
   }
 
   let shown: ListedLinks = { found: [], missing: [] };
@@ -468,12 +396,14 @@ export function createLinksList(deps: LinksListDeps): LinksList {
         ),
       );
     }
-    const linking = new Map(linkedFrom.map((backlink) => [backlink.path, backlink]));
     if (linkedFrom.length) {
-      const rows = inFolderOrder([...linking.keys()], context).map((path) =>
-        linkingRow(linking.get(path) ?? { path, mentions: [] }, context),
+      const linking = linkedFrom.map((backlink) => backlink.path);
+      groups.push(
+        group(
+          "Backlinks",
+          inFolderOrder(linking, context).map((path) => linkingRow(path, context)),
+        ),
       );
-      groups.push(group("Backlinks", rows));
     }
     grouped.replaceChildren(...groups);
   }

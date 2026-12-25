@@ -109,7 +109,6 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     describe: vi.fn(async () => undefined),
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
-    focusedDocumentPane: () => undefined,
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fill,

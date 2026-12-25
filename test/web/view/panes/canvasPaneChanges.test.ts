@@ -146,7 +146,6 @@ function setup(content = NOW) {
     describe: vi.fn(async () => undefined),
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
-    focusedDocumentPane: vi.fn<CanvasPaneDeps["focusedDocumentPane"]>(() => undefined),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,

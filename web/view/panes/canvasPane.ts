@@ -85,7 +85,6 @@ import { type CanvasFillDeps, createCanvasFill, type FillLanding } from "../../c
 import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
 import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
-  type BacklinkMention,
   type CanvasFontsResponse,
   type CanvasImagesResponse,
   canvasPictureUrl,
@@ -310,7 +309,6 @@ import { openTreePicker, spaceRow } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
 import type { createLinksList, LinksListDeps } from "../linksList.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
-import type { DocumentPane } from "./documentPane.ts";
 
 type CanvasFormat = typeof import("../../../src/protocol/canvasFile.ts");
 let formatModule: Promise<CanvasFormat> | undefined;
@@ -631,7 +629,6 @@ export interface CanvasPaneDeps {
   describe: LinksListDeps["describe"];
   treeOrder: LinksListDeps["treeOrder"];
   readBacklinks: LinkedFromDeps["read"];
-  focusedDocumentPane(): Pick<DocumentPane, "path" | "revealLine"> | undefined;
   /** Opens a picker of the space's images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** What Generative fill takes besides the canvas. */
@@ -767,7 +764,6 @@ export interface CanvasPaneWiring {
   createLinksList: CanvasPaneDeps["createLinksList"];
   describe: CanvasPaneDeps["describe"];
   treeOrder: CanvasPaneDeps["treeOrder"];
-  focusedDocumentPane: CanvasPaneDeps["focusedDocumentPane"];
   modelLists: ModelLists;
 }
 
@@ -901,7 +897,6 @@ export function canvasPane(
         describe: wiring.describe,
         treeOrder: wiring.treeOrder,
         readBacklinks: getBacklinks,
-        focusedDocumentPane: wiring.focusedDocumentPane,
         loadFile: fetchFile,
         fetchImages: fetchCanvasImages,
         importImage: postCanvasImport,
@@ -7325,7 +7320,6 @@ export function createCanvasPane(
         at,
         ariaLabel: "Linking note actions",
       }),
-    openMention: (file, mention) => void openMention(file, mention),
     document: () => path,
     // Related passages are a note's.
     note: () => undefined,
@@ -7359,16 +7353,6 @@ export function createCanvasPane(
     if (!fresh && now === listed) return;
     listed = now;
     links.render(linked, [], from);
-  }
-
-  // The note opens in this group, in place of the canvas. The mention is
-  // selected after the tab's own scroll restoration, on its first frame.
-  async function openMention(file: string, { line, text, at, length }: BacklinkMention): Promise<void> {
-    await deps.openPath(file);
-    requestAnimationFrame(() => {
-      const note = deps.focusedDocumentPane();
-      if (note?.path() === file) note.revealLine(line, text.slice(at, at + length), at);
-    });
   }
 
   // A layer the stage draws nothing of, an adjustment or a hidden one, shows

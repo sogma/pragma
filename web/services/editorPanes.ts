@@ -92,10 +92,9 @@ export interface EditorPane {
   // renders its own title bar (the document pane does).
   titleHost?(): HTMLElement;
   // Scrolls to a line of the file — 1-based, whole-file, frontmatter
-  // counted — and selects `text` where `at` says it starts, while it still
-  // does, else its first occurrence on the line, else puts the cursor at its
+  // counted — and selects the first `text` on it, else puts the cursor at its
   // start, flashing either. Absent for a kind with no lines.
-  revealLine?(line: number, text?: string, at?: number): void;
+  revealLine?(line: number, text?: string): void;
   // Goes to a page, 1-based, and finds `text` from there, once the document
   // has opened its pages. Ignored unless the pane shows `path`, so a reveal
   // after an open that failed lands in no other file. Absent for a kind with

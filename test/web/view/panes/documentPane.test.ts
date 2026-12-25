@@ -2649,25 +2649,6 @@ describe("Backlinks", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(links(pane).textContent).not.toContain("Backlinks");
   });
-
-  it("opens a linking note at its mention's own place, not the line's first look-alike", async () => {
-    vi.mocked(getBacklinks).mockImplementation(async (path) => (path === "notes/song.md" ? [linkingSong] : []));
-    const { pane, documents, deps } = setup();
-    documents.adopt(noteFile());
-    documents.adopt(noteFile({ path: "notes/a.md", content: "# A\n\nsong, then [[song]]\n" }));
-    deps.openPath.mockImplementation((path: string) =>
-      pane.setInput({ kind: "document", path, documentType: "note" }, current),
-    );
-    await pane.setInput(songTab(), current);
-    await vi.waitFor(() => expect(links(pane).querySelector(".inspector-link-mention")).not.toBeNull());
-
-    q(links(pane), ".inspector-link-mention").click();
-    await vi.waitFor(() => expect(pane.path()).toBe("notes/a.md"));
-    await vi.waitFor(() => {
-      const { from, to } = pane.view.state.selection.main;
-      expect(pane.view.state.sliceDoc(from - 2, to + 2)).toBe("[[song]]");
-    });
-  });
 });
 
 describe("documentPane spellcheck", () => {

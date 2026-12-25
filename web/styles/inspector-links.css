@@ -13,29 +13,13 @@
   flex-direction: column;
 }
 
-/* A row's line: its chevron or that chevron's room, then the file. Pulled
-   out by the chevron's own inset, so the glyph lines up with the heading and
-   only a hover background overhangs. The chevron stays by the file's name. */
-.inspector-link-line {
+/* Pulled out by a row's own padding, so its icon lines up with the heading
+   and only a hover background overhangs. */
+.inspector-link-item,
+.inspector-related-header {
   display: flex;
   align-items: flex-start;
   margin-inline: -4px;
-}
-
-.inspector-link-toggle,
-.inspector-link-toggle-space {
-  flex: none;
-  width: 20px;
-  height: 20px;
-}
-
-.inspector-link-toggle {
-  margin-top: 1px;
-}
-
-.inspector-link-toggle > .disclosure {
-  width: 12px;
-  height: 12px;
 }
 
 .inspector-link,
@@ -135,39 +119,6 @@ button.inspector-link:hover,
 .inspector-link-folder {
   flex: none;
   margin-inline-start: 2px;
-}
-
-/* A linking note's mentions, indented to the file's name: a line each, as
-   Search shows a match, never past a few wrapped lines. */
-.inspector-link-mentions {
-  display: flex;
-  flex-direction: column;
-  margin: 0 0 6px;
-  padding-inline-start: 16px;
-}
-
-.inspector-link-mention {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  padding: 2px 4px;
-  border: none;
-  border-radius: var(--control-radius);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--small-font-size);
-  line-height: 1.45;
-  text-align: start;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.inspector-link-mention:hover {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
 }
 
 .inspector-related-toggle {

@@ -3631,15 +3631,16 @@ test("lists a canvas's linked files and the notes naming it, reveals a file's la
   await expect(page.locator(".editor-canvas .canvas-stage")).toBeFocused();
   await expect(links).toBeVisible();
 
-  await links.locator(".inspector-link-item", { hasText: "plan" }).locator(".inspector-link-toggle").click();
-  await links.locator(".inspector-link-mention:visible").click();
+  const reveal = page.getByText("Reveal in editor", { exact: true });
+  await names.filter({ hasText: "plan" }).click({ button: "right" });
+  await reveal.click();
   await expect(page.locator(".editor-group-tabs .editor-tab.active")).toContainText("plan");
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster");
 
   await (await treeRow(page, canvasPath)).click();
   await page.locator("#inspector-tab-links").click();
-  await links.locator(".inspector-link-item", { hasText: "wall" }).locator(".inspector-link-toggle").click();
-  await links.locator(".inspector-link-mention:visible", { hasText: "![Poster]" }).click();
+  await names.filter({ hasText: "wall" }).click({ button: "right" });
+  await reveal.click();
   await expect(page.locator(".editor-group-tabs .editor-tab.active")).toContainText("wall");
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toContain("poster.canvas.html");
   await expect(links.locator(".inspector-link-name:visible")).toHaveText(["dot", "poster"]);

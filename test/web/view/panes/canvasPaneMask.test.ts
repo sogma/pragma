@@ -105,7 +105,6 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     describe: vi.fn(async () => undefined),
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
-    focusedDocumentPane: () => undefined,
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
