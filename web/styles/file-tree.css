@@ -21,6 +21,12 @@
   padding: 0;
 }
 
+/* Rows have no scrollbars. Hold the thumb mix steady so crossing a row
+   doesn't start a fade on each element under the pointer. */
+.file-tree :is(.tree-row, .node-label, .node-name, .node-icon) {
+  --scrollbar-thumb-mix: initial;
+}
+
 /* Only the host's root indent: depth pads the row's label (.node-label). */
 .file-tree .tree-row {
   padding-inline-start: var(--tree-indent-root);
