@@ -22,6 +22,7 @@ import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
+import { canvasLoaded } from "../../support/canvasLoaded.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
@@ -194,8 +195,10 @@ function setup(content = NOW) {
     reviews,
     bar,
     group: groupDeps,
-    open: (html = content, path = PATH) =>
-      pane.setInput({ kind: "canvas", path }, { isCurrent: () => true }, { ...file(html), path }),
+    open: async (html = content, path = PATH) => {
+      await pane.setInput({ kind: "canvas", path }, { isCurrent: () => true }, { ...file(html), path });
+      await canvasLoaded(pane);
+    },
     show: (as: "original" | "changes" | "edited") => button(as).click(),
     pressed: () => ["original", "changes", "edited"].find((as) => button(as).getAttribute("aria-pressed") === "true"),
     count: () => button("changes").dataset.tooltip,

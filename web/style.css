@@ -78,6 +78,7 @@
 @import "./styles/video-lut.css" layer(components);
 @import "./styles/lut-pane.css" layer(components);
 @import "./styles/canvas.css" layer(components);
+@import "./styles/canvas-loading.css" layer(components);
 @import "./styles/canvas-layers.css" layer(components);
 @import "./styles/canvas-controls.css" layer(components);
 @import "./styles/canvas-layer-thumbs.css" layer(components);

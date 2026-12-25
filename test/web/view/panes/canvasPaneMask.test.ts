@@ -17,6 +17,7 @@ import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
+import { canvasLoaded } from "../../support/canvasLoaded.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
@@ -149,6 +150,9 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
   panels.append(pane.layers.element, pane.layers.actions, pane.controls as HTMLElement);
   document.body.replaceChildren(pane.element, panels);
   await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
+  // jsdom loads no picture, so a mask's never says it is there.
+  for (const picture of pane.element.querySelectorAll("image")) picture.dispatchEvent(new Event("load"));
+  await canvasLoaded(pane);
 
   const find = <T extends HTMLElement>(selector: string) => panels.querySelector<T>(selector) as T;
   const stage = pane.element.querySelector(".canvas-stage") as HTMLElement;

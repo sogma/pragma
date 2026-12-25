@@ -210,6 +210,7 @@ import {
   sayLine,
 } from "../../lib/canvasLine.ts";
 import { createLineFields, createLineHandles } from "../../lib/canvasLineFields.ts";
+import { createCanvasLoading, pictureReady } from "../../lib/canvasLoading.ts";
 import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
@@ -727,6 +728,8 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   isOpen(): boolean;
   /** Whether the open canvas can be changed: open, read, and not read-only. */
   canEdit(): boolean;
+  /** Whether it has just opened and waits for its pictures, taking no edit. */
+  isLoading(): boolean;
   addImage(): void;
   /** Adds a text layer above the selected one and starts typing in it. */
   addText(): void;
@@ -857,7 +860,7 @@ export function canvasPane(
   commands.register({
     id: "canvas.size",
     label: "Canvas size…",
-    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+    when: ({ pane }) => (canvasOf(pane)?.isOpen() && !canvasOf(pane)?.isLoading()) ?? false,
     run: (context) => canvasOf(context.pane)?.changeSize(),
   });
   // The Tools column, one setting for every group as the Format column is.
@@ -1262,6 +1265,14 @@ export function createCanvasPane(
     canAdd: () => canEdit(),
     close: () => deps.toolsColumn.set(false),
   });
+  // It holds the user's edits alone: `canEdit` stays true, so the settings
+  // aren't drawn disabled and again a few frames later, and a change of the
+  // assistant's still lands.
+  const loading = createCanvasLoading({
+    stage,
+    around: () => [toolColumn.element, layersPart, layersActions, controlsPart],
+    ended: () => drawRing(),
+  });
   stage.dataset.tool = tools.tool;
   stage.tabIndex = -1;
   // G hides the guides or shows them again while the stage holds the
@@ -1341,6 +1352,7 @@ export function createCanvasPane(
   );
   // Under the area's line, which says what a press would select next.
   area.element.before(fill.marks);
+  stage.append(loading.cover);
   element.append(
     sheet,
     filters,
@@ -1470,7 +1482,7 @@ export function createCanvasPane(
       return;
     }
     if (tools.tool !== "move" || addedBefore || editing?.item.contains(event.target as Node)) return;
-    const at = layerAt(event);
+    const at = loading.active() ? undefined : layerAt(event);
     if (at && layerAtPath(layers, at)?.kind === "text" && canEdit()) {
       select(at);
       startTyping(at);
@@ -2641,6 +2653,7 @@ export function createCanvasPane(
       if ([editing?.item, compareLine.element].some((each) => each?.contains(event.target as Node))) return;
       event.stopPropagation();
       typingAtPress = editing !== undefined;
+      if (loading.active() && tools.tool !== "hand") return;
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
       else if (tools.tool === "wand") wand.press(event);
@@ -2671,7 +2684,8 @@ export function createCanvasPane(
       pressedAt = { x: event.clientX, y: event.clientY };
       if (tools.tool === "move") {
         stage.classList.remove("nopan");
-        const at = canEdit() && !(event.target as Element).closest(".nopan") ? layerAt(event) : undefined;
+        const takes = canEdit() && !loading.active() && !(event.target as Element).closest(".nopan");
+        const at = takes ? layerAt(event) : undefined;
         nearLine = at !== undefined && isLine(layerAtPath(layers, at));
         stage.classList.toggle("nopan", nearLine);
       }
@@ -2688,6 +2702,7 @@ export function createCanvasPane(
   stage.addEventListener("click", (event) => {
     const press = pressedAt;
     pressedAt = undefined;
+    if (loading.active()) return;
     if (dragEnded || editing?.item.contains(event.target as Node)) return;
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) return;
     if (tools.tool === "type" && !typingAtPress) typeAt(event);
@@ -2745,7 +2760,7 @@ export function createCanvasPane(
   // Drag a selected group by its contents. A click without a drag still
   // picks the individual layer, even when a lock prevents the group moving.
   stage.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !canEdit() || !format) return;
+    if (event.button !== 0 || !canEdit() || !format || loading.active()) return;
     if (!nearLine && !(event.target as Element).closest(".canvas-box li")) return;
     if (editing?.item.contains(event.target as Node)) return;
     stopTyping();
@@ -2986,7 +3001,7 @@ export function createCanvasPane(
 
   function drawRing(): void {
     const { tool } = tools;
-    const across = isPaintTool(tool) && canEdit() ? brushOf(tool).get().size * view.zoom : 0;
+    const across = isPaintTool(tool) && canEdit() && !loading.active() ? brushOf(tool).get().size * view.zoom : 0;
     const frame = stage.getBoundingClientRect();
     const at = pointer && { x: pointer.x - frame.left, y: pointer.y - frame.top };
     stage.classList.toggle("has-ring", ring.place(at, across));
@@ -3583,7 +3598,7 @@ export function createCanvasPane(
 
   // Text being typed in keeps the browser's own menu.
   stage.addEventListener("contextmenu", (event) => {
-    if (editing?.item.contains(event.target as Node)) return;
+    if (loading.active() || editing?.item.contains(event.target as Node)) return;
     const at = format && pressedLayer(event, "menu");
     if (!at) return;
     event.preventDefault();
@@ -3870,18 +3885,19 @@ export function createCanvasPane(
 
   // ---- Image drops ----
 
+  const takesDrops = () => canEdit() && !loading.active();
   const droppable = (dragged: string | undefined) =>
-    dragged !== undefined && imageMediaTypeForPath(dragged) !== undefined && canEdit();
+    dragged !== undefined && imageMediaTypeForPath(dragged) !== undefined && takesDrops();
   stage.addEventListener("dragover", (event) => {
     const dragged = draggedPathInFlight();
-    if (carriesDesktopFiles(event) ? !canEdit() : !droppable(dragged && formatRootedPath(dragged))) return;
+    if (carriesDesktopFiles(event) ? !takesDrops() : !droppable(dragged && formatRootedPath(dragged))) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   });
   stage.addEventListener("drop", (event) => {
     if (carriesDesktopFiles(event)) {
       event.preventDefault();
-      if (!canEdit()) return;
+      if (!takesDrops()) return;
       const files = desktopFiles(event).filter((file) => imageMediaTypeForPath(file.name) !== undefined);
       if (!files.length) {
         group.announce("Drop an image Pragma can draw.");
@@ -4126,7 +4142,7 @@ export function createCanvasPane(
   // focused slider or button keeps the key.
   function canKeyEdit(edit: CanvasKeyEdit): boolean {
     const focused = document.activeElement;
-    if (!canEdit() || !focused || takesTyping(focused)) return false;
+    if (!canEdit() || loading.active() || !focused || takesTyping(focused)) return false;
     if (edit === "delete") {
       return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
     }
@@ -7649,7 +7665,7 @@ export function createCanvasPane(
 
   function holdsToolKeys(): boolean {
     const focused = document.activeElement;
-    if (!parsed || !focused || takesTyping(focused)) return false;
+    if (!parsed || loading.active() || !focused || takesTyping(focused)) return false;
     return stage.contains(focused) || toolColumn.element.contains(focused);
   }
 
@@ -7961,6 +7977,23 @@ export function createCanvasPane(
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
     if (queued !== undefined) void refreshImages();
     proposals.shownChanged();
+    if (opened) loading.begin(arrivals);
+  }
+
+  // What the stage waits for to draw all of the canvas. A layer or a file that
+  // isn't there has nothing to wait for.
+  function arrivals(): Promise<unknown>[] {
+    const pictures = (format?.drawnImages(staged) ?? []).flatMap((layer) => {
+      const image = imageOf(layer);
+      return (image && edited.pictures.get(stillOf(image))) ?? [];
+    });
+    return [
+      ...pictures.flatMap(pictureReady),
+      ...masks.arrivals(),
+      ...textInk.arrivals(),
+      ...[...cubes.values()].filter((read) => read instanceof Promise),
+      ...(faces?.status === "loading" ? [faces.ready] : []),
+    ];
   }
 
   // ---- A change of the assistant's ----
@@ -8123,6 +8156,7 @@ export function createCanvasPane(
     },
     clearInput() {
       loads++;
+      loading.end();
       stopTyping();
       swap(undefined);
       area.set(undefined);
@@ -8189,7 +8223,8 @@ export function createCanvasPane(
       return image ? { path: image.path, previewing: false } : undefined;
     },
     isOpen: () => parsed !== undefined,
-    canEdit,
+    canEdit: () => canEdit() && !loading.active(),
+    isLoading: loading.active,
     addImage,
     addText,
     addSolidColor,
@@ -8217,6 +8252,7 @@ export function createCanvasPane(
     clearArea: () => void area.clear(),
     dispose() {
       path = undefined;
+      loading.end();
       proposals.dispose();
       offToolsColumn();
       toolColumn.dispose();

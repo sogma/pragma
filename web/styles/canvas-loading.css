@@ -1,0 +1,47 @@
+/* A canvas that has just opened, held until its pictures are in
+   (web/lib/canvasLoading.ts). The cover takes the pointer from the start and
+   shows once the wait is long enough to see. */
+.canvas-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg-primary) 60%, transparent);
+  color: var(--text-secondary);
+  transition:
+    opacity 150ms ease,
+    visibility 0s 150ms;
+}
+
+.canvas-stage.is-loading > .canvas-loading {
+  visibility: visible;
+  pointer-events: auto;
+  cursor: default;
+  transition: opacity 150ms ease;
+}
+
+/* A pan and a zoom still work. */
+.canvas-stage.is-loading > .canvas-loading.is-muted {
+  opacity: 1;
+  cursor: progress;
+}
+
+/* Handles over a picture that isn't there would offer an edit it can't take. */
+.canvas-stage.is-loading :is(.canvas-selection, .canvas-gradient-line) {
+  visibility: hidden;
+}
+
+/* The Tools column's own opacity is its fade while the pointer is away, so
+   its buttons are muted in its place. */
+.canvas-loading-part:not(.fades-when-away),
+.canvas-loading-part.fades-when-away > * {
+  transition: opacity 150ms ease;
+}
+
+.canvas-loading-part.is-muted:not(.fades-when-away),
+.canvas-loading-part.is-muted.fades-when-away > * {
+  opacity: 0.5;
+}

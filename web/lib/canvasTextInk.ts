@@ -30,6 +30,8 @@ interface Drawing {
   style: string;
   abort: AbortController;
   pending: boolean;
+  /** Its first glyphs under way; a preview's wait on a timer instead. */
+  loading?: Promise<void>;
   timer?: number;
   ink?: Ink;
 }
@@ -126,9 +128,9 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
       drawings.set(id, next);
       drawing = next;
       if (next.pending) {
-        const render = () => void load(next, { path, layer: { ...style, size, width } });
-        if (preview) next.timer = window.setTimeout(render, 50);
-        else render();
+        const render = () => load(next, { path, layer: { ...style, size, width } });
+        if (preview) next.timer = window.setTimeout(() => void render(), 50);
+        else next.loading = render();
       }
     }
     drawing.item = item;
@@ -145,5 +147,8 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     }
   }
 
-  return { draw, prune, pending };
+  /** The glyphs each layer waits for, those that have come too. */
+  const arrivals = () => [...drawings.values()].flatMap(({ loading }) => loading ?? []);
+
+  return { draw, prune, pending, arrivals };
 }

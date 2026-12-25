@@ -647,12 +647,13 @@ describe("a fill whose canvas can't take it yet", () => {
   // landing meanwhile would move the one the stroke is for.
   it("waits for a brush stroke whose image is still being read", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    // jsdom has no decode of its own.
+    const painted = image("paint", { src: "poster.canvas/paint.png" });
+    const { pane, start, answer, deps, find, names } = await setup(page([painted, image("sky")]));
+    // jsdom has no decode of its own. Held once the canvas is open, which
+    // waits for its pictures before it takes a stroke.
     const picture = HTMLImageElement.prototype;
     picture.decode = () => new Promise(() => {});
     onTestFinished(() => void Reflect.deleteProperty(picture, "decode"));
-    const painted = image("paint", { src: "poster.canvas/paint.png" });
-    const { pane, start, answer, deps, find, names } = await setup(page([painted, image("sky")]));
     await start();
     find(".canvas-fill-close").click();
     const row = pane.layers.element.querySelector<HTMLElement>(".canvas-layer-row");

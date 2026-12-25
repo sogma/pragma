@@ -54,6 +54,7 @@ import {
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
+import { canvasLoaded } from "../../support/canvasLoaded.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
@@ -260,7 +261,10 @@ function setup(
     pane.element,
     ...[layers.actions, layers.element, pane.controls as HTMLElement, pane.inspector as HTMLElement],
   );
-  const open = () => pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
+  const open = async () => {
+    await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
+    await canvasLoaded(pane);
+  };
   const stage = () => [...pane.element.querySelectorAll<HTMLElement>(".canvas-box > li")];
   const rows = () =>
     [...pane.layers.element.querySelectorAll(".canvas-layer-row")].map((row) => [
@@ -645,6 +649,126 @@ describe("an open canvas", () => {
     expect(pane.isOpen()).toBe(false);
     expect(pane.controls?.hasAttribute("data-empty")).toBe(true);
     expect(group.reportReadout).toHaveBeenLastCalledWith("");
+  });
+});
+
+describe("a canvas still loading", () => {
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [OVER, BENEATH] }, PATH);
+
+  // Holds each picture until the test lets it in, or fails it.
+  function heldPictures() {
+    const held: PromiseWithResolvers<void>[] = [];
+    HTMLImageElement.prototype.decode = () => {
+      const picture = Promise.withResolvers<void>();
+      held.push(picture);
+      return picture.promise;
+    };
+    onTestFinished(() => void Reflect.deleteProperty(HTMLImageElement.prototype, "decode"));
+    return held;
+  }
+
+  const stageOf = (pane: CanvasPane) => pane.element.querySelector(".canvas-stage") as HTMLElement;
+
+  // A drag of the top layer, Delete and an image dropped in.
+  function tryEdits({ pane, stage }: SetUp): void {
+    const at = { pointerId: 1, button: 0, bubbles: true, clientX: 10, clientY: 10 };
+    stage()[0].dispatchEvent(new PointerEvent("pointerdown", at));
+    window.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: 30 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: 30 }));
+    stageOf(pane).focus();
+    pane.keyEdit("delete");
+    fileDrag(pane, [], "art/under.png");
+  }
+
+  it("takes no edit until every picture is in, then takes them all", async () => {
+    const pictures = heldPictures();
+    const setUp = setup(content, BOTH);
+    const { open, pane, deps, rows } = setUp;
+    await open();
+    const around = [pane.controls as HTMLElement, pane.layers.element, pane.layers.actions];
+    expect([pane.isLoading(), pane.canEdit(), pane.isOpen()]).toEqual([true, false, true]);
+    expect(around.map((part) => part.inert)).toEqual([true, true, true]);
+    tryEdits(setUp);
+    pictures[0].resolve();
+    await canvasLoaded(pane);
+    tryEdits(setUp);
+    expect(pane.isLoading()).toBe(true);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(2);
+
+    pictures[1].resolve();
+    await canvasLoaded(pane);
+    expect([pane.isLoading(), pane.canEdit()]).toEqual([false, true]);
+    expect(around.map((part) => part.inert)).toEqual([false, false, false]);
+    stageOf(pane).focus();
+    pane.keyEdit("delete");
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("picks no layer by a click and starts no tool", async () => {
+    heldPictures();
+    const setUp = setup(content, BOTH);
+    const { open, pane, deps } = setUp;
+    await open();
+    const at = { pointerId: 1, button: 0, bubbles: true, clientX: 50, clientY: 50 };
+    stageOf(pane).dispatchEvent(new MouseEvent("click", at));
+    expect(selectedRow(setUp)).toBe("Over");
+    pane.pickTool("shape");
+    stageOf(pane).dispatchEvent(new PointerEvent("pointerdown", at));
+    window.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: 90, clientY: 90 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: 90, clientY: 90 }));
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  // A press near a line takes the line and holds the pan back.
+  it("still pans from a press near a line", async () => {
+    heldPictures();
+    const line = { kind: "shape", shape: "line", name: "Line", x: 60, y: 60, width: 30, height: 1, opacity: 1 };
+    const layers = [{ ...line, color: "#000000" } as CanvasShapeLayer, OVER];
+    const { open, pane } = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    const near = () => {
+      const at = { pointerId: 1, button: 0, bubbles: true, clientX: 70, clientY: 62 };
+      stageOf(pane).dispatchEvent(new PointerEvent("pointerdown", at));
+      window.dispatchEvent(new PointerEvent("pointerup", at));
+      return stageOf(pane).classList.contains("nopan");
+    };
+    await open();
+    expect([pane.isLoading(), near()]).toEqual([true, false]);
+    pane.clearInput();
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    await open();
+    expect([pane.isLoading(), near()]).toEqual([false, true]);
+  });
+
+  it("counts a picture that can't be read as in, and waits for no hidden layer's", async () => {
+    const pictures = heldPictures();
+    const layers = [OVER, { ...BENEATH, hidden: true }];
+    const { open, pane } = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    await open();
+    expect(pictures).toHaveLength(1);
+    pictures[0].reject(new Error("broken"));
+    await canvasLoaded(pane);
+    expect(pane.canEdit()).toBe(true);
+  });
+
+  it("is held as it opens, never by a picture that changes under it", async () => {
+    const pictures = heldPictures();
+    const { open, pane, stage, replaceImages } = setup(content, BOTH);
+    await open();
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    replaceImages({ ...BOTH, "art/top.png": { path: "art/top.png", version: "t2" } });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(stage()[0].querySelector("img")?.src).toContain("t2"));
+    expect(pane.canEdit()).toBe(true);
+  });
+
+  it("lets go of the panels when its tab goes", async () => {
+    heldPictures();
+    const { open, pane } = setup(content, BOTH);
+    await open();
+    pane.clearInput();
+    expect([pane.isLoading(), pane.layers.element.inert]).toEqual([false, false]);
   });
 });
 
@@ -1922,6 +2046,7 @@ describe("scaling a text box", () => {
     await first.promise;
     expect(stage()[0].style.height).toBe("48px");
     expect(stage()[0].querySelector("img")?.alt).toBe("Big sale");
+    await canvasLoaded(pane);
     stage()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 15, clientY: 25 }));
     expect(stage()[0].textContent).toBe("Big sale");
     expect(stage()[0].style.height).toBe("");
