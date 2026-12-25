@@ -1421,8 +1421,14 @@ describe("groups and blend modes", () => {
     await open();
     pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Adjustment", "Group"]);
-    items[3].run();
+    expect(items.map((item: { label: string }) => item.label)).toEqual([
+      "Image…",
+      "Text",
+      "Solid color",
+      "Adjustment",
+      "Group",
+    ]);
+    items[4].run();
 
     expect(levels(pane)).toEqual([
       ["Group 1", "1"],
@@ -2744,7 +2750,6 @@ describe("adjustment layers", () => {
       "LUT",
       "Vignette",
       "Film",
-      "Solid color",
     ]);
     sepia.run();
     addAdjustment(pane, deps, "Sepia").run();
@@ -2771,31 +2776,39 @@ describe("adjustment layers", () => {
     expect(pane.layers.element.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
   });
 
-  it("previews Solid color over the layers below, saving the picked color and restoring a cancelled preview", async () => {
-    const { open, pane, deps, rows, saved, stage } = setup(
+  it("fills the canvas from + › Solid color, saving the picked color and restoring a cancelled preview", async () => {
+    const { open, pane, deps, rows, saved, stage, info } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,
     );
     await open();
     pressRow(pane, 1);
-    addAdjustment(pane, deps, "Solid color").run();
-    expect(rows()[1]).toEqual(["Solid color", ""]);
+    pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    items.find((item) => item.label === "Solid color")?.run?.();
+    expect(rows()).toEqual([
+      ["Top", ""],
+      ["Solid color", ""],
+      ["Under", ""],
+    ]);
+    expect(heading(pane)).toBe("Solid color");
+    expect(info()).toContainEqual(["Layers", "2 images, 1 solid color"]);
+    const fill = () => stage()[1].querySelector("svg path")?.getAttribute("fill");
+    expect(fill()).toBe("#000000");
+    // It covers the canvas, so a press on it has to reach the layers below.
+    expect(stage()[1].classList.contains("nopan")).toBe(false);
     const before = saved();
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
     typeHex("#336699");
-    expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: url('#adjustment-solid-color-336699-normal')");
+    expect(fill()).toBe("#336699");
     expect(saved()).toBe(before);
     escapePicker();
-    expect(stage()[1].getAttribute("style")).toContain("adjustment-solid-color-000000-normal");
+    expect(fill()).toBe("#000000");
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
     typeHex("#336699", true);
-    expect(saved()).toContain('data-solid-color="#336699"');
-    expect(rows()[1]).toEqual(["Solid color", ""]);
-    const thumb = pane.layers.element.querySelector<HTMLElement>(
-      ".canvas-layer-thumb.adjustment .canvas-layer-thumb-canvas",
-    );
-    expect(thumb?.style.backgroundColor).toBe("rgb(51, 102, 153)");
-    expect(thumb?.childElementCount).toBe(0);
+    expect(parseCanvasFile(saved() ?? "")?.layers[1]).toMatchObject({ kind: "solid", color: "#336699", opacity: 1 });
+    const thumb = pane.layers.element.querySelectorAll(".canvas-layer-thumb")[1];
+    expect(thumb.querySelector("path")?.getAttribute("fill")).toBe("#336699");
     escapePicker();
     expect(saved()).toBe(before);
   });
@@ -5546,7 +5559,7 @@ describe("a layer's own adjustments", () => {
     );
   });
 
-  it("says a group with one is isolated, and offers + › Adjustment the same looks", async () => {
+  it("says a group with one is isolated, and offers + › Adjustment the same looks but Solid color", async () => {
     const things: CanvasGroup = {
       kind: "group",
       name: "Things",
@@ -5572,7 +5585,9 @@ describe("a layer's own adjustments", () => {
     pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: (Row & { submenu?: Row[] })[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
-    expect(submenu.map((item) => [item.label, item.glyph, item.group])).toEqual(looks);
+    expect(submenu.map((item) => [item.label, item.glyph, item.group])).toEqual(
+      looks.filter(([label]) => label !== "Solid color"),
+    );
     expect(submenu.every((item) => item.disabled === undefined)).toBe(true);
   });
 });

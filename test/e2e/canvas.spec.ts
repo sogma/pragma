@@ -1248,6 +1248,45 @@ test("fills the canvas along a drag with the Gradient tool, moves an end by its 
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("fills the canvas from + › Solid color, clear parts too, alike in the editor, from disk and as its PNG", async ({
+  page,
+  request,
+}) => {
+  const { root, folder } = await made(request);
+  const canvasPath = `${folder}/projects/clear.canvas.html`;
+  const layers: CanvasLayer[] = [{ name: "Dot", src: `/${folder}/art/dot.png`, x: 5, y: 8, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  const rows = await canvasPanels(page);
+  await page.locator(".canvas-view .canvas-layers-add").click();
+  await page.getByRole("menuitem", { name: "Solid color", exact: true }).click();
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Solid color", "Dot"]);
+  // A press goes through it, to the layer below.
+  const box = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!box) throw new Error("no canvas box");
+  await page.mouse.click(box.x + box.width / 2, box.y + (box.height * 13) / 40);
+  await expect(page.locator('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')).toHaveText("Dot");
+  const swatch = page.getByRole("button", { name: "Solid color: #000000" });
+  await rows.first().locator(".canvas-layer-name").click();
+  await expect(swatch).toBeVisible();
+  const text = fileText(root, canvasPath);
+  await expect.poll(text).toMatch(/data-kind="solid"\s+data-name="Solid color"\s+data-color="#000000"/);
+
+  const black: Rgb[] = POINTS.map(() => [0, 0, 0]);
+  expectNear(await asPng(request, canvasPath), black, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), black, "the file from disk");
+  await page.reload();
+  expectNear(await inEditor(page, canvasPath), black, "the editor");
+  const picture = await request.get(pictureUrl(canvasPath));
+  const { data } = await sharp(await picture.body())
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  expect(data.every((value, at) => value === (at % 4 === 3 ? 255 : 0))).toBe(true);
+});
+
 test("reads only the selected layer with the Magic wand, whatever lies over it", async ({ page, request }) => {
   const { root, folder } = await made(request);
   const canvasPath = `${folder}/projects/layers.canvas.html`;
@@ -1625,7 +1664,7 @@ test("draws masks alike in the editor, from disk and as its PNG, on every kind o
     ["a mask switched off", red(6, mask(6, { hidden: true })), RED, RED],
     ["a mask whose picture is gone", red(7, mask(7, { src: "gone.png" })), GREEN, GREEN],
     ["a turned layer", red(8, { rotation: 90, ...mask(8) }), RED, GREEN],
-    ["an adjustment", group(9, [look({ filter: "solid-color", color: "#0000ff", ...mask(9) }), red(9)]), BLUE, RED],
+    ["an adjustment", group(9, [look({ filter: "invert", amount: 100, ...mask(9) }), red(9)]), [0, 255, 255], RED],
     [
       "a look over a masked layer",
       group(10, [look({ filter: "lut", lut: "invert.cube" }), red(10, mask(10))]),
@@ -2463,13 +2502,6 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
       ],
     },
   };
-  const color: CanvasAdjustmentLayer = {
-    kind: "adjustment",
-    name: "Solid color",
-    filter: "solid-color",
-    color: "#55aaff",
-    opacity: 1,
-  };
   const oval: CanvasAdjustmentLayer = {
     kind: "adjustment",
     name: "Vignette",
@@ -2504,8 +2536,6 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
         b: { black: 0, gamma: 1, white: 255, outBlack: 255, outWhite: 0 },
       },
     } satisfies CanvasAdjustmentLayer,
-    color,
-    { ...color, blend: "multiply" as const, opacity: 0.5 },
     pair(150, 50),
     tone(0, 100, -50),
     oval,
@@ -2524,8 +2554,6 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "red and RGB curves",
     "curves in screen at half opacity",
     "blue and RGB levels",
-    "solid color",
-    "solid color in multiply at half opacity",
     "brightness past white, then contrast",
     "saturation past white, then lightness",
     "vignette of the canvas",
@@ -2549,16 +2577,14 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[12]).toEqual([120, 120, 120]);
   expect(png[14]).toEqual([37, 92, 37]);
   expect(png[16]).toEqual([190, 130, 190]);
-  expect(png[17]).toEqual([85, 170, 255]);
-  expect(png[18]).toEqual([136, 85, 51]);
   // Held at white before contrast reads it: 217 otherwise.
-  expect(png[19]).toEqual([191, 140, 102]);
+  expect(png[17]).toEqual([191, 140, 102]);
   // Held at white before lightness reads it: 144 otherwise.
-  expect(png[20]).toEqual([128, 42, 0]);
+  expect(png[18]).toEqual([128, 42, 0]);
   // Measured from the middle of the canvas, not of its group.
-  expect(png[21]).toEqual([56, 28, 14]);
-  // An oval's would be 154, 77, 39.
-  expect(png[23]).toEqual([98, 49, 24]);
+  expect(png[19]).toEqual([64, 32, 16]);
+  // An oval's would be 155, 78, 39.
+  expect(png[21]).toEqual([99, 50, 25]);
   await page.goto("/");
   await noteTabs(page);
   // The editor may draw an adjustment a screen pixel off, a quarter of this

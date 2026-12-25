@@ -1,7 +1,7 @@
 // The selected layer compared with the canvas without it: what the original
 // side leaves out, and the line between the two.
 import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
-import { type LayerPath, layerAtPath, removeAt, replaceAt } from "../core/canvasLayerTree.ts";
+import { isFillLayer, type LayerPath, layerAtPath, removeAt, replaceAt } from "../core/canvasLayerTree.ts";
 import { type EffectKey, effectKeys } from "./canvasEffects.ts";
 import { el } from "./dom.ts";
 
@@ -16,7 +16,7 @@ export function layersWithout(layers: readonly CanvasLayer[], at: LayerPath, par
   if (!layer) return [...layers];
   const change = (without: object) => replaceAt(layers, at, { ...layer, ...without } as CanvasLayer);
   if (part === "mask") return change({ mask: undefined });
-  if (layer.kind === "adjustment" || layer.kind === "gradient") return removeAt(layers, at);
+  if (layer.kind === "adjustment" || isFillLayer(layer)) return removeAt(layers, at);
   if (part && "effect" in part) return change({ [part.effect]: undefined });
   if (part) {
     const rest = layer.adjustments?.filter((_, index) => index !== part.adjust);

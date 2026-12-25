@@ -45,10 +45,10 @@ State an answer to each of these with the design, and quote the
 - **Where does it fall in the order?** A layer's adjustments draw first, then
   blur, its mask, inner glow, stroke, outer glow and shadow. Each works on the
   result of the ones before.
-- **Which kinds take it?** Decide for image, text, shape, gradient, group and
-  adjustment. A group's effects and adjustments isolate it. A gradient layer
-  and an adjustment cover the canvas, so neither takes a box, effects or
-  adjustments of its own.
+- **Which kinds take it?** Decide for image, text, shape, gradient, solid,
+  group and adjustment. A group's effects and adjustments isolate it. A
+  gradient, a solid layer and an adjustment cover the canvas, so none takes a
+  box, effects or adjustments of its own.
 - **What do older versions do?** They open a canvas holding an attribute or
   a value they don't know read-only. Changing what a saved value means goes
   through the compatibility rules in `AGENTS.md`.
@@ -67,7 +67,8 @@ All in `src/protocol/canvasFile.ts`:
   when written. A save must not touch the bytes of a layer nobody edited.
 - Add the attribute to the set of each kind that takes it
   (`LAYER_ATTRIBUTES`, `TEXT_ATTRIBUTES`, `SHAPE_ATTRIBUTES`,
-  `GRADIENT_ATTRIBUTES`, `GROUP_ATTRIBUTES`, `ADJUSTMENT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
+  `GRADIENT_ATTRIBUTES`, `SOLID_ATTRIBUTES`, `GROUP_ATTRIBUTES`,
+  `ADJUSTMENT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
 - An effect is read in `readEffects` and written in `effectAttributes`. Its
   last word `hidden` switches it off and keeps its values.
 - A setting that names a file also goes through `mapLayerPaths`,
@@ -78,14 +79,14 @@ All in `src/protocol/canvasFile.ts`:
 
 | Drawing | Where |
 | --- | --- |
-| Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `shapeStyle`, `gradientStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
+| Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `shapeStyle`, `fillStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
 | Flattened image: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
 | Cached flattened image | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
 
 - A shape's outline, gradient and stroke come from
   `src/protocol/canvasShape.ts`, one SVG for both drawings, so a shape needs
-  no second set of math. A gradient layer is that SVG's rectangle at the
-  canvas's size.
+  no second set of math. A gradient or a solid layer is that SVG's rectangle
+  at the canvas's size.
 - CSS masks an element after its `filter`. A masked layer's adjustments and
   blur therefore draw in a box inside it, and its other effects on the `<li>`.
   The editor draws the same boxes, with mask pictures of its own

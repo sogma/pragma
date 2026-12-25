@@ -11,7 +11,9 @@ import {
   type CanvasLayer,
   type CanvasTextLayer,
   everyLayer,
+  fillShape,
   imageScaling,
+  isFillLayer,
   isImageLayer,
   isIsolated,
   isLutPath,
@@ -254,22 +256,8 @@ async function stackOf(
       if (change) stack.push({ kind: "adjustment", change, opacity, blend, mask });
       continue;
     }
-    if (layer.kind === "gradient") {
-      const { width, height } = canvas;
-      const { gradient } = layer;
-      stack.push({
-        kind: "shape",
-        shape: "rectangle",
-        x: 0,
-        y: 0,
-        width,
-        height,
-        color: "none",
-        gradient,
-        opacity,
-        blend,
-        mask,
-      });
+    if (isFillLayer(layer)) {
+      stack.push({ kind: "shape", ...fillShape(layer, canvas), x: 0, y: 0, opacity, blend, mask });
       continue;
     }
     const swap = replaced.get(layer);

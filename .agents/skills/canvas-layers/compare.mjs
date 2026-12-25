@@ -86,6 +86,7 @@ function cases() {
     own(key, { [key]: { size: 10, spread: 30, color: "#ffe680", opacity: 0.8 } });
   for (const [name, look] of Object.entries(LOOKS)) {
     own(`own ${name}`, { adjustments: [look] });
+    if (look.filter === "solid-color") continue;
     over(`layer ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
     over(`layer ${name} multiply`, { kind: "adjustment", name, opacity: 0.6, blend: "multiply", ...look });
   }
@@ -188,6 +189,11 @@ function cases() {
     for (const blend of BLEND_MODES)
       over(`gradient layer ${type} ${blend}`, { kind: "gradient", name: "Fade", opacity: 0.8, blend, gradient });
   }
+  // Color burn divides by the color, so a darker channel would magnify a
+  // browser's rounding past the limits.
+  const blue = { kind: "solid", name: "Blue", color: "#7090c0" };
+  over("solid layer", { ...blue, opacity: 1 });
+  for (const blend of BLEND_MODES) over(`solid layer ${blend}`, { ...blue, opacity: 0.8, blend });
   // Its line past the shape, both ends out of sight.
   shape("gradient past the edge", {
     shape: "rectangle",
@@ -232,6 +238,7 @@ function cases() {
     own(`mask ${name} image effects`, { mask, adjustments: [LOOKS.sepia], ...outlined("outside", 5), ...effects });
     shape(`mask ${name} shape`, { ...star, mask });
     over(`mask ${name} gradient`, { kind: "gradient", name, opacity: 0.8, blend: "multiply", gradient: fade, mask });
+    over(`mask ${name} solid`, { ...blue, name, opacity: 0.8, blend: "multiply", mask });
     over(`mask ${name} adjustment`, { kind: "adjustment", name, opacity: 1, ...LOOKS.invert, mask });
     over(`mask ${name} group`, { kind: "group", name, opacity: 1, isolation: "pass-through", layers: inner(), mask });
   }
@@ -383,7 +390,11 @@ async function main() {
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
       const over = apart.filter((each) => each > 6).length / apart.length;
       const wide = inFirefox && name.startsWith("mask softest");
-      const limit = wide ? WIDEST_BLUR_MEAN : layer?.kind === "gradient" ? WHOLE_CANVAS_MEAN : LIMITS.mean;
+      const limit = wide
+        ? WIDEST_BLUR_MEAN
+        : ["gradient", "solid"].includes(layer?.kind)
+          ? WHOLE_CANVAS_MEAN
+          : LIMITS.mean;
       const bad = mean > limit || over > (hardEdged(name) ? HARD_EDGE_OVER : LIMITS.over);
       if (bad) {
         failed++;

@@ -233,6 +233,7 @@ export async function findCanvasInText(
   if (all.some((layer) => (layer.kind === "shape" || layer.kind === "gradient") && layer.gradient)) {
     digest.update("\0gradient:1");
   }
+  if (all.some((layer) => layer.kind === "solid")) digest.update("\0solid:1");
   if (all.some((layer) => takesEffects(layer) && layer.adjustments)) digest.update("\0adjust:1");
   if (all.some((layer) => takesEffects(layer) && layer.blur)) digest.update("\0blur:1");
   if (masks.length) digest.update("\0mask:1");

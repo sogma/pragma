@@ -2,7 +2,7 @@
 // holding their own layers, each place a path of indexes from the top of the
 // canvas. Every change returns new lists and keeps every layer it didn't
 // touch, so a save patches only what changed.
-import type { BlendMode, CanvasGroup, CanvasLayer } from "../../src/protocol/canvasFile.ts";
+import type { BlendMode, CanvasFillLayer, CanvasGroup, CanvasLayer } from "../../src/protocol/canvasFile.ts";
 
 export type LayerPath = readonly number[];
 
@@ -43,6 +43,11 @@ export function layerAtPath(layers: readonly CanvasLayer[], path: LayerPath): Ca
     list = found.kind === "group" ? found.layers : [];
   }
   return found;
+}
+
+/** Whether a layer fills the canvas, with no box of its own. */
+export function isFillLayer(layer: CanvasLayer | undefined): layer is CanvasFillLayer {
+  return layer?.kind === "gradient" || layer?.kind === "solid";
 }
 
 /** Whether `layer` shows anything by itself. An adjustment only changes what

@@ -26,6 +26,7 @@ import type {
   BlendMode,
   CanvasBrightnessContrastLayer,
   CanvasCurvesLayer,
+  CanvasFillLayer,
   CanvasFilmLayer,
   CanvasFilterLayer,
   CanvasGradientLayer,
@@ -36,7 +37,7 @@ import type {
   CanvasLevelsLayer,
   CanvasLutLayer,
   CanvasShapeLayer,
-  CanvasSolidColorLayer,
+  CanvasSolidLayer,
   CanvasTextLayer,
   CanvasVignetteLayer,
   LayerAdjustment,
@@ -45,6 +46,7 @@ import type {
   ParsedCanvas,
   ReplacementAlign,
   ReplacementFit,
+  SolidColorLook,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { GRADIENT_STOPS, type GradientType, type LayerGradient } from "../../../src/protocol/canvasGradient.ts";
@@ -110,6 +112,7 @@ import {
   freshCopy,
   groupLabelColor,
   insertAt,
+  isFillLayer,
   isWithin,
   type LayerNode,
   type LayerPath,
@@ -177,6 +180,8 @@ import {
 } from "../../lib/canvasGradientLine.ts";
 import {
   adjustmentOf,
+  LAYER_LOOKS,
+  type LayerLookKind,
   LOOKS,
   type LookKind,
   lookItem,
@@ -338,6 +343,7 @@ const LAYER_TYPES = {
   text: "Text",
   shape: "Shape",
   gradient: "Gradient",
+  solid: "Solid color",
   adjustment: "Adjustment",
   image: "Image",
 };
@@ -417,7 +423,7 @@ const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
 type PlacedLayer = CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer;
 const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer =>
   isImage(layer) || layer?.kind === "text" || layer?.kind === "shape";
-// A layer that takes adjustments and effects of its own: every kind but the two
+// A layer that takes adjustments and effects of its own: every kind but those
 // that cover the canvas.
 type EffectedLayer = PlacedLayer | CanvasGroup;
 const takesEffects = (layer: CanvasLayer | undefined): layer is EffectedLayer =>
@@ -471,7 +477,7 @@ type LookChange =
   | Pick<CanvasFilterLayer, "amount">
   | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
   | Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">>
-  | Pick<CanvasSolidColorLayer, "color">
+  | Pick<SolidColorLook, "color">
   | Pick<CanvasFilmLayer, "film">
   | Pick<CanvasVignetteLayer, "vignette">
   | Pick<CanvasLevelsLayer, "levels">
@@ -691,8 +697,10 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   addImage(): void;
   /** Adds a text layer above the selected one and starts typing in it. */
   addText(): void;
+  /** Adds a layer of one color above the selected one. */
+  addSolidColor(): void;
   /** Adds an adjustment layer above the selected one, named by its look. */
-  addAdjustment(kind: LookKind): void;
+  addAdjustment(kind: LayerLookKind): void;
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
   exportImage(): Promise<void>;
@@ -727,8 +735,12 @@ export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
 
 // The looks an adjustment applies, as Add layer › Adjustment and a layer's
 // menu list them; `taken` dims one the layer already has.
-function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
-  return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
+function lookItems<Look extends (typeof LOOKS)[number]>(
+  looks: readonly Look[],
+  run: (kind: Look["filter"]) => void,
+  taken?: (kind: LookKind) => boolean,
+): MenuItem[] {
+  return looks.map(({ filter: kind, label, glyph, group }) => ({
     label,
     glyph,
     group,
@@ -738,15 +750,18 @@ function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => bo
 }
 
 // The layers a canvas can be given, for every menu that adds one.
-function addLayerItems(pane: Pick<CanvasPane, "addImage" | "addText" | "addAdjustment" | "newGroup">): MenuItem[] {
+function addLayerItems(
+  pane: Pick<CanvasPane, "addImage" | "addText" | "addSolidColor" | "addAdjustment" | "newGroup">,
+): MenuItem[] {
   return [
     { label: "Image…", glyph: "var(--icon-image)", run: () => pane.addImage(), group: "layer" },
     { label: "Text", glyph: "var(--icon-text-layer)", run: () => pane.addText(), group: "layer" },
+    { label: "Solid color", glyph: "var(--icon-droplet)", run: () => pane.addSolidColor(), group: "layer" },
     {
       label: "Adjustment",
       glyph: "var(--icon-adjustment)",
       group: "layer",
-      submenu: lookItems((kind) => pane.addAdjustment(kind)),
+      submenu: lookItems(LAYER_LOOKS, (kind) => pane.addAdjustment(kind)),
     },
     { label: "Group", glyph: "var(--icon-folder)", run: () => pane.newGroup(), group: "group" },
   ];
@@ -1517,15 +1532,15 @@ export function createCanvasPane(
   // faces. Its mask is left to the caller.
   function placeLayer(
     item: HTMLElement,
-    layer: PlacedLayer | CanvasGradientLayer,
+    layer: PlacedLayer | CanvasFillLayer,
     at: LayerPath,
     stack: number,
     side = edited,
   ): void {
     if (!format) return;
-    if (layer.kind === "gradient") {
-      item.setAttribute("style", format.gradientStyle(layer, stack));
-      item.innerHTML = format.gradientHtml(layer.gradient, canvasSize());
+    if (isFillLayer(layer)) {
+      item.setAttribute("style", format.fillStyle(layer, stack));
+      item.innerHTML = format.fillHtml(layer, canvasSize());
       return;
     }
     const content = contentOf(item);
@@ -1904,10 +1919,10 @@ export function createCanvasPane(
           side.items.set(pathKey(at), text);
           return text;
         }
-        if (layer.kind === "shape" || layer.kind === "gradient") {
+        if (layer.kind === "shape" || isFillLayer(layer)) {
           item.dataset.kind = layer.kind;
-          // A gradient covers the canvas but takes no press, as an adjustment.
-          if (layer.kind === "gradient") item.classList.remove("nopan");
+          // A fill covers the canvas but takes no press, as an adjustment.
+          if (isFillLayer(layer)) item.classList.remove("nopan");
           placeLayer(item, layer, at, stacks.get(layer) ?? 1, side);
           return item;
         }
@@ -2196,11 +2211,11 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  // Whether an image, a filled rectangle or a gradient layer, the layer itself
+  // Whether an image, a filled rectangle or a fill layer, the layer itself
   // or one in a group, reaches every edge of the canvas.
   function coversCanvas(layer: CanvasLayer, where: LayerPath): boolean {
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
-    if (layer.kind === "gradient") return !layer.hidden;
+    if (isFillLayer(layer)) return !layer.hidden;
     const filled = layer.kind === "shape" && layer.shape === "rectangle" && isFilled(layer) && !layer.cornerRadii;
     const box = isImage(layer) || filled ? boundsOf(layer, where) : undefined;
     const { width, height } = canvasSize();
@@ -3469,7 +3484,7 @@ export function createCanvasPane(
   }
 
   // A layer dragged past an infinite canvas's edge shows there before the
-  // canvas grows to it, and an adjustment or a gradient covers only the
+  // canvas grows to it, and an adjustment or a fill covers only the
   // canvas's size, as the file draws it: each stretches over the layer
   // meanwhile.
   function reachOver(rect: { x: number; y: number; width: number; height: number }): void {
@@ -3489,7 +3504,7 @@ export function createCanvasPane(
     for (const { path: at, layer } of layerNodes(staged)) {
       const item = stageItems.get(pathKey(at));
       if (!item || takesEffects(layer)) continue;
-      if (layer.kind === "gradient") item.innerHTML = format?.gradientHtml(layer.gradient, next) ?? "";
+      if (isFillLayer(layer)) item.innerHTML = format?.fillHtml(layer, next) ?? "";
       item.style.left = `${next.x}px`;
       item.style.top = `${next.y}px`;
       item.style.width = `${next.width}px`;
@@ -4499,15 +4514,22 @@ export function createCanvasPane(
     return `${base} ${n}`;
   }
 
+  function addSolidColor(): void {
+    if (!canEdit()) return;
+    const at = selected && selectedLayer() ? selected : [0];
+    commit(insertAt(layers, at, { kind: "solid", name: freeName("Solid color"), opacity: 1, color: SOLID_COLOR }));
+    select(at);
+    revealSettings();
+  }
+
   // Above the selected layer, so it changes what that layer draws first.
-  function addAdjustment(kind: LookKind): void {
+  function addAdjustment(kind: LayerLookKind): void {
     if (!canEdit()) return;
     const look = newLook(kind);
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, { kind: "adjustment", name: freeName(lookItem(kind).label), opacity: 1, ...look }));
     select(at);
-    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color" || look.filter === "film")
-      revealSettings();
+    if (look.filter === "levels" || look.filter === "curves" || look.filter === "film") revealSettings();
   }
 
   // Opens the settings and brings `part` of them into view.
@@ -4678,7 +4700,7 @@ export function createCanvasPane(
     deps.contextMenu.open({
       anchor: addButton,
       ariaLabel: "Add a layer",
-      items: addLayerItems({ addImage, addText, addAdjustment, newGroup }),
+      items: addLayerItems({ addImage, addText, addSolidColor, addAdjustment, newGroup }),
     });
   });
 
@@ -4697,15 +4719,19 @@ export function createCanvasPane(
   // the layer's. A layer takes one of each, last in its list.
   function adjustmentRows(target: EffectsTarget): MenuItem[] {
     const has = (kind: LookKind) => target.layer.adjustments?.some((look) => look.filter === kind) ?? false;
-    return lookItems((kind) => {
-      const adjustments = [...(target.layer.adjustments ?? []), newLook(kind)];
-      const part = { adjust: adjustments.length - 1 };
-      setFxFolded(target.layer, false);
-      selectedPart = { at: target.at, part };
-      changeLayer(target.at, { adjustments });
-      select(target.at, part);
-      if (kind === "levels" || kind === "solid-color" || kind === "film") revealSettings();
-    }, has);
+    return lookItems(
+      LOOKS,
+      (kind) => {
+        const adjustments = [...(target.layer.adjustments ?? []), newLook(kind)];
+        const part = { adjust: adjustments.length - 1 };
+        setFxFolded(target.layer, false);
+        selectedPart = { at: target.at, part };
+        changeLayer(target.at, { adjustments });
+        select(target.at, part);
+        if (kind === "levels" || kind === "solid-color" || kind === "film") revealSettings();
+      },
+      has,
+    );
   }
 
   function effectRows(target: EffectsTarget): MenuItem[] {
@@ -5068,21 +5094,18 @@ export function createCanvasPane(
     if (layer.kind === "adjustment") {
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
-      if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
-      else {
-        const glyph = el("span", "canvas-layer-adjustment-glyph");
-        if (["lut", "levels", "curves", "vignette", "film"].includes(layer.filter)) glyph.classList.add(layer.filter);
-        canvas.append(glyph);
-      }
+      const glyph = el("span", "canvas-layer-adjustment-glyph");
+      if (["lut", "levels", "curves", "vignette", "film"].includes(layer.filter)) glyph.classList.add(layer.filter);
+      canvas.append(glyph);
       thumb.append(canvas);
       return thumb;
     }
-    if (layer.kind === "gradient") {
+    if (isFillLayer(layer)) {
       const thumb = el("span", "canvas-layer-thumb");
       const canvas = miniature();
       const { width, height } = canvasSize();
       const scale = THUMB_SLOT / Math.max(width, height);
-      canvas.innerHTML = format?.gradientHtml(layer.gradient, { width: width * scale, height: height * scale }) ?? "";
+      canvas.innerHTML = format?.fillHtml(layer, { width: width * scale, height: height * scale }) ?? "";
       thumb.append(canvas);
       return thumb;
     }
@@ -6566,11 +6589,11 @@ export function createCanvasPane(
     });
   }
 
-  // The settings a layer has: text's, a gradient's, or those of one shape.
-  type PanelFields = "text" | "gradient" | ShapeName;
+  // The settings a layer has: text's, a fill's, or those of one shape.
+  type PanelFields = "text" | CanvasFillLayer["kind"] | ShapeName;
   function panelFields(layer: CanvasLayer | undefined): PanelFields | undefined {
     if (layer?.kind === "shape") return layer.shape;
-    return layer?.kind === "text" || layer?.kind === "gradient" ? layer.kind : undefined;
+    return layer?.kind === "text" || isFillLayer(layer) ? layer.kind : undefined;
   }
 
   interface LayerPanel {
@@ -6745,6 +6768,24 @@ export function createCanvasPane(
       nodes: [field("Type", fill.button), fill.stops.element],
       stops: fill.stops,
       show: () => fill.show(current()?.gradient, !canEditLayer(at)),
+    };
+  }
+
+  const isSolid = (layer: CanvasLayer): layer is CanvasSolidLayer => layer.kind === "solid";
+  function solidSettings(at: LayerPath): LayerPanel {
+    const { current, preview } = panelParts(at, isSolid);
+    const swatch = createCanvasSwatch({
+      label: "Solid color",
+      fallback: SOLID_COLOR,
+      preview: (color) => preview({ color }),
+      change: (color) => changeLayer(at, { color }),
+      cancel: () => drawStage(),
+    });
+    return {
+      at,
+      fields: "solid",
+      nodes: [field("Color", swatch.element)],
+      show: () => swatch.show(current()?.color ?? SOLID_COLOR, canEditLayer(at)),
     };
   }
 
@@ -7024,7 +7065,7 @@ export function createCanvasPane(
       return;
     }
     const at = selected;
-    if (layer.kind === "text" || layer.kind === "shape" || layer.kind === "gradient") {
+    if (layer.kind === "text" || layer.kind === "shape" || isFillLayer(layer)) {
       if (!format) return;
       if (!layerPanel || settingsBody.firstChild !== layerPanel.nodes[0]) {
         layerPanel =
@@ -7032,7 +7073,9 @@ export function createCanvasPane(
             ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
             : layer.kind === "shape"
               ? shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
-              : gradientSettings(at);
+              : layer.kind === "solid"
+                ? solidSettings(at)
+                : gradientSettings(at);
         settingsBody.replaceChildren(...layerPanel.nodes);
       }
       layerPanel.show();
@@ -7294,12 +7337,13 @@ export function createCanvasPane(
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
     const nodes = keptNodes();
-    const count = (kind: "image" | "text" | "shape" | "gradient" | "group" | "adjustment") =>
+    const count = (kind: keyof typeof LAYER_TYPES) =>
       nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     const texts = count("text");
     const shapes = count("shape");
     const gradients = count("gradient");
+    const solids = count("solid");
     const adjustments = count("adjustment");
     const groups = count("group");
     const drawn = [
@@ -7307,6 +7351,7 @@ export function createCanvasPane(
       ...(texts ? [plural(texts, "text", "texts")] : []),
       ...(shapes ? [plural(shapes, "shape", "shapes")] : []),
       ...(gradients ? [plural(gradients, "gradient", "gradients")] : []),
+      ...(solids ? [plural(solids, "solid color", "solid colors")] : []),
       ...(adjustments ? [plural(adjustments, "adjustment", "adjustments")] : []),
       ...(groups ? [plural(groups, "group", "groups")] : []),
     ].join(", ");
@@ -7991,6 +8036,7 @@ export function createCanvasPane(
     canEdit,
     addImage,
     addText,
+    addSolidColor,
     addAdjustment,
     newGroup,
     exportImage,

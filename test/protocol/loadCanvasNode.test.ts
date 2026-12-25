@@ -65,6 +65,8 @@ const FADE: CanvasLayer = {
   },
 };
 
+const BLUE: CanvasLayer = { kind: "solid", name: "Blue", opacity: 1, color: "#3366cc" };
+
 // The template poster's layers, top first.
 const POSTER: CanvasLayer[] = [
   { kind: "adjustment", name: "Black and white", filter: "lut", lut: "panchromatic", opacity: 1, id: "l_0000000a" },
@@ -108,8 +110,10 @@ describe("a Load Canvas's pins", () => {
   it("are the image and text layers with an id, in groups too, top first, never a shape, a gradient, an adjustment or a group", () => {
     expect(canvasPinLayers(POSTER)).toEqual(RECORDED);
     expect(canvasPinLayers([shape("Badge", "l_0000000e"), ...POSTER])).toEqual(RECORDED);
-    expect(canvasPinLayers([{ ...FADE, id: "l_0000000f" }, ...POSTER])).toEqual(RECORDED);
-    expect(describePinlessLayers(pinlessLayers([shape("Badge"), FADE]))).toBe("");
+    expect(canvasPinLayers([{ ...FADE, id: "l_0000000f" }, { ...BLUE, id: "l_00000010" }, ...POSTER])).toEqual(
+      RECORDED,
+    );
+    expect(describePinlessLayers(pinlessLayers([shape("Badge"), FADE, BLUE]))).toBe("");
     expect(nodePorts(loadCanvas(RECORDED)).inputs).toEqual([
       { id: "l_5c0e8a13.text", type: "text", label: "Morning light", required: false },
       { id: "l_3b96e4f0.image", type: "image", label: "Sun", required: false },

@@ -274,6 +274,17 @@ export interface CanvasGradientLayer extends LayerFields {
   gradient: LayerGradient;
 }
 
+/** One color over the whole canvas, clear parts included, with no box as a
+ * gradient has none. */
+export interface CanvasSolidLayer extends LayerFields {
+  kind: "solid";
+  /** `#rrggbb`. */
+  color: string;
+}
+
+/** A layer that fills the canvas whatever lies beneath it. */
+export type CanvasFillLayer = CanvasGradientLayer | CanvasSolidLayer;
+
 /** The filter functions an adjustment applies alone, by their CSS names. */
 export const ADJUSTMENT_FILTERS = ["grayscale", "sepia", "invert"] as const;
 export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
@@ -334,13 +345,6 @@ export interface CanvasLevelsLayer extends LayerFields {
   levels: Levels;
 }
 
-export interface CanvasSolidColorLayer extends LayerFields {
-  kind: "adjustment";
-  filter: "solid-color";
-  /** `#rrggbb`. */
-  color: string;
-}
-
 export interface CanvasVignetteLayer extends LayerFields {
   kind: "adjustment";
   filter: "vignette";
@@ -360,7 +364,6 @@ export type CanvasAdjustmentLayer =
   | CanvasLutLayer
   | CanvasCurvesLayer
   | CanvasLevelsLayer
-  | CanvasSolidColorLayer
   | CanvasFilmLayer
   | CanvasVignetteLayer;
 
@@ -373,16 +376,27 @@ export type FunctionLook =
 
 type VignetteLook = Pick<CanvasVignetteLayer, "filter" | "vignette">;
 
+/** Every pixel's color replaced with one, its alpha kept. A look of a layer's
+ * own alone: over the whole canvas, a color is a solid layer. */
+export interface SolidColorLook {
+  filter: "solid-color";
+  /** `#rrggbb`. */
+  color: string;
+}
+
 type HueSaturationLook = Pick<CanvasHueSaturationLayer, "filter" | "hue" | "saturation" | "lightness">;
 
 export type AdjustmentLook =
   | FunctionLook
   | HueSaturationLook
   | Pick<CanvasLutLayer, "filter" | "lut">
-  | Pick<CanvasSolidColorLayer, "filter" | "color">
+  | SolidColorLook
   | Pick<CanvasFilmLayer, "filter" | "film">
   | VignetteLook
   | TableLook;
+
+/** A look an adjustment layer can have. */
+export type AdjustmentLayerLook = Exclude<AdjustmentLook, SolidColorLook>;
 
 /** One of a layer's own adjustments: a look its pixels go through, as an
  * adjustment layer's goes through what lies beneath it. Switched off, it
@@ -396,7 +410,7 @@ export interface LayerAdjustments {
 }
 
 export type CanvasLayer =
-  CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasGradientLayer | CanvasGroup | CanvasAdjustmentLayer;
+  CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasFillLayer | CanvasGroup | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
   version: string;
@@ -440,7 +454,7 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
-const KINDS = new Set(["image", "text", "shape", "gradient", "adjustment", "group"]);
+const KINDS = new Set(["image", "text", "shape", "gradient", "solid", "adjustment", "group"]);
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
@@ -533,18 +547,19 @@ const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
   points: "data-points",
   innerRadius: "data-inner-radius",
 };
-const GRADIENT_ATTRIBUTES = new Set([
+const FILL_ATTRIBUTES = [
   "data-id",
   "data-kind",
   "data-name",
-  "data-gradient",
   "data-opacity",
   "data-visibility",
   "data-lock",
   "data-label-color",
   "data-blend",
   ...MASK_ATTRIBUTES,
-]);
+];
+const GRADIENT_ATTRIBUTES = new Set(["data-gradient", ...FILL_ATTRIBUTES]);
+const SOLID_ATTRIBUTES = new Set(["data-color", ...FILL_ATTRIBUTES]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-id",
   "data-kind",
@@ -559,7 +574,6 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-lut",
   "data-curves",
   "data-levels",
-  "data-solid-color",
   "data-vignette",
   "data-film",
   ...MASK_ATTRIBUTES,
@@ -885,6 +899,7 @@ function readKind(
   const { named, name, label, refuse, content, marked, kind, src } = read;
   if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
   if (kind === "gradient") return readGradient(tag, key, { name, label, refuse });
+  if (kind === "solid") return readSolid(tag, key, { name, label, refuse });
   const angle = value(tag, "data-rotation") ?? "0";
   const rotation = Number(angle);
   if (!DECIMAL.test(angle.trim()) || rotation >= 360) {
@@ -1375,7 +1390,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
     const levels = parseLevels(settings);
     look = levels && { filter: "levels", levels };
   } else if (color !== undefined) {
-    look = readSolidColor(color);
+    look = COLOR.test(color.trim()) ? { filter: "solid-color", color: color.trim().toLowerCase() } : undefined;
   } else if (oval !== undefined) {
     const vignette = parseVignette(oval);
     look = vignette && { filter: "vignette", vignette };
@@ -1418,7 +1433,7 @@ export function drawsAdjustments(layer: LayerAdjustments): boolean {
 }
 
 // What a layer the canvas's size says besides what it draws, as an adjustment
-// and a gradient do, or why the host can't draw it. `known` is what its kind
+// and a fill do, or why the host can't draw it. `known` is what its kind
 // takes.
 function readUnboxed(
   tag: StartTag,
@@ -1468,6 +1483,21 @@ function readGradient(
   return { kind: "gradient", ...unboxed, gradient };
 }
 
+// A solid layer's element as one, or why the host can't draw it.
+function readSolid(
+  tag: StartTag,
+  key: number,
+  read: { name: string; label: string; refuse: (problem: string) => { problem: string; name: string } },
+): CanvasSolidLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const unboxed = readUnboxed(tag, key, read, SOLID_ATTRIBUTES);
+  if ("problem" in unboxed) return unboxed;
+  const color = (value(tag, "data-color") ?? "#000000").trim();
+  if (!COLOR.test(color))
+    return refuse(`${label} sets data-color to "${color}", which this version of Pragma can't draw.`);
+  return { kind: "solid", ...unboxed, color: color.toLowerCase() };
+}
+
 // An adjustment layer's element as one, or why the host can't draw it.
 function readAdjustment(
   tag: StartTag,
@@ -1490,13 +1520,12 @@ function readAdjustment(
   const lut = value(tag, "data-lut");
   const points = value(tag, "data-curves");
   const settings = value(tag, "data-levels");
-  const color = value(tag, "data-solid-color");
   const oval = value(tag, "data-vignette");
   const emulsion = value(tag, "data-film");
   const turned = value(tag, "data-hue-saturation");
-  if ([written, turned, lut, points, settings, color, oval, emulsion].filter((each) => each !== undefined).length > 1) {
+  if ([written, turned, lut, points, settings, oval, emulsion].filter((each) => each !== undefined).length > 1) {
     return refuse(
-      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color, data-vignette and data-film.`,
+      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-vignette and data-film.`,
     );
   }
   const fields = { kind: "adjustment" as const, ...unboxed };
@@ -1515,11 +1544,6 @@ function readAdjustment(
     if (!levels) return cant("data-levels");
     return { ...fields, filter: "levels", levels };
   }
-  if (color !== undefined) {
-    const look = readSolidColor(color);
-    if (!look) return cant("data-solid-color");
-    return { ...fields, ...look };
-  }
   if (oval !== undefined) {
     const vignette = parseVignette(oval);
     if (!vignette) return cant("data-vignette");
@@ -1536,7 +1560,7 @@ function readAdjustment(
     return { ...fields, ...look };
   }
   if (written === undefined) {
-    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, solid color, vignette or Film.`);
+    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, vignette or Film.`);
   }
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
@@ -1557,11 +1581,6 @@ function readHueSaturation(text: string): HueSaturationLook | undefined {
 /** A hue and saturation as `data-hue-saturation` writes it. */
 export function hueSaturationValue(look: Omit<HueSaturationLook, "filter">): string {
   return `${look.hue} ${look.saturation} ${look.lightness}`;
-}
-
-function readSolidColor(text: string): Pick<CanvasSolidColorLayer, "filter" | "color"> | undefined {
-  const color = text.trim();
-  return COLOR.test(color) ? { filter: "solid-color", color: color.toLowerCase() } : undefined;
 }
 
 /** Whether a LUT layer's `lut` names a LUT file, not one of Pragma's looks
@@ -1623,7 +1642,7 @@ export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
  * each shown, in groups that are shown. */
 export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer)[] {
   return layers.flatMap((layer) => {
-    if (layer.hidden || layer.kind === "adjustment" || layer.kind === "gradient") return [];
+    if (layer.hidden || !takesEffects(layer)) return [];
     return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
   });
 }
@@ -1643,12 +1662,16 @@ export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
   return layer.kind === undefined || layer.kind === "image";
 }
 
+export function isFillLayer(layer: CanvasLayer): layer is CanvasFillLayer {
+  return layer.kind === "gradient" || layer.kind === "solid";
+}
+
 /** Whether a layer carries effects and adjustments of its own: every kind but
- * the two that cover the canvas. */
+ * those that cover the canvas. */
 export function takesEffects(
   layer: CanvasLayer,
-): layer is Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasGradientLayer> {
-  return layer.kind !== "adjustment" && layer.kind !== "gradient";
+): layer is Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer> {
+  return layer.kind !== "adjustment" && !isFillLayer(layer);
 }
 
 /** Whether an adjustment among `layers` reaches what lies beneath them: one
@@ -1676,7 +1699,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
   });
   return layers.map((layer) => {
     if (layer.kind === "adjustment") return { ...nextLut(layer), ...masked(layer) };
-    if (layer.kind === "gradient") return { ...layer, ...masked(layer) };
+    if (isFillLayer(layer)) return { ...layer, ...masked(layer) };
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text")
       return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
@@ -1811,9 +1834,9 @@ export function shapeStyle(layer: Omit<CanvasShapeLayer, "kind" | "name">, stack
   ].join("; ");
 }
 
-/** A gradient layer's inline `style`, its `mask` in the canvas's pixels as
- * the element's are. */
-export function gradientStyle(
+/** A gradient or a solid layer's inline `style`, its `mask` in the canvas's
+ * pixels as the element's are. */
+export function fillStyle(
   layer: Pick<LayerFields, "opacity" | "blend" | "hidden">,
   stack: number,
   mask?: DrawnMask,
@@ -1827,7 +1850,7 @@ const maskStyle = (mask: DrawnMask | undefined): string[] => (mask ? [`mask: url
  * in: the outer one undoes the layer's turn and takes the mask, the inner one
  * turns back and draws the layer's adjustments and blur. */
 export function maskBoxStyles(
-  layer: Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasGradientLayer>,
+  layer: Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer>,
   mask: DrawnMask,
   canvas: Size,
 ): { outer: string; inner: string } {
@@ -1912,10 +1935,16 @@ function effectsRead(layer: LayerEffects): number {
   return 3 * blurred + (stroke?.width ?? 0) + (shadow?.distance ?? 0);
 }
 
-/** The `<svg>` a gradient layer's element holds: a rectangle the size of the
- * canvas, filled as a shape's is. */
-export function gradientHtml(gradient: LayerGradient, { width, height }: Size): string {
-  return shapeElement({ shape: "rectangle", width, height, color: "none", gradient });
+/** The rectangle the size of the canvas that a gradient or a solid layer
+ * draws, filled as a shape is. */
+export function fillShape(layer: CanvasFillLayer, { width, height }: Size) {
+  const filled = layer.kind === "solid" ? { color: layer.color } : { color: "none", gradient: layer.gradient };
+  return { shape: "rectangle" as const, width, height, ...filled };
+}
+
+/** The `<svg>` its element holds. */
+export function fillHtml(layer: CanvasFillLayer, size: Size): string {
+  return shapeElement(fillShape(layer, size));
 }
 
 /** The `<svg>` a shape layer's element holds, with the stroke it shows. */
@@ -2211,7 +2240,7 @@ function backdropRoot(layers: readonly CanvasLayer[]): string[] {
  * position. A browser may not blend a backdrop-filtered element by
  * `mix-blend-mode`, so it has none. */
 export function adjustmentStyle(
-  layer: AdjustmentLook & Pick<LayerFields, "opacity" | "blend" | "hidden">,
+  layer: AdjustmentLayerLook & Pick<LayerFields, "opacity" | "blend" | "hidden">,
   stack: number,
   width: number,
   height: number,
@@ -2227,7 +2256,7 @@ export function adjustmentStyle(
   ].join("; ");
 }
 
-function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): string | undefined {
+function backdropFilter(layer: AdjustmentLayerLook & Pick<LayerFields, "blend">): string | undefined {
   const filter = svgAdjustment(layer);
   if (filter) return `url('#${filter.id}')`;
   return isFunctionLook(layer) ? filterCss(layer) : undefined;
@@ -2236,13 +2265,12 @@ function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): str
 // Named by what it draws, so two canvases on one page that hold the same
 // filter share an id without either drawing the other's.
 function svgAdjustment(
-  layer: AdjustmentLook & Pick<LayerFields, "blend">,
+  layer: AdjustmentLayerLook & Pick<LayerFields, "blend">,
 ): { id: string; tables?: CurveTables } | undefined {
   const blend = layer.blend ?? "normal";
   if (layer.filter === "lut") {
     return isBuiltInLook(layer.lut) ? { id: `adjustment-lut-${layer.lut}-${blend}` } : undefined;
   }
-  if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
   if (layer.filter === "film") {
     return drawsFilm(layer.film) ? { id: `adjustment-${filmId(layer.film)}-${blend}` } : undefined;
@@ -2759,9 +2787,9 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "shape") throw new Error(`Layer ${layer.key} isn't a shape`);
     return patchShape(writing, from, was, layer);
   }
-  if (layer.kind === "gradient") {
-    if (was.kind !== "gradient") throw new Error(`Layer ${layer.key} isn't a gradient`);
-    return patchGradient(writing, from, was, layer);
+  if (isFillLayer(layer)) {
+    if (!isFillLayer(was) || was.kind !== layer.kind) throw new Error(`Layer ${layer.key} isn't a ${layer.kind}`);
+    return patchFill(writing, from, was, layer);
   }
   if (layer.kind === "adjustment") {
     if (was.kind !== "adjustment") throw new Error(`Layer ${layer.key} isn't an adjustment`);
@@ -2771,11 +2799,10 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
   return patchLayer(writing, from, was, layer);
 }
 
-function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
+function adjustmentAttribute(layer: AdjustmentLayerLook): [string, string] {
   if (layer.filter === "lut") return ["data-lut", layer.lut];
   if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
   if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
-  if (layer.filter === "solid-color") return ["data-solid-color", layer.color];
   if (layer.filter === "vignette") return ["data-vignette", formatVignette(layer.vignette)];
   if (layer.filter === "film") return ["data-film", filmValue(layer.film)];
   if (layer.filter === "hue-saturation") return ["data-hue-saturation", hueSaturationValue(layer)];
@@ -3066,20 +3093,19 @@ function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, 
   return patchElement(writing, from, layer, tag, drawnEdits(from, shapeHtml(layer)));
 }
 
-function patchGradient(
-  writing: Writing,
-  from: LayerSource,
-  was: CanvasGradientLayer,
-  layer: CanvasGradientLayer,
-): string {
-  const written = gradientText(layer.gradient);
+function fillAttribute(layer: CanvasFillLayer): [string, string] {
+  return layer.kind === "solid" ? ["data-color", layer.color] : ["data-gradient", gradientText(layer.gradient)];
+}
+
+function patchFill(writing: Writing, from: LayerSource, was: CanvasFillLayer, layer: CanvasFillLayer): string {
+  const [name, written] = fillAttribute(layer);
   const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
-    ["data-gradient", written, written !== gradientText(was.gradient)],
+    [name, written, written !== fillAttribute(was)[1]],
     ...maskAttributes(layer, was),
-    ["style", gradientStyle(layer, writing.stacks.get(layer) ?? 1, writing.masks.get(layer)), true],
+    ["style", fillStyle(layer, writing.stacks.get(layer) ?? 1, writing.masks.get(layer)), true],
   ]);
-  return patchElement(writing, from, layer, tag, drawnEdits(from, gradientHtml(layer.gradient, writing.size)));
+  return patchElement(writing, from, layer, tag, drawnEdits(from, fillHtml(layer, writing.size)));
 }
 
 // What puts `svg` in place of the `<svg>` a layer's element holds, or adds it
@@ -3306,7 +3332,7 @@ function newLayerHtml(
   const { stacks, canvasPath } = context;
   if (layer.kind === "text") return newTextHtml(layer, context, indent);
   if (layer.kind === "shape") return newShapeHtml(layer, context, indent);
-  if (layer.kind === "gradient") return newGradientHtml(layer, context, indent);
+  if (isFillLayer(layer)) return newFillHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
   const attributes: [string, string][] = [["data-id", context.newId()]];
   if (layer.kind === "group") attributes.push(["data-kind", "group"]);
@@ -3373,19 +3399,19 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, context: NewLayers, ind
   return `${startTagHtml("li", attributes, indent)}</li>`;
 }
 
-function newGradientHtml(layer: CanvasGradientLayer, context: NewLayers, indent: string): string {
+function newFillHtml(layer: CanvasFillLayer, context: NewLayers, indent: string): string {
   const { stacks, masks, size, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
-    ["data-kind", "gradient"],
+    ["data-kind", layer.kind],
     ["data-name", layer.name],
-    ["data-gradient", gradientText(layer.gradient)],
+    fillAttribute(layer),
     ...drawingPairs(layer),
     ...statePairs(layer),
     ...maskPairs(layer),
-    ["style", gradientStyle(layer, stacks.get(layer) ?? 1, masks.get(layer))],
+    ["style", fillStyle(layer, stacks.get(layer) ?? 1, masks.get(layer))],
   ];
-  return `${startTagHtml("li", attributes, indent)}${gradientHtml(layer.gradient, size)}</li>`;
+  return `${startTagHtml("li", attributes, indent)}${fillHtml(layer, size)}</li>`;
 }
 
 function newTextHtml(layer: CanvasTextLayer, context: NewLayers, indent: string): string {

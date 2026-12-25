@@ -4,7 +4,7 @@
 import type { CanvasLayerFont, CanvasLayerImage, CanvasLayerLut } from "../../src/protocol/api.ts";
 import type { AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { isLutFile } from "../../src/protocol/types.ts";
-import type { LayerNode, LayerPath } from "./canvasLayerTree.ts";
+import { isFillLayer, type LayerNode, type LayerPath } from "./canvasLayerTree.ts";
 import type { ListedLinks } from "./spaceTree.ts";
 
 /** Where each path a layer holds lands, by the path as written. One that
@@ -34,7 +34,7 @@ function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts }: Canvas
     look.filter === "lut" && isLutFile(look.lut) ? [{ at, adjust, written: look.lut, path: luts[look.lut]?.path }] : [];
   const mask = layer.mask ? pictureOf(layer.mask.src) : [];
   if (layer.kind === "adjustment") return [...lutOf(layer), ...mask];
-  if (layer.kind === "gradient") return mask;
+  if (isFillLayer(layer)) return mask;
   const own = [...(layer.adjustments ?? []).flatMap(lutOf), ...mask];
   if (layer.kind === "text") {
     return layer.font ? [{ at, written: layer.font, path: fonts[layer.font]?.path }, ...own] : own;

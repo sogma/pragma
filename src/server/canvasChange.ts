@@ -27,7 +27,8 @@ export const CANVAS_GUIDE =
   '`data-kind="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
   '`data-font-family`, and `data-width` to wrap; a shape is `data-kind="shape"` with `data-shape` (`rectangle`, ' +
   "`ellipse`, `triangle`, `polygon` or `star`), `data-width`, `data-height` and `data-color`. These sit at `data-x` " +
-  "and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A group is " +
+  "and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. One color over the whole canvas, as " +
+  'for a background, is `data-kind="solid"` with `data-color`. A group is ' +
   '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
   'as `data-filter="grayscale(100%)"`, over everything beneath it. The user locks a layer with `data-lock="locked"` ' +
   "to hold it: leave one, and everything in a locked group, exactly as it is, and if the request needs it changed, " +

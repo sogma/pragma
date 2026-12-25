@@ -1,6 +1,6 @@
 // A canvas layer's settings by name: each look and its sliders, and a shape's
 // numbers, as the layer's settings, the list and a drawn change say them.
-import type { AdjustmentFilter, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
+import type { AdjustmentFilter, AdjustmentLayerLook, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { VIGNETTE_LIMITS, type Vignette } from "../../src/protocol/vignette.ts";
@@ -43,8 +43,15 @@ export const LOOKS = [
   { filter: "film", label: "Film", glyph: "var(--icon-film)", group: "looks" },
   { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
 ] as const;
+// What an adjustment layer can do. A color over the canvas is a solid layer.
+export type LayerLookKind = AdjustmentLayerLook["filter"];
+export const LAYER_LOOKS = LOOKS.filter(
+  (look): look is Extract<(typeof LOOKS)[number], { filter: LayerLookKind }> => look.filter !== "solid-color",
+);
 export const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
 
+export function newLook(kind: LayerLookKind): AdjustmentLayerLook;
+export function newLook(kind: LookKind): AdjustmentLook;
 export function newLook(kind: LookKind): AdjustmentLook {
   if (kind === "solid-color") return { filter: kind, color: SOLID_COLOR };
   if (kind === "levels") return { filter: "levels", levels: {} };

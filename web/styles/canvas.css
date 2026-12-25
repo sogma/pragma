@@ -65,9 +65,9 @@
   color-scheme: only light;
 }
 
-/* An adjustment or a gradient covers the canvas; a press goes to the layers
-   under it. */
-.canvas-box li:is([data-kind="adjustment"], [data-kind="gradient"]) {
+/* An adjustment, a gradient or a solid color covers the canvas; a press goes
+   to the layers under it. */
+.canvas-box li:is([data-kind="adjustment"], [data-kind="gradient"], [data-kind="solid"]) {
   pointer-events: none;
 }
 

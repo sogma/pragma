@@ -184,6 +184,25 @@ describe("a canvas's picture version", () => {
     ]);
   });
 
+  it("fills the canvas with a solid layer, clear parts included, apart from a picture cached without it", async () => {
+    await put("dot.png", await solid("#ff0000", 1, 1));
+    const blue = { kind: "solid", name: "Blue", opacity: 1, color: "#3366cc" } as const;
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [layer("dot.png"), blue]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const drawn = sharp(await canvasPicture(found, root, file, store));
+    const { data } = await drawn.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([[...data.subarray(0, 4)], [...data.subarray(-4)]]).toEqual([
+      [255, 0, 0, 255],
+      [51, 102, 204, 255],
+    ]);
+    const alone = await canvasAt(name, [{ ...blue, opacity: 0.5 }]);
+    const omitted = createHash("sha256").update(readFileSync(alone)).digest("hex").slice(0, 32);
+    expect((await findCanvas(root, name, alone))?.version).not.toBe(omitted);
+  });
+
   it("changes when the canvas does, and when an image it links does in another folder", async () => {
     await put("art/beach.png", await solid("#ff0000"));
     const file = await canvasAt("projects/poster.canvas.html", [layer("../art/beach.png")]);
@@ -375,7 +394,8 @@ describe("one layer of a canvas alone", () => {
   const red = [255, 0, 0, 255];
   const blue = [0, 0, 255, 255];
   const black = { filter: "solid-color", color: "#000000" } as const;
-  const dark: CanvasLayer = { kind: "adjustment", name: "Dark", opacity: 1, ...black };
+  const unlit = { filter: "brightness-contrast", brightness: 0, contrast: 100 } as const;
+  const dark: CanvasLayer = { kind: "adjustment", name: "Dark", opacity: 1, ...unlit };
 
   beforeEach(async () => {
     await put("red.png", await solid("#ff0000", 2, 2));
@@ -597,12 +617,10 @@ describe("a canvas's levels", () => {
 describe("a canvas's solid colors", () => {
   const look = { filter: "solid-color", color: "#3366cc" } as const;
 
-  it("keeps the alpha of a layer's pixels and leaves a clear backdrop clear", async () => {
+  it("keeps the alpha of a layer's own pixels", async () => {
     await put("art.png", await solid("#ff000080", 1, 1));
     const own = await pixel("poster.canvas.html", [layer("art.png", { adjustments: [look] })]);
     expect(own.data).toEqual([51, 102, 204, 128]);
-    const clear = await pixel("poster.canvas.html", [{ kind: "adjustment", name: "Blue", opacity: 1, ...look }]);
-    expect(clear.data).toEqual([0, 0, 0, 0]);
   });
 });
 
@@ -660,9 +678,17 @@ describe("cached pictures of adjustments", () => {
     expect(found.version).not.toBe(omitted);
   });
 
+  it("keeps a layer's own solid color separate from a picture cached by a reader that omits it", async () => {
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [layer("a.png", { adjustments: [{ filter: "solid-color", color: "#3366cc" }] })]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0adjust:1\0-").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+  });
+
   it.each([
     { filter: "levels", levels: {} },
-    { filter: "solid-color", color: "#3366cc" },
     { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } },
     { filter: "film", film: DEFAULT_FILM },
   ] as const)("keeps both kinds of $filter separate from pictures cached by a reader that omits them", async (look) => {

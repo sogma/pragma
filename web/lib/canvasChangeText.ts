@@ -116,7 +116,7 @@ function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidCh
   }
   if ("amount" in now && "amount" in was) return between(own ? label : "Amount", `${was.amount}%`, `${now.amount}%`);
   if (now.filter === "solid-color" && was.filter === "solid-color") {
-    return between(own ? label : "Color", was.color, now.color);
+    return between(label, was.color, now.color);
   }
   if (now.filter === "lut" && was.filter === "lut") {
     return between(label, was.lut ? lookLabel(was.lut) : "None", now.lut ? lookLabel(now.lut) : "None");

@@ -307,8 +307,14 @@ describe("what changed in a layer, in words", () => {
     [
       "another adjustment",
       { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "grayscale", amount: 30 },
-      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "solid-color", color: "#00ff00" },
-      ["Adjustment: Grayscale → Solid color"],
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "invert", amount: 100 },
+      ["Adjustment: Grayscale → Invert"],
+    ],
+    [
+      "a solid layer's color",
+      { id: "a", kind: "solid", name: "a", opacity: 1, color: "#000000" },
+      { id: "a", kind: "solid", name: "a", opacity: 1, color: "#3366cc" },
+      ["Color: #000000 → #3366cc"],
     ],
     [
       "a gradient's stops, each value apart",
