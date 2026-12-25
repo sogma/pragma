@@ -51,6 +51,7 @@ import {
   createCanvasPane,
 } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
@@ -226,6 +227,7 @@ function setup(
     showStats: memorySetting(false),
     painted,
     brushes,
+    wand: fakeWand(),
     shortcutFor: (command: string) =>
       ({
         "canvas.moveTool": "V",
@@ -5773,6 +5775,7 @@ describe("the Tools column", () => {
       "Move tool",
       "Rectangle marquee tool",
       "Lasso tool",
+      "Magic wand tool",
       "Brush tool",
       "Eraser tool",
       "Type tool",

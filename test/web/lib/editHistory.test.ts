@@ -94,6 +94,39 @@ describe("an edit history", () => {
     expect(edits.redo("")?.text).toBe("b, retitled");
   });
 
+  it("takes back a change to what is shown alone, in its place among the text's", () => {
+    const edits = opened("a");
+    press();
+    edits.viewed("none", "some");
+    edits.viewed("some", "more");
+    press();
+    edits.changed(step("a", "more"), step("b", "more"));
+    press();
+    edits.viewed("more", "none");
+
+    expect(edits.undo("none")).toEqual(step("b", "more"));
+    expect(edits.undo("more")).toEqual(step("a", "more"));
+    expect(edits.undo("more")).toEqual(step("a", "none"));
+    expect(edits.canUndo()).toBe(false);
+    expect(edits.redo("none")).toEqual(step("a", "more"));
+  });
+
+  it("gives the steps that hold a replaced text the new one", () => {
+    const edits = opened("a");
+    press();
+    edits.changed(step("a"), step("b"));
+    press();
+    edits.viewed("none", "some");
+    press();
+    edits.viewed("some", "more");
+    edits.undo("more");
+    edits.replaced("b, retitled");
+    expect(edits.redo("some")).toEqual(step("b, retitled", "more"));
+    expect(edits.undo("more")).toEqual(step("b, retitled", "some"));
+    expect(edits.undo("some")).toEqual(step("b, retitled", "none"));
+    expect(edits.undo("none")?.text).toBe("a");
+  });
+
   it("starts over at a change from a text it never recorded", () => {
     const edits = opened("a");
     press();

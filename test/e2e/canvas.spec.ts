@@ -1247,6 +1247,104 @@ test("fills the canvas along a drag with the Gradient tool, moves an end by its 
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("selects by color with the Magic wand, joins the Marquee and Lasso to it, steps back with Undo, and paints and masks inside it", async ({
+  page,
+  request,
+}) => {
+  const { root, folder } = await made(request);
+  // More pixels than the wand floods at once, so its edge is read apart.
+  const size = { width: 2000, height: 1500 };
+  const dots = '<circle cx="1000" cy="750" r="400" fill="#d02020"/><circle cx="1800" cy="200" r="100" fill="#d02020"/>';
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1500"><rect width="100%" height="100%" fill="#f0f0e8"/>${dots}</svg>`;
+  await put(root, `${folder}/art/dots.png`, await sharp(Buffer.from(drawing)).png().toBuffer());
+  const canvasPath = `${folder}/projects/dots.canvas.html`;
+  const layer = { name: "Dots", src: `/${folder}/art/dots.png`, x: 0, y: 0, ...size, opacity: 1 };
+  await put(root, canvasPath, newCanvasHtml({ ...size, layers: [layer] }, canvasPath));
+  await page.addInitScript(() => {
+    const brush = { size: 200, hardness: 100, opacity: 100, color: "#ffff00", pressure: false };
+    localStorage.setItem("pragma:canvas-brush", JSON.stringify(brush));
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / size.width;
+  const drag = async (...points: [number, number][]) => {
+    for (const [index, [x, y]] of points.entries()) {
+      await page.mouse.move(at.x + x * zoom, at.y + y * zoom, { steps: index ? 6 : 1 });
+      if (!index) await page.mouse.down();
+    }
+    await page.mouse.up();
+  };
+  // The pointer lands on whole screen pixels, a few of the canvas's each.
+  const selects = (width: number, height: number, off = 2 / zoom) =>
+    expect
+      .poll(async () => {
+        const [across, down] = (await readout.textContent())?.match(/^Selection (\d+) × (\d+)/)?.slice(1) ?? [];
+        return Math.max(Math.abs(Number(across) - width), Math.abs(Number(down) - height));
+      })
+      .toBeLessThanOrEqual(off);
+
+  await stage.focus();
+  await page.keyboard.press("w");
+  await expect(readout).toHaveText("Click to select · drag sideways to set the tolerance");
+  await expect(page.locator(".canvas-wand")).toBeVisible();
+  await drag([1000, 750]);
+  await selects(800, 800, 1);
+
+  await page.keyboard.press("m");
+  await page.keyboard.down("Shift");
+  await expect(readout).toHaveText("Drag to add to the selection");
+  await drag([1300, 700], [1900, 900]);
+  await page.keyboard.up("Shift");
+  await selects(1300, 800);
+  await page.keyboard.press("l");
+  await page.keyboard.down("Alt");
+  await drag([700, 300], [550, 300], [550, 1200], [700, 1200]);
+  await page.keyboard.up("Alt");
+  await selects(1200, 800);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await selects(800, 800, 1);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await selects(1200, 800);
+  expect(await text()).toBe(written);
+
+  // Taken away, the wand's, the Marquee's, and past them all.
+  const row = [650, 1000, 1600, 1950].map((x) => [x / size.width, 750 / size.height] as const);
+  const [red, pale, yellow]: Rgb[] = [
+    [208, 32, 32],
+    [240, 240, 232],
+    [255, 255, 0],
+  ];
+  await page.keyboard.press("b");
+  await drag([500, 750], [1980, 750]);
+  await expect.poll(text).toContain('data-name="Paint"');
+  expectNear(await asPng(request, canvasPath, row), [red, yellow, yellow, pale], "the PNG painted");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await selects(1200, 800);
+
+  await page.getByRole("button", { name: "Add mask" }).click();
+  await expect.poll(text).toContain("data-mask=");
+  await expect(page.locator(".editor-canvas .canvas-area-ants")).toBeHidden();
+  const masked = await (await request.get(pictureUrl(canvasPath))).body();
+  const black = await sharp(masked).flatten({ background: "#000000" }).toBuffer();
+  expectNear(await sample(black, row), [[0, 0, 0], red, pale, [0, 0, 0]], "the PNG masked");
+  await stage.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await selects(1200, 800);
+});
+
 test("paints a new layer with the Brush, takes part of it back with the Eraser, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
@@ -3679,6 +3777,11 @@ test("a generative fill covers a stroke just painted, takes a stroke itself, and
   await page.keyboard.press("ControlOrMeta+z");
   await expect(names).toHaveText(["Paint", "Dot", "Side"]);
   await expect.poll(files).toEqual([path.basename(paint)]);
+  // The area it was asked for is back with it, and takes a step of its own.
+  const ants = page.locator(".editor-canvas .canvas-area-ants");
+  await expect(ants).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(ants).toBeHidden();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toBe(written);
   await expect.poll(files).toEqual([]);

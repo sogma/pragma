@@ -4,7 +4,7 @@
 // comes through `CanvasFillView`, so the pane alone reads and writes the
 // document.
 import type { CanvasFillResponse } from "../src/protocol/api.ts";
-import { type AreaPoint, type AreaShape, areaBox } from "../src/protocol/canvasArea.ts";
+import { type AreaPoint, type AreaShape, areaBox, movedArea } from "../src/protocol/canvasArea.ts";
 import { dirnameOf } from "../src/protocol/rootedPath.ts";
 import { postCanvasFill, rawFileUrl } from "./core/apiClient.ts";
 import {
@@ -59,6 +59,8 @@ export interface FillLanding {
   replaces?: string;
   /** Selects it; else what is selected stays so. */
   select: boolean;
+  /** The area it was asked for, which its Undo step selects again. */
+  area?: AreaShape;
 }
 
 /** What a fill asks of the canvas pane. */
@@ -67,7 +69,7 @@ export interface CanvasFillView {
   shown(): string | undefined;
   /** Whether it takes an edit now. */
   canEdit(): boolean;
-  area: Pick<CanvasArea, "current" | "set" | "busy" | "pathOf">;
+  area: Pick<CanvasArea, "current" | "set" | "clear" | "busy" | "pathOf">;
   toStage(point: AreaPoint): AreaPoint;
   /** How far the canvas has moved all its layers since it was opened. */
   origin(): AreaPoint;
@@ -141,11 +143,6 @@ export function fillName(prompt: string): string {
   const cut = words.slice(0, NAME_LENGTH + 1);
   const end = cut.lastIndexOf(" ");
   return (end > 0 ? cut.slice(0, end) : cut.slice(0, NAME_LENGTH)).replace(/[\s,.;:–-]+$/, "");
-}
-
-function movedArea(shape: AreaShape, by: AreaPoint): AreaShape {
-  if (shape.kind !== "polygon") return { ...shape, x: shape.x + by.x, y: shape.y + by.y };
-  return { ...shape, points: shape.points.map(({ x, y }) => ({ x: x + by.x, y: y + by.y })) };
 }
 
 function pictureFile(data: string): File {
@@ -384,7 +381,7 @@ export function createCanvasFill(
     const id = fills.start(target, asked, (signal) => send(target, asked, signal).finally(() => work.end()));
     subject = { kind: "fill", id };
     error = undefined;
-    view.area.set(undefined);
+    view.area.clear();
     update();
   }
 
@@ -428,6 +425,7 @@ export function createCanvasFill(
     const { id, ask } = fill;
     const { made } = fill.state;
     const by = since(ask.origin);
+    const followed = subject?.kind === "fill" && subject.id === id;
     landing = true;
     try {
       const added = await view.land({
@@ -437,7 +435,8 @@ export function createCanvasFill(
         place: { ...made.place, x: made.place.x + by.x, y: made.place.y + by.y },
         above: ask.above,
         replaces: ask.replaces,
-        select: subject?.kind === "fill" && subject.id === id,
+        select: followed,
+        ...(followed && ask.replaces === undefined && { area: movedArea(ask.area, by) }),
       });
       if (added) fills.settle(id, { stage: "added", ...added });
     } catch (failure) {

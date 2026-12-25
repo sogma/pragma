@@ -83,6 +83,17 @@ const fillRequest: z.ZodType<CanvasFillRequestBody> = z.object({
         .min(3)
         .max(20_000),
     }),
+    z.object({
+      kind: z.literal("outlines"),
+      outlines: z
+        .array(
+          z
+            .array(place)
+            .min(6)
+            .refine(({ length }) => length % 2 === 0),
+        )
+        .min(1),
+    }),
   ]),
   above: z.array(z.number().int().nonnegative()).min(1).max(64),
   prompt: z.string().trim().min(1).max(20_000),

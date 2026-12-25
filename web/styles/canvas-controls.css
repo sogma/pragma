@@ -23,7 +23,7 @@
   }
 }
 
-/* Its sections, the picked brush's and the layer's settings. */
+/* Its sections, the picked tool's and the layer's settings. */
 .canvas-controls > * {
   display: flex;
   flex-direction: column;

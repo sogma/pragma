@@ -331,11 +331,12 @@
   left: 12px;
 }
 
-/* The Marquee, Lasso, Shape and Gradient tools aim at a point, the Type tool
+/* The selection, Brush, Shape and Gradient tools aim at a point, the Type tool
    places text and the Hand tool drags the view. */
 .canvas-stage:is(
   [data-tool="marquee"],
   [data-tool="lasso"],
+  [data-tool="wand"],
   [data-tool="brush"],
   [data-tool="eraser"],
   [data-tool="shape"],

@@ -1,0 +1,471 @@
+// @vitest-environment jsdom
+// Areas selected on an open canvas: what Undo takes back, what the Magic wand
+// reads and takes, and its settings in the Controls tab.
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { CanvasFileResponse } from "../../../../src/protocol/api.ts";
+import {
+  type CanvasImageLayer,
+  type CanvasLayer,
+  newCanvasHtml,
+  parseCanvasFile,
+} from "../../../../src/protocol/canvasFile.ts";
+import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
+import { createLinksList } from "../../../../web/view/linksList.ts";
+import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeCanvasFill } from "../../support/canvasFill.ts";
+import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
+import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
+import { fakeFileWork } from "../../support/fakeFileWork.ts";
+import { testMetadataProperties } from "../../support/metadataProperties.ts";
+
+vi.mock("../../../../web/lib/panZoom.ts", () => ({
+  createPanZoom: () => ({
+    setViewport: vi.fn(async () => true),
+    scaleTo: vi.fn(async () => true),
+    panAnywhere: vi.fn(),
+    destroy: vi.fn(),
+  }),
+}));
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const PATH = "poster.canvas.html";
+const image = (name: string, over: Partial<CanvasImageLayer> = {}): CanvasImageLayer => ({
+  ...{ name, src: `art/${name}.png`, x: 0, y: 0, width: 400, height: 300, opacity: 1 },
+  ...over,
+});
+const page = (layers: CanvasLayer[], infinite = false) =>
+  newCanvasHtml({ width: 400, height: 300, layers, ...(infinite && { infinite: true as const }) }, PATH);
+const SHIFT = { shiftKey: true };
+
+async function setup(content = page([image("grade"), image("sky")])) {
+  const look = (srcs: readonly string[]) => ({
+    images: Object.fromEntries(
+      srcs.map((src) => [src, { path: src, version: "1", size: { width: 400, height: 300 } }] as const),
+    ),
+    fonts: {},
+    luts: {},
+  });
+  const file: CanvasFileResponse = {
+    ...{ kind: "canvas", path: PATH, revision: "r1", content },
+    ...look([...content.matchAll(/data-src="([^"]+)"/g)].map(([, src]) => src)),
+  };
+  const wand = fakeWand();
+  const { deps: fill, request, answer } = fakeCanvasFill();
+  let saved = content;
+  let revision = 1;
+  const deps = {
+    loadFile: vi.fn(async () => file),
+    importImage: vi.fn(),
+    writeImport: vi.fn(),
+    fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
+    noteRevision: vi.fn(),
+    settledRevision: vi.fn((): string | undefined => `r${revision}`),
+    scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((_path, html) => {
+      saved = html;
+      revision++;
+    }),
+    pendingContent: vi.fn((): string | undefined => undefined),
+    flush: vi.fn(async () => true),
+    flushAll: vi.fn(async () => true),
+    dialog: () => ({}) as never,
+    reviews: { owner: () => undefined, thread: () => undefined, subscribe: () => () => {} } as never,
+    contextMenu: fakeContextMenu(),
+    openPath: vi.fn(),
+    createLinksList,
+    describe: vi.fn(async () => undefined),
+    treeOrder: (paths: readonly string[]) => [...paths],
+    readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
+    focusedDocumentPane: () => undefined,
+    pickImage: vi.fn(),
+    pickFont: vi.fn(),
+    fill,
+    fetchFonts: vi.fn(async () => ({ families: [] })),
+    fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
+    fetchPicture: vi.fn(async (_path: string, _revision?: string) => new Blob()),
+    readLut: vi.fn(async () => ({ problem: "none" })),
+    upload: vi.fn(async () => undefined),
+    download: vi.fn(),
+    lastSize: { get: () => ({ width: 400, height: 300 }), set: vi.fn() },
+    canvasMode: () => ({
+      mode: { get: () => undefined, set: vi.fn(), subscribe: () => () => undefined },
+      read: Promise.resolve(),
+    }),
+    views: memoryViews().views,
+    managePresets: vi.fn(),
+    metadataProperties: testMetadataProperties(),
+    toolsColumn: memorySetting(false),
+    painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
+    wand,
+    brushes: {
+      brush: memorySetting({ ...BRUSH_DEFAULTS }),
+      eraser: memorySetting({ ...ERASER_DEFAULTS }),
+      penPressure: memorySetting(false),
+    },
+    showStats: memorySetting(false),
+    shortcutFor: () => undefined,
+  } satisfies CanvasPaneDeps;
+  const group = {
+    element: document.createElement("div"),
+    reportReadout: vi.fn(),
+    announce: vi.fn(),
+    rendered: vi.fn(),
+    showControls: vi.fn(),
+    fileWork: fakeFileWork(),
+  };
+  const pane = createCanvasPane(group, deps);
+  onTestFinished(() => pane.dispose());
+  document.body.replaceChildren(pane.element, pane.controls as HTMLElement);
+  await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
+
+  const find = <T extends Element>(selector: string) => document.querySelector<T>(selector);
+  const stage = find<HTMLElement>(".canvas-stage") as HTMLElement;
+  // The canvas lies at the window's corner at 100%, so its pixels are the
+  // pointer's.
+  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
+    new PointerEvent(type, { button: 0, bubbles: true, clientX: x, clientY: y, ...more });
+  const press = (x: number, y: number, more?: PointerEventInit) => {
+    stage.dispatchEvent(at("pointerdown", x, y, more));
+    stage.focus();
+  };
+  const move = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointermove", x, y, more));
+  const lift = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointerup", x, y, more));
+  const marquee = (from: [number, number], to: [number, number], more?: PointerEventInit) => {
+    pane.pickTool("marquee");
+    press(...from, more);
+    move(...to, more);
+    lift(...to, more);
+  };
+  const said = () => group.reportReadout.mock.calls.at(-1)?.[0] as string;
+  // What the status bar says is selected.
+  const size = () => {
+    pane.pickTool("move");
+    return pane.hasArea() ? said().split(" · ")[0] : undefined;
+  };
+  // A click of the wand, until it has its answer.
+  const click = async (x: number, y: number, more?: PointerEventInit) => {
+    pane.pickTool("wand");
+    const { length } = wand.taken;
+    press(x, y, more);
+    lift(x, y, more);
+    await vi.waitFor(() => expect(wand.taken).toHaveLength(length + 1));
+    await Promise.resolve();
+  };
+  const box = () => {
+    const path = find(".canvas-area-ants")?.getAttribute("d") ?? "";
+    const numbers = [...path.matchAll(/([\d.-]+) ([\d.-]+)/g)].map(([, x, y]) => [Number(x) - 0.5, Number(y) - 0.5]);
+    const [xs, ys] = [numbers.map(([x]) => x), numbers.map(([, y]) => y)];
+    return numbers.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : undefined;
+  };
+  const opacity = (value: number) => {
+    const field = find<HTMLInputElement>(".canvas-strip-opacity input") as HTMLInputElement;
+    field.value = String(value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    stage.focus();
+  };
+  return {
+    ...{ pane, deps, group, wand, request, answer, find, stage, press, move, lift, marquee, said, size, click, box },
+    ...{ opacity, layers: () => parseCanvasFile(saved)?.layers ?? [] },
+  };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("Undo over selections", () => {
+  it("takes back each area in turn with the layers' own changes, and Redo brings them back", async () => {
+    const { pane, marquee, size, opacity, layers, deps } = await setup();
+    marquee([10, 10], [60, 50]);
+    opacity(40);
+    expect(layers()[0]).toMatchObject({ opacity: 0.4 });
+    marquee([60, 10], [100, 50], SHIFT);
+    expect(size()).toBe("Selection 90 × 40");
+    const saves = deps.scheduleSave.mock.calls.length;
+
+    pane.keyEdit("undo");
+    expect(size()).toBe("Selection 50 × 40");
+    // An area is no part of the file.
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(saves);
+    pane.keyEdit("undo");
+    expect(size()).toBe("Selection 50 × 40");
+    expect(layers()[0]).toMatchObject({ opacity: 1 });
+    pane.keyEdit("undo");
+    expect(size()).toBeUndefined();
+    expect(pane.canKeyEdit("undo")).toBe(false);
+
+    for (let step = 0; step < 3; step++) pane.keyEdit("redo");
+    expect(size()).toBe("Selection 90 × 40");
+    expect(layers()[0]).toMatchObject({ opacity: 0.4 });
+  });
+
+  it("brings back an area cleared by a click, by Deselect or by Escape", async () => {
+    const { pane, marquee, press, lift, size } = await setup();
+    marquee([10, 10], [60, 50]);
+    const clears = [
+      () => {
+        pane.pickTool("marquee");
+        press(200, 200);
+        lift(200, 200);
+      },
+      () => pane.clearArea(),
+      () => pane.dismissTransient?.(),
+    ];
+    for (const clear of clears) {
+      clear();
+      expect(pane.hasArea()).toBe(false);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+      pane.keyEdit("undo");
+      expect(size()).toBe("Selection 50 × 40");
+    }
+  });
+
+  it("drops what is being drawn first, the area before it kept", async () => {
+    const { pane, marquee, press, move, lift, size } = await setup();
+    marquee([10, 10], [60, 50]);
+    pane.pickTool("lasso", "polygon");
+    press(100, 100);
+    move(150, 100);
+    lift(150, 100);
+    expect(pane.canKeyEdit("undo")).toBe(true);
+    pane.keyEdit("undo");
+    expect(size()).toBe("Selection 50 × 40");
+    pane.keyEdit("undo");
+    expect(size()).toBeUndefined();
+  });
+
+  it("brings a fill's area back, and counts one given back by a failed fill once", async () => {
+    const { pane, marquee, find, stage, size, request, answer } = await setup();
+    marquee([80, 60], [170, 130]);
+    find<HTMLElement>(".canvas-fill-button")?.click();
+    const prompt = find<HTMLTextAreaElement>(".canvas-fill-prompt") as HTMLTextAreaElement;
+    prompt.value = "A caravan";
+    prompt.dispatchEvent(new Event("input", { bubbles: true }));
+    find<HTMLElement>(".canvas-fill-ask")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    find<HTMLElement>(".canvas-fill-ask")?.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    expect(pane.hasArea()).toBe(false);
+    stage.focus();
+    answer().reject(new Error("No."));
+    await vi.waitFor(() => expect(pane.hasArea()).toBe(true));
+    expect(size()).toBe("Selection 90 × 70");
+    pane.keyEdit("undo");
+    expect(pane.hasArea()).toBe(false);
+  });
+
+  it("keeps an area over the layers as an infinite canvas moves them all", async () => {
+    const { pane, marquee, press, move, lift, box, layers, stage } = await setup(
+      page([image("dot", { width: 40, height: 40 }), image("sky", { x: 100, y: 100, width: 200, height: 100 })], true),
+    );
+    expect(layers()[0]).toMatchObject({ x: 0, y: 0 });
+    marquee([110, 120], [160, 150]);
+    expect(box()).toEqual([110, 120, 160, 150]);
+    pane.pickTool("move");
+    stage
+      .querySelector("li")
+      ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true, clientX: 10, clientY: 10 }));
+    move(-20, -10);
+    lift(-20, -10);
+    // Every layer moved by 30 and 20, the dot back to the corner.
+    expect(layers()).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 130, y: 120 },
+    ]);
+    expect(box()).toEqual([140, 140, 190, 170]);
+    pane.pickTool("marquee");
+    press(300, 40, SHIFT);
+    pane.keyEdit("undo");
+    expect(pane.hasArea()).toBe(true);
+    pane.keyEdit("undo");
+    expect(layers()[1]).toMatchObject({ x: 100, y: 100 });
+    expect(box()).toEqual([110, 120, 160, 150]);
+  });
+});
+
+describe("the Magic wand", () => {
+  it("reads the canvas as saved, once for each version, and selects what it finds", async () => {
+    const { click, wand, deps, size, box, opacity } = await setup();
+    await click(100, 80);
+    expect(box()).toEqual([80, 60, 120, 100]);
+    await click(200, 80);
+    expect(size()).toBe("Selection 40 × 40");
+    expect(wand.reads).toEqual([`${PATH}\nr1`]);
+    expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
+
+    opacity(50);
+    await click(200, 80);
+    expect(wand.reads.at(-1)).toBe(`${PATH}\nr2`);
+  });
+
+  it("joins what the other tools selected, and they join it", async () => {
+    const { click, marquee, wand, box, pane } = await setup();
+    marquee([80, 60], [100, 100]);
+    await click(120, 80, SHIFT);
+    expect(wand.presses.at(-1)).toMatchObject({ at: { x: 120, y: 80 }, takes: false, parts: [{}] });
+    expect(box()).toEqual([80, 60, 140, 100]);
+    marquee([80, 60], [110, 100], { altKey: true });
+    expect(box()).toEqual([110, 60, 140, 100]);
+    pane.keyEdit("undo");
+    pane.keyEdit("undo");
+    expect(box()).toEqual([80, 60, 100, 100]);
+  });
+
+  it("follows a drag sideways with the tolerance, said beside the pointer", async () => {
+    const { pane, press, move, lift, wand, box, find, size } = await setup();
+    pane.pickTool("wand");
+    const tip = find<HTMLElement>(".canvas-wand-tip") as HTMLElement;
+    press(100, 80);
+    move(102, 80);
+    expect(tip.hidden).toBe(true);
+    move(120, 90);
+    expect([tip.hidden, tip.textContent]).toEqual([false, "Tolerance 50"]);
+    await vi.waitFor(() => expect(box()).toEqual([75, 55, 125, 105]));
+    expect(wand.settings.get().tolerance).toBe(50);
+    lift(120, 90);
+    expect(tip.hidden).toBe(true);
+    await vi.waitFor(() => expect(wand.taken).toEqual([{ tolerance: 50, connected: true }]));
+    expect(size()).toBe("Selection 50 × 50");
+    pane.keyEdit("undo");
+    expect(size()).toBeUndefined();
+  });
+
+  it("drops a press on Escape or Undo, the selection and the tolerance as they were", async () => {
+    const { pane, marquee, press, move, lift, wand, box, size } = await setup();
+    marquee([10, 10], [60, 50]);
+    for (const drop of [() => pane.dismissTransient?.(), () => pane.keyEdit("undo")]) {
+      pane.pickTool("wand");
+      press(100, 80);
+      move(140, 80);
+      await vi.waitFor(() => expect(box()).toEqual([70, 50, 130, 110]));
+      drop();
+      lift(140, 80);
+      await vi.waitFor(() => expect(wand.settings.get().tolerance).toBe(40));
+      expect(size()).toBe("Selection 50 × 40");
+    }
+    expect(wand.taken).toEqual([]);
+  });
+
+  it("lets each press join what the one before it left, however fast they come", async () => {
+    const { pane, press, lift, wand, box } = await setup();
+    const release = wand.hold();
+    pane.pickTool("wand");
+    press(100, 80);
+    lift(100, 80);
+    press(130, 80, SHIFT);
+    lift(130, 80, SHIFT);
+    expect(pane.hasArea()).toBe(false);
+    release();
+    await vi.waitFor(() => expect(wand.taken).toHaveLength(2));
+    await vi.waitFor(() => expect(box()).toEqual([80, 60, 150, 100]));
+    pane.keyEdit("undo");
+    expect(box()).toEqual([80, 60, 120, 100]);
+  });
+
+  it("takes what was pressed, where an infinite canvas has moved its layers since", async () => {
+    const corner = image("corner", { width: 100, height: 100 });
+    const { pane, wand, stage, press, lift, box, layers } = await setup(
+      page([corner, image("sky", { x: 100, y: 50, width: 200, height: 100 })], true),
+    );
+    pane.pickTool("wand");
+    const release = wand.hold();
+    press(200, 120);
+    lift(200, 120);
+    await vi.waitFor(() => expect(wand.reads).toHaveLength(1));
+    stage.focus();
+    // The canvas now starts at the sky, 100 right and 50 down of before.
+    pane.keyEdit("delete");
+    expect(layers()).toMatchObject([{ name: "sky", x: 0, y: 0 }]);
+    release();
+    await vi.waitFor(() => expect(wand.taken).toHaveLength(1));
+    await vi.waitFor(() => expect(box()).toEqual([80, 50, 120, 90]));
+  });
+
+  it("takes the last press again as its settings change, with no Undo step", async () => {
+    const { click, wand, box, find, pane, size, marquee } = await setup();
+    marquee([10, 10], [60, 50]);
+    await click(200, 80, SHIFT);
+    const slider = find<HTMLInputElement>(".canvas-wand input[type=range]") as HTMLInputElement;
+    slider.value = "60";
+    slider.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(box()).toEqual([10, 10, 230, 110]));
+    slider.dispatchEvent(new Event("change"));
+    find<HTMLElement>('.canvas-wand [role="switch"]')?.click();
+    await vi.waitFor(() => expect(wand.taken.at(-1)).toEqual({ tolerance: 60, connected: false }));
+    expect(wand.presses.at(-1)).toMatchObject({ at: { x: 200, y: 80 }, parts: [{}] });
+    await Promise.resolve();
+    expect(size()).toBe("Selection 220 × 100");
+    pane.keyEdit("undo");
+    expect(size()).toBe("Selection 50 × 40");
+  });
+
+  it("takes a canvas with no layers whole, reading nothing", async () => {
+    const { pane, press, lift, wand, size, deps } = await setup(page([]));
+    pane.pickTool("wand");
+    press(100, 80);
+    lift(100, 80);
+    await vi.waitFor(() => expect(pane.hasArea()).toBe(true));
+    expect(size()).toBe("Selection 400 × 300");
+    expect(wand.reads).toEqual([]);
+    expect(deps.fetchPicture).not.toHaveBeenCalled();
+  });
+
+  it("deselects past the canvas's edge, unless the press would join", async () => {
+    const { pane, press, lift, marquee, wand } = await setup();
+    marquee([10, 10], [60, 50]);
+    pane.pickTool("wand");
+    press(500, 80, SHIFT);
+    lift(500, 80, SHIFT);
+    press(500, 80);
+    expect(pane.hasArea()).toBe(true);
+    lift(500, 80);
+    await vi.waitFor(() => expect(pane.hasArea()).toBe(false));
+    expect(wand.presses).toEqual([]);
+  });
+
+  it("reads ahead as it is picked and once an edit rests", async () => {
+    const { pane, wand, opacity } = await setup();
+    pane.pickTool("wand");
+    await vi.waitFor(() => expect(wand.reads).toEqual([`${PATH}\nr1`]));
+    opacity(50);
+    expect(wand.reads).toHaveLength(1);
+    await vi.waitFor(() => expect(wand.reads).toHaveLength(2), { timeout: 2000 });
+  });
+
+  it("says so while it waits for the canvas, and when it can't be read", async () => {
+    const { pane, press, lift, said, group, deps, wand } = await setup();
+    pane.pickTool("wand");
+    expect(said()).toBe("Click to select · drag sideways to set the tolerance");
+    await vi.waitFor(() => expect(wand.reads).toHaveLength(1));
+    const release = wand.hold();
+    press(100, 80);
+    lift(100, 80);
+    await vi.waitFor(() => expect(said()).toBe("Reading the canvas…"));
+    release();
+    await vi.waitFor(() => expect(pane.hasArea()).toBe(true));
+    expect(said()).toMatch(/^Selection/);
+
+    deps.flush.mockResolvedValue(false);
+    press(200, 80);
+    lift(200, 80);
+    await vi.waitFor(() =>
+      expect(group.announce).toHaveBeenCalledWith("The wand couldn't read the canvas. Try again."),
+    );
+    expect(pane.hasArea()).toBe(true);
+  });
+
+  it("has its settings in the Controls tab only while it is picked", async () => {
+    const { pane, find } = await setup();
+    expect(find(".canvas-wand-section")).toBeNull();
+    pane.pickTool("wand");
+    const section = find(".canvas-wand-section");
+    expect(section?.nextElementSibling?.className).toBe("canvas-layer-settings");
+    expect(section?.querySelector(".section-label")?.textContent).toBe("Magic wand");
+    pane.pickTool("move");
+    expect(find(".canvas-wand-section")).toBeNull();
+  });
+});

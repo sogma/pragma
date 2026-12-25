@@ -134,8 +134,9 @@ import {
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import { movedSelection, onePart, type SelectedArea } from "../../lib/areaParts.ts";
 import { type EraserSettings, feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
-import { createCanvasArea } from "../../lib/canvasArea.ts";
+import { type AreaTool, createCanvasArea } from "../../lib/canvasArea.ts";
 import {
   type BrushPanelDeps,
   createBrushPanel,
@@ -198,6 +199,7 @@ import {
   createCanvasToolColumn,
   TOGGLE_TOOLS,
 } from "../../lib/canvasTools.ts";
+import { type CanvasWandDeps, createCanvasWand } from "../../lib/canvasWand.ts";
 import { readableTextColor } from "../../lib/color.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
@@ -262,6 +264,7 @@ import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbar
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
+import { createWandReader } from "../../lib/wandReader.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { LayerSpot } from "../../services/canvasFills.ts";
@@ -292,6 +295,7 @@ import {
   canvasEraser,
   canvasFillModel,
   canvasToolsColumn,
+  canvasWand,
   lastCanvasSize,
   penPressure,
   type Setting,
@@ -320,7 +324,7 @@ const ROTATE_HANDLE_CLEARANCE = 10;
 const SELECTION_NAME_ROOM = 40;
 
 // Which of the Controls tab's sections are open, held across canvases.
-const sections = { settings: true, brush: true };
+const sections = { settings: true, brush: true, wand: true };
 
 // What the settings' heading calls each kind of layer.
 const LAYER_TYPES = {
@@ -658,6 +662,8 @@ export interface CanvasPaneDeps {
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
   brushes: BrushPanelDeps;
+  /** How the Magic wand is set, in every group, and what reads its picture. */
+  wand: CanvasWandDeps;
   /** A command's chord as a user reads it, for a tooltip. */
   shortcutFor(command: string): string | undefined;
 }
@@ -928,6 +934,7 @@ export function canvasPane(
         showStats,
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
+        wand: { settings: canvasWand, reader: createWandReader },
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
@@ -964,6 +971,7 @@ interface ShownEdit {
   selected: LayerPath | undefined;
   onMask: boolean;
   origin: { x: number; y: number };
+  area: SelectedArea | undefined;
 }
 
 export function createCanvasPane(
@@ -1045,7 +1053,12 @@ export function createCanvasPane(
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
-  const shownNow = (): ShownEdit => ({ selected, onMask: currentMask() !== undefined, origin });
+  const shownNow = (): ShownEdit => ({
+    selected,
+    onMask: currentMask() !== undefined,
+    origin,
+    area: area.selected(),
+  });
   const properties = deps.metadataProperties();
   // The types the open canvas's context gives its metadata's keys.
   let types: MetadataTypes | undefined;
@@ -1126,15 +1139,34 @@ export function createCanvasPane(
     toStage: stagePoint,
     zoom: () => view.zoom,
     bounds: () => (isInfinite() ? undefined : canvasSize()),
+    waiting: waitingTool,
     changed() {
       drawReadout();
       fill.update();
+      toolColumn.straighten(area.straight());
     },
-    hearsAlt: lassoWaits,
-    altHeld: (held) => toolColumn.straighten(held),
+    kept(was) {
+      history.viewed({ ...shownNow(), area: was }, shownNow());
+    },
   });
+  const wand = createCanvasWand(
+    {
+      area,
+      begin: () => history.begin(),
+      shown: () => (parsed && !standIn ? path : undefined),
+      size: canvasSize,
+      hasLayers: () => layers.length > 0,
+      toCanvas: canvasPoint,
+      origin: () => origin,
+      save: savedRevision,
+      picture: (from, revision) => deps.fetchPicture(from, revision),
+      announce: (text) => void group.announce(text),
+      changed: () => drawReadout(),
+    },
+    deps.wand,
+  );
   const ring = createBrushRing();
-  stage.append(viewport, area.element, ring.element);
+  stage.append(viewport, area.element, ring.element, wand.tip);
   const toolColumn = createCanvasToolColumn({
     contextMenu: deps.contextMenu,
     shortcutFor: deps.shortcutFor,
@@ -2352,6 +2384,7 @@ export function createCanvasPane(
       typingAtPress = editing !== undefined;
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
+      else if (tools.tool === "wand") wand.press(event);
       else if (isPaintTool(tools.tool)) paint(event, tools.tool);
       else if (tools.tool === "shape") drawShape(event);
       else if (tools.tool === "gradient") drawGradient(event);
@@ -2508,7 +2541,7 @@ export function createCanvasPane(
 
   function dropDrawing(): void {
     dropDrawn?.();
-    if (area.drawing()) area.clear();
+    area.leave();
   }
 
   // Follows a press that draws until it lets go, or is dropped. `show` hears
@@ -3703,9 +3736,11 @@ export function createCanvasPane(
     return format.writeCanvasMetadata(read, parsed.metadata, path);
   }
 
-  // Keeps the layers where they are on screen as every one moves by `shift`.
+  // Keeps the layers, and the area selected over them, where they are on
+  // screen as every one moves by `shift`.
   function panBy(shift: { x: number; y: number }): void {
     origin = { x: origin.x + shift.x, y: origin.y + shift.y };
+    area.move(shift);
     const kept = { ...view, x: view.x - shift.x * view.zoom, y: view.y - shift.y * view.zoom };
     if (fitted) fittedView = kept;
     void panZoom.setViewport(kept);
@@ -3713,10 +3748,15 @@ export function createCanvasPane(
   }
 
   // An Undo or Redo writes the step's text back as it was, and shows what
-  // the canvas showed then: the selection, or Canvas settings.
+  // the canvas showed then: the selection, or Canvas settings. One that only
+  // selected an area gives back the area alone.
   function restore(step: EditStep<ShownEdit>): void {
     if (!format || !path) return;
     const text = withMetadataNow(step.text);
+    if (text === parsed?.html) {
+      area.set(areaOf(step));
+      return;
+    }
     const read = format.parseCanvasFile(text);
     if (!read) return;
     const was = layers;
@@ -3731,6 +3771,7 @@ export function createCanvasPane(
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
     }
+    area.set(shown.area);
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
@@ -3739,6 +3780,17 @@ export function createCanvasPane(
     // A step can bring back a link the files looked up don't hold, which
     // would show as missing till the next look.
     if (unlooked()) void refreshImages();
+  }
+
+  // A step's area, over the layers as they lie now.
+  function areaOf({ view: { area: was, origin: then } }: EditStep<ShownEdit>): SelectedArea | undefined {
+    return was && movedSelection(was, { x: origin.x - then.x, y: origin.y - then.y });
+  }
+
+  // Whether a step changes nothing on the canvas: an area a fill gave back is
+  // selected again without one.
+  function changesNothing(step: EditStep<ShownEdit>): boolean {
+    return withMetadataNow(step.text) === parsed?.html && areaOf(step)?.shape === area.current();
   }
 
   function unlooked(): boolean {
@@ -3764,14 +3816,18 @@ export function createCanvasPane(
       return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
     }
     if (![element, layersPart, layersActions, controlsPart].some((part) => part.contains(focused))) return false;
-    return edit === "undo" ? history.canUndo() : history.canRedo();
+    return edit === "undo" ? history.canUndo() || area.busy() : history.canRedo();
   }
 
   function keyEdit(edit: CanvasKeyEdit): void {
     if (!canKeyEdit(edit)) return;
-    // The stroke under way is the step to take back.
+    // The stroke or the area under way is the step to take back.
     if (stroking) {
       dropDrawing();
+      return;
+    }
+    if (edit !== "delete" && area.busy()) {
+      area.clear();
       return;
     }
     if (edit === "delete") {
@@ -3780,7 +3836,9 @@ export function createCanvasPane(
       else if (selected) deleteLayer(selected);
       return;
     }
-    const step = edit === "undo" ? history.undo(shownNow()) : history.redo(shownNow());
+    const take = () => (edit === "undo" ? history.undo(shownNow()) : history.redo(shownNow()));
+    let step = take();
+    while (step && changesNothing(step)) step = take();
     if (step) restore(step);
   }
 
@@ -4141,7 +4199,16 @@ export function createCanvasPane(
 
   // A finished fill's layer and its mask, in one Undo step of their own. The
   // layer it replaces is hidden under it, so an earlier try is never lost.
-  async function landFill({ picture, mask, name, place, above: spot, replaces, select: picks }: FillLanding) {
+  async function landFill({
+    picture,
+    mask,
+    name,
+    place,
+    above: spot,
+    replaces,
+    select: picks,
+    area: asked,
+  }: FillLanding) {
     const opened = path;
     if (!opened || dropDrawn || dragging || editing) return undefined;
     // One that can't be read is left out: the layer is whole without it.
@@ -4163,6 +4230,8 @@ export function createCanvasPane(
       },
       (apply) => {
         history.begin();
+        // Opens the step the layer joins, so one Undo gives the area back too.
+        if (asked && !area.selected()) history.viewed({ ...shownNow(), area: onePart(asked) }, shownNow());
         if (selected) selected = afterInsertion(selected, at);
         if (selectedPart) selectedPart = { ...selectedPart, at: afterInsertion(selectedPart.at, at) };
         if (maskPicked) maskPicked = afterInsertion(maskPicked, at);
@@ -4340,15 +4409,18 @@ export function createCanvasPane(
   settingsHead.append(settingsToggle, showButton, removeEffectButton, settingsType, settingsEye);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
-  // The picked brush's own, above the layer's settings: those are long
-  // enough to push it out of view. In the panel only while one is picked, as
-  // its Size and Opacity share their names with the layer's.
+  // The picked brush's or wand's own, above the layer's settings: those are
+  // long enough to push it out of view. In the panel only while one is picked,
+  // as a brush's Size and Opacity share their names with the layer's.
   const brushPart = el("div", "canvas-brush-section");
   const brushLabel = el("span", "section-label", "Brush");
   const brushToggle = sectionToggle(brushLabel, "brush");
   const brushPanel = createBrushPanel(deps.brushes);
   brushPart.append(brushToggle, brushPanel.element);
   controlsPart.append(settings);
+  const wandPart = el("div", "canvas-wand-section");
+  const wandToggle = sectionToggle(el("span", "section-label", "Magic wand"), "wand");
+  wandPart.append(wandToggle, wand.element);
 
   function sectionToggle(label: HTMLElement, which: keyof typeof sections): HTMLButtonElement {
     const toggle = el("button", "canvas-section-toggle");
@@ -4370,6 +4442,8 @@ export function createCanvasPane(
     settingsBody.hidden = !sections.settings;
     brushToggle.setAttribute("aria-expanded", String(sections.brush));
     brushPanel.element.hidden = !sections.brush;
+    wandToggle.setAttribute("aria-expanded", String(sections.wand));
+    wand.element.hidden = !sections.wand;
   }
 
   function drawBrush(): void {
@@ -4380,6 +4454,9 @@ export function createCanvasPane(
       brushLabel.textContent = tool === "brush" ? "Brush" : "Eraser";
       brushPanel.show(tool, canEdit(), currentMask() !== undefined);
     }
+    if (!parsed || tool !== "wand") wandPart.remove();
+    else if (!wandPart.parentNode) settings.before(wandPart);
+    wand.pick(parsed !== undefined && tool === "wand");
     applySections();
     drawRing();
   }
@@ -7171,13 +7248,15 @@ export function createCanvasPane(
     return stage.contains(focused) || toolColumn.element.contains(focused);
   }
 
-  // The Lasso is picked and the next press on the stage is its own. Picked in
-  // the column, it leaves the keyboard elsewhere, so the pointer over the
-  // stage counts too, unless text is being typed.
-  function lassoWaits(): boolean {
-    if (!parsed || tools.tool !== "lasso" || tools.lasso !== "freehand") return false;
+  // The selection tool picked, while the next press on the stage is its own.
+  // Picked in the column, it leaves the keyboard elsewhere, so the pointer over
+  // the stage counts too, unless text is being typed.
+  function waitingTool(): AreaTool | "wand" | undefined {
+    const { tool } = tools;
+    if (!parsed || (tool !== "marquee" && tool !== "lasso" && tool !== "wand")) return undefined;
     const focused = document.activeElement;
-    return holdsToolKeys() || (stage.matches(":hover") && !(focused && takesTyping(focused)));
+    if (!holdsToolKeys() && !(stage.matches(":hover") && !(focused && takesTyping(focused)))) return undefined;
+    return tool === "wand" ? tool : tools[tool];
   }
 
   // The Type tool's click: on a text layer it types there, elsewhere it
@@ -7210,17 +7289,9 @@ export function createCanvasPane(
     }
     const { width, height } = canvasSize();
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
-    const outline = area.outline();
-    if (outline) {
-      const alt = currentPlatform() === "mac" ? "Option" : "Alt";
-      group.reportReadout(
-        {
-          freehand: `Hold ${alt} for straight sides`,
-          straight: `Let go of ${alt} to go on freehand`,
-          held: `Click to add a point · let go of ${alt} to close`,
-          polygon: "Click to add a point · click the first point or double-click to close",
-        }[outline],
-      );
+    const next = wand.reading() ? "Reading the canvas…" : area.hint(currentPlatform() === "mac" ? "Option" : "Alt");
+    if (next) {
+      group.reportReadout(next);
       return;
     }
     const picked = area.size();
@@ -7230,6 +7301,10 @@ export function createCanvasPane(
     }
     if (drawingShape) {
       group.reportReadout(`${drawingShape.width} × ${drawingShape.height}`);
+      return;
+    }
+    if (tools.tool === "wand") {
+      group.reportReadout("Click to select · drag sideways to set the tolerance");
       return;
     }
     if (isPaintTool(tools.tool) && canEdit()) {
@@ -7288,6 +7363,7 @@ export function createCanvasPane(
     drawList();
     drawSettings();
     drawBrush();
+    wand.update();
     drawInfo();
     drawLinks();
     drawReadout();
@@ -7465,7 +7541,7 @@ export function createCanvasPane(
       adjustmentPanel?.dispose?.();
       adjustmentPanel = undefined;
       setPixelView(false);
-      area.clear();
+      area.set(undefined);
       selected = layers.length ? [0] : undefined;
       fitted = true;
     }
@@ -7643,7 +7719,7 @@ export function createCanvasPane(
       loads++;
       stopTyping();
       swap(undefined);
-      area.clear();
+      area.set(undefined);
       measuring = undefined;
       history.closed();
       path = undefined;
@@ -7694,7 +7770,7 @@ export function createCanvasPane(
     },
     toolbarChange: proposals.controls,
     toolbarBelow: toolColumn.element,
-    hasTransient: () => dropDrawn !== undefined || fill.isOpen() || area.drawing() || area.current() !== undefined,
+    hasTransient: () => dropDrawn !== undefined || fill.isOpen() || area.busy() || area.current() !== undefined,
     dismissTransient() {
       if (dropDrawn) dropDrawn();
       else if (fill.isOpen()) fill.close();
@@ -7737,6 +7813,7 @@ export function createCanvasPane(
       offToolsColumn();
       toolColumn.dispose();
       area.dispose();
+      wand.dispose();
       fill.dispose();
       offLibraries();
       offPresets();

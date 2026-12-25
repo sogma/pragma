@@ -20,6 +20,7 @@ import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
@@ -166,6 +167,7 @@ function setup(content = NOW) {
     toolsColumn: memorySetting(false),
     showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
+    wand: fakeWand(),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),

@@ -2,7 +2,7 @@
 // at what size, the mask that says where it may paint, and the clear edge
 // Pragma gives what comes back. A model's masked edit answers with a whole
 // opaque picture, so the layer's transparency is made here, from the area.
-import { type AreaBox, type AreaShape, areaBox } from "../protocol/canvasArea.ts";
+import { type AreaBox, type AreaShape, areaBox, coveredRows } from "../protocol/canvasArea.ts";
 import type { Pixels } from "./compositing.ts";
 import type { FillLimits } from "./modelSupport.ts";
 
@@ -22,8 +22,6 @@ const AROUND = 64;
 // A side rounded to whole pixels must not pass a model's limit.
 const HEADROOM = 0.95;
 const GRAY = 128;
-// Rows a pixel's coverage is read at.
-const SUBROWS = 4;
 
 /** What a fill of `area` sends of `ground`, the canvas and, on an infinite
  * one, wherever else the area lies: all of it where the model takes that
@@ -89,47 +87,9 @@ function placed(start: number, length: number, middle: number, size: number): nu
 /** How much of each sent pixel the area covers, from 0 to 1. */
 export function areaCoverage(area: AreaShape, window: FillWindow): Float32Array {
   const { width, height } = window.sent;
-  const across = width / window.width;
   const covered = new Float32Array(width * height);
-  for (let row = 0; row < height * SUBROWS; row++) {
-    const y = window.y + ((row + 0.5) / SUBROWS) * (window.height / height);
-    const start = Math.floor(row / SUBROWS) * width;
-    for (const [from, to] of spansAt(area, y)) {
-      const left = Math.max(0, (from - window.x) * across);
-      const right = Math.min(width, (to - window.x) * across);
-      for (let x = Math.floor(left); x < right; x++) {
-        covered[start + x] += Math.max(0, Math.min(right, x + 1) - Math.max(left, x)) / SUBROWS;
-      }
-    }
-  }
-  return covered.map((share) => Math.min(1, share));
-}
-
-// The parts of the row at `y` inside the area. A lasso that crosses itself
-// holds everything it went around.
-function spansAt(area: AreaShape, y: number): [number, number][] {
-  if (area.kind !== "polygon") {
-    const { x, width, height } = area;
-    const from = (y - area.y) / height;
-    if (from < 0 || from > 1) return [];
-    if (area.kind === "rectangle") return [[x, x + width]];
-    const half = Math.sqrt(Math.max(0, 1 - (2 * from - 1) ** 2)) * (width / 2);
-    return [[x + width / 2 - half, x + width / 2 + half]];
-  }
-  const crossings: { x: number; turn: number }[] = [];
-  area.points.forEach((a, index) => {
-    const b = area.points[(index + 1) % area.points.length];
-    if (a.y <= y === b.y <= y) return;
-    crossings.push({ x: a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x), turn: b.y > a.y ? 1 : -1 });
-  });
-  crossings.sort((a, b) => a.x - b.x);
-  const spans: [number, number][] = [];
-  let turns = 0;
-  crossings.forEach(({ x, turn }, index) => {
-    if (turns !== 0) spans.push([crossings[index - 1].x, x]);
-    turns += turn;
-  });
-  return spans;
+  coveredRows(area, window, window.sent, (row, shares) => covered.set(shares, row * width));
+  return covered;
 }
 
 /** The mask as a model takes one: white where it may paint, black elsewhere.

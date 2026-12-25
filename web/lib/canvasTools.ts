@@ -1,8 +1,8 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
-// stage does. Move picks and drags layers, Marquee and Lasso select an area,
-// Brush and Eraser paint, Type places text, Shape and Gradient draw one and
-// Hand pans. A tool with more than one shape holds them in a menu, which a
-// click on the tool in use opens, or a right-click on it any time.
+// stage does. Move picks and drags layers, Marquee, Lasso and Magic wand
+// select an area, Brush and Eraser paint, Type places text, Shape and Gradient
+// draw one and Hand pans. A tool with more than one shape holds them in a
+// menu: a click on the tool in use opens it, or a right-click any time.
 import type { GradientType } from "../../src/protocol/canvasGradient.ts";
 import type { ShapeName } from "../../src/protocol/canvasShape.ts";
 import type { MenuItem } from "../services/menus.ts";
@@ -16,7 +16,8 @@ import {
   showColumn,
 } from "./toolbarColumn.ts";
 
-export type CanvasTool = "move" | "marquee" | "lasso" | "brush" | "eraser" | "type" | "shape" | "gradient" | "hand";
+export type CanvasTool =
+  "move" | "marquee" | "lasso" | "wand" | "brush" | "eraser" | "type" | "shape" | "gradient" | "hand";
 export type MarqueeShape = "rectangle" | "ellipse";
 export type LassoShape = "freehand" | "polygon";
 
@@ -80,6 +81,13 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
       { id: "freehand", name: "Lasso", glyph: "lasso" },
       { id: "polygon", name: "Polygon lasso", glyph: "lasso-polygon" },
     ],
+  },
+  {
+    tool: "wand",
+    command: "canvas.wandTool",
+    label: "Magic wand tool",
+    key: "W",
+    shapes: [{ id: "wand", name: "Magic wand", glyph: "magic-wand" }],
   },
   {
     tool: "brush",
@@ -276,6 +284,7 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
       update();
     },
     straighten(on) {
+      if (straight === on) return;
       straight = on;
       update();
     },

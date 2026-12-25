@@ -1,6 +1,6 @@
 // A painted image on screen and as a file: the <canvas> a stroke draws into,
 // its thumbnail, its PNG, and the image it starts from.
-import type { AreaShape } from "../../src/protocol/canvasArea.ts";
+import { type AreaShape, outlinesOf } from "../../src/protocol/canvasArea.ts";
 import { el } from "./dom.ts";
 import {
   boxHeight,
@@ -225,13 +225,10 @@ export function maskOf(area: AreaShape, matrix: Matrix): ((left: number, top: nu
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return undefined;
   const shape = new Path2D();
-  if (area.kind === "polygon") {
-    for (const { x, y } of area.points) shape.lineTo(x, y);
+  for (const outline of outlinesOf(area)) {
+    shape.moveTo(outline[0], outline[1]);
+    for (let i = 2; i < outline.length; i += 2) shape.lineTo(outline[i], outline[i + 1]);
     shape.closePath();
-  } else if (area.kind === "rectangle") shape.rect(area.x, area.y, area.width, area.height);
-  else {
-    const [across, down] = [area.width / 2, area.height / 2];
-    shape.ellipse(area.x + across, area.y + down, across, down, 0, 0, Math.PI * 2);
   }
   const [a, b, c, d, e, f] = matrix;
   return (left, top) => {

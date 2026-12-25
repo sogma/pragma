@@ -1,5 +1,6 @@
 // Undo and Redo for a file a pane edits as text: each open file's recorded
-// texts, with what the pane showed beside each one, such as its selection.
+// texts, with what the pane showed beside each one, such as its selection. What
+// the pane shows can take a step of its own, the text the same.
 //
 // A step is what one user action changed. A pointer press, a key or a drop
 // begins an action; its first change opens a step and every change after it
@@ -37,6 +38,8 @@ export interface EditHistory<T> {
   begin(): void;
   /** After every change the user made: the file and view before it, and after. */
   changed(before: EditStep<T>, after: EditStep<T>): void;
+  /** After a change to what the pane shows alone, which Undo takes back too. */
+  viewed(before: T, after: T): void;
   /** The file was changed by an edit that takes no step: the text it holds
    * now, which the next change starts from without starting over. */
   replaced(text: string): void;
@@ -64,6 +67,16 @@ export function createEditHistory<T>(): EditHistory<T> {
   };
   const types = ["pointerdown", "keydown", "drop"];
   for (const type of types) window.addEventListener(type, begin, true);
+
+  function record(on: Track<T>, before: EditStep<T>, after: EditStep<T>): void {
+    if (!on.open) {
+      on.undo.push(before);
+      if (on.undo.length > STEP_LIMIT) on.undo.shift();
+      on.redo = [];
+      on.open = true;
+    }
+    on.current = after;
+  }
 
   function take(from: "undo" | "redo", now: T): EditStep<T> | undefined {
     const step = track?.[from].pop();
@@ -97,20 +110,24 @@ export function createEditHistory<T>(): EditHistory<T> {
         track.redo = [];
         track.open = false;
       }
-      if (!track.open) {
-        track.undo.push(before);
-        if (track.undo.length > STEP_LIMIT) track.undo.shift();
-        track.redo = [];
-        track.open = true;
-      } else if (track.undo.at(-1)?.text === after.text) {
-        // The action put the file back as it began: no step.
-        track.undo.pop();
-        track.open = false;
-      }
-      track.current = after;
+      const undoes = track.open && track.undo.at(-1)?.text === after.text;
+      record(track, before, after);
+      if (!undoes) return;
+      // The action put the file back as it began: no step.
+      track.undo.pop();
+      track.open = false;
+    },
+    viewed(before, after) {
+      if (track) record(track, { text: track.current.text, view: before }, { text: track.current.text, view: after });
     },
     replaced(text) {
-      if (track) track.current = { ...track.current, text };
+      if (!track) return;
+      // The steps that changed only what is shown hold this text too.
+      const was = track.current.text;
+      for (const steps of [track.undo, track.redo]) {
+        for (let i = steps.length - 1; i >= 0 && steps[i].text === was; i--) steps[i] = { ...steps[i], text };
+      }
+      track.current = { ...track.current, text };
     },
     forget(lost) {
       for (const { undo, redo } of tracks.values()) {

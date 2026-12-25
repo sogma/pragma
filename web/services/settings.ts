@@ -1,8 +1,9 @@
 import { CHAT_MODES, type ChatMode } from "../../src/protocol/api.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS, type EraserSettings, readBrush } from "../lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, ERASER_DEFAULTS, readBrush } from "../lib/brushSettings.ts";
 import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { Volume } from "../lib/videoPlayer.ts";
+import { readWand } from "../lib/wandSettings.ts";
 
 // Typed get/set/subscribe per `pragma:*` localStorage key — the one owner of
 // each preference's value, never a DOM attribute read back. A subscriber
@@ -233,9 +234,9 @@ export const lastCanvasSize: Setting<{ width: number; height: number } | undefin
   subscribe: (listener) => canvasSizeEmitter.subscribe(listener),
 };
 
-// How the Canvas's Brush and Eraser were last set, each on its own.
-function createBrushSetting<T extends EraserSettings>(key: string, fallback: T): Setting<T> {
-  const emitter = new Emitter<T>(readBrush(localStorage.getItem(key), fallback));
+// A canvas tool's settings, stored together, as `read` makes them out.
+function createToolSetting<T>(key: string, read: (stored: string | null) => T): Setting<T> {
+  const emitter = new Emitter<T>(read(localStorage.getItem(key)));
   return {
     get: () => emitter.get(),
     set(value) {
@@ -246,8 +247,10 @@ function createBrushSetting<T extends EraserSettings>(key: string, fallback: T):
   };
 }
 
-export const canvasBrush = createBrushSetting("pragma:canvas-brush", BRUSH_DEFAULTS);
-export const canvasEraser = createBrushSetting("pragma:canvas-eraser", ERASER_DEFAULTS);
+// How the Canvas's Brush, Eraser and Magic wand were last set.
+export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => readBrush(stored, BRUSH_DEFAULTS));
+export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
+export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
 // Whether a pen that reports pressure was ever used here: no browser says
 // that one is there before it touches.
 export const penPressure = createBooleanSetting("pragma:pen-pressure", (stored) => stored === "true");

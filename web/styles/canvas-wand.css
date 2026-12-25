@@ -1,0 +1,58 @@
+/* What the selection tools add to the area's line (web/lib/canvasArea.ts):
+   + or − by the pointer, for a press that would add to the selection or take
+   from it. A light line in a dark one, in every theme: the pair shows on any
+   picture. */
+.canvas-area > :is(.canvas-area-sign, .canvas-area-sign-shade) {
+  stroke-linecap: round;
+}
+
+.canvas-area > .canvas-area-sign {
+  stroke: var(--canvas-mark-ink);
+  stroke-width: 1.5;
+}
+
+.canvas-area > .canvas-area-sign-shade {
+  stroke: var(--canvas-mark-shade);
+  stroke-width: 3.5;
+}
+
+.canvas-stage:not(:hover) > .canvas-area > :is(.canvas-area-sign, .canvas-area-sign-shade) {
+  visibility: hidden;
+}
+
+/* Each move repaints the whole line. One around thousands of leaves takes
+   longer than a frame, so it moves a few times a second instead. */
+.canvas-area-ants.is-long {
+  animation-timing-function: steps(4);
+}
+
+/* The Magic wand's tolerance beside the pointer as a drag sets it, and its
+   section in the Controls tab (web/lib/canvasWand.ts). */
+.canvas-wand-tip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  background: var(--canvas-name-bg);
+  color: var(--canvas-name-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.canvas-wand-tip[hidden],
+.canvas-wand[hidden] {
+  display: none;
+}
+
+.canvas-wand {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-wand-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}

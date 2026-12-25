@@ -16,6 +16,7 @@ import { paintedImage, readPixels } from "../../../../web/lib/paint.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { fakeWand } from "../../../support/fakeWand.ts";
 import { FILL_MODELS, fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
@@ -129,6 +130,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     toolsColumn: memorySetting(false),
     showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
+    wand: fakeWand(),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),
@@ -551,6 +553,23 @@ describe("a finished fill", () => {
     expect(names()).toEqual([PROMPT, "sky"]);
     pane.keyEdit("undo");
     expect(names()).toEqual(["sky"]);
+  });
+
+  it("gives back the area it was asked for with one Undo, which the next one clears", async () => {
+    const { pane, start, lands, names, find } = await setup();
+    const line = () => find(".canvas-area-ants").getAttribute("d");
+    await start();
+    expect(pane.hasArea()).toBe(false);
+    await lands();
+    find(".canvas-stage").focus();
+    pane.keyEdit("undo");
+    expect([names(), line()]).toEqual([["grade", "sky"], "M80.5 60.5 L170.5 60.5 L170.5 130.5 L80.5 130.5 Z"]);
+    pane.keyEdit("redo");
+    expect([names(), pane.hasArea()]).toEqual([[PROMPT, "grade", "sky"], false]);
+    pane.keyEdit("undo");
+    pane.keyEdit("undo");
+    expect([names(), pane.hasArea()]).toEqual([["grade", "sky"], false]);
+    expect(pane.canKeyEdit("undo")).toBe(false);
   });
 
   it("lets its card go with the layer: another one picked, or its own undone", async () => {

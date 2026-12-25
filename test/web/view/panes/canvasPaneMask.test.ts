@@ -15,6 +15,7 @@ import type { PaintedImage } from "../../../../web/lib/paint.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
@@ -125,6 +126,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     toolsColumn: memorySetting(false),
     showStats: memorySetting(false),
     painted,
+    wand: fakeWand(),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100, size: 20 }),
       eraser: memorySetting({ ...ERASER_DEFAULTS, hardness: 100, size: 20 }),
@@ -172,6 +174,15 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     row(name).dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
+  // A button beside the selected area. The press begins an action of its own.
+  const offer = (name: string) => {
+    const button = [...pane.element.querySelectorAll<HTMLButtonElement>(".canvas-area-buttons button")].find(
+      ({ textContent }) => textContent === name,
+    );
+    button?.dispatchEvent(point("pointerdown", [0, 0]));
+    window.dispatchEvent(point("pointerup", [0, 0]));
+    button?.click();
+  };
   const menuOf = (target: Element) =>
     target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   const pickMask = (name: string) => row(name).querySelector<HTMLElement>(".canvas-layer-mask")?.click();
@@ -193,7 +204,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     [...panels.querySelectorAll(".canvas-layer-thumb.picked")].map((each) => each.getAttribute("aria-label"));
   return {
     ...{ pane, deps, stage, find, row, drag, press, menuOf, pickMask, contextMenu, announce, reportReadout },
-    ...{ dragOn, item, edit, layersNow, layer, mask, shows, picked, panels, painted, content },
+    ...{ dragOn, offer, item, edit, layersNow, layer, mask, shows, picked, panels, painted, content },
   };
 }
 
@@ -224,19 +235,34 @@ describe("adding a mask", () => {
     expect(["Look", "Box", "Things", "masked", "held"].map(offered)).toEqual([true, true, true, false, false]);
   });
 
-  it("keeps a selected area alone", async () => {
-    const { pane, press, drag, mask, shows, picked } = await setup([image("sky")]);
+  it("keeps a selected area alone, and one Undo brings back the layer whole and the area", async () => {
+    const { pane, press, drag, mask, shows, picked, edit, offer } = await setup([image("sky")]);
     press("sky");
     pane.pickTool("marquee");
     drag([40, 30], [100, 90]);
-    const add = [...pane.element.querySelectorAll<HTMLButtonElement>(".canvas-area-buttons button")].find(
-      ({ textContent }) => textContent === "Add mask",
-    );
-    add?.click();
+    offer("Add mask");
     expect(mask()).toMatchObject({ x: 0, y: 0, ...SIZE });
     expect([shows(40, 30), shows(99, 89), shows(39, 30), shows(101, 89)]).toEqual([255, 255, 0, 0]);
     expect(picked()).toEqual(["Mask of sky"]);
     expect(pane.hasArea()).toBe(false);
+    edit("undo");
+    expect([mask(), pane.hasArea()]).toEqual([undefined, true]);
+    edit("redo");
+    expect([shows(40, 30), shows(39, 30), pane.hasArea()]).toEqual([255, 0, false]);
+  });
+
+  it("shows or hides a selected area of the mask that is picked, in one Undo step too", async () => {
+    const { pane, drag, pickMask, mask, shows, edit, offer, menuOf, row, contextMenu } = await setup([image("sky")]);
+    menuOf(row("sky"));
+    contextMenu.pick("Add Mask");
+    const whole = mask()?.src;
+    pickMask("sky");
+    pane.pickTool("marquee");
+    drag([40, 30], [100, 90]);
+    offer("Hide");
+    expect([shows(40, 30), shows(39, 30), pane.hasArea()]).toEqual([0, 255, false]);
+    edit("undo");
+    expect([mask()?.src, pane.hasArea()]).toEqual([whole, true]);
   });
 });
 
