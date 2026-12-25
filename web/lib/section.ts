@@ -34,7 +34,7 @@ export function createSectionAction(label: string, glyph: string, run: () => voi
 // independent scroller and the resize edge must reach outside its clip.
 export function createSection(spec: SectionSpec, stack?: { handle: HTMLElement }) {
   const { body, action, open } = spec;
-  const element = el("section", stack ? "sidebar-section stack-section" : "sidebar-section fold-section");
+  const element = el("section", stack ? "sidebar-section stack" : "sidebar-section fold");
   const clip = el("div", "section-clip");
   clip.append(body);
   let header: HTMLElement;

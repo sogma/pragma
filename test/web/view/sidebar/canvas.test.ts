@@ -158,7 +158,7 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
       (each) => each.textContent === name || each.getAttribute("aria-label") === name,
     ) as HTMLButtonElement;
   const sections = () =>
-    [...view.panel.querySelectorAll<HTMLElement>(".fold-section")].flatMap((section) =>
+    [...view.panel.querySelectorAll<HTMLElement>(".sidebar-section.fold")].flatMap((section) =>
       section.hidden || section.closest("[hidden]") ? [] : (section.querySelector(".section-title")?.textContent ?? []),
     );
   const rows = () =>

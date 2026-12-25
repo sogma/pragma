@@ -166,14 +166,14 @@
 /* Animate the clip's own row. On the outer flex item a fractional track
    would shrink twice, leaving a gap below the visible content. The zero
    minimum lets the clip close over the body's padding too. */
-.fold-section > .section-clip {
+.sidebar-section.fold > .section-clip {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 0fr);
   transition: grid-template-rows var(--section-slide);
 }
 
-.fold-section.open > .section-clip {
+.sidebar-section.fold.open > .section-clip {
   grid-template-rows: minmax(0, 1fr);
 }
 

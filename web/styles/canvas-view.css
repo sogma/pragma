@@ -39,7 +39,7 @@
 /* Folded, the last section still ends in a line, but not at the panel's foot,
    where open layers push it. */
 .canvas-view-sections:not(:has(> .canvas-view-layers-section.open:not([hidden])))
-  > .fold-section:not(.open):nth-last-child(1 of .fold-section:not([hidden])) {
+  > .sidebar-section.fold:not(.open):nth-last-child(1 of .sidebar-section.fold:not([hidden])) {
   box-shadow: 0 1px var(--border-color);
 }
 

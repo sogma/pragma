@@ -56,7 +56,7 @@ const opener = (title: string) => row(title).querySelector(".threads-row-open") 
 const action = (title: string) => row(title).querySelector(".threads-row-action") as HTMLButtonElement;
 const closedTitles = () =>
   [...document.querySelectorAll(".threads-closed .threads-row-title")].map((title) => title.textContent);
-const closedSection = () => document.querySelector(".stack-section") as HTMLElement;
+const closedSection = () => document.querySelector(".sidebar-section.stack") as HTMLElement;
 const button = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
 const search = () => document.querySelector(".threads-search") as HTMLInputElement;
 

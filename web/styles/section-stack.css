@@ -22,7 +22,7 @@
    its own floor. It slides between the two as the side panels do, on
    --section-reveal: a drag writes --section-height, so it still follows the
    pointer mid-slide. */
-.stack-section {
+.sidebar-section.stack {
   position: relative;
   flex: 0 1 calc(var(--section-closed) + (var(--section-height, 200px) - var(--section-closed)) * var(--section-reveal));
   min-height: calc(
@@ -37,14 +37,14 @@
 
 /* A section that takes a drop, while one it would take is over it: the
    tree's drop-into look. */
-.stack-section.drag-over {
+.sidebar-section.stack.drag-over {
   background: var(--color-accent-bg);
   outline: 1px dashed var(--color-accent);
   outline-offset: -1px;
 }
 
 /* The fade's fill is the panel's, a dark patch on the tint. */
-.stack-section.drag-over .stack-section-body::after {
+.sidebar-section.stack.drag-over .stack-section-body::after {
   visibility: hidden;
 }
 
@@ -55,14 +55,14 @@
   cursor: grabbing;
 }
 
-.section-stack.carrying > .stack-section:not(.carried) {
+.section-stack.carrying > .sidebar-section.stack:not(.carried) {
   transition:
     --section-reveal var(--section-slide),
     transform var(--tab-move-duration) var(--tab-move-easing);
 }
 
 /* Above the other sections' headers and resize edges as it passes them. */
-.stack-section.carried {
+.sidebar-section.stack.carried {
   z-index: 3;
   background: var(--bg-panel);
   box-shadow: var(--shadow-menu);
@@ -70,7 +70,7 @@
 
 /* Above the scroller or section it straddles into, and above its own
    section's header, which lies under the strip's lower part. */
-.stack-section > .resize-handle {
+.sidebar-section.stack > .resize-handle {
   z-index: 2;
 }
 
@@ -86,7 +86,7 @@
   user-select: none;
 }
 
-.stack-section.open .stack-section-count {
+.sidebar-section.stack.open .stack-section-count {
   color: var(--text-primary);
 }
 
@@ -99,7 +99,7 @@
   visibility: hidden;
 }
 
-.stack-section:is(:hover, :focus-within) .stack-section-actions {
+.sidebar-section.stack:is(:hover, :focus-within) .stack-section-actions {
   visibility: visible;
 }
 
@@ -107,7 +107,7 @@
    body. The clip, not the section, so the edge's handle can still reach
    above it, and so the header's shadow ends at the section's foot while it
    slides shut. */
-.stack-section > .section-clip {
+.sidebar-section.stack > .section-clip {
   flex: 1;
   display: flex;
   flex-direction: column;
