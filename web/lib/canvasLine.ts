@@ -72,7 +72,8 @@ export function movedEnd(layer: LineLayer, end: LineEnd, point: Point): LineMove
   return { ...box, ...(layer.gradient ? { gradient: followed(layer, layer.gradient, box) } : {}) };
 }
 
-function followed(layer: LineLayer, gradient: LayerGradient, box: LinePlace): LayerGradient {
+/** A line's gradient, running along it at `box` as it did where it lies. */
+export function followed(layer: LineLayer, gradient: LayerGradient, box: LinePlace): LayerGradient {
   const now = { ...layer, ...box };
   if (isFirstLine(gradient, layer)) return { ...gradient, ...firstLine(gradient.type, now) };
   const [along, onto] = [lineBox(endsOf(layer)), lineBox(endsOf(now))];

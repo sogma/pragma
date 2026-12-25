@@ -130,6 +130,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     showStats: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand: fakeWand(),
+    lastLine: memorySetting(""),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),

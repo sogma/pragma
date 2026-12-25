@@ -234,6 +234,7 @@ function setup(
     painted,
     brushes,
     wand: fakeWand(),
+    lastLine: memorySetting(""),
     shortcutFor: (command: string) =>
       ({
         "canvas.moveTool": "V",
@@ -7084,6 +7085,56 @@ describe("a line", () => {
     pane.controls?.querySelector<HTMLButtonElement>('button[aria-label="Solid"]')?.click();
     enterNumber(pane, "End Y", "50");
     expect(saved()).not.toMatch(/data-(direction|thickness|line-style|arrowheads)/);
+  });
+
+  it("starts like the last line restyled, whether dragged or clicked, here or on another canvas", async () => {
+    const stroke = { width: 2, color: "#ffffff", position: "outside" } as const;
+    const { pane, deps, stage, saved } = await opened([{ ...LINE, stroke }]);
+    enterNumber(pane, "Thickness", "6");
+    pane.controls?.querySelector<HTMLButtonElement>('button[aria-label="Dotted"]')?.click();
+    const look = { color: "#c0392b", thickness: 6, lineStyle: "dotted", stroke };
+    expect(first(saved())).toMatchObject(look);
+
+    pane.pickTool("shape", "line");
+    press(stageOf(pane), 100, 120);
+    moveTo(160, 120);
+    const dots = stage()[0].querySelector('path[fill="#c0392b"]');
+    expect(dots?.getAttribute("d")?.match(/M/g)?.length).toBeGreaterThan(2);
+    letGo(pane, 160, 120);
+    expect(first(saved())).toMatchObject({ ...look, name: "Line 2", x: 100, y: 120, width: 60 });
+
+    const other = setup(newCanvasHtml({ ...SIZE, layers: [UNDER] }, PATH), BOTH);
+    await other.open();
+    other.deps.lastLine.set(deps.lastLine.get());
+    other.pane.pickTool("shape", "line");
+    press(stageOf(other.pane), 200, 100);
+    letGo(other.pane, 200, 100);
+    expect(first(other.saved())).toMatchObject({ ...look, name: "Line", width: 50 });
+    other.pane.pickTool("shape", "rectangle");
+    press(stageOf(other.pane), 200, 100);
+    letGo(other.pane, 200, 100);
+    expect(first(other.saved())).toMatchObject({ shape: "rectangle", color: "#000000" });
+    expect(first(other.saved())).not.toHaveProperty("stroke");
+  });
+
+  it("forgets a look that was undone, and takes none from a line that only moved", async () => {
+    const { pane, deps, saved } = await opened([LINE, { ...LINE, name: "Low", y: 150, thickness: 9 }]);
+    const thickness = () => {
+      pane.pickTool("shape", "line");
+      press(stageOf(pane), 200, 100);
+      letGo(pane, 200, 100);
+      const drawn = first(saved()).thickness;
+      pane.keyEdit("undo");
+      return drawn;
+    };
+    enterNumber(pane, "Thickness", "6");
+    expect(thickness()).toBe(6);
+    pane.keyEdit("undo");
+    expect(thickness()).toBeUndefined();
+    pane.keyEdit("redo");
+    pressRow(pane, 1);
+    enterNumber(pane, "End Y", "170");
+    expect(deps.lastLine.get()).not.toContain('data-thickness="9"');
   });
 
   it("holds a locked one as it is, with no handles", async () => {

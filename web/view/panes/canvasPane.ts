@@ -240,6 +240,7 @@ import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { bindFrameStats, type StatsSwitch } from "../../lib/frameStats.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
+import { isRestyled, lastLineText, lookAt, readLastLine } from "../../lib/lastLine.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
 import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
 import { followBox } from "../../lib/maskFollow.ts";
@@ -319,6 +320,7 @@ import {
   canvasBrush,
   canvasEraser,
   canvasFillModel,
+  canvasLastLine,
   canvasToolsColumn,
   canvasWand,
   lastCanvasSize,
@@ -704,6 +706,8 @@ export interface CanvasPaneDeps {
   brushes: BrushPanelDeps;
   /** How the Magic wand is set, in every group, and what reads a layer for it. */
   wand: CanvasWandDeps;
+  /** What a new line starts like, in every group. */
+  lastLine: Setting<string>;
   /** A command's chord as a user reads it, for a tooltip. */
   shortcutFor(command: string): string | undefined;
 }
@@ -982,6 +986,7 @@ export function canvasPane(
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
+        lastLine: canvasLastLine,
         shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
@@ -2920,6 +2925,8 @@ export function createCanvasPane(
     const { shape } = tools;
     const from = canvasPoint(event.clientX, event.clientY);
     const start = { x: Math.round(from.x), y: Math.round(from.y) };
+    const last = shape === "line" ? readLastLine(format, deps.lastLine.get()) : undefined;
+    const drawnIn = (box: LinePlace) => ({ ...box, ...(last && lookAt(last, box)) });
     const newLayer = (box: LinePlace): CanvasShapeLayer => ({
       kind: "shape",
       name: freeName(
@@ -2927,8 +2934,8 @@ export function createCanvasPane(
       ),
       shape,
       color: SHAPE_DEFAULTS.color,
-      ...box,
       opacity: 1,
+      ...drawnIn(box),
     });
     let live: { at: LayerPath; layer: CanvasShapeLayer; item: HTMLElement; stack: number } | undefined;
     const show = (to: { x: number; y: number }, regular: boolean) => {
@@ -2936,7 +2943,7 @@ export function createCanvasPane(
         shape === "line"
           ? placeBetween({ from: start, to: endAt(start, to, regular, MAX_LAYER_SIDE) })
           : shapeBox(shape, from, to, regular);
-      const layer: CanvasShapeLayer = { ...(live?.layer ?? newLayer(box)), ...box };
+      const layer: CanvasShapeLayer = { ...(live?.layer ?? newLayer(box)), ...drawnIn(box) };
       drawingSays = isLine(layer) ? sayLine(endsOf(layer)) : `${box.width} × ${box.height}`;
       if (live) {
         live.layer = layer;
@@ -4082,6 +4089,7 @@ export function createCanvasPane(
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
+    if (selected) noteLine(layerAtPath(was, selected), selected);
     draw();
     if (fitted && !isInfinite()) fitCanvas();
     // A step can bring back a link the files looked up don't hold, which
@@ -4287,6 +4295,13 @@ export function createCanvasPane(
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
     commit(replaceAt(layers, at, changed(at, layer, change)));
+    noteLine(layer, at);
+  }
+
+  // The next line starts like one that was restyled.
+  function noteLine(was: CanvasLayer | undefined, at: LayerPath): void {
+    const now = layerAtPath(layers, at);
+    if (format && isLine(now) && isRestyled(was, now)) deps.lastLine.set(lastLineText(format, now));
   }
 
   // A change that waited, on the server or a drag's end, lands only on the

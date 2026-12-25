@@ -102,6 +102,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     toolsColumn: memorySetting(false),
     painted: createPaintedImages({ encode: vi.fn(async () => new Blob()), send: vi.fn(async () => undefined) }),
     wand,
+    lastLine: memorySetting(""),
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),

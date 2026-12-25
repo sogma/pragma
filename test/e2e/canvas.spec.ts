@@ -1247,6 +1247,19 @@ test("draws a line by a drag, pulls an end by its handle and gives it a head, th
   await page.reload();
   await expect(items).toHaveCount(3);
   expectNear(await inEditor(page, canvasPath, drawn, 3), wanted, "the editor");
+
+  // The next line starts like this one, after a reload too.
+  await stage.focus();
+  await page.keyboard.press("u");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+U");
+  await page.mouse.move(...point(3, 10));
+  await page.mouse.down();
+  await page.mouse.move(...point(15, 10), { steps: 4 });
+  await page.mouse.up();
+  await expect(items).toHaveCount(4);
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-x="3" data-y="10" data-width="12" .*data-thickness="2" data-arrowheads="none circle"/);
   await tools.locator(".canvas-tools-close").click();
 });
 

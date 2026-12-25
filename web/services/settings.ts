@@ -256,6 +256,8 @@ function createToolSetting<T>(key: string, read: (stored: string | null) => T): 
 export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => readBrush(stored, BRUSH_DEFAULTS));
 export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
 export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
+// The last line on a Canvas, as web/lib/lastLine.ts writes and reads it.
+export const canvasLastLine = createStringSetting("pragma:canvas-line");
 // Whether a pen that reports pressure was ever used here: no browser says
 // that one is there before it touches.
 export const penPressure = createBooleanSetting("pragma:pen-pressure", (stored) => stored === "true");
