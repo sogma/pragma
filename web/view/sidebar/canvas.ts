@@ -1,8 +1,8 @@
 // The Canvas app: the layers of the canvas on screen over what it measures,
-// the whole of it small with the part on screen framed, its color scopes, and
-// the color under the pointer. It reads the focused group's canvas, or the
-// other group's while the focused one shows something else, and nothing at all
-// while it is hidden. With no canvas on screen it lists those edited last.
+// the whole of it small, its color scopes and the color under the pointer,
+// then the space's canvases edited last, which are all it shows with none on
+// screen. It reads the focused group's canvas, or the other group's while the
+// focused one shows something else, and nothing at all while it is hidden.
 import { fetchRecentCanvases } from "../../core/apiClient.ts";
 import * as workspace from "../../core/workspace.ts";
 import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
@@ -32,6 +32,8 @@ const SCOPES: readonly { scope: ColorScope; label: string; name: string }[] = [
   { scope: "vectorscope", label: "Vector", name: "Vectorscope" },
 ];
 
+const NO_CANVASES = "No canvases in this space yet.";
+
 export interface CanvasViewDeps {
   tabs: Pick<Tabs, "onActivate" | "onGroupClosed" | "openSpacePath">;
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
@@ -59,6 +61,8 @@ const canvasesShowing = () =>
 export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   const panel = el("section", "sidebar-panel canvas-view");
   panel.hidden = true;
+  let canvas: OpenCanvas | undefined;
+  let showing = false;
 
   // ---- Layers ----
 
@@ -312,18 +316,20 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   // ---- Recent ----
 
   const recentBody = el("div", "canvas-recent-body");
-  const recentFailed = el("p", "stack-section-message", "The recent canvases couldn't be read.");
+  const recentMessage = el("p", "stack-section-message");
   let recentState: RecentState;
+  const recentSetting = () => (canvas ? settings.canvasRecentUnderOpen : settings.canvasRecentOpen);
   const recent = createRecentCanvases({
     fetch: deps.fetchRecent ?? fetchRecentCanvases,
     open: (path, place) => void deps.tabs.openSpacePath(path, { place }),
-    isShowing: () => showing && !canvas && settings.canvasRecentOpen.get(),
+    isOnScreen: (path) => canvasesShowing().includes(path),
+    isShowing: () => showing && recentSetting().get(),
     onState(state) {
       recentState = state;
       arrange();
     },
   });
-  recentBody.append(recentFailed, recent.element);
+  recentBody.append(recentMessage, recent.element);
 
   // ---- The panel ----
 
@@ -357,14 +363,14 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     title: "Recent",
     glyph: "clock",
     body: recentBody,
-    open: settings.canvasRecentOpen,
-    onToggle: () => recent.writeTimes(),
+    open: { get: () => recentSetting().get(), set: (open) => recentSetting().set(open) },
+    onToggle: readRecent,
   });
   const newCanvas = newCanvasButton();
   newCanvas.classList.add("canvas-view-new");
   sections.append(layers.element, reason, ...measures.map(({ element }) => element), newCanvas, recentSection.element);
   const empty = el("div", "sidebar-panel-empty");
-  empty.append(el("p", undefined, "No canvases in this space yet."), newCanvasButton());
+  empty.append(el("p", undefined, NO_CANVASES), newCanvasButton());
   panel.append(el("h2", "sidebar-title", "Canvas"), sections, empty);
 
   function newCanvasButton(): HTMLButtonElement {
@@ -374,22 +380,23 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     return button;
   }
 
-  // Before the list's first read ends, neither it nor its empty state shows.
+  // With no canvas open, neither the list nor its empty state shows before the
+  // first read ends.
   function arrange(): void {
     const unread = canvas && unreadable(canvas.reader);
     reason.hidden = !unread;
     reason.textContent = unread ?? "";
     layers.element.hidden = !canvas?.layers;
     for (const { element } of measures) element.hidden = !canvas || unread !== undefined;
-    const lists = !canvas && (recentState === "listed" || recentState === "failed");
-    newCanvas.hidden = recentSection.element.hidden = !lists;
-    recentFailed.hidden = recentState !== "failed";
+    const lists = recentState === "listed" || recentState === "failed";
+    newCanvas.hidden = canvas !== undefined || !lists;
+    recentSection.element.hidden = !canvas && !lists;
+    recentMessage.hidden = recentState !== "failed" && recentState !== "empty";
+    recentMessage.textContent = recentState === "empty" ? NO_CANVASES : "The recent canvases couldn't be read.";
     empty.hidden = canvas !== undefined || recentState !== "empty";
     sections.hidden = !empty.hidden;
   }
 
-  let canvas: OpenCanvas | undefined;
-  let showing = false;
   let followed: (() => void)[] = [];
 
   // Listens for what the open sections draw, and for nothing while hidden.
@@ -423,15 +430,21 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       was?.layers?.setInSight(false);
       mountLayers();
     }
+    recentSection.refresh();
     arrange();
+    recent.follow(next?.path);
     if (was && !next) readRecent();
     drawColor(undefined);
     placeFrame();
     follow();
   }
 
+  // Folded under an open canvas, the list is not read: each read walks the
+  // whole space, and every save of the canvas would ask for one.
+  const listsRecent = () => showing && (!canvas || recentSetting().get());
+
   function readRecent(): void {
-    if (!showing || canvas) return;
+    if (!listsRecent()) return;
     recent.writeTimes();
     recent.refresh();
   }
@@ -463,6 +476,8 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       };
     },
   };
+  // One leaving the group beside is no change of the canvas read here.
+  onScreen.onChange(() => recent.follow(canvas?.path));
 
   return {
     id: CANVAS_VIEW_ID,
@@ -475,7 +490,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       description: "Show even when no canvas is open.",
     },
     noteSpaceChanged() {
-      if (showing && !canvas) recent.refresh();
+      if (listsRecent()) recent.refresh();
     },
   };
 }

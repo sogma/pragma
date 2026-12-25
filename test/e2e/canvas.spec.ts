@@ -2758,7 +2758,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await expect.poll(text).toContain(neutral);
 });
 
-test("lists the space's canvases by last edit on the rail's Canvas app with none open, opens one from it, and offers a new one", async ({
+test("lists the space's canvases by last edit on the rail's Canvas app, folded under an open one, opens one from it, and offers a new one", async ({
   page,
   request,
 }) => {
@@ -2781,10 +2781,13 @@ test("lists the space's canvases by last edit on the rail's Canvas app with none
     )
     .toBeGreaterThan(0);
 
-  // Open, it has its layers in the list's place.
+  // Open, it has its layers first and the list folded last.
   await rows.first().click();
-  await expect(headings).toHaveText(["Layers", "Navigator", "Scopes", "Color"]);
+  await expect(headings).toHaveText(["Layers", "Navigator", "Scopes", "Color", "Recent"]);
   await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
+  await expect(rows.first()).toBeHidden();
+  await view.getByRole("button", { name: "Recent", exact: true }).click();
+  await expect(view.locator(".canvas-recent[aria-current]")).toContainText(`${folder}/projects`);
 
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(headings).toHaveText(["Recent"]);

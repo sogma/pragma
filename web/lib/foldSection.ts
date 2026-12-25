@@ -20,6 +20,8 @@ export interface FoldSection {
   readonly element: HTMLElement;
   // As a click on its heading does, `onToggle` included.
   setOpen(open: boolean): void;
+  // Shows what `open` holds, once it answers for something else.
+  refresh(): void;
 }
 
 export function createFoldSection(spec: FoldSectionSpec): FoldSection {
@@ -43,5 +45,5 @@ export function createFoldSection(spec: FoldSectionSpec): FoldSection {
     spec.onToggle(open);
   };
   toggle.addEventListener("click", () => setOpen(!spec.open.get()));
-  return { element: section, setOpen };
+  return { element: section, setOpen, refresh: () => show(spec.open.get()) };
 }

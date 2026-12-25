@@ -28,4 +28,10 @@ it("opens and folds from its heading, keeping the state and hiding its action wh
   section.setOpen(true);
   expect([kept, body.hidden, toggle?.getAttribute("aria-expanded")]).toEqual([true, false, "true"]);
   expect(onToggle).toHaveBeenCalledTimes(3);
+  // Its state changed from outside shows only once asked, and is no toggle.
+  kept = false;
+  expect(body.hidden).toBe(false);
+  section.refresh();
+  expect([body.hidden, toggle?.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+  expect(onToggle).toHaveBeenCalledTimes(3);
 });

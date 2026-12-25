@@ -1,6 +1,6 @@
 // The space's canvases edited last, as rows that open them: each its picture,
-// name, folder and the time since its last edit. It reads the list when asked
-// to and never by itself.
+// name, folder and the time since its last edit, with the one on screen
+// marked. It reads the list when asked to and never by itself.
 import type { RecentCanvas, RecentCanvasesResponse } from "../../src/protocol/api.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { canvasCopyUrl, heldCanvasTileUrl } from "../core/apiClient.ts";
@@ -19,6 +19,8 @@ export type RecentState = "listed" | "empty" | "failed" | undefined;
 export interface RecentCanvasesDeps {
   fetch(): Promise<RecentCanvasesResponse>;
   open(path: string, place: OpenPlace | undefined): void;
+  /** Whether a canvas shows in either group, where its picture is live. */
+  isOnScreen(path: string): boolean;
   /** Whether the rows can be seen, which keeps their times counting. */
   isShowing(): boolean;
   onState(state: RecentState): void;
@@ -28,6 +30,9 @@ export interface RecentCanvases {
   readonly element: HTMLElement;
   /** Reads the list again. One that fails keeps the rows of the last. */
   refresh(): void;
+  /** Marks the row of the canvas on screen, and draws again the picture of
+   * one that has left it. */
+  follow(current: string | undefined): void;
   /** Writes the times again, once the rows can be seen. */
   writeTimes(): void;
 }
@@ -51,6 +56,7 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
   const rows = new Map<string, Row>();
   const clock = createSinceClock(deps.isShowing);
   let state: RecentState;
+  let current: string | undefined;
 
   const nameOf = (path: string) => displayName({ name: basenameOf(path), type: "file" }, settings.showExtensions.get());
 
@@ -84,10 +90,12 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
     return { element: button, name, time, icon, img, canvas };
   }
 
+  // A canvas on screen keeps the picture its row has: every save would
+  // otherwise have the host draw it again, which can take seconds.
   function showPicture(row: Row): void {
     const { canvas, img, icon } = row;
-    const { canvasPicture, width = 0, height = 0 } = canvas;
-    if (canvasPicture === row.asked) return;
+    const { path, canvasPicture, width = 0, height = 0 } = canvas;
+    if (canvasPicture === row.asked || (row.asked !== undefined && deps.isOnScreen(path))) return;
     row.asked = canvasPicture;
     row.stop?.();
     row.stop = undefined;
@@ -106,6 +114,11 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
     row.stop = shown.dispose;
   }
 
+  function mark(row: Row): void {
+    if (row.canvas.path === current) row.element.setAttribute("aria-current", "true");
+    else row.element.removeAttribute("aria-current");
+  }
+
   // A canvas keeps its row, and so its picture, wherever it moves in the list.
   function draw(canvases: readonly RecentCanvas[]): void {
     const listed = new Set(canvases.map(({ path }) => path));
@@ -119,6 +132,7 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
       rows.set(canvas.path, row);
       row.canvas = canvas;
       row.element.dataset.tooltip = `${canvas.path}\nEdited ${dateTimeLabel(canvas.modified)}`;
+      mark(row);
       showPicture(row);
       return row;
     });
@@ -161,6 +175,13 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
         if (state === undefined) setState("failed");
       }
     }),
+    follow(path) {
+      current = path;
+      for (const row of rows.values()) {
+        mark(row);
+        showPicture(row);
+      }
+    },
     writeTimes: () => clock.write(),
   };
 }

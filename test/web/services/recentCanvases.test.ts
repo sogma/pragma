@@ -28,6 +28,7 @@ afterEach(() => {
 
 function setup(first: RecentCanvas[] | Error) {
   let answer = first;
+  const onScreen = new Set<string>();
   const states: RecentState[] = [];
   const open = vi.fn();
   const recent = createRecentCanvases({
@@ -36,6 +37,7 @@ function setup(first: RecentCanvas[] | Error) {
       return { canvases: answer };
     },
     open,
+    isOnScreen: (path) => onScreen.has(path),
     isShowing: () => true,
     onState: (state) => states.push(state),
   });
@@ -51,7 +53,7 @@ function setup(first: RecentCanvas[] | Error) {
       .find((row) => row.dataset.path === path)
       ?.querySelector("img") as HTMLImageElement;
   const src = (path: string) => img(path).getAttribute("src");
-  return { recent, rows, read, img, src, states, open };
+  return { recent, rows, read, img, src, onScreen, states, open };
 }
 
 const parts = (row: HTMLElement) =>
@@ -112,6 +114,20 @@ describe("the recent canvases", () => {
     await read([canvas("a.canvas.html", 0, { canvasPicture: "v2" })]);
     img("a.canvas.html").dispatchEvent(new Event("error"));
     expect([img("a.canvas.html").hidden, icon(0).hidden]).toEqual([true, false]);
+  });
+
+  it("keeps the picture of a canvas on screen through its saves, and draws it again once it leaves", async () => {
+    const { recent, read, src, onScreen } = setup([canvas("a.canvas.html", 1)]);
+    onScreen.add("a.canvas.html");
+    recent.follow("a.canvas.html");
+    await read();
+    expect(src("a.canvas.html")).toContain("v=v1");
+    await read([canvas("a.canvas.html", 0, { canvasPicture: "v2" })]);
+    await read([canvas("a.canvas.html", 0, { canvasPicture: "v3" })]);
+    expect(src("a.canvas.html")).toContain("v=v1");
+    onScreen.clear();
+    recent.follow(undefined);
+    expect(src("a.canvas.html")).toContain("v=v3");
   });
 
   it("moves a canvas's row with it, its picture and the focus kept, and drops one that is gone", async () => {

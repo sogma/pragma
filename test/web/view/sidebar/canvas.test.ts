@@ -43,6 +43,7 @@ beforeEach(() => {
     settings.canvasNavigatorOpen,
     settings.canvasColorOpen,
     settings.canvasRecentOpen,
+    settings.canvasRecentUnderOpen,
     settings.canvasOnRail,
   ])
     open.set(true);
@@ -164,8 +165,10 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
     );
   const rows = () =>
     [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent-name")].map((name) => name.textContent);
+  const current = () => view.panel.querySelector<HTMLElement>(".canvas-recent[aria-current]")?.dataset.path;
+  const switchedTab = () => heardTabs.set();
   return {
-    ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, fetchRecent },
+    ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, current, switchedTab, fetchRecent },
     ...{ ...asked, openSpacePath, ...read, ...list },
   };
 }
@@ -195,10 +198,10 @@ describe("the Canvas view", () => {
     group.tabs = was;
   });
 
-  it("holds the canvas's Layers over Navigator, Scopes and Color, and lists the recent ones with none open", async () => {
+  it("holds the canvas's Layers over Navigator, Scopes, Color and Recent, and only the last with none open", async () => {
     const { $, canvas, sections, button } = setup();
     expect($(".sidebar-title").textContent).toBe("Canvas");
-    expect(sections()).toEqual(["Layers", "Navigator", "Scopes", "Color"]);
+    expect(sections()).toEqual(["Layers", "Navigator", "Scopes", "Color", "Recent"]);
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
     canvas.set(undefined);
     await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
@@ -403,24 +406,28 @@ describe("the Canvas view", () => {
     expect(reason.hidden).toBe(true);
     canvas.set(openCanvas("a.canvas.html"));
     expect([reason.hidden, reason.textContent]).toEqual([false, "This file isn't a canvas Pragma can read."]);
-    expect(sections()).toEqual([]);
+    expect(sections()).toEqual(["Recent"]);
     // Its layers can still be worked on.
     canvas.set(openCanvas("a.canvas.html", fakeReader(false).reader));
     expect(reason.textContent).toBe("This browser can't read a canvas's colors. The desktop app can.");
-    expect(sections()).toEqual(["Layers"]);
+    expect(sections()).toEqual(["Layers", "Recent"]);
     canvas.set(openCanvas("a.canvas.html", fakeReader().reader));
-    expect([reason.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color"]]);
+    expect([reason.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
   });
 
-  it("lists the recent canvases and opens the one clicked", async () => {
-    const { rows, openSpacePath, view } = setup({ open: false });
+  it("lists the recent canvases, the one on screen marked, and opens the one clicked", async () => {
+    const { rows, current, canvas, openSpacePath, view } = setup();
     await vi.waitFor(() => expect(rows()).toEqual(["poster", "cover"]));
+    expect(current()).toBe("art/poster.canvas.html");
+    canvas.set(undefined);
+    expect(current()).toBeUndefined();
     view.panel.querySelectorAll<HTMLElement>(".canvas-recent")[1].click();
     expect(openSpacePath).toHaveBeenCalledWith("cover.canvas.html", { place: undefined });
   });
 
-  it("reads the list as it shows and at each change in the space, never while hidden or with a canvas open", async () => {
-    const { sidebar, state, canvas, shown, fetchRecent, view } = setup({ showing: false });
+  it("reads the list as it shows and at each change in the space, never while hidden or folded under a canvas", async () => {
+    settings.canvasRecentUnderOpen.set(false);
+    const { sidebar, state, canvas, shown, fetchRecent, view, button } = setup({ showing: false });
     view.noteSpaceChanged();
     sidebar.set(state(CANVAS_VIEW_ID));
     view.noteSpaceChanged();
@@ -433,9 +440,51 @@ describe("the Canvas view", () => {
     canvas.set(shown);
     view.noteSpaceChanged();
     expect(fetchRecent).toHaveBeenCalledTimes(2);
+    button("Recent").click();
+    await vi.waitFor(() => expect(fetchRecent).toHaveBeenCalledTimes(3));
+    view.noteSpaceChanged();
+    await vi.waitFor(() => expect(fetchRecent).toHaveBeenCalledTimes(4));
   });
 
-  it("offers a first canvas in a space with none, and nothing of the kind with one open from elsewhere", async () => {
+  it("folds the list under an open canvas apart from the one shown with none open", () => {
+    settings.canvasRecentUnderOpen.set(false);
+    const { canvas, shown, button } = setup();
+    const expanded = () => button("Recent").getAttribute("aria-expanded");
+    expect(expanded()).toBe("false");
+    canvas.set(undefined);
+    expect(expanded()).toBe("true");
+    canvas.set(shown);
+    button("Recent").click();
+    expect([settings.canvasRecentUnderOpen.get(), settings.canvasRecentOpen.get()]).toEqual([true, true]);
+    canvas.set(undefined);
+    button("Recent").click();
+    expect([settings.canvasRecentUnderOpen.get(), settings.canvasRecentOpen.get()]).toEqual([true, false]);
+    canvas.set(shown);
+    expect(expanded()).toBe("true");
+  });
+
+  it("draws a canvas's picture again once its tab in the group beside leaves", async () => {
+    const group = workspace.focusedGroup();
+    const was = group.tabs;
+    group.tabs = [{ kind: "canvas", path: "cover.canvas.html" }];
+    group.activeTabIndex = 0;
+    const drawnAt = (canvasPicture: string, year: number): RecentCanvas[] => [
+      { path: "cover.canvas.html", modified: `${year}-06-01T10:00:00.000Z`, canvasPicture, width: 3, height: 2 },
+    ];
+    const { view, fetchRecent, switchedTab, $ } = setup({ recent: drawnAt("v1", 2024) });
+    const src = () => view.panel.querySelector(".canvas-recent img")?.getAttribute("src");
+    await vi.waitFor(() => expect(src()).toContain("v=v1"));
+    fetchRecent.mockResolvedValue({ canvases: drawnAt("v2", 2025) });
+    view.noteSpaceChanged();
+    await vi.waitFor(() => expect($(".canvas-recent").dataset.tooltip).toContain("2025"));
+    expect(src()).toContain("v=v1");
+    group.tabs = [{ kind: "empty" }];
+    switchedTab();
+    expect(src()).toContain("v=v2");
+    group.tabs = was;
+  });
+
+  it("offers a first canvas in a space with none, and says so in the list with one open from elsewhere", async () => {
     const { $, button, canvas, newCanvas, sections } = setup({ open: false, recent: [] });
     const empty = $(".sidebar-panel-empty");
     expect(empty.hidden).toBe(true);
@@ -446,6 +495,9 @@ describe("the Canvas view", () => {
     button("New Canvas").click();
     expect(newCanvas).toHaveBeenCalledTimes(2);
     canvas.set(openCanvas("lib:art/poster.canvas.html", fakeReader().reader));
-    expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color"]]);
+    expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
+    expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
+    const message = $(".canvas-recent-body > .stack-section-message");
+    expect([message.hidden, message.textContent]).toEqual([false, "No canvases in this space yet."]);
   });
 });

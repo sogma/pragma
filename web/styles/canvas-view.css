@@ -254,6 +254,11 @@
   background: var(--bg-hover);
 }
 
+/* The canvas on screen, in the grey of the tree's open file. */
+.canvas-recent[aria-current] {
+  background: var(--bg-selected);
+}
+
 /* Every picture in one box, so the names keep one edge. */
 .canvas-recent-picture {
   flex: none;
