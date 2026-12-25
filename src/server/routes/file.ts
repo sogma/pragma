@@ -20,6 +20,7 @@ import type {
   FileInfoResponse,
   FileSha256Response,
   FlowFileResponse,
+  FlowTileResponse,
   PassageResults,
   PictureDetails,
   PixelFormatResponse,
@@ -73,6 +74,7 @@ import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
 import { pathOnDisk } from "../entryOnDisk.ts";
+import { readFlowTile } from "../flowTile.ts";
 import { grantedCapabilities, grantPath, unattendedStanding } from "../grants.ts";
 import { withHeaderReader } from "../headerReader.ts";
 import { noteKnown, savedBy } from "../history.ts";
@@ -350,6 +352,26 @@ export function mountFileRoutes(
       ...headers,
       "content-length": String(stats.size),
     });
+  });
+
+  // Only visible tiles need geometry. Never give the gallery a Flow's
+  // settings, prompts or results, or let a concurrent save change the
+  // preview the client caches for this listing.
+  app.all("/api/file/flow-tile", async (c) => {
+    if (c.req.method !== "GET") return c.body(null, 405);
+    const target = c.req.query("path");
+    if (!target) return c.text("Missing path query parameter", 400);
+    const version = c.req.query("version");
+    if (!version || !isFileVersion(version)) return c.text("Missing or malformed version query parameter", 400);
+    const { filePath } = resolveRootedPath(spaceRoot, target, "read");
+    if (!isFlowFile(filePath)) return c.text("Not a Flow", 400);
+    const stats = await contentFiles.stat(filePath);
+    if (!stats.isFile()) return c.text("Not a file", 400);
+    const changed = () => c.text("The file has changed since it was listed", 409);
+    if (version !== fileVersion(stats)) return changed();
+    const graph = await readFlowTile(filePath, stats.size);
+    if (version !== fileVersion(await contentFiles.stat(filePath))) return changed();
+    return c.json<FlowTileResponse>({ graph }, 200, { "cache-control": "no-store" });
   });
 
   // A media file's thumbnail, from the host's cache. GET answers the one made

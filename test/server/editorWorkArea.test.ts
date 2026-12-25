@@ -7,6 +7,7 @@ import {
   type BacklinksResponse,
   CHANGES_HEADER,
   FILE_VERSION_HEADER,
+  type FolderListingResponse,
   type PassageResults,
   type PutFileRequestBody,
   type PutFileResponse,
@@ -18,6 +19,7 @@ import {
   type TextFileResponse,
 } from "../../src/protocol/api.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { emptyClass } from "../../src/protocol/types.ts";
 import { historyVersion, historyVersions } from "../../src/server/history.ts";
@@ -352,6 +354,28 @@ describe("editor reads and saves with the default sandbox", () => {
 });
 
 describe("editor listings and previews", () => {
+  it("draws a pending Flow's geometry only for the matching folder listing, leaving execution blocked", async () => {
+    const name = "Draft.flow.html";
+    const flow = (x: number) =>
+      serializeFlowFile({
+        version: "1.0",
+        graph: { nodes: [{ id: "a", type: "text", position: { x, y: 0 }, config: {} }], edges: [] },
+      });
+    const { app, kept, revision, stage } = await fixture({ [name]: flow(10) });
+    await stage({ kind: "replace", path: name, expected: revision(name), content: flow(20) });
+    const preview = async (view: SpaceApp) => {
+      const { entries } = await json<FolderListingResponse>(view, "/api/space/folder?path=");
+      return `/api/file/flow-tile?path=${name}&version=${entries[0].version}`;
+    };
+    const pending = await preview(app);
+    const original = await preview(kept);
+    expect(await json(app, pending)).toEqual({ graph: { nodes: [{ x: 20, y: 0, type: "text" }], edges: [] } });
+    expect(await json(kept, original)).toEqual({ graph: { nodes: [{ x: 10, y: 0, type: "text" }], edges: [] } });
+    expect((await app.request(original)).status).toBe(409);
+    expect((await kept.request(pending)).status).toBe(409);
+    expect((await app.request(fileUrl(name))).status).toBe(409);
+  });
+
   it("refuses tree commands that would change a pending path or one of its parents", async () => {
     const { app, root, stage, revision, backend, set } = await fixture({ [plan]: "original", "Elsewhere.md": "plain" });
     await stage(

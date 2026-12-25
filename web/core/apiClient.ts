@@ -92,6 +92,7 @@ import type {
   FlowReadResult,
   FlowReferenceNotesRequestBody,
   FlowReferenceNotesResponse,
+  FlowTileResponse,
   FlowUnattendedRequestBody,
   FlowUpdateRowRequestBody,
   FlowWriteRequestBody,
@@ -625,6 +626,13 @@ export async function fetchLibraries(): Promise<SpaceLibrariesResponse> {
 export async function fetchFolder(path: string): Promise<FolderListingResponse> {
   return request<FolderListingResponse>(`/api/space/folder?path=${encodeURIComponent(path)}`, {
     fallback: "Failed to list folder",
+  });
+}
+
+export function fetchFlowTile(path: string, version: string, signal: AbortSignal): Promise<FlowTileResponse> {
+  return request<FlowTileResponse>(`/api/file/flow-tile?${new URLSearchParams({ path, version })}`, {
+    fallback: "Failed to load the Flow preview",
+    signal,
   });
 }
 

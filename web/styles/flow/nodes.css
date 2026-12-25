@@ -38,15 +38,18 @@
   --node-color: var(--border-color);
 }
 
-.flow-node {
+.flow-node,
+.flow-tile :is(rect, linearGradient) {
   --node-edge: color-mix(in srgb, var(--node-color) var(--node-strength, 100%), var(--bg-primary));
   --node-line: color-mix(in srgb, var(--border-color) var(--node-strength, 100%), var(--bg-primary));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--node-edge) 12%, var(--bg-secondary)),
-    color-mix(in srgb, var(--node-edge) 2%, var(--bg-secondary)) 100%
-  );
-  border-color: color-mix(in srgb, var(--node-edge) 49%, var(--node-line));
+  --node-top: color-mix(in srgb, var(--node-edge) var(--node-tint, 12%), var(--bg-secondary));
+  --node-bottom: color-mix(in srgb, var(--node-edge) 2%, var(--bg-secondary));
+  --node-border: color-mix(in srgb, var(--node-edge) 49%, var(--node-line));
+}
+
+.flow-node {
+  background: linear-gradient(180deg, var(--node-top), var(--node-bottom));
+  border-color: var(--node-border);
   box-shadow:
     var(--shadow-card),
     inset 0 3px 0 var(--node-edge);

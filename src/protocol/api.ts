@@ -454,6 +454,27 @@ export interface CanvasTile {
   height: number;
 }
 
+// A tile needs geometry and the built-in type for its default color. Wires
+// use array indices so no ids, labels, configuration or results travel with it.
+export interface FlowTileGraph {
+  nodes: {
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    type?: string;
+    color?: string;
+    collapsed?: boolean;
+    disabled?: boolean;
+  }[];
+  edges: { source: number; target: number }[];
+}
+
+// GET /api/file/flow-tile?path=…&version=… — no graph leaves the file icon.
+export interface FlowTileResponse {
+  graph?: FlowTileGraph;
+}
+
 /** A picture file or a canvas a note embeds, with what its tile needs to
  * show it: the version its thumbnail, or the canvas's flattened image, is
  * kept under, and whether the host holds a thumbnail. */

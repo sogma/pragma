@@ -1825,5 +1825,10 @@ describe("editor area", () => {
     local = undefined;
     area.noteSaved("shots/take.md");
     expect(refresh).toHaveBeenCalledTimes(2);
+
+    // A saved Flow changes its thumbnail under any sort.
+    area.noteSaved("elsewhere/edit.flow.html");
+    area.noteSaved("shots/edit.flow.html");
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 });

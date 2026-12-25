@@ -33,7 +33,7 @@ export function lockFieldControls(field: HTMLElement): void {
 
 // Applies (or clears) a node's color. The card carries it as --node-color
 // plus .tinted; nodes.css draws a card without .tinted in --border-color.
-export function applyNodeColor(cardEl: HTMLElement, color: string | undefined): void {
+export function applyNodeColor(cardEl: HTMLElement | SVGElement, color: string | undefined): void {
   if (color) cardEl.style.setProperty("--node-color", color);
   else cardEl.style.removeProperty("--node-color");
   cardEl.classList.toggle("tinted", Boolean(color));

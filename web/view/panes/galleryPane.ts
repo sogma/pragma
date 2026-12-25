@@ -26,7 +26,7 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind } from "../../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind, isFlowFile } from "../../../src/protocol/types.ts";
 import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
@@ -81,6 +81,7 @@ import {
 import { entryIconAt, findEntry, folderTotalsAt, readingResolvers } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import { createFilePreview, createSelectedSection, type PreviewKind, previewKind } from "../../filePreview.ts";
+import { flowTile } from "../../flow/flowTile.ts";
 import type { ContextView } from "../../lib/contextView.ts";
 import { setEntryIcon } from "../../lib/dom.ts";
 import {
@@ -101,6 +102,7 @@ import type { CommandRegistry } from "../../services/commands.ts";
 import { type ContextGalleryLayout, contextGalleryLayout, contextView } from "../../services/contextPicks.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
+import { createFlowTiles, type FlowTiles } from "../../services/flowTiles.ts";
 import { type SortByTarget, setLocalSort, sortByItems } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { type DroppedImportResult, describeImportProblems, importDroppedFiles } from "../../services/mediaImport.ts";
@@ -351,6 +353,7 @@ function tallestCard(canvas: HTMLElement, width: number, texts: readonly (CardTe
 
 export interface GalleryPaneDeps extends CanvasCopyUrls {
   listFolder(path: string): Promise<FolderListingResponse>;
+  flowTiles: FlowTiles;
   /** Where a pane-scoped prompt is anchored: the pane's editor group, which
    * outlives every redraw of this view and leaves the sidebar live beside it. */
   dialogHost: HTMLElement;
@@ -756,6 +759,15 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       );
       frame.append(img);
     }
+    let stopFlow: (() => void) | undefined;
+    if (entry.type === "file" && isFlowFile(entry.path)) {
+      stopFlow = deps.flowTiles.watch(entry.path, entry.version, (graph) => {
+        const svg = flowTile(graph);
+        svg.classList.add("gallery-tile-thumb");
+        frame.append(svg);
+        tile.classList.add("has-thumbnail");
+      });
+    }
     if (entry.canvasPicture !== undefined) {
       const img = document.createElement("img");
       img.className = "gallery-tile-thumb";
@@ -832,6 +844,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       showPlaying: kind === "audio" ? showPlaying : undefined,
       dispose() {
         disposed = true;
+        stopFlow?.();
         stopWave?.();
         job?.cancel();
         shownCanvas?.dispose();
@@ -1730,6 +1743,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     "dialog" | "dialogHost" | "openMenu" | "importFiles" | "onRendered" | "reportReadout"
   > = {
     listFolder: fetchFolder,
+    flowTiles: createFlowTiles(),
     thumbnailUrl,
     rawFileUrl,
     canvasPictureUrl: (path) => canvasPictureUrl(path),

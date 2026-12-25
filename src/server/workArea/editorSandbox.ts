@@ -31,6 +31,7 @@ const reads = new Set([
   "file/still",
   "file/download",
   "file/sha256",
+  "file/flow-tile",
   "file/thumbnail",
   "file/thumbnail-facts",
   "file/pixel-format",

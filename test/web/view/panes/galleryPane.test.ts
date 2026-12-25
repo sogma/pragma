@@ -22,6 +22,7 @@ import { PAGE_PREVIEW_SCALE, pageZoom } from "../../../../web/notePreview.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import type { ContextGalleryLayout } from "../../../../web/services/contextPicks.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
+import { createFlowTiles } from "../../../../web/services/flowTiles.ts";
 import { setLocalSort } from "../../../../web/services/folderSorts.ts";
 import { createFormats } from "../../../../web/services/formats.ts";
 import { createMenus } from "../../../../web/services/menus.ts";
@@ -155,6 +156,7 @@ const proresDetails = {
 function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {}) {
   const deps: GalleryPaneDeps = {
     listFolder: vi.fn(async () => ({ entries: listing, order: BY_NAME })),
+    flowTiles: { watch: vi.fn(() => () => {}) },
     thumbnailUrl: (path) => `/thumb?path=${path}`,
     rawFileUrl: (path) => `/raw?path=${path}`,
     canvasPictureUrl: (path) => `/picture?path=${path}`,
@@ -750,6 +752,45 @@ describe("the gallery pane", () => {
     expect(deps.reportReadout).toHaveBeenLastCalledWith("300 files");
     const canvas = pane.element.querySelector(".gallery-canvas") as HTMLElement;
     expect(Number.parseInt(canvas.style.height, 10)).toBe(gridLayout(600, 300, 168).height);
+  });
+
+  it("requests Flow geometry only for mounted tiles and releases it on switching to cards", async () => {
+    const listing = Array.from({ length: 300 }, (_, i) => file(`edit ${i}.flow.html`));
+    const stop = vi.fn();
+    const watch = vi.fn(() => stop);
+    const { pane } = setup(listing, { flowTiles: { watch }, layouts: contextLayouts("cards") });
+    await open(pane);
+    expect(watch).not.toHaveBeenCalled();
+    pane.layout?.set("tiles-medium");
+    expect(watch).toHaveBeenCalledTimes(15);
+    pane.layout?.set("cards");
+    expect(stop).toHaveBeenCalledTimes(15);
+  });
+
+  it("shows a saved graph without opening the Flow and keeps the icon where there's no preview", async () => {
+    const edit = file("edit.flow.html");
+    const entries = [edit, file("empty.flow.html"), folder("folder.flow.html"), file("a.md")];
+    const read = vi.fn(async (path: string, version: string) =>
+      path === edit.path && version === edit.version ? { graph: { nodes: [{ x: 3, y: 5 }], edges: [] } } : {},
+    );
+    const { pane, deps } = setup(entries, { flowTiles: createFlowTiles(read) });
+    await open(pane);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(deps.loadFile).not.toHaveBeenCalled();
+    const [tile, empty] = tiles(pane);
+    expect(tile.querySelector(".gallery-tile-frame > svg.flow-tile rect")).not.toBeNull();
+    expect(tile.classList.contains("has-thumbnail")).toBe(true);
+    expect(empty.classList.contains("has-thumbnail")).toBe(false);
+    expect(empty.querySelector(".gallery-tile-icon")).not.toBeNull();
+    tile.click();
+    expect(pane.selectedFile?.()).toEqual({ path: edit.path, previewing: false });
+    expect(deps.openEntry).not.toHaveBeenCalled();
+    vi.mocked(deps.listFolder).mockResolvedValue({ entries: [{ ...edit, version: "2-101" }], order: BY_NAME });
+    pane.refresh();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(tiles(pane)[0].querySelector(".flow-tile")).toBeNull();
   });
 
   // The listing says which the host holds: those are asked for, the rest

@@ -12,7 +12,7 @@ import { isSkillAddress, isSpaceSkillAddress, isUserSkillAddress } from "../src/
 import type { ProposedFileEdit, RecentEntry } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
-import { isAppletFile, isMarkdownFile } from "../src/protocol/types.ts";
+import { isAppletFile, isFlowFile, isMarkdownFile } from "../src/protocol/types.ts";
 import { type FileResponse, isCarriedTab, putFile, type Tab, tabCopyKey, tabPath } from "./core/apiClient.ts";
 import type { PaneSelection } from "./core/chatContext.ts";
 import { onDocumentLocks } from "./core/documentLocks.ts";
@@ -166,9 +166,8 @@ export interface EditorArea {
    * changed: a gallery lists its folder again, a screenplay re-resolves its
    * names. */
   noteSpaceChanged(): void;
-  /** Lists a gallery on screen again after a save to a note in its folder,
-   * while this install sorts it by a property: the value may have moved the
-   * note, and the tree, listing the folder's own order, doesn't relist. */
+  /** Refreshes a gallery beside a saved Flow or a note whose properties
+   * can change the local sort order. */
   noteSaved(path: string): void;
   /** Draws a proposed edit over the document it is for, in the focused group
    * when that shows it, else the other; undefined when neither does. With
@@ -1373,13 +1372,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // A folder's place in its parent goes by its index.md's value. A sort the
   // folder keeps is the tree's to check, whose relist reaches galleries too.
   function noteSaved(path: string): void {
-    if (!isMarkdownFile(path)) return;
+    const flow = isFlowFile(path);
+    if (!flow && !isMarkdownFile(path)) return;
     const folders = [dirnameOf(path)];
     if (isNamed(basenameOf(path), "index.md")) folders.push(dirnameOf(folders[0]));
     for (const pane of visiblePanes()) {
       if (!isGalleryPane(pane)) continue;
       const target = pane.sortTarget();
-      if (target?.order.local?.by === "property" && folders.includes(target.path)) pane.refresh();
+      if (target && (flow || target.order.local?.by === "property") && folders.includes(target.path)) pane.refresh();
     }
   }
   // A library's file list lands after its document is already showing,
