@@ -778,6 +778,66 @@ describe("contextMenu", () => {
     });
   });
 
+  describe("a menu opened by pointing at its anchor", () => {
+    let opened: ReturnType<typeof setup>["contextMenu"] | undefined;
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      opened?.dispose();
+      vi.useRealTimers();
+    });
+
+    function point() {
+      const { contextMenu } = setup();
+      opened = contextMenu;
+      const anchor = document.createElement("button");
+      const field = document.createElement("input");
+      document.body.append(anchor, field);
+      field.focus();
+      const run = vi.fn();
+      const items = [{ label: "Lasso", checked: () => true, run }];
+      contextMenu.open({ items, anchor, picker: true, onHover: true });
+      return { anchor, field, run, element: menu() as HTMLElement };
+    }
+
+    it("closes a moment after the pointer leaves it and its anchor, and not on the way between them", () => {
+      const { anchor, element } = point();
+      anchor.dispatchEvent(new MouseEvent("mouseleave"));
+      vi.advanceTimersByTime(200);
+      element.dispatchEvent(new MouseEvent("mouseenter"));
+      vi.advanceTimersByTime(1000);
+      expect(menu()).toBe(element);
+
+      element.dispatchEvent(new MouseEvent("mouseleave"));
+      vi.advanceTimersByTime(299);
+      expect(menu()).toBe(element);
+      vi.advanceTimersByTime(1);
+      expect(menu()).toBeNull();
+    });
+
+    it("leaves focus where it was, through a pick too, with no row lit ahead of the pointer", () => {
+      const { field, run, element } = point();
+      expect(document.activeElement).toBe(field);
+      expect(element.querySelector(".highlighted")).toBeNull();
+      const row = element.querySelector("button") as HTMLButtonElement;
+      expect(row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+      row.click();
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(field);
+    });
+
+    it("closes at a key, which still reaches what has focus", () => {
+      const { field } = point();
+      const heard = vi.fn();
+      field.addEventListener("keydown", heard);
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      expect(menu()).toBeNull();
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // jsdom lays nothing out: each flyout's size and each row's box come from
   // stubs, in a 1000-by-600 window. A flyout is placed as it shows, when the
   // pointer reaches its row.

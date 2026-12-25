@@ -17,6 +17,7 @@ import { keyLabel } from "./dom.ts";
 //   data-tooltip-side    "right" or "left": beside the element, not below
 //   data-tooltip-align   "start": its left edge on the element's, not centered
 //   data-tooltip-look    "removed", "removed-words" (unstruck) or "warning"
+//   data-tooltip-on      "focus": for keyboard focus alone, not the pointer
 const SELECTOR = "[data-tooltip], [data-tooltip-overflow], .icon-button[aria-label]";
 export const TOOLTIP_DELAY_MS = 500;
 // A click hint (data-tooltip-hint), naming the clicks and keys that do what
@@ -46,7 +47,7 @@ function ownText(el: HTMLElement): string {
 function anchorFor(target: EventTarget | null): HTMLElement | null {
   let el = target instanceof Element ? target.closest<HTMLElement>(SELECTOR) : null;
   while (el && !tooltipText(el)) el = el.parentElement?.closest<HTMLElement>(SELECTOR) ?? null;
-  return el;
+  return el?.dataset.tooltipOn === "focus" ? null : el;
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));

@@ -289,6 +289,18 @@ describe("installTooltips", () => {
     expect(shown()).toBeNull();
   });
 
+  it("leaves an element that asks for the keyboard alone without one under the pointer", () => {
+    const el = hinted("Lasso tool (L)");
+    el.dataset.tooltipOn = "focus";
+    over(el);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect(shown()).toBeNull();
+
+    vi.spyOn(el, "matches").mockReturnValue(true);
+    el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(shown()).toBe("Lasso tool (L)");
+  });
+
   it("draws a click hint a line per way, its clicks as the mouse, and leaves it drawn", async () => {
     const hint = hinted("Ctrl + Click\nMiddle-click\nCtrl + Enter");
     hint.dataset.tooltipHint = "";

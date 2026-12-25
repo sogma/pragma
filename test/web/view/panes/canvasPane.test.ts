@@ -5981,6 +5981,102 @@ describe("the Tools column", () => {
     expect(button(pane, "lasso")?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  describe("pointing at a tool with shapes", () => {
+    // The menu itself is view/contextMenu.ts's; this one only remembers which
+    // anchor it is open for.
+    async function pointing() {
+      const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+      await open();
+      deps.toolsColumn.set(true);
+      let anchor: HTMLElement | undefined;
+      const { contextMenu } = deps;
+      contextMenu.open.mockImplementation((options: { anchor?: HTMLElement }) => {
+        anchor = options.anchor;
+      });
+      contextMenu.isOpen.mockImplementation(
+        ((of?: HTMLElement) => anchor !== undefined && (of === undefined || of === anchor)) as () => boolean,
+      );
+      contextMenu.close.mockImplementation(() => {
+        anchor = undefined;
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const send = (tool: string, type: string, init: PointerEventInit = {}) =>
+        button(pane, tool)?.dispatchEvent(new PointerEvent(type, { pointerType: "mouse", ...init }));
+      return {
+        pane,
+        contextMenu,
+        enter: (tool: string, init?: PointerEventInit) => send(tool, "pointerenter", init),
+        leave: (tool: string) => send(tool, "pointerleave"),
+        opened: () => contextMenu.open.mock.calls.map(([options]) => [options.ariaLabel, options.onHover]),
+      };
+    }
+
+    it("opens its shapes after a tooltip's wait, in the tooltip's place", async () => {
+      const { pane, enter, leave, opened } = await pointing();
+      expect(button(pane, "lasso")?.dataset.tooltipOn).toBe("focus");
+      expect(button(pane, "move")?.dataset.tooltipOn).toBeUndefined();
+
+      enter("lasso");
+      vi.advanceTimersByTime(499);
+      leave("lasso");
+      enter("move");
+      vi.advanceTimersByTime(1000);
+      expect(opened()).toEqual([]);
+
+      enter("lasso");
+      vi.advanceTimersByTime(500);
+      expect(opened()).toEqual([["Lasso tools", true]]);
+      expect(stageOf(pane)?.dataset.tool).toBe("move");
+    });
+
+    it("gives way to another tool's shapes, but not from a menu a press opened", async () => {
+      const { pane, enter, leave, opened } = await pointing();
+      enter("lasso");
+      vi.advanceTimersByTime(500);
+      leave("lasso");
+      enter("marquee");
+      vi.advanceTimersByTime(300);
+      expect(opened().at(-1)).toEqual(["Marquee tools", true]);
+
+      button(pane, "shape")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      leave("marquee");
+      enter("lasso");
+      vi.advanceTimersByTime(1000);
+      expect(opened().at(-1)).toEqual(["Shape tools", false]);
+    });
+
+    it("picks the tool from a click and closes, and a click on the one in use keeps its shapes open", async () => {
+      const { pane, contextMenu, enter, leave, opened } = await pointing();
+      enter("lasso");
+      vi.advanceTimersByTime(500);
+      button(pane, "lasso")?.click();
+      expect(stageOf(pane)?.dataset.tool).toBe("lasso");
+      expect(contextMenu.isOpen()).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(opened()).toHaveLength(1);
+
+      leave("lasso");
+      enter("lasso");
+      vi.advanceTimersByTime(500);
+      button(pane, "lasso")?.click();
+      expect(opened().at(-1)).toEqual(["Lasso tools", false]);
+      button(pane, "lasso")?.click();
+      expect(contextMenu.isOpen()).toBe(false);
+    });
+
+    it("waits for no touch and no drag, and stops waiting as the column closes", async () => {
+      const { pane, enter, opened } = await pointing();
+      enter("lasso", { pointerType: "touch" });
+      enter("lasso", { buttons: 1 });
+      vi.advanceTimersByTime(1000);
+      enter("lasso");
+      column(pane).querySelector<HTMLButtonElement>(".canvas-tools-close")?.click();
+      vi.advanceTimersByTime(1000);
+      expect(opened()).toEqual([]);
+    });
+  });
+
   it("says in the status bar what the Lasso and Alt do", async () => {
     const { open, pane, group } = setup(newCanvasHtml({ width: 400, height: 200, layers: [UNDER] }, PATH), BOTH);
     await open();

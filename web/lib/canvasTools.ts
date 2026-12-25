@@ -1,8 +1,11 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
 // stage does. Move picks and drags layers, Marquee, Lasso and Magic wand
 // select an area, Brush and Eraser paint, Type places text, Shape and Gradient
-// draw one and Hand pans. A tool with more than one shape holds them in a
-// menu: a click on the tool in use opens it, or a right-click any time.
+// draw one and Hand pans.
+//
+// A tool with more than one shape holds them in a menu: pointing at its button
+// opens it in the tooltip's place, and a click on the tool in use, or a
+// right-click any time, opens it to stay.
 import type { GradientType } from "../../src/protocol/canvasGradient.ts";
 import type { ShapeName } from "../../src/protocol/canvasShape.ts";
 import type { MenuItem } from "../services/menus.ts";
@@ -15,6 +18,7 @@ import {
   setColumnGlyph,
   showColumn,
 } from "./toolbarColumn.ts";
+import { TOOLTIP_DELAY_MS } from "./tooltip.ts";
 
 export type CanvasTool =
   "move" | "marquee" | "lasso" | "wand" | "brush" | "eraser" | "type" | "shape" | "gradient" | "hand";
@@ -155,6 +159,10 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
 
 export const TOGGLE_TOOLS = "canvas.toggleTools";
 
+// With one tool's menu open from pointing at it, how long another waits to
+// open its own: a pointer on its way to the open menu may cross that button.
+const SWITCH_DELAY_MS = 300;
+
 export interface CanvasToolColumnDeps {
   contextMenu: PickerMenus;
   // A command's chord as a user reads it, for a button's tooltip.
@@ -190,11 +198,33 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
     return entry.shapes.find((shape) => shape.id === held) ?? entry.shapes[0];
   };
 
-  function openShapes(entry: ToolEntry, button: HTMLButtonElement): void {
-    if (deps.contextMenu.isOpen(button)) {
-      deps.contextMenu.close();
-      return;
-    }
+  // The button whose menu pointing at it opened, and the wait before one does.
+  let pointedAt: HTMLButtonElement | undefined;
+  let waiting = 0;
+  const openFromHover = () => pointedAt !== undefined && deps.contextMenu.isOpen(pointedAt);
+  const stopWaiting = () => window.clearTimeout(waiting);
+
+  function waitToOpen(entry: ToolEntry, button: HTMLButtonElement): void {
+    stopWaiting();
+    waiting = window.setTimeout(
+      () => {
+        if (button.disabled || deps.contextMenu.isOpen(button)) return;
+        // Only a press closes a menu a press opened.
+        if (deps.contextMenu.isOpen() && !openFromHover()) return;
+        openShapes(entry, button, true);
+      },
+      openFromHover() ? SWITCH_DELAY_MS : TOOLTIP_DELAY_MS,
+    );
+  }
+
+  // A press while pointing has the menu open keeps it open; the next closes it.
+  function pressShapes(entry: ToolEntry, button: HTMLButtonElement): void {
+    if (deps.contextMenu.isOpen(button) && !openFromHover()) deps.contextMenu.close();
+    else openShapes(entry, button, false);
+  }
+
+  function openShapes(entry: ToolEntry, button: HTMLButtonElement, onHover: boolean): void {
+    pointedAt = onHover ? button : undefined;
     const chord = deps.shortcutFor(entry.command);
     const items: MenuItem[] = entry.shapes.map((shape) => ({
       label: shape.name,
@@ -208,6 +238,7 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
       anchor: button,
       beside: true,
       picker: true,
+      onHover,
       ariaLabel: entry.menuLabel ?? "",
     });
   }
@@ -223,14 +254,25 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
     button.setAttribute("aria-pressed", "false");
     if (grouped) button.setAttribute("aria-haspopup", "menu");
     button.addEventListener("click", () => {
-      if (grouped && deps.state().tool === entry.tool) openShapes(entry, button);
-      else deps.pick(entry.tool);
+      stopWaiting();
+      if (grouped && deps.state().tool === entry.tool) {
+        pressShapes(entry, button);
+        return;
+      }
+      if (deps.contextMenu.isOpen(button)) deps.contextMenu.close();
+      deps.pick(entry.tool);
     });
     if (grouped) {
       button.addEventListener("contextmenu", (event) => {
         event.preventDefault();
-        openShapes(entry, button);
+        stopWaiting();
+        pressShapes(entry, button);
       });
+      // As a tooltip does, it passes over a touch and a drag crossing the column.
+      button.addEventListener("pointerenter", (event) => {
+        if (event.pointerType !== "touch" && event.buttons === 0) waitToOpen(entry, button);
+      });
+      button.addEventListener("pointerleave", stopWaiting);
     }
     return { entry, button };
   });
@@ -257,6 +299,9 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
       setColumnGlyph(button, glyphOf(entry, shape));
       button.setAttribute("aria-pressed", String(tool === entry.tool));
       if (entry.adds) button.disabled = !deps.canAdd();
+      // A disabled tool opens no menu, so its tooltip names it.
+      if (entry.shapes.length > 1 && !button.disabled) button.dataset.tooltipOn = "focus";
+      else delete button.dataset.tooltipOn;
       const chord = deps.shortcutFor(entry.command);
       if (chord) button.dataset.tooltip = `${label} (${chord})`;
       else delete button.dataset.tooltip;
@@ -266,9 +311,14 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
     else delete close.dataset.tooltip;
   }
 
+  function closeShapes(): void {
+    stopWaiting();
+    if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
+  }
+
   function show(on: boolean, slide: boolean): void {
     if (!on) {
-      if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
+      closeShapes();
       hideColumn(element, slide);
       return;
     }
@@ -289,8 +339,6 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
       straight = on;
       update();
     },
-    dispose() {
-      if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
-    },
+    dispose: closeShapes,
   };
 }

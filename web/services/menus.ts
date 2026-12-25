@@ -250,6 +250,10 @@ export interface MenuOpenOptions {
   picker?: boolean;
   // Start above the checked value when a picker leads with actions.
   highlightFirst?: boolean;
+  // Opened by pointing at its anchor, not by a press. Focus stays where it
+  // is, so keys still reach what the user is working in, and the menu closes
+  // at a key, or once the pointer has been off both a moment.
+  onHover?: boolean;
 }
 
 // A labelled slider over a few named stops, the current stop's name after

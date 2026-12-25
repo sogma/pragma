@@ -1,7 +1,7 @@
 // The one context-menu component: renders any menu from its resolved items,
 // positioned at a point (a right-click) or under an anchor (a ⋮ button), and
 // dismissed by a click elsewhere, a resize, Escape through the keybinding
-// dispatcher, or the pointer leaving it after a tile pick.
+// dispatcher, or the pointer leaving it after a tile pick or a hover opened it.
 //
 // A picked item closes the menu first, then runs its command, or its own
 // action, with the context the menu was opened in.
@@ -48,8 +48,9 @@ export const CLOSE_CONTEXT_MENU = "contextMenu.close";
 
 const VIEWPORT_MARGIN = 4;
 
-// How long the pointer may stray from a menu after a tile pick before the
-// menu closes, so an overshoot past its edge comes back to it still open.
+// How long the pointer may stray from a menu after a tile pick, or from one a
+// hover opened, before the menu closes, so an overshoot past its edge comes
+// back to it still open.
 const LEAVE_GRACE_MS = 300;
 
 // A row's hint, a line per way, each as the platform writes a chord: "Ctrl
@@ -820,7 +821,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         renderSearch(options, context, body, element, slider) ??
         element.querySelector<HTMLInputElement>(":scope > .context-menu-search") ??
         undefined;
-      const list = !search && options.picker ? element : undefined;
+      const list = !search && options.picker && !options.onHover ? element : undefined;
       if (list) {
         list.tabIndex = -1;
         const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > button:enabled")];
@@ -833,7 +834,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       // unseen.
       (document.fullscreenElement ?? document.body).append(element);
       place(element, options);
-      (search ?? list)?.focus({ preventScroll: true });
+      if (!options.onHover) (search ?? list)?.focus({ preventScroll: true });
       // Highlighted before the menu was on screen, where it couldn't scroll.
       element.querySelector<HTMLElement>(".highlighted")?.scrollIntoView?.({ block: "nearest" });
 
@@ -894,15 +895,17 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       // moment, a flyout counting as in it. Not while a button is held, so a
       // slider dragged past its panel's edge keeps it, nor while a search box
       // in it has focus.
+      //
+      // One a hover opened needs no pick, and its anchor counts as in it.
       let picked = false;
-      let inside = false;
+      let inside = options.onHover === true;
       let leaving: number | undefined;
       const stay = () => {
         window.clearTimeout(leaving);
         leaving = undefined;
       };
       const leave = () => {
-        if (!picked || leaving !== undefined) return;
+        if (!(picked || options.onHover) || leaving !== undefined) return;
         leaving = window.setTimeout(() => {
           leaving = undefined;
           if (!element.querySelector(".context-menu-search:focus")) close();
@@ -919,23 +922,40 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
           if ((event.target as Element).matches(".context-menu-tiles-range-input")) picked = true;
         }),
       );
-      session.add(
-        listen(element, "mouseenter", () => {
-          inside = true;
-          stay();
-        }),
-      );
-      session.add(
-        listen(element, "mouseleave", (event) => {
-          inside = false;
-          if ((event as MouseEvent).buttons === 0) leave();
-        }),
-      );
+      for (const part of options.onHover && options.anchor ? [element, options.anchor] : [element]) {
+        session.add(
+          listen(part, "mouseenter", () => {
+            inside = true;
+            stay();
+          }),
+        );
+        session.add(
+          listen(part, "mouseleave", (event) => {
+            inside = false;
+            if ((event as MouseEvent).buttons === 0) leave();
+          }),
+        );
+      }
       session.add(
         listen(window, "mouseup", () => {
           if (!inside) leave();
         }),
       );
+      if (options.onHover) {
+        // A press on a row would take the focus the menu left alone.
+        session.add(listen(element, "mousedown", (event) => event.preventDefault()));
+        // Escape closes it through its own command, and goes no further.
+        session.add(
+          listen(
+            window,
+            "keydown",
+            (event) => {
+              if ((event as KeyboardEvent).key !== "Escape") close();
+            },
+            true,
+          ),
+        );
+      }
       // A key typed while a flyout's search box shows goes into it, ahead of
       // whatever else listens for keys: a player's shortcuts, a note's editor.
       // A field in the menu types its own.

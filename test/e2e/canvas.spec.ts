@@ -1006,6 +1006,15 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await page.keyboard.press("Escape");
   await expect(readout).toHaveText("2 layers · 20 × 40");
 
+  // Pointing at a tool with shapes lists them in its tooltip's place, and the
+  // list goes as the pointer does.
+  const shapes = page.getByRole("menu", { name: "Lasso tools" });
+  await tool("lasso").hover();
+  await expect(shapes).toBeVisible();
+  await expect(page.locator(".tooltip")).toBeHidden();
+  await page.mouse.move(...point(2, 4));
+  await expect(shapes).toBeHidden();
+
   // A second click on the tool in use, or a right-click, lists its shapes.
   await tool("lasso").click({ button: "right" });
   await page.locator(".context-menu [role^=menuitem]", { hasText: "Polygon lasso" }).click();
