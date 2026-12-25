@@ -92,6 +92,7 @@ import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
+  cachedCanvasTileUrl,
   canvasPictureUrl,
   type FileResponse,
   fetchCanvasFonts,
@@ -108,6 +109,7 @@ import {
   type Tab,
 } from "../../core/apiClient.ts";
 import { DEFAULT_FONT_NAME, stageFontFamily } from "../../core/canvasFonts.ts";
+import { type CanvasFormat, loadCanvasFormat } from "../../core/canvasFormat.ts";
 import {
   afterInsertion,
   BLEND_GROUPS,
@@ -213,7 +215,7 @@ import {
   sayLine,
 } from "../../lib/canvasLine.ts";
 import { createLineFields, createLineHandles } from "../../lib/canvasLineFields.ts";
-import { createCanvasLoading, pictureReady } from "../../lib/canvasLoading.ts";
+import { createCanvasLoading, loadingTile, pictureReady } from "../../lib/canvasLoading.ts";
 import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
@@ -350,10 +352,6 @@ import { openTreePicker, spaceRow } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
 import type { createLinksList, LinksListDeps } from "../linksList.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
-
-type CanvasFormat = typeof import("../../../src/protocol/canvasFile.ts");
-let formatModule: Promise<CanvasFormat> | undefined;
-const loadFormat = () => (formatModule ??= import("../../../src/protocol/canvasFile.ts"));
 
 // A picture needs to zoom far past what a graph does to reach single pixels.
 const MIN_ZOOM = 0.02;
@@ -1655,6 +1653,7 @@ export function createCanvasPane(
     at: LayerPath,
     stack: number,
     side = edited,
+    visible = true,
   ): void {
     if (!format) return;
     if (isFillLayer(layer)) {
@@ -1686,7 +1685,8 @@ export function createCanvasPane(
       "style",
       format.textStyle(typed ? { ...layer, mask: undefined } : layer, stack, stageFamily(layer)),
     );
-    if (path && !typed) {
+    if (!visible && !typed) content.textContent = layer.text;
+    if (path && !typed && visible) {
       const glyphs = { item, content };
       const preview = dragging || staged !== resting();
       const frame = side.text.draw(pathKey(at), glyphs, path, layer, fontOf(layer), preview);
@@ -1749,7 +1749,7 @@ export function createCanvasPane(
   // without its own.
   function maskStage(tree: readonly CanvasLayer[], side = edited): void {
     if (!format) return;
-    const nodes = layerNodes(tree).filter(({ layer }) => shownMask(layer));
+    const nodes = layerNodes(tree, (group) => !!group.hidden).filter(({ layer }) => !layer.hidden && shownMask(layer));
     if (!nodes.length) {
       holdMasks(side.masks, []);
       return;
@@ -1801,6 +1801,43 @@ export function createCanvasPane(
     return stillFileUrl(image.path, image.version);
   }
 
+  // Record sizes immediately, but rebuild the stage and panels once per
+  // frame even when a burst of images resizes many fitted layers.
+  let pictureFrame = 0;
+  const landed = new Map<string, boolean>();
+
+  function clearPictures(): void {
+    if (pictureFrame) cancelAnimationFrame(pictureFrame);
+    pictureFrame = 0;
+    landed.clear();
+  }
+
+  function drawPictures(): void {
+    if (!landed.size) return;
+    const fresh = [...landed.values()].some(Boolean);
+    const rebuild = imageNodes().some(({ layer }) => {
+      const image = imageOf(layer);
+      if (!image) return false;
+      const url = stillOf(image);
+      if (!landed.has(url)) return false;
+      if (layer.adjustments?.some((look) => look.filter === "film" && !look.hidden)) return true;
+      const size = sizes.get(url);
+      return (
+        landed.get(url) &&
+        !image.size &&
+        layer.replacementFit &&
+        (layer.width !== size?.width || layer.height !== size?.height)
+      );
+    });
+    clearPictures();
+    if (fresh) proposals.factsChanged();
+    if (rebuild) {
+      drawStage();
+      drawList();
+    } else drawSelection();
+    drawSettings();
+  }
+
   // The element for the `nth` use of a still in one draw.
   function pictureOf(image: CanvasLayerImage, nth: number, side: StageSide): HTMLImageElement {
     const url = stillOf(image);
@@ -1812,25 +1849,16 @@ export function createCanvasPane(
     img.alt = "";
     img.draggable = false;
     img.addEventListener("load", () => {
+      if (side.pictures.get(url)?.[nth] !== img) return;
       if (side !== edited) {
-        redrawOriginal();
+        if (side === original) redrawOriginal();
         return;
       }
       const fresh = !sizes.has(url);
       sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
-      if (fresh) proposals.factsChanged();
-      if (
-        imageNodes().some(
-          ({ layer }) =>
-            imageOf(layer) === image &&
-            (layer.adjustments?.some((look) => look.filter === "film" && !look.hidden) ||
-              (fresh && !image.size && layer.replacementFit)),
-        )
-      ) {
-        drawStage();
-        drawList();
-      } else drawSelection();
-      drawSettings();
+      landed.set(url, fresh || !!landed.get(url));
+      if (loading.active()) pictureFrame ||= requestAnimationFrame(drawPictures);
+      else drawPictures();
     });
     held.push(img);
     return img;
@@ -2001,10 +2029,18 @@ export function createCanvasPane(
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
     const paintings: StageSide["paintings"] = [];
+    const sampling = lookOf(selectedLayer(), currentAdjust())?.filter === "levels";
     side.items.clear();
-    const items = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
+    const items = (list: readonly CanvasLayer[], parent: LayerPath, shown = true): HTMLElement[] =>
       list.map((layer, index) => {
         const at = [...parent, index];
+        // Keep hidden boxes for group drags. The selected layer also
+        // needs its dimensions for sizing and linked masks, and Levels
+        // samples its input even with the layer switched off.
+        const inspecting = side === edited && samePath(at, selected);
+        const needed =
+          (shown && !layer.hidden) ||
+          (inspecting && (sampling || isImage(layer) || (layer.kind === "text" && !!layer.mask)));
         // A press on a layer drags it, so the pan leaves it alone.
         const item = el("li", canEdit() ? "nopan" : undefined);
         item.dataset.name = layer.name;
@@ -2014,7 +2050,7 @@ export function createCanvasPane(
           const style = drawn.groupStyle(layer, stacks.get(layer), { width, height });
           if (style) item.setAttribute("style", style);
           const inner = el("ol");
-          inner.append(...items(layer.layers, at));
+          inner.append(...items(layer.layers, at, needed));
           item.append(inner);
           return item;
         }
@@ -2035,7 +2071,7 @@ export function createCanvasPane(
           const text = typed ?? el("li", canEdit() ? "nopan" : undefined);
           text.dataset.name = layer.name;
           text.dataset.kind = "text";
-          placeLayer(text, layer, at, stacks.get(layer) ?? 1, side);
+          placeLayer(text, layer, at, stacks.get(layer) ?? 1, side, needed);
           side.items.set(pathKey(at), text);
           return text;
         }
@@ -2049,11 +2085,11 @@ export function createCanvasPane(
         let placed = imageDrawing(layer);
         const image = imageOf(layer);
         const pixels = repairPreview?.layer === layer ? repairPreview.image : paintedAt(layer.src);
-        if (pixels) {
+        if (needed && pixels) {
           const painting = paintingOf(layer, pixels, paintings, side);
           paintings.push(painting);
           item.append(painting.view.element);
-        } else if (image) {
+        } else if (needed && image) {
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
@@ -4479,6 +4515,7 @@ export function createCanvasPane(
     selectedPart = at && part ? { at, part } : undefined;
     maskPicked = onMask ? at : undefined;
     readyBasis();
+    if (layer && !drawnSelection(layer)) drawStage();
     drawList();
     drawSettings();
     drawSelection();
@@ -5621,6 +5658,8 @@ export function createCanvasPane(
     if (picture instanceof HTMLImageElement) {
       picture.alt = "";
       picture.draggable = false;
+      picture.loading = "lazy";
+      picture.fetchPriority = "low";
       showPicture(picture, layer, image);
     }
     const { width, height } = canvasSize();
@@ -8233,6 +8272,7 @@ export function createCanvasPane(
     luts = { ...luts, ...Object.fromEntries(lutSrcs.map((src) => [src, found.luts[src]])) };
     for (const src of lutSrcs) if (!found.luts[src]) delete luts[src];
     stopTyping();
+    loading.dropTile();
     draw();
     proposals.factsChanged();
   }
@@ -8302,6 +8342,8 @@ export function createCanvasPane(
   }
 
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
+    clearPictures();
+    loading.dropTile();
     swap(undefined);
     const opened = file.path !== path;
     format = loaded;
@@ -8339,6 +8381,10 @@ export function createCanvasPane(
       selected = layers.length ? [0] : undefined;
       fitted = true;
     }
+    const tile =
+      opened && queued === undefined && read?.source && !read.readOnly && layers.length
+        ? loadingTile(edited.clip, cachedCanvasTileUrl(file.path, file.revision))
+        : undefined;
     draw();
     drawLinks(true);
     linkedFrom.ask(file.path);
@@ -8349,22 +8395,32 @@ export function createCanvasPane(
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
     if (queued !== undefined) void refreshImages();
     proposals.shownChanged();
-    if (opened) loading.begin(arrivals);
+    if (opened) {
+      loading.begin(arrivals, tile);
+      if (standIn || split) loading.dropTile();
+    }
   }
 
   // What the stage waits for to draw all of the canvas. A layer or a file that
   // isn't there has nothing to wait for.
   function arrivals(): Promise<unknown>[] {
+    // A decode can settle before the frame that places its image.
+    drawPictures();
     const pictures = (format?.drawnImages(staged) ?? []).flatMap((layer) => {
       const image = imageOf(layer);
       return (image && edited.pictures.get(stillOf(image))) ?? [];
+    });
+    const looks = drawnLuts(staged).flatMap(({ lut }) => {
+      const file = luts[lut];
+      const read = file && cubes.get(`${file.path}\0${file.version}`);
+      return read instanceof Promise ? [read] : [];
     });
     return [
       ...pictures.flatMap(pictureReady),
       ...masks.arrivals(),
       ...textInk.arrivals(),
-      ...[...cubes.values()].filter((read) => read instanceof Promise),
-      ...(faces?.status === "loading" ? [faces.ready] : []),
+      ...looks,
+      ...(faces?.status === "loading" && textInk.pending() ? [faces.ready] : []),
     ];
   }
 
@@ -8415,6 +8471,7 @@ export function createCanvasPane(
 
   function stand(next: CanvasStandIn | undefined): void {
     if (!parsed || (!next && !standIn)) return;
+    loading.dropTile();
     if (!standIn) endEdits();
     swap(next);
     draw();
@@ -8518,7 +8575,7 @@ export function createCanvasPane(
       const at = scopeOfTab(tab) ?? "";
       const [file, loaded] = await Promise.all([
         prefetched ?? deps.loadFile(tab.path),
-        loadFormat(),
+        loadCanvasFormat(),
         deps.canvasMode(at).read,
       ]);
       if (!ctx.isCurrent() || load !== loads) return;
@@ -8529,6 +8586,7 @@ export function createCanvasPane(
     },
     clearInput() {
       loads++;
+      clearPictures();
       loading.end();
       stopTyping();
       swap(undefined);
@@ -8635,6 +8693,8 @@ export function createCanvasPane(
     clearArea: () => void area.clear(),
     dispose() {
       path = undefined;
+      clearPictures();
+      edited.pictures.clear();
       loading.end();
       proposals.dispose();
       offToolsColumn();

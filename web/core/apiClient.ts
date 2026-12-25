@@ -1551,6 +1551,11 @@ export function heldCanvasTileUrl(path: string, version: string): string {
   return `${canvasPictureUrl(path)}&copy=tile&held=${encodeURIComponent(version)}`;
 }
 
+// Opening the editor must never trigger a full render to make a thumbnail.
+export function cachedCanvasTileUrl(path: string, revision: string): string {
+  return `${canvasPictureUrl(path)}&copy=tile&held=current&revision=${encodeURIComponent(revision)}`;
+}
+
 // The space's canvases edited last, newest first.
 export async function fetchRecentCanvases(): Promise<RecentCanvasesResponse> {
   return request<RecentCanvasesResponse>("/api/canvas/recent", { fallback: "Failed to list the canvases" });

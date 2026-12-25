@@ -56,6 +56,14 @@ const stroke = (image: PaintedImage) => {
 };
 
 describe("the masks a stage draws", () => {
+  it("holds the stage for its own pictures alone", () => {
+    const { masks, show } = setup();
+    show({}, undefined, true);
+    expect(masks.arrivals()).toEqual([]);
+    show();
+    expect(masks.arrivals().length).toBeGreaterThan(0);
+  });
+
   it("draws a file's picture at once, and keeps its elements as the mask moves", () => {
     const { show, inPage, hrefs } = setup();
     const first = show();

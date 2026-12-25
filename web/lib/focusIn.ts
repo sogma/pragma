@@ -12,6 +12,26 @@ export interface FocusIn {
 
 const FOCUS: KeyframeAnimationOptions = { duration: 200, easing: "ease-out" };
 
+// Soften what's behind the element: blurring the picture itself would
+// fade its edges into the mat.
+export function softenPicture(): HTMLElement {
+  const element = document.createElement("div");
+  element.className = "picture-soft";
+  element.setAttribute("aria-hidden", "true");
+  return element;
+}
+
+export function sharpenPicture(element: HTMLElement): void {
+  if (!canAnimate(element)) {
+    element.remove();
+    return;
+  }
+  const soft = getComputedStyle(element).backdropFilter;
+  const run = element.animate([{ backdropFilter: soft }, { backdropFilter: "blur(0px)" }], FOCUS);
+  const remove = () => element.remove();
+  void run.finished.then(remove, remove);
+}
+
 /** Shows `standIn` in `img` until `picture` has decoded. `failed` runs when
  * it can't be: the small copy then stays, unsoftened. */
 export function focusIn(
@@ -19,25 +39,11 @@ export function focusIn(
   { standIn, picture }: { standIn: string; picture: string },
   on: { ready(): void; failed(): void },
 ): FocusIn {
-  const element = document.createElement("div");
-  element.className = "picture-soft";
-  element.setAttribute("aria-hidden", "true");
+  const element = softenPicture();
   let live = true;
 
-  // Blurring what lies behind it, the element keeps the picture's edges
-  // crisp: a filter on the picture itself would fade them into the mat.
   function sharpen(): void {
-    if (!live) return;
-    if (!canAnimate(element)) {
-      element.remove();
-      return;
-    }
-    const soft = getComputedStyle(element).backdropFilter;
-    const run = element.animate([{ backdropFilter: soft }, { backdropFilter: "blur(0px)" }], FOCUS);
-    run.finished.then(
-      () => element.remove(),
-      () => undefined,
-    );
+    if (live) sharpenPicture(element);
   }
 
   img.src = standIn;

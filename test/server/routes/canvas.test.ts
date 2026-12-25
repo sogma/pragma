@@ -527,6 +527,41 @@ describe("a canvas's smaller copies", () => {
     });
   });
 
+  it("give an opening tab only a cached tile matching both the file and its layers", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    const opened = (await (await app.request(`/api/file?path=${file}`)).json()) as CanvasFileResponse;
+    const current = () => copyOf(`copy=tile&held=current&revision=${opened.revision}`);
+    const miss = async () => {
+      const response = await current();
+      expect(response.status).toBe(204);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    };
+    await miss();
+    expect((await usage()).count).toBe(0);
+
+    const tile = await copyOf("copy=tile");
+    const cached = await current();
+    expect(cached.status).toBe(200);
+    expect(cached.headers.get("cache-control")).toBe("no-store");
+    expect(cached.headers.get("content-type")).toBe("image/webp");
+    expect(await cached.arrayBuffer()).toEqual(await tile.arrayBuffer());
+
+    await put("art/beach.png", await solid("#0000ff", 5, 5));
+    await miss();
+    const entry = await listed("projects", "poster.canvas.html");
+    expect(entry?.canvasTile?.version).not.toBe(entry?.canvasPicture);
+    await poster(8, 4);
+    await copyOf("copy=tile");
+    await miss();
+  });
+
+  it("allow a current copy only for a tile with the tab's revision", async () => {
+    for (const query of ["held=current", "copy=tile&held=current", "copy=preview&held=current&revision=abc"]) {
+      expect((await copyOf(query)).status, query).toBe(400);
+    }
+  });
+
   it("refuse any other kind and any version that isn't one, and never draw for a held one", async () => {
     await put("art/beach.png", await solid("#ff0000"));
     await poster(4, 4);

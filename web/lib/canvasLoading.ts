@@ -4,6 +4,7 @@
 // Held from the first moment, it is muted only once the wait shows. Most
 // canvases are in within a few frames, where a mute would be a flicker.
 import { buildSpinner } from "./dom.ts";
+import { sharpenPicture, softenPicture } from "./focusIn.ts";
 
 const MUTE_AFTER_MS = 150;
 const SPIN_AFTER_MS = 1000;
@@ -16,8 +17,25 @@ export interface CanvasLoading {
   active(): boolean;
   /** Holds the canvas till each of `arrivals` has settled, and those that
    * joined them meanwhile. One that fails counts as in. */
-  begin(arrivals: () => readonly Promise<unknown>[]): void;
+  begin(arrivals: () => readonly Promise<unknown>[], tile?: LoadingTile): void;
+  dropTile(): void;
   end(): void;
+}
+
+interface LoadingTile {
+  side: HTMLElement;
+  image: HTMLImageElement;
+}
+
+// Start before the stage requests its layers. A folder of large images
+// can otherwise fill every connection ahead of the small copy.
+export function loadingTile(side: HTMLElement, url: string): LoadingTile {
+  const image = document.createElement("img");
+  image.className = "canvas-loading-tile";
+  image.alt = "";
+  image.fetchPriority = "high";
+  image.src = url;
+  return { side, image };
 }
 
 export interface CanvasLoadingParts {
@@ -31,6 +49,25 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
   const cover = document.createElement("div");
   cover.className = "canvas-loading";
   let hold: { timers: number[] } | undefined;
+  let tile: HTMLImageElement | undefined;
+  let soft: HTMLElement | undefined;
+
+  // A late or missing tile costs no time. A new input also takes away
+  // any blur still lifting from the last one.
+  function dropTile(sharpen = false): void {
+    if (tile) {
+      tile.onload = null;
+      tile.remove();
+      tile.removeAttribute("src");
+      tile = undefined;
+    }
+    if (!soft) return;
+    if (sharpen) sharpenPicture(soft);
+    else {
+      soft.remove();
+      soft = undefined;
+    }
+  }
 
   function mute(on: boolean): void {
     for (const each of [cover, ...around()]) each.classList.toggle("is-muted", on);
@@ -46,7 +83,8 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
     }
   }
 
-  function end(): void {
+  function end(sharpen = false): void {
+    dropTile(sharpen);
     if (!hold) return;
     for (const timer of hold.timers) window.clearTimeout(timer);
     hold = undefined;
@@ -59,12 +97,15 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
   return {
     cover,
     active: () => hold !== undefined,
-    begin(arrivals) {
+    begin(arrivals, preview) {
       end();
       const seen = new Set<Promise<unknown>>();
       const waiting = () => arrivals().filter((each) => !seen.has(each));
       let waits = waiting();
-      if (!waits.length) return;
+      if (!waits.length) {
+        preview?.image.removeAttribute("src");
+        return;
+      }
       const mine = {
         timers: [
           window.setTimeout(() => mute(true), MUTE_AFTER_MS),
@@ -74,6 +115,15 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
       };
       hold = mine;
       show(true);
+      if (preview) {
+        const { image, side } = preview;
+        tile = image;
+        image.onload = () => {
+          if (tile !== image) return;
+          soft = softenPicture();
+          side.after(image, soft);
+        };
+      }
       void (async () => {
         while (waits.length) {
           for (const each of waits) seen.add(each);
@@ -81,9 +131,10 @@ export function createCanvasLoading({ stage, around, ended }: CanvasLoadingParts
           if (hold !== mine) return;
           waits = waiting();
         }
-        end();
+        end(true);
       })();
     },
+    dropTile,
     end,
   };
 }

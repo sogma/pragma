@@ -46,8 +46,7 @@ export interface CanvasMasks {
   pictureOf(painted: PaintedImage | undefined, url: string | undefined, width: number): MaskPicture;
   /** Holds these and no others. */
   show(masks: readonly ShownMask[]): void;
-  /** Each picture they draw from, loading or loaded, one that can't be read
-   * too. */
+  /** The stage waits for its masks, never a thumbnail's. */
   arrivals(): Promise<void>[];
   /** `image` has new pixels in `changed`. */
   repaint(image: PaintedImage, changed: PaintBox): void;
@@ -150,8 +149,10 @@ export function createCanvasMasks(changed: () => void): CanvasMasks {
   let zoom = 1;
   let serial = 0;
 
-  const views = () =>
-    [...owners.values()].flatMap(({ view, next }) => [view, next].filter((each) => each !== undefined));
+  const views = (stageOnly = false) =>
+    [...owners.values()].flatMap(({ view, next, small }) =>
+      stageOnly && small ? [] : [view, next].filter((each) => each !== undefined),
+    );
 
   // ---- Painted pictures ----
 
@@ -480,7 +481,7 @@ export function createCanvasMasks(changed: () => void): CanvasMasks {
       tidy();
     },
     arrivals: () =>
-      views().flatMap(({ images }) => [...images.values()].flat().flatMap((image) => loads.get(image) ?? [])),
+      views(true).flatMap(({ images }) => [...images.values()].flat().flatMap((image) => loads.get(image) ?? [])),
     repaint(image, box) {
       const sheet = sheets.get(image);
       if (!sheet) return;

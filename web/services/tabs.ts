@@ -10,7 +10,14 @@
 import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { type RecentEntry, readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind, isAppletFile, isFlowFile, isTableFile } from "../../src/protocol/types.ts";
+import {
+  documentTypeFor,
+  hasKnownKind,
+  isAppletFile,
+  isCanvasFile,
+  isFlowFile,
+  isTableFile,
+} from "../../src/protocol/types.ts";
 import {
   ApiError,
   type FileResponse,
@@ -26,6 +33,7 @@ import {
   tabCopyKey,
   tabPath,
 } from "../core/apiClient.ts";
+import { loadCanvasFormat } from "../core/canvasFormat.ts";
 import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
 import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
@@ -601,6 +609,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     arrival?: Step,
     view?: OpenView,
   ): Promise<void> {
+    if (isCanvasFile(filePath)) void loadCanvasFormat();
     await deps.flush();
 
     const file = await deps.loadFile(filePath).catch((error: unknown) => {

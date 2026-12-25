@@ -29,6 +29,27 @@
   cursor: progress;
 }
 
+/* Keep the live layers measurable, but out of the tile's transparent areas. */
+.canvas-viewport:has(> .canvas-loading-tile) > .canvas-side {
+  opacity: 0;
+}
+
+.canvas-viewport > :is(.canvas-loading-tile, .picture-soft) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.canvas-viewport > .picture-soft {
+  --picture-scale: var(--canvas-zoom);
+}
+
+.canvas-stage:has(.picture-soft) > .canvas-loading {
+  background: transparent;
+}
+
 /* Handles over a picture that isn't there would offer an edit it can't take. */
 .canvas-stage.is-loading :is(.canvas-selection, .canvas-gradient-line, .canvas-pen) {
   visibility: hidden;

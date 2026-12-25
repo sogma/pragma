@@ -754,12 +754,51 @@ describe("a canvas still loading", () => {
   it("counts a picture that can't be read as in, and waits for no hidden layer's", async () => {
     const pictures = heldPictures();
     const layers = [OVER, { ...BENEATH, hidden: true }];
-    const { open, pane } = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    const { open, pane, stage } = setUp;
     await open();
     expect(pictures).toHaveLength(1);
+    expect(stage()[1].querySelector("img")).toBeNull();
+    const thumb = pane.layers.element.querySelectorAll<HTMLImageElement>(".canvas-layer-thumb img")[1];
+    expect([thumb.loading, thumb.fetchPriority]).toEqual(["lazy", "low"]);
     pictures[0].reject(new Error("broken"));
     await canvasLoaded(pane);
     expect(pane.canEdit()).toBe(true);
+    rowNamed(setUp, "Beneath").querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
+    expect(stage()[1].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/under.png", "u1"));
+  });
+
+  it("places a burst of fitted images together before releasing the canvas", async () => {
+    const pictures = heldPictures();
+    const layers = [OVER, BENEATH].map((image) => ({ ...image, replacementFit: "fit" as const }));
+    const { open, pane, stage } = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    await open();
+    const box = stage()[0].parentElement as HTMLElement;
+    const redraw = vi.spyOn(box, "replaceChildren");
+    for (const item of stage()) {
+      const img = item.querySelector("img") as HTMLImageElement;
+      Object.defineProperty(img, "naturalWidth", { value: 80 });
+      Object.defineProperty(img, "naturalHeight", { value: 40 });
+      img.dispatchEvent(new Event("load"));
+    }
+    expect(redraw).not.toHaveBeenCalled();
+    for (const picture of pictures) picture.resolve();
+    await canvasLoaded(pane);
+    expect(pane.canEdit()).toBe(true);
+    expect(redraw).toHaveBeenCalledOnce();
+    expect(stage().map((item) => item.querySelector("img")?.height)).toEqual([50, 50]);
+  });
+
+  it("learns a hidden image's native size when selected for editing", async () => {
+    const { pane, stage } = await openLayers([OVER, { ...UNDER, hidden: true }]);
+    expect(stage()[1].querySelector("img")).toBeNull();
+    pressRow(pane, 1);
+    const img = stage()[1].querySelector("img") as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: 80 });
+    Object.defineProperty(img, "naturalHeight", { value: 40 });
+    img.dispatchEvent(new Event("load"));
+    expect(numberField(pane, "Layer width (%)")?.disabled).toBe(false);
+    expect(stage()[1].style.visibility).toBe("hidden");
   });
 
   it("is held as it opens, never by a picture that changes under it", async () => {

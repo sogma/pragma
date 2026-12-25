@@ -201,11 +201,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     return c.json<CanvasLayersResponse>({ layers: canvasLayerReads(spaceRoot, found) });
   });
 
-  // Answers the picture of the canvas and its images as they are now; its
-  // ETag is the picture's version, which the canvas's folder listing names.
-  // `copy` asks for a smaller one, and `held` with it for the one kept at
-  // that version, which a tile shows while its new one is drawn: never drawn
-  // here, so a version no longer kept is a 404.
+  // The picture's ETag carries the version its folder listing names.
+  // `copy` asks for a smaller one. With `held` it may only come from the
+  // cache. A gallery can show an older version, but an opening canvas
+  // asks for `current` so a changed layer rules the tile out too.
   //
   // `as`, `quality` and `opaque` ask for the whole picture as an export
   // offers it, and `layer`, a place such as `2.0`, for one layer alone.
@@ -223,18 +222,32 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     const layer = c.req.query("layer");
     if (layer !== undefined && !LAYER_PLACE.test(layer)) return c.text("Not a layer's place", 400);
     if (layer !== undefined && (copy || !plain)) return c.text("One layer is only drawn as a PNG", 400);
-    const guarded = { "cache-control": "no-cache", "content-security-policy": "sandbox" };
     const held = c.req.query("held");
+    const guarded = {
+      "cache-control": held === "current" ? "no-store" : "no-cache",
+      "content-security-policy": "sandbox",
+    };
+    const revision = c.req.query("revision");
+    const find = () => findCanvas(spaceRoot, formatWithinRoot(resolved, resolved.filePath), resolved.filePath);
     if (held !== undefined) {
-      if (!copy || !PICTURE_VERSION.test(held)) return c.text("Not a held copy", 400);
-      const key = { root: resolved.rootDir, file: resolved.filePath, version: held };
-      const data = await canvasCopies[copy].read(key);
-      if (!data) return c.text("That copy is gone", 404);
+      if (!copy) return c.text("Not a held copy", 400);
+      const key = { root: resolved.rootDir, file: resolved.filePath };
+      const miss = () => c.body(null, 204, guarded);
+      let version = held;
+      if (held === "current") {
+        if (copy !== "tile" || !revision) return c.text("Expected a tile and a canvas revision", 400);
+        const tile = await canvasCopies.tile.held(key);
+        if (!tile) return miss();
+        const found = await find().catch(() => undefined);
+        if (!found || tile.version !== found.version || revision !== revisionOf(found.canvas.html)) return miss();
+        version = found.version;
+      } else if (!PICTURE_VERSION.test(held)) return c.text("Not a held copy", 400);
+      const data = await canvasCopies[copy].read({ ...key, version });
+      if (!data) return held === "current" ? miss() : c.text("That copy is gone", 404);
       return c.body(Buffer.from(data), 200, { ...guarded, "content-type": "image/webp" });
     }
-    const found = await findCanvas(spaceRoot, formatWithinRoot(resolved, resolved.filePath), resolved.filePath);
+    const found = await find();
     if (!found) return c.text("This file isn't a canvas", 422);
-    const revision = c.req.query("revision");
     if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
     const problem = canvasExportProblem(asked.type, found.canvas);
     if (problem) return c.text(problem, 422);

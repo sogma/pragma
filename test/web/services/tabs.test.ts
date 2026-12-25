@@ -848,6 +848,40 @@ describe("an open's view", () => {
 });
 
 describe("openEntry", () => {
+  it("starts the canvas pane's format import while the file is still on its way", async () => {
+    const { tabs, deps } = await setup();
+    const format = await import("../../../web/core/canvasFormat.ts");
+    const load = vi.spyOn(format, "loadCanvasFormat");
+    onTestFinished(() => load.mockRestore());
+    await tabs.openEntry("notes/a.md");
+    expect(load).not.toHaveBeenCalled();
+
+    const path = "poster.canvas.html";
+    const file: FileResponse = {
+      kind: "canvas",
+      path,
+      revision: "rev-1",
+      content: "",
+      images: {},
+      fonts: {},
+      luts: {},
+    };
+    const read = Promise.withResolvers<FileResponse>();
+    vi.mocked(deps.loadFile).mockReturnValueOnce(read.promise);
+    const opening = tabs.openEntry(path);
+    await vi.waitFor(() => expect(deps.loadFile).toHaveBeenCalledWith(path));
+    expect(load).toHaveBeenCalledOnce();
+    const shared = format.loadCanvasFormat();
+    expect(load.mock.results[0].value).toBe(shared);
+    read.resolve(file);
+    await Promise.all([opening, shared]);
+    expect(deps.mount).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "canvas", path }),
+      file,
+    );
+  });
+
   it("opens a Flow that waits for review on its pane's own notice, and says why any other file won't open", async () => {
     const { tabs, deps, workspace } = await setup();
     const { ApiError } = await import("../../../web/core/apiClient.ts");

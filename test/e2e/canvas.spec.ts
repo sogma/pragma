@@ -15,6 +15,7 @@ import {
   type LayerBlur,
   newCanvasHtml,
   parseCanvasFile,
+  TEXT_DEFAULTS,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
@@ -123,10 +124,14 @@ const loaded = (page: Page, images: string) =>
     )
     .toBe(true);
 
-async function inEditor(page: Page, canvasPath: string, points = POINTS, layers = 2): Promise<Rgb[]> {
+async function openCanvas(page: Page, canvasPath: string): Promise<void> {
   const parts = canvasPath.split("/");
   for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
   await (await treeRow(page, canvasPath)).click();
+}
+
+async function inEditor(page: Page, canvasPath: string, points = POINTS, layers = 2): Promise<Rgb[]> {
+  await openCanvas(page, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
   await expect(box.locator(":scope > li")).toHaveCount(layers);
   await loaded(page, ".editor-canvas .canvas-box img");
@@ -592,6 +597,80 @@ test("updates an open gallery's tile when an image the canvas links is replaced 
   expectNear(await sample(await redrawn.body()), [RED, [255, 128, 128], RED, BLUE], "the new tile");
 });
 
+test("opens on a softened cached tile until the live layers can take an edit", async ({ page, request }) => {
+  const { canvasPath } = await made(request);
+  expect((await request.get(`${pictureUrl(canvasPath)}&copy=tile`)).ok()).toBe(true);
+  await page.goto("/");
+  await noteTabs(page);
+  const pictures: [string | null, string | null][] = [];
+  page.on("request", (sent) => {
+    const { pathname, searchParams } = new URL(sent.url());
+    if (pathname === "/api/canvas/picture" && searchParams.get("path") === canvasPath)
+      pictures.push([searchParams.get("copy"), searchParams.get("held")]);
+  });
+  const stills = Promise.withResolvers<void>();
+  await page.route("**/api/file/still?**", async (route) => {
+    await stills.promise;
+    await route.continue();
+  });
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const tile = stage.locator(".canvas-viewport .canvas-loading-tile");
+  try {
+    await openCanvas(page, canvasPath);
+    await expect(tile).toBeVisible();
+    await expect(stage).toHaveClass(/is-loading/);
+    await expect(stage.locator(".picture-soft")).toHaveCSS("backdrop-filter", /blur\(/);
+  } finally {
+    stills.resolve();
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
+  await expect(tile).toHaveCount(0);
+  await expect(stage.locator(".picture-soft")).toHaveCount(0);
+  expect(pictures).toEqual([["tile", "current"]]);
+  await stage.focus();
+  await page.keyboard.press("Delete");
+  await expect(stage.locator(".canvas-box > li")).toHaveCount(1);
+});
+
+test("requests a hidden group's text outlines only when the group is shown", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/labels.canvas.html`;
+  const labels = Array.from(
+    { length: 24 },
+    (_, index): CanvasLayer => ({
+      ...TEXT_DEFAULTS,
+      kind: "text",
+      name: `Label ${index}`,
+      text: String(index),
+      x: 0,
+      y: index * 60,
+      opacity: 1,
+    }),
+  );
+  const layers: CanvasLayer[] = [
+    { kind: "group", name: "Labels", opacity: 1, isolation: "isolate", hidden: true, layers: labels },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 100, 1440));
+  await put(root, canvasPath, newCanvasHtml({ width: 100, height: 1440, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  let outlines = 0;
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname === "/api/canvas/text-outlines") outlines++;
+  });
+  await openCanvas(page, canvasPath);
+  await loaded(page, ".editor-canvas .canvas-box img");
+  await expect(page.locator(".editor-canvas .canvas-stage")).not.toHaveClass(/is-loading/);
+  const rows = await canvasPanels(page);
+  expect(outlines).toBe(0);
+  await rows.first().locator(".canvas-layer-eye").click();
+  await expect(page.locator(".canvas-stage .canvas-box .canvas-text-ink")).toHaveCount(labels.length);
+  expect(outlines).toBe(labels.length);
+});
+
 test("opens a canvas with a layer it can't draw read-only, and its export names that layer", async ({
   page,
   request,
@@ -606,9 +685,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
 
   await page.goto("/");
   await noteTabs(page);
-  const parts = canvasPath.split("/");
-  for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
-  await (await treeRow(page, canvasPath)).click();
+  await openCanvas(page, canvasPath);
   await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
     'This canvas is read-only. Layer "Dot" uses data-filter, which this version of Pragma can\'t draw.',
   );

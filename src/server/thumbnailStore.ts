@@ -64,11 +64,12 @@ export interface DerivedStore<Facts> {
   clear(): Promise<void>;
 }
 
-/** A store that can also say what it holds of a file past one version, for a
- * view that would rather show an outdated picture than none. */
+type HeldKey = Omit<ThumbnailKey, "version"> & { version?: string };
+
+/** A store that can be checked before looking up a file's version. */
 export interface HeldStore<Facts> extends DerivedStore<Facts> {
-  /** The version held of the file: the key's own, else one not yet replaced. */
-  held(key: ThumbnailKey): Promise<{ version: string; facts: Facts } | undefined>;
+  /** Prefer the requested version when supplied, else any copy still held. */
+  held(key: HeldKey): Promise<{ version: string; facts: Facts } | undefined>;
 }
 
 export type ThumbnailStore = DerivedStore<ThumbnailFacts>;
@@ -103,10 +104,10 @@ export function createDiskThumbnailStore(dir = path.join(globalCacheDir(), "thum
  *
  * Its facts read back through `parse`, which refuses any that don't read. */
 export function createDiskStore<Facts>(dir: string, parse: (value: unknown) => Facts | undefined): HeldStore<Facts> {
-  function locate(key: ThumbnailKey): { shard: string; prefix: string; name: string } {
-    const fileDigest = digest(key.file);
-    const shard = path.join(dir, digest(key.root).slice(0, 16), fileDigest.slice(0, 2));
-    return { shard, prefix: `${fileDigest}-`, name: `${fileDigest}-${key.version}` };
+  function locate({ file, root, version = "" }: HeldKey): { shard: string; prefix: string; name: string } {
+    const fileDigest = digest(file);
+    const shard = path.join(dir, digest(root).slice(0, 16), fileDigest.slice(0, 2));
+    return { shard, prefix: `${fileDigest}-`, name: `${fileDigest}-${version}` };
   }
 
   async function facts(key: ThumbnailKey): Promise<Facts | undefined> {
@@ -126,7 +127,8 @@ export function createDiskStore<Facts>(dir: string, parse: (value: unknown) => F
       const versions = names
         .filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
         .map((name) => name.slice(prefix.length, -".json".length));
-      for (const version of [key.version, ...versions]) {
+      if (key.version !== undefined) versions.unshift(key.version);
+      for (const version of versions) {
         const kept = await facts({ ...key, version });
         if (kept) return { version, facts: kept };
       }

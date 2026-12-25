@@ -147,7 +147,7 @@
 .picture-soft {
   position: relative;
   pointer-events: none;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(calc(4px / var(--picture-scale, 1)));
 }
 
 /* The media overlay (mediaHud.ts): bars over the picture while it is

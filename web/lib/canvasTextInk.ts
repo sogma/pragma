@@ -63,6 +63,10 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
 
   async function load(drawing: Drawing, body: CanvasTextOutlinesRequestBody): Promise<void> {
     const { signal } = drawing.abort;
+    // Give images whose src was just set a chance to start before a
+    // page of text fills the browser's connections with outline requests.
+    await Promise.resolve();
+    if (signal.aborted) return;
     let url: string | undefined;
     let ink: Ink | undefined;
     try {
