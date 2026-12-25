@@ -370,7 +370,7 @@ textarea.data-table-cell-text {
   background: color-mix(in srgb, var(--bg-secondary) 50%, var(--bg-primary));
 }
 
-.data-table tbody tr:hover .form-input-quiet:not(:focus) {
+.data-table tbody tr:hover .form-input.quiet:not(:focus) {
   background: transparent;
 }
 
@@ -384,6 +384,6 @@ textarea.data-table-cell-text {
   background: var(--bg-secondary);
 }
 
-.data-table tbody tr.is-selected .form-input-quiet:not(:focus) {
+.data-table tbody tr.is-selected .form-input.quiet:not(:focus) {
   background: transparent;
 }

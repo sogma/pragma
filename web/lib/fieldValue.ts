@@ -72,7 +72,7 @@ function lockable(edit: FieldControl["cell"]): FieldControl["cell"] {
 
 function textInput(type: "text" | NumberStep, value: string, context: CellContext): HTMLInputElement {
   const input = type === "text" ? Object.assign(document.createElement("input"), { value }) : numberInput(value, type);
-  input.classList.add("form-input", "form-input-quiet", "data-table-cell-text");
+  input.classList.add("form-input", "quiet", "data-table-cell-text");
   input.addEventListener(context.options.commit ?? "input", () => context.onChange(input.value));
   return input;
 }
@@ -144,7 +144,7 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     cell: lockable((_column, value, { onChange, controls }) => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "form-input form-input-quiet data-table-cell-color";
+      button.className = "form-input quiet data-table-cell-color";
       let current = value;
       const chip = createColorChip(current);
       button.append(chip);
@@ -199,7 +199,7 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     show: showText,
     cell: lockable((column, value, { onChange, options }) => {
       const select = selectField(column, value, options.asHeld);
-      select.className = "form-input form-input-quiet data-table-cell-select";
+      select.className = "form-input quiet data-table-cell-select";
       select.addEventListener("change", () => onChange(select.value));
       return select;
     }),
@@ -215,7 +215,7 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
       const lines = value.split(/\r\n|\r|\n/).length;
       if (!context.options.multiline && lines === 1) return textInput("text", value, context);
       const area = document.createElement("textarea");
-      area.className = "form-input form-input-quiet data-table-cell-text";
+      area.className = "form-input quiet data-table-cell-text";
       if (!context.options.multiline) area.rows = lines;
       area.value = value;
       area.addEventListener(context.options.commit ?? "input", () => context.onChange(area.value));

@@ -121,9 +121,8 @@ const FIELDS = "input, select, textarea, button, [contenteditable='true']";
 // The quiet look is the grid's, where the cell's own border draws the box;
 // on a card each field stands alone, so it keeps its own.
 function unquiet(control: HTMLElement): HTMLElement {
-  for (const each of [control, ...control.querySelectorAll<HTMLElement>(".form-input-quiet")]) {
-    each.classList.remove("form-input-quiet");
-  }
+  if (control.matches(".form-input")) control.classList.remove("quiet");
+  for (const field of control.querySelectorAll(".form-input.quiet")) field.classList.remove("quiet");
   return control;
 }
 

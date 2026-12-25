@@ -47,11 +47,11 @@
 /* One line over the apps, whichever comes first, parting them from the
    space's views. It is in the margin, so the button's hover fill and the bar
    beside it stop short of it. */
-.rail-icon:not(.rail-icon-app) + .rail-icon-app {
+.rail-icon:not(.app) + .rail-icon.app {
   margin-top: 17px;
 }
 
-.rail-icon:not(.rail-icon-app) + .rail-icon-app::after {
+.rail-icon:not(.app) + .rail-icon.app::after {
   content: "";
   position: absolute;
   inset-inline: 12px;

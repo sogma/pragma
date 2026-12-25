@@ -568,7 +568,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
               control.append(option);
             }
           } else if (field.toggle) {
-            wrapper.classList.add("dialog-field-toggle");
+            wrapper.classList.add("toggle");
             control = el("input", "toggle-switch");
             control.type = "checkbox";
             control.setAttribute("role", "switch");

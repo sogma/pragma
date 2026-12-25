@@ -5,14 +5,14 @@
    The negative margin keeps the button a worded one's height, since the die
    is taller than the word's line. A Flow's Generate turned Stop (.going)
    drops it. */
-.btn.btn-generate {
+.btn.generate {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
 }
 
-.btn.btn-generate:not(.going)::before {
+.btn.generate:not(.going)::before {
   content: "";
   flex: none;
   width: 16px;

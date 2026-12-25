@@ -130,7 +130,7 @@ export function iconButton(label: string, icon: string): HTMLButtonElement {
   const button = el("button", "icon-button class-icon-button");
   button.type = "button";
   button.setAttribute("aria-label", label);
-  button.appendChild(el("span", `class-icon class-icon-${icon}`));
+  button.appendChild(el("span", `class-icon ${icon}`));
   return button;
 }
 

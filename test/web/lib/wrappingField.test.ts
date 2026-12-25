@@ -30,7 +30,7 @@ function press(field: HTMLTextAreaElement, key: string, init: KeyboardEventInit 
 describe("createWrappingField", () => {
   it("is a quiet, labeled field under a copy of its text that ends in the pencil", () => {
     const { field, copy } = setup("Draft", "end", "Add a status");
-    expect(field.classList).toContain("form-input-quiet");
+    expect(field.matches(".form-input.quiet")).toBe(true);
     expect(field.getAttribute("aria-label")).toBe("Status");
     expect(field.dataset.tooltipOverflow).toBe("");
     expect(field.placeholder).toBe("Add a status");

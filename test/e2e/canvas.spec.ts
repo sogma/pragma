@@ -4124,7 +4124,7 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
 
   // Dot, 10 × 10 at 5, 8 and selected, grows from its bottom right corner to
   // 15 × 15, its top left held.
-  const corner = await page.locator(".editor-canvas .canvas-handle-bottom-right").boundingBox();
+  const corner = await page.locator(".editor-canvas .canvas-handle.bottom-right").boundingBox();
   const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
   if (!corner || !at) throw new Error("no handle");
   const zoom = at.width / SIZE.width;
@@ -4213,7 +4213,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
   const box = page.locator(".editor-canvas .canvas-box");
   const at = await box.boundingBox();
-  const handle = await page.locator(".editor-canvas .canvas-handle-rotate").boundingBox();
+  const handle = await page.locator(".editor-canvas .canvas-handle.rotate").boundingBox();
   if (!at || !handle) throw new Error("no rotation handle");
   const zoom = at.width / 100;
 
@@ -4248,7 +4248,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
 
   // The bottom right handle is on the left. Grow 20 × 40 to 24 × 48 while
   // the opposite corner remains at canvas coordinates (70, 40).
-  const corner = await page.locator(".editor-canvas .canvas-handle-bottom-right").boundingBox();
+  const corner = await page.locator(".editor-canvas .canvas-handle.bottom-right").boundingBox();
   if (!corner) throw new Error("no corner handle");
   const x = corner.x + corner.width / 2;
   const y = corner.y + corner.height / 2;

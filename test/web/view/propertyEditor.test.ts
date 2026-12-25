@@ -309,7 +309,7 @@ describe("read-only keys", () => {
     const row = container.querySelector('.property-editor-row[data-key="created"]');
     expect(row?.querySelector(".property-editor-value-readonly")?.textContent).toBe("2026-08-08");
     expect(row?.querySelector("input, textarea, button")).toBeNull();
-    expect(row?.querySelector(".property-editor-key-fixed")?.textContent).toBe("created");
+    expect(row?.querySelector(".property-editor-key.fixed")?.textContent).toBe("created");
     const editable = container.querySelector('.property-editor-row[data-key="description"]');
     expect(editable?.querySelector("textarea")).not.toBeNull();
     expect(editable?.querySelector(".property-menu-button")).not.toBeNull();
@@ -518,7 +518,7 @@ describe("icons", () => {
     const fixedCell = fixed.querySelector(".property-editor-key-cell");
     expect([...(fixedCell?.children ?? [])].map((child) => child.className)).toEqual([
       "property-icon",
-      "property-editor-key property-editor-key-fixed",
+      "property-editor-key fixed",
     ]);
 
     const open = setup({ a: "x" });

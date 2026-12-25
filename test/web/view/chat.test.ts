@@ -4884,7 +4884,7 @@ describe("an image card", () => {
       image: { ...made("by night 1.png").image, references: withReferences.proposedImage?.references },
       warnings: [],
     });
-    expect(cardButton("Generate")?.classList.contains("btn-generate")).toBe(true);
+    expect(cardButton("Generate")?.matches(".btn.generate")).toBe(true);
     cardButton("Generate")?.click();
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
     expect(tiles()[0].querySelector(".chat-image-model")?.textContent).toBe("gemini/nano");

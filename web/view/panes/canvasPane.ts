@@ -1202,18 +1202,18 @@ export function createCanvasPane(
   let nameWait = 0;
   let nameHidAt = Number.NEGATIVE_INFINITY;
   const handles = CORNERS.map((corner) => {
-    const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
+    const handle = el("div", `canvas-handle ${corner.name} nopan`);
     handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
     outline.append(handle);
     return handle;
   });
   const sideHandles = SIDES.map((edge) => {
-    const handle = el("div", `canvas-handle canvas-handle-${edge.name} nopan`);
+    const handle = el("div", `canvas-handle ${edge.name} nopan`);
     handle.addEventListener("pointerdown", (event) => widenFrom(edge, event));
     outline.append(handle);
     return handle;
   });
-  const rotateHandle = el("div", "canvas-handle canvas-handle-rotate nopan");
+  const rotateHandle = el("div", "canvas-handle rotate nopan");
   rotateHandle.dataset.tooltip = "Rotate · Hold Shift for 15° steps";
   rotateHandle.addEventListener("pointerdown", rotateFrom);
   outline.append(rotateHandle);

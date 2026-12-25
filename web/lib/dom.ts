@@ -324,19 +324,19 @@ export function replaceRows(list: HTMLElement, rows: HTMLElement[]): void {
 // stops working, which "Remove" would undersell. The accessible name adds
 // the token's own, since a screen reader lists every row's button together.
 export function buildRevokeButton(name: string, onClick: () => void): HTMLButtonElement {
-  return buildGlyphButton("btn btn-icon btn-icon-remove danger", "Revoke", name, onClick);
+  return buildGlyphButton("Revoke", name, onClick);
 }
 
 // The same trash can for a row with nothing else on it to open, such as a
 // word added to the dictionary.
 export function buildRemoveButton(name: string, onClick: () => void): HTMLButtonElement {
-  return buildGlyphButton("btn btn-icon btn-icon-remove danger", "Remove", name, onClick);
+  return buildGlyphButton("Remove", name, onClick);
 }
 
-function buildGlyphButton(className: string, word: string, name: string, onClick: () => void): HTMLButtonElement {
+function buildGlyphButton(word: string, name: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = className;
+  button.className = "btn icon remove danger";
   button.dataset.tooltip = word;
   button.setAttribute("aria-label", `${word} ${name}`);
   const glyph = document.createElement("span");

@@ -95,10 +95,12 @@
 /* A fixed-key row's key is a <span>, not a rename input; keep it looking
    inert. Its transparent border matches a field's, so the key lines up with
    the renamable ones. */
-.property-editor-key-fixed,
-.property-editor-key-fixed:hover {
+.property-editor-key.fixed {
   cursor: default;
   border: 1px solid transparent;
+}
+
+.property-editor-key.fixed:hover {
   color: var(--text-muted);
 }
 

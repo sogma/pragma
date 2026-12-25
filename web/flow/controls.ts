@@ -184,7 +184,7 @@ export function skippedText(graph: FlowGraph, disabledId: string): string {
 export function createGenerateButton(type: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  const look = FLOW_NODE_REGISTRY[type]?.action ? "flow-node-run" : "btn-generate";
+  const look = FLOW_NODE_REGISTRY[type]?.action ? "flow-node-run" : "generate";
   button.className = `btn ${look} flow-generate nodrag`;
   button.addEventListener("click", onClick);
   setGenerating(button, type, false);

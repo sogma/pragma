@@ -33,8 +33,14 @@ rg -n '"Editing"|createReadingToggle|icon-toggle' web test/web
 
 If another view needs the same local control, extract the common part into
 `web/lib/` and pass in dependencies. Views never import each other. When
-adding a variant, explain which behavior the shared control lacks. Name
-the variant for its purpose, like `.danger`. Leave unrelated callers alone.
+adding a variant, explain which behavior the shared control lacks.
+Leave unrelated callers alone.
+
+Give each component a descriptive base class and each variant a short
+modifier named for its purpose, as in `class="btn large primary"`. Scope
+modifiers to the component in CSS and DOM queries, as in `.btn.large`.
+Keep child names descriptive (`.btn-icon-glyph`) and preserve third-party
+class names. Check selectors built in code as well as literal class names.
 
 ## Choose by behavior
 
@@ -46,7 +52,7 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
 | Icon action or pressed tool | Use `iconButton` in `web/lib/dom.ts` or `columnButton` in `web/lib/toolbarColumn.ts` for toolbar columns. For toggles add `.icon-toggle` and update `aria-pressed` from state. |
 | On/off setting | Use `toggleSettingRow` or `bindToggle` in `web/lib/toggleRow.ts`. For a standalone switch use `createSwitch`. A labeled native checkbox can use `.toggle-switch`. |
 | Mutually exclusive choices | Use `web/lib/segmented.ts` for visible segments and `web/lib/picker.ts` for a dropdown. |
-| Text or typed values | Use `.form-input`, adding `.form-input-quiet` for dense rows. For Table and Class cells use `web/lib/fieldValue.ts` for both editing and display. |
+| Text or typed values | Use `.form-input` for ordinary fields and `.form-input.quiet` for dense rows. For Table and Class cells use `web/lib/fieldValue.ts` for both editing and display. |
 | Number | Use `web/lib/numberBox.ts` for a draggable label or `web/lib/sliderRow.ts` for a visible track. |
 | Menu, popover or modal | Pass menu items to the context menu service in `web/services/menus.ts`. Use `openFlyout` in `web/lib/flyout.ts` for anchored content and the dialog service in `web/services/dialog.ts` for modals. |
 

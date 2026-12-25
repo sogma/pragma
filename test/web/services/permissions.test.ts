@@ -533,7 +533,7 @@ describe("showPanel", () => {
     expect(rows()[0].querySelector(".field-row-description")?.textContent).toBe("Needs it");
     expect(rows()[1].querySelector(".field-row-title")?.textContent).toBe("Generate with AI");
     expect(rows()[0].querySelector("button")?.textContent).toBe("Revoke");
-    expect(rows()[0].querySelector("button")?.className).toBe("btn btn-large");
+    expect(rows()[0].querySelector("button")?.className).toBe("btn large");
     expect(rows()[1].querySelector(".field-row-value")?.textContent).toBe("Not granted");
 
     rows()[0].querySelector("button")?.click();
@@ -601,7 +601,7 @@ describe("the unattended row", () => {
     const set = vi.fn(async () => undefined);
     const subject = open({ granted: false, set });
     const allow = buttonNamed(row(), "Allow");
-    expect(allow.className).toBe("btn btn-large primary dialog-primary danger permission-allow");
+    expect(allow.className).toBe("btn large primary dialog-primary danger permission-allow");
     expect(allow.getAttribute("aria-haspopup")).toBe("menu");
 
     allow.click();
@@ -620,7 +620,7 @@ describe("the unattended row", () => {
     expect(subject.unattended).toMatchObject({ granted: true, until: inDays(30) });
     expect(title()).toBe(`Run unattended until ${dayLabel(inDays(30))}`);
     expect(row().querySelector(".permission-target")?.getAttribute("data-tooltip")).toBe("Through the end of that day");
-    expect(buttonNamed(row(), "Revoke").className).toBe("btn btn-large");
+    expect(buttonNamed(row(), "Revoke").className).toBe("btn large");
   });
 
   it("allows it until revoked with no last day", async () => {

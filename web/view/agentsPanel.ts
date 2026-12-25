@@ -333,7 +333,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     let signOut = false;
     if (agent === "antigravity" && settings.agents.antigravity.state === "connected") {
       const label = "Also sign out of Antigravity in this space";
-      const row = el("label", "dialog-field dialog-field-toggle");
+      const row = el("label", "dialog-field toggle");
       row.append(
         el("span", "dialog-field-label", label),
         createSwitch(label, false, (on) => {

@@ -175,7 +175,7 @@ export function createPropertyEditor(
 
       const addInput = document.createElement("input");
       addInput.type = "text";
-      addInput.className = "form-input form-input-quiet property-editor-tag-input";
+      addInput.className = "form-input quiet property-editor-tag-input";
       addInput.placeholder = "Add…";
       const add = (item: string, refocus = true): void => {
         // Create the array here rather than up front, so a recognized
@@ -255,7 +255,7 @@ export function createPropertyEditor(
     if (key === PUBLICATION_DATE_KEY) {
       const input = document.createElement("input");
       input.type = "text";
-      input.className = "form-input form-input-quiet property-editor-value-input";
+      input.className = "form-input quiet property-editor-value-input";
       input.value = shown;
       appendDatePicker(cell, input, key);
       return cell;
@@ -416,7 +416,7 @@ export function createPropertyEditor(
     const rest = (): HTMLButtonElement => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "form-input form-input-quiet property-editor-select-rest";
+      button.className = "form-input quiet property-editor-select-rest";
       button.setAttribute("aria-haspopup", "listbox");
       const shown = saved ? createPill(saved) : document.createElement("span");
       if (saved) shown.classList.add("property-editor-pill");
@@ -440,7 +440,7 @@ export function createPropertyEditor(
     function edit(): void {
       const input = document.createElement("input");
       input.type = "text";
-      input.className = "form-input form-input-quiet property-editor-select-input";
+      input.className = "form-input quiet property-editor-select-input";
       input.value = saved;
       input.placeholder = "Empty";
       input.setAttribute("aria-label", key);
@@ -560,13 +560,13 @@ export function createPropertyEditor(
 
     if (readOnly) {
       const keyLabel = document.createElement("span");
-      keyLabel.className = "property-editor-key property-editor-key-fixed";
+      keyLabel.className = "property-editor-key fixed";
       keyLabel.textContent = key;
       keyCell.appendChild(keyLabel);
     } else {
       const keyInput = document.createElement("input");
       keyInput.type = "text";
-      keyInput.className = "form-input form-input-quiet property-editor-key";
+      keyInput.className = "form-input quiet property-editor-key";
       keyInput.dataset.tooltipOverflow = "";
       keyInput.value = key;
       keyInput.addEventListener("keydown", (event) => {

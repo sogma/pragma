@@ -117,7 +117,7 @@ async function stageInk(page: Page): Promise<Ink> {
 
 // Drags a handle of the selected layer's outline by `dx` screen pixels.
 async function dragHandle(page: Page, name: string, dx: number): Promise<void> {
-  const handle = await page.locator(`.editor-canvas .canvas-handle-${name}`).boundingBox();
+  const handle = await page.locator(`.editor-canvas .canvas-handle.${name}`).boundingBox();
   if (!handle) throw new Error(`no ${name} handle`);
   const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
   await page.mouse.move(from.x, from.y);
@@ -304,7 +304,7 @@ test("keeps a linked font throughout rotation when only the server can load it",
   expect(upright.right - upright.left).toBeGreaterThan(260);
   expectAlike(upright, await asPng(request, canvasPath), "before dragging");
   const box = await page.locator(".editor-canvas .canvas-box").boundingBox();
-  const handle = await page.locator(".editor-canvas .canvas-handle-rotate").boundingBox();
+  const handle = await page.locator(".editor-canvas .canvas-handle.rotate").boundingBox();
   if (!box || !handle) throw new Error("no rotation handle");
   const proof = page.locator(".editor-canvas .canvas-proof");
   const preview = page.locator(".editor-canvas .zoom-controls").getByRole("button", { name: "Pixel view" });

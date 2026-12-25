@@ -71,7 +71,7 @@
 
 /* A dialog's actions: roomier than a row's .btn, at the dialog's own text
    size. */
-.btn.btn-large {
+.btn.large {
   padding: 6px 14px;
   font-size: inherit;
 }
@@ -80,7 +80,7 @@
    height. The glyph paints with the button's text colour, so .danger's red and
    its hover's white reach it as they reach a word; a fixed colour would vanish
    into the filled hover. */
-.btn.btn-icon {
+.btn.icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -96,19 +96,19 @@
   mask: var(--btn-icon) center / contain no-repeat;
 }
 
-.btn-icon-remove {
+.btn.icon.remove {
   --btn-icon: var(--icon-trash);
 }
 
 /* A .btn that opens a page in the browser ends in an outward arrow, so where
    the click goes is no surprise. */
-.btn.btn-external {
+.btn.external {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.btn.btn-external::after {
+.btn.external::after {
   content: "";
   width: 12px;
   height: 12px;
@@ -369,7 +369,7 @@ input[type="checkbox"]:not(.toggle-switch):disabled {
    Inside a .form-input-row, a table's row or card, hovering the row shows
    every field in it, so the row being edited reads as the form it is. Here
    rather than in a component rule, which would outrank the focus border. */
-.form-input-quiet:not(:hover, :focus, .form-input-row:hover *) {
+.form-input.quiet:not(:hover, :focus, .form-input-row:hover *) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;

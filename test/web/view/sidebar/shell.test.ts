@@ -133,7 +133,7 @@ describe("createSidebarShell", () => {
     expect(railIds(els.rail)).toEqual(["space", "git", "rail-settings"]);
     expect(git.panel.hidden).toBe(false);
     // What the line over the apps is drawn by.
-    expect([...els.rail.querySelectorAll<HTMLElement>(".rail-icon-app")].map((el) => el.dataset.view)).toEqual(["git"]);
+    expect([...els.rail.querySelectorAll<HTMLElement>(".rail-icon.app")].map((el) => el.dataset.view)).toEqual(["git"]);
     els.rail.querySelector<HTMLButtonElement>('[data-view="git"]')?.click();
     expect(sidebar.get().hidden).toBe(true);
   });

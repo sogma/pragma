@@ -38,7 +38,7 @@ export function dateValueLabel(kind: DateKind, value: string): { text: string; t
 export function createDateField(spec: DateFieldSpec): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "form-input form-input-quiet data-table-cell-date";
+  button.className = "form-input quiet data-table-cell-date";
   let value = spec.value;
   const sync = (): void => {
     const label = dateValueLabel(spec.kind, value);

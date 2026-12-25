@@ -1787,7 +1787,7 @@ describe("scaling a layer", () => {
   }
 
   const handle = (pane: ReturnType<typeof setup>["pane"], corner: string) =>
-    pane.element.querySelector(`.canvas-handle-${corner}`) as HTMLElement;
+    pane.element.querySelector(`.canvas-handle.${corner}`) as HTMLElement;
 
   it("scales from a corner, the corner across from it held, keeping its proportions unless Shift is held", async () => {
     const { pane, saved, stage } = await opened();
@@ -2059,7 +2059,7 @@ describe("scaling a text box", () => {
   }
 
   const handle = (pane: ReturnType<typeof setup>["pane"], name: string) =>
-    pane.element.querySelector(`.canvas-handle-${name}`) as HTMLElement;
+    pane.element.querySelector(`.canvas-handle.${name}`) as HTMLElement;
 
   function mockOutlines() {
     const revoke = vi.fn();
@@ -3753,7 +3753,7 @@ describe("an infinite canvas", () => {
     await open();
     const { style } = pane.element.querySelector(".canvas-selection") as HTMLElement;
     expect([style.left, style.top, style.width, style.height]).toEqual(["-13px", "12px", "36px", "36px"]);
-    expect(pane.element.querySelector<HTMLElement>(".canvas-handle-rotate")?.hidden).toBe(true);
+    expect(pane.element.querySelector<HTMLElement>(".canvas-handle.rotate")?.hidden).toBe(true);
     await switchTo(pane, group, "Infinite");
     expect(saved()).toContain('data-width="36" data-height="36" data-extent="infinite"');
     expect(saved()).toContain('data-x="3" data-y="8" data-width="30" data-height="20" data-rotation="45"');
@@ -3835,7 +3835,7 @@ describe("selecting, deleting and taking edits back", () => {
     click(checker, 96, 74);
     expect(selectedRow(setUp)).toBe("Small");
 
-    const corner = setUp.pane.element.querySelector(".canvas-handle-bottom-right") as HTMLElement;
+    const corner = setUp.pane.element.querySelector(".canvas-handle.bottom-right") as HTMLElement;
     click(corner, 95, 75);
     expect(selectedRow(setUp)).toBe("Small");
   });
@@ -4592,7 +4592,7 @@ describe("a layer's label color", () => {
     pointAt(setUp, 2, 2);
     expect(name.hidden).toBe(true);
     vi.advanceTimersByTime(TOOLTIP_WARM_MS - 1);
-    pointAt(setUp, 2, 2, setUp.pane.element.querySelector(".canvas-handle-rotate") ?? undefined);
+    pointAt(setUp, 2, 2, setUp.pane.element.querySelector(".canvas-handle.rotate") ?? undefined);
     expect(name.hidden).toBe(false);
     expect(name.classList.contains("is-instant")).toBe(true);
 
@@ -4623,7 +4623,7 @@ describe("a layer's label color", () => {
 
     // The drag's first step lands off the layer, so the name hides before
     // the drag draws; it waits anew all the same.
-    press(setUp.pane.element.querySelector(".canvas-handle-bottom-right"), 200, 40);
+    press(setUp.pane.element.querySelector(".canvas-handle.bottom-right"), 200, 40);
     expect(name.hidden).toBe(false);
     moveTo(240, 48);
     expect(name.hidden).toBe(true);
@@ -7108,7 +7108,7 @@ describe("a shape layer's settings", () => {
     const { pane, saved } = await opened([STAR]);
     const drag = (x: number, y: number, shiftKey: boolean) => {
       const start = { pointerId: 1, bubbles: true, button: 0, clientX: 0, clientY: 0 };
-      pane.element.querySelector(".canvas-handle-bottom-right")?.dispatchEvent(new PointerEvent("pointerdown", start));
+      pane.element.querySelector(".canvas-handle.bottom-right")?.dispatchEvent(new PointerEvent("pointerdown", start));
       window.dispatchEvent(new PointerEvent("pointermove", { ...start, clientX: x, clientY: y, shiftKey }));
       window.dispatchEvent(new PointerEvent("pointerup", start));
     };

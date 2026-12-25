@@ -576,7 +576,7 @@ describe("a change to the open canvas waiting for an answer", () => {
     const all = setup(WAS);
     await all.open();
     all.press("Birds");
-    const handle = all.pane.element.querySelector(".canvas-handle-bottom-right") as HTMLElement;
+    const handle = all.pane.element.querySelector(".canvas-handle.bottom-right") as HTMLElement;
     handle.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 0, clientY: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, clientY: 40 }));
     expect(all.pane.propose(edit, vi.fn())).toBe(4);

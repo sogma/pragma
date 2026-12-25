@@ -1418,7 +1418,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       add.type = "button";
       add.className = "icon-button class-view-add";
       add.setAttribute("aria-label", "Add a view");
-      add.appendChild(Object.assign(document.createElement("span"), { className: "class-icon class-icon-plus" }));
+      add.appendChild(Object.assign(document.createElement("span"), { className: "class-icon plus" }));
       add.addEventListener("click", addView);
       tabs.appendChild(add);
     }
@@ -1447,7 +1447,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       remove.type = "button";
       remove.className = "icon-button class-chip-remove";
       remove.setAttribute("aria-label", `Remove: ${label.textContent}`);
-      remove.appendChild(Object.assign(document.createElement("span"), { className: "class-icon class-icon-x" }));
+      remove.appendChild(Object.assign(document.createElement("span"), { className: "class-icon x" }));
       remove.addEventListener("click", onRemove);
       each.appendChild(remove);
     }

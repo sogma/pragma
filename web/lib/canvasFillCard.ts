@@ -96,7 +96,7 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
     buttons.append(button);
     return button;
   };
-  const fill = offer("Generative fill", "btn-generate canvas-fill-button", () => deps.open());
+  const fill = offer("Generative fill", "generate canvas-fill-button", () => deps.open());
   const repair = offer("Content-Aware Fill", "canvas-area-repair", deps.startRepair);
   const addMask = offer("Add mask", "canvas-area-mask", () => deps.addMask());
   const showing = offer("Show", "canvas-area-show", () => deps.showArea(true));
@@ -118,7 +118,7 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
   const add = iconButton("canvas-fill-square canvas-fill-add", "Add a reference image");
   add.addEventListener("click", () => deps.addImage(add));
   const pictures = el("div", "canvas-fill-references");
-  const ask = textButton("Generate", "btn btn-generate canvas-fill-ask");
+  const ask = textButton("Generate", "btn generate canvas-fill-ask");
   ask.addEventListener("click", () => deps.ask());
   const asking = el("div", "canvas-fill-row");
   asking.append(add, pictures, deps.modelButton, ask);

@@ -39,7 +39,7 @@ export function installPathChipMenu(menu: Pick<ContextMenuService, "open">): Dis
   return listen(document, "contextmenu", (event) => {
     if (!(event instanceof MouseEvent) || event.defaultPrevented) return;
     const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
-    const label = target?.closest<HTMLElement>(".path-label:not(.path-label-standalone)");
+    const label = target?.closest<HTMLElement>(".path-label:not(.standalone)");
     const path = label?.dataset.path;
     if (!label || !path) return;
     event.preventDefault();

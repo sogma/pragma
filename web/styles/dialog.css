@@ -210,7 +210,7 @@
 }
 
 /* A switch across from its label. */
-.dialog-field-toggle {
+.dialog-field.toggle {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -274,7 +274,7 @@ select.dialog-input {
   gap: 8px;
 }
 
-/* A dialog's buttons are .btn.btn-large, its confirm also the default
+/* A dialog's buttons are .btn.large, its confirm also the default
    button, .btn.primary (controls.css), with .danger when it destroys
    (delete, grant a capability). .dialog-primary marks the confirm and sets
    its weight. */

@@ -405,6 +405,7 @@ describe("dialog service", () => {
       const shown = (id: string) =>
         !panel.querySelector(`#dialog-field-${id}`)?.closest<HTMLElement>(".dialog-field")?.hidden;
       const clear = panel.querySelector("#dialog-field-clear") as HTMLInputElement;
+      expect(clear.closest(".dialog-field.toggle")).not.toBeNull();
       expect(clear.getAttribute("role")).toBe("switch");
       expect(clear.labels?.[0].textContent).toBe("Preserve transparency");
       expect([shown("clear"), shown("level")]).toEqual([true, false]);

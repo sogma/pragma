@@ -155,7 +155,7 @@ export function createLinksPopover(deps: LinksPopoverDeps): LinksPopover {
         const remove = el("button", "icon-button class-icon-button");
         remove.type = "button";
         remove.setAttribute("aria-label", "Remove this link");
-        remove.appendChild(el("span", "class-icon class-icon-x"));
+        remove.appendChild(el("span", "class-icon x"));
         remove.addEventListener("click", () => {
           deps.change((each) => each.splice(index, 1));
           draw();

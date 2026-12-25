@@ -56,7 +56,7 @@ function card(overrides: Partial<RowCardDeps> = {}, tiles?: CardTile[]) {
     card: () => arranged,
     cell: vi.fn((field: TableColumn, index: number, { multiline }: { multiline: boolean; reading: boolean }) => {
       const control = document.createElement(multiline ? "textarea" : "input");
-      control.className = "form-input form-input-quiet";
+      control.className = "form-input quiet";
       control.value = rows[index]?.[field.id as keyof (typeof ROWS)[number]] ?? "";
       return control;
     }),
@@ -149,6 +149,18 @@ describe("createRowCard", () => {
     expect(tileOf("Lens")?.querySelector(".row-card-value")?.getAttribute("data-type")).toBe("integer");
     expect(tileOf("Shot")?.classList.contains("is-tall")).toBe(true);
     expect(tileOf("Lens")?.classList.contains("is-tall")).toBe(false);
+  });
+
+  it("removes the quiet look only from form inputs inside a compound control", () => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "quiet";
+    const field = document.createElement("input");
+    field.className = "form-input quiet";
+    wrapper.append(field);
+    const { rowCard } = card({ cell: () => wrapper }, [{ field: "shot" }]);
+    rowCard.open(0);
+    expect(field.className).toBe("form-input");
+    expect(wrapper.className).toBe("quiet");
   });
 
   it("steps through the rows by its arrows and the pane's arrow keys, never a field's", () => {

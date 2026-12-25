@@ -54,7 +54,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   element.style.setProperty("--slider-row-chars", String(widest));
   const name = el("span", "slider-row-label", label);
   name.setAttribute("aria-hidden", "true");
-  const input = el("input", "form-input form-input-quiet slider-row-value");
+  const input = el("input", "form-input quiet slider-row-value");
   input.type = "text";
   input.inputMode = "numeric";
   input.autocomplete = "off";

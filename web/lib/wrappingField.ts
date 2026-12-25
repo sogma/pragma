@@ -27,7 +27,7 @@ export interface WrappingFieldOptions {
 
 export function createWrappingField(options: WrappingFieldOptions): HTMLElement {
   const field = document.createElement("textarea");
-  field.className = "form-input form-input-quiet wrapping-field-input";
+  field.className = "form-input quiet wrapping-field-input";
   field.rows = 1;
   if (options.placeholder) field.placeholder = options.placeholder;
   field.setAttribute("aria-label", options.label);

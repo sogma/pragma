@@ -1533,7 +1533,7 @@ describe("an Applet node's card", () => {
       ".flow-node-content > .flow-node-generate:has(+ .flow-node-result:last-child) > button",
     );
     expect([preview.hidden, generate?.hidden, generate?.textContent]).toEqual([true, false, "Generate"]);
-    expect(generate?.classList.contains("flow-generate")).toBe(true);
+    expect(generate?.matches(".btn.generate.flow-generate")).toBe(true);
     expect(generate?.dataset.tooltip).toBe(
       "A new take from this node. What feeds it runs too, reusing each result whose inputs repeat.",
     );
@@ -1568,7 +1568,7 @@ describe("an Applet node's card", () => {
     const el = cards.build(flowNode);
     const run = el.querySelector<HTMLButtonElement>(".flow-node-content > .flow-node-generate > button");
     expect([run?.textContent, run?.classList.contains("flow-node-run")]).toEqual(["Run", true]);
-    expect(run?.classList.contains("btn-generate")).toBe(false);
+    expect(run?.matches(".btn.generate")).toBe(false);
     expect(run?.dataset.tooltip).toBe(
       "Runs this Button's branch on the document open beside the Flow, as its button in the Tools tab would.",
     );

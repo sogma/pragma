@@ -437,7 +437,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     updateNote();
     const made = part("chat-image-tiles");
     const actions = part("chat-confirm-actions");
-    const generate = button("Generate", "btn btn-generate");
+    const generate = button("Generate", "btn generate");
     const decline = button("Skip");
     actions.append(generate, decline);
     el.append(label, prompt, references.el, options, note, made, actions);

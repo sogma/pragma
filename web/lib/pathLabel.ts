@@ -133,7 +133,7 @@ export function createPathLabel(
   const { after = "", compact = false, from, standalone = false } = options;
   const type = options.type ?? (splitDocumentName(basenameOf(path)).extension ? "file" : "directory");
   const { libraryName, icon } = typeof names === "function" ? { libraryName: names, icon: undefined } : names;
-  const label = part(standalone ? "path-label path-label-standalone" : "path-label");
+  const label = part(standalone ? "path-label standalone" : "path-label");
   label.dataset.tooltip = path;
   // What a right-click copies (copyPath.ts), however much of the
   // path the label shows.

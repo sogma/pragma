@@ -151,10 +151,8 @@ describe("createPathLabel", () => {
   });
 
   it("draws a path standing alone without the box that sets one apart in running text", () => {
-    expect(
-      createPathLabel("story/world", names, { standalone: true }).classList.contains("path-label-standalone"),
-    ).toBe(true);
-    expect(createPathLabel("story/world", names).classList.contains("path-label-standalone")).toBe(false);
+    expect(createPathLabel("story/world", names, { standalone: true }).matches(".path-label.standalone")).toBe(true);
+    expect(createPathLabel("story/world", names).matches(".path-label.standalone")).toBe(false);
   });
 
   it("starts with the entry's icon as the tree draws it, a plain file's as a file, and a root with none", () => {

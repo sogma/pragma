@@ -7,7 +7,7 @@ it("keeps the default action independent of which action is destructive", () => 
   const keep = dialogButton("Keep both", { primary: true });
   const replace = dialogButton("Replace", { danger: true });
   const actions = dialogActions(cancel, keep, replace);
-  expect([...actions.querySelectorAll("button[type=button].btn.btn-large")]).toEqual([cancel, keep, replace]);
+  expect([...actions.querySelectorAll("button[type=button].btn.large")]).toEqual([cancel, keep, replace]);
   expect([...actions.querySelectorAll(".primary.dialog-primary")]).toEqual([keep]);
   expect([...actions.querySelectorAll(".danger")]).toEqual([replace]);
 });

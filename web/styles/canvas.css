@@ -210,37 +210,37 @@
   pointer-events: auto;
 }
 
-.canvas-handle-top-left {
+.canvas-handle.top-left {
   left: 0;
   top: 0;
 }
 
-.canvas-handle-top-right {
+.canvas-handle.top-right {
   left: 100%;
   top: 0;
 }
 
-.canvas-handle-bottom-left {
+.canvas-handle.bottom-left {
   left: 0;
   top: 100%;
 }
 
-.canvas-handle-bottom-right {
+.canvas-handle.bottom-right {
   left: 100%;
   top: 100%;
 }
 
-.canvas-handle-left {
+.canvas-handle.left {
   left: 0;
   top: 50%;
 }
 
-.canvas-handle-right {
+.canvas-handle.right {
   left: 100%;
   top: 50%;
 }
 
-.canvas-handle-rotate {
+.canvas-handle.rotate {
   left: 50%;
   top: calc(-24px / var(--canvas-zoom, 1));
   width: 12px;
@@ -249,11 +249,11 @@
   cursor: grab;
 }
 
-.canvas-handle-rotate:active {
+.canvas-handle.rotate:active {
   cursor: grabbing;
 }
 
-.canvas-handle-rotate::before {
+.canvas-handle.rotate::before {
   content: "";
   position: absolute;
   top: 100%;
@@ -265,7 +265,7 @@
   pointer-events: none;
 }
 
-.canvas-handle-rotate::after {
+.canvas-handle.rotate::after {
   content: "";
   position: absolute;
   inset: -6px;

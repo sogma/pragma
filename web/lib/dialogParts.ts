@@ -1,7 +1,7 @@
 import { el } from "./dom.ts";
 
 export function dialogButton(label: string, options: { primary?: boolean; danger?: boolean } = {}): HTMLButtonElement {
-  const button = el("button", "btn btn-large", label);
+  const button = el("button", "btn large", label);
   button.type = "button";
   if (options.primary) button.classList.add("primary", "dialog-primary");
   if (options.danger) button.classList.add("danger");

@@ -215,18 +215,18 @@
   mask-position: center;
 }
 
-.class-icon-x {
+.class-icon.x {
   mask-image: var(--icon-x);
 }
 
-.class-icon-plus {
+.class-icon.plus {
   mask-image: var(--icon-plus);
 }
 
-.class-icon-arrow-up {
+.class-icon.arrow-up {
   mask-image: var(--icon-arrow-up);
 }
 
-.class-icon-arrow-down {
+.class-icon.arrow-down {
   mask-image: var(--icon-arrow-down);
 }
