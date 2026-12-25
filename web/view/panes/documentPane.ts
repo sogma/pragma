@@ -198,6 +198,8 @@ export type DocumentPaneKind = "document" | "applet-source" | "skill";
 
 // How long typing pauses before Links re-reads the text.
 const LINKS_DELAY_MS = 300;
+const READING_DELAY_MS = 120;
+const READING_MAX_WAIT_MS = 400;
 // How long a scroll or the caret rests before its place is written down.
 const PLACE_SETTLE_MS = 500;
 type DocumentTab = Extract<Tab, { kind: DocumentPaneKind }>;
@@ -509,6 +511,13 @@ type NoteView = "formatted" | "whole";
 const noteView = Facet.define<NoteView, NoteView | undefined>({ combine: (values) => values[0] });
 
 const holdsWholeFile = (state: EditorState) => state.facet(noteView) === "whole";
+
+// Empty carets move without changing the count. Clearing a selection
+// restores the whole body's count, shared by panes on the same immutable text.
+const hasSelection = (state: EditorState) => state.selection.ranges.some((range) => !range.empty);
+const countsSelection = (update: ViewUpdate) =>
+  update.selectionSet && (hasSelection(update.state) || hasSelection(update.startState));
+const bodyCounts = new WeakMap<Text, ReturnType<typeof countWordsAndChars>>();
 
 // Whether the text on screen became another one with no edit made: the
 // switch moved, a proposal came or went, or reading view, which shows the
@@ -989,7 +998,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
             deps.saveQueue.schedule(current.key, update.state.doc.toString());
           }
         }
-        if (update.docChanged || update.selectionSet || countsAnotherText(update)) reportWordCount();
+        if (update.docChanged || countsSelection(update) || countsAnotherText(update)) reportWordCount();
         if (update.docChanged || update.selectionSet) {
           column.update();
           schedulePlace();
@@ -1025,7 +1034,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         ? [syntaxHighlighting(markdownLinkHighlightStyle), format.extensions(formatContext), noteViewFor(format)]
         : [codeHighlighting, htmlLang()],
       EditorView.updateListener.of((update) => {
-        if (update.selectionSet) reportWordCount();
+        if (countsSelection(update)) reportWordCount();
       }),
     ];
   }
@@ -1128,17 +1137,23 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     const text = picked.length
       ? (proposedText(state, picked) ?? picked.map(({ from, to }) => state.sliceDoc(from, to)).join("\n"))
       : countedBody();
-    deps.onWordCount(countWordsAndChars(text));
+    if (typeof text === "string") {
+      deps.onWordCount(countWordsAndChars(text));
+      return;
+    }
+    const count = bodyCounts.get(text) ?? countWordsAndChars(text.toString());
+    bodyCounts.set(text, count);
+    deps.onWordCount(count);
   }
 
   // A note's count is its body's in either view, so Source mode's head
   // never changes it.
-  function countedBody(): string {
+  function countedBody(): string | Text {
     const { state } = view;
     const model = current?.model;
     const copy = shownOriginal(state);
     const text = copy?.text ?? proposedText(state);
-    if (text === undefined) return model?.body() ?? state.doc.toString();
+    if (text === undefined) return model?.bodyText() ?? state.doc;
     return splitForProposal(text, (copy?.asWritten ?? holdsWholeFile(state)) ? model : undefined).body;
   }
 
@@ -1158,6 +1173,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   }
 
   function detach(): void {
+    cancelReading();
     current?.unsubscribe?.();
     current = undefined;
   }
@@ -1204,7 +1220,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         const annotations: Annotation<unknown>[] = [syncAnnotation.of(true)];
         if (event.userEvent) annotations.push(Transaction.userEvent.of(event.userEvent));
         view.dispatch({ changes: holdsWholeFile(view.state) ? underHead(event.changes) : event.changes, annotations });
-        if (!reading.hidden) renderReading();
+        if (!reading.hidden) scheduleReading();
         return;
       }
       case "title":
@@ -1484,6 +1500,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     editSurface.hidden = showRendered;
     renderProperties();
     if (showRendered) renderReading();
+    else cancelReading();
     view.dispatch({
       changes: swap,
       annotations: swap && [syncAnnotation.of(true), Transaction.addToHistory.of(false)],
@@ -1537,9 +1554,26 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return [EditorView.scrollIntoView(swap ? swap.mapPos(top, 1) : top, { y: "start", yMargin: 0 })];
   }
 
+  // Only the rendered page can trail the shared text. Keep a deadline
+  // from the first edit so continuous typing still updates the page.
+  let readingTimer: ReturnType<typeof setTimeout> | undefined;
+  let readingDeadline: ReturnType<typeof setTimeout> | undefined;
+  function scheduleReading(): void {
+    clearTimeout(readingTimer);
+    readingTimer = setTimeout(renderReading, READING_DELAY_MS);
+    readingDeadline ??= setTimeout(renderReading, READING_MAX_WAIT_MS);
+  }
+
+  function cancelReading(): void {
+    clearTimeout(readingTimer);
+    clearTimeout(readingDeadline);
+    readingTimer = readingDeadline = undefined;
+  }
+
   // Whether the page reading view shows would be drawn differently now.
   let readingChanged = () => false;
   function renderReading(): void {
+    cancelReading();
     const model = current?.model;
     const rendered = model && formatOf(model).renderReading?.(model);
     if (!rendered) return;
@@ -1936,6 +1970,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       const section = hit.anchor && findSection(outlineOf(model.content()), hit.anchor);
       const line = section ? section.start + 1 : hit.line;
       if (reading.hidden) return revealLine(line, hit.heading);
+      if (readingTimer !== undefined) renderReading();
       scrollToLine(line);
       const block = readingContent.querySelector<HTMLElement>(`[data-line="${line}"]`);
       if (block) flash(block);
@@ -2041,6 +2076,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       return (model && formatOf(model).actions?.sourceGlyph) ?? "source-mode";
     },
     openFind(replace) {
+      if (readingTimer !== undefined) renderReading();
       if (!reading.hidden) openFindOnPage(view, selectedText(readingContent));
       else if (replace) openReplace(shownEditor(view));
       else openSearchPanel(shownEditor(view));

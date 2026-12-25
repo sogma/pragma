@@ -292,6 +292,10 @@ export function createTableView(deps: TableViewDeps): TableView {
   let linksUnread = false;
   let layout: TableLayout = "list";
   let drawn: HTMLElement | undefined;
+  let appendRow: ((row: TableRow) => HTMLTableRowElement) | undefined;
+  // A new row's card can change just the tail until it visits another
+  // entry, a delete shifts the indices, or the grid is replaced.
+  let appended: { row: TableRow; element: HTMLTableRowElement } | undefined;
   // The row Add opened its card on, left out of every save until a value is
   // set in it, so an entry closed empty leaves the file as it was. `values`
   // are those it was drawn with, which a select's first option fills in, so
@@ -512,6 +516,7 @@ export function createTableView(deps: TableViewDeps): TableView {
   // its place.
   function redrawAfterDelete(): void {
     if (rowCard?.isOpen()) {
+      appended = undefined;
       rowCard.close();
       return;
     }
@@ -787,6 +792,7 @@ export function createTableView(deps: TableViewDeps): TableView {
         card: () => activeTable?.card,
         cell(column, index, { multiline, reading }) {
           const row = activeTable?.rows[index] ?? { values: {} };
+          if (appended && appended.row !== row) appended = undefined;
           const locked = reading || activeTable?.file.locked !== undefined || designing;
           return buildTableCell(column, row, persistActiveTable, locked, { multiline });
         },
@@ -806,7 +812,14 @@ export function createTableView(deps: TableViewDeps): TableView {
           persistActiveTable();
         },
         closed(index) {
-          renderActiveTablePane();
+          if (appended && appendRow) {
+            appended.element.remove();
+            if (!dropped) appendRow(appended.row);
+            appended = undefined;
+            rowsChanged();
+          } else {
+            renderActiveTablePane();
+          }
           deps.onRendered();
           if (!dropped) focusRowAt(deps.editorTable, index, selection);
           else deps.editorTable.querySelector<HTMLElement>(".data-table-add-row")?.focus();
@@ -869,6 +882,8 @@ export function createTableView(deps: TableViewDeps): TableView {
   // documents follow too.
   function renderActiveTablePane(): void {
     if (!activeTable) return;
+    appendRow = undefined;
+    appended = undefined;
     drawing = reviewing?.(workingFile(activeTable));
     if (drawing) {
       renderReview(activeTable.file, drawing);
@@ -931,9 +946,16 @@ export function createTableView(deps: TableViewDeps): TableView {
       openRow: rowCard ? (_row, index) => rowCard.open(index) : undefined,
       // Design's grid ticks nothing: its tools are the columns'.
       selection: designing ? undefined : selection,
+      onList(append) {
+        appendRow = append;
+      },
       after,
     });
     deps.editorTable.appendChild(drawn);
+    rowsChanged();
+  }
+
+  function rowsChanged(): void {
     selection.prune();
     showToolbar();
   }
@@ -991,18 +1013,19 @@ export function createTableView(deps: TableViewDeps): TableView {
 
   function addRowButton(): HTMLElement {
     return createAddButton("entry", () => {
-      if (!activeTable) return;
+      if (!activeTable || valuesLocked()) return;
       dropPending();
       const row = newTableRow(activeTable, {}, new Date());
       activeTable.rows.push(row);
-      // A full redraw rather than the grid's own row append, since the new
-      // row may be a card.
-      if (!rowCard) {
-        persistActiveTable();
+      if (!rowCard) persistActiveTable();
+      if (appendRow && !rowCard?.isOpen()) {
+        const element = appendRow(row);
+        if (rowCard) appended = { row, element };
+        rowsChanged();
+      } else {
         renderActiveTablePane();
-        return;
       }
-      renderActiveTablePane();
+      if (!rowCard) return;
       rowCard.open(activeTable.rows.length - 1, { editing: true });
       pending = { row, values: { ...row.values } };
     });
@@ -1084,6 +1107,8 @@ export function createTableView(deps: TableViewDeps): TableView {
       rowCard?.close(false);
       selection.clear();
       activeTable = undefined;
+      appendRow = undefined;
+      appended = undefined;
       pending = undefined;
       designing = false;
       reviewing = undefined;

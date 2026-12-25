@@ -49,6 +49,8 @@ import { resolveWithinSpace } from "./rootedFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
 
+const TEXT_READS_AT_ONCE = 4;
+
 /** The caller must supply its own reader. Only the editor may include
  * private notes, even in the word counts and link resolution. */
 export async function rankSpacePassages(
@@ -201,32 +203,60 @@ function originalSpan(text: string, start: number, end: number): [number, number
 export function matchingLines(content: string, needle: string, options?: MatchOptions) {
   const lowered = needle.toLowerCase();
   const hits: { line: number; text: string }[] = [];
-  for (const [index, text] of content.split("\n").entries()) {
+  for (let line = 1, at = 0; at <= content.length; line++) {
     if (options && hits.length >= options.limit) break;
+    const newline = content.indexOf("\n", at);
+    const until = newline === -1 ? content.length : newline;
+    const text = content.slice(at, until);
+    at = until + 1;
     const folded = text.toLowerCase();
     let start = folded.indexOf(lowered);
     if (start < 0) continue;
     let end = start + lowered.length;
     if (options?.preview && folded.length !== text.length) [start, end] = originalSpan(text, start, end);
-    hits.push({ line: index + 1, text: options?.preview?.(text, start, end) ?? text.trim() });
+    hits.push({ line, text: options?.preview?.(text, start, end) ?? text.trim() });
   }
   return hits;
 }
 
-async function pdfHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
-  return (await pdfPages(filePath)).flatMap((text, index) =>
-    matchingLines(text, needle).map((line) => ({ page: index + 1, text: line.text })),
-  );
+async function pdfHits(
+  filePath: string,
+  needle: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SpaceSearchHit[]> {
+  const pages = await pdfPages(filePath);
+  signal?.throwIfAborted();
+  const hits: SpaceSearchHit[] = [];
+  for (const [index, text] of pages.entries()) {
+    for (const line of matchingLines(text, needle, { limit: limit - hits.length })) {
+      hits.push({ page: index + 1, text: line.text });
+    }
+    if (hits.length === limit) break;
+  }
+  return hits;
 }
 
-async function textHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
+async function textHits(
+  filePath: string,
+  needle: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SpaceSearchHit[]> {
   const values = await structuredValues(filePath);
-  if (values) {
-    return values
-      .filter(({ text }) => text.toLowerCase().includes(needle))
-      .map(({ label, text }) => ({ label, text: oneLine(text) }));
+  signal?.throwIfAborted();
+  if (!values) {
+    const content = await contentFiles.readText(filePath);
+    signal?.throwIfAborted();
+    return matchingLines(content, needle, { limit });
   }
-  return matchingLines(await contentFiles.readText(filePath), needle);
+  const hits: SpaceSearchHit[] = [];
+  for (const { label, text } of values) {
+    if (!text.toLowerCase().includes(needle)) continue;
+    hits.push({ label, text: oneLine(text) });
+    if (hits.length === limit) break;
+  }
+  return hits;
 }
 
 /** Where a document writes the tags a query asks for: a line once for the
@@ -307,71 +337,87 @@ function searchedName(entry: SpaceTreeNode): string {
 export async function searchSpaceContent(
   spaceRoot: string,
   query: string,
-  options: { dir?: string; maxMatches: number },
+  options: { dir?: string; maxMatches: number; signal?: AbortSignal },
 ): Promise<SpaceSearchResponse> {
+  const { signal, maxMatches } = options;
+  signal?.throwIfAborted();
   const { tags: wanted, text } = readSearchQuery(query);
   const needle = text.toLowerCase();
   const dir = options.dir === undefined ? "" : narrowedFolder(spaceRoot, options.dir);
   if ((!needle && wanted.length === 0) || dir === undefined) return { files: [], truncated: false };
   const tagged = wanted.length > 0 ? await carrying({ dir: spaceRoot, root: "space" }, wanted) : undefined;
+  signal?.throwIfAborted();
 
   // A preset is found only by a search narrowed to its folder: the rest of
   // the space is its content, which never holds one.
   const isPreset = presetPaths(spaceRoot);
   const amongPresets = dir !== "" && isPreset(dir);
-  const entries = (await walked(spaceRoot, dir)).filter((entry) => amongPresets || !isPreset(entry.path));
-  // A `tag:` term keeps only the documents carrying its tag, so never a folder.
-  const kept = (entry: SpaceTreeNode) => !tagged || tagged.has(entry.path);
-  const isNamed = (entry: SpaceTreeNode) =>
-    needle !== "" && kept(entry) && searchedName(entry).toLowerCase().includes(needle);
-  const named = entries.filter(isNamed);
-  const unnamed = entries.filter((entry) => entry.type === "file" && kept(entry) && !isNamed(entry));
+  const entries = await walked(spaceRoot, dir);
+  signal?.throwIfAborted();
+  const files: SpaceSearchFile[] = [];
+  const named: SpaceTreeNode[] = [];
+  const unnamed: SpaceTreeNode[] = [];
+  for (const entry of entries) {
+    if ((!amongPresets && isPreset(entry.path)) || (tagged && !tagged.has(entry.path))) continue;
+    if (needle && searchedName(entry).toLowerCase().includes(needle)) {
+      if (files.length === maxMatches) return { files, truncated: true };
+      files.push({ path: entry.path, type: entry.type, named: true, matches: [] });
+      named.push(entry);
+    } else if (entry.type === "file") unnamed.push(entry);
+  }
+  let room = maxMatches - named.length;
+  const ordered = [...named, ...unnamed];
 
-  const isPdf = (entry: SpaceTreeNode) => entry.type === "file" && fileKindForPath(entry.path) === "pdf";
-  const hitsOf = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
-    if (isPdf(entry)) return needle ? pdfHits(contentFiles.path(spaceRoot, entry.path), needle) : [];
-    if (entry.type === "directory" || !isSearchableFile(entry.path)) return [];
+  // Keep independent windows so a slow PDF can load alongside the text files.
+  // Only advancing in result order lets the cap decide which errors matter.
+  type Read = { hits: SpaceSearchHit[] } | { error: unknown };
+  const pending = new Map<SpaceTreeNode, { result: Promise<Read>; advance: () => void }>();
+  function readAhead(
+    candidates: SpaceTreeNode[],
+    count: number,
+    read: (entry: SpaceTreeNode, limit: number) => Promise<SpaceSearchHit[]>,
+  ) {
+    let at = 0;
+    function advance() {
+      const entry = candidates[at++];
+      if (!entry) return;
+      // One extra hit distinguishes an exact fit from overflow.
+      const result = read(entry, room + 1).then(
+        (hits) => ({ hits }),
+        (error: unknown) => ({ error }),
+      );
+      pending.set(entry, { result, advance });
+    }
+    for (let i = 0; i < count; i++) advance();
+  }
+
+  if (needle) {
+    const pdfs = ordered.filter((entry) => entry.type === "file" && fileKindForPath(entry.path) === "pdf");
+    readAhead(pdfs, PDF_READS_AT_ONCE, (entry, limit) =>
+      pdfHits(contentFiles.path(spaceRoot, entry.path), needle, limit, signal),
+    );
+  }
+  const texts = ordered.filter((entry) => entry.type === "file" && isSearchableFile(entry.path));
+  readAhead(texts, TEXT_READS_AT_ONCE, async (entry, limit) => {
     const tags = tagged?.get(entry.path);
     return tags && !needle
-      ? writtenTags(tags, wanted).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
-      : textHits(contentFiles.path(spaceRoot, entry.path), needle);
-  };
-  const shownNamed = named.slice(0, options.maxMatches);
-  let room = options.maxMatches - shownNamed.length;
-  let truncated = shownNamed.length < named.length;
-  // PDFs start reading as many ahead of the walk as the reader runs at once,
-  // so their reads overlap the files between them. Starting every PDF up
-  // front would read ones the walk never reaches once the results are full.
-  const pdfs = needle ? [...shownNamed, ...unnamed].filter(isPdf) : [];
-  let pdfsPassed = 0;
-  let pdfsStarted = 0;
-  const readAhead = (entry: SpaceTreeNode): void => {
-    if (!truncated) {
-      const end = pdfsPassed + PDF_READS_AT_ONCE;
-      for (const pdf of pdfs.slice(pdfsStarted, end)) void pdfPages(contentFiles.path(spaceRoot, pdf.path));
-      pdfsStarted = Math.max(pdfsStarted, end);
-    }
-    if (isPdf(entry)) pdfsPassed++;
-  };
+      ? writtenTags(tags, wanted, { limit }).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
+      : textHits(contentFiles.path(spaceRoot, entry.path), needle, limit, signal);
+  });
 
-  // Reading stops at the first entry whose lines overflow the room left.
-  const take = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
-    readAhead(entry);
-    const hits = truncated ? [] : await hitsOf(entry);
-    const taken = hits.slice(0, room);
-    room -= taken.length;
-    if (hits.length > taken.length) truncated = true;
-    return taken;
-  };
-
-  const files: SpaceSearchFile[] = [];
-  for (const entry of shownNamed) {
-    files.push({ path: entry.path, type: entry.type, named: true, matches: await take(entry) });
+  for (const [index, entry] of ordered.entries()) {
+    const reading = pending.get(entry);
+    if (!reading) continue;
+    const result = await reading.result;
+    signal?.throwIfAborted();
+    if ("error" in result) throw result.error;
+    const matches = result.hits.slice(0, room);
+    if (index < named.length) files[index].matches = matches;
+    else if (matches.length) files.push({ path: entry.path, type: "file", named: false, matches });
+    if (matches.length < result.hits.length) return { files, truncated: true };
+    room -= matches.length;
+    pending.delete(entry);
+    reading.advance();
   }
-  for (const entry of unnamed) {
-    if (truncated) break;
-    const matches = await take(entry);
-    if (matches.length > 0) files.push({ path: entry.path, type: "file", named: false, matches });
-  }
-  return { files, truncated };
+  return { files, truncated: false };
 }

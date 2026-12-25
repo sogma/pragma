@@ -143,38 +143,55 @@ describe("editing a cell persists", () => {
 });
 
 describe("adding an entry in its card", () => {
-  function added() {
+  function list() {
     const host = document.createElement("div");
     host.tabIndex = -1;
     const view = setup(false, false, host);
     document.body.append(host, view.editorTable);
     view.tableView.render(sampleFile());
-    (view.editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
+    const add = view.editorTable.querySelector(".data-table-add-row") as HTMLButtonElement;
+    return { ...view, add, first: view.editorTable.querySelector("tbody tr") };
+  }
+  function added() {
+    const view = list();
+    view.add.click();
     return view;
   }
   const firstField = () => document.querySelector<HTMLInputElement>(".row-card-value input");
   const rowCount = (editorTable: HTMLElement) => editorTable.querySelectorAll("tbody tr").length;
 
   it("opens the new row's card to enter values, the caret in its first field, and writes nothing yet", () => {
-    const { tableView, editorTable, scheduleSave } = added();
-    const add = editorTable.querySelector(".data-table-add-row") as HTMLButtonElement;
+    const { tableView, editorTable, scheduleSave, add, first } = added();
     expect([add.textContent, add.getAttribute("aria-label")]).toEqual(["New", "New entry"]);
     expect(tableView.isCardOpen()).toBe(true);
     expect(document.activeElement).toBe(firstField());
     expect(rowCount(editorTable)).toBe(2);
+    expect(editorTable.querySelector("tbody tr")).toBe(first);
     expect(scheduleSave).not.toHaveBeenCalled();
   });
 
-  it("drops an entry closed with nothing set in it, focus back on Add", () => {
-    const { tableView, editorTable, scheduleSave } = added();
+  it("retains the list and ticks through an empty entry, returning focus to Add", () => {
+    const { tableView, editorTable, scheduleSave, add, first, reportReadout } = list();
+    const all = editorTable.querySelector("thead .row-select-box") as HTMLInputElement;
+    all.click();
+    add.click();
+    expect(editorTable.classList.contains("has-selected-rows")).toBe(true);
+    expect([all.checked, all.indeterminate]).toEqual([false, true]);
+    expect(rowBox(editorTable, 1).checked).toBe(false);
+    expect(reportReadout).toHaveBeenLastCalledWith("1 of 2 entries selected");
     tableView.closeCard();
     expect(rowCount(editorTable)).toBe(1);
     expect(scheduleSave).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(editorTable.querySelector(".data-table-add-row"));
+    expect(editorTable.querySelector("tbody tr")).toBe(first);
+    expect([all.checked, all.indeterminate]).toEqual([true, false]);
+    expect(reportReadout).toHaveBeenLastCalledWith("1 of 1 entry selected");
+    expect(document.activeElement).toBe(add);
+    all.click();
+    expect(editorTable.classList.contains("has-selected-rows")).toBe(false);
   });
 
   it("writes the entry from its first value on, and keeps it as the card closes", () => {
-    const { tableView, editorTable, scheduleSave } = added();
+    const { tableView, editorTable, scheduleSave, first } = added();
     const field = firstField() as HTMLInputElement;
     field.value = "Gadget";
     field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -182,14 +199,36 @@ describe("adding an entry in its card", () => {
     expect(content).toContain("<td>Gadget</td>");
     tableView.closeCard();
     expect(rowCount(editorTable)).toBe(2);
+    expect(editorTable.querySelector("tbody tr")).toBe(first);
+    const last = editorTable.querySelector("tbody tr:last-child") as HTMLTableRowElement;
+    expect(last.querySelector(".is-settable")?.textContent).toBe("Gadget");
+    expect(rowBox(editorTable, 1).checked).toBe(true);
+    expect(document.activeElement).toBe(last);
+    last.querySelector<HTMLButtonElement>(".row-open")?.click();
+    expect(firstField()?.value).toBe("Gadget");
+  });
+
+  it("shows edits made after stepping back from the new card, dropping only the blank entry", () => {
+    const { tableView, editorTable } = added();
+    document.querySelector<HTMLButtonElement>(".row-card-nav.is-prev")?.click();
+    const field = firstField() as HTMLInputElement;
+    expect(field.value).toBe("Widget");
+    field.value = "Edited";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    tableView.closeCard();
+    expect(rowCount(editorTable)).toBe(1);
+    expect(editorTable.querySelector("tbody .is-settable")?.textContent).toBe("Edited");
   });
 
   it("keeps an entry being added through a fresh read of its Table, its card on it", () => {
-    const { tableView } = added();
+    const { tableView, editorTable } = added();
     const rows = [{ values: { name: "Widget", done: "false" } }, { values: { name: "Gizmo", done: "false" } }];
     tableView.render(sampleFile({ rows }));
     expect(tableView.isCardOpen()).toBe(true);
     expect(firstField()?.value).toBe("");
+    tableView.closeCard();
+    expect(rowCount(editorTable)).toBe(2);
+    expect(editorTable.querySelector("tbody tr:last-child .is-settable")?.textContent).toBe("Gizmo");
   });
 });
 
@@ -199,8 +238,10 @@ describe("row add/delete", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(sampleFile());
     const addButton = editorTable.querySelector(".data-table-add-row") as HTMLButtonElement;
+    const first = editorTable.querySelector("tbody tr");
     addButton.click();
     expect(editorTable.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(editorTable.querySelector("tbody tr")).toBe(first);
     expect(scheduleSave).toHaveBeenCalledTimes(1);
     const [, content] = scheduleSave.mock.calls[0] as [string, string];
     expect(content.match(/<tr[^>]*><td>/g)).toEqual([

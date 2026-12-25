@@ -395,14 +395,21 @@ describe("documentPane", () => {
     }
   });
 
-  it("reports the selection's count when there is one", async () => {
+  it("skips caret moves and restores the body's count after a selection", async () => {
     const { pane, documents, deps } = setup();
     documents.adopt(noteFile());
     await pane.setInput(songTab(), current);
+    const body = deps.onWordCount.mock.lastCall?.[0];
+    deps.onWordCount.mockClear();
 
+    pane.view.dispatch({ selection: { anchor: 2 } });
+    expect(deps.onWordCount).not.toHaveBeenCalled();
     pane.view.dispatch({ selection: { anchor: 0, head: 5 } });
-
     expect(deps.onWordCount).toHaveBeenLastCalledWith({ words: 1, chars: 5 });
+    pane.view.dispatch({ selection: { anchor: 5 } });
+    expect(deps.onWordCount.mock.lastCall?.[0]).toBe(body);
+    typeAtEnd(pane.view, "more");
+    expect(deps.onWordCount).toHaveBeenLastCalledWith({ words: 3, chars: 15 });
   });
 
   it("reports the selected range in the file's line numbers, with columns counted from 1", async () => {
@@ -1592,22 +1599,28 @@ describe("documentPane", () => {
       expect(b.view.state.doc.toString()).toBe("first line\n");
     });
 
-    it("a peer's edit re-renders this pane's reading view and properties section", async () => {
-      const { a, b, documents, setReadingView } = pair();
-      const model = documents.get("notes/song.md");
-      if (!model) throw new Error("no model");
+    async function previewPair() {
+      const panes = pair();
+      const { a, b, setReadingView } = panes;
       await a.setInput(songTab(), current);
       await b.setInput(songTab(), current);
       setReadingView(true);
       a.refresh(); // only a re-evaluates the toggle; b keeps editing
+      return { ...panes, page: q(a.element, ".editor-reading-content") };
+    }
+
+    it("a peer's edit re-renders this pane's reading view and properties section", async () => {
+      const { a, b, documents, setReadingView, page } = await previewPair();
+      const model = documents.get("notes/song.md");
+      if (!model) throw new Error("no model");
 
       typeAtEnd(b.view, "from b\n");
-      expect(q(a.element, ".editor-reading-content").textContent).toContain("from b");
+      await vi.waitFor(() => expect(page.textContent).toContain("from b"));
 
       const data = model.properties() as Record<string, unknown>;
       data.mood = "blue";
       model.notePropertiesChanged(b.view);
-      expect(q(a.element, ".editor-reading-content").textContent).not.toContain("blue");
+      expect(page.textContent).not.toContain("blue");
       expect(properties(a).textContent).toContain("blue");
 
       setReadingView(false);
@@ -1615,6 +1628,74 @@ describe("documentPane", () => {
       data.tempo = "slow";
       model.notePropertiesChanged(b.view);
       expect(properties(a).querySelector('.property-editor-row[data-key="tempo"]')).not.toBeNull();
+    });
+
+    it("batches preview redraws during continuous typing while edits and saves stay immediate", async () => {
+      const { a, b, queue, page } = await previewPair();
+      const first = page.firstChild;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        for (const key of "abcde") {
+          expect(page.firstChild).toBe(first);
+          typeAtEnd(b.view, key);
+          vi.advanceTimersByTime(80);
+        }
+        expect(a.view.state.doc.toString()).toBe("first line\nabcde");
+        expect(queue.schedule).toHaveBeenCalledTimes(5);
+        expect(page.textContent).toContain("abcde");
+        typeAtEnd(b.view, "f");
+        typeAtEnd(b.view, "g");
+        expect(a.view.state.doc.toString()).toContain("abcdefg");
+        expect(page.textContent).not.toContain("abcdefg");
+        vi.advanceTimersByTime(120);
+        expect(page.textContent).toContain("abcdefg");
+        const latest = page.firstChild;
+        vi.advanceTimersByTime(500);
+        expect(page.firstChild).toBe(latest);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows pending edits for Find and cancels redraws when leaving reading view", async () => {
+      const { a, b, setReadingView, page } = await previewPair();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        typeAtEnd(b.view, "find me");
+        a.openFind(false);
+        expect(page.textContent).toContain("find me");
+        a.dismissTransient?.();
+        typeAtEnd(b.view, " later");
+        setReadingView(false);
+        a.refresh();
+        vi.advanceTimersByTime(500);
+        expect(page.textContent).not.toContain("later");
+        setReadingView(true);
+        a.refresh();
+        expect(page.textContent).toContain("find me later");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reveals a new heading immediately and leaves the next tab's page intact", async () => {
+      const { a, b, documents, page } = await previewPair();
+      const path = "notes/other.md";
+      documents.adopt(noteFile({ path, content: "# Other\n\nAnother page.\n" }));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        typeAtEnd(b.view, "\n## Coda\n");
+        a.revealPassage({ path: "notes/song.md", line: 10, heading: "Coda", passage: "", score: 1 });
+        expect(q(page, ".flash").textContent).toContain("Coda");
+        typeAtEnd(b.view, "final line");
+        await a.setInput({ kind: "document", path, documentType: "note" }, current);
+        const other = q(page, "p");
+        vi.advanceTimersByTime(500);
+        expect(q(page, "p")).toBe(other);
+        expect(other.textContent).toBe("Another page.");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("rebuild a cached state the other pane built rather than adopting its listeners", async () => {

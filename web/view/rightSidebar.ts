@@ -50,7 +50,7 @@ const PINNED = "controls";
 export interface InspectorDeps {
   fileInfo(path: string): Promise<FileInfoResponse>;
   // The server's streamed digest of the whole file, as lowercase hex.
-  fileSha256(path: string): Promise<string>;
+  fileSha256(path: string, signal: AbortSignal): Promise<string>;
   // What a folder holds, all the way down, in its tree row's words:
   // undefined where the tree counts nothing.
   folderTotals(path: string): string | undefined;
@@ -86,6 +86,7 @@ export interface Inspector {
 }
 
 export function createInspector(deps: InspectorDeps): Inspector {
+  const column = must<HTMLElement>("#right-sidebar");
   const container = must<HTMLElement>("#right-sidebar-inspector");
   // Every tab in the strip's order: the bar steps along it by index.
   let order: string[] = [...VIEWS];
@@ -317,6 +318,33 @@ export function createInspector(deps: InspectorDeps): Inspector {
   let modified: HTMLElement | undefined;
   let sha256: HTMLElement | undefined;
 
+  // A digest reads the entire file. One request covers a visible visit to
+  // Info, until a write changes the file or the row goes out of view.
+  let digest: AbortController | undefined;
+  function cancelDigest(): void {
+    digest?.abort();
+    digest = undefined;
+  }
+
+  function showDigest(): void {
+    if (!sha256 || factsPath === undefined || column.hidden || panels.info.hidden) {
+      cancelDigest();
+      if (sha256) sha256.textContent = "…";
+      return;
+    }
+    if (digest) return;
+    digest = new AbortController();
+    const { signal } = digest;
+    const row = sha256;
+    const show = (value: string) => {
+      if (!signal.aborted) row.textContent = value;
+    };
+    deps.fileSha256(factsPath, signal).then(show, () => show("Unknown"));
+  }
+
+  const visibility = new MutationObserver(showDigest);
+  for (const part of [column, panels.info]) visibility.observe(part, { attributeFilter: ["hidden"] });
+
   // Counted from the tree the app holds, not read with the other facts, so
   // it never disagrees with the folder's tree row; hidden while that counts
   // nothing.
@@ -329,9 +357,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   }
 
   // Leaves the rows as they are while the lookups run, so a refresh after a
-  // save changes a value in place instead of blinking it back to "…". The
-  // hash is never awaited with the stat: a large take takes seconds to hash,
-  // and Size and Modified must not wait on it.
+  // save changes a value in place instead of blinking it back to "…".
   function fillFacts(path: string): void {
     const token = ++factsToken;
     const current = () => token === factsToken;
@@ -353,15 +379,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
         if (systemFolder) systemFolder.textContent = "Unknown";
         if (size) size.textContent = "Unknown";
         if (modified) modified.textContent = "Unknown";
-      },
-    );
-    if (!sha256) return;
-    deps.fileSha256(path).then(
-      (digest) => {
-        if (current() && sha256) sha256.textContent = digest;
-      },
-      () => {
-        if (current() && sha256) sha256.textContent = "Unknown";
       },
     );
   }
@@ -495,6 +512,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     // the two never disagree about where the file lives.
     bar.classList.toggle("foreign-root", isForeignRootTab(tab));
     factsToken++;
+    cancelDigest();
     facts.body.replaceChildren();
     entryName = systemFolder = size = contains = modified = sha256 = undefined;
     factsPath = isCarriedTab(tab) ? undefined : tabPath(tab);
@@ -508,7 +526,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
     // flash Controls up on the way out of a canvas.
     if (tab !== focusedTab) focusMoved = true;
     focusedTab = tab;
-    queueMicrotask(followControls);
+    queueMicrotask(() => {
+      followControls();
+      showDigest();
+    });
     if (factsPath === undefined) return;
 
     // Name is the whole name, extension included, which the tab and the tree
@@ -563,7 +584,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // nor where the inspector's own fold opens the thread, which is at once.
   // The class comes off as the slide ends: left on, the inspector would grow
   // from nothing each time the whole column shows again.
-  const column = must<HTMLElement>("#right-sidebar");
   let restored = false;
   deps.threadCollapsed.subscribe((folded) => {
     column.classList.toggle("thread-slides", restored && (folded || !collapsed));
@@ -604,7 +624,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
       watchParts();
     },
     refreshFacts(path) {
-      if (path === factsPath) fillFacts(path);
+      if (path !== factsPath) return;
+      fillFacts(path);
+      cancelDigest();
+      showDigest();
     },
     noteSpaceChanged: countContents,
     show(next) {

@@ -606,10 +606,14 @@ export async function postSkillFile(address: string, content: string): Promise<C
   });
 }
 
-export async function fetchSpaceSearch(query: string, dir: string | undefined): Promise<SpaceSearchResponse> {
+export async function fetchSpaceSearch(
+  query: string,
+  dir: string | undefined,
+  signal: AbortSignal,
+): Promise<SpaceSearchResponse> {
   const params = new URLSearchParams({ q: query });
   if (dir) params.set("dir", dir);
-  return request<SpaceSearchResponse>(`/api/space/search?${params}`, { fallback: "Search failed" });
+  return request<SpaceSearchResponse>(`/api/space/search?${params}`, { signal, fallback: "Search failed" });
 }
 
 export async function fetchSites(): Promise<SpaceSiteEntry[]> {
@@ -1725,9 +1729,10 @@ export async function getAudioFormat(path: string): Promise<AudioFormatResponse>
   });
 }
 
-export async function getFileSha256(path: string): Promise<string> {
+export async function getFileSha256(path: string, signal?: AbortSignal): Promise<string> {
   const { sha256 } = await request<FileSha256Response>(`/api/file/sha256?path=${encodeURIComponent(path)}`, {
     fallback: "Hash failed",
+    signal,
   });
   return sha256;
 }

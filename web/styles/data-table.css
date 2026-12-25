@@ -350,7 +350,7 @@ textarea.data-table-cell-text {
 
 .data-table tbody tr:is(:hover, .is-selected) .row-select-box,
 .data-table thead tr:hover .row-select-box,
-.data-table-form:has(tbody tr.is-selected) .row-select-box,
+.has-selected-rows .row-select-box,
 .row-select-box:focus-visible {
   opacity: 1;
 }

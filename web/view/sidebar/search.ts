@@ -39,7 +39,7 @@ export interface SearchViewDeps {
   commands: CommandRegistry;
   menus: MenuRegistry;
   keybindings: KeybindingRegistry;
-  search: (query: string, dir: string | undefined) => Promise<SpaceSearchResponse>;
+  search: (query: string, dir: string | undefined, signal: AbortSignal) => Promise<SpaceSearchResponse>;
   // Makes this the active sidebar view.
   show: () => void;
   tabs: () => Pick<Tabs, "openSpacePath" | "openFolder" | "activePath">;
@@ -95,7 +95,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
   // What a result marks: the query's text, or for a query of tags alone, the
   // first tag as a note writes it.
   let marked = "";
-  let requestToken = 0;
+  let request: AbortController | undefined;
   let debounce: number | undefined;
   // Files whose matches are folded, kept across re-runs of one query.
   const folded = new Set<string>();
@@ -199,7 +199,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
 
   async function run(): Promise<void> {
     window.clearTimeout(debounce);
-    const token = ++requestToken;
+    request?.abort();
     const trimmed = input.value.trim();
     const idle = trimmed === "";
     empty.hidden = !idle;
@@ -213,13 +213,17 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
     query = trimmed;
     const { tags, text } = readSearchQuery(trimmed);
     marked = text || (tags.length > 0 ? `#${tags[0]}` : "");
+    request = new AbortController();
+    const { signal } = request;
     try {
-      const response = await deps.search(trimmed, dir);
-      if (token === requestToken) render(response);
+      const response = await deps.search(trimmed, dir, signal);
+      if (!signal.aborted) render(response);
     } catch {
-      if (token !== requestToken) return;
+      if (signal.aborted) return;
       summary.textContent = "Search failed.";
       results.replaceChildren();
+    } finally {
+      if (!signal.aborted) request = undefined;
     }
   }
 
@@ -231,6 +235,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
   }
 
   input.addEventListener("input", () => {
+    request?.abort();
     window.clearTimeout(debounce);
     debounce = window.setTimeout(() => void run(), DEBOUNCE_MS);
   });

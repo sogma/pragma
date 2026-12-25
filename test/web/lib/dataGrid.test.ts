@@ -63,6 +63,28 @@ describe("createCard", () => {
 });
 
 describe("createGridTable", () => {
+  it("appends and binds only the new row at the current end of the grid", () => {
+    const bind = vi.fn();
+    const grid = createGridTable<string>(
+      [{ cell: (row, index) => Object.assign(document.createElement("b"), { textContent: `${row}${index}` }) }],
+      bind,
+    );
+    grid.setRows(["a", "b"]);
+    const body = grid.table.tBodies[0];
+    const first = body.rows[0];
+    bind.mockClear();
+    const appended = grid.appendRow("c");
+    expect(bind).toHaveBeenCalledExactlyOnceWith(appended, "c");
+    expect(body.rows[0]).toBe(first);
+    expect(body.rows[2]).toBe(appended);
+    expect(appended.textContent).toBe("c2");
+
+    appended.remove();
+    expect(grid.appendRow("d").textContent).toBe("d2");
+    grid.setRows([]);
+    expect(grid.appendRow("e").textContent).toBe("e0");
+  });
+
   it("draws a header for every column and a cell only where a column has one", () => {
     const grid = createGridTable<string>([
       {

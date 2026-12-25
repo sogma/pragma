@@ -384,6 +384,7 @@ export function mountSpaceRoutes(
     const response = await searchSpaceContent(spaceRoot, c.req.query("q") ?? "", {
       dir: c.req.query("dir") || undefined,
       maxMatches: MAX_UI_SEARCH_MATCHES,
+      signal: c.req.raw.signal,
     });
     return c.json<SpaceSearchResponse>(response);
   });

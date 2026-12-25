@@ -44,7 +44,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
   const listener = keybindings.attach(document, () => context);
   detachers.push(() => listener.dispose());
   const menus = createMenus(commands);
-  const search = vi.fn(async (_query: string, _dir: string | undefined) => response);
+  const search = vi.fn(async (_query: string, _dir: string | undefined, _signal: AbortSignal) => response);
   const revealLine = vi.fn();
   const revealPage = vi.fn();
   let activePath: string | undefined;
@@ -94,7 +94,35 @@ describe("search view", () => {
     expect(search).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(250);
     expect(search).toHaveBeenCalledTimes(1);
-    expect(search).toHaveBeenCalledWith("fox", undefined);
+    expect(search).toHaveBeenCalledWith("fox", undefined, expect.any(AbortSignal));
+  });
+
+  it("cancels the old search as typing starts and ignores its error during the debounce", async () => {
+    vi.useFakeTimers();
+    const { input, search } = setup();
+    const prior = Promise.withResolvers<SpaceSearchResponse>();
+    search.mockReturnValueOnce(prior.promise);
+    input.value = "fo";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(250);
+    const signal = search.mock.calls[0][2];
+    expect(signal.aborted).toBe(false);
+    input.value = "fox";
+    input.dispatchEvent(new Event("input"));
+    expect(signal.aborted).toBe(true);
+    prior.reject(signal.reason);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(q(".search-summary")[0].textContent).toBe("");
+    expect(search).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(q(".search-summary")[0].textContent).toBe("4 results");
+  });
+
+  it("still reports a failure of the current search", async () => {
+    const { search, type } = setup();
+    search.mockRejectedValueOnce(new Error("unreadable"));
+    await type("fox");
+    expect(q(".search-summary")[0].textContent).toBe("Search failed.");
   });
 
   it("refreshes active results after a tree change and drops the older response without moving focus", async () => {
@@ -105,6 +133,7 @@ describe("search view", () => {
     search.mockReturnValueOnce(prior.promise).mockResolvedValueOnce({ files: [], truncated: false });
     await type("fox");
     view.noteSpaceChanged();
+    expect(search.mock.calls[0][2].aborted).toBe(true);
     prior.resolve(RESPONSE);
     await flush();
     expect(search).toHaveBeenCalledTimes(2);
@@ -295,10 +324,10 @@ describe("search view", () => {
     expect(q(".search-scope")[0].hidden).toBe(false);
     expect(q(".search-scope-label")[0].textContent).toBe("In notes");
     await type("fox");
-    expect(search).toHaveBeenLastCalledWith("fox", "notes");
+    expect(search).toHaveBeenLastCalledWith("fox", "notes", expect.any(AbortSignal));
     q(".search-scope-clear")[0].click();
     await flush();
-    expect(search).toHaveBeenLastCalledWith("fox", undefined);
+    expect(search).toHaveBeenLastCalledWith("fox", undefined, expect.any(AbortSignal));
     expect(q(".search-scope")[0].hidden).toBe(true);
   });
 
@@ -314,7 +343,7 @@ describe("search view", () => {
     expect(show).toHaveBeenCalled();
     expect(input.value).toBe("tag:fox");
     expect(search).toHaveBeenCalledTimes(1);
-    expect(search).toHaveBeenLastCalledWith("tag:fox", undefined);
+    expect(search).toHaveBeenLastCalledWith("tag:fox", undefined, expect.any(AbortSignal));
     expect(q(".search-match mark").map((mark) => mark.textContent)).toEqual(["#fox"]);
     q(".search-match")[0].click();
     await flush();

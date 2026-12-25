@@ -78,6 +78,9 @@ export function createRowSelection<Row>(options: RowSelectionOptions<Row>): RowS
   }
 
   function paint(): void {
+    // Looking for a selected descendant in CSS makes a single append
+    // recalculate styles across the entire listing.
+    options.root?.classList.toggle("has-selected-rows", ticked.size > 0);
     for (const [box, row] of boxes) box.checked = has(row);
     for (const [key, element] of elements) element.classList.toggle("is-selected", ticked.has(key));
     for (const box of headers) headerState(box);
@@ -139,7 +142,11 @@ export function createRowSelection<Row>(options: RowSelectionOptions<Row>): RowS
       sweep();
       const shown = new Set(keys());
       const kept = [...ticked].filter((key) => shown.has(key));
-      if (kept.length === ticked.size) return;
+      if (kept.length === ticked.size) {
+        // Appending an unticked row can turn a retained header from all to some.
+        for (const box of headers) headerState(box);
+        return;
+      }
       set(
         kept,
         shown.has(anchor) ? anchor : undefined,

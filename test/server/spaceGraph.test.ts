@@ -1,9 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GraphNode, SpaceGraphResponse } from "../../src/protocol/api.ts";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { buildSpaceGraph } from "../../src/server/spaceGraph.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
@@ -40,6 +41,20 @@ beforeEach(() => {
 });
 
 describe("the space graph", () => {
+  it("checks each note once per build and picks up tag changes on disk", async () => {
+    const root = await space({ "a.md": "A #draft.\n" });
+    await buildSpaceGraph(root);
+    const file = path.join(root, "a.md");
+    await writeFile(file, "Now #published.\n");
+    const revisions = vi.spyOn(contentFiles, "lstat");
+    try {
+      expect(edges(await buildSpaceGraph(root), ["tag"])).toEqual(["a.md -> #published (tag)"]);
+      expect(revisions.mock.calls.filter(([name]) => name === file)).toHaveLength(1);
+    } finally {
+      revisions.mockRestore();
+    }
+  });
+
   it("joins a note to what it links and embeds, a missing target included, labelled by title", async () => {
     const root = await space({
       "notes/a.md": "# Alpha\n\nSee [[b]] and [c](../c.md), and [[gone]].\n\n![](../art/cover.png)\n",

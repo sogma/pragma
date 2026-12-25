@@ -10,6 +10,7 @@ import {
   fetchLibraryTree,
   fetchSiteSettings,
   fetchSpacePaths,
+  fetchSpaceSearch,
   fetchTree,
   postAgentChat,
   postAgentSetup,
@@ -126,6 +127,16 @@ describe("fetchTree", () => {
     fetchMock.mockResolvedValue(Response.json(paths, { headers: { "X-Pragma-Changes": "1.5" } }));
     expect(await fetchSpacePaths()).toEqual({ ...paths, changes: "1.5" });
     expect(fetchMock.mock.calls[0][0]).toBe("/api/space/paths");
+  });
+
+  it("passes the search cancellation signal to the scoped request", async () => {
+    const { signal } = new AbortController();
+    fetchMock.mockResolvedValue(Response.json({ files: [], truncated: false }));
+    await fetchSpaceSearch("tag:fox", "a b", signal);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/space/search?q=tag%3Afox&dir=a+b",
+      expect.objectContaining({ signal }),
+    );
   });
 });
 

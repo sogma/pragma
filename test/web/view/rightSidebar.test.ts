@@ -90,7 +90,7 @@ function setup(
     modified: "2026-09-28T10:00:00.000Z",
     systemFolder: `/home/me/space/${path.slice(0, path.lastIndexOf("/"))}`,
   }),
-  sha256: (path: string) => Promise<string> = async () => DIGEST,
+  sha256: (path: string, signal: AbortSignal) => Promise<string> = async () => DIGEST,
   contributed: InspectorTabsService = createInspectorTabs(),
   remembered = "",
   saved: readonly string[] = [],
@@ -143,7 +143,7 @@ describe("the inspector's Info tab", () => {
     expect(document.querySelector("#inspector-info .inspector-section-title")).toBeNull();
     await settle();
     expect(fileInfo).toHaveBeenCalledWith("notes/song.md");
-    expect(fileSha256).toHaveBeenCalledWith("notes/song.md");
+    expect(fileSha256).toHaveBeenCalledWith("notes/song.md", expect.any(AbortSignal));
     expect(facts().Name).toBe("song.md");
     expect(facts().Path).toBe("/home/me/space/notes");
     expect(facts().Size).toBe("2.0 KB");
@@ -261,6 +261,59 @@ describe("the inspector's Info tab", () => {
     expect(facts()["SHA-256"]).toBe("Unknown");
   });
 
+  it("waits for Info to be visible, including after a save while folded", async () => {
+    const { inspector, fileSha256, threadCollapsed } = setup(undefined, undefined, undefined, "links");
+    inspector.setTab({ kind: "video", path: "long.mp4" });
+    await settle();
+    expect(fileSha256).not.toHaveBeenCalled();
+    expect(facts().Size).toBe("2.0 KB");
+
+    inspector.show("info");
+    await settle();
+    expect(facts()["SHA-256"]).toBe(DIGEST);
+    inspector.show("info");
+    threadCollapsed.set(true);
+    await settle();
+    expect(fileSha256).toHaveBeenCalledOnce();
+
+    el("#inspector-tab-info").click();
+    inspector.refreshFacts("long.mp4");
+    await settle();
+    expect(fileSha256).toHaveBeenCalledOnce();
+    fileSha256.mockResolvedValueOnce("updated");
+    threadCollapsed.set(true);
+    await settle();
+    expect(fileSha256).toHaveBeenCalledTimes(2);
+    expect(facts()["SHA-256"]).toBe("updated");
+  });
+
+  it("skips the file being left and the one whose pane selects Controls on mount", async () => {
+    const { inspector, fileSha256 } = setup();
+    inspector.setTab({ kind: "video", path: "long.mp4" });
+    inspector.setTab({ kind: "canvas", path: "poster.canvas.html" });
+    inspector.setPane({ controls: document.createElement("section") } as EditorPane);
+    await settle();
+    expect(fileSha256).not.toHaveBeenCalled();
+    inspector.show("info");
+    await settle();
+    expect(fileSha256).toHaveBeenCalledExactlyOnceWith("poster.canvas.html", expect.any(AbortSignal));
+  });
+
+  it("cancels an unfinished hash on save and ignores its late result", async () => {
+    const pending = Promise.withResolvers<string>();
+    const { inspector, fileSha256 } = setup(undefined, () => pending.promise);
+    inspector.setTab({ kind: "video", path: "long.mp4" });
+    await settle();
+    const signal = fileSha256.mock.calls[0][1];
+    fileSha256.mockResolvedValueOnce("updated");
+    inspector.refreshFacts("long.mp4");
+    expect(signal.aborted).toBe(true);
+    await settle();
+    pending.resolve("stale");
+    await settle();
+    expect(facts()["SHA-256"]).toBe("updated");
+  });
+
   it("drops a lookup that finishes after the tab moved on, and shows a failed one as Unknown", async () => {
     let finishFirst: (info: FileInfoResponse) => void = () => {};
     let finishFirstHash: (digest: string) => void = () => {};
@@ -275,6 +328,7 @@ describe("the inspector's Info tab", () => {
       },
     );
     inspector.setTab({ kind: "document", path: "a.md", documentType: "note" });
+    await settle();
     inspector.setTab({ kind: "document", path: "b.md", documentType: "note" });
     await settle();
     finishFirst({ kind: "file", name: "a.md", size: 1, modified: "2026-01-01T00:00:00.000Z" });
@@ -302,7 +356,7 @@ describe("the inspector's Info tab", () => {
     expect(fileSha256).not.toHaveBeenCalled();
     inspector.refreshFacts("notes/song.md");
     expect(fileInfo).toHaveBeenCalledWith("notes/song.md");
-    expect(fileSha256).toHaveBeenCalledWith("notes/song.md");
+    expect(fileSha256).toHaveBeenCalledWith("notes/song.md", expect.any(AbortSignal));
   });
 
   it("mounts the pane's links in the Links tab, and says why there are none otherwise", () => {
@@ -901,7 +955,7 @@ describe("Toggle Right Sidebar", () => {
   function wire() {
     const hidden = fakeSetting(false);
     const deps = registries();
-    wireRightSidebar(
+    const inspector = wireRightSidebar(
       {
         rightSidebarHidden: hidden,
         rightSidebarWidth: fakeSetting<number | undefined>(undefined),
@@ -913,8 +967,42 @@ describe("Toggle Right Sidebar", () => {
       },
       deps,
     );
-    return { hidden, ...deps };
+    return { hidden, inspector, ...deps };
   }
+
+  it("cancels the hash request while the column is hidden and resumes on Info alone", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(() => pending.promise)
+      .mockImplementation(async () => Response.json({ sha256: DIGEST }));
+    const { inspector } = wire();
+    const toggle = el("#header-right-sidebar-toggle");
+    toggle.click();
+    inspector.setTab({ kind: "video", path: "long.mp4" });
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+
+    toggle.click();
+    await settle();
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe("/api/file/sha256?path=long.mp4");
+    expect(options?.signal?.aborted).toBe(false);
+    toggle.click();
+    await settle();
+    expect(options?.signal?.aborted).toBe(true);
+    inspector.refreshFacts("long.mp4");
+    inspector.show("tools");
+    await settle();
+    expect(fetch).toHaveBeenCalledOnce();
+
+    inspector.show("info");
+    await settle();
+    pending.resolve(Response.json({ sha256: "stale" }));
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(facts()["SHA-256"]).toBe(DIGEST);
+  });
 
   it("hides a showing column and shows a hidden one, as the header toggle does", async () => {
     const { hidden, commands } = wire();

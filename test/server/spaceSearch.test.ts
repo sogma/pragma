@@ -1,11 +1,12 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { PDF_READS_AT_ONCE } from "../../src/server/pdfSearchText.ts";
 import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
-import { rankSpacePassages, searchSpaceContent } from "../../src/server/spaceSearch.ts";
+import { matchingLines, rankSpacePassages, searchSpaceContent } from "../../src/server/spaceSearch.ts";
 import { tempDir } from "../support/isolation.ts";
 import { pdfOf } from "../support/pdf.ts";
 
@@ -52,6 +53,67 @@ describe("searchSpaceContent's cap", () => {
   it("says a full cap left lines out without listing a file it shows none of", async () => {
     expect(await shown(5)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3"], truncated: true });
     expect(await shown(6)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3", "b.md 1"], truncated: false });
+  });
+
+  it("keeps the remaining names when the first named file overflows the cap", async () => {
+    writeFileSync(path.join(space, "fox-1.md"), "fox\n".repeat(10_000));
+    expect(await shown(3)).toEqual({ files: ["fox-1.md 1", "fox-2.md 0"], truncated: true });
+  });
+});
+
+it("keeps line numbers and original preview offsets across empty lines, CRLF and expanding case folds", () => {
+  const preview = vi.fn((text: string, start: number, end: number) => text.slice(start, end));
+  const hits = matchingLines("other\r\n\nİ - FoX\r\nfox\nfox", "fox", { limit: 2, preview });
+  expect(hits).toEqual([
+    { line: 3, text: "FoX" },
+    { line: 4, text: "fox" },
+  ]);
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(preview).toHaveBeenCalledWith("İ - FoX\r", 4, 7);
+});
+
+describe("search read-ahead", () => {
+  beforeEach(() => {
+    for (const name of ["c", "d", "e", "f", "g", "h"]) writeFileSync(path.join(space, `${name}.md`), "");
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reads only four texts ahead of a slow first file, then shows matches in tree order", async () => {
+    const first = Promise.withResolvers<string>();
+    const read = vi
+      .spyOn(contentFiles, "readText")
+      .mockImplementation(async (file) => (path.basename(file) === "a.md" ? first.promise : "owl"));
+    const result = searchSpaceContent(space, "owl", { maxMatches: 2 });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+    first.resolve("owl");
+    const { files, truncated } = await result;
+    expect(files.map((file) => file.path)).toEqual(["a.md", "b.md"]);
+    expect(truncated).toBe(true);
+    expect(read).toHaveBeenCalledTimes(6);
+  });
+
+  it("reports an unreadable file only when the search reaches it", async () => {
+    const error = new Error("unreadable");
+    vi.spyOn(contentFiles, "readText").mockImplementation(async (file) => {
+      if (path.basename(file) === "b.md") throw error;
+      return "owl\nowl";
+    });
+    expect((await searchSpaceContent(space, "owl", { maxMatches: 1 })).truncated).toBe(true);
+    await expect(searchSpaceContent(space, "owl", { maxMatches: 2 })).rejects.toBe(error);
+  });
+
+  it("stops scheduling new reads on cancellation", async () => {
+    const controller = new AbortController();
+    const read = vi.spyOn(contentFiles, "readText").mockImplementation(async () => {
+      controller.abort();
+      return "owl";
+    });
+    const options = { maxMatches: 100, signal: controller.signal };
+    await expect(searchSpaceContent(space, "owl", options)).rejects.toMatchObject({ name: "AbortError" });
+    expect(read.mock.calls.length).toBeLessThanOrEqual(4);
+    read.mockClear();
+    await expect(searchSpaceContent(space, "owl", options)).rejects.toMatchObject({ name: "AbortError" });
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
@@ -125,6 +187,18 @@ describe("searchSpaceContent on a PDF", () => {
     write("paper.pdf", [["The otter swam away"]]);
     expect((await search("away"))[0]?.matches).toEqual([{ page: 1, text: "The otter swam away" }]);
     expect(reads).toHaveLength(2);
+  });
+
+  it("counts hits across pages and distinguishes an exact fit from overflow", async () => {
+    counting(async () => ({ pages: ["otter", "otter\notter"], pageCount: 2 }));
+    write("paper.pdf", [["otter"]]);
+    const capped = await searchSpaceContent(pdfSpace, "otter", { maxMatches: 2 });
+    expect(capped.files[0].matches).toEqual([
+      { page: 1, text: "otter" },
+      { page: 2, text: "otter" },
+    ]);
+    expect(capped.truncated).toBe(true);
+    expect((await searchSpaceContent(pdfSpace, "otter", { maxMatches: 3 })).truncated).toBe(false);
   });
 
   it("finds a PDF it can't read by its name alone, and reads it again only once it changes", async () => {

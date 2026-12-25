@@ -441,7 +441,7 @@ export function mountFileRoutes(
 
       const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
       const hash = createHash("sha256");
-      await pipeline(contentFiles.stream(filePath), hash);
+      await pipeline(contentFiles.stream(filePath), hash, { signal: c.req.raw.signal });
       return c.json<FileSha256Response>({ sha256: hash.digest("hex") });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EISDIR") return c.text("A folder has no bytes to hash", 400);

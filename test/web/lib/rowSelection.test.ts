@@ -97,6 +97,21 @@ describe("createRowSelection", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it("updates a retained header when a row is appended without resetting the range anchor", () => {
+    const { selection, at, ticked, show, changed } = setup(["a", "b"]);
+    const { head } = drawn(selection, at("a"));
+    selection.pick(at("a"));
+    selection.pick(at("b"), { range: true });
+    expect(head.checked).toBe(true);
+    changed.mockClear();
+    show(["a", "b", "c"]);
+    selection.prune();
+    expect([head.checked, head.indeterminate]).toEqual([false, true]);
+    expect(changed).not.toHaveBeenCalled();
+    selection.pick(at("c"), { range: true });
+    expect(ticked()).toEqual(["a", "b", "c"]);
+  });
+
   // A fresh read hands new rows: the ticks move onto the ones named, and a
   // range starts again from the next row picked.
   it("ticks exactly the rows a replace names", () => {

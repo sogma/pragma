@@ -364,14 +364,15 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
   };
 }
 
-/** A grid of rows, whose body redraws alone from `setRows`; `bind` hears of
- * each row it draws. */
+/** A grid whose row bindings and cell indices are the same for a full draw
+ * and a single append. */
 export function createGridTable<Row>(
   columns: readonly GridColumn<Row>[],
   bind?: (element: HTMLTableRowElement, row: Row) => void,
 ): {
   table: HTMLTableElement;
   setRows: (rows: readonly Row[]) => void;
+  appendRow: (row: Row) => HTMLTableRowElement;
 } {
   const table = document.createElement("table");
   table.className = "data-table";
@@ -387,23 +388,26 @@ export function createGridTable<Row>(
   const tbody = document.createElement("tbody");
   table.append(thead, tbody);
 
+  function appendRow(row: Row, index = tbody.rows.length): HTMLTableRowElement {
+    const tr = document.createElement("tr");
+    tr.className = "form-input-row";
+    for (const column of columns) {
+      if (!column.cell) continue;
+      const td = document.createElement("td");
+      if (column.cellClass) td.className = column.cellClass;
+      td.appendChild(column.cell(row, index));
+      tr.appendChild(td);
+    }
+    bind?.(tr, row);
+    return tbody.appendChild(tr);
+  }
+
   return {
     table,
+    appendRow,
     setRows(rows) {
       tbody.innerHTML = "";
-      rows.forEach((row, index) => {
-        const tr = document.createElement("tr");
-        tr.className = "form-input-row";
-        for (const column of columns) {
-          if (!column.cell) continue;
-          const td = document.createElement("td");
-          if (column.cellClass) td.className = column.cellClass;
-          td.appendChild(column.cell(row, index));
-          tr.appendChild(td);
-        }
-        bind?.(tr, row);
-        tbody.appendChild(tr);
-      });
+      rows.forEach(appendRow);
     },
   };
 }
@@ -564,6 +568,8 @@ export interface TableFormSpec {
   rowMark?(row: TableRow): HTMLElement;
   /** The rows ticked: each list row ends in its checkbox. A card has none. */
   selection?: RowSelection<TableRow>;
+  /** A list can extend its existing grid while its columns stay the same. */
+  onList?(appendRow: (row: TableRow) => HTMLTableRowElement): void;
   /** Below the rows, or below an empty Table's notice. */
   after?: HTMLElement;
 }
@@ -644,6 +650,7 @@ function tableGrid(spec: TableFormSpec): HTMLElement {
   if (selection) columns.push(rowSelectColumn(selection));
   const grid = createGridTable(columns, selection && ((element, row) => selection.bind(element, row)));
   grid.setRows(spec.rows);
+  spec.onList?.(grid.appendRow);
   const lines = rowLines(spec.rowHeight);
   if (lines !== "all") {
     grid.table.classList.add("is-cut");

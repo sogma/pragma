@@ -52,12 +52,9 @@ function fileKind(file: string): GraphNodeKind {
 }
 
 export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResponse> {
-  const index = documentIndex();
   const space = await listRootPaths(spaceRoot);
   const scopeFolders = new Set(space.scopes);
   const scopes = { has: (folder: string) => scopeFolders.has(folder) };
-  const spaceRootIndex = { dir: spaceRoot, root: "space" as const };
-  await index.check(spaceRootIndex);
   const isPreset = presetPaths(spaceRoot);
 
   const libraryListings = new Map<string, { entry: LibraryEntry; listing: Listing; paths: PathIndex }>();
@@ -144,7 +141,7 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
   for (const folder of space.folders) entryNode({ root: "space", path: folder }, "directory");
 
   // A document's own tags, each once whatever case it is written in.
-  for (const tagged of await index.tagged(spaceRootIndex)) {
+  for (const tagged of await documentIndex().tagged({ dir: spaceRoot, root: "space" })) {
     if (!nodes.has(tagged.path)) continue;
     const seen = new Set<string>();
     for (const tag of tagged.tags) {
