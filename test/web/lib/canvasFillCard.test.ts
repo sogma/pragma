@@ -13,6 +13,8 @@ const sized = (element: HTMLElement, sizes: Record<string, number>) => {
 function setup() {
   const deps = {
     modelButton: document.createElement("button"),
+    repair: document.createElement("div"),
+    startRepair: vi.fn(),
     imageUrl: (path: string) => `/raw/${path}`,
     open: vi.fn(),
     addMask: vi.fn(),
@@ -110,6 +112,20 @@ describe("the fill card", () => {
     card.element.querySelector<HTMLButtonElement>(".canvas-fill-ask")?.focus();
     card.show({ kind: "going", seconds: 1 });
     expect(document.activeElement).toBe(prompt);
+  });
+
+  it("offers Content-Aware Fill for a source image and gives its preview the selection controls", () => {
+    const { card, deps } = setup();
+    const visible = () => [...card.buttons.querySelectorAll("button")].filter((each) => !each.hidden);
+    card.show({ kind: "offer", masking: "add", repair: "available" });
+    expect(visible().map((each) => each.textContent)).toEqual(["Generative fill", "Content-Aware Fill", "Add mask"]);
+    visible()[1].click();
+    expect(deps.startRepair).toHaveBeenCalledOnce();
+    card.show({ kind: "offer", masking: "add", repair: "open" });
+    expect(visible()).toEqual([]);
+    expect(deps.repair.hidden).toBe(false);
+    card.show(undefined);
+    expect(deps.repair.hidden).toBe(true);
   });
 
   it("draws one message for an error, however often it is shown", () => {

@@ -11,6 +11,8 @@ import {
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import type { contentFill } from "../../../../web/lib/contentFill.ts";
+import { type PaintedImage, paintedImage } from "../../../../web/lib/paint.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
@@ -61,6 +63,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
   };
   const wand = fakeWand();
   const { deps: fill, request, answer } = fakeCanvasFill();
+  const repair = vi.fn<typeof contentFill>();
   let saved = content;
   let revision = 1;
   const deps = {
@@ -87,7 +90,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
     pickImage: vi.fn(),
     pickFont: vi.fn(),
-    fill,
+    fill: { ...fill, contentFill: repair },
     fetchFonts: vi.fn(async () => ({ families: [] })),
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async (_path: string, _revision?: string) => new Blob()),
@@ -196,12 +199,90 @@ async function setup(content = page([image("grade"), image("sky")])) {
   };
   return {
     askForFill,
+    repair,
     ...{ pane, deps, group, wand, request, answer, find, stage, press, move, lift, marquee, said, size, click, box },
     ...{ opacity, select, layers: () => parseCanvasFile(saved)?.layers ?? [] },
   };
 }
 
 afterEach(() => vi.useRealTimers());
+
+describe("Content-Aware Fill", () => {
+  const patch = () => paintedImage(new Uint32Array(12).fill(0xffffffff), 4, 3);
+
+  it("previews on the selected image, compares, retries and saves just the accepted patch", async () => {
+    const contexts = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    onTestFinished(() => contexts.mockRestore());
+    const { select, marquee, find, stage, pane, repair, wand, deps, layers, request } = await setup();
+    select("sky");
+    marquee([0, 0], [4, 3]);
+    const button = (selector: string) => find<HTMLButtonElement>(selector) as HTMLButtonElement;
+    const apply = button(".canvas-repair .primary");
+    const preview = button(".canvas-repair-preview");
+    repair.mockResolvedValue(patch());
+    button(".canvas-area-repair").click();
+    await vi.waitFor(() => expect(apply.disabled).toBe(false));
+    expect(wand.layers).toEqual([[PATH, "r1", [1]]]);
+    expect(repair.mock.calls[0][0]).toMatchObject({
+      area: { kind: "rectangle", x: 0, y: 0, width: 4, height: 3 },
+      width: 400,
+      height: 300,
+    });
+    const shown = () => [...stage.querySelectorAll<HTMLElement>(".canvas-box > li")].map((each) => each.dataset.name);
+    expect(shown()).toEqual(["grade", "Content-Aware Fill", "sky"]);
+    preview.click();
+    expect(shown()).toEqual(["grade", "sky"]);
+    expect(stage.classList.contains("previewing-repair")).toBe(true);
+    preview.click();
+    button(".canvas-repair-retry").click();
+    await vi.waitFor(() => expect(apply.disabled).toBe(false));
+    expect(repair.mock.calls[1][0].seed).not.toBe(repair.mock.calls[0][0].seed);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    apply.click();
+    expect(request).not.toHaveBeenCalled();
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    expect(layers()[1]).toMatchObject({ name: "Content-Aware Fill", width: 4, height: 3 });
+    expect(layers()[2]).toMatchObject({ name: "sky", src: "art/sky.png" });
+    expect(pane.hasArea()).toBe(false);
+    expect(document.activeElement).toBe(stage);
+    pane.keyEdit("undo");
+    expect(pane.hasArea()).toBe(true);
+    expect(layers()).toHaveLength(2);
+  });
+
+  it("aborts a pending fill when another source is selected and ignores a late result", async () => {
+    const { repair, select, marquee, find, deps, pane } = await setup();
+    const held = Promise.withResolvers<PaintedImage>();
+    repair.mockReturnValue(held.promise);
+    marquee([40, 50], [60, 80]);
+    find<HTMLButtonElement>(".canvas-area-repair")?.click();
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledOnce());
+    const [, signal, progress] = repair.mock.calls[0];
+    progress(0.5);
+    expect(find(".canvas-repair")?.textContent).toContain("50%");
+    select("sky");
+    expect(signal.aborted).toBe(true);
+    held.resolve(patch());
+    await held.promise;
+    expect(find<HTMLElement>(".canvas-repair")?.hidden).toBe(true);
+    expect(find(".canvas-painting")).toBeNull();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(pane.hasArea()).toBe(true);
+  });
+
+  it("keeps the selection on an error and dismisses the error on Escape", async () => {
+    const { repair, marquee, find, deps, pane } = await setup();
+    repair.mockRejectedValue(new Error("Leave more pixels to sample."));
+    marquee([20, 20], [110, 150]);
+    find<HTMLButtonElement>(".canvas-area-repair")?.click();
+    await vi.waitFor(() => expect(find(".canvas-repair [role=alert]")?.textContent).toContain("Leave more pixels"));
+    expect(find<HTMLButtonElement>(".canvas-repair .primary")?.disabled).toBe(true);
+    pane.dismissTransient?.();
+    expect(find(".canvas-repair [role=alert]")).toBeNull();
+    expect(pane.hasArea()).toBe(true);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+});
 
 describe("Undo over selections", () => {
   it("takes back each area in turn with the layers' own changes, and Redo brings them back", async () => {

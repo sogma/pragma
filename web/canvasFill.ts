@@ -28,6 +28,8 @@ import {
   type FillCardState,
 } from "./lib/canvasFillCard.ts";
 import { createCanvasFillMarks } from "./lib/canvasFillMarks.ts";
+import { createCanvasRepair, type RepairTarget } from "./lib/canvasRepair.ts";
+import type { contentFill } from "./lib/contentFill.ts";
 import { versionWhen } from "./lib/dateText.ts";
 import { DisposableStore } from "./lib/disposable.ts";
 import { el } from "./lib/dom.ts";
@@ -79,6 +81,7 @@ export interface CanvasFillView {
   boxOf(layer: string): DOMRect | undefined;
   /** What the selected area can do for the selected layer's mask. */
   masking(): AreaMasking;
+  repair(): RepairTarget | undefined;
   /** Gives the selected layer a mask that shows the selected area alone. */
   addMask(): void;
   /** Has the picked mask show the selected area, or hide it. */
@@ -103,6 +106,7 @@ export interface CanvasFillDeps {
   /** Opens a picker of the images a model takes, under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   request?: typeof postCanvasFill;
+  contentFill?: typeof contentFill;
   fills?: CanvasFills;
   pictures?: JobPictures;
 }
@@ -119,6 +123,7 @@ export interface CanvasFillControls {
   /** The view moved over the canvas, or the stage was resized. */
   moved(): void;
   isOpen(): boolean;
+  cancelRepair(): boolean;
   close(): void;
   dispose(): void;
 }
@@ -190,9 +195,15 @@ export function createCanvasFill(
     );
   });
 
+  const repair = createCanvasRepair(drawCard, close, deps.contentFill);
   const card = createCanvasFillCard(
     {
       modelButton,
+      repair: repair.element,
+      startRepair() {
+        const target = view.repair();
+        if (target) void repair.start(target);
+      },
       imageUrl: rawFileUrl,
       open() {
         subject = { kind: "area" };
@@ -290,7 +301,12 @@ export function createCanvasFill(
     // Open, it stays through a moment that takes no edit, as another fill's
     // layer being written is: hidden, it would lose the words being typed.
     if (subject) return askState();
-    return view.canEdit() ? { kind: "offer", masking: view.masking() } : undefined;
+    if (!view.canEdit()) return undefined;
+    return {
+      kind: "offer",
+      masking: view.masking(),
+      repair: repair.isOpen() ? "open" : view.repair() ? "available" : undefined,
+    };
   }
 
   function drawCard(): void {
@@ -321,12 +337,14 @@ export function createCanvasFill(
 
   function close(): void {
     const held = card.holdsFocus();
-    leave();
+    if (repair.isOpen()) repair.clear();
+    else leave();
     update();
     if (held) view.focus();
   }
 
   function update(): void {
+    repair.follow();
     const shown = view.shown();
     if (shown !== path) {
       path = shown;
@@ -590,8 +608,16 @@ export function createCanvasFill(
     tools,
     update,
     moved,
-    isOpen: () => subject !== undefined,
+    isOpen: () => subject !== undefined || repair.isOpen(),
+    cancelRepair() {
+      if (!repair.isOpen()) return false;
+      close();
+      return true;
+    },
     close,
-    dispose: () => store.dispose(),
+    dispose() {
+      repair.clear();
+      store.dispose();
+    },
   };
 }

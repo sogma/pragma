@@ -222,6 +222,7 @@ import { createPathFields } from "../../lib/canvasPathFields.ts";
 import { createCanvasPen, type PenShown } from "../../lib/canvasPen.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
+import type { RepairTarget } from "../../lib/canvasRepair.ts";
 import { createSelectionBrushPanel } from "../../lib/canvasSelectionBrush.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
@@ -1140,6 +1141,14 @@ export function createCanvasPane(
   const sizes = new Map<string, Size>();
   // The image a stroke is changing, and the file name it goes by meanwhile.
   let stroking: { src: string; image: PaintedImage } | undefined;
+  let repairPreview:
+    | {
+        base: readonly CanvasLayer[];
+        tree: readonly CanvasLayer[];
+        layer: CanvasImageLayer;
+        image: PaintedImage;
+      }
+    | undefined;
   // How far an infinite canvas's refits have moved every layer: an Undo or
   // Redo across a refit pans by the difference, so the layers stay where
   // they are on screen.
@@ -1394,6 +1403,7 @@ export function createCanvasPane(
         return layer && !layer.mask && !currentPart() && canEditLayer(selected) ? "add" : undefined;
       },
       addMask: maskArea,
+      repair: repairTarget,
       showArea,
       save: savedRevision,
       land: landFill,
@@ -1955,6 +1965,7 @@ export function createCanvasPane(
     // Asked for with the layers it shows already, or with the saved ones, it
     // draws a file that landed, which the original side has to draw too.
     if (tree === staged || tree === resting()) originalDrawn = undefined;
+    if (repairPreview?.base === tree) tree = repairPreview.tree;
     staged = tree;
     const { width, height } = canvasSize();
     const infinite = isInfinite();
@@ -2036,7 +2047,7 @@ export function createCanvasPane(
         }
         let placed = imageDrawing(layer);
         const image = imageOf(layer);
-        const pixels = paintedAt(layer.src);
+        const pixels = repairPreview?.layer === layer ? repairPreview.image : paintedAt(layer.src);
         if (pixels) {
           const painting = paintingOf(layer, pixels, paintings, side);
           paintings.push(painting);
@@ -2704,6 +2715,19 @@ export function createCanvasPane(
   function layerAt(event: MouseEvent): LayerPath | undefined {
     return drawnNodes().find((node) => !lockedAt(node.path) && covers(node.layer, node.path, event))?.path;
   }
+
+  // A preview shifts the layer indices on stage. Dismiss it before a press
+  // can act on a different layer at the same index.
+  stage.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0 || tools.tool === "hand" || !fill.cancelRepair()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      stage.focus({ preventScroll: true });
+    },
+    true,
+  );
 
   // With any tool but Move, a left press is the tool's alone: no layer is
   // picked or dragged, and only Hand's pans. Ahead of the press that takes
@@ -4318,6 +4342,7 @@ export function createCanvasPane(
 
   function keyEdit(edit: CanvasKeyEdit): void {
     if (!canKeyEdit(edit)) return;
+    if (fill.cancelRepair()) return;
     // The stroke or the area under way is the step to take back.
     if (stroking) {
       dropDrawing();
@@ -4707,6 +4732,79 @@ export function createCanvasPane(
       if (revision !== undefined && original === parsed) return revision;
     }
     throw new Error("The canvas couldn't be saved, so it wasn't sent.");
+  }
+
+  function repairTarget(): RepairTarget | undefined {
+    const shape = area.current();
+    const source = selectedLayer();
+    const at = selected;
+    const opened = path;
+    if (
+      !shape ||
+      !at ||
+      !opened ||
+      !isImage(source) ||
+      currentMask() ||
+      currentPart() ||
+      !drawnSelection(source) ||
+      !canEdit() ||
+      lockedAt(at.slice(0, -1))
+    )
+      return undefined;
+    const version = imageOf(source)?.version;
+    if (version === undefined) return undefined;
+    const base = layers;
+    const current = () =>
+      path === opened &&
+      layers === base &&
+      selectedLayer() === source &&
+      imageOf(source)?.version === version &&
+      area.current() === shape &&
+      !area.busy() &&
+      !currentMask() &&
+      !currentPart() &&
+      !dragging &&
+      !editing &&
+      canEdit();
+    const layerFor = ({ frame }: PaintedImage, src: string): CanvasImageLayer => ({
+      name: freeName("Content-Aware Fill"),
+      src,
+      x: frame.left,
+      y: frame.top,
+      width: boxWidth(frame),
+      height: boxHeight(frame),
+      opacity: 1,
+    });
+    return {
+      ...canvasSize(),
+      area: shape,
+      current,
+      async picture() {
+        const revision = await savedRevision();
+        if (!current()) throw new Error("The selected image changed.");
+        return deps.wand.picture(opened, revision, at);
+      },
+      preview(image) {
+        const prior = repairPreview;
+        if (image && image !== "original") {
+          const layer = layerFor(image, "");
+          repairPreview = { base, layer, image, tree: insertAt(base, at, layer) };
+        } else repairPreview = undefined;
+        stage.classList.toggle("previewing-repair", !!image);
+        if (path === opened && (image || staged === prior?.tree)) drawStage();
+      },
+      apply(patch) {
+        const folder = ownFolder();
+        if (!folder || !current()) return;
+        const layer = layerFor(patch, `${folder}/${deps.painted.add(patch)}`);
+        const change = prepareChange(insertAt(base, at, layer), canvasSize(), {});
+        if (!change) return;
+        history.begin();
+        area.set(undefined);
+        change.apply();
+        select(at);
+      },
+    };
   }
 
   // A finished fill's layer and its mask, in one Undo step of their own. The
@@ -7864,6 +7962,7 @@ export function createCanvasPane(
   // A tool's key, or a button in the column, opens the column when shut.
   // "other" moves a tool with shapes to the shape after the one in use.
   function pickTool(tool: CanvasTool, shape?: string): void {
+    fill.cancelRepair();
     const entry = CANVAS_TOOLS.find((each) => each.tool === tool);
     const held = entry?.shapeOf;
     if (entry && held) {

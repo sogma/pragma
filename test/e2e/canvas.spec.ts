@@ -1711,6 +1711,93 @@ test("adds to a Selection brush stroke by a tap and a Marquee, cuts a gap with A
   );
 });
 
+test("previews a Content-Aware Fill and saves only the brushed patch above the linked photo in one undo step", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/poster.canvas.html`;
+  const size = { width: 128, height: 96 };
+  const photo = await sharp(await solid("#0000ff", size.width, size.height))
+    .composite([{ input: await solid("#ff0000", 12, 12), left: 58, top: 42 }])
+    .png()
+    .toBuffer();
+  await put(root, `${folder}/photo.png`, photo);
+  // The patch must sample blue from the photo and turn cyan under the tint exactly once.
+  const layers: CanvasLayer[] = [
+    { kind: "solid", name: "Tint", color: "#00ff00", opacity: 0.5 },
+    { name: "Photo", src: "photo.png", x: 0, y: 0, ...size, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ ...size, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  const center = [[0.5, 0.5]] as const;
+  const repaired: Rgb[] = [[0, 128, 128]];
+  expectNear(await inEditor(page, canvasPath, center), [HALF_GREEN_ON_RED], "the spot");
+  const names = (await canvasPanels(page)).locator(".canvas-layer-name");
+  await names.filter({ hasText: "Photo" }).click();
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const box = stage.locator(".canvas-box");
+  await stage.focus();
+  await page.keyboard.press("q");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  const fill = page.getByRole("button", { name: "Content-Aware Fill", exact: true });
+  const apply = page.getByRole("button", { name: "Apply", exact: true });
+  await fill.click();
+  await expect(apply).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(stage.locator(".canvas-brush-ring")).toBeHidden();
+  expectNear(await sample(await box.screenshot(), center), repaired, "the preview");
+  await page.getByRole("button", { name: "Preview fill" }).click();
+  expectNear(
+    await sample(await box.screenshot(), center),
+    [HALF_GREEN_ON_RED],
+    "the original without the selection tint",
+  );
+  await page.keyboard.press("Escape");
+  await expect(fill).toBeVisible();
+  await expect(names).toHaveText(["Tint", "Photo"]);
+  expect(await text()).toBe(written);
+  expect(existsSync(path.join(root, folder, "poster.canvas"))).toBe(false);
+
+  await fill.click();
+  await apply.click();
+  await expect(names).toHaveText(["Tint", "Content-Aware Fill", "Photo"]);
+  await expect.poll(text).toContain('data-name="Content-Aware Fill"');
+  const html = await text();
+  const src = importedSrc(html, 1);
+  const saved = parseCanvasFile(html)?.layers;
+  expect(saved?.[2]).toMatchObject({ src: "photo.png", name: "Photo" });
+  expect(await readFile(path.join(root, folder, "photo.png"))).toEqual(photo);
+  const patch = await readFile(path.join(root, folder, src));
+  const { data, info } = await sharp(patch).raw().toBuffer({ resolveWithObject: true });
+  expect(info.channels).toBe(4);
+  // A fractional brush center can put the 40 px tap across 41 pixel columns or rows.
+  expect([40, 41]).toContain(info.width);
+  expect([40, 41]).toContain(info.height);
+  expect(data[3]).toBe(0);
+  expectNear(await sample(patch, center), [BLUE], "the untinted patch");
+  await page.mouse.move(0, 0);
+  expectNear(await sample(await box.screenshot(), center), repaired, "the editor");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), center), repaired, "the file from disk");
+  expectNear(await asPng(request, canvasPath, center), repaired, "the PNG");
+
+  await stage.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await expect(fill).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toContain(src);
+  expectNear(await asPng(request, canvasPath, center), repaired, "the PNG after Redo");
+});
+
 test("paints a new layer with the Brush, takes part of it back with the Eraser, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

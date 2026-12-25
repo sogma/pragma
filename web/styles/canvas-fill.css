@@ -13,10 +13,15 @@
 
 .canvas-area-buttons {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 16px);
   gap: 6px;
 }
 
 .canvas-area-buttons > .btn,
+.canvas-repair,
 .canvas-fill-card {
   box-shadow: var(--shadow-menu);
 }
@@ -30,7 +35,7 @@
 }
 
 /* As large as Generative fill's die beside them. */
-.btn:is(.canvas-area-mask, .canvas-area-show, .canvas-area-hide)::before {
+.btn:is(.canvas-area-mask, .canvas-area-show, .canvas-area-hide, .canvas-area-repair)::before {
   content: "";
   flex: none;
   width: 16px;
@@ -47,8 +52,21 @@
   mask-image: var(--icon-eye-off);
 }
 
+.btn.canvas-area-repair::before {
+  mask-image: var(--icon-magic-wand);
+}
+
+.canvas-stage.previewing-repair :is(.canvas-area, .canvas-brush-ring, .canvas-selection) {
+  visibility: hidden;
+}
+
+.canvas-stage.previewing-repair[data-tool]:not([data-tool="hand"]) {
+  cursor: default;
+}
+
 /* The chat composer's box and spacing, raised as a menu is. */
-.canvas-fill-card {
+.canvas-fill-card,
+.canvas-repair {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -59,6 +77,29 @@
   border-radius: var(--panel-radius);
   background: var(--bg-primary);
   color: var(--text-primary);
+}
+
+.canvas-repair {
+  width: fit-content;
+  max-width: min(360px, 100%);
+  padding-block: 6px;
+}
+
+.canvas-repair .canvas-fill-row {
+  flex-wrap: wrap;
+}
+
+.canvas-repair .canvas-fill-status {
+  margin-inline-end: auto;
+  padding-inline-end: 4px;
+}
+
+.canvas-repair-preview {
+  --canvas-fill-glyph: var(--icon-eye);
+}
+
+.canvas-repair-retry {
+  --canvas-fill-glyph: var(--icon-repeat);
 }
 
 .canvas-fill-card:has(.canvas-fill-prompt:focus:not(:read-only)) {

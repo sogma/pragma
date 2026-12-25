@@ -22,6 +22,7 @@ export type AreaMasking = "add" | "edit" | undefined;
 export interface AreaOffer {
   kind: "offer";
   masking: AreaMasking;
+  repair?: "available" | "open";
 }
 
 /** What the buttons or the card sit under: a box in the stage's own pixels. */
@@ -39,6 +40,8 @@ export interface FillDraft {
 
 export interface CanvasFillCardDeps {
   modelButton: HTMLButtonElement;
+  repair: HTMLElement;
+  startRepair(): void;
   imageUrl(path: string): string;
   open(): void;
   addMask(): void;
@@ -94,9 +97,11 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
     return button;
   };
   const fill = offer("Generative fill", "btn-generate canvas-fill-button", () => deps.open());
+  const repair = offer("Content-Aware Fill", "canvas-area-repair", deps.startRepair);
   const addMask = offer("Add mask", "canvas-area-mask", () => deps.addMask());
   const showing = offer("Show", "canvas-area-show", () => deps.showArea(true));
   const hiding = offer("Hide", "canvas-area-hide", () => deps.showArea(false));
+  buttons.append(deps.repair);
 
   const element = el("div", "canvas-fill-card");
   element.setAttribute("role", "group");
@@ -205,8 +210,10 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
     const asked = state?.kind === "offer" ? undefined : state;
     shown = state;
     buttons.hidden = !offered;
-    fill.hidden = !offered || offered.masking === "edit";
-    addMask.hidden = offered?.masking !== "add";
+    deps.repair.hidden = offered?.repair !== "open";
+    fill.hidden = !offered || offered.masking === "edit" || !deps.repair.hidden;
+    repair.hidden = offered?.repair !== "available" || offered.masking === "edit";
+    addMask.hidden = offered?.masking !== "add" || !deps.repair.hidden;
     showing.hidden = hiding.hidden = offered?.masking !== "edit";
     element.hidden = !asked;
     if (asked) {
@@ -253,6 +260,6 @@ export function createCanvasFillCard(deps: CanvasFillCardDeps, { corner, column 
       place();
     },
     focus: () => prompt.focus({ preventScroll: true }),
-    holdsFocus: () => element.contains(document.activeElement),
+    holdsFocus: () => element.contains(document.activeElement) || buttons.contains(document.activeElement),
   };
 }
