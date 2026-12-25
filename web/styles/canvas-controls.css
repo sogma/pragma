@@ -67,10 +67,21 @@
   background-color: var(--text-primary);
 }
 
+/* The bar a label color fills reaches 2px past the fields, as far as the
+   scrollbar's room lets it before the panel would scroll sideways. */
 .canvas-layer-settings-head {
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-inline: -2px;
+  padding-inline: 2px;
+  border-radius: var(--control-radius);
+}
+
+/* As strong as the layer's selected row (canvas-layers.css), but over the
+   panel's own fill: over the selection's it would read as one more row. */
+.canvas-layer-settings-head.labeled {
+  background: color-mix(in srgb, var(--label-color) 24%, var(--bg-panel));
 }
 
 .canvas-settings-name {
@@ -80,11 +91,22 @@
   white-space: nowrap;
 }
 
-/* Last, so it keeps the end whatever buttons come before it. */
+/* It and the eye come last, so they keep the end whatever buttons come
+   before them. */
 .canvas-settings-type {
   flex: none;
   margin-inline-start: 4px;
   color: var(--text-muted);
+}
+
+.canvas-layer-settings-head .canvas-layer-eye {
+  margin-inline-start: 2px;
+  color: var(--text-muted);
+}
+
+/* The muted grey fades into the tint. */
+.canvas-layer-settings-head.labeled .canvas-settings-type {
+  color: var(--text-secondary);
 }
 
 .canvas-settings-action {

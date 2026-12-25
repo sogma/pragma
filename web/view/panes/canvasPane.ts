@@ -4306,7 +4306,7 @@ export function createCanvasPane(
   const opacitySlot = el("div", "canvas-strip-opacity");
   opacitySlot.append(opacityField.element);
   strip.append(blendSlot, opacitySlot);
-  // Headed by the name of what is selected, with its type at the end.
+  // Headed by the name of what is selected, its type and its eye at the end.
   const settings = el("div", "canvas-layer-settings");
   const settingsName = el("span", "canvas-settings-name");
   const settingsToggle = sectionToggle(settingsName, "settings");
@@ -4322,7 +4322,9 @@ export function createCanvasPane(
   const removeEffectButton = iconButton("canvas-settings-action", "Remove the effect", "Remove");
   removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
   removeEffectButton.addEventListener("click", () => (currentMask() ? removeMask() : removePart()));
-  settingsHead.append(settingsToggle, showButton, removeEffectButton, settingsType);
+  const settingsEye = createEye(() => selected && toggleHidden(selected, currentPart()));
+  settingsEye.hidden = true;
+  settingsHead.append(settingsToggle, showButton, removeEffectButton, settingsType, settingsEye);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
   // The picked brush's own, above the layer's settings: those are long
@@ -4539,50 +4541,19 @@ export function createCanvasPane(
     row.style.setProperty("--indent", `${depth * INDENT}px`);
     if (!takesEffects(layer)) return row;
     const glyph = el("span", "canvas-layer-part-glyph");
-    let name: string;
-    let hidden: boolean;
-    let toggle: () => void;
     let detail = "";
-    if ("effect" in part) {
-      const effect = layer[part.effect];
-      name = EFFECT_NAMES[part.effect];
-      hidden = effect?.hidden === true;
-      glyph.classList.add(part.effect);
-      toggle = () => {
-        if (effect) changeLayer(at, { [part.effect]: { ...effect, hidden: !effect.hidden } });
-      };
-    } else {
+    if ("effect" in part) glyph.classList.add(part.effect);
+    else {
       const look = layer.adjustments?.[part.adjust];
-      name = look ? lookItem(look.filter).label : "";
-      hidden = look?.hidden === true;
       detail = look ? lookDetail(look) : "";
       if (look?.filter === "solid-color") {
         glyph.classList.add(look.filter);
         glyph.style.backgroundColor = look.color;
       } else if (look) glyph.style.setProperty("--glyph", lookItem(look.filter).glyph);
-      toggle = () => {
-        const adjustments = layer.adjustments?.map((each, index) => {
-          if (index !== part.adjust) return each;
-          const { hidden: _, ...shown } = each;
-          return each.hidden ? shown : { ...each, hidden: true };
-        });
-        changeLayer(at, { adjustments });
-      };
     }
-    // The eye follows the layer, but toggling it edits only the part's
-    // own visibility for when the layer is shown again.
-    row.classList.toggle("concealed", hidden || layer.hidden === true);
-    const spoken = name === "LUT" ? name : name.toLowerCase();
-    const action = `${hidden ? "Show" : "Hide"} the ${spoken}`;
-    const eye = iconButton(
-      "canvas-layer-eye",
-      action,
-      layer.hidden ? `${action} when the layer is visible` : "Toggle visibility",
-    );
-    eye.append(el("span", "canvas-layer-eye-glyph"));
-    eye.disabled = !canEditLayer(at);
-    eye.addEventListener("click", toggle);
-    row.append(glyph, el("span", "canvas-layer-part-name", name));
+    row.classList.toggle("concealed", isShut(layer, part));
+    const eye = eyeButton(at, layer, part);
+    row.append(glyph, el("span", "canvas-layer-part-name", partName(layer, part)));
     if (detail) row.append(el("span", "canvas-layer-detail", detail));
     if ("effect" in part && part.effect === "blur" && layer.blur) row.append(...opacityMark(layer.blur, at, part));
     row.append(eye);
@@ -4624,16 +4595,69 @@ export function createCanvasPane(
     input?.select();
   }
 
-  function eyeButton(at: LayerPath, layer: CanvasLayer): HTMLButtonElement {
-    const eye = iconButton(
-      "canvas-layer-eye",
-      `${layer.hidden ? "Show" : "Hide"} ${layer.name}`,
-      "Toggle layer visibility",
-    );
+  function partName(layer: CanvasLayer, part: LayerPart): string {
+    if ("effect" in part) return EFFECT_NAMES[part.effect];
+    const look = lookOf(layer, part.adjust);
+    return look ? lookItem(look.filter).label : "";
+  }
+
+  function createEye(press: () => void): HTMLButtonElement {
+    const eye = iconButton("canvas-layer-eye", "Toggle visibility");
     eye.append(el("span", "canvas-layer-eye-glyph"));
-    eye.disabled = !canEdit();
-    eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
+    eye.addEventListener("click", press);
     return eye;
+  }
+
+  // The eye of a layer or, given `part`, of one adjustment or effect of it.
+  function eyeButton(at: LayerPath, layer: CanvasLayer, part?: LayerPart): HTMLButtonElement {
+    const eye = createEye(() => toggleHidden(at, part));
+    showEye(eye, at, layer, part);
+    return eye;
+  }
+
+  function showEye(eye: HTMLButtonElement, at: LayerPath, layer: CanvasLayer, part?: LayerPart): void {
+    const action = isHidden(layer, part) ? "Show" : "Hide";
+    if (!part) {
+      eye.setAttribute("aria-label", `${action} ${layer.name}`);
+      eye.dataset.tooltip = "Toggle layer visibility";
+      eye.disabled = !canEdit();
+      return;
+    }
+    const name = partName(layer, part);
+    const label = `${action} the ${name === "LUT" ? name : name.toLowerCase()}`;
+    eye.setAttribute("aria-label", label);
+    eye.dataset.tooltip = layer.hidden ? `${label} when the layer is visible` : "Toggle visibility";
+    eye.disabled = !canEditLayer(at);
+  }
+
+  function isHidden(layer: CanvasLayer, part?: LayerPart): boolean {
+    if (!part) return layer.hidden === true;
+    if (!takesEffects(layer)) return false;
+    return ("effect" in part ? layer[part.effect] : layer.adjustments?.[part.adjust])?.hidden === true;
+  }
+
+  // A part's eye is shut with its layer's too, but a press on it changes only
+  // the part's own visibility, for when the layer is shown again.
+  function isShut(layer: CanvasLayer, part?: LayerPart): boolean {
+    return layer.hidden === true || isHidden(layer, part);
+  }
+
+  function toggleHidden(at: LayerPath, part?: LayerPart): void {
+    const layer = layerAtPath(layers, at);
+    if (!layer) return;
+    if (!part) changeLayer(at, { hidden: !layer.hidden });
+    else if (!takesEffects(layer)) return;
+    else if ("effect" in part) {
+      const effect = layer[part.effect];
+      if (effect) changeLayer(at, { [part.effect]: { ...effect, hidden: !effect.hidden } });
+    } else {
+      const adjustments = layer.adjustments?.map((each, index) => {
+        if (index !== part.adjust) return each;
+        const { hidden: _, ...shown } = each;
+        return each.hidden ? shown : { ...each, hidden: true };
+      });
+      changeLayer(at, { adjustments });
+    }
   }
 
   // A label color as the styles read it, with the ink that reads on it.
@@ -4652,12 +4676,16 @@ export function createCanvasPane(
   // A layer with no label color of its own wears the nearest colored
   // group's as a tint alone. Its eye and its name over the canvas stay
   // plain, so a solid color always marks the layer to change it on.
-  function paintBlock(block: HTMLElement, at: LayerPath, tree: readonly CanvasLayer[]): void {
+  function paintTint(element: HTMLElement, at: LayerPath, tree: readonly CanvasLayer[]): void {
     const own = layerAtPath(tree, at)?.labelColor;
     const around = groupLabelColor(tree, at);
-    paintLabel(block, own || around);
-    block.classList.toggle("from-group", !own && Boolean(around));
-    block.classList.toggle("joined", Boolean(around));
+    paintLabel(element, own || around);
+    element.classList.toggle("from-group", !own && Boolean(around));
+  }
+
+  function paintBlock(block: HTMLElement, at: LayerPath, tree: readonly CanvasLayer[]): void {
+    paintTint(block, at, tree);
+    block.classList.toggle("joined", Boolean(groupLabelColor(tree, at)));
   }
 
   const eyeAt = (at: LayerPath) =>
@@ -4671,7 +4699,9 @@ export function createCanvasPane(
       const row = block.querySelector<HTMLElement>(".canvas-layer-row");
       if (row && isWithin(rowPath(row), at)) paintBlock(block, rowPath(row), tree);
     }
-    if (samePath(at, selected)) paintLabel(selectionName, color);
+    if (!samePath(at, selected)) return;
+    paintLabel(selectionName, color);
+    paintTint(settingsHead, at, tree);
   }
 
   // Asked from the stage, it brings the list up first, as a rename does.
@@ -6720,6 +6750,14 @@ export function createCanvasPane(
     settingsName.textContent = layer?.name ?? stripExtension(basenameOf(path ?? ""));
     settingsType.textContent = layer ? typeOf(layer) : "Canvas";
     showButton.hidden = !layer || listInSight;
+    const part = currentPart();
+    // A mask's settings have a switch of their own, and a layer taken out has
+    // nothing left to set.
+    settingsEye.hidden = !layer || !!currentMask() || standIn?.marks.get(layer)?.kind === "removed";
+    settingsHead.classList.toggle("part", !!part);
+    settingsHead.classList.toggle("concealed", !!layer && isShut(layer, part));
+    if (selected && layer) showEye(settingsEye, selected, layer, part);
+    paintTint(settingsHead, selected ?? [], layers);
   }
 
   function typeOf(layer: CanvasLayer): string {

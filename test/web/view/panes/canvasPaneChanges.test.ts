@@ -446,6 +446,15 @@ describe("a change to the open canvas waiting for an answer", () => {
     expect(pane.canEdit()).toBe(false);
   });
 
+  it("has no eye in the settings' heading for a layer the change takes out", async () => {
+    const { pane, press } = await proposed();
+    const eye = pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head > .canvas-layer-eye");
+    press("Title");
+    expect([eye?.hidden, eye?.disabled]).toEqual([false, true]);
+    press("Birds");
+    expect(eye?.hidden).toBe(true);
+  });
+
   it("lands on Accept as the assistant's save, in one step Undo takes back", async () => {
     const { pane, bar, rows, saves, settled } = await proposed();
     expect(pane.decideProposal(PATH, true)).toBe(true);

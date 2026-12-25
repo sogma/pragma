@@ -265,12 +265,13 @@
 }
 
 /* A hidden row stays readable, its eye shut and drawn stronger so
-   the one hidden in a long list stands out. */
-:is(.canvas-layer-row, .canvas-layer-part).concealed .canvas-layer-eye {
+   the one hidden in a long list stands out. The settings' heading
+   (canvas-controls.css) shuts its eye with the row's. */
+:is(.canvas-layer-row, .canvas-layer-part, .canvas-layer-settings-head).concealed .canvas-layer-eye {
   color: var(--text-secondary);
 }
 
-:is(.canvas-layer-row, .canvas-layer-part).concealed .canvas-layer-eye-glyph {
+:is(.canvas-layer-row, .canvas-layer-part, .canvas-layer-settings-head).concealed .canvas-layer-eye-glyph {
   mask-image: var(--icon-eye-off);
 }
 
@@ -286,7 +287,8 @@
    alike, and a plain eye says the tint is its group's. The ink the pane
    picks for that fill outranks every state's above, hover and hidden
    included: a muted grey would vanish on a strong color. */
-.canvas-layer-block.labeled:not(.from-group) > .canvas-layer-row .canvas-layer-eye {
+.canvas-layer-block.labeled:not(.from-group) > .canvas-layer-row .canvas-layer-eye,
+.canvas-layer-settings-head.labeled:not(.from-group, .part) .canvas-layer-eye {
   background: var(--label-color);
   color: var(--label-ink);
 }

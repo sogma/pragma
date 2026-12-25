@@ -349,6 +349,7 @@ describe("a mask's controls", () => {
     const { pickMask, press, find, panels, mask } = await setup([image("sky", { mask: MASK })]);
     pickMask("sky");
     expect(find(".canvas-settings-type").textContent).toBe("Mask");
+    expect(find(".canvas-layer-settings-head > .canvas-layer-eye").hidden).toBe(true);
     const enter = (label: string, value: string) => {
       const input = panels.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
       input.value = value;

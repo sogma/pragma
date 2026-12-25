@@ -4179,6 +4179,40 @@ describe("a layer's label color", () => {
     expect(worn(setUp, "Over")).toEqual(["#0db14c", true]);
   });
 
+  const headOf = ({ pane }: SetUp) => {
+    const head = pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-head");
+    if (!head) throw new Error("no heading over the settings");
+    return head;
+  };
+  const headWears = (setUp: SetUp) => {
+    const { classList, style } = headOf(setUp);
+    return [style.getPropertyValue("--label-color"), classList.contains("labeled"), classList.contains("from-group")];
+  };
+
+  it("tints the settings' heading as the selected layer's block, its group's color included", async () => {
+    const setUp = await opened([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c"), OVER]);
+    pressRow(setUp.pane, 0);
+    expect(headWears(setUp)).toEqual(["#0db14c", true, false]);
+    pressRow(setUp.pane, 1);
+    expect(headWears(setUp)).toEqual(["#0db14c", true, true]);
+    pressRow(setUp.pane, 2);
+    expect(headWears(setUp)).toEqual(["#0189d2", true, false]);
+    pressRow(setUp.pane, 3);
+    expect(headWears(setUp)).toEqual(["", false, false]);
+    pressRow(setUp.pane, 2);
+    setUp.pane.showCanvasSettings();
+    expect(headWears(setUp)).toEqual(["", false, false]);
+  });
+
+  it("tints the heading as a color is typed, and Escape puts back the group's", async () => {
+    const setUp = await opened([things([OVER], "#0db14c")]);
+    pickColor(setUp, "Over");
+    typeHex("#ff0000");
+    expect(headWears(setUp)).toEqual(["#ff0000", true, false]);
+    escapePicker();
+    expect(headWears(setUp)).toEqual(["#0db14c", true, true]);
+  });
+
   it("offers a layer in a colored group the group's color as Default, which saves none", async () => {
     const setUp = await opened([things([{ ...OVER, labelColor: "#0189d2" }], "#0db14c")]);
     pickColor(setUp, "Over");
@@ -4859,6 +4893,55 @@ describe("layer effects", () => {
     expect(strip?.hidden).toBe(true);
     pressRow(pane, 0);
     expect(strip?.hidden).toBe(false);
+  });
+
+  const headEye = (pane: Pane) => {
+    const eye = pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head > .canvas-layer-eye");
+    if (!eye) throw new Error("no eye in the heading");
+    return eye;
+  };
+  const headShut = (pane: Pane) => headEye(pane).parentElement?.classList.contains("concealed");
+
+  it("hides the selected layer from the settings' heading, or the selected effect alone", async () => {
+    const both = { ...TOP, stroke: STROKE, shadow: SHADOW };
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [both, UNDER] }, PATH), BOTH);
+    await open();
+    pressRow(pane, 0);
+    const eye = headEye(pane);
+    expect(eye.parentElement?.lastElementChild).toBe(eye);
+    expect([eye.hidden, eye.getAttribute("aria-label"), headShut(pane)]).toEqual([false, "Hide Top", false]);
+    pressEffect(pane, "Shadow");
+    expect(eye.getAttribute("aria-label")).toBe("Hide the shadow");
+    eye.click();
+    expect(saved()).toMatch(/data-shadow="[^"]* hidden"/);
+    expect(saved()).not.toMatch(/data-stroke="[^"]* hidden"/);
+    expect(saved()).not.toContain("data-visibility");
+    expect([eye.getAttribute("aria-label"), headShut(pane)]).toEqual(["Show the shadow", true]);
+
+    pressRow(pane, 0);
+    expect(headShut(pane)).toBe(false);
+    eye.focus();
+    eye.click();
+    expect(saved()).toMatch(/data-name="Top"[^>]*data-visibility="hidden"/);
+    expect([eye.getAttribute("aria-label"), headShut(pane)]).toEqual(["Show Top", true]);
+    expect(document.activeElement).toBe(eye);
+    pressEffect(pane, "Stroke");
+    expect(headShut(pane)).toBe(true);
+    expect(eye.dataset.tooltip).toBe("Hide the stroke when the layer is visible");
+  });
+
+  it("has no eye over the canvas's own settings, and on a locked layer works for the layer alone", async () => {
+    const locked = { ...TOP, stroke: STROKE, locked: true };
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [locked, UNDER] }, PATH), BOTH);
+    await open();
+    pane.showCanvasSettings();
+    expect(headEye(pane).hidden).toBe(true);
+    pressEffect(pane, "Stroke");
+    expect([headEye(pane).hidden, headEye(pane).disabled]).toEqual([false, true]);
+    pressRow(pane, 0);
+    expect(headEye(pane).disabled).toBe(false);
+    headEye(pane).click();
+    expect(saved()).toMatch(/data-name="Top"[^>]*data-visibility="hidden"/);
   });
 
   it("folds a layer's effects from its fx, and steps through them with the arrow keys", async () => {
