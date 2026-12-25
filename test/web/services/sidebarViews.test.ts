@@ -236,51 +236,57 @@ describe("an app", () => {
     return { sidebar, canvas, registration, shown, ids, always, ...remembered };
   }
 
-  it("is listed only while its document is on screen, and never takes the sidebar by itself", () => {
-    const { sidebar, canvas, ids } = setup();
-    expect(ids()).toEqual(["space", "git"]);
-    canvas.become(true);
-    expect(ids()).toEqual(["space", "git", "canvas"]);
-    expect(sidebar.get().activeId).toBe("space");
-  });
+  it.each([true, false])(
+    "takes the rail as its document comes, and gives it back as it leaves, its switch at %s",
+    (on) => {
+      const { sidebar, canvas, shown, ids } = setup(undefined, fakeSetting(on));
+      sidebar.activate("git");
+      expect(ids().includes("canvas")).toBe(on);
+      shown.git.mockClear();
 
-  it("gives way to the view it was picked over, and comes back with its document", () => {
-    const { sidebar, canvas, shown } = setup();
+      canvas.become(true);
+      expect(ids()).toEqual(["space", "git", "canvas"]);
+      expect(sidebar.get().activeId).toBe("canvas");
+      expect(shown.canvas).toHaveBeenCalledTimes(1);
+
+      canvas.become(false);
+      expect(sidebar.get().activeId).toBe("git");
+      expect(shown.git).toHaveBeenCalledTimes(1);
+
+      canvas.become(true);
+      expect(sidebar.get().activeId).toBe("canvas");
+    },
+  );
+
+  it("leaves a view picked over its document alone until another document comes", () => {
+    const { sidebar, canvas } = setup();
+    canvas.become(true);
     sidebar.activate("git");
+    // A tab switch between two of its documents.
     canvas.become(true);
-    sidebar.activate("canvas");
-    shown.git.mockClear();
-    shown.canvas.mockClear();
-
+    expect(sidebar.get().activeId).toBe("git");
     canvas.become(false);
     expect(sidebar.get().activeId).toBe("git");
-    expect(shown.git).toHaveBeenCalledTimes(1);
-
     canvas.become(true);
     expect(sidebar.get().activeId).toBe("canvas");
-    expect(shown.canvas).toHaveBeenCalledTimes(1);
   });
 
-  it("stays away once another view is picked", () => {
-    const { sidebar, canvas, app } = setup();
+  it("picked again over its document, still gives the rail back to the view before it", () => {
+    const { sidebar, canvas } = setup(undefined, fakeSetting(true));
     canvas.become(true);
+    sidebar.activate("git");
     sidebar.activate("canvas");
-    expect(app.get()).toBe("canvas");
-    sidebar.activate("space");
-    expect(app.get()).toBe("");
     canvas.become(false);
-    canvas.become(true);
-    expect(sidebar.get().activeId).toBe("space");
+    expect(sidebar.get().activeId).toBe("git");
   });
 
-  it("is remembered beside the view under it, so both come back at the next launch", () => {
-    const first = setup();
+  it("takes the rail at a launch only with its document on screen", () => {
+    const first = setup(undefined, fakeSetting(true));
     first.sidebar.activate("git");
     first.canvas.become(true);
-    first.sidebar.activate("canvas");
-    expect([first.active.get(), first.app.get()]).toEqual(["git", "canvas"]);
+    expect([first.active.get(), first.app.get()]).toEqual(["git", ""]);
 
-    const next = setup({ active: first.active, app: first.app });
+    const next = setup({ active: first.active, app: first.app }, first.always);
     expect(next.sidebar.get().activeId).toBe("git");
     next.canvas.become(true);
     expect(next.sidebar.get().activeId).toBe("canvas");
@@ -288,12 +294,11 @@ describe("an app", () => {
 
   it("leaves a collapsed sidebar collapsed as it comes and goes", () => {
     const { sidebar, canvas } = setup();
-    canvas.become(true);
-    sidebar.activate("canvas");
     sidebar.setHidden(true);
-    canvas.become(false);
     canvas.become(true);
     expect(sidebar.get()).toMatchObject({ activeId: "canvas", hidden: true });
+    canvas.become(false);
+    expect(sidebar.get()).toMatchObject({ activeId: "space", hidden: true });
   });
 
   it("tells its subscribers nothing while no view came or went, and stops listening once disposed", () => {
@@ -310,7 +315,7 @@ describe("an app", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
-  it("stays on the rail with its switch on, and keeps the sidebar as its document leaves", () => {
+  it("stays on the rail with its switch on, and keeps the sidebar as its document leaves if it was picked before", () => {
     const { sidebar, canvas, ids } = setup(undefined, fakeSetting(true));
     expect(ids()).toEqual(["space", "git", "canvas"]);
     expect(sidebar.get().activeId).toBe("space");

@@ -116,7 +116,7 @@ export function createSetting<T extends string>(key: string, parse: (stored: str
 // panel whichever space is open, and "where was I" belongs to the device that
 // was there. "" means nothing remembered.
 export const sidebarView = createStringSetting("pragma:sidebar-view");
-// The app last picked over that one, to come back as it returns to the rail;
+// The app picked over that one while no document of its kind was on screen;
 // "" once a view of the space is picked.
 export const sidebarApp = createStringSetting("pragma:sidebar-app");
 // Which apps stay on the rail with none of their documents on screen, each on

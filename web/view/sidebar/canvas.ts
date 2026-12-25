@@ -63,6 +63,9 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   panel.hidden = true;
   let canvas: OpenCanvas | undefined;
   let showing = false;
+  // Until the first canvas has opened or a tab shows something else: a launch
+  // on a canvas starts on this view, with nothing in it before the layers.
+  let launching = true;
 
   // ---- Layers ----
 
@@ -395,6 +398,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     recentMessage.textContent = recentState === "empty" ? NO_CANVASES : "The recent canvases couldn't be read.";
     empty.hidden = canvas !== undefined || recentState !== "empty";
     sections.hidden = !empty.hidden;
+    if (launching && !canvas && canvasesShowing().length > 0) sections.hidden = empty.hidden = true;
   }
 
   let followed: (() => void)[] = [];
@@ -425,6 +429,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   function setCanvas(next: OpenCanvas | undefined): void {
     const was = canvas;
     canvas = next;
+    if (next) launching = false;
     sample = shown = undefined;
     if (next?.layers !== was?.layers) {
       was?.layers?.setInSight(false);
@@ -467,10 +472,21 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   });
   new ResizeObserver(drawScopes).observe(scopesBody);
 
+  deps.tabs.onActivate(() => {
+    if (!launching || canvasesShowing().length > 0) return;
+    launching = false;
+    arrange();
+  });
+  // A canvas counts once it has opened, not as its tab is picked: the rail
+  // would come here first, and show the recent ones until the layers arrive.
   const onScreen: SidebarApp["onScreen"] = {
-    get: () => canvasesShowing().length > 0,
+    get: () => canvasesShowing().length > 0 && (canvas !== undefined || launching),
     onChange(listener) {
-      const offs = [deps.tabs.onActivate(listener), deps.tabs.onGroupClosed(listener)];
+      const offs = [
+        deps.tabs.onActivate(listener),
+        deps.tabs.onGroupClosed(listener),
+        deps.canvas.subscribe(() => listener()),
+      ];
       return () => {
         for (const off of offs) off();
       };

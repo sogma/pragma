@@ -23,7 +23,12 @@ const SIZE = { width: 640, height: 400 };
 const DRIFT = 6;
 const ROWS = 2;
 
-const canvasApp = (page: Page) => page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
+// The rail is on Canvas already, unless an earlier test's canvas was still on
+// screen as the tree was picked: a click then would close the sidebar.
+async function showLayers(page: Page): Promise<void> {
+  if (await page.locator(".canvas-view").isVisible()) return;
+  await page.locator("#rail").getByRole("button", { name: "Canvas", exact: true }).click();
+}
 
 async function spaceRoot(request: APIRequestContext): Promise<string> {
   return ((await (await request.get("/api/space/info")).json()) as { path: string }).path;
@@ -373,7 +378,7 @@ test("adds text from the list of layers, typed on the canvas, which the PNG sets
   await openFolder(page, folder);
   await (await treeRow(page, canvasPath)).click();
   await expect(page.getByRole("tabpanel", { name: "Controls" })).toBeVisible();
-  await canvasApp(page).click();
+  await showLayers(page);
   await page.locator(".canvas-layers-add").click();
   await page.getByRole("menuitem", { name: "Text" }).click();
   const typed = page.locator(".canvas-box li.editing");
@@ -433,7 +438,7 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await expect(typed).toHaveText("One\nTwo\nThree");
   await page.keyboard.press("Escape");
   await expect(typed).toHaveCount(0);
-  await canvasApp(page).click();
+  await showLayers(page);
   await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("One");
 
   // A quarter turn exchanges the infinite canvas's sides, leaving the

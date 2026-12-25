@@ -72,9 +72,9 @@ export interface SidebarViewsService {
   // twice throws — two contributions fighting over one rail slot is a bug,
   // not a merge.
   //
-  // An app is never active until picked. Its leaving the rail brings back
-  // the view it was picked over, and its return brings it back, until
-  // another view is picked.
+  // The rail moves to an app as a document of its kind comes on screen, and
+  // back to the view before it as the last one leaves. A view picked by hand
+  // in between stands, and a collapsed sidebar stays collapsed throughout.
   register(view: SidebarView): Disposable;
   // Every registered app, on the rail or not, in rail order.
   apps(): readonly RegisteredApp[];
@@ -101,7 +101,8 @@ export interface SidebarViewsService {
 export function createSidebarViews(options: {
   hidden: Setting<boolean>;
   active?: Setting<string>;
-  // The app last picked, "" once a view of the space is.
+  // The app picked with no document of its kind on screen, "" once a view of
+  // the space is.
   app?: Setting<string>;
 }): SidebarViewsService {
   const registered: SidebarView[] = [];
@@ -113,12 +114,19 @@ export function createSidebarViews(options: {
   let picked = options.active?.get() || undefined;
   let pickedApp = options.app?.get() || undefined;
   let restored = false;
+  // The app the rail is on for its document's sake, over whatever was picked.
+  // Never saved: it would come back at a launch with no such document.
+  let followed: string | undefined;
+  // The apps last heard to have a document on screen: going from one canvas
+  // to another is neither one coming nor the last one leaving.
+  const onScreen = new Set<string>();
 
   const onRail = ({ app }: SidebarView) => !app || app.always.get() || app.onScreen.get();
 
   function publish(hidden = state.get().hidden): void {
     const views = registered.filter(onRail);
     const active =
+      views.find((view) => view.id === followed) ??
       views.find((view) => view.id === pickedApp) ??
       views.find((view) => view.id === picked) ??
       views.find((view) => !view.app);
@@ -126,10 +134,20 @@ export function createSidebarViews(options: {
     state.set({ views, activeId: active?.id, hidden });
   }
 
-  // Draws nothing unless a view came or went: a tab switch asks each time.
+  // Draws nothing unless a view or a document came or went: a tab switch
+  // asks each time.
   function followApps(): void {
+    let moved = false;
+    for (const { id, app } of registered) {
+      if (!app || app.onScreen.get() === onScreen.has(id)) continue;
+      moved = true;
+      if (!onScreen.delete(id)) {
+        onScreen.add(id);
+        followed = id;
+      } else if (followed === id) followed = undefined;
+    }
     const { views, activeId } = state.get();
-    if (registered.every((view) => views.includes(view) === onRail(view))) return;
+    if (!moved && registered.every((view) => views.includes(view) === onRail(view))) return;
     publish();
     const now = state.get().activeId;
     if (restored && now !== undefined && now !== activeId) find(now).onShow?.();
@@ -156,6 +174,7 @@ export function createSidebarViews(options: {
           if (index === -1) return;
           for (const stop of unfollow ?? []) stop();
           registered.splice(index, 1);
+          onScreen.delete(view.id);
           publish();
         },
       };
@@ -171,13 +190,16 @@ export function createSidebarViews(options: {
     },
     activate(id, { keepHidden = false } = {}) {
       const view = find(id);
-      if (view.app) pickedApp = id;
-      else {
+      // Picked for the document on screen, an app leaves with it.
+      followed = view.app?.onScreen.get() ? id : undefined;
+      if (!followed) {
+        pickedApp = view.app && id;
+        options.app?.set(pickedApp ?? "");
+      }
+      if (!view.app) {
         picked = id;
-        pickedApp = undefined;
         options.active?.set(id);
       }
-      options.app?.set(pickedApp ?? "");
       publish(keepHidden && state.get().hidden);
       view.onShow?.();
     },

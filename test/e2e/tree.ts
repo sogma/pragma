@@ -9,14 +9,19 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // takes a row found before that off the page again. Every group shows its pane
 // after that scroll, so a row is looked for only once none is still hidden.
 //
-// The Canvas view may have the sidebar, and the tree is brought back first.
+// The Canvas view may have the sidebar, and the tree is brought back first,
+// looked for and clicked in one go: the rail may be on its way back from a
+// canvas just closed, and a click on Space once it is there closes the sidebar.
 export async function treeRow(page: Page, path: string): Promise<Locator> {
   const panes = page.locator("#editor-groups .editor-pane-host");
   await expect(panes.first()).toBeVisible();
   await expect(panes.and(page.locator("[hidden]"))).toHaveCount(0);
-  if (await page.locator(".canvas-view").isVisible()) {
-    await page.locator("#rail").getByRole("button", { name: "Space", exact: true }).click();
-  }
+  await page
+    .locator("#rail")
+    .getByRole("button", { name: "Space", exact: true })
+    .evaluate((space: HTMLElement) => {
+      if (document.querySelector(".canvas-view")?.checkVisibility()) space.click();
+    });
   const selector = `.node-label[data-path="${path}"]`;
   await expect
     .poll(

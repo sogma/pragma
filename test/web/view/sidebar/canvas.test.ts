@@ -182,20 +182,56 @@ const drawn = () =>
     .map(([, scope, picture]) => [scope, picture !== undefined]);
 
 describe("the Canvas view", () => {
-  it("counts as on screen while a tab showing in either group is a canvas's", () => {
-    const { view } = setup({ open: false });
+  describe("with a canvas's tab in front", () => {
     const group = workspace.focusedGroup();
     const was = group.tabs;
+    const poster: Tab = { kind: "canvas", path: "art/poster.canvas.html" };
     const show = (...tabs: Tab[]) => {
       group.tabs = tabs;
       group.activeTabIndex = 0;
     };
-    const poster: Tab = { kind: "canvas", path: "poster.canvas.html" };
-    show({ kind: "empty" }, poster);
-    expect(view.app.onScreen.get()).toBe(false);
-    show(poster, { kind: "empty" });
-    expect(view.app.onScreen.get()).toBe(true);
-    group.tabs = was;
+    afterEach(() => {
+      group.tabs = was;
+    });
+
+    it("counts as on screen once the canvas has opened, until its tab gives way", () => {
+      show({ kind: "empty" }, poster);
+      const { view, canvas, switchedTab, layers } = setup({ open: false });
+      const heard = vi.fn();
+      view.app.onScreen.onChange(heard);
+      switchedTab();
+      expect(view.app.onScreen.get()).toBe(false);
+      show(poster, { kind: "empty" });
+      switchedTab();
+      expect(view.app.onScreen.get()).toBe(false);
+      heard.mockClear();
+      canvas.set(openCanvas(poster.path, fakeReader().reader, layers));
+      expect(heard).toHaveBeenCalled();
+      expect(view.app.onScreen.get()).toBe(true);
+      show({ kind: "empty" }, poster);
+      expect(view.app.onScreen.get()).toBe(false);
+    });
+
+    it("counts from the start at a launch, and shows nothing before the layers", async () => {
+      show(poster);
+      const { view, canvas, sections, layers, fetchRecent, button } = setup({ open: false });
+      expect(view.app.onScreen.get()).toBe(true);
+      await vi.waitFor(() => expect(fetchRecent).toHaveBeenCalled());
+      await fetchRecent.mock.results[0].value;
+      expect(sections()).toEqual([]);
+      expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
+      canvas.set(openCanvas(poster.path, fakeReader().reader, layers));
+      expect(sections()[0]).toBe("Layers");
+    });
+
+    it("lists the recent ones where the canvas of a launch gave way before it opened", async () => {
+      show(poster);
+      const { view, sections, switchedTab } = setup({ open: false });
+      show({ kind: "empty" });
+      switchedTab();
+      expect(view.app.onScreen.get()).toBe(false);
+      await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
+    });
   });
 
   it("holds the canvas's Layers over Navigator, Scopes, Color and Recent, and only the last with none open", async () => {

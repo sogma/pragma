@@ -682,6 +682,7 @@ async function canvasPanels(page: Page) {
 }
 
 const railApp = (page: Page) => page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
+const railSpace = (page: Page) => page.locator("#rail").getByRole("button", { name: "Space", exact: true });
 
 const fileText = (root: string, canvasPath: string) => async () =>
   flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
@@ -2817,8 +2818,14 @@ test("moves the rail to Canvas for a canvas made in the file tree, and leaves a 
   await expect(page.locator(".canvas-view")).toBeVisible();
   await expect(page.locator("#tree")).toBeHidden();
 
-  await page.locator("#rail").getByRole("button").first().click();
-  await expect(page.locator("#tree")).toBeVisible();
+  // Made with a canvas already on screen and the tree picked over it.
+  await railSpace(page).click();
+  await page.locator("#tree").getByText(folder, { exact: true }).click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "New" }).hover();
+  await page.locator(".context-menu [role^=menuitem]", { hasText: /^Canvas$/ }).click();
+  await create("Another");
+  await expect(active).toHaveAccessibleName("Canvas");
+
   await page.locator("#header-sidebar-toggle").click();
   await page.getByRole("button", { name: "New tab" }).first().click();
   const top = `Rail ${Date.now()}`;
@@ -2830,6 +2837,114 @@ test("moves the rail to Canvas for a canvas made in the file tree, and leaves a 
   } finally {
     await request.post("/api/space/delete", { data: { path: `${top}.canvas.html` } });
   }
+});
+
+test("moves the rail to Canvas while a canvas is on screen in either group, leaves a view picked over it, and gives the rail back", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/plan.md`, "The plan.\n");
+  const [second, third] = ["second", "third"].map((name) => canvasPath.replace("poster", name));
+  for (const blank of [second, third]) await put(root, blank, newCanvasHtml({ ...SIZE, layers: [] }, blank));
+  await page.goto("/");
+  await noteTabs(page);
+  const active = page.locator("#rail .active");
+  const tab = (name: string) => page.locator(".editor-tab", { hasText: name });
+  const canvases = page.locator(".editor-canvas:visible");
+
+  await openFolder(page, folder);
+  await openFolder(page, `${folder}/projects`);
+  await (await treeRow(page, `${folder}/plan.md`)).click({ button: "middle" });
+  await expect(tab("plan")).toHaveClass(/\bactive\b/);
+  await expect(active).toHaveAccessibleName("Space");
+  await (await treeRow(page, canvasPath)).click({ button: "middle" });
+  await expect(active).toHaveAccessibleName("Canvas");
+  await tab("plan").click();
+  await expect(active).toHaveAccessibleName("Space");
+  await expect(page.locator("#tree")).toBeVisible();
+  await tab("poster").click();
+  await expect(active).toHaveAccessibleName("Canvas");
+
+  // The tree picked over it lists on, from one canvas to the next.
+  await railSpace(page).click();
+  await (await treeRow(page, second)).click({ button: "middle" });
+  await expect(tab("second")).toHaveClass(/\bactive\b/);
+  await expect(canvases).toHaveCount(1);
+  await expect(active).toHaveAccessibleName("Space");
+
+  // Beside a note, the rail stays while the note has the focus.
+  await tab("plan").click();
+  await (await treeRow(page, third)).click({ modifiers: ["ControlOrMeta", "Alt"] });
+  await expect(page.locator(".editor-group")).toHaveCount(2);
+  await expect(canvases).toHaveCount(1);
+  await expect(active).toHaveAccessibleName("Canvas");
+  await tab("plan").click();
+  await expect(page.locator(".editor-group").first()).toContainText("The plan.");
+  await expect(active).toHaveAccessibleName("Canvas");
+  await page.locator("#header-tabs > .editor-group-tabs").nth(1).locator(".editor-tab-close").click();
+  await expect(page.locator(".editor-group")).toHaveCount(1);
+  await expect(active).toHaveAccessibleName("Space");
+});
+
+test("goes from the tree to a canvas's layers with nothing between, and starts on them after a reload", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/plan.md`, "The plan.\n");
+  await page.goto("/");
+  await noteTabs(page);
+  // What the sidebar shows, noted at each frame it changes.
+  const watch = () => {
+    const seen: string[] = [];
+    (window as unknown as { seen: string[] }).seen = seen;
+    const shows = (selector: string) => document.querySelector(selector)?.checkVisibility() === true;
+    const look = () => {
+      const now = shows("#tree .node-label")
+        ? "tree"
+        : shows(".canvas-view .canvas-layer-row")
+          ? "layers"
+          : shows(".canvas-view .canvas-recent-list, .canvas-view .sidebar-panel-empty")
+            ? "recent"
+            : "blank";
+      if (seen.at(-1) !== now) seen.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  };
+  const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen.splice(0));
+  // Each file the canvas needs comes late, as from a slow disk.
+  await page.route("**/api/file?**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
+  const layers = page.locator(".canvas-view .canvas-layer-row").first();
+  const tab = (name: string) => page.locator(".editor-tab", { hasText: name });
+
+  await openFolder(page, folder);
+  await openFolder(page, `${folder}/projects`);
+  await (await treeRow(page, `${folder}/plan.md`)).click();
+  await expect(tab("plan")).toHaveClass(/\bactive\b/);
+  // Read once, the recent canvases are there to show.
+  await railApp(page).click();
+  await expect(page.locator(".canvas-recent").first()).toBeVisible();
+  await railSpace(page).click();
+  await page.evaluate(watch);
+  await (await treeRow(page, canvasPath)).click({ button: "middle" });
+  await expect(layers).toBeVisible();
+  expect(await seen()).toEqual(["tree", "layers"]);
+
+  await tab("plan").click();
+  await expect(page.locator("#tree")).toBeVisible();
+  await tab("poster").click();
+  await expect(layers).toBeVisible();
+  expect(await seen()).toEqual(["layers", "tree", "layers"]);
+
+  await page.addInitScript(`addEventListener("DOMContentLoaded", ${watch});`);
+  await page.reload();
+  await expect(layers).toBeVisible();
+  expect(await seen()).toEqual(["blank", "layers"]);
 });
 
 test("adds the Canvas app to the rail only while a canvas shows once its switch is off, reads the color pointed at in it, and takes both away with the canvas", async ({
@@ -2848,9 +2963,7 @@ test("adds the Canvas app to the rail only while a canvas shows once its switch 
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(icon).toHaveCount(0);
   await inEditor(page, canvasPath);
-  await expect(page.locator("#tree")).toBeVisible();
-
-  await icon.click();
+  await expect(icon).toHaveClass(/\bactive\b/);
   const view = page.locator(".canvas-view");
   await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
   await view.getByRole("button", { name: "Scopes" }).click();
@@ -2892,6 +3005,7 @@ test("heads the settings with the layer picked and brings its row up, and works 
   const controls = page.getByRole("tabpanel", { name: "Controls" });
   const heading = controls.locator(".canvas-settings-name, .canvas-settings-type");
   await expect(heading).toHaveText(["Dot", "Image"]);
+  await railSpace(page).click();
   await expect(page.locator("#tree")).toBeVisible();
 
   const show = controls.getByRole("button", { name: "Show in Layers" });
