@@ -10,11 +10,12 @@ import { htmlImages } from "./htmlImage.ts";
 import { type InlineTag, tagsInTree } from "./inlineTags.ts";
 import { mathSyntax } from "./mathSyntax.ts";
 import type { PathForm } from "./relativeReference.ts";
+import { unescapePipes, wikilinkPipe } from "./wikilink.ts";
 import { wikilinkLabel, wikilinkSyntax } from "./wikilinkSyntax.ts";
 
 // Math holds no reference: `$[[0,1]]$` is an interval, never a link. A table
-// splits its cells at each `|` before a link is read, as the page does, so a
-// piped wikilink across two cells is none.
+// splits its cells at each bare `|` before a link is read, as the page does,
+// so a wikilink piped with one there is none.
 const markdownParser = parser.configure([Table, mathSyntax, wikilinkSyntax]);
 
 /** A reference-style Link or Image node's label, folded as
@@ -161,19 +162,19 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
 
       if (ref.name !== "Wikilink") return true;
 
-      // The target is everything before the first `|`; the display half
-      // after it is the author's and is left untouched by a rewrite.
+      // The target is everything before the pipe; the pipe and the display
+      // half after it are the author's, left untouched by a rewrite.
       const labelFrom = ref.from + 2;
       const label = wikilinkLabel(ref, body);
-      const pipe = label.indexOf("|");
-      const to = labelFrom + (pipe === -1 ? label.length : pipe);
+      const pipe = wikilinkPipe(label);
+      const to = labelFrom + (pipe ? pipe.from : label.length);
       references.push({
         kind: "wikilink",
         from: labelFrom + offset,
         to: to + offset,
         raw: body.slice(labelFrom, to),
         link: { from: ref.from + offset, to: ref.to + offset },
-        ...(pipe === -1 ? {} : { caption: label.slice(pipe + 1).trim() }),
+        ...(pipe ? { caption: unescapePipes(label.slice(pipe.to)).trim() } : {}),
         // No `![[embed]]` form exists in pragma's Markdown, so a wikilink
         // never names an image (docs/protocol.md's Links section).
         isImage: false,

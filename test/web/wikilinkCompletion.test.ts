@@ -3,11 +3,12 @@ import { type Completion, CompletionContext, type CompletionResult } from "@code
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { Table } from "@lezer/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { wikilinkSyntax } from "../../src/protocol/wikilinkSyntax.ts";
 import type { FileResponse } from "../../web/core/apiClient.ts";
 import { setPresets } from "../../web/core/presets.ts";
-import { wikilinkCompletion, wikilinkSource } from "../../web/wikilinkCompletion.ts";
+import { inTable, wikilinkCompletion, wikilinkSource } from "../../web/wikilinkCompletion.ts";
 import { polyfillRangeRects } from "./support/codemirrorJsdom.ts";
 
 polyfillRangeRects();
@@ -73,7 +74,7 @@ function setup(
     state: EditorState.create({
       doc: doc.replace("^", ""),
       selection: { anchor: cursor },
-      extensions: [markdown({ extensions: wikilinkSyntax }), wikilinkCompletion(deps)],
+      extensions: [markdown({ extensions: [Table, wikilinkSyntax] }), wikilinkCompletion(deps)],
     }),
     parent: document.body,
   });
@@ -270,6 +271,55 @@ describe("a file of no kind", () => {
     await pick(view, result(), "budget.csv");
 
     expect(view.state.doc.toString()).toBe("[[budget.csv]]");
+  });
+});
+
+describe("what a pick writes in a table", () => {
+  const title = { "projects/a/cast/bob.md": "# Bob | Smith\n" };
+  const table = (row: string) => `| a | b |\n| - | - |\n${row}`;
+  const row = (view: EditorView) => view.state.doc.line(view.state.doc.lines).text;
+
+  it("escapes the pipe and any in the title, so the row keeps its cells", async () => {
+    const { view, result } = setup(table("| [[bo^ | 2 |"), title);
+    await pick(view, result(), "bob", "projects/a/cast");
+    expect(row(view)).toBe("| [[../cast/bob]] | 2 |");
+    await vi.waitFor(() => expect(row(view)).toBe("| [[../cast/bob\\|Bob \\| Smith]] | 2 |"));
+  });
+
+  it("does so in a heading row with no row under it yet, and leaves other text a bare pipe", async () => {
+    const heading = setup("| [[^ |", title);
+    await pick(heading.view, heading.result(), "bob", "projects/a/cast");
+    await vi.waitFor(() => expect(row(heading.view)).toBe("| [[../cast/bob\\|Bob \\| Smith]] |"));
+
+    const prose = setup("a | [[^", title);
+    await pick(prose.view, prose.result(), "bob", "projects/a/cast");
+    await vi.waitFor(() => expect(row(prose.view)).toBe("a | [[../cast/bob|Bob | Smith]]"));
+  });
+
+  it("keeps display text the link already has, its pipe escaped", async () => {
+    for (const pipe of ["\\|", "|"]) {
+      const { view, result, loadFile } = setup(table(`| [[bo^${pipe}Bob]] | 2 |`));
+      await pick(view, result(), "bob", "projects/a/cast");
+      expect(row(view)).toBe("| [[../cast/bob\\|Bob]] | 2 |");
+      expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("\\|"));
+      expect(loadFile).not.toHaveBeenCalled();
+    }
+  });
+
+  it("writes a Markdown link's text the same way", async () => {
+    const { view, result } = setup(table("| [[bo^ | 2 |"), title, undefined, { writesWikilinks: false });
+    await pick(view, result(), "bob", "projects/a/cast");
+    await vi.waitFor(() => expect(row(view)).toBe("| [Bob \\| Smith](../cast/bob.md) | 2 |"));
+
+    const kept = setup(table("| [[bo^\\|Bob \\| S]] | 2 |"), {}, undefined, { writesWikilinks: false });
+    await pick(kept.view, kept.result(), "bob", "projects/a/cast");
+    expect(row(kept.view)).toBe("| [Bob \\| S](../cast/bob.md) | 2 |");
+  });
+
+  it("counts the blank line under a table, which becomes its next row, and not the one after", () => {
+    const { state } = setup("^a | b\n--- | ---\n1 | 2\n\n\ntext").view;
+    const inside = Array.from({ length: state.doc.lines }, (_, at) => inTable(state, state.doc.line(at + 1).from));
+    expect(inside).toEqual([true, true, true, true, false, false]);
   });
 });
 

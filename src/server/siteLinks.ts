@@ -18,7 +18,7 @@ import { createPathIndex, findEntry, type PathIndex, resolveWrittenPath } from "
 import { readWrittenPath } from "../protocol/relativeReference.ts";
 import { dirnameOf, isWithin } from "../protocol/rootedPath.ts";
 import { isMarkdownFile, splitDocumentName } from "../protocol/types.ts";
-import { splitWikilinkLabel } from "../protocol/wikilink.ts";
+import { escapePipes, splitWikilinkLabel } from "../protocol/wikilink.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { addPendingEntry, resolveSiteForPath } from "./sites.ts";
 import { walkSpace } from "./spaceWalk.ts";
@@ -132,12 +132,14 @@ export async function rewritePageLinks(
     const link = reference.link;
     if (form === "wikilink" && link) {
       const whole = markdown.slice(link.from, link.to);
+      // Each pipe goes out escaped: the link may sit in a table, where a bare
+      // one would split its row, and anywhere else both read the same.
       const { display } = splitWikilinkLabel(whole.slice(2, -2));
       if (target.ok) {
         const address = sitePagePath(siteDir, target.page);
-        edits.push({ ...link, replacement: `[${markdownLinkText(display)}](${address})` });
+        edits.push({ ...link, replacement: `[${escapePipes(markdownLinkText(display))}](${address})` });
       } else {
-        edits.push({ ...link, replacement: display });
+        edits.push({ ...link, replacement: escapePipes(display) });
         notes.push({ level: "warn", text: `Sent "${whole}" as plain text: ${target.reason}.` });
       }
     } else if (target.ok) {

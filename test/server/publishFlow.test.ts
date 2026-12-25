@@ -925,6 +925,17 @@ describe("publishing a page's links to other pages", () => {
       ]);
   });
 
+  it("keeps a table's row whole, a link's pipes escaped in it", async () => {
+    const root = await space({
+      ...guide,
+      [page]: "# Interface\n\n| a | b |\n| - | - |\n| [[installation\\|Mac \\| PC]] | [[gone\\|Old \\| new]] |\n",
+    });
+
+    await runPublish(root, publisher(), page, pictures);
+
+    expect(sent()).toBe("| a | b |\n| - | - |\n| [Mac \\| PC](/docs/getting-started/installation) | Old \\| new |\n");
+  });
+
   it("links a page not published yet, and says so once", async () => {
     const root = await space({
       ...guide,

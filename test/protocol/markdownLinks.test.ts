@@ -30,6 +30,13 @@ describe("finding references", () => {
     expect("see [[notes/plan|The plan]] here".slice(reference.from, reference.to)).toBe("notes/plan");
   });
 
+  it("leaves a table row's escaped pipe out of the target, and out of the caption", () => {
+    const text = "| a |\n| - |\n| [[notes/plan\\|Plan \\| A]] |";
+    const [reference] = findMarkdownReferences(text);
+    expect(reference).toMatchObject({ raw: "notes/plan", caption: "Plan | A" });
+    expect(text.slice(reference.from, reference.to)).toBe("notes/plan");
+  });
+
   it("finds a reference definition's destination", () => {
     expect(targets('[d][r]\n\n[r]: ./ref.md "T"\n')).toEqual(["url:./ref.md"]);
   });

@@ -84,6 +84,15 @@ describe("paths to a moved file", () => {
     expect(await read(root, "notes/index.md")).toBe("See [[roadmap|the plan]].");
   });
 
+  it("follows a link in a table, keeping its escaped pipe", async () => {
+    const table = (target: string) => `| a |\n| - |\n| [[${target}\\|the plan]] |\n`;
+    const root = await space({ "notes/index.md": table("plan"), "notes/plan.md": "# Plan" });
+
+    await move(root, "notes/plan.md", "notes/roadmap.md");
+
+    expect(await read(root, "notes/index.md")).toBe(table("roadmap"));
+  });
+
   // A wikilink is a path: one that only named its file by name names
   // nothing, so a move has nothing of it to keep, and no collision to report.
   it("leaves a wikilink that names nothing as it was, and warns of nothing", async () => {

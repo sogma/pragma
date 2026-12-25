@@ -33,6 +33,18 @@ it("replaces a whole embed, link or wikilink, encoded or not, and keeps its capt
   ]);
 });
 
+it("reads a wikilink whose pipe a table row escapes, and drops one around no path", () => {
+  const media = createMediaList();
+  expect(labelWrittenMedia("| [[/v.mp3\\|Voice \\| 2]] | [[\\|Voice]] | /a.png\\|", media)).toBe(
+    "| @audio_1 |  | @image_1\\|",
+  );
+  expect(media.references().map(({ path, caption }) => [path, caption])).toEqual([
+    ["/v.mp3", "Voice | 2"],
+    ["/a.png", ""],
+  ]);
+  expect(label("/a.png\\b").files).toEqual([]);
+});
+
 it("drops a link, embed or wikilink around no path, as an empty cell leaves one", () => {
   expect(
     label("1: ![160A, first frame]() Go.\n2: [Turn]( <> ) Go.\n3: [[]] Go.\n4: [[|Voice]] Go.\n5: ![](/a.png) Go."),

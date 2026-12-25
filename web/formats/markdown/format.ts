@@ -18,7 +18,7 @@ import type { TextFormat } from "../../services/formats.ts";
 import { singleLineBreaks, useWikilinks } from "../../services/settings.ts";
 import { tagCompletion } from "../../tagCompletion.ts";
 import { webAutolink, webLinks } from "../../webLinks.ts";
-import { wikilinkCompletion } from "../../wikilinkCompletion.ts";
+import { inTable, wikilinkCompletion } from "../../wikilinkCompletion.ts";
 import { markdownActions } from "./actions.ts";
 import { formattingChanged, markdownFormatting } from "./formatting.ts";
 import { markdownProposalLook } from "./proposalLook.ts";
@@ -121,7 +121,8 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
     tileText: noteTileText,
     cardText: noteCardText,
     embedsImages: true,
-    linkFor: (docPath, target, folder) => droppedLinkFor(docPath, target, { folder, wikilinks: useWikilinks.get() }),
+    linkFor: (docPath, target, folder, { state, pos }) =>
+      droppedLinkFor(docPath, target, { folder, wikilinks: useWikilinks.get(), inTable: inTable(state, pos) }),
     // A wikilink whose file appeared stops showing as unresolved.
     spaceChanged: (view) => view.dispatch({ effects: formattingChanged.of(null) }),
   };

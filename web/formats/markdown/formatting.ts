@@ -38,7 +38,7 @@ import { commentsOf } from "../../../src/protocol/markdownComments.ts";
 import { destinationText } from "../../../src/protocol/markdownLinks.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import type { TagDefinition } from "../../../src/protocol/tags.ts";
-import { splitWikilinkLabel } from "../../../src/protocol/wikilink.ts";
+import { splitWikilinkLabel, wikilinkPipe } from "../../../src/protocol/wikilink.ts";
 import { hiddenSyntax, hidingSwitched, syntaxHidden } from "../../hiddenSyntax.ts";
 import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import { tagPillColors } from "../../lib/tagPill.ts";
@@ -123,12 +123,16 @@ function linkLabel(className: string | undefined, hint: string | undefined): Dec
 /** Where in a wikilink's raw label the text reading view shows sits: the
  * display after a pipe, else the target, or only its name when relative. */
 export function wikilinkShown(raw: string): Span | undefined {
+  const pipe = wikilinkPipe(raw);
+  const written = pipe && raw.slice(pipe.to).trim();
+  if (pipe && written) {
+    const from = raw.indexOf(written, pipe.to);
+    return { from, to: from + written.length };
+  }
   const { display } = splitWikilinkLabel(raw);
-  const pipe = raw.indexOf("|");
-  const target = pipe === -1 ? raw : raw.slice(0, pipe);
+  const target = pipe ? raw.slice(0, pipe.from) : raw;
   let start = 0;
-  if (pipe !== -1 && raw.slice(pipe + 1).trim()) start = pipe + 1;
-  else if (display !== target.trim()) {
+  if (display !== target.trim()) {
     // A name is the target's last segment, a folder's trailing slash aside.
     const path = target.replace(/[\s/]+$/, "");
     start = path.length - basenameOf(path).length;

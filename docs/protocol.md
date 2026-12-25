@@ -296,7 +296,7 @@ A scope's `pragma` value may be a map of **settings**: core's sit directly under
 
 ### Links
 
-Alongside standard Markdown links (`[text](path)`), a text document can reference another entry with a wikilink: `[[target]]` or, for separate display text, `[[target|display text]]` — the long-standing wiki convention, piped form included. A Fountain screenplay is the exception: there `[[…]]` is a note, which every Fountain app leaves out of the printed script, so a screenplay links by [world names](#world-names) instead.
+Alongside standard Markdown links (`[text](path)`), a text document can reference another entry with a wikilink: `[[target]]` or, for separate display text, `[[target|display text]]`, the usual wiki convention. In a Markdown table, where a bare `|` ends the cell, a wikilink's every `|` is written `\|`, read as `|` in any wikilink. A Fountain screenplay is the exception: there `[[…]]` is a note, which every Fountain app leaves out of the printed script, so a screenplay links by [world names](#world-names) instead.
 
 A wikilink's target is a path, never a name, read by the grammar every path a document holds shares — Markdown links and embeds, `media` and `path` values, a Flow's config, an Applet's imports, a Class's or a Table's links, a Canvas's layers:
 

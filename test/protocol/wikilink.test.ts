@@ -20,6 +20,9 @@ describe("wikilink labels", () => {
 
   it("keeps later pipes as display text — only the first one separates", () => {
     expect(splitWikilinkLabel("plan|a|b")).toEqual({ target: "plan", display: "a|b" });
+    expect(splitWikilinkLabel("plan\\|a\\|b")).toEqual({ target: "plan", display: "a|b" });
+    expect(splitWikilinkLabel("plan \\| a|b")).toEqual({ target: "plan", display: "a|b" });
+    expect(splitWikilinkLabel("scenes/one\\|")).toEqual({ target: "scenes/one", display: "one" });
   });
 
   // Its folders mean nothing to a reader; a path from a root is shown as written.
@@ -194,6 +197,12 @@ describe("a wikilink's label", () => {
 
   it("drops brackets from the title and collapses its whitespace", () => {
     expect(formatWikilinkLabel("two", "Act [II]\n  draft")).toBe("two|Act II draft");
+  });
+
+  it("escapes each pipe in a table, where a bare one ends the cell", () => {
+    expect(formatWikilinkLabel("two", "Act | II", true)).toBe("two\\|Act \\| II");
+    expect(formatWikilinkLabel("two", undefined, true)).toBe("two");
+    expect(splitWikilinkLabel("two\\|Act \\| II")).toEqual({ target: "two", display: "Act | II" });
   });
 
   it("keeps a file of no kind's extension wherever a link shows its name", () => {

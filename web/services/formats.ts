@@ -143,9 +143,14 @@ export interface TextFormat {
   cardText?(opening: string): string;
   // Whether an image dropped or pasted in is embedded, as Markdown's `![]()`.
   readonly embedsImages: boolean;
-  // The link a tree row dropped into the text writes when it isn't an image;
-  // undefined when the document can't name it.
-  linkFor?(docPath: string, target: RootedPath, folder: boolean): string | undefined;
+  // The link a tree row dropped into the text at `at` writes when it isn't an
+  // image; undefined when the document can't name it.
+  linkFor?(
+    docPath: string,
+    target: RootedPath,
+    folder: boolean,
+    at: { state: EditorState; pos: number },
+  ): string | undefined;
   // The space's files changed under the open document.
   spaceChanged?(view: EditorView): void;
   // A format with preferences of its own keeps them on its own page.

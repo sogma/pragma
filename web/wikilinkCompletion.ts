@@ -15,12 +15,12 @@ import {
 } from "@codemirror/autocomplete";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { type Extension, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { dirnameOf, isLibraryPath, parseRootedPath } from "../src/protocol/rootedPath.ts";
 import { isAppletFile, isClassFile, isFlowFile, isMarkdownFile, isTableFile } from "../src/protocol/types.ts";
-import { formatWikilinkLabel, wikilinkName } from "../src/protocol/wikilink.ts";
+import { escapePipes, formatWikilinkLabel, unescapePipes, wikilinkName } from "../src/protocol/wikilink.ts";
 import type { FileResponse } from "./core/apiClient.ts";
 import { displayTitleOf } from "./core/documentContent.ts";
 import { type LinkOffer, linkOffers } from "./core/linkOffers.ts";
@@ -41,8 +41,11 @@ const MAX_OPTIONS = 50;
 const CODE_NODES = new Set(["InlineCode", "FencedCode", "CodeBlock"]);
 // A link's target half being typed: `[[`, then no bracket, pipe or line break.
 const OPEN_LINK = /\[\[[^[\]|\n]*$/;
-// What follows the cursor in that link: the rest of the target, then its close or its pipe.
-const LINK_TAIL = /^([^[\]|\n]*)(\]\]|\|)?/;
+// What follows the cursor in that link: the rest of the target, then its close
+// or its pipe. In a table a bare pipe ends the cell, so it is the link's only
+// where the link closes after it.
+const LINK_TAIL = /^(?:([^[\]|\n]*?)(\]\]|\\?\|))?/;
+const LINK_TAIL_IN_TABLE = /^(?:([^[\]|\n]*?)(\]\]|\\\||\|(?=[^[\]\n]*\]\])))?/;
 
 // `at` is the end of a just-written target, mapped through later edits.
 interface PendingPipe {
@@ -76,6 +79,29 @@ function insideCode(context: CompletionContext): boolean {
   return false;
 }
 
+/** Whether what is written at `pos` lands in a table, where a bare `|` ends
+ * the cell. A line opening with a pipe counts, since a heading row is prose
+ * until the row under it is typed, and so does a blank line under a table,
+ * which becomes its next row. */
+export function inTable(state: EditorState, pos: number): boolean {
+  const line = state.doc.lineAt(pos);
+  if (/^\s*\|/.test(line.text)) return true;
+  const at = line.text.trim() || line.from === 0 ? pos : line.from - 1;
+  const tree = syntaxTree(state);
+  return ([-1, 1] as const).some((side) => {
+    for (let node: SyntaxNode | null = tree.resolveInner(at, side); node; node = node.parent) {
+      if (node.name === "Table") return true;
+    }
+    return false;
+  });
+}
+
+function linkTail(state: EditorState, from: number, to: number): { rest: string; close: string } {
+  const tail = inTable(state, from) ? LINK_TAIL_IN_TABLE : LINK_TAIL;
+  const [, rest = "", close = ""] = tail.exec(state.sliceDoc(to, state.doc.lineAt(to).to)) ?? [];
+  return { rest, close };
+}
+
 function hasTitle(path: string): boolean {
   return isMarkdownFile(path) || isTableFile(path) || isClassFile(path) || isFlowFile(path) || isAppletFile(path);
 }
@@ -93,11 +119,17 @@ async function loadTitle(deps: WikilinkCompletionDeps, path: string): Promise<st
 // escape what follows, so each is escaped.
 const markdownLinkText = (text: string): string => text.replace(/[[\]\\]/g, "\\$&");
 
+// The same for a link written at `pos`, where a table's pipes need it too.
+function linkTextAt(state: EditorState, pos: number, text: string): string {
+  const escaped = markdownLinkText(text);
+  return inTable(state, pos) ? escapePipes(escaped) : escaped;
+}
+
 function addPipe(view: EditorView, id: number, target: string, title: string | undefined): void {
   const pending = view.state.field(pendingPipes, false)?.find((entry) => entry.id === id);
   if (!pending) return;
   const { at } = pending;
-  const label = formatWikilinkLabel(target, title);
+  const label = formatWikilinkLabel(target, title, inTable(view.state, at));
   const intact = view.state.sliceDoc(at - target.length, at) === target && view.state.sliceDoc(at, at + 2) === "]]";
   view.dispatch({
     changes: label !== target && intact ? { from: at, insert: label.slice(target.length) } : undefined,
@@ -111,7 +143,7 @@ function addTitle(view: EditorView, id: number, name: string, title: string | un
   const pending = view.state.field(pendingPipes, false)?.find((entry) => entry.id === id);
   if (!pending) return;
   const { at } = pending;
-  const text = title === undefined ? name : markdownLinkText(title.replace(/\s+/g, " ").trim());
+  const text = title === undefined ? name : linkTextAt(view.state, at, title.replace(/\s+/g, " ").trim());
   const intact = view.state.sliceDoc(at - 1, at + name.length + 2) === `[${name}](`;
   view.dispatch({
     changes: text && text !== name && intact ? { from: at, to: at + name.length, insert: text } : undefined,
@@ -139,19 +171,19 @@ function insertMarkdownLink(
 ): void {
   const destination = written(scope, offer, "markdown");
   if (destination === undefined) return;
-  const lineEnd = view.state.doc.lineAt(to).to;
-  const [, rest = "", close] = LINK_TAIL.exec(view.state.sliceDoc(to, lineEnd)) ?? [];
-  let end = close === "]]" ? to + rest.length + 2 : to;
+  const { rest, close } = linkTail(view.state, from, to);
+  const closed = to + rest.length + close.length;
+  let end = close === "]]" ? closed : to;
   let kept = "";
-  if (close === "|") {
-    const tail = view.state.sliceDoc(to + rest.length + 1, lineEnd);
+  if (close.endsWith("|")) {
+    const tail = view.state.sliceDoc(closed, view.state.doc.lineAt(to).to);
     const closeAt = tail.indexOf("]]");
     if (closeAt !== -1) {
-      kept = markdownLinkText(tail.slice(0, closeAt).trim());
-      end = to + rest.length + 1 + closeAt + 2;
+      kept = linkTextAt(view.state, from, unescapePipes(tail.slice(0, closeAt)).trim());
+      end = closed + closeAt + 2;
     }
   }
-  const name = kept || markdownLinkText(wikilinkName(offer.folder ? `${offer.path}/` : offer.path));
+  const name = kept || linkTextAt(view.state, from, wikilinkName(offer.folder ? `${offer.path}/` : offer.path));
   const link = `[${name}](${destination})`;
   const start = from - 2;
   const id = nextPendingId++;
@@ -181,16 +213,20 @@ function insertLink(
   }
   const target = written(scope, offer, "wikilink");
   if (target === undefined) return;
-  const [, rest = "", close] = LINK_TAIL.exec(view.state.sliceDoc(to, view.state.doc.lineAt(to).to)) ?? [];
+  const { rest, close } = linkTail(view.state, from, to);
   // The rest of an old target is replaced only inside a closed link; in an
   // unclosed one it is the prose that follows.
   const end = close ? to + rest.length : to;
   // A link that already has display text keeps it, and needs no title.
-  const piped = close === "|";
+  const piped = close.endsWith("|");
+  const splitsRow = close === "|" && inTable(view.state, from);
   const at = from + target.length;
   const id = nextPendingId++;
   view.dispatch({
-    changes: { from, to: end, insert: close ? target : `${target}]]` },
+    changes: [
+      { from, to: end, insert: close ? target : `${target}]]` },
+      ...(splitsRow ? [{ from: end, insert: "\\" }] : []),
+    ],
     selection: { anchor: piped ? at : at + 2 },
     effects: piped ? [] : addPending.of({ id, at }),
     annotations: pickedCompletion.of(completion),

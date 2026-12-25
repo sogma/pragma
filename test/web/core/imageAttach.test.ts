@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  droppedLinkFor,
   imageAttachRefusal,
   imageEmbedFor,
   isSpaceImageMediaType,
@@ -44,6 +45,18 @@ describe("imageEmbedFor a library image", () => {
 
   it("gives nothing for a library document naming a space image", () => {
     expect(imageEmbedFor("lib:footage/a.md", "art/hero.png")).toBeUndefined();
+  });
+});
+
+describe("droppedLinkFor", () => {
+  const plan = { root: "space", path: "b/plan.md" } as const;
+  const scopes = new Set(["a", "b"]);
+
+  it("escapes a wikilink's pipe in a table, where a bare one ends the cell", () => {
+    const written = (inTable: boolean) =>
+      droppedLinkFor("a/notes.md", plan, { folder: false, wikilinks: true, inTable, scopes });
+    expect(written(false)).toBe("[[/b/plan|plan]]");
+    expect(written(true)).toBe("[[/b/plan\\|plan]]");
   });
 });
 

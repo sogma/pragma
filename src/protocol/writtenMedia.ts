@@ -4,6 +4,7 @@
 import { type PathForm, readWrittenPath } from "./relativeReference.ts";
 import type { MediaList } from "./resolveReferencesNode.ts";
 import { AUDIO_EXTENSIONS, RASTER_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "./types.ts";
+import { unescapePipes } from "./wikilink.ts";
 
 const EXTENSIONS = Object.keys({ ...RASTER_IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS })
   .map((extension) => extension.slice(1))
@@ -16,8 +17,8 @@ const START = String.raw`(?<=^|[\s([{<"“‘«\x60,;:=|*>—])(?<!\b[A-Za-z]:)(
 // A Table hands its paths on unencoded, so a space can't end one: it runs to
 // the first media extension on its line. It stops short of another path, a
 // link's `](` and an unfilled placeholder, or a stray `/word` would swallow
-// the path after it.
-const PATH = String.raw`${START}(?:(?!${START}|\]\(|\{\{)[^\n\r"<>|])*?\.(?:${EXTENSIONS})(?![\p{L}\p{N}_/\\-]|\.[\p{L}\p{N}])`;
+// the path after it. The `\` of a table row's `\|` is the pipe's, so it ends one.
+const PATH = String.raw`${START}(?:(?!${START}|\]\(|\{\{)[^\n\r"<>|])*?\.(?:${EXTENSIONS})(?![\p{L}\p{N}_/-]|\\(?!\|)|\.[\p{L}\p{N}])`;
 
 const CAPTION = String.raw`(?:\\.|[^[\]\\\n])*`;
 
@@ -27,9 +28,9 @@ const CAPTION = String.raw`(?:\\.|[^[\]\\\n])*`;
 const WRITTEN = new RegExp(
   [
     String.raw`\b[a-z][a-z0-9+.-]*://\S*`,
-    String.raw`(?<empty>!?\[${CAPTION}\]\(\s*(?:<>)?\s*\)|\[\[\s*(?:\|[^\]\n]*)?\]\])`,
+    String.raw`(?<empty>!?\[${CAPTION}\]\(\s*(?:<>)?\s*\)|\[\[\s*(?:\\?\|[^\]\n]*)?\]\])`,
     String.raw`!?\[(?<alt>${CAPTION})\]\(\s*<?(?<linked>${PATH})>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)`,
-    String.raw`\[\[(?<target>${PATH})(?:\|(?<label>[^\]\n]*))?\]\]`,
+    String.raw`\[\[(?<target>${PATH})(?:\\?\|(?<label>[^\]\n]*))?\]\]`,
     `(?<bare>${PATH})`,
   ].join("|"),
   "giu",
@@ -50,7 +51,7 @@ export function labelWrittenMedia(text: string, media: MediaList): string {
       : [target ?? bare, "wikilink"];
     const file = path && readWrittenPath("", path, form);
     if (!file) return written;
-    const caption = (alt?.replace(/\\([[\]\\])/g, "$1") ?? label ?? "").trim();
+    const caption = (alt?.replace(/\\([[\]\\])/g, "$1") ?? unescapePipes(label ?? "")).trim();
     return media.add(file.target, { name: "", note: "", caption })?.label ?? written;
   });
 }

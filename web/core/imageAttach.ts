@@ -22,21 +22,22 @@ export function imageEmbedFor(docPath: string, imagePath: string, scopes = scope
 }
 
 /** What a tree row dropped into the note at `docPath` writes when it isn't an
- * image: a link to it, a wikilink or a Markdown link by `wikilinks`.
- * Undefined when the document can't name it. */
+ * image: a link to it, a wikilink or a Markdown link by `wikilinks`, its pipe
+ * escaped `inTable`. Undefined when the document can't name it. */
 export function droppedLinkFor(
   docPath: string,
   target: RootedPath,
   {
     folder,
     wikilinks,
+    inTable,
     scopes = scopesOf(docPath),
-  }: { folder: boolean; wikilinks: boolean; scopes?: ReadonlySet<string> },
+  }: { folder: boolean; wikilinks: boolean; inTable: boolean; scopes?: ReadonlySet<string> },
 ): string | undefined {
   const form = wikilinks ? "wikilink" : "markdown";
   const path = writePathFrom(dirnameOf(docPath), target, { form, scopes, folder });
   if (path === undefined) return undefined;
-  if (wikilinks) return formatWikilink(path, undefined);
+  if (wikilinks) return formatWikilink(path, undefined, inTable);
   return `[${markdownLinkText(wikilinkName(folder ? `${target.path}/` : target.path))}](${path})`;
 }
 

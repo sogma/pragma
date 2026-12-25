@@ -877,7 +877,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       const folder = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory";
       const reference = imageMediaTypeForPath(dragged.path)
         ? imageEmbedFor(docPath, formatRootedPath(dragged))
-        : current?.model && formatOf(current.model).linkFor?.(docPath, dragged, folder);
+        : current?.model && formatOf(current.model).linkFor?.(docPath, dragged, folder, { state: target.state, pos });
       if (reference === undefined) {
         deps.notify("A library document can only name files in its own library.");
         return true;

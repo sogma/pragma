@@ -45,6 +45,8 @@ describe("what every reader takes for a wikilink", () => {
   it.each([
     ["See [[a]] and [[b|B]]", ["a", "b"]],
     ["| x | y |\n| - | - |\n| [[a|b]] | c |", []],
+    ["| x | y |\n| - | - |\n| [[a\\|b]] | [[c/d\\|e \\| f]] |", ["a", "c/d"]],
+    ["See [[a\\|b]] and [[\\|c]]", ["a"]],
     ["| x |\n| - |\n| [[a]] |", ["a"]],
     ["[[www.example.com]] and [[https://example.com]]", ["www.example.com", "https://example.com"]],
     ["[[a|https://x.com]]", ["a"]],

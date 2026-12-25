@@ -240,6 +240,17 @@ describe("a table in reading view", () => {
     ]);
   });
 
+  it("opens a wikilink whose pipe is escaped, and shows its text", () => {
+    const page = renderMarkdown("| a | b |\n| - | - |\n| [[notes/plan\\|Plan \\| A]] | 2 |", {
+      image: () => undefined,
+      link: () => undefined,
+      wikilink: (target) => (target === "notes/plan" ? "notes/plan.md" : undefined),
+    });
+    const [cell, next] = page.querySelectorAll("td");
+    expect(cell.querySelector("a")?.dataset.spacePath).toBe("notes/plan.md");
+    expect([cell.textContent, next.textContent]).toEqual(["Plan | A", "2"]);
+  });
+
   it("keeps a blank cell in a table inside a quote and a list", () => {
     const table = ["| | b |", "| --- | --- |", "| 1 | |"];
     const cells = [
