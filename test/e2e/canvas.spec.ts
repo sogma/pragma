@@ -2170,6 +2170,67 @@ test("zoom reuses Film and the Navigator picture, then an edit draws Film once f
   expect(samples).toBeGreaterThan(0);
 });
 
+test("a gradient shape shows in the Navigator, and under Film with its twin above", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const width = 200;
+  const height = 100;
+  const gradient = parseGradient("linear 0 0 100 0, #ff0000 1 0, #ff0000 1 100");
+  if (!gradient) throw new Error("no gradient");
+  const ball = (name: string, x: number): CanvasLayer => ({
+    kind: "shape",
+    shape: "ellipse",
+    name,
+    color: "#000000",
+    gradient,
+    x,
+    y: 20,
+    width: 60,
+    height: 60,
+    opacity: 1,
+  });
+  const film = { ...DEFAULT_FILM, grainOff: true, bloomOff: true };
+  const sky: CanvasLayer = { kind: "solid", name: "Sky", color: "#0000ff", opacity: 1 };
+  const balls: Record<string, CanvasLayer[]> = {
+    plain: [ball("Right", 120), ball("Left", 20), sky],
+    film: [
+      ball("Right", 120),
+      { kind: "adjustment", name: "Film", filter: "film", film, opacity: 1 },
+      ball("Left", 20),
+      sky,
+    ],
+  };
+  const points = [
+    [0.25, 0.5],
+    [0.75, 0.5],
+    [0.5, 0.5],
+  ] as const;
+  for (const [name, layers] of Object.entries(balls)) {
+    await put(
+      root,
+      `${folder}/${name}.canvas.html`,
+      newCanvasHtml({ width, height, layers }, `${folder}/${name}.canvas.html`),
+    );
+  }
+  await page.goto("/");
+  await noteTabs(page);
+  for (const [name, layers] of Object.entries(balls)) {
+    if (name !== "plain") await railSpace(page).click();
+    else await openFolder(page, folder);
+    await (await treeRow(page, `${folder}/${name}.canvas.html`)).click();
+    const box = page.locator(".editor-canvas .canvas-box");
+    await expect(box.locator(":scope > li")).toHaveCount(layers.length);
+    await canvasPanels(page);
+    const shown = async (picture: Promise<Buffer>) =>
+      (await sample(await picture, points)).map(([red, , blue]) => (red > 150 && blue < 100 ? "ball" : "sky"));
+    const both = ["ball", "ball", "sky"];
+    await expect.poll(() => shown(box.screenshot()), { message: `${name} on the canvas` }).toEqual(both);
+    const small = page.locator(".canvas-navigator-picture");
+    await expect.poll(() => shown(small.screenshot()), { message: `${name} in the Navigator` }).toEqual(both);
+  }
+});
+
 test("Film uses a smaller backdrop during a layer drag and restores detail at the new position", async ({
   page,
   request,

@@ -90,21 +90,21 @@ export interface LutStage {
 
 let serial = 0;
 
-// A copy draws only the SVG masks and, behind a backdrop filter, the filters
-// inside it, and an id the page holds twice names the first: each copy's take
-// ids of their own, and what names them follows. A style set through the DOM
-// is written back by the browser in double quotes, so either quote, or none,
-// names one.
+// A copy draws only the SVG masks and gradients and, behind a backdrop filter,
+// the filters inside it, and an id the page holds twice names the first: each
+// copy's take ids of their own, and what names them follows. A style set
+// through the DOM is written back by the browser in double quotes, so either
+// quote, or none, names one.
 function ownIds(root: Element): void {
   const renamed = new Map<string, string>();
-  for (const each of root.querySelectorAll("filter[id], mask[id]")) {
+  for (const each of root.querySelectorAll("filter[id], mask[id], linearGradient[id], radialGradient[id]")) {
     if (each.closest("[drawable]") !== root) continue;
     const id = `${each.id}-${++serial}`;
     renamed.set(each.id, id);
     each.id = id;
   }
   if (!renamed.size) return;
-  for (const name of ["style", "filter"]) {
+  for (const name of ["style", "filter", "fill"]) {
     for (const element of root.querySelectorAll(`[${name}*='url(']`)) {
       if (element.closest("[drawable]") !== root) continue;
       const value = element.getAttribute(name) ?? "";

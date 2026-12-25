@@ -141,6 +141,23 @@ describe("sampling the input to an adjustment", () => {
     stage.dispose();
   });
 
+  it("gives a copy's gradients ids of their own, and the shapes they fill follow", async () => {
+    undo = drawingBrowser(false);
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    const root = document.createElement("ol");
+    root.innerHTML = ["linearGradient", "radialGradient"]
+      .map((kind) => `<li><svg><${kind} id="${kind}"></${kind}><path fill="url(#${kind})"/></svg></li>`)
+      .join("");
+    stage.sampler(vi.fn())?.draw(root, 10, 10);
+    for (const svg of root.querySelectorAll("svg")) {
+      const [gradient, path] = svg.children;
+      expect(gradient.id).not.toBe(gradient.localName);
+      expect(path.getAttribute("fill")).toBe(`url('#${gradient.id}')`);
+    }
+    stage.dispose();
+  });
+
   it("reads one pixel at the copy's full size, and none before the copy has painted", async () => {
     undo = drawingBrowser(false);
     const { createLutStage } = await import("../../../web/lib/lutStage.ts");
