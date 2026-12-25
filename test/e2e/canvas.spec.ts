@@ -671,6 +671,45 @@ test("takes edits from the sidebars while the stage loads, and keeps a value hal
   await expect.poll(written).toContain('data-x="37"');
 });
 
+test("brings in the pictures that are quick no brighter than the cover over them while a slow one loads", async ({
+  page,
+  request,
+}) => {
+  const { canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  const slow = Promise.withResolvers<void>();
+  await page.route("**/api/file/still?**side.jpg**", async (route) => {
+    await slow.promise;
+    await route.continue();
+  });
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  // Each frame of the wait: how far the layers are in, and the cover.
+  await page.evaluate(() => {
+    const frames: [number, number][] = [];
+    (window as unknown as { frames: typeof frames }).frames = frames;
+    const opacity = (selector: string) => Number(getComputedStyle(document.querySelector(selector) as Element).opacity);
+    const look = () => {
+      if (document.querySelector(".canvas-stage.is-loading"))
+        frames.push([opacity(".canvas-stage .canvas-side"), opacity(".canvas-stage > .canvas-loading")]);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  try {
+    await openCanvas(page, canvasPath);
+    await expect(stage.locator(".canvas-loading")).toHaveCSS("opacity", "1");
+    await expect(stage).toHaveClass(/is-loading/);
+    const frames = await page.evaluate(() => (window as unknown as { frames: [number, number][] }).frames);
+    expect(frames.at(-1)).toEqual([1, 1]);
+    expect(frames.filter(([layers, cover]) => layers > cover + 0.01)).toEqual([]);
+  } finally {
+    slow.resolve();
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
+  await expect(stage.locator(".canvas-side")).toHaveCSS("opacity", "1");
+});
+
 test("requests a hidden group's text outlines only when the group is shown", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;

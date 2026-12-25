@@ -3,7 +3,8 @@
 // layers and the settings, in the sidebars, take edits throughout.
 //
 // Held from the first moment, it is muted only once the wait shows. Most
-// canvases are in within a few frames, where a mute would be a flicker.
+// canvases are in within a few frames, where a mute would be a flicker. Until
+// one or the other, the stage draws no layer (web/styles/canvas-loading.css).
 import { buildSpinner } from "./dom.ts";
 import { sharpenPicture, softenPicture } from "./focusIn.ts";
 

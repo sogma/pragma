@@ -29,6 +29,16 @@
   cursor: progress;
 }
 
+/* What is in before the cover shows waits, then comes in with it at its
+   pace. Drawn at once, it would stand at full strength and then wash out. */
+.canvas-stage.is-loading:not([aria-busy]) .canvas-side {
+  opacity: 0;
+}
+
+.canvas-stage.is-loading[aria-busy] .canvas-side {
+  transition: opacity 150ms ease;
+}
+
 /* Keep the live layers measurable, but out of the tile's transparent areas. */
 .canvas-viewport:has(> .canvas-loading-tile) > .canvas-side {
   opacity: 0;
