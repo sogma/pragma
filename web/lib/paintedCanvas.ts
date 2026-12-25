@@ -1,6 +1,6 @@
 // A painted image on screen and as a file: the <canvas> a stroke draws into,
 // its thumbnail, its PNG, and the image it starts from.
-import { type AreaShape, outlinesOf } from "../../src/protocol/canvasArea.ts";
+import { type AreaCoverage, type AreaShape, coveredRows, outlinesOf } from "../../src/protocol/canvasArea.ts";
 import { el } from "./dom.ts";
 import {
   boxHeight,
@@ -218,24 +218,69 @@ export async function readPictureFile(file: Blob): Promise<PaintedImage> {
   }
 }
 
+/** Keep the samples on their own grid. The overlay and a stroke on a
+ * rotated or stretched layer each place that grid with their own transform. */
+export function coverageCanvas({ width, height, rows }: AreaCoverage, color?: string): HTMLCanvasElement {
+  const canvas = el("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return canvas;
+  const band = context.createImageData(width, Math.min(height, BAND));
+  for (let top = 0; top < height; top += BAND) {
+    if (top) band.data.fill(0);
+    for (let y = top; y < Math.min(top + BAND, height); y++) {
+      const { offset, values } = rows[y];
+      const start = (y - top) * width + offset;
+      for (let x = 0; x < values.length; x++) band.data[4 * (start + x) + 3] = values[x];
+    }
+    context.putImageData(band, 0, top);
+  }
+  if (color) {
+    context.globalCompositeOperation = "source-in";
+    context.fillStyle = color;
+    context.fillRect(0, 0, width, height);
+  }
+  return canvas;
+}
+
 /** What a stroke may change under a selected area, tile by tile. */
 export function maskOf(area: AreaShape, matrix: Matrix): ((left: number, top: number) => Uint8Array) | undefined {
+  const [a, b, c, d, e, f] = matrix;
+  const coverage = area.kind === "outlines" ? area.coverage : undefined;
+  // A tiny selection can lie entirely between the samples a browser takes
+  // when scaling an image down. Average the cells for unrotated layers.
+  if (coverage && b === 0 && c === 0 && a > 0 && d > 0) {
+    return (left, top) => {
+      const mask = new Uint8Array(TILE * TILE);
+      const box = { x: (left - e) / a, y: (top - f) / d, width: TILE / a, height: TILE / d };
+      coveredRows(area, box, { width: TILE, height: TILE }, (row, shares) => {
+        for (let x = 0; x < TILE; x++) mask[row * TILE + x] = Math.round(shares[x] * 255);
+      });
+      return mask;
+    };
+  }
   const canvas = el("canvas");
   canvas.width = canvas.height = TILE;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return undefined;
+  const bitmap = coverage && coverageCanvas(coverage);
   const shape = new Path2D();
-  for (const outline of outlinesOf(area)) {
-    shape.moveTo(outline[0], outline[1]);
-    for (let i = 2; i < outline.length; i += 2) shape.lineTo(outline[i], outline[i + 1]);
-    shape.closePath();
+  if (!bitmap) {
+    for (const outline of outlinesOf(area)) {
+      shape.moveTo(outline[0], outline[1]);
+      for (let i = 2; i < outline.length; i += 2) shape.lineTo(outline[i], outline[i + 1]);
+      shape.closePath();
+    }
   }
-  const [a, b, c, d, e, f] = matrix;
   return (left, top) => {
     context.resetTransform();
     context.clearRect(0, 0, TILE, TILE);
     context.setTransform(a, b, c, d, e - left, f - top);
-    context.fill(shape);
+    if (bitmap && coverage) {
+      const { x, y, width, height } = coverage.box;
+      context.drawImage(bitmap, x, y, width, height);
+    } else context.fill(shape);
     const { data } = context.getImageData(0, 0, TILE, TILE);
     return Uint8Array.from({ length: TILE * TILE }, (_, i) => data[i * 4 + 3]);
   };

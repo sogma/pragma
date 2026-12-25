@@ -1,9 +1,10 @@
 // The area selected on a canvas, made of what each press added or took away.
 // Every join draws all the parts again from their own shapes: joined from the
 // outline of the last join, an edge would wear a little more each time. Undo
-// keeps the parts too, which stay small where pixels wouldn't.
+// keeps the parts too, including each soft stroke's own coverage.
 import {
   type AreaBox,
+  type AreaCoverage,
   type AreaPoint,
   type AreaShape,
   areaBox,
@@ -12,7 +13,7 @@ import {
   outlinesOf,
 } from "../../src/protocol/canvasArea.ts";
 import type { LayerSpot } from "../core/canvasLayerTree.ts";
-import { traceCover } from "./areaOutline.ts";
+import { SOFT_SIDE, softArea, traceCover } from "./areaOutline.ts";
 
 /** Where the wand was pressed, and the layer it read there. */
 export interface LayerPress extends AreaPoint {
@@ -75,22 +76,26 @@ const touch = (one: AreaBox, other: AreaBox) =>
   one.y <= other.y + other.height &&
   other.y <= one.y + one.height;
 
+const soft = (shape: AreaShape) => shape.kind === "outlines" && shape.coverage !== undefined;
+
 /** `area` with `part` added or taken away; undefined once nothing is left. */
 export function joined(area: SelectedArea | undefined, part: AreaPart): SelectedArea | undefined {
   if (!area) return part.takes ? undefined : { parts: [part], shape: part.shape };
   if (!touch(wholeBox(areaBox(area.shape)), wholeBox(areaBox(part.shape)))) {
     if (part.takes) return area;
-    const outlines = [...outlinesOf(area.shape), ...outlinesOf(part.shape)];
-    return { parts: [...area.parts, part], shape: { kind: "outlines", outlines } };
+    if (!soft(area.shape) && !soft(part.shape)) {
+      const outlines = [...outlinesOf(area.shape), ...outlinesOf(part.shape)];
+      return { parts: [...area.parts, part], shape: { kind: "outlines", outlines } };
+    }
   }
-  return selectionOf([...area.parts, part]);
+  return selectionOf([...area.parts, part], area.shape.kind === "outlines" ? area.shape.coverage : undefined);
 }
 
 /** What the parts make together, joined in turn. */
-export function selectionOf(parts: readonly AreaPart[]): SelectedArea | undefined {
+export function selectionOf(parts: readonly AreaPart[], previous?: AreaCoverage): SelectedArea | undefined {
   if (parts.length < 2) return parts.length ? { parts, shape: parts[0].shape } : undefined;
-  const outlines = joinedOutlines(parts);
-  return outlines.length ? { parts, shape: { kind: "outlines", outlines } } : undefined;
+  const shape = joinedShape(parts, previous);
+  return shape && { parts, shape };
 }
 
 export function movedSelection(area: SelectedArea, by: AreaPoint): SelectedArea {
@@ -109,7 +114,8 @@ function wholeBox({ x, y, width, height }: AreaBox): AreaBox {
   return { x: left, y: top, width: Math.ceil(x + width) - left, height: Math.ceil(y + height) - top };
 }
 
-function joinedOutlines(parts: readonly AreaPart[]) {
+function joinedShape(parts: readonly AreaPart[], previous?: AreaCoverage): AreaShape | undefined {
+  const faded = parts.some(({ shape }) => soft(shape));
   const boxes = parts.map(({ shape }) => wholeBox(areaBox(shape)));
   const added = boxes.filter((_, i) => !parts[i].takes);
   const left = Math.min(...added.map(({ x }) => x));
@@ -119,12 +125,16 @@ function joinedOutlines(parts: readonly AreaPart[]) {
   // Aim for four samples across the smallest brush without exceeding the
   // join's budget. Whole subdivisions keep pixel-aligned edges on the grid.
   const smallest = parts.reduce((size, part) => Math.min(size, part.brushSize ?? size), 4);
-  const budget = Math.sqrt(MOST_CELLS / (across * down));
+  const budget = Math.min(
+    Math.sqrt(MOST_CELLS / (across * down)),
+    faded ? SOFT_SIDE / Math.max(across, down) : Infinity,
+  );
   const cell = budget < 1 ? Math.ceil(1 / budget) : 1 / Math.min(Math.ceil(4 / smallest), Math.floor(budget));
   const width = Math.ceil(across / cell);
   const height = Math.ceil(down / cell);
   const cover = new Uint8Array(width * height);
   parts.forEach(({ shape, takes }, i) => {
+    const blend = soft(shape);
     // The cells its own box reaches into, so a small part of a large area
     // costs little.
     const from = {
@@ -151,15 +161,30 @@ function joinedOutlines(parts: readonly AreaPart[]) {
         if (share === 0) continue;
         // Most pixels are wholly in, and need no sum.
         if (share === 1) cover[start + x] = whole;
-        else {
+        else if (blend) {
+          const old = cover[start + x];
+          cover[start + x] = Math.round(old + (whole - old) * share);
+        } else {
           const now = cover[start + x] + share * by;
           cover[start + x] = now <= 0 ? 0 : now >= 255 ? 255 : Math.round(now);
         }
       }
     });
   });
+  if (faded) {
+    return softArea(
+      {
+        box: { x: left, y: top, width: width * cell, height: height * cell },
+        width,
+        height,
+        alpha: cover,
+      },
+      previous,
+    );
+  }
   const outlines = traceCover(cover, width, height, speckOf(parts) / (cell * cell));
-  if (cell === 1 && left === 0 && top === 0) return outlines;
+  if (!outlines.length) return undefined;
+  if (cell === 1 && left === 0 && top === 0) return { kind: "outlines", outlines };
   const placed = (at: number, i: number) => Math.round((at * cell + (i % 2 ? top : left)) * 100) / 100;
-  return outlines.map((outline) => outline.map(placed));
+  return { kind: "outlines", outlines: outlines.map((outline) => outline.map(placed)) };
 }

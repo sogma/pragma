@@ -80,6 +80,8 @@ export interface CanvasArea {
   busy(): boolean;
   /** The Lasso draws straight sides, or would from the next press. */
   straight(): boolean;
+  /** The mode locked at press, or the one a new brush stroke would use. */
+  brushMode(): SelectionBrushSettings["mode"];
   /** What the pointer does next, for the status bar; undefined where that is
    * the picked tool's plain use. `alt` is that key's name. */
   hint(alt: string): string | undefined;
@@ -177,6 +179,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   }
 
   function brushMode(): AreaStroke["mode"] {
+    if (drawing?.tool === "selectionBrush") return drawing.mode;
     if (keys.alt) return "subtract";
     if (keys.shift) return "add";
     return deps.brush()?.mode ?? "add";
@@ -252,7 +255,8 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   function redraw(): void {
     const shown = shownArea();
     const brush = deps.brush();
-    const tint = brush && shown ? outlinesPath(outlinesOf(shown), (at) => at) : "";
+    const coverage = shown?.kind === "outlines" ? shown.coverage : undefined;
+    const tint = brush && coverage ? coverage : brush && shown ? outlinesPath(outlinesOf(shown), (at) => at) : "";
     overlay.show(tint, brush?.opacity, drawing?.tool === "selectionBrush" ? drawing : undefined);
     const d = brush ? "" : [shown && pathOf(shown), drawnPath()].filter(Boolean).join(" ");
     for (const line of [ground, ants]) {
@@ -310,7 +314,10 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     const done = drawing;
     drawing = undefined;
     pressed = undefined;
-    const shape = done.tool === "selectionBrush" ? brushArea(done.trail, done.size, deps.bounds()) : drawnShape(done);
+    const shape =
+      done.tool === "selectionBrush"
+        ? brushArea(done.trail, done.size, deps.bounds(), done.hardness)
+        : drawnShape(done);
     // A click that draws nothing deselects, unless it was to add or take away.
     if (done.mode === "new") keep(shape && onePart(shape));
     else if (!shape) keep(area);
@@ -431,7 +438,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     spent.alt &&= alt;
     bend();
     if (drawing?.tool === "rectangle" || drawing?.tool === "ellipse") follow();
-    if (!drawing && !deps.waiting()) return;
+    if (!drawing && !deps.waiting() && !deps.brush()) return;
     placeSign();
     deps.changed();
   }
@@ -452,6 +459,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
         pointerId: event.pointerId,
         mode: brushMode(),
         size: brush.size,
+        hardness: brush.hardness,
         trail: [point],
       };
     } else if (drawing) corner(point);
@@ -641,6 +649,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   redraw();
   return {
     element,
+    brushMode,
     current: () => area?.shape,
     selected: () => area,
     set,

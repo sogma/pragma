@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { type AreaShape, areaBox, coveredRows, outlinesOf } from "../../../src/protocol/canvasArea.ts";
-import { joined, onePart } from "../../../web/lib/areaParts.ts";
+import { joined, movedSelection, onePart } from "../../../web/lib/areaParts.ts";
 import { brushArea } from "../../../web/lib/brushArea.ts";
+import { contentSample } from "../../../web/lib/contentFillPixels.ts";
+import { TILE } from "../../../web/lib/paint.ts";
+import { maskOf } from "../../../web/lib/paintedCanvas.ts";
 
 const at = (x: number, y: number) => ({ x, y });
 
@@ -21,6 +24,58 @@ function share(shape: AreaShape, x: number, y: number): number {
 }
 
 describe("a round selection brush", () => {
+  it("fades smoothly outside the hard core and keeps a crossing at its strongest pass", () => {
+    const a = at(20.5, 40.5);
+    const b = at(80.5, 40.5);
+    const soft = stroke([a, b], 40, undefined, 0);
+    const firm = stroke([a, b], 40, undefined, 50);
+    expect(stroke([a, b, a, b], 40, undefined, 0)).toEqual(soft);
+    expect(share(soft, 50, 40)).toBe(1);
+    expect(share(soft, 50, 45)).toBeCloseTo(0.844, 2);
+    expect(share(soft, 50, 50)).toBeCloseTo(0.5, 2);
+    expect(share(soft, 50, 55)).toBeCloseTo(0.156, 2);
+    expect(share(firm, 50, 50)).toBe(1);
+    expect(share(firm, 50, 55)).toBeCloseTo(0.5, 2);
+    expect(share(firm, 50, 60)).toBe(0);
+    expect(share(firm, 5, 40)).toBeCloseTo(0.5, 2);
+  });
+
+  it("keeps a soft subtraction after a move, a worker copy and an addition elsewhere", () => {
+    const sheet = onePart({ kind: "rectangle", x: 0, y: 0, width: 40, height: 40 });
+    const tap = stroke([at(20.5, 20.5)], 40, { width: 40, height: 40 }, 0);
+    const cut = joined(sheet, { shape: tap, takes: true });
+    if (!cut) throw new Error("Expected a soft cut");
+    const next = joined(cut, { shape: stroke([at(90, 90)], 10) });
+    if (!next) throw new Error("Expected the extra tap");
+    const moved = structuredClone(movedSelection(next, at(5, 20))).shape;
+    expect(share(moved, 25, 40)).toBe(0);
+    expect(share(moved, 35, 40)).toBeCloseTo(0.5, 2);
+    expect(share(moved, 95, 110)).toBe(1);
+    const taken = joined(next, { shape: stroke([at(90, 90)], 20), takes: true });
+    expect(taken?.shape && areaBox(taken.shape)).toEqual(areaBox(sheet.shape));
+    expect(joined(cut, { shape: sheet.shape, takes: true })).toBeUndefined();
+  });
+
+  it("doesn't change a hard seam when a soft stroke joins it", () => {
+    const half = (x: number): AreaShape => ({ kind: "rectangle", x, y: 0, width: 3.5, height: 10 });
+    const base = joined(onePart(half(0)), { shape: half(3.5) });
+    const area = joined(base, { shape: stroke([at(40, 40)], 16, undefined, 20) });
+    if (!area) throw new Error("Expected both parts");
+    expect(share(area.shape, 3, 5)).toBe(1);
+    expect(share(area.shape, 46, 40)).toBeGreaterThan(0);
+  });
+
+  it("keeps the same fine coverage for paint, masks and a local fill", () => {
+    const tap = stroke([at(12, 12)], 1, undefined, 0);
+    const mask = maskOf(tap, [1, 0, 0, 1, 0, 0])?.(0, 0);
+    const sample = contentSample(tap, TILE, TILE);
+    expect(mask).toEqual(sample.mask);
+    expect(sample.mask[11 * TILE + 11]).toBeGreaterThan(0);
+    expect(sample.mask[11 * TILE + 11]).toBeLessThan(30);
+    const smaller = maskOf(tap, [0.5, 0, 0, 0.5, 1, 2])?.(0, 0);
+    expect(smaller?.[8 * TILE + 7]).toBeCloseTo(sample.mask[12 * TILE + 12] / 4, 0);
+  });
+
   it("leaves nothing for an empty gesture or a brush with no size", () => {
     expect(brushArea([], 5)).toBeUndefined();
     expect(brushArea([at(5, 5)], 0)).toBeUndefined();

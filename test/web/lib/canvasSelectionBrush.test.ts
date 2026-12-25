@@ -6,6 +6,11 @@ import { must } from "../../../web/lib/dom.ts";
 import { readSelectionBrush, SELECTION_BRUSH_DEFAULTS } from "../../../web/lib/selectionBrushSettings.ts";
 import { memorySetting } from "../support/editorLayout.ts";
 
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 describe("the Selection brush", () => {
   it("has its own tool, available even on a canvas that can't add layers", () => {
     const tool = CANVAS_TOOLS.find((entry) => entry.tool === "selectionBrush");
@@ -15,16 +20,17 @@ describe("the Selection brush", () => {
   });
 
   it("keeps valid settings independently and never hides the overlay", () => {
-    const kept = { size: 1000, opacity: 1, mode: "subtract" };
+    const kept = { size: 1000, hardness: 0, opacity: 1, mode: "subtract" };
     expect(readSelectionBrush(JSON.stringify(kept))).toEqual(kept);
     expect(readSelectionBrush(null)).toEqual(SELECTION_BRUSH_DEFAULTS);
     expect(readSelectionBrush("{")).toEqual(SELECTION_BRUSH_DEFAULTS);
-    expect(readSelectionBrush('{"mode":"paint","size":1.8,"opacity":0}')).toEqual({
+    expect(readSelectionBrush('{"mode":"paint","size":1.8,"hardness":100.1,"opacity":0}')).toEqual({
       ...SELECTION_BRUSH_DEFAULTS,
       size: 2,
     });
-    expect(readSelectionBrush('{"mode":"subtract","size":1001,"opacity":"50"}')).toEqual({
+    expect(readSelectionBrush('{"mode":"subtract","size":1001,"hardness":42.7,"opacity":"50"}')).toEqual({
       ...SELECTION_BRUSH_DEFAULTS,
+      hardness: 43,
       mode: "subtract",
     });
   });
@@ -34,12 +40,24 @@ describe("the Selection brush", () => {
     const preview = vi.fn();
     const panel = createSelectionBrushPanel(setting, preview);
     const size = must<HTMLInputElement>('input[aria-label="Size"]', panel.element);
-    const mode = must('[aria-label="Selection mode"]', panel.element);
+    const look = must(".canvas-brush-look", panel.element);
+    expect(look.querySelector("canvas.canvas-brush-stroke")).not.toBeNull();
+    expect(look.querySelector(".canvas-text-swatch")).toBeNull();
+    const mode = must('[aria-label="Selection mode"]', look);
     const [add, subtract] = mode.querySelectorAll("button");
+    expect([add, subtract].map((button) => button.getAttribute("aria-label"))).toEqual(["Add", "Subtract"]);
+    const fields = panel.element.querySelectorAll(".canvas-brush-numbers .number-box input");
+    expect([...fields].map((field) => field.getAttribute("aria-label"))).toEqual([
+      "Size",
+      "Hardness",
+      "Overlay opacity",
+    ]);
+    expect(panel.element.querySelector('input[type="range"]')).toBeNull();
     expect(add.getAttribute("aria-pressed")).toBe("true");
     subtract.click();
+    expect(add.getAttribute("aria-pressed")).toBe("false");
     expect(subtract.getAttribute("aria-pressed")).toBe("true");
-    const kept = { size: 40, mode: "subtract", opacity: 45 };
+    const kept = { size: 40, mode: "subtract", hardness: 100, opacity: 45 };
     expect(setting.get()).toEqual(kept);
     for (const key of ["Escape", "Enter"]) {
       size.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
@@ -62,27 +80,38 @@ describe("the Selection brush", () => {
     panel.element.remove();
     expect(setting.get()).toEqual({ ...kept, size: 49 });
     expect(preview).toHaveBeenLastCalledWith(undefined);
+    mark.dispatchEvent(new MouseEvent("dblclick"));
+    expect(setting.get()).toEqual(kept);
     panel.dispose();
   });
 
-  it("previews overlay opacity, applies it once, and follows changes from other panes until disposal", () => {
+  it.each([
+    ["hardness", "Hardness"],
+    ["opacity", "Overlay opacity"],
+  ] as const)("previews %s until Escape or Enter and follows other panes until disposal", (name, label) => {
     const setting = memorySetting(SELECTION_BRUSH_DEFAULTS);
     const preview = vi.fn();
     const panel = createSelectionBrushPanel(setting, preview);
-    const opacity = must<HTMLInputElement>('input[type="range"][aria-label="Overlay opacity"]', panel.element);
-    opacity.value = "75";
-    opacity.dispatchEvent(new Event("input"));
-    expect(preview).toHaveBeenLastCalledWith({ ...SELECTION_BRUSH_DEFAULTS, opacity: 75 });
-    expect(setting.get().opacity).toBe(45);
-    opacity.dispatchEvent(new Event("change"));
-    expect(setting.get().opacity).toBe(75);
-    expect(preview).toHaveBeenLastCalledWith(undefined);
-    opacity.dispatchEvent(new MouseEvent("dblclick"));
+    const input = must<HTMLInputElement>(`input[aria-label="${label}"]`, panel.element);
+    const initial = SELECTION_BRUSH_DEFAULTS[name];
+    const changed = { ...SELECTION_BRUSH_DEFAULTS, [name]: initial - 10 };
+    expect(input.value).toBe(`${initial}%`);
+    for (const key of ["Escape", "Enter"]) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true }));
+      expect(input.value).toBe(`${changed[name]}%`);
+      expect(preview).toHaveBeenLastCalledWith(changed);
+      expect(setting.get()[name]).toBe(initial);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key }));
+      expect(preview).toHaveBeenLastCalledWith(undefined);
+      expect(setting.get()).toEqual(key === "Escape" ? SELECTION_BRUSH_DEFAULTS : changed);
+      expect(input.value).toBe(`${setting.get()[name]}%`);
+    }
+    must(`.field-mark[data-tooltip="${label}"]`, panel.element).dispatchEvent(new MouseEvent("dblclick"));
     expect(setting.get()).toEqual(SELECTION_BRUSH_DEFAULTS);
-    setting.set({ ...SELECTION_BRUSH_DEFAULTS, opacity: 10 });
-    expect(opacity.value).toBe("10");
+    setting.set({ ...SELECTION_BRUSH_DEFAULTS, [name]: 10 });
+    expect(input.value).toBe("10%");
     panel.dispose();
     setting.set(SELECTION_BRUSH_DEFAULTS);
-    expect(opacity.value).toBe("10");
+    expect(input.value).toBe("10%");
   });
 });

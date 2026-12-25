@@ -1268,6 +1268,7 @@ export function createCanvasPane(
     waiting: waitingTool,
     brush: () => (tools.tool === "selectionBrush" ? selectionBrush() : undefined),
     changed() {
+      drawSelectionMode();
       drawReadout();
       fill.update();
       toolColumn.straighten(area.straight());
@@ -5049,9 +5050,16 @@ export function createCanvasPane(
   wandPart.append(wandToggle, wand.element);
   const selectionBrushPart = el("div", "canvas-selection-brush-section");
   const selectionBrushToggle = sectionToggle(el("span", "section-label", "Selection brush"), "selectionBrush");
+  function drawSelectionMode(): void {
+    if (tools.tool !== "selectionBrush") return;
+    const mode = area.brushMode();
+    stage.classList.toggle("is-subtracting", mode === "subtract");
+    selectionBrushPanel.showMode(mode);
+  }
   function showSelectionBrush(tried?: SelectionBrushSettings): void {
     selectionBrushTried = tried;
     if (tools.tool !== "selectionBrush") return;
+    drawSelectionMode();
     area.redraw();
     drawRing();
     drawReadout();
@@ -5127,6 +5135,7 @@ export function createCanvasPane(
     else if (!wandPart.parentNode) settings.before(wandPart);
     if (!parsed || tool !== "selectionBrush") selectionBrushPart.remove();
     else if (!selectionBrushPart.parentNode) settings.before(selectionBrushPart);
+    drawSelectionMode();
     if (!parsed || tool !== "pen" || tools.pen !== "freeform") penPart.remove();
     else if (!penPart.parentNode) settings.before(penPart);
     showSmoothing();

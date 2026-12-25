@@ -1,5 +1,5 @@
 // The outlines of an area given as how much of each pixel it covers, 0 to 255.
-import type { AreaOutline } from "../../src/protocol/canvasArea.ts";
+import type { AreaBox, AreaCoverage, AreaOutline, AreaShape } from "../../src/protocol/canvasArea.ts";
 
 // How far a point may lie from the line that leaves it out, in pixels.
 const SLACK = 0.35;
@@ -40,6 +40,69 @@ const EXIT = Int8Array.from(
 const BENDS = Uint8Array.from({ length: 16 }, (_, code) => Number([1, 2, 4, 7, 8, 11, 13, 14].includes(code)));
 
 const isWhole = (share: number) => share === 0 || share === 255;
+
+// Even a very thin selection must fit the browser's drawing surface.
+export const SOFT_SIDE = 16_384;
+
+export function softArea(
+  { box, width, height, alpha }: { box: AreaBox; width: number; height: number; alpha: Uint8Array },
+  previous?: AreaCoverage,
+): AreaShape | undefined {
+  // Keep a faint remainder selectable even if nothing reaches half strength.
+  const trace = (values: Uint8Array) => traceCover(values, width, height).filter((line) => line.length >= 6);
+  let outlines = trace(alpha);
+  if (!outlines.length) {
+    if (!alpha.some(Boolean)) return undefined;
+    outlines = trace(alpha.map((value) => (value ? 255 : 0)));
+    if (!outlines.length) return undefined;
+  }
+  for (const line of outlines) {
+    for (let i = 0; i < line.length; i += 2) {
+      line[i] = box.x + (line[i] * box.width) / width;
+      line[i + 1] = box.y + (line[i + 1] * box.height) / height;
+    }
+  }
+  // Undo keeps the selection after every press. Share untouched pixels
+  // between steps and drop the empty margins of a long diagonal stroke.
+  const dx = box.width / width;
+  const dy = box.height / height;
+  const rows: { offset: number; values: Uint8Array }[] = [];
+  let left = width;
+  let right = 0;
+  let top = height;
+  let bottom = 0;
+  const shift = previous ? (box.y - previous.box.y) / dy : 0;
+  for (let y = 0; y < height; y++) {
+    const start = y * width;
+    let a = 0;
+    let b = width;
+    while (a < b && !alpha[start + a]) a++;
+    while (b > a && !alpha[start + b - 1]) b--;
+    if (a < b) {
+      left = Math.min(left, a);
+      right = Math.max(right, b);
+      top = Math.min(top, y);
+      bottom = y + 1;
+    }
+    const prior = previous?.rows[y + shift]?.values ?? rows[y - 1]?.values;
+    const values = prior && matches(prior, alpha, start + a, b - a) ? prior : alpha.slice(start + a, start + b);
+    rows.push({ offset: a, values });
+  }
+  for (const row of rows) row.offset -= left;
+  const coverage = {
+    width: right - left,
+    height: bottom - top,
+    box: { x: box.x + left * dx, y: box.y + top * dy, width: (right - left) * dx, height: (bottom - top) * dy },
+    rows: rows.slice(top, bottom),
+  };
+  return { kind: "outlines", outlines, coverage };
+}
+
+function matches(row: Uint8Array, alpha: Uint8Array, start: number, length: number): boolean {
+  if (row.length !== length) return false;
+  for (let i = 0; i < length; i++) if (row[i] !== alpha[start + i]) return false;
+  return true;
+}
 
 /** The outlines at half coverage of a cover of `width` by `height` pixels, in
  * those pixels, one around a hole running the other way. One around less than

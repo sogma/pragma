@@ -37,6 +37,7 @@
   --canvas-mark-shade: rgba(0, 0, 0, 0.8);
   /* What a layer's mask hides, tinted on the canvas, and the slash over the thumbnail of a mask that is off. */
   --canvas-mask-tint: #ff2a55;
+  --canvas-selection-subtract: #00b8d9;
   --canvas-mask-slash: #d3122f;
   /* A color scope (lib/colorScopes.ts): its traces add up as light does, which only a dark ground shows. */
   --color-scope-ground: #101111;

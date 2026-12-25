@@ -409,11 +409,14 @@ export function createCanvasFill(
     const { replaces } = asked;
     const last = replaces !== undefined && view.has(replaces) ? view.find({ id: replaces, at: [0] }) : undefined;
     const above = last ? [...last.slice(0, -1), last[last.length - 1] + 1] : [...view.find(asked.above)];
+    // The model takes a binary mask. Send the half-strength outline and
+    // keep the full coverage locally for undo and for another tool.
+    const area = movedArea(asked.area, by);
     const made = await request(
       {
         path: target,
         revision,
-        area: movedArea(asked.area, by),
+        area: area.kind === "outlines" ? { kind: area.kind, outlines: area.outlines } : area,
         above,
         prompt: asked.prompt,
         ...(asked.model && { model: asked.model }),

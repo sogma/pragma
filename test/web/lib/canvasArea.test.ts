@@ -97,8 +97,10 @@ describe("the Selection brush", () => {
     expect(area.current()).toBeUndefined();
     brush.size = 30;
     key("keydown", "Alt", ALT);
+    expect(area.brushMode()).toBe("add");
     expect(area.hint("Alt")).toBe("Adding to the selection");
     lift(70, 25, ALT);
+    expect(area.brushMode()).toBe("subtract");
     expect(area.size()).toEqual({ width: 50, height: 10 });
     expect(area.hint("Alt")).toBe("Subtracting from the selection");
     expect(kept).toHaveBeenCalledExactlyOnceWith(undefined);

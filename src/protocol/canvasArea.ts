@@ -14,14 +14,24 @@ export interface AreaBox extends AreaPoint {
 /** An outline's corners, the x and y of each in turn. */
 export type AreaOutline = number[];
 
+/** A soft selection's full extent and coverage. The outline alone describes
+ * only the edge at half strength. */
+export interface AreaCoverage {
+  box: AreaBox;
+  width: number;
+  height: number;
+  rows: readonly { offset: number; values: Uint8Array }[];
+}
+
 export type AreaShape =
   | ({ kind: "rectangle" | "ellipse" } & AreaBox)
   | { kind: "polygon"; points: AreaPoint[] }
   /** Closed outlines, one around a hole running the other way. */
-  | { kind: "outlines"; outlines: AreaOutline[] };
+  | { kind: "outlines"; outlines: AreaOutline[]; coverage?: AreaCoverage };
 
 /** The smallest box the area fits in. */
 export function areaBox(shape: AreaShape): AreaBox {
+  if (shape.kind === "outlines" && shape.coverage) return shape.coverage.box;
   if (shape.kind === "rectangle" || shape.kind === "ellipse") {
     return { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
   }
@@ -44,7 +54,10 @@ export function movedArea(shape: AreaShape, by: AreaPoint): AreaShape {
   }
   if (shape.kind === "outlines") {
     const outlines = shape.outlines.map((outline) => outline.map((at, i) => at + (i % 2 ? by.y : by.x)));
-    return { ...shape, outlines };
+    const { coverage } = shape;
+    if (!coverage) return { ...shape, outlines };
+    const box = { ...coverage.box, x: coverage.box.x + by.x, y: coverage.box.y + by.y };
+    return { kind: "outlines", outlines, coverage: { ...coverage, box } };
   }
   return { ...shape, x: shape.x + by.x, y: shape.y + by.y };
 }
@@ -82,6 +95,10 @@ export function coveredRows(
   { width, height }: { width: number; height: number },
   visit: (row: number, shares: Float64Array) => void,
 ): void {
+  if (shape.kind === "outlines" && shape.coverage) {
+    softRows(shape.coverage, box, width, height, visit);
+    return;
+  }
   const across = width / box.width;
   const down = height / box.height;
   const outlines = outlinesOf(shape);
@@ -123,6 +140,53 @@ export function coveredRows(
       }
       visit(row, shares);
     }
+  }
+}
+
+// Average the overlap with each source cell. A fine brush may have several
+// samples inside one destination pixel, all away from its center.
+function softRows(
+  { box: from, width, height, rows }: AreaCoverage,
+  box: AreaBox,
+  across: number,
+  down: number,
+  visit: (row: number, shares: Float64Array) => void,
+): void {
+  const dx = (from.width * across) / (width * box.width);
+  const dy = (from.height * down) / (height * box.height);
+  const left = ((from.x - box.x) * across) / box.width;
+  const top = ((from.y - box.y) * down) / box.height;
+  if (left >= across || left + width * dx <= 0) return;
+  const shares = new Float64Array(across);
+  const bottom = Math.min(down, Math.ceil(top + height * dy));
+  for (let row = Math.max(0, Math.floor(top)); row < bottom; row++) {
+    shares.fill(0);
+    if (dx === 1 && dy === 1 && Number.isInteger(left) && Number.isInteger(top)) {
+      const { offset, values } = rows[row - top];
+      const start = left + offset;
+      const stop = Math.min(across - start, values.length);
+      for (let x = Math.max(0, -start); x < stop; x++) shares[start + x] = values[x] / 255;
+      visit(row, shares);
+      continue;
+    }
+    const end = Math.min(height, Math.ceil((row + 1 - top) / dy));
+    for (let y = Math.max(0, Math.floor((row - top) / dy)); y < end; y++) {
+      const low = top + y * dy;
+      const weight = (Math.min(row + 1, low + dy) - Math.max(row, low)) / 255;
+      const { offset, values } = rows[y];
+      const first = Math.max(0, Math.floor(-left / dx) - offset);
+      const last = Math.min(values.length, Math.ceil((across - left) / dx) - offset);
+      for (let x = first; x < last; x++) {
+        const value = values[x];
+        if (!value) continue;
+        const start = left + (x + offset) * dx;
+        const stop = Math.min(across, start + dx);
+        for (let i = Math.max(0, Math.floor(start)); i < stop; i++) {
+          shares[i] += value * weight * (Math.min(i + 1, stop) - Math.max(i, start));
+        }
+      }
+    }
+    visit(row, shares);
   }
 }
 

@@ -1649,7 +1649,7 @@ test("adds to a Selection brush stroke by a tap and a Marquee, cuts a gap with A
   await expect(page.getByRole("button", { name: "Selection brush tool" })).toHaveAttribute("aria-pressed", "true");
   await expect(controls.getByRole("button", { name: "Add", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(size).toHaveValue("40 px");
-  await expect(controls.getByRole("slider", { name: "Overlay opacity" })).toHaveValue("45");
+  await expect(controls.getByRole("textbox", { name: "Overlay opacity" })).toHaveValue("45%");
   await size.fill("5");
   await size.press("Enter");
   await stage.focus();
@@ -1709,6 +1709,125 @@ test("adds to a Selection brush stroke by a tap and a Marquee, cuts a gap with A
     [yellow, HALF_GREEN_ON_RED, yellow, yellow, BLUE, yellow],
     "the PNG",
   );
+});
+
+test("fades a Selection brush stroke in the overlay, the Content-Aware Fill patch, paint and a mask", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/poster.canvas.html`;
+  const size = { width: 160, height: 120 };
+  await put(root, `${folder}/photo.png`, await solid("#0000ff", size.width, size.height));
+  const layer = { name: "Photo", src: "photo.png", x: 0, y: 0, ...size, opacity: 1 };
+  await put(root, canvasPath, newCanvasHtml({ ...size, layers: [layer] }, canvasPath));
+  await page.addInitScript(() => {
+    const brush = { size: 90, hardness: 100, opacity: 100, color: "#ff0000", pressure: false };
+    localStorage.setItem("pragma:canvas-brush", JSON.stringify(brush));
+  });
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const box = stage.locator(".canvas-box");
+  await stage.focus();
+  await page.keyboard.press("q");
+  const brush = page.locator(".canvas-selection-brush");
+  const hardness = brush.getByRole("textbox", { name: "Hardness" });
+  const stroke = brush.locator(".canvas-brush-stroke");
+  const pink: Rgb = [255, 42, 85];
+  const cyan: Rgb = [0, 184, 217];
+  const ink = () =>
+    stroke.evaluate((canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!data) throw new Error("No brush preview");
+      let sum = 0;
+      let peak = 3;
+      for (let i = 3; i < data.length; i += 4) {
+        sum += data[i];
+        if (data[i] > data[peak]) peak = i;
+      }
+      return { sum, color: [data[peak - 3], data[peak - 2], data[peak - 1]] as const, alpha: data[peak] };
+    });
+  await expect(hardness).toHaveValue("100%");
+  await expect.poll(async () => (await ink()).sum).toBeGreaterThan(0);
+  const hard = await ink();
+  expectNear([hard.color], [pink], "the selection tint in the brush preview");
+  expect(hard.alpha).toBe(115);
+  await hardness.press("Shift+ArrowDown");
+  const tried = await ink();
+  expect(tried.sum).toBeLessThan(hard.sum);
+  await hardness.press("Escape");
+  expect(await ink()).toEqual(hard);
+  await hardness.fill("0");
+  await hardness.press("Enter");
+  await expect(hardness).toHaveValue("0%");
+  expect((await ink()).sum).toBeLessThan(tried.sum);
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  // Across the 40 px stroke, sample its center, halfway to its edge and outside.
+  const column = [60, 49.5, 30].map((y) => [0.5, y / size.height] as const);
+  const tint = async () => sample(await box.screenshot(), column);
+  const tinted: Rgb[] = [[115, 19, 179], [57, 9, 217], BLUE];
+  await page.mouse.move(at.x + at.width / 4, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + (3 * at.width) / 4, at.y + at.height / 2, { steps: 5 });
+  expectNear(await tint(), tinted, "the live stroke");
+  await page.mouse.up();
+  expectNear(await tint(), tinted, "the selection");
+
+  const ring = stage.locator(".canvas-brush-ring");
+  const accent = async (color: Rgb) => {
+    await expect(ring).toHaveCSS("border-color", `rgb(${color.join(", ")})`);
+    expectNear([(await ink()).color], [color], "the brush preview");
+  };
+  for (const [name, key, saved, held] of [
+    ["Subtract", "Shift", cyan, pink],
+    ["Add", "Alt", pink, cyan],
+  ] as const) {
+    const choice = brush.getByRole("button", { name, exact: true });
+    await choice.click();
+    await stage.focus();
+    await page.mouse.move(at.x + (3 * at.width) / 4, at.y + at.height / 2);
+    await expect(ring).toBeVisible();
+    await accent(saved);
+    await page.keyboard.down(key);
+    await accent(held);
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    expectNear(await tint(), tinted, `the selection while holding ${key}`);
+    await page.keyboard.up(key);
+    await accent(saved);
+    expectNear(await tint(), tinted, `the selection with ${name} active`);
+  }
+
+  await page.getByRole("button", { name: "Content-Aware Fill", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(text).toContain('data-name="Content-Aware Fill"');
+  const patch = path.join(root, folder, importedSrc(await text()));
+  const black = { background: "#000000" };
+  const faded: Rgb = [0, 0, 128];
+  const overBlack = await sharp(patch).flatten(black).toBuffer();
+  const inside = [0.5, 0.25].map((y) => [0.5, y] as const);
+  expectNear(await sample(overBlack, inside), [BLUE, faded], "the saved patch");
+
+  await stage.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await page.keyboard.press("b");
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect.poll(text).toContain('data-name="Paint"');
+  expectNear(await asPng(request, canvasPath, column), [[255, 0, 0], [128, 0, 127], BLUE], "the paint");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(written);
+  await page.getByRole("button", { name: "Add mask" }).click();
+  await expect.poll(text).toContain("data-mask=");
+  const png = await (await request.get(pictureUrl(canvasPath))).body();
+  expectNear(await sample(await sharp(png).flatten(black).toBuffer(), column), [BLUE, faded, [0, 0, 0]], "the mask");
 });
 
 test("previews a Content-Aware Fill and saves only the brushed patch above the linked photo in one undo step", async ({

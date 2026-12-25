@@ -30,8 +30,7 @@
   display: none;
 }
 
-/* The Brush's and the Eraser's section in a canvas's Controls tab
-   (web/lib/canvasBrush.ts), over the layer's settings. */
+/* The brush tools share the section above the layer's settings. */
 .canvas-brush[hidden],
 .canvas-brush-look > .canvas-text-swatch[hidden] {
   display: none;
@@ -48,10 +47,13 @@
   display: flex;
 }
 
-.canvas-brush-look > .canvas-text-swatch {
+.canvas-brush-look > :is(.canvas-text-swatch, .segmented) {
   position: absolute;
   top: 8px;
   right: 8px;
+}
+
+.canvas-brush-look > .canvas-text-swatch {
   width: 24px;
   height: 24px;
 }
@@ -83,9 +85,26 @@
   flex-basis: 98px;
 }
 
-.canvas-selection-brush .segmented,
-.canvas-selection-brush .segmented-option {
-  flex: 1 0 auto;
+.canvas-stage[data-tool="selectionBrush"] > :is(.canvas-brush-ring, .canvas-area),
+.canvas-selection-brush {
+  --canvas-mark-ink: var(--canvas-mask-tint);
+}
+
+.canvas-stage[data-tool="selectionBrush"].is-subtracting > :is(.canvas-brush-ring, .canvas-area),
+.canvas-selection-brush.is-subtracting {
+  --canvas-mark-ink: var(--canvas-selection-subtract);
+}
+
+.canvas-selection-brush .canvas-brush-stroke {
+  color: var(--canvas-mark-ink);
+}
+
+.canvas-selection-add {
+  --segmented-icon: var(--icon-plus);
+}
+
+.canvas-selection-subtract {
+  --segmented-icon: var(--icon-minus);
 }
 
 .canvas-brush-pressure,

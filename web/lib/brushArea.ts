@@ -1,5 +1,5 @@
 import { type AreaPoint, type AreaShape, outlinesOf } from "../../src/protocol/canvasArea.ts";
-import { traceCover } from "./areaOutline.ts";
+import { SOFT_SIDE, softArea, traceCover } from "./areaOutline.ts";
 
 // A long, thin gesture can exceed the side limit without reaching the cell limit.
 const MOST_CELLS = 12_000_000;
@@ -10,6 +10,7 @@ export function brushArea(
   points: readonly AreaPoint[],
   size: number,
   bounds?: { width: number; height: number },
+  hardness = 100,
 ): AreaShape | undefined {
   if (!points.length || size <= 0 || !Number.isFinite(size)) return undefined;
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -23,7 +24,7 @@ export function brushArea(
   const half = size / 2;
   const fits =
     !bounds || (left >= half && top >= half && right + half <= bounds.width && bottom + half <= bounds.height);
-  if (fits && left === right && top === bottom) {
+  if (hardness === 100 && fits && left === right && top === bottom) {
     return { kind: "ellipse", x: left - half, y: top - half, width: size, height: size };
   }
   left = Math.max(bounds ? 0 : -Infinity, Math.floor(left - half));
@@ -38,11 +39,11 @@ export function brushArea(
   const cell = Math.max(
     1 / Math.ceil(8 / size),
     Math.sqrt((across * down) / MOST_CELLS),
-    Math.max(across, down) / LONGEST_SIDE,
+    Math.max(across, down) / (hardness < 100 ? SOFT_SIDE : LONGEST_SIDE),
   );
   // A straight stroke narrower than two cells would widen at this scale.
   // Move each half of the circle to the end it faces to keep its true width.
-  if (fits && points.length === 2 && cell > half) {
+  if (hardness === 100 && fits && points.length === 2 && cell > half) {
     const [a, b] = points;
     const [outline] = outlinesOf({ kind: "ellipse", x: -half, y: -half, width: size, height: size });
     for (let i = 0; i < outline.length; i += 2) {
@@ -58,11 +59,14 @@ export function brushArea(
   const cover = new Uint8Array(width * height);
   const local = ({ x, y }: AreaPoint) => ({ x: ((x - left) * width) / across, y: ((y - top) * height) / down });
   let a = local(points[0]);
-  if (points.length === 1) capsule(cover, width, height, radius, a, a);
+  if (points.length === 1) capsule(cover, width, height, radius, hardness, a, a);
   for (let i = 1; i < points.length; i++) {
     const b = local(points[i]);
-    capsule(cover, width, height, radius, a, b);
+    capsule(cover, width, height, radius, hardness, a, b);
     a = b;
+  }
+  if (hardness < 100) {
+    return softArea({ box: { x: left, y: top, width: across, height: down }, width, height, alpha: cover });
   }
   // A sliver at a clipped corner can lose every vertex when simplified.
   const outlines = traceCover(cover, width, height).filter((outline) => outline.length >= 6);
@@ -83,12 +87,22 @@ export function brushArea(
   return { kind: "outlines", outlines };
 }
 
-function capsule(cover: Uint8Array, width: number, height: number, radius: number, from: AreaPoint, to: AreaPoint) {
+function capsule(
+  cover: Uint8Array,
+  width: number,
+  height: number,
+  radius: number,
+  hardness: number,
+  from: AreaPoint,
+  to: AreaPoint,
+) {
   const [a, b] = from.y < to.y ? [from, to] : [to, from];
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   const length = Math.hypot(dx, dy);
   const inverse = length ? 1 / (length * length) : 0;
-  const [outer, inner] = [radius + 0.5, radius - 0.5];
+  const fade = radius * (1 - hardness / 100);
+  const outer = fade < 1 ? radius + 0.5 : radius;
+  const inner = fade < 1 ? radius - 0.5 : radius - fade;
 
   // A horizontal cut meets either the straight side or a round cap.
   // The sign of the radius picks the right or left intersection.
@@ -112,7 +126,7 @@ function capsule(cover: Uint8Array, width: number, height: number, radius: numbe
       solid = Math.max(left, Math.ceil(side(y, -inner)));
       end = Math.min(right, Math.floor(side(y, inner)));
     }
-    // Only a pixel at the edge needs its distance. Crossing a stroke
+    // Only a pixel outside the solid core needs its distance. Crossing a stroke
     // again must leave the same edge, so keep the greater coverage.
     for (let x = left; x < right; x++) {
       if (x === solid && solid < end) {
@@ -124,8 +138,11 @@ function capsule(cover: Uint8Array, width: number, height: number, radius: numbe
       const px = x + 0.5 - a.x;
       const py = y - a.y;
       const t = Math.min(1, Math.max(0, (px * dx + py * dy) * inverse));
-      const distance = Math.hypot(px - t * dx, py - t * dy);
-      cover[start + x] = Math.max(cover[start + x], Math.min(255, Math.round((outer - distance) * 255)));
+      const distance = Math.sqrt((px - t * dx) ** 2 + (py - t * dy) ** 2);
+      if (distance >= outer) continue;
+      const u = Math.min(1, (outer - distance) / (outer - inner));
+      const strength = fade < 1 ? u : u * u * (3 - 2 * u);
+      cover[start + x] = Math.max(cover[start + x], Math.round(strength * 255));
     }
   }
 }

@@ -1,6 +1,5 @@
-// The Brush's and the Eraser's settings in a canvas's Controls tab: a stroke
-// drawn with them, the numbers it follows, and the ring that shows the brush's
-// size over the stage.
+// The Brush, Eraser and Selection brush share a stroke preview, the
+// numbers it follows and the ring over the stage.
 import type { Setting } from "../services/settings.ts";
 import { BRUSH_LIMITS, type BrushSettings, type EraserSettings, pressureShare } from "./brushSettings.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
@@ -39,9 +38,6 @@ export function hexChannels(hex: string): Ink {
   return [value >> 16, (value >> 8) & 255, value & 255];
 }
 
-// What the color takes of the preview's width, with a margin on each side.
-const SWATCH_ROOM = 40;
-
 // Colors closer than this can't be told apart in a soft stroke.
 const NEAR = 75;
 const near = (a: Ink, b: Ink) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) < NEAR;
@@ -52,10 +48,11 @@ const fields = {
   opacity: { label: "Opacity", glyph: "opacity", unit: "%" },
 };
 
-export function createBrushBox(
-  name: keyof typeof fields,
-  actions: Pick<NumberBoxOptions, "preview" | "change" | "cancel">,
-) {
+type BrushField = keyof typeof fields;
+type BrushLook = Pick<BrushSettings, BrushField> & Partial<Pick<BrushSettings, "color" | "pressure">>;
+type BrushActions = Pick<NumberBoxOptions, "preview" | "change" | "cancel" | "reset"> & { label?: string };
+
+function createBrushBox(name: BrushField, actions: BrushActions) {
   const { label, glyph, unit } = fields[name];
   return createNumberBox({
     label,
@@ -67,6 +64,90 @@ export function createBrushBox(
     ...(name === "size" && { drag: (from: number, steps: number) => from * 1.02 ** steps }),
     ...actions,
   });
+}
+
+export function createBrushControls(
+  corner: HTMLElement,
+  settings: () => BrushLook,
+  actions: (name: BrushField) => BrushActions,
+) {
+  const element = el("div", "canvas-brush");
+  const stroke = el("canvas", "canvas-brush-stroke");
+  stroke.setAttribute("aria-hidden", "true");
+  const look = el("div", "canvas-brush-look");
+  look.append(stroke, corner);
+
+  const box = (name: BrushField) => createBrushBox(name, actions(name));
+  const boxes = { size: box("size"), hardness: box("hardness"), opacity: box("opacity") };
+  const numbers = el("div", "canvas-brush-numbers");
+  numbers.append(boxes.size.element, boxes.hardness.element, boxes.opacity.element);
+
+  element.append(look, numbers);
+
+  function drawStroke(): void {
+    const sharp = window.devicePixelRatio || 1;
+    const width = Math.round(stroke.clientWidth * sharp);
+    const height = Math.round(stroke.clientHeight * sharp);
+    if (!width || !height) return;
+    const context = stroke.getContext("2d");
+    if (!context) return;
+    stroke.width = width;
+    stroke.height = height;
+    const { size, hardness, opacity, color, pressure } = settings();
+    const { color: text, backgroundColor } = getComputedStyle(stroke);
+    const own = color && hexChannels(color);
+    const paint = beginStroke(EMPTY_IMAGE, {
+      erase: false,
+      color: !own || near(own, channels(backgroundColor)) ? channels(text) : own,
+      opacity: opacity / 100,
+      hardness: hardness / 100,
+      pitch: { x: 1, y: 1 },
+      bounds: { left: 0, top: 0, right: width, bottom: height },
+    });
+    // Drawn at half size, to the largest that leaves the wave its room.
+    const radius = (Math.min(size, 96) / 4) * sharp;
+    const sway = Math.min(13 * sharp, height / 2 - 3 * sharp - radius);
+    const inset = 30 * sharp;
+    // Both corner controls need a margin on either side of the wave.
+    const end = corner.hidden ? inset : (corner.offsetWidth + 16) * sharp + radius;
+    const across = Math.max(0, width - inset - end);
+    for (let step = 0; step <= 60; step++) {
+      const at = step / 60;
+      paint.move({
+        x: inset + at * across,
+        y: height / 2 - Math.sin(at * Math.PI * 2) * sway,
+        radius: radius * (pressure ? pressureShare(Math.sin(at * Math.PI)) : 1),
+      });
+    }
+    const image = paint.end();
+    if (!image) return;
+    const shown = context.createImageData(width, height);
+    shown.data.set(new Uint8ClampedArray(readPixels(image, { left: 0, top: 0, right: width, bottom: height }).buffer));
+    context.putImageData(shown, 0, 0);
+  }
+
+  const resizes = new ResizeObserver(drawStroke);
+  resizes.observe(stroke);
+  // Its ink can be the text's.
+  const themes = new MutationObserver(drawStroke);
+  themes.observe(document.documentElement, { attributeFilter: ["data-theme", "data-color-theme"] });
+
+  return {
+    element,
+    drawStroke,
+    show(editable = true) {
+      const now = settings();
+      for (const name of ["size", "hardness", "opacity"] as const) {
+        boxes[name].show(now[name]);
+        boxes[name].setDisabled(!editable);
+      }
+      drawStroke();
+    },
+    dispose() {
+      resizes.disconnect();
+      themes.disconnect();
+    },
+  };
 }
 
 export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps): BrushPanel {
@@ -83,105 +164,53 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
   }
   function attempt(change: Partial<BrushSettings>): void {
     trying = change;
-    drawStroke();
+    controls.drawStroke();
   }
 
-  const element = el("div", "canvas-brush");
   const swatch = createCanvasSwatch({
     label: "Brush color",
     preview: (color) => attempt({ color }),
     change: (color) => keep({ color }),
     cancel: () => attempt({}),
   });
-  const stroke = el("canvas", "canvas-brush-stroke");
-  stroke.setAttribute("aria-hidden", "true");
-  const look = el("div", "canvas-brush-look");
-  look.append(stroke, swatch.element);
-
-  const box = (name: keyof typeof fields) =>
-    createBrushBox(name, {
+  const controls = createBrushControls(
+    swatch.element,
+    () => {
+      const { color, pressure, ...numbers } = settings();
+      return {
+        ...numbers,
+        color: tool === "eraser" || masking ? undefined : color,
+        pressure: pressure && penPressure.get(),
+      };
+    },
+    (name) => ({
       preview: (value) => attempt({ [name]: value }),
       change: (value) => (value === undefined ? attempt({}) : keep({ [name]: value })),
       cancel: () => attempt({}),
-    });
-  const boxes = { size: box("size"), hardness: box("hardness"), opacity: box("opacity") };
-  const numbers = el("div", "canvas-brush-numbers");
-  numbers.append(boxes.size.element, boxes.hardness.element, boxes.opacity.element);
+    }),
+  );
 
   const pressure = createSwitch("Pen pressure sets the size", false, (on) => keep({ pressure: on }));
   const pressureRow = el("div", "canvas-brush-pressure");
   pressureRow.append(el("span", "", "Pen pressure sets the size"), pressure);
-  element.append(look, numbers, pressureRow);
-
-  function drawStroke(): void {
-    const context = stroke.getContext("2d");
-    const sharp = window.devicePixelRatio || 1;
-    const width = Math.round(stroke.clientWidth * sharp);
-    const height = Math.round(stroke.clientHeight * sharp);
-    if (!context || !width || !height) return;
-    stroke.width = width;
-    stroke.height = height;
-    const { size, hardness, opacity, color, pressure } = settings();
-    const { color: text, backgroundColor } = getComputedStyle(stroke);
-    const own = hexChannels(color);
-    const paint = beginStroke(EMPTY_IMAGE, {
-      erase: false,
-      color: tool === "eraser" || masking || near(own, channels(backgroundColor)) ? channels(text) : own,
-      opacity: opacity / 100,
-      hardness: hardness / 100,
-      pitch: { x: 1, y: 1 },
-      bounds: { left: 0, top: 0, right: width, bottom: height },
-    });
-    // Drawn at half size, to the largest that leaves the wave its room.
-    const radius = (Math.min(size, 96) / 4) * sharp;
-    const sway = Math.min(13 * sharp, height / 2 - 3 * sharp - radius);
-    const inset = 30 * sharp;
-    // The color sits in the top right corner: the wave dips away from it and
-    // the line ends short of it, so neither ever covers the other.
-    const end = swatch.element.hidden ? inset : SWATCH_ROOM * sharp + radius;
-    const across = width - inset - end;
-    const feels = pressure && penPressure.get();
-    for (let step = 0; step <= 60; step++) {
-      const at = step / 60;
-      paint.move({
-        x: inset + at * across,
-        y: height / 2 - Math.sin(at * Math.PI * 2) * sway,
-        radius: radius * (feels ? pressureShare(Math.sin(at * Math.PI)) : 1),
-      });
-    }
-    const image = paint.end();
-    if (!image) return;
-    const shown = context.createImageData(width, height);
-    shown.data.set(new Uint8ClampedArray(readPixels(image, { left: 0, top: 0, right: width, bottom: height }).buffer));
-    context.putImageData(shown, 0, 0);
-  }
+  controls.element.append(pressureRow);
 
   function draw(): void {
     const now = settings();
     const felt = penPressure.get();
     swatch.element.hidden = tool === "eraser" || masking;
     swatch.show(now.color, editable);
-    for (const name of ["size", "hardness", "opacity"] as const) {
-      boxes[name].show(now[name]);
-      boxes[name].setDisabled(!editable);
-    }
     pressure.disabled = !felt || !editable;
     pressure.setAttribute("aria-checked", String(felt && now.pressure));
     pressureRow.classList.toggle("is-off", !felt);
     if (felt) delete pressureRow.dataset.tooltip;
     else pressureRow.dataset.tooltip = "Needs a pen with pressure";
-    drawStroke();
+    controls.show(editable);
   }
 
   const offs = [brush, eraser, penPressure].map((setting) => setting.subscribe(draw));
-  const resizes = new ResizeObserver(drawStroke);
-  resizes.observe(stroke);
-  // Its ink can be the text's.
-  const themes = new MutationObserver(drawStroke);
-  themes.observe(document.documentElement, { attributeFilter: ["data-theme", "data-color-theme"] });
-
   return {
-    element,
+    element: controls.element,
     show(next, canEdit, onMask) {
       if (next !== tool) trying = {};
       tool = next;
@@ -191,8 +220,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
     },
     dispose() {
       for (const off of offs) off();
-      resizes.disconnect();
-      themes.disconnect();
+      controls.dispose();
     },
   };
 }
