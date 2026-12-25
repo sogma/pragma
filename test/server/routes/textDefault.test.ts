@@ -75,7 +75,7 @@ describe("global default text model", () => {
     expect(codex.run).not.toHaveBeenCalled();
   });
 
-  it.each(["claude-subscription", "codex"] as const)(
+  it.each(["claude-subscription", "codex", "antigravity"] as const)(
     "saves only connected %s choices without a turn",
     async (agent) => {
       const root = tempSpace();
@@ -95,7 +95,9 @@ describe("global default text model", () => {
       const options = {
         ...local,
         editorSandbox: true,
-        ...(agent === "codex" ? { codex: host } : { claudeCode: { ...host, subscription: true as const } }),
+        ...(agent === "claude-subscription"
+          ? { claudeCode: { ...host, subscription: true as const } }
+          : { [agent]: host }),
       };
       const app = createSpaceApiRoutes(root, undefined, options);
       const named = (model: string) => ({ space, model: agentModelRef(agent, model) });

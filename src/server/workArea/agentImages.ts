@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { ChatAttachment } from "../../protocol/api.ts";
-import { CHAT_ATTACHMENTS_MAX, CHAT_IMAGE_MAX_BYTES, CHAT_TURN_IMAGE_MAX_BYTES } from "../../protocol/chatFiles.ts";
+import type { ChatAttachment, ChatRequestBody } from "../../protocol/api.ts";
+import { CHAT_ATTACHMENTS_MAX, CHAT_IMAGE_MAX_BYTES, chatTurnImageMaxBytes } from "../../protocol/chatFiles.ts";
 import { attachmentMentions, isPictureRegions, type PictureRegion } from "../../protocol/pictureRegions.ts";
 import { isBase64, type RasterImageMediaType, rasterImageMediaTypeForPath } from "../../protocol/types.ts";
 import { bytesReader } from "../headerReader.ts";
@@ -25,9 +25,10 @@ const snapshots = z
   .min(1)
   .max(CHAT_ATTACHMENTS_MAX);
 
-export function checkAgentImageBudget(images: readonly { data: string }[]) {
+export function checkAgentImageBudget(images: readonly { data: string }[], agent?: ChatRequestBody["agent"]) {
   const total = images.reduce((sum, image) => sum + Buffer.byteLength(image.data, "base64"), 0);
-  check(total <= CHAT_TURN_IMAGE_MAX_BYTES, "invalid", "Attach at most 32 MB of images per prompt.");
+  const limit = chatTurnImageMaxBytes(agent);
+  check(total <= limit, "invalid", `Attach at most ${limit / (1024 * 1024)} MB of images per prompt.`);
 }
 
 async function prepare(label: string, mediaType: RasterImageMediaType, encoded: string) {
@@ -68,10 +69,14 @@ export interface AgentSnapshot {
 
 // The host accepts bytes, never a path for the agent to open. Only generated
 // mention names and box coordinates accompany the pixels in the prompt.
-export async function agentSnapshots(value: unknown, signal: AbortSignal): Promise<AgentSnapshot[]> {
+export async function agentSnapshots(
+  value: unknown,
+  signal: AbortSignal,
+  agent?: ChatRequestBody["agent"],
+): Promise<AgentSnapshot[]> {
   const parsed = snapshots.safeParse(value);
   check(parsed.success, "invalid", invalid);
-  checkAgentImageBudget(parsed.data);
+  checkAgentImageBudget(parsed.data, agent);
   const attached: ChatAttachment[] = parsed.data.map(({ name, regions }) => ({ file: name, regions }));
   const mentions = attachmentMentions(attached);
   const boxes = regionsInWords(attached, mentions);
@@ -88,5 +93,10 @@ export async function agentSnapshots(value: unknown, signal: AbortSignal): Promi
     const picture = await prepare(`@${mention.image}${selected}`, mediaType, data);
     pictures.push({ name, ...picture, ...(regions?.length && { regions }) });
   }
+  if (agent === "antigravity")
+    checkAgentImageBudget(
+      pictures.map(({ image }) => image),
+      agent,
+    );
   return pictures;
 }

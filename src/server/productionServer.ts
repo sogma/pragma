@@ -4,16 +4,14 @@ import { type AuthCheck, alwaysAuthorized } from "./auth.ts";
 import { hasLoopbackHost } from "./loopback.ts";
 import { hasExternalHost } from "./remoteAccess.ts";
 import type { AgentSetupFactory } from "./routes/agents.ts";
-import type { AcpHost, ClaudeCodeHost } from "./routes/shared.ts";
+import type { AgentHosts } from "./routes/shared.ts";
 import { dispatchApiRequest, isCrossOriginRequest, refuseCrossOrigin, spaceRoutes } from "./routes.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { serveStaticFile } from "./staticFiles.ts";
 
-export interface ProductionServerOptions {
+export interface ProductionServerOptions extends AgentHosts {
   agents?: AgentSetupFactory;
   editorSandbox?: boolean;
-  claudeCode?: ClaudeCodeHost;
-  codex?: AcpHost;
   port: number;
   served: ServedSpace;
   staticRoot: string;
@@ -55,6 +53,7 @@ export function createProductionServer(options: ProductionServerOptions): Produc
       editorSandbox: options.editorSandbox,
       claudeCode: externalUrl ? undefined : options.claudeCode,
       codex: externalUrl ? undefined : options.codex,
+      antigravity: externalUrl ? undefined : options.antigravity,
     },
     externalUrl ? undefined : options.agents,
   );

@@ -427,6 +427,7 @@ export function threadSandboxId(events: readonly ThreadEvent[]): string | undefi
 export function chatAgent(events: readonly ThreadEvent[]): ThreadSummary["agent"] {
   const binding = events.find((event) => event.type === "created")?.agent;
   if (binding && /^codex-account:[0-9a-f]{64}$/.test(binding)) return "codex";
+  if (binding && /^antigravity-account:[0-9a-f]{64}$/.test(binding)) return "antigravity";
   if (binding && /^claude-subscription-account:[0-9a-f]{64}$/.test(binding)) return "claude-subscription";
   return isClaudeAgent(binding) ? binding : undefined;
 }

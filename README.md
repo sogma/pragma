@@ -79,11 +79,15 @@ pragma start
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
-**Chat with Claude Code or Codex.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
+**Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
 
-Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. For Claude Code or Codex, select an enabled model by name. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
+Antigravity requires [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) with ACP support. Sign in with Google in your browser. The CLI keeps credentials in a private local file for each space, separate from your terminal login. To switch accounts, choose **Disconnect**, select the option to sign out, then reconnect.
 
-In the local editor, **Generate Text** can use Claude Code and Codex with a separate permission for each. Each call starts a fresh session without tools or chat history. Choose a built-in model for library threads, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
+Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. For Claude Code, Codex or Antigravity, select an enabled model by name. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
+
+In the local editor, **Generate Text** can use Claude Code, Codex or Antigravity with a separate permission for each. Each call starts a fresh session without tools or chat history. Pragma uses a [custom Antigravity agent](https://antigravity.google/docs/subagents/) for this isolation.
+
+Choose a built-in model for library threads, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
 
 **Check token usage.** Built-in chat shows reported input and output tokens under each reply and totals them across the thread. Hover over the counts for cached input and reasoning details when available. Thread titles and next-prompt suggestions are separate calls in the generation log. A partial total includes only the counts Pragma received.
 
@@ -117,7 +121,7 @@ For Flows, turn on **Settings → Advanced → Show Console** to see token count
 
 When you send a message, Pragma shares the paths of readable documents and folders in the focused and adjacent panes, including a selected file. It can also share a short excerpt around selected text or details of a selected Flow node. The app can read the full document through Pragma’s tools.
 
-To ask about a picture, paste or drag it into a Claude Code or Codex thread and type your question. Pragma keeps a copy with it and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total.
+To ask about a picture, paste or drag it into a Claude Code, Codex or Antigravity thread and type your question. Pragma keeps a copy with it and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total (30 MB total for Antigravity).
 
 An empty thread follows the focused tab’s project. If the active tab falls outside an existing thread’s folders, choose **New thread** above the composer to bring your draft and selected agent into that project.
 
@@ -163,7 +167,7 @@ API keys stay outside this file. Settings stores them separately, encrypted with
 Settings manages the other fields on every host:
 
 - `modelProviders`: `{ id, kind, label?, baseURL?, textModels?, imageModels?, videoModels?, maxTokens? }`. `kind` is `anthropic`, `openai`, `google`, `vercel` (Vercel's AI Gateway) or `chatgpt`, which signs in instead of taking a key. A `baseURL` points an `openai` entry at any OpenAI-compatible endpoint, such as LM Studio, Ollama, OpenRouter or vLLM, and a local one may be keyless. `imageModels` and `videoModels` are the ones Generate Image and Generate Video offer. `maxTokens` sets a floor on each call's token budget, for verbose local reasoning models. None is built in, so an empty file offers no models.
-- `defaultTextModel`, `defaultImageModel` and `defaultVideoModel` select the model for calls that name none. Use `<providerId>/<model>` or a bare text-model ID listed by exactly one provider. For local text generation, `/acp/claude-subscription/<id>` and `/acp/codex/<id>` require an enabled model ID. Calls fail if their default is missing or unavailable.
+- `defaultTextModel`, `defaultImageModel` and `defaultVideoModel` select the model for calls that name none. Use `<providerId>/<model>` or a bare text-model ID listed by exactly one provider. For local text generation, `/acp/claude-subscription/<id>`, `/acp/codex/<id>` and `/acp/antigravity/<id>` require an enabled model ID. Calls fail if their default is missing or unavailable.
 - `defaultTextEffort`: `low`, `medium`, `high` or `xhigh`, the effort a call on the default text model runs at when it picks none, moved to the nearest level that model takes. Absent is the model's own.
 - `promptSuggestions` enables **Suggest next prompt** in Settings → AI Models for the built-in assistant. It defaults to on. After a reply, one extra request to the chat model can suggest a follow-up using up to 2,800 characters from the last two exchanges. Long messages keep their beginning and end, with more room for the latest exchange. Press Tab or Right Arrow to edit the suggestion, or Escape to dismiss it.
 - `mcpServers`: `{ id, label?, url, assistant?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `assistant` gives the assistant its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.

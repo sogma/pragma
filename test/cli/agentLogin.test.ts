@@ -1,19 +1,26 @@
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { type AgentCommand, agentAccount, loginAgent } from "../../src/cli/agentLogin.ts";
+import {
+  type AgentCommand,
+  agentAccount,
+  loginAgent,
+  signOutAntigravity,
+  verifyAntigravityAgent,
+} from "../../src/cli/agentLogin.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const callback = encodeURIComponent("http://localhost:40743/callback");
 const claude = `https://claude.com/cai/oauth/authorize?redirect_uri=${callback}&state=fixture`;
 const device = "https://auth.openai.com/codex/device";
+const google = `https://accounts.google.com/o/oauth2/auth?state=fixture&redirect_uri=${encodeURIComponent("http://localhost:40100/auth/callback")}`;
 const active = new AbortController().signal;
 const announce = (url: string) =>
   `require("node:child_process").execFileSync(process.env.BROWSER, [${JSON.stringify(url)}], {stdio:"ignore"});`;
 
 // Node treats the first CLI argument as a script name on every desktop OS.
 // No shell, executable bits, installed agent or personal profile are needed.
-function fixture(subcommand: "login" | "auth", script: string): AgentCommand {
+function fixture(subcommand: "login" | "auth" | "agents", script: string): AgentCommand {
   const cwd = tempDir("native agent ");
   const env = { HOME: tempDir(), CLAUDE_CONFIG_DIR: tempDir(), CODEX_HOME: tempDir() };
   writeFileSync(join(cwd, subcommand), script);
@@ -39,6 +46,60 @@ function status(value: object, code = 0) {
 }
 
 describe("local agent account checks", () => {
+  it("requires the CLI to list the exact isolated Antigravity agent once", async () => {
+    const name = "pragma-generate-test";
+    const verify = (text: string, code = 0) =>
+      verifyAntigravityAgent(
+        fixture("agents", `console.log(${JSON.stringify(text)}); process.exitCode=${code};`),
+        name,
+        active,
+      );
+    await verify(`other\r\n${name}`);
+    await expect(verify(`${name}-extra`)).rejects.toThrow("tool-free agent");
+    await expect(verify(`${name}\n${name}`)).rejects.toThrow("tool-free agent");
+    await expect(verify(name, 1)).rejects.toThrow("tool-free agent");
+    await expect(verify("private", 2)).rejects.toThrow("tool-free agent");
+  });
+
+  it("signs out only from a private Antigravity profile and requires confirmation from the CLI", async () => {
+    const command = fixture(
+      "login",
+      `console.error("Error: not signed in; run 'agy login' to sign in"); process.exitCode=1;`,
+    );
+    writeFileSync(join(command.cwd, "logout"), 'require("node:fs").writeFileSync("ran", "yes")');
+    await expect(signOutAntigravity(command, active)).rejects.toThrow("private Antigravity profile");
+    expect(readdirSync(command.cwd)).not.toContain("ran");
+    command.env = { HOME: command.cwd, USERPROFILE: command.cwd, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+    await signOutAntigravity(command, active);
+    expect(readdirSync(command.cwd)).toContain("ran");
+    writeFileSync(join(command.cwd, "login"), 'console.log("Signed in as private@example.invalid (Google OAuth).")');
+    await expect(signOutAntigravity(command, active)).rejects.toThrow("confirm sign-out");
+  });
+
+  it("pins Antigravity to the Google OAuth account and refuses ambiguous status", async () => {
+    const signedIn = "Signed in as one@example.invalid (Google OAuth).";
+    const signedOut = "Error: not signed in; run 'agy login' to sign in";
+    const verify = (text: string, code = 0) =>
+      agentAccount(
+        "antigravity",
+        fixture(
+          "login",
+          `if(process.argv[2]!=="--status") process.exit(2);
+          console.error(${JSON.stringify(text)}); process.exitCode=${code};`,
+        ),
+        active,
+      );
+    const id = await verify(signedIn);
+    expect(id).toMatch(/^[a-f0-9]{64}$/);
+    expect(await verify(signedIn)).toBe(id);
+    expect(await verify(signedIn.replace("one@", "two@"))).not.toBe(id);
+    expect(await verify(signedOut, 1)).toBeUndefined();
+    await expect(verify(signedIn, 1)).rejects.toThrow("verify a Google account");
+    await expect(verify(signedOut)).rejects.toThrow("verify a Google account");
+    await expect(verify(signedIn.replace("Google OAuth", "API key"))).rejects.toThrow("verify a Google account");
+    await expect(verify(`${signedIn}\n${signedIn}`)).rejects.toThrow("verify a Google account");
+  });
+
   it("pins a Claude subscription to the account and organization without exposing either", async () => {
     const id = await status(subscription);
     expect(id).toMatch(/^[a-f0-9]{64}$/);
@@ -111,6 +172,32 @@ describe("local agent account checks", () => {
 });
 
 describe("native agent sign-in", () => {
+  it("relays only complete Google sign-in links returning to the desktop listener", async () => {
+    const challenge = vi.fn();
+    const login = (url: string) =>
+      loginAgent(
+        "antigravity",
+        fixture(
+          "login",
+          `if(process.argv.length!==2) process.exit(2);
+        console.error("Opening your browser…");
+        process.stdout.write(${JSON.stringify(url.slice(0, -1))});
+        setTimeout(()=>console.log(${JSON.stringify(url.slice(-1))}),10);`,
+        ),
+        active,
+        challenge,
+      );
+    await login(google);
+    expect(challenge.mock.calls).toEqual([[{ url: google }]]);
+    for (const invalid of [
+      google.replace("accounts.google.com", "accounts.google.com.invalid"),
+      google.replace("localhost", "localhost.invalid"),
+      google.replace("state=fixture", "redirect_uri=https://example.com"),
+    ])
+      await expect(login(invalid)).rejects.toThrow("could not complete");
+    expect(challenge).toHaveBeenCalledOnce();
+  });
+
   it("lets Claude Code handle its own sign-in, forwarding only the browser callback", async () => {
     const command = fixture(
       "auth",
@@ -162,7 +249,7 @@ describe("native agent sign-in", () => {
     expect(readdirSync(command.env.CODEX_HOME)).toEqual([]);
   });
 
-  it.each(["claude", "codex"] as const)("cancels a pending %s sign-in and cleans up", async (agent) => {
+  it.each(["claude", "codex", "antigravity"] as const)("cancels a pending %s sign-in and cleans up", async (agent) => {
     const command = fixture(agent === "claude" ? "auth" : "login", "setInterval(()=>{},1000);");
     const controller = new AbortController();
     const login = loginAgent(agent, command, controller.signal, vi.fn());

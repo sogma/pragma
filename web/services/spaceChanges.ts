@@ -133,6 +133,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (versions.claudeCode && !versions.claudeSubscription) agents.push("claude-code");
       if (versions.claudeSubscription && !versions.claudeCode) agents.push("claude-subscription");
       if (versions.codex) agents.push("codex");
+      if (versions.antigravity) agents.push("antigravity");
       setAgents(expiredAgents, versions.expiredAgents ?? []);
       setAgents(chatAgents, agents);
       if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))

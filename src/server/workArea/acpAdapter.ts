@@ -5,6 +5,7 @@ import {
   type AuthStatusResponse,
   ClientApp,
   type ClientContext,
+  type InitializeResponse,
   type NewSessionRequest,
   type NewSessionResponse,
   ndJsonStream,
@@ -12,8 +13,8 @@ import {
   type PromptRequest,
   RequestError,
 } from "@agentclientprotocol/sdk";
-import type { AgentModelCatalog } from "../../protocol/agentSetup.ts";
-import type { ChatRequestBody } from "../../protocol/api.ts";
+import type { AgentModelCatalog, FlowAgent } from "../../protocol/agentSetup.ts";
+import { type ChatRequestBody, isClaudeAgent } from "../../protocol/api.ts";
 import { isAgentCommand } from "../../protocol/chatFiles.ts";
 import { isInlineImage } from "../../protocol/types.ts";
 import { pragmaVersion } from "../version.ts";
@@ -92,6 +93,20 @@ function hasSubscription(status: AuthStatusResponse) {
     typeof source.plan === "string" &&
     source.plan.trim().length > 0
   );
+}
+
+function supportsAntigravity(init: InitializeResponse) {
+  return (
+    init.agentInfo?.name === "Antigravity ACP Server" &&
+    init.authMethods?.some(({ id }) => id === "oauth-personal") &&
+    init.agentCapabilities?.loadSession &&
+    init.agentCapabilities.mcpCapabilities?.http
+  );
+}
+
+function antigravityDefaultMode({ modes, configOptions }: Pick<NewSessionResponse, "modes" | "configOptions">) {
+  const mode = configOptions?.find((option) => option.id === "mode");
+  return mode?.currentValue === "default" && (!modes || modes.currentModeId === "default");
 }
 
 function claudeOptions(names: string[], completion = false, withImages = false) {
@@ -186,7 +201,17 @@ export async function discoverAcpModels(
   };
   try {
     const init = await initialize(agent);
-    if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.auth?.status) throw failed;
+    if (init.protocolVersion !== PROTOCOL_VERSION) throw failed;
+    if (kind === "antigravity") {
+      // Antigravity reports the catalog only on a session. Check its
+      // isolated CLI login on both sides and never send a discovery prompt.
+      if (!supportsAntigravity(init) || !(await account.matches(deadline))) throw failed;
+      const opened = await agent.request("session/new", { cwd: launch.sessionCwd, mcpServers: [] });
+      if (!antigravityDefaultMode(opened) || !(await account.matches(deadline))) throw failed;
+      deadline.throwIfAborted();
+      return modelCatalog(opened.configOptions);
+    }
+    if (!init.agentCapabilities?.auth?.status) throw failed;
     const session = init.agentCapabilities.sessionCapabilities;
     if (!session || !("options" in session) || !session.options) throw failed;
     await verify();
@@ -220,7 +245,7 @@ export function createAcpAdapter(
 }
 
 export async function completeAgentText(
-  kind: "claude-subscription" | "codex",
+  kind: FlowAgent,
   launch: AcpLaunch,
   prompt: string,
   signal: AbortSignal,
@@ -230,6 +255,15 @@ export async function completeAgentText(
   validateLaunch(launch);
   if (!launch.account) throw new Error("A connected subscription is required.");
   if (kind === "codex") launch = { ...launch, env: { ...launch.env, PRAGMA_CODEX_GENERATION: "1" } };
+  if (kind === "antigravity") {
+    const index = launch.args.indexOf("--agent");
+    if (index < 0 || !/^pragma-generate-[a-z0-9-]+$/.test(launch.args[index + 1] ?? ""))
+      throw new Error("Antigravity text generation requires an isolated agent.");
+    // Keep file mentions out of the CLI's input even when a Flow interpolates
+    // a path. Escaping the whole string preserves literal backslashes.
+    if (prompt.includes("@"))
+      prompt = `Follow the request in this JSON string. Decode it once.\n\n${JSON.stringify(prompt).replaceAll("@", "\\u0040")}`;
+  }
   const chunks: string[] = [];
   const result = await run(kind, launch, {
     // A Flow value beginning with a slash must never run an agent command.
@@ -253,7 +287,7 @@ async function run(
 ): Promise<AgentOutcome> {
   const editor = "invoke" in turn ? turn : undefined;
   const codexText = !editor && kind === "codex";
-  const name = kind === "codex" ? "Codex" : "Claude Code";
+  const name = isClaudeAgent(kind) ? "Claude Code" : kind === "codex" ? "Codex" : "Antigravity";
   const startup = `Could not start text generation. Update ${name} and reconnect in Settings.`;
   let sessionId = editor?.sessionId;
   let prompting = false;
@@ -268,6 +302,8 @@ async function run(
   if (command && images.length) return failed("Remove images before sending a slash command.");
   if (images.some(({ data, mediaType }) => !data || !isInlineImage(mediaType, data)))
     return failed("An image attachment is missing or unsupported.");
+  if (kind === "antigravity" && (!launch.account || !launch.model))
+    return failed("Choose a connected Antigravity model.");
   const tools =
     editor &&
     (await openPrivateMcp(
@@ -331,22 +367,40 @@ async function run(
         return failed("This agent does not support image attachments.");
       if (kind === "claude-subscription" && !init.agentCapabilities?.auth?.status)
         return failed("The agent cannot confirm a Claude subscription.");
-      const setTitle = kind === "codex" ? !!editor && (!sessionId || !!launch.account) : !editor;
+      if (kind === "antigravity" && !supportsAntigravity(init))
+        return failed("Update Antigravity CLI and reconnect in Settings.");
+      const setTitle = kind === "codex" ? !!editor && (!sessionId || !!launch.account) : isClaudeAgent(kind) && !editor;
       if (setTitle && !init.agentCapabilities?.sessionCapabilities?.title)
         return failed("The agent cannot disable automatic titles.");
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
         mcpServers: tools ? [tools.server] : [],
-        ...(kind !== "codex" && {
+        ...(isClaudeAgent(kind) && {
           _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools, images.length > 0),
         }),
+        ...(kind === "antigravity" &&
+          tools && {
+            _meta: {
+              antigravity: {
+                eagerMcpServers: [tools.server.name],
+                systemPrompt: {
+                  append:
+                    "Use only the pragma MCP tools to read or change the user's space. Your local working directory is separate from the space.",
+                },
+              },
+            },
+          }),
       };
       if (sessionId !== undefined && !init.agentCapabilities?.loadSession)
         return failed("The agent cannot reload this session.");
-      const account = kind === "codex" ? launch.account : undefined;
-      const unverified = "Codex did not confirm an active ChatGPT login.";
+      const account = isClaudeAgent(kind) ? undefined : launch.account;
+      const unverified =
+        kind === "antigravity"
+          ? "The Google account changed. Reconnect Antigravity in Settings."
+          : "Codex did not confirm an active ChatGPT login.";
       async function confirmed() {
         if (!account) return true;
+        if (kind === "antigravity") return account.matches(signal);
         return (
           !!init.agentCapabilities?.auth?.status && (await hasCodexAccount(agent)) && (await account.matches(signal))
         );
@@ -363,6 +417,8 @@ async function run(
       if (codexText && opened._meta?.pragmaIsolatedText !== true) return failed(startup);
       if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
         return failed("Codex must run in read-only mode.");
+      if (kind === "antigravity" && !antigravityDefaultMode(opened))
+        return failed("Antigravity must run in default mode.");
       if (!(await confirmed())) return failed(unverified);
       if (kind === "claude-subscription") {
         if (!hasSubscription(await agent.request("auth/status", {})))

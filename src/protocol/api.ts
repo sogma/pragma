@@ -203,8 +203,9 @@ export interface SpaceChangesResponse {
   claudeSubscription?: true;
   flowAgents?: FlowAgent[];
   codex?: true;
+  antigravity?: true;
   /** Connected before, and unavailable until the user reconnects. */
-  expiredAgents?: FlowAgent[];
+  expiredAgents?: Exclude<NonNullable<ThreadSummary["agent"]>, "claude-code">[];
   agentModels?: Partial<Record<NonNullable<ThreadSummary["agent"]>, AgentModelList>>;
   agentSpace?: string;
   textDefault?: string | null;
@@ -2224,7 +2225,7 @@ export function isClaudeAgent(value: unknown): value is "claude-code" | "claude-
 }
 
 export function isChatAgent(value: unknown): value is NonNullable<ThreadSummary["agent"]> {
-  return isClaudeAgent(value) || value === "codex";
+  return isClaudeAgent(value) || value === "codex" || value === "antigravity";
 }
 
 /** A thread as the Threads list shows it. `scope` is the folder whose thread it is,
@@ -2236,7 +2237,7 @@ export function isChatAgent(value: unknown): value is NonNullable<ThreadSummary[
  * `allowed` lists the folders the user let it change besides, oldest first. */
 export interface ThreadSummary {
   id: string;
-  agent?: "claude-code" | "claude-subscription" | "codex";
+  agent?: "claude-code" | "claude-subscription" | "codex" | "antigravity";
   agentModel?: string;
   model?: string;
   scope: string;

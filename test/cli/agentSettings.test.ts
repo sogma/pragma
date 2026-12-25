@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as login from "../../src/cli/agentLogin.ts";
@@ -51,7 +51,7 @@ function fixture() {
     executable: process.execPath,
     args: [
       join(import.meta.dirname, "../support/acpStandIn.ts"),
-      agent === "claude" ? binary.claudeMode : "codex",
+      agent === "claude" ? binary.claudeMode : agent,
       cwd,
       ...(binary.record ? ["--record-prompts"] : []),
     ],
@@ -73,6 +73,7 @@ function fixture() {
   const install = vi.spyOn(sdk, "ensureAgentSdk").mockResolvedValue("file:///example/sdk.mjs");
   const installed = vi.spyOn(sdk, "installedAgentSdk").mockReturnValue("file:///example/sdk.mjs");
   const verify = vi.spyOn(login, "agentAccount").mockResolvedValue(account);
+  const verifyAgent = vi.spyOn(login, "verifyAntigravityAgent").mockResolvedValue(undefined);
   const allow = Promise.withResolvers<void>();
   onTestFinished(() => allow.resolve());
   const sign = vi.spyOn(login, "loginAgent").mockImplementation(async (_agent, _command, signal, challenge) => {
@@ -130,7 +131,7 @@ function fixture() {
   const send = (
     agent: string,
     message = "First",
-    agentModel: unknown = agent === "codex" ? "gpt-6.3-astra" : "opus",
+    agentModel: unknown = agent === "antigravity" ? "gemini-pro" : agent === "codex" ? "gpt-6.3-astra" : "opus",
     agentImages?: unknown,
   ) => chat({ agent, agentModel, agentImages, message });
   return {
@@ -154,6 +155,7 @@ function fixture() {
     sign,
     allow,
     verify,
+    verifyAgent,
     launch,
   };
 }
@@ -222,6 +224,7 @@ describe("connected text defaults", () => {
   it.each([
     ["claude", "claude-subscription", "useClaudeCode", "sonnet", "opus"],
     ["codex", "codex", "useCodex", "gpt-6.3-astra", "gpt-6-luna"],
+    ["antigravity", "antigravity", "useAntigravity", "gemini-flash", "gemini-pro"],
   ] as const)(
     "checks %s grants and account models before sending an inherited prompt with images",
     async (agent, tag, permission, initial, pick) => {
@@ -262,7 +265,12 @@ describe("connected text defaults", () => {
       const second = await f.generate();
       expect(await second.json()).toMatchObject({ model: ref });
       expect(prompts(cwd).map(({ loaded }) => loaded)).toEqual([false, false]);
-      expect(readFileSync(join(cwd, "models"), "utf8")).toContain(pick);
+      if (agent === "antigravity") {
+        const sessions = f.verifyAgent.mock.calls.map(([command]) => command.cwd);
+        expect(new Set(sessions).size).toBe(2);
+        for (const session of sessions) expect(existsSync(session)).toBe(false);
+        expect(readdirSync(join(cwd, ".gemini", "config", "agents"))).toEqual([]);
+      } else expect(readFileSync(join(cwd, "models"), "utf8")).toContain(pick);
       expect(await (await f.routes().request("/api/threads")).json()).toEqual({ threads: [] });
       await f.run({ action: "select-models", agent, enabled: [] });
       const unavailable = await f.generate();
@@ -274,6 +282,36 @@ describe("connected text defaults", () => {
       expect(prompts(cwd)).toHaveLength(2);
     },
   );
+
+  it("removes the isolated Antigravity agent and never prompts if discovery fails or the grant changes", async () => {
+    const f = await flowFixture(agentModelRef("antigravity", "gemini-pro"), false, "antigravity");
+    f.binary.record = true;
+    const { cwd } = agentFiles(f.space, "antigravity", [f.root]);
+    const agents = join(cwd, ".gemini", "config", "agents");
+    await f.grant("generateText");
+    await f.grant("useAntigravity");
+    f.verifyAgent.mockRejectedValueOnce(new Error("Missing agent"));
+    expect((await f.generate()).ok).toBe(false);
+    expect(readdirSync(agents)).toEqual([]);
+    f.verifyAgent.mockImplementationOnce(async (command, name) => {
+      expect(command.cwd).toBe(join(cwd, name));
+      expect(readdirSync(command.cwd)).toEqual([]);
+      const definition = readFileSync(join(agents, `${name}.md`), "utf8");
+      expect(definition).toContain(`name: ${name}\n`);
+      expect(definition).toContain("tools: []");
+      expect(definition).toContain("mcpServers: []");
+      expect(definition).toContain("inheritMcp: false");
+      expect(definition).toContain("inheritCustomizations: false");
+      expect(definition).toContain("excludeDefaultComponents: true");
+      expect(definition).toContain('commandExecutionPolicy: "off"');
+      await f.grant("useAntigravity", true);
+    });
+    expect((await f.generate()).status).toBe(403);
+    expect(f.verifyAgent).toHaveBeenCalledTimes(2);
+    for (const [command] of f.verifyAgent.mock.calls) expect(existsSync(command.cwd)).toBe(false);
+    expect(readdirSync(agents)).toEqual([]);
+    expect(existsSync(join(cwd, "prompts"))).toBe(false);
+  });
 
   it("never reuses another provider's grant after a default change and respects a fixed model", async () => {
     const f = await flowFixture("");
@@ -505,6 +543,7 @@ describe("local agent setup", () => {
   it.each([
     ["claude", "claude-subscription", "opus"],
     ["codex", "codex", "gpt-6-luna"],
+    ["antigravity", "antigravity", "gemini-pro"],
   ] as const)(
     "discovers %s models without a prompt and enforces the selection across turns",
     async (agent, tag, pick) => {
@@ -513,15 +552,21 @@ describe("local agent setup", () => {
       const select = (enabled: string[]) => f.run({ action: "select-models", agent, enabled });
       expect((await discover()).phase).toBe("failed");
       await (await f.connect(agent)).finish();
-      expect((await select([pick])).phase).toBe("failed");
-      expect(f.launch).not.toHaveBeenCalled();
+      if (agent === "antigravity") {
+        expect((await f.settings()).agents.antigravity.modelList?.models).toHaveLength(2);
+        expect(f.launch).toHaveBeenCalledOnce();
+        f.launch.mockClear();
+      } else {
+        expect((await select([pick])).phase).toBe("failed");
+        expect(f.launch).not.toHaveBeenCalled();
+      }
       const { modelList } = await discover();
       assert(modelList);
       expect(modelList.models.some(({ id }) => id === pick)).toBe(true);
       expect(modelList.models.some(({ id }) => id === "default")).toBe(false);
       expect(modelList.enabled).toBeUndefined();
       const discovery = readFileSync(join(f.launch.mock.calls[0][1], "events"), "utf8");
-      expect(discovery).toContain("session/options");
+      expect(discovery).toContain(agent === "antigravity" ? "session/new" : "session/options");
       expect(discovery).not.toContain("session/prompt");
       expect(await threadStore().read(f.space, thread)).toBeUndefined();
       expect((await select(["unlisted"])).phase).toBe("failed");
@@ -691,6 +736,8 @@ describe("local agent setup", () => {
     const both = await status({ claudeCode: { ...host, subscription: true }, codex: host });
     expect(both.claude.connection).toBe("subscription");
     expect(both.codex.connection).toBe("subscription");
+    expect(both.antigravity).toMatchObject({ state: "managed" });
+    expect(both.antigravity).not.toHaveProperty("connection");
     expect(host.run).not.toHaveBeenCalled();
   });
 
@@ -739,18 +786,55 @@ describe("local agent setup", () => {
     },
   );
 
+  it("leaves the space unchanged if Google sign-in succeeds but ACP cannot start", async () => {
+    const f = fixture();
+    f.launch.mockImplementationOnce(() => {
+      throw new Error("Unusable CLI");
+    });
+    await (await f.connect("antigravity")).finish("failed");
+    const settings = await f.settings();
+    expect(settings.sandbox).toBe(false);
+    expect(settings.agents.antigravity.state).toBe("available");
+    expect(await f.changes()).not.toHaveProperty("antigravity");
+  });
+
+  it("signs out only the approved Antigravity account and never on an ordinary disconnect", async () => {
+    const f = fixture();
+    const signOut = vi.spyOn(login, "signOutAntigravity").mockResolvedValue();
+    const action = { action: "sign-out", agent: "antigravity" };
+    expect((await f.post({ ...action, space: f.space, agent: "claude" })).status).toBe(400);
+    expect((await f.run(action)).phase).toBe("failed");
+    await (await f.connect("antigravity")).finish();
+    f.verify.mockResolvedValueOnce("2".repeat(64));
+    expect((await f.run(action)).phase).toBe("failed");
+    expect((await f.run({ ...action, action: "disconnect" })).phase).toBe("done");
+    expect(signOut).not.toHaveBeenCalled();
+    await (await f.connect("antigravity")).finish();
+    expect((await f.run(action)).phase).toBe("done");
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        cwd: agentFiles(f.space, "antigravity", [f.root]).cwd,
+      }),
+      expect.any(AbortSignal),
+    );
+    expect((await f.settings()).agents.antigravity.state).toBe("available");
+    expect(await f.changes()).not.toHaveProperty("antigravity");
+  });
+
   it.each([
     ["claude", "claude-subscription", "claudeSubscription"],
     ["codex", "codex", "codex"],
+    ["antigravity", "antigravity", "antigravity"],
   ] as const)("uses the existing %s login and binds approval to this space", async (agent, tag, capability) => {
     const f = fixture();
     await (await f.connect(agent)).finish();
-    expect(f.verify).toHaveBeenCalledOnce();
+    expect(f.verify).toHaveBeenCalledTimes(agent === "antigravity" ? 3 : 1);
     expect(f.install).toHaveBeenCalledTimes(agent === "claude" ? 1 : 0);
-    expect(f.launch).not.toHaveBeenCalled();
+    expect(f.launch).toHaveBeenCalledTimes(agent === "antigravity" ? 1 : 0);
     expect(f.sign).not.toHaveBeenCalled();
     expect((await f.settings()).agents[agent].state).toBe("connected");
     expect(await f.changes()).toMatchObject({ sandbox: "default", [capability]: true });
+    expect((await f.changes()).flowAgents).toEqual([tag]);
     expect((await f.run({ action: "discover-models", agent })).phase).toBe("done");
     expect((await f.send(tag)).status).toBe(200);
     expect(f.launch.mock.calls[0][1]).not.toContain(f.root);
@@ -943,20 +1027,23 @@ describe("local agent setup", () => {
     expect((await f.settings()).agents.claude.state).toBe("expired");
   });
 
-  it("prevents a different Claude subscription from resuming a private thread even after reconnect", async () => {
+  it.each([
+    ["claude", "claude-subscription"],
+    ["antigravity", "antigravity"],
+  ] as const)("prevents another %s account from resuming a private thread even after reconnect", async (agent, tag) => {
     const f = fixture();
-    await f.ready();
-    expect((await f.send("claude-subscription")).status).toBe(200);
+    await f.ready(agent);
+    expect((await f.send(tag)).status).toBe(200);
     const stored = await threadStore().read(f.space, thread);
     expect(JSON.stringify(stored)).not.toContain(account);
     f.verify.mockResolvedValue("2".repeat(64));
-    const refused = await f.send("claude-subscription");
+    const refused = await f.send(tag);
     expect(refused.status).toBe(403);
     expect(await refused.text()).toContain("Reconnect in Settings → AI Models.");
-    expect((await f.settings()).agents.claude.state).toBe("expired");
-    await f.ready();
+    expect((await f.settings()).agents[agent].state).toBe("expired");
+    await f.ready(agent);
     const image = { name: "private.png", data: png };
-    expect((await f.send("claude-subscription", "Look", undefined, [image])).status).toBe(409);
+    expect((await f.send(tag, "Look", undefined, [image])).status).toBe(409);
     expect(await threadStore().readFile(f.space, thread, image.name)).toBeUndefined();
     expect(await threadStore().read(f.space, thread)).toEqual(stored);
   });

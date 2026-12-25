@@ -1410,10 +1410,10 @@ export interface FlowGenerateTextCapability {
   type: "generateText";
 }
 
-/** Starting a local program with a subscription requires a separate grant
+/** Starting a local agent under the user's account requires a separate grant
  * even when the Flow already has permission to generate text. */
 export interface FlowUseAgentCapability {
-  type: "useClaudeCode" | "useCodex";
+  type: "useClaudeCode" | "useCodex" | "useAntigravity";
 }
 
 /** Declares intent to write one specific space-relative document — derived

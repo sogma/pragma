@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
-import type { AgentSetupResult, AgentStatus, SetupAgent } from "../protocol/agentSetup.ts";
+import { type AgentSetupResult, type AgentStatus, SETUP_AGENTS, type SetupAgent } from "../protocol/agentSetup.ts";
 import type { AgentSetupFactory } from "../server/routes/agents.ts";
 import type { AcpHost, ClaudeCodeHost } from "../server/routes/shared.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
@@ -40,12 +40,13 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
     const agents = {
       claude: managedAgent("claude", root, space, current, lifetime.signal),
       codex: managedAgent("codex", root, space, current, lifetime.signal),
+      antigravity: managedAgent("antigravity", root, space, current, lifetime.signal),
     };
     let attempt: Attempt | undefined;
 
     function status(name: SetupAgent): AgentStatus {
       if (fixed) {
-        const host = name === "claude" ? flags?.claudeCode : flags?.codex;
+        const host = name === "claude" ? flags?.claudeCode : name === "codex" && flags?.codex;
         return {
           state: "managed",
           ...(host && { connection: name === "claude" && !flags?.claudeCode?.subscription ? "api" : "subscription" }),
@@ -56,10 +57,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       return agents[name].status();
     }
 
-    if (sandbox && !fixed) {
-      status("claude");
-      status("codex");
-    }
+    if (sandbox && !fixed) for (const agent of SETUP_AGENTS) status(agent);
 
     const activate = () => {
       if (sandbox) return;
@@ -89,9 +87,11 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
               ? "This agent is busy in another window."
               : job.result.phase === "installing"
                 ? "Could not prepare the agent. Check the installation and connection, then try again."
-                : job.result.phase === "checking"
-                  ? "Couldn’t verify your subscription. Check the account in the native app and try again."
-                  : "Sign-in failed or expired. Check the agent and try again.";
+                : agent === "antigravity"
+                  ? "Couldn’t connect to Antigravity. Update the CLI and sign in with Google on this computer."
+                  : job.result.phase === "checking"
+                    ? "Couldn’t verify your subscription. Check the account in the native app and try again."
+                    : "Sign-in failed or expired. Check the agent and try again.";
         job.result = { phase: "failed", message };
       }
     }
@@ -101,10 +101,15 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
         editorSandbox: sandbox,
         claudeCode: fixed ? flags?.claudeCode : agents.claude.host,
         codex: fixed ? flags?.codex : agents.codex.host,
+        ...(!fixed && { antigravity: agents.antigravity.host }),
       }),
       async settings() {
         check(current(), "conflict", "The space changed. Reopen Settings.");
-        return { space, sandbox, agents: { claude: status("claude"), codex: status("codex") } };
+        return {
+          space,
+          sandbox,
+          agents: { claude: status("claude"), codex: status("codex"), antigravity: status("antigravity") },
+        };
       },
       async run(action, signal) {
         check(!fixed && action.space === space && current(), "conflict", "Reopen Settings in the current space.");
@@ -137,11 +142,17 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
             return { phase: "failed", message };
           }
         }
-        if (action.action === "disconnect") {
+        if (action.action === "disconnect" || action.action === "sign-out") {
+          const signOut = action.action === "sign-out";
           try {
-            await agents[agent].disconnect();
+            if (signOut) {
+              const active = signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
+              await agents[agent].disconnect({ signOut: active });
+            } else await agents[agent].disconnect();
             return { phase: "done" };
           } catch {
+            if (signOut)
+              return { phase: "failed", message: "Couldn’t confirm sign-out. Check Antigravity and try again." };
             return { phase: "failed", message: "Couldn’t disconnect. Finish any active turn and try again." };
           }
         }

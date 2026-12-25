@@ -5,7 +5,7 @@ import type { AgentEndpoint } from "./apiServer.ts";
 import { alwaysAuthorized } from "./auth.ts";
 import { hasLoopbackHost } from "./loopback.ts";
 import type { AgentSetupFactory } from "./routes/agents.ts";
-import type { AcpHost, ClaudeCodeHost } from "./routes/shared.ts";
+import type { AcpHost, AgentHosts, ClaudeCodeHost } from "./routes/shared.ts";
 import { dispatchApiRequest, spaceRoutes } from "./routes.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { FRAME_HEADERS } from "./staticFiles.ts";
@@ -27,10 +27,15 @@ export function spaceApiPlugin(
   claudeCode?: ClaudeCodeHost,
   codex?: AcpHost,
   agents?: AgentSetupFactory,
+  antigravity?: AcpHost,
 ): Plugin {
   // Dev runs on the user's own machine, as Electron does (see
   // RouteContext.ownMachine, routes/shared.ts).
-  const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true, editorSandbox, claudeCode, codex }, agents);
+  const routes = spaceRoutes(
+    served,
+    { agentEndpoint, ownMachine: true, editorSandbox, claudeCode, codex, antigravity },
+    agents,
+  );
 
   return {
     name: "pragma-space-api",
@@ -54,11 +59,9 @@ export function spaceApiPlugin(
   };
 }
 
-export interface EditorServerOptions {
+export interface EditorServerOptions extends AgentHosts {
   agents?: AgentSetupFactory;
   editorSandbox?: boolean;
-  claudeCode?: ClaudeCodeHost;
-  codex?: AcpHost;
   agentEndpoint?: AgentEndpoint;
   port: number;
 }
@@ -74,6 +77,7 @@ export async function createEditorServer(served: ServedSpace, options: EditorSer
         options.claudeCode,
         options.codex,
         options.agents,
+        options.antigravity,
       ),
     ],
     // `strictPort` rather than Vite's fallback to the next free port: a stale

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
+import type { SetupAgent } from "../../protocol/agentSetup.ts";
 import type { PutFileRequestBody, PutFileResponse, ThreadReviewOriginalResponse } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
@@ -351,7 +352,7 @@ export function createEditorSandbox(spaceRoot: string) {
     sandboxId: selected,
     inspectAgentTurn: store.inspectAgentTurn,
     withAgentTurn: store.withAgentTurn,
-    agentHome: (thread: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(thread, cli)),
+    agentHome: (thread: string, cli: SetupAgent) => store.locked(async () => store.agentHome(thread, cli)),
     review(id: string) {
       return store.locked(async () => threadReview(journal(), id, (entry) => store.read(selected, fileHash(entry))));
     },

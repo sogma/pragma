@@ -42,12 +42,16 @@ export interface ClaudeCodeHost extends AcpHost {
   subscription?: true;
 }
 
-export interface RouteContext {
+export interface AgentHosts {
+  claudeCode?: ClaudeCodeHost;
+  codex?: AcpHost;
+  antigravity?: AcpHost;
+}
+
+export interface RouteContext extends AgentHosts {
   spaceRoot: string;
   agentSetup?: boolean;
   editorSandbox?: EditorSandbox;
-  claudeCode?: ClaudeCodeHost;
-  codex?: AcpHost;
   spaceSwitcher?: SpaceSwitcher;
   /** The agent endpoint, when this host runs one. A route may read its port and
    * ask it to re-read config; it can never open a listener itself, and a host
@@ -75,11 +79,9 @@ export interface RouteContext {
 // this machine's disk, one that names no change feeds follows this machine's
 // folders, and one that names no context sources gets those of the modules
 // Pragma ships.
-export interface RouteOptions {
+export interface RouteOptions extends AgentHosts {
   agentSetup?: boolean;
   editorSandbox?: boolean;
-  claudeCode?: ClaudeCodeHost;
-  codex?: AcpHost;
   agentEndpoint?: AgentEndpoint;
   ownMachine: boolean;
   thumbnails?: ThumbnailStore;
@@ -101,9 +103,11 @@ export function checkAgentRequest(c: Context, action: string) {
   if (url.search) return c.text("Unexpected query parameters.", 400);
 }
 
-export function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ThreadSummary["agent"]>) {
+export function acpHost(routes: RouteContext, agent: NonNullable<ThreadSummary["agent"]>) {
+  if (agent === "codex" || agent === "antigravity") return routes[agent];
+  const { claudeCode } = routes;
   const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
-  return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
+  return agent === claudeAgent ? claudeCode : undefined;
 }
 
 export function agentModels(host: AcpHost): AgentModelList | undefined {

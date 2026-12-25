@@ -358,8 +358,9 @@ const editorHint = z
 async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) {
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
   const { spaceRoot, editorSandbox, thumbnails, canvasPictures } = routes;
-  const label = body.agent === "codex" ? "Codex" : "Claude Code";
-  const rejected = checkAgentRequest(c, `A ${label} turn`);
+  const label = body.agent === "antigravity" ? "Antigravity" : body.agent === "codex" ? "Codex" : "Claude Code";
+  const turnLabel = body.agent === "antigravity" ? "An Antigravity turn" : `A ${label} turn`;
+  const rejected = checkAgentRequest(c, turnLabel);
   if (rejected) return rejected;
   const { thread, turn, page, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
@@ -392,7 +393,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
     !scope.isWellFormed() ||
     address(scope) !== scope
   )
-    return c.text(`A ${label} turn takes a thread, a space folder, a mode and a text message.`, 400);
+    return c.text(`${turnLabel} takes a thread, a space folder, a mode and a text message.`, 400);
   const host = acpHost(routes, body.agent);
   if (!editorSandbox || !host?.available(spaceRoot, editorSandbox))
     return c.text(`${label} is unavailable in this space.`, 403);
@@ -406,7 +407,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
     if (isAgentCommand(message))
       return c.json({ message: "Remove the images before sending an agent command.", imageRejected: true }, 400);
     try {
-      images = await agentSnapshots(body.agentImages, signal);
+      images = await agentSnapshots(body.agentImages, signal, body.agent);
     } catch (error) {
       if (error instanceof WorkAreaError) return c.json({ message: error.message, imageRejected: true }, 400);
       throw error;
@@ -448,7 +449,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   const { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox } = routes;
   const sandboxId = editorSandbox?.sandboxId;
   if (editorSandbox) mountThreadReviewRoutes(app, spaceRoot, editorSandbox);
-  if (editorSandbox && (routes.claudeCode || routes.codex)) {
+  if (editorSandbox && (routes.claudeCode || routes.codex || routes.antigravity)) {
     app.get("/api/chat/picture", async (c) => {
       const agent = c.req.query("agent");
       if (!isChatAgent(agent) || !acpHost(routes, agent)?.available(spaceRoot, editorSandbox))

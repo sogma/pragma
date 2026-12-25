@@ -64,13 +64,13 @@ describe("following the space", () => {
     await tick(0);
     expect(flowAgents.get()).toEqual([]);
     expect(agentSpace.get()).toBe("one");
-    answer.flowAgents = ["claude-subscription", "codex"];
+    answer.flowAgents = ["claude-subscription", "codex", "antigravity"];
     await tick();
     await tick();
     delete answer.flowAgents;
     delete answer.agentSpace;
     await tick();
-    expect(update.mock.calls).toEqual([[[]], [["claude-subscription", "codex"]], [[]]]);
+    expect(update.mock.calls).toEqual([[[]], [["claude-subscription", "codex", "antigravity"]], [[]]]);
     expect(agentSpace.get()).toBeUndefined();
     stop();
   });
@@ -143,17 +143,19 @@ describe("following the space", () => {
     stop();
   });
 
-  it("offers Codex independently of Claude billing and keeps the same choices between unchanged polls", async () => {
-    const { chatAgents, followSpace } = changes();
+  it("offers Codex and Antigravity independently of Claude billing and keeps choices between unchanged polls", async () => {
+    const { chatAgents, flowAgents, followSpace } = changes();
     const update = vi.fn();
     chatAgents.subscribe(update);
     const stop = followSpace(vi.fn());
     await tick(0);
     answer.claudeCode = true;
     answer.codex = true;
+    answer.antigravity = true;
     await tick();
     const choices = chatAgents.get();
-    expect(choices).toEqual(["claude-code", "codex"]);
+    expect(choices).toEqual(["claude-code", "codex", "antigravity"]);
+    expect(flowAgents.get()).toEqual([]);
     await tick();
     fetch.mockRejectedValueOnce(new Error("offline"));
     await tick();
@@ -161,17 +163,20 @@ describe("following the space", () => {
     delete answer.claudeCode;
     answer.claudeSubscription = true;
     await tick();
-    expect(chatAgents.get()).toEqual(["claude-subscription", "codex"]);
+    expect(chatAgents.get()).toEqual(["claude-subscription", "codex", "antigravity"]);
     answer.claudeCode = true;
     await tick();
-    expect(chatAgents.get()).toEqual(["codex"]);
+    expect(chatAgents.get()).toEqual(["codex", "antigravity"]);
     delete answer.codex;
+    await tick();
+    expect(chatAgents.get()).toEqual(["antigravity"]);
+    delete answer.antigravity;
     await tick();
     expect(chatAgents.get()).toEqual([]);
     delete answer.claudeCode;
     delete answer.claudeSubscription;
     await tick();
-    expect(update).toHaveBeenCalledTimes(5);
+    expect(update).toHaveBeenCalledTimes(6);
     stop();
   });
   it("follows pending paths and recoveries without a tree change, retaining the last review while offline", async () => {

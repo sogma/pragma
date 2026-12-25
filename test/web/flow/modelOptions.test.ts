@@ -186,6 +186,47 @@ describe("createModelFields", () => {
     expect(nameOf(button)).toBe("claude-sonnet-5");
   });
 
+  it("offers enabled Antigravity models in Generate Text and follows the shared default", async () => {
+    const ref = agentModelRef("antigravity", "vendor/flash");
+    vi.mocked(fetchModels).mockResolvedValue({ ...textList, defaultModel: ref });
+    const { fields, opened, flowAgents, agentModels, modelLists } = setup();
+    const config = { model: "", effort: "high" };
+    const picker = (type: string) =>
+      createNodeModelField(
+        fields,
+        { id: "gen", type, position: { x: 0, y: 0 }, config },
+        { portId: "model", type: "textModel" },
+        () => config.model,
+        vi.fn(),
+      );
+    flowAgents.set(["antigravity"]);
+    agentModels.set({
+      antigravity: {
+        models: [
+          { id: "vendor/flash", name: "Flash" },
+          { id: "other", name: "Other" },
+        ],
+        enabled: ["vendor/flash"],
+      },
+    });
+    await modelLists.ready("text");
+    const button = picker("generateText");
+    expect(button?.dataset.tooltip).toContain("Default model: Antigravity · Google account · Flash");
+    expect(fields.imageReferences("text", "")).toBe(IMAGE_REFERENCES_MAX);
+    button?.click();
+    const rows = opened[0].search?.filter("Antigravity");
+    expect(rows).toMatchObject([{ label: "Antigravity", pill: "ACP" }, { label: "Flash" }]);
+    rows?.[1].run?.(context, undefined);
+    expect(config).toEqual({ model: ref });
+    expect(button?.dataset.tooltip).toBe("Antigravity · Google account · Flash");
+    for (const type of ["generateOptions", "generateObjects"]) {
+      const unsupported = picker(type);
+      expect(unsupported?.dataset.tooltip).toContain("unavailable for this node");
+      unsupported?.click();
+      expect(opened.at(-1)?.items?.map((row) => row.label)).not.toContain("Antigravity");
+    }
+  });
+
   it("says when a connection's models didn't load and flags the node's pick until they do", async () => {
     vi.mocked(fetchModels).mockRejectedValue(new Error("offline"));
     const { fields, opened, flowAgents, agentModels } = setup();

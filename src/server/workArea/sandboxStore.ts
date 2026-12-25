@@ -20,6 +20,7 @@ import path from "node:path";
 import { LockBusyError, withFileLock } from "../../config/fileLock.ts";
 import { withHostStateLock, writeHostStateFile } from "../../config/hostStateFile.ts";
 import { globalCacheDir, globalConfigDir, globalSpaceStorageDir, globalThreadsDir } from "../../config/loadConfig.ts";
+import { SETUP_AGENTS, type SetupAgent } from "../../protocol/agentSetup.ts";
 import { entryNamesIn } from "../../protocol/agentsAddress.ts";
 import { isThreadId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
@@ -263,11 +264,11 @@ export function enableAgentSandbox(space: string): void {
   storage(() => writeHostStateFile(sandboxMarker(space), { sandbox: "default" }, { mode: 0o600 }));
 }
 
-function agentLock(space: string, agent: "claude" | "codex") {
+function agentLock(space: string, agent: SetupAgent) {
   return path.join(normalizedHost(globalSpaceStorageDir(space)), `.${agent}.lock`);
 }
 
-export function agentFiles(space: string, agent: "claude" | "codex", roots: readonly string[], prepare = false) {
+export function agentFiles(space: string, agent: SetupAgent, roots: readonly string[], prepare = false) {
   return storage(() => {
     const host = normalizedHost(globalSpaceStorageDir(space));
     checkAgentLocations([directory(normalizedHost(globalConfigDir()))], roots);
@@ -287,7 +288,7 @@ export function agentFiles(space: string, agent: "claude" | "codex", roots: read
 // The native login belongs to the CLI. The space owns the approval and
 // must stay registered until setup or a running turn releases it.
 async function checkAgents(space: string) {
-  for (const agent of ["claude", "codex"] as const) {
+  for (const agent of SETUP_AGENTS) {
     const lock = agentLock(space, agent);
     if (storage(() => regular(lock))) await lockTurn(lock, async () => {});
   }
@@ -780,15 +781,11 @@ export function createSandboxStore(
     locked,
     inspectAgentTurn,
     withAgentTurn,
-    agentHome(thread: string, cli: "claude" | "codex") {
+    agentHome(thread: string, cli: SetupAgent) {
       underLock();
       check(isThreadId(thread), "invalid", "Invalid thread ID");
       return storage(() => {
-        const folder = path.join(
-          normalizedHost(globalThreadsDir(spaceId)),
-          thread,
-          cli === "codex" ? ".codex-home" : ".claude-home",
-        );
+        const folder = path.join(normalizedHost(globalThreadsDir(spaceId)), thread, `.${cli}-home`);
         check(contains(host, folder), "storage", "The thread storage moved");
         assertLocation(folder);
         return directory(folder, true);

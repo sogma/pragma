@@ -2394,13 +2394,22 @@ describe("what a turn carries", () => {
       URL.revokeObjectURL = revokeObjectURL;
     });
 
-    it.each(["claude-code", "claude-subscription", "codex"] as const)(
+    function pictureChat(agent: ChatAgent, reviews?: ChatDeps["reviews"]) {
+      const models = [{ id: "fast", name: "Fast" }];
+      const deps = setup("suggesting", {
+        chatAgents: availableAgents(agent),
+        agentModels: new Emitter({ [agent]: { models } }),
+        reviews,
+      });
+      pickModel(deps, "Fast");
+    }
+
+    it.each(["claude-code", "claude-subscription", "codex", "antigravity"] as const)(
       "sends a pasted screenshot and a dropped picture together to %s and previews their kept copies",
       async (agent) => {
         const reviews = createThreadReviews(vi.fn());
         reviews.update([]);
-        const deps = setup("suggesting", { chatAgents: availableAgents(agent), reviews });
-        pickModel(deps, agent === "codex" ? "Codex" : "Claude Code");
+        pictureChat(agent, reviews);
         const paste = new Event("paste", { cancelable: true });
         Object.defineProperty(paste, "clipboardData", {
           value: { files: [new File(["fox"], "", { type: "image/png" })], types: ["Files"] },
@@ -2417,6 +2426,7 @@ describe("what a turn carries", () => {
         });
         await say("compare @image_1 and @image_2.");
         const turn = vi.mocked(postAgentChat).mock.calls[0][0];
+        expect(turn).toMatchObject({ agent, agentModel: "fast" });
         expect(turn.agentImages).toEqual([
           { name: "Pasted image.png", data: btoa("fox") },
           { name: "owl.jpg", data: btoa("owl") },
@@ -2531,21 +2541,26 @@ describe("what a turn carries", () => {
       expect(postChat).not.toHaveBeenCalled();
     });
 
-    it("keeps the entire turn unsent if the combined pictures exceed the byte limit", async () => {
-      const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
-      pickModel(deps, "Codex");
-      const files = ["a.png", "b.png"].map((name) => {
-        const file = new File(["image"], name, { type: "image/png" });
-        Object.defineProperty(file, "size", { value: 17 * 1024 * 1024 });
-        return file;
-      });
-      dropOnComposer({ files });
-      await say("Compare");
-      expect(note().textContent).toContain("32 MB");
-      expect(input().value).toBe("Compare");
-      expect(chips()).toEqual(["@image_1", "@image_2"]);
-      expect(postAgentChat).not.toHaveBeenCalled();
-    });
+    it.each([
+      ["codex", 32],
+      ["antigravity", 30],
+    ] as const)(
+      "keeps the entire turn unsent if the combined pictures exceed the %s byte limit",
+      async (agent, limit) => {
+        pictureChat(agent);
+        const files = ["a.png", "b.png"].map((name) => {
+          const file = new File(["image"], name, { type: "image/png" });
+          Object.defineProperty(file, "size", { value: (limit * 1024 * 1024) / 2 + 1 });
+          return file;
+        });
+        dropOnComposer({ files });
+        await say("Compare");
+        expect(note().textContent).toContain(`${limit} MB`);
+        expect(input().value).toBe("Compare");
+        expect(chips()).toEqual(["@image_1", "@image_2"]);
+        expect(postAgentChat).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([
       new ApiError("Busy", 409, { threadBusy: true }),

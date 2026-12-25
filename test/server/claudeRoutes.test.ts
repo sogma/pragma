@@ -11,6 +11,7 @@ import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { threadStore } from "../../src/server/threadStore.ts";
 import * as threads from "../../src/server/threads.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
+import { checkAgentImageBudget } from "../../src/server/workArea/agentImages.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const thread = "a".repeat(32);
@@ -48,6 +49,7 @@ async function get(app: SpaceApp, route = "space/changes") {
 const agents = [
   { capability: "claudeCode", agent: "claude-code" },
   { capability: "codex", agent: "codex" },
+  { capability: "antigravity", agent: "antigravity" },
 ] as const;
 
 describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
@@ -145,7 +147,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     const builtin = vi.spyOn(assistant, "runChat");
     for (const extra of [
       { agent: "unknown" },
-      { agent: `codex-account:${"a".repeat(64)}` },
+      { agent: `${agent}-account:${"a".repeat(64)}` },
       { account: "spoof" },
       { profile: "/tmp" },
       { agent: null },
@@ -237,7 +239,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
           executable: process.execPath,
           args: [
             join(import.meta.dirname, "../support/acpStandIn.ts"),
-            agent === "codex" ? "codex" : "readonly",
+            agent === "claude-code" ? "readonly" : agent,
             cwd,
             ...flags,
           ],
@@ -245,7 +247,8 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
           sessionCwd: cwd,
           env: {},
           timeoutMs: 3500,
-          account: agent === "codex" ? { id: "a".repeat(64), matches: async () => true } : undefined,
+          account: agent === "claude-code" ? undefined : { id: "a".repeat(64), matches: async () => true },
+          model: agent === "antigravity" ? "gemini-pro" : undefined,
         },
         input,
         signal,
@@ -337,7 +340,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     const opened = await get(app, `threads/open?id=${thread}`);
     expect(listed.threads).toEqual([opened.thread]);
     expect(opened.thread).toMatchObject({ id: thread, agent: turn.agent });
-    expect(JSON.stringify(opened)).not.toMatch(/agent-session|sessionId|sandboxId|Bearer|codex-account|[a-f0-9]{64}/);
+    expect(JSON.stringify(opened)).not.toMatch(/agent-session|sessionId|sandboxId|Bearer|-account:|[a-f0-9]{64}/);
     expect((await post(app, input)).status).toBe(409);
     expect(builtin).not.toHaveBeenCalled();
   });
@@ -345,6 +348,80 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
 
 describe("Selecting a thread agent", () => {
   const turn = { ...input, agent: "claude-code" };
+
+  it("offers Antigravity text generation only with a completion host and marks an expired connection", async () => {
+    const root = tempSpace();
+    const models = { models: [{ id: "tier/model", name: "Example" }] };
+    const antigravity = { ...host(), modelList: () => models, expired: () => true };
+    const codex = { ...host(), completeText: vi.fn() };
+    const app = createSpaceApiRoutes(root, undefined, { ...local, antigravity, codex });
+    expect(await get(app)).toMatchObject({
+      antigravity: true,
+      codex: true,
+      flowAgents: ["codex"],
+      agentModels: { antigravity: models },
+      agentSpace: threads.registeredSpaceId(root),
+    });
+    const withGeneration = createSpaceApiRoutes(root, undefined, {
+      ...local,
+      antigravity: { ...antigravity, completeText: vi.fn() },
+      codex,
+    });
+    expect((await get(withGeneration)).flowAgents).toEqual(["codex", "antigravity"]);
+    const request = { ...input, agent: "antigravity", agentModel: "tier/model" };
+    expect((await post(app, request)).status).toBe(200);
+    expect(antigravity.run.mock.calls[0][2]).toMatchObject({ agentModel: "tier/model" });
+    antigravity.available.mockReturnValue(false);
+    const changes = await get(app);
+    expect(changes.expiredAgents).toEqual(["antigravity"]);
+    expect(changes).not.toHaveProperty("antigravity");
+    expect(changes.agentModels).not.toHaveProperty("antigravity");
+    expect((await post(app, request)).status).toBe(403);
+    expect(antigravity.run).toHaveBeenCalledOnce();
+    expect(codex.run).not.toHaveBeenCalled();
+  });
+
+  it("requires a private Antigravity account binding to resume its threads", async () => {
+    const root = tempSpace();
+    const antigravity = host();
+    const codex = host();
+    const app = createSpaceApiRoutes(root, undefined, { ...local, antigravity, codex });
+    const digest = "a".repeat(64);
+    const binding = `antigravity-account:${digest}`;
+    const bindings = ["antigravity", binding.slice(0, -1), `codex-account:${digest}`, binding];
+    for (const [index, agent] of bindings.entries()) {
+      const id = String(index).repeat(32);
+      await threadStore().append(threads.registeredSpaceId(root), id, [
+        { type: "created", at: 1, scope: "", agent, sandboxId: "default" },
+        { type: "asked", at: 2, text: "Earlier", agentModel: "tier/model" },
+        { type: "agentSession", at: 3, sessionId: "private-session" },
+      ]);
+      const opened = await get(app, `threads/open?id=${id}`);
+      expect(JSON.stringify(opened)).not.toMatch(/-account:|private-session|[a-f0-9]{64}/);
+      const continuation = { ...input, thread: id, agent: "antigravity" };
+      if (agent === binding) {
+        expect(opened.thread).toMatchObject({ agent: "antigravity", agentModel: "tier/model" });
+        expect((await post(app, { ...continuation, agent: "codex" })).status).toBe(409);
+        expect((await post(app, continuation)).status).toBe(200);
+      } else {
+        expect(opened.thread.agent).not.toBe("antigravity");
+        expect((await post(app, continuation)).status).toBe(409);
+      }
+    }
+    expect(antigravity.run).toHaveBeenCalledOnce();
+    expect(codex.run).not.toHaveBeenCalled();
+  });
+
+  it("limits Antigravity to 30 MB of inline images without lowering the other agents' limits", () => {
+    const image = { data: "A".repeat(4 * 1024 * 1024) };
+    const images = Array(10).fill(image);
+    checkAgentImageBudget(images, "antigravity");
+    images.push({ data: "AA==" });
+    expect(() => checkAgentImageBudget(images, "antigravity")).toThrow("30 MB");
+    checkAgentImageBudget(images, "codex");
+    checkAgentImageBudget(images, "claude-subscription");
+  });
+
   it("offers both launchers independently without routing to another account or provider", async () => {
     const root = tempSpace();
     const codex = host();

@@ -35,11 +35,13 @@ const codexConfig = JSON.stringify({
   otel: { metrics_exporter: "none" },
 });
 
-function searchPath() {
+function searchPath(agent: SetupAgent) {
   const paths = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
   paths.push(join(homedir(), ".local", "bin"));
   if (process.platform === "darwin") paths.push("/opt/homebrew/bin", "/usr/local/bin");
   if (process.platform === "win32" && process.env.APPDATA) paths.push(join(process.env.APPDATA, "npm"));
+  if (agent === "antigravity" && process.platform === "win32" && process.env.LOCALAPPDATA)
+    paths.push(join(process.env.LOCALAPPDATA, "agy", "bin"));
   return [...new Set(paths)];
 }
 
@@ -60,7 +62,8 @@ function executable(path: string) {
 function findCli(agent: SetupAgent, paths: string[]) {
   const platform = process.platform;
   if (platform !== "win32" && platform !== "darwin" && platform !== "linux") return;
-  const name = platform === "win32" ? `${agent}.exe` : agent;
+  const program = agent === "antigravity" ? "agy" : agent;
+  const name = platform === "win32" ? `${program}.exe` : program;
   for (const dir of paths) {
     const file = executable(join(dir, name));
     // The directory's real path: a version manager can give every terminal
@@ -107,7 +110,7 @@ function environment(agent: SetupAgent, paths: string[]) {
     "XDG_RUNTIME_DIR",
     "XDG_CONFIG_HOME",
     "DBUS_SESSION_BUS_ADDRESS",
-    agent === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME",
+    ...(agent === "antigravity" ? [] : [agent === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"]),
   ]) {
     const value = process.env[key];
     if (value) env[key] = value;
@@ -146,7 +149,7 @@ function bundledAdapters() {
 export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAdapters()) {
   const node = realpathSync.native(process.execPath);
   const image = appImage(node, adapters);
-  const paths = searchPath();
+  const paths = searchPath(agent);
   // AppRun prepends these two mount paths to the user's search path.
   if (image && paths[0] === image.dir && paths[1] === join(image.dir, "usr/sbin")) paths.splice(0, 2);
   // npm prepends the checkout's build dependencies to PATH. The adapter's
@@ -156,22 +159,45 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
   const found = findCli(agent, paths);
   if (!found) return;
   const cli = found.binary;
+  const env = environment(agent, paths);
+  const roots = registeredAgentRoots();
+  assertAgentCommand(found.location, roots);
+  const { ino, size, mtimeNs } = statSync(cli, { bigint: true });
+  const build = digest([pragmaVersion, cli, String(ino), String(size), String(mtimeNs)]);
+  const command: AgentCommand = { executable: cli, cwd, env };
+  if (agent === "antigravity") {
+    assertAgentRuntime([cli], roots);
+    // Login and ACP must see the same private profile. The desktop keyring
+    // and the user's CLI settings would otherwise be shared across spaces.
+    delete env.XDG_CONFIG_HOME;
+    env.HOME = env.USERPROFILE = cwd;
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
+    env.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+    const fingerprint = digest([agent, found.location, cwd]);
+    function launch(session: string): AcpLaunch {
+      const sessionCwd = session === cwd ? join(cwd, "models") : session;
+      return {
+        executable: cli,
+        args: ["acp", "--disable-telemetry", "--include-default-customizations=false"],
+        cwd: sessionCwd,
+        sessionCwd,
+        env,
+      };
+    }
+    return { command, location: found.location, fingerprint, build, launch };
+  }
   const bundled = join(adapters, `${agent}.mjs`);
   const adapter = realpathSync.native(bundled);
   if (image && adapter !== bundled) throw new Error("The AppImage adapter moved.");
-  const env = environment(agent, paths);
   const configured = agent === "claude" ? env.CLAUDE_CONFIG_DIR : env.CODEX_HOME;
   const config = configured ?? join(homedir(), `.${agent}`);
   if (!isAbsolute(config)) throw new Error("The agent home must be an absolute path.");
-  const roots = registeredAgentRoots();
   const profile = lstatSync(config, { throwIfNoEntry: false })
     ? realpathSync.native(config)
     : join(realpathSync.native(dirname(config)), basename(config));
   if (lstatSync(profile, { throwIfNoEntry: false })) assertAgentRuntime([profile], roots);
   else assertAgentLocation(profile, roots);
   assertAgentRuntime(image ? [node, cli, adapter, image.file] : [node, cli, adapter], roots);
-  assertAgentCommand(found.location, roots);
-  const command: AgentCommand = { executable: cli, cwd, env };
   const options: Record<string, string> =
     agent === "claude"
       ? {
@@ -188,8 +214,6 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
   // app, Pragma or Node replace files, and PATH differs between terminals,
   // so an approval bound to any of those would expire on its own.
   const fingerprint = digest([agent, found.location, profile]);
-  const { ino, size, mtimeNs } = statSync(cli, { bigint: true });
-  const build = digest([pragmaVersion, cli, String(ino), String(size), String(mtimeNs)]);
   function launch(session: string, sdk?: string): AcpLaunch {
     return {
       executable: node,

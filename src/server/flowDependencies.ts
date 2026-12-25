@@ -34,6 +34,8 @@ function denied({ capability, declared }: FlowDependency): string {
       return "Permission denied to use Claude Code";
     case "useCodex":
       return "Permission denied to use Codex";
+    case "useAntigravity":
+      return "Permission denied to use Antigravity";
     case "generateImage":
       return `Permission denied to generate images into "${declared}"`;
     case "generateVideo":

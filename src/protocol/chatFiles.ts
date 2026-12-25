@@ -5,6 +5,7 @@
 // that refuses any other kind before it is sent.
 //
 // A PDF is taken too, from the space or from outside it, and kept as its text.
+import type { ChatRequestBody } from "./api.ts";
 import { pdfMediaTypeForPath, rasterImageMediaTypeForPath } from "./types.ts";
 
 const TEXT_MEDIA_TYPES: Record<string, string> = {
@@ -20,6 +21,10 @@ export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 /** ACP carries every image in one JSON message. Bound the decoded total
  * before preparing the copies for the model. */
 export const CHAT_TURN_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+
+export function chatTurnImageMaxBytes(agent: ChatRequestBody["agent"]): number {
+  return agent === "antigravity" ? 30 * 1024 * 1024 : CHAT_TURN_IMAGE_MAX_BYTES;
+}
 
 // Additional prompt blocks can turn a local slash command into a model request.
 export function isAgentCommand(message: string): boolean {

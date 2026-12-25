@@ -10,7 +10,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchAgentSettings: vi.fn(async () => ({
     space: "space",
     sandbox: false,
-    agents: { claude: { state: "missing" }, codex: { state: "missing" } },
+    agents: { claude: { state: "missing" }, codex: { state: "missing" }, antigravity: { state: "missing" } },
   })),
   fetchMcpServers: vi.fn(async () => ({ servers: [], store: { kind: "plain-files" } })),
   fetchProviders: vi.fn(async () => ({ providers: [], store: { kind: "plain-files" } })),

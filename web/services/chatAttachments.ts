@@ -16,8 +16,8 @@ import type { AgentChatImage, ChatAttachment, ChatRequestBody, LibraryRow } from
 import {
   CHAT_ATTACHMENTS_MAX,
   CHAT_FILE_KINDS,
-  CHAT_TURN_IMAGE_MAX_BYTES,
   chatFileMaxBytes,
+  chatTurnImageMaxBytes,
   isAgentCommand,
   isChatUpload,
 } from "../../src/protocol/chatFiles.ts";
@@ -550,6 +550,7 @@ export function wireComposerAttachments(
     },
     async agentImages(turn, signal) {
       const images: AgentChatImage[] = [];
+      const maxBytes = chatTurnImageMaxBytes(turn.agent);
       let total = 0;
       for (const [at, thing] of held.entries()) {
         signal.throwIfAborted();
@@ -573,8 +574,7 @@ export function wireComposerAttachments(
         const refused = fileRefusal({ name, size: picture.size });
         if (refused) throw new Error(refused);
         total += picture.size;
-        if (total > CHAT_TURN_IMAGE_MAX_BYTES)
-          throw new Error(`Attach at most ${CHAT_TURN_IMAGE_MAX_BYTES / (1024 * 1024)} MB of images per prompt.`);
+        if (total > maxBytes) throw new Error(`Attach at most ${maxBytes / (1024 * 1024)} MB of images per prompt.`);
         const data = await imageData(picture);
         if (held[at] !== thing) throw new Error("Attachments changed during upload.");
         const regions = thing.regions.map((each) => each.region);

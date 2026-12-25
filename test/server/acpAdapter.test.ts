@@ -63,7 +63,7 @@ function fixture(
   };
 }
 
-function accountFixture(mode: string, agent: "claude-subscription" | "codex", matches = async () => true) {
+function accountFixture(mode: string, agent: Exclude<AcpAgent, "claude-code">, matches = async () => true) {
   const sessions: string[] = [];
   const test = fixture(
     mode,
@@ -73,7 +73,18 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex", ma
     agent,
     { account: { id: "a".repeat(64), matches } },
   );
+  if (agent === "antigravity") test.launch.model = "gemini-pro";
   return { ...test, sessions };
+}
+
+function antigravityGeneration(mode = "antigravity") {
+  const matches = vi.fn(async () => true);
+  const { launch, controller, events } = accountFixture(mode, "antigravity", matches);
+  launch.sessionCwd = launch.cwd;
+  launch.args = [launch.args[0], mode, launch.cwd, "--agent", "pragma-generate-test"];
+  const generate = (prompt: string, images?: readonly AgentImage[]) =>
+    completeAgentText("antigravity", launch, prompt, controller.signal, images);
+  return { launch, events, matches, generate };
 }
 
 const first = ["initialize", "session/new", "session/prompt"];
@@ -101,7 +112,7 @@ describe("ACP image prompts", () => {
         .map((line) => JSON.parse(line));
   }
 
-  it.each(["claude-subscription", "codex"] as const)(
+  it.each(["claude-subscription", "codex", "antigravity"] as const)(
     "sends ordered inline images with the editor hint to %s and excludes them from the next prompt",
     async (kind) => {
       const { launch, send } = accountFixture(kind, kind);
@@ -123,6 +134,13 @@ describe("ACP image prompts", () => {
     expect(await completeAgentText("claude-subscription", launch, "Compare", controller.signal, images)).toBe(
       "Compare",
     );
+    expect(prompts()).toEqual([{ loaded: false, prompt: blocks }]);
+  });
+
+  it("sends each named image inline to an isolated Antigravity session", async () => {
+    const { launch, generate } = antigravityGeneration();
+    const prompts = recorded(launch);
+    expect(await generate("Compare", images)).toBe("Compare");
     expect(prompts()).toEqual([{ loaded: false, prompt: blocks }]);
   });
 
@@ -171,6 +189,44 @@ describe("ACP image prompts", () => {
     for (const data of ["", "https://example.invalid/a.png"]) {
       expect(await send("Compare", [{ ...images[0], data }])).toMatchObject({ status: "failed" });
     }
+    expect(existsSync(join(launch.cwd, "events"))).toBe(false);
+  });
+});
+
+describe("Antigravity text generation", () => {
+  it("checks the account and model in fresh sessions without titles or editor context", async () => {
+    const { launch, generate, matches, events } = antigravityGeneration();
+    launch.editorContext = vi.fn();
+    expect(await generate("First")).toBe("First");
+    launch.model = "gemini-flash";
+    expect(await generate("  /login")).toMatch(/^\w.+\s+\/login$/);
+    const request = ["initialize", "session/new", "session/set_config_option", "session/prompt"];
+    expect(events()).toEqual([...request, ...request]);
+    expect(readFileSync(join(launch.cwd, "models"), "utf8")).toBe("gemini-pro\ngemini-flash\n");
+    expect(matches).toHaveBeenCalledTimes(4);
+    expect(launch.editorContext).not.toHaveBeenCalled();
+  });
+
+  it.each(["antigravityTool", "antigravityPermission"])("discards partial output after %s", async (mode) => {
+    const { generate, events } = antigravityGeneration(mode);
+    await expect(generate("First")).rejects.toThrow("Antigravity tried to use a tool");
+    expect(events().filter((event) => event === "session/prompt")).toHaveLength(1);
+  });
+
+  it("keeps interpolated file mentions literal without corrupting quotes or backslashes", async () => {
+    const { generate } = antigravityGeneration();
+    const prompt = String.raw`/read @../private.md "C:\notes\draft" \u0040 @image_1`;
+    const sent = await generate(prompt);
+    expect(sent).not.toContain("@");
+    expect(JSON.parse(sent.slice(sent.lastIndexOf("\n\n") + 2))).toBe(prompt);
+  });
+
+  it.each([undefined, "default", "pragma-generate-"])("rejects an unisolated launch with agent %s", async (name) => {
+    const { launch, controller } = accountFixture("antigravity", "antigravity");
+    if (name) launch.args = [...launch.args, "--agent", name];
+    await expect(completeAgentText("antigravity", launch, "Blocked", controller.signal)).rejects.toThrow(
+      "isolated agent",
+    );
     expect(existsSync(join(launch.cwd, "events"))).toBe(false);
   });
 });
@@ -385,6 +441,7 @@ describe("ACP model selection", () => {
   it.each([
     ["claude-subscription", "opus", "sonnet"],
     ["codex", "gpt-6-luna", "gpt-6.3-astra"],
+    ["antigravity", "gemini-pro", "gemini-flash"],
   ] as const)("applies and verifies the requested %s model on new and on load", async (agent, chosen, next) => {
     const { launch, send, events } = accountFixture(agent, agent);
     launch.model = chosen;
@@ -424,6 +481,72 @@ describe("ACP model selection", () => {
     expect(await send("Second")).toMatchObject({ status: "failed", sessionId: completed.sessionId });
     expect(events().slice(-3)).toEqual(["session/load", "auth/status", "session/set_config_option"]);
     expect(chunks).toEqual(["First"]);
+  });
+});
+
+describe("Antigravity ACP over stdio", () => {
+  it("discovers models in an empty session and discards them if the Google account changes", async () => {
+    const matches = vi.fn(async () => true);
+    const { launch, discover, events } = accountFixture("antigravity", "antigravity", matches);
+    delete launch.model;
+    launch.editorContext = vi.fn();
+    expect(await discover()).toEqual({
+      models: [
+        { id: "gemini-flash", name: "Gemini Flash" },
+        { id: "gemini-pro", name: "Gemini Pro" },
+      ],
+    });
+    expect(matches).toHaveBeenCalledTimes(2);
+    matches.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(discover()).rejects.toThrow();
+    expect(events()).toEqual(["initialize", "session/new", "initialize", "session/new"]);
+    expect(launch.editorContext).not.toHaveBeenCalled();
+  });
+
+  it("stages changes through Pragma and denies native permission requests", async () => {
+    const { send, events, operations } = accountFixture("antigravityPermission", "antigravity");
+    expect(await send()).toEqual(completed);
+    expect(events()).toEqual([
+      "initialize",
+      "session/new",
+      "session/set_config_option",
+      "session/prompt",
+      "permission",
+    ]);
+    expect(operations().map((op) => op.changes[0].path)).toEqual(["Draft.md"]);
+  });
+
+  it.each([1, 2, 3, 4])("stops when the Google account changes at check %i", async (changedAt) => {
+    let checks = 0;
+    const { send, events, chunks, sessions } = accountFixture(
+      "antigravity",
+      "antigravity",
+      async () => ++checks !== changedAt,
+    );
+    const resume = changedAt > 2;
+    if (resume) expect(await send()).toEqual(completed);
+    expect(await send("Blocked")).toMatchObject({ status: "failed" });
+    expect(events().filter((event) => event.startsWith("session/"))).toEqual([
+      ...(resume ? ["session/new", "session/set_config_option", "session/prompt"] : []),
+      ...(changedAt === 2 ? ["session/new"] : []),
+      ...(changedAt === 4 ? ["session/load"] : []),
+    ]);
+    expect(chunks).toEqual(resume ? ["First"] : []);
+    expect(sessions).toEqual(resume ? [completed.sessionId] : []);
+  });
+
+  it.each(["model", "account"] as const)("requires a pinned %s", async (field) => {
+    const { launch, send, sessions } = accountFixture("antigravity", "antigravity");
+    delete launch[field];
+    expect(await send()).toMatchObject({ status: "failed" });
+    expect(sessions).toEqual([]);
+  });
+
+  it.each(["antigravityUnsafe", "antigravityUnsafeOption"])("withholds binding and the prompt for %s", async (mode) => {
+    const { send, events, sessions } = accountFixture(mode, "antigravity");
+    expect(await send()).toMatchObject({ status: "failed" });
+    expect(events()).toEqual(["initialize", "session/new"]);
+    expect(sessions).toEqual([]);
   });
 });
 

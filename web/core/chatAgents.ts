@@ -11,6 +11,7 @@ export const CHAT_AGENTS = {
     connection: "subscription",
   },
   codex: { name: "Codex", vendor: "chatgpt", billing: "ChatGPT account", connection: "subscription" },
+  antigravity: { name: "Antigravity", vendor: "google", billing: "Google account", connection: "subscription" },
 } satisfies Record<ChatAgent, { name: string; vendor: string; billing: string; connection: ProviderConnection }>;
 
 export function agentName(agent: ThreadSummary["agent"]): string {

@@ -1,9 +1,10 @@
-import type {
-  AgentModelList,
-  AgentSettings,
-  AgentSetupResult,
-  AgentStatus,
-  SetupAgent,
+import {
+  type AgentModelList,
+  type AgentSettings,
+  type AgentSetupResult,
+  type AgentStatus,
+  SETUP_AGENTS,
+  type SetupAgent,
 } from "../../src/protocol/agentSetup.ts";
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.ts";
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
@@ -12,6 +13,7 @@ import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
 import { wireProviderModelList } from "../lib/providerModelList.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
+import { createSwitch } from "../lib/toggleRow.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { MenuItem } from "../services/menus.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
@@ -23,11 +25,25 @@ export interface AgentsPanelDeps {
   refreshAgents(): void;
 }
 
-const agents = { claude: CHAT_AGENTS["claude-subscription"], codex: CHAT_AGENTS.codex };
-const agentIds = Object.keys(agents) as SetupAgent[];
-const installGuides = {
-  claude: "https://code.claude.com/docs/en/quickstart",
-  codex: "https://developers.openai.com/codex/cli/",
+const agents = {
+  claude: {
+    ...CHAT_AGENTS["claude-subscription"],
+    provider: "Anthropic",
+    install: "https://code.claude.com/docs/en/quickstart",
+    origins: ["https://claude.com", "https://claude.ai"],
+  },
+  codex: {
+    ...CHAT_AGENTS.codex,
+    provider: "OpenAI",
+    install: "https://developers.openai.com/codex/cli/",
+    origins: ["https://auth.openai.com"],
+  },
+  antigravity: {
+    ...CHAT_AGENTS.antigravity,
+    provider: "Google",
+    install: "https://antigravity.google/docs/getting-started/?tab=cli",
+    origins: ["https://accounts.google.com"],
+  },
 };
 
 function button(label: string, style = "btn") {
@@ -44,7 +60,7 @@ function setupMessage(result: AgentSetupResult, agent: SetupAgent) {
   if (result.phase === "installing") return `Preparing ${agents[agent].name}…`;
   if (result.phase !== "signing-in") return "Checking your account…";
   if (result.challenge?.code) return "Enter this code on the sign-in page. Keep it private.";
-  return agent === "claude" ? "Finish signing in with Claude Code in your browser." : "Preparing sign-in…";
+  return agent === "codex" ? "Preparing sign-in…" : `Finish signing in with ${agents[agent].name} in your browser.`;
 }
 
 function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus) {
@@ -58,7 +74,12 @@ function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus)
       "Approval",
       "Pragma remembers your choice for this space on this computer and asks again if the program moves, or its settings folder or your account changes.",
     );
-    add("Sign-in", "The command-line app manages your sign-in. Pragma doesn’t store your credentials.");
+    add(
+      "Sign-in",
+      agent === "antigravity"
+        ? "Antigravity CLI keeps a separate Google sign-in for this space, independent of the account in your terminal."
+        : "The command-line app manages your sign-in. Pragma doesn’t store your credentials.",
+    );
     if (agent === "claude")
       add(
         "Setup",
@@ -75,7 +96,7 @@ function computerAccess(name: string) {
 }
 
 function usageNotice(agent: SetupAgent) {
-  const provider = agent === "claude" ? "Anthropic" : "OpenAI";
+  const { provider } = agents[agent];
   return `${provider} may receive prompts and file contents. Usage may cost extra, with no spending cap in Pragma.`;
 }
 
@@ -85,7 +106,7 @@ function billingFor(agent: SetupAgent, { state, connection }: AgentStatus) {
 }
 
 function placement({ state, connection }: AgentStatus) {
-  // Startup flags manage both apps, including the one they leave disabled.
+  // Startup flags manage all apps, including those they leave disabled.
   if (state === "managed") return connection ? "listed" : undefined;
   return state === "connected" || state === "expired" ? "listed" : "add";
 }
@@ -100,6 +121,14 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
     el("div", "inline-warning", `${computerAccess(name)} Only edits made through Pragma’s tools wait for review.`),
     el("p", "dialog-message", `You’ll use your ${billing}. ${usageNotice(agent)}`),
   );
+  if (agent === "antigravity")
+    body.append(
+      el(
+        "p",
+        "dialog-message",
+        "Antigravity CLI saves your sign-in credentials in a local file for this space. You can sign out when you disconnect.",
+      ),
+    );
   if (!sandbox)
     body.append(
       el(
@@ -171,8 +200,7 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
       if (challenge) {
         if (!URL.canParse(challenge)) throw new Error("Unexpected sign-in page.");
         const url = new URL(challenge);
-        const allowed = agent === "claude" ? ["https://claude.com", "https://claude.ai"] : ["https://auth.openai.com"];
-        if (url.protocol !== "https:" || !allowed.includes(url.origin) || url.username || url.password)
+        if (url.protocol !== "https:" || !agents[agent].origins.includes(url.origin) || url.username || url.password)
           throw new Error("Unexpected sign-in page.");
       }
       const text = setupMessage(result, agent);
@@ -306,13 +334,34 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
 
   async function disconnect(settings: AgentSettings, agent: SetupAgent) {
     const { name } = agents[agent];
+    const permission = `Revoke Pragma’s permission to run ${name} in this space.`;
+    const message: (string | Node)[] = [];
+    let signOut = false;
+    if (agent === "antigravity" && settings.agents.antigravity.state === "connected") {
+      const label = "Also sign out of Antigravity in this space";
+      const row = el("label", "dialog-field dialog-field-toggle");
+      row.append(
+        el("span", "dialog-field-label", label),
+        createSwitch(label, false, (on) => {
+          signOut = on;
+        }),
+      );
+      message.push(
+        `${permission} You can still review pending edits. Sign out to choose a different Google account next time.`,
+        row,
+      );
+    } else message.push(`${permission} Your personal sign-in stays in place and you can still review pending edits.`);
     const ok = await deps.dialog().confirm({
       title: `Disconnect ${name}?`,
-      message: `Revoke Pragma’s permission to run ${name} in this space. Your personal sign-in stays in place and you can still review pending edits.`,
+      message,
       confirmLabel: "Disconnect",
       danger: true,
     });
     if (!ok) return;
+    if (agent === "antigravity" && signOut) {
+      checkResult(await postAgentSetup({ action: "sign-out", space: settings.space, agent }));
+      return "Antigravity disconnected and signed out in this space.";
+    }
     checkResult(await postAgentSetup({ action: "disconnect", space: settings.space, agent }));
     return `${name} disconnected.`;
   }
@@ -330,13 +379,11 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   function addChoices(): MenuItem[] {
     const settings = current;
     if (!settings) return [];
-    return agentIds
-      .filter((agent) => placement(settings.agents[agent]) === "add")
-      .map((agent) => ({
-        ...providerLabel(agents[agent].name, "acp"),
-        group: "acp",
-        run: () => open(agent),
-      }));
+    return SETUP_AGENTS.filter((agent) => placement(settings.agents[agent]) === "add").map((agent) => ({
+      ...providerLabel(agents[agent].name, "acp"),
+      group: "acp",
+      run: () => open(agent),
+    }));
   }
 
   function row(settings: AgentSettings, agent: SetupAgent) {
@@ -365,7 +412,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     installation.textContent = detail ?? (missing ? "App not found." : managed ? "Managed at startup" : "Installed");
     if (missing) {
       const guide = markExternalLink(el("a", "", "Installation guide"));
-      guide.href = installGuides[agent];
+      guide.href = agents[agent].install;
       guide.setAttribute("aria-label", `${name} installation guide`);
       installation.append(" ", guide);
     }
@@ -429,7 +476,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     try {
       const settings = await fetchAgentSettings();
       current = settings;
-      const listed = agentIds.filter((agent) => placement(settings.agents[agent]) === "listed");
+      const listed = SETUP_AGENTS.filter((agent) => placement(settings.agents[agent]) === "listed");
       if (!listed.length && list.contains(document.activeElement)) add.focus();
       replaceRows(
         list,

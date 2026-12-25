@@ -1,7 +1,7 @@
 // The agent and its model belong to the thread. Leave the scope's
 // built-in model and effort intact when switching away.
 
-import { agentModelOf, agentModelRef } from "../../src/protocol/agentSetup.ts";
+import { agentModelOf, agentModelRef, isFlowAgent } from "../../src/protocol/agentSetup.ts";
 import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
 import { agentName, type ChatAgent } from "../core/chatAgents.ts";
@@ -235,13 +235,12 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     });
   }
 
-  // A default names its model, so an agent whose startup flags fix the model
-  // can't be one.
+  // Flows share this default. It must name a model the user can choose.
   function textSelection(): AgentSelection {
     const lists = agentModels.get();
     return {
       ...agentModelOf(modelLists.defaultOf("text")),
-      available: chatAgents.get().filter((agent) => !lists?.[agent]?.fixed),
+      available: chatAgents.get().filter((agent) => isFlowAgent(agent) && !lists?.[agent]?.fixed),
       agentModels: lists,
     };
   }

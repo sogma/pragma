@@ -97,6 +97,7 @@ export function createSpaceApiRoutes(
     editorSandbox,
     claudeCode: editorSandbox ? options.claudeCode : undefined,
     codex: editorSandbox ? options.codex : undefined,
+    antigravity: editorSandbox ? options.antigravity : undefined,
     spaceSwitcher,
     agentEndpoint: options.agentEndpoint,
     ownMachine: options.ownMachine,

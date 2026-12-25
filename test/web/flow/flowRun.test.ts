@@ -868,9 +868,12 @@ describe("flowRun permissions", () => {
     await running;
   });
 
-  it("waits for the default and asks for only that agent before the run", async () => {
+  it.each([
+    ["codex", "useCodex"],
+    ["antigravity", "useAntigravity"],
+  ] as const)("waits for the default and asks only for %s before the run", async (agent, grant) => {
     const { flowRun, deps } = setUp(promptToText("a kite"));
-    const model = agentModelRef("codex", "vendor/model");
+    const model = agentModelRef(agent, "vendor/model");
     const ready = Promise.withResolvers<boolean>();
     deps.modelLists.ready = () => ready.promise;
     deps.modelLists.defaultOf = () => model;
@@ -880,7 +883,7 @@ describe("flowRun permissions", () => {
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
     ready.resolve(true);
     await running;
-    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useCodex" }]);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: grant }]);
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBeUndefined();
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].expectedDefault).toBe(model);
   });
@@ -929,6 +932,17 @@ describe("flowRun permissions", () => {
     expect((outcome as { errors: Map<string, string> }).errors).toEqual(
       new Map([["generate-2", "Permission denied, so nothing ran."]]),
     );
+  });
+
+  it("sends no prompt when an explicit Antigravity model lacks permission", async () => {
+    const graph = promptToText("a kite");
+    graph.nodes[1].config.model = agentModelRef("antigravity", "flash");
+    const { flowRun, deps } = setUp(graph);
+    deps.ensureCapabilities.mockResolvedValueOnce({ allowed: false, asked: ["useAntigravity"] });
+    vi.mocked(requestFlowGenerate).mockClear();
+    await flowRun.run();
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useAntigravity" }]);
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
   });
 });
 

@@ -15,15 +15,18 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it } from "vitest";
+import { withFileLock } from "../../src/config/fileLock.ts";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
 import { globalSpaceStorageDir, globalThreadsDir } from "../../src/config/loadConfig.ts";
 import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
 import {
+  agentFiles,
   assertAgentRuntime,
   assertSandboxId,
   assertSandboxPath,
   createSandboxStore,
   validateSandboxFiles,
+  withSandboxRecords,
 } from "../../src/server/workArea/sandboxStore.ts";
 import { DiskError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -48,6 +51,17 @@ const begin = (store: Store) => store.locked(async () => store.replaceLog({ ok: 
 const records = (store: Store) => store.locked(async () => store.readLog().records);
 
 describe("sandbox storage", () => {
+  it("keeps the space registered while its Antigravity setup holds the lock", async () => {
+    isolateConfig();
+    const id = "spc_1234abcd";
+    const { lock } = agentFiles(id, "antigravity", [tempDir()], true);
+    const remove = () => withSandboxRecords(id, idle, true);
+    await withFileLock(lock, async () => {
+      await expect(remove()).rejects.toMatchObject({ code: "busy" });
+    });
+    await remove();
+  });
+
   it("rejects agent mounts that expose kept folders, host storage or a replaced install", () => {
     const config = realpathSync.native(isolateConfig());
     const space = realpathSync.native(tempDir());
@@ -80,6 +94,9 @@ describe("sandbox storage", () => {
     const codex = await store.locked(async () => store.agentHome(thread, "codex"));
     expect(codex).not.toBe(location);
     expect(readdirSync(codex)).toEqual([]);
+    const antigravity = await store.locked(async () => store.agentHome(thread, "antigravity"));
+    expect([location, codex]).not.toContain(antigravity);
+    expect(readdirSync(antigravity)).toEqual([]);
     expect(readdirSync(await home(other))).toEqual([]);
     expect(readdirSync(space)).toEqual([]);
     for (const library of [path.dirname(location), path.join(location, "missing")]) {

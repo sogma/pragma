@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -52,6 +53,21 @@ describe("headless Flow dependency checks", () => {
     version: "1.0",
     columns: [{ id: "scene", type: "text", label: "Scene" }],
     rows: [{ values: { scene: "Arrival" } }],
+  });
+
+  it("names Antigravity before an independent write when only another agent has permission", async () => {
+    const run = await runWith(
+      {
+        nodes: [
+          { id: "prompt", type: "prompt", position, config: { text: "Hi" } },
+          { id: "gen", type: "generateText", position, config: { model: agentModelRef("antigravity", "gemini-pro") } },
+        ],
+        edges: [{ id: "ask", source: "prompt", sourcePort: "prompt", target: "gen", targetPort: "prompt" }],
+      },
+      "generateText",
+      "useCodex",
+    );
+    expectStopped(run, "gen", "Permission denied to use Antigravity");
   });
 
   it("stops before an independent write when a granted Table is missing", async () => {

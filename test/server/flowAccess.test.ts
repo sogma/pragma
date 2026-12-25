@@ -293,8 +293,36 @@ describe("reading a library", () => {
   });
 });
 
-describe("Claude Code image references", () => {
-  const model = agentModelRef("claude-subscription", "opus");
+describe("Antigravity text generation", () => {
+  const model = agentModelRef("antigravity", "gemini-pro");
+  const signal = new AbortController().signal;
+
+  it("requires its own grant before dispatch and rechecks a queued call's inherited default", async () => {
+    const doc = await readFlowDocument(space, "flow", "f.flow.html");
+    const request = { instruction: "Describe winter", expectedDefault: model };
+    const complete = vi.fn<AgentFlowCompletion>(async ({ authorize }) => {
+      saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: agentModelRef("codex", "gpt") });
+      await authorize();
+      return "unreachable";
+    });
+    const generate = () => performFlowGenerate(space, doc, request, signal, () => complete);
+    saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: model });
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "useCodex");
+    await expect(generate()).rejects.toThrow("useAntigravity");
+    expect(complete).not.toHaveBeenCalled();
+    await grantCapability(space, doc.subject, "useAntigravity");
+    await expect(generate()).rejects.toMatchObject({ status: 409 });
+    expect(complete).toHaveBeenCalledOnce();
+    expect(complete.mock.calls[0][0].model).toBe("gemini-pro");
+  });
+});
+
+describe.each([
+  ["claude-subscription", "opus", "useClaudeCode", 32],
+  ["antigravity", "gemini-pro", "useAntigravity", 30],
+] as const)("%s image references", (agent, id, grant, limit) => {
+  const model = agentModelRef(agent, id);
   const signal = new AbortController().signal;
   const request = { instruction: "Compare @image_2 and @image_10 in {{scene}}", model, values: { scene: "winter" } };
   async function png(background: string) {
@@ -315,7 +343,7 @@ describe("Claude Code image references", () => {
     writeFileSync(path.join(space, "images.flow.html"), file);
     const doc = await readFlowDocument(space, "flow", "images.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "useClaudeCode");
+    await grantCapability(space, doc.subject, grant);
     return doc;
   }
 
@@ -356,10 +384,10 @@ describe("Claude Code image references", () => {
     for (const images of invalid) {
       expect(await statusOf(performFlowGenerate(space, doc, { ...request, images }, signal, () => complete))).toBe(400);
     }
-    const large = { ...valid, data: "A".repeat(24 * 1024 * 1024) };
+    const large = { ...valid, data: "A".repeat((limit === 30 ? 21 : 24) * 1024 * 1024) };
     const images = { image_2: large, image_10: large };
     await expect(performFlowGenerate(space, doc, { ...request, images }, signal, () => complete)).rejects.toThrow(
-      "32 MB",
+      `${limit} MB`,
     );
     expect(complete).not.toHaveBeenCalled();
   });

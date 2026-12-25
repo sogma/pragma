@@ -10,7 +10,7 @@ import {
   showsAllFileTypes,
   spaceIdsByRecency,
 } from "../../config/loadConfig.ts";
-import type { FlowAgent } from "../../protocol/agentSetup.ts";
+import { isFlowAgent } from "../../protocol/agentSetup.ts";
 import { isSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AddLibraryRequestBody,
@@ -193,6 +193,7 @@ export function mountSpaceRoutes(
     editorSandbox,
     claudeCode,
     codex,
+    antigravity,
   }: RouteContext,
 ): void {
   // A target serving other devices serves one space (docs/architecture.md's
@@ -507,7 +508,7 @@ export function mountSpaceRoutes(
     const files = c.req.queries("file");
     if (files) response.files = await fileRevisions(spaceRoot, files, view);
     if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
-    const expired: FlowAgent[] = [];
+    const expired: NonNullable<SpaceChangesResponse["expiredAgents"]> = [];
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
       if (claudeCode.subscription) {
         response.claudeSubscription = true;
@@ -516,14 +517,19 @@ export function mountSpaceRoutes(
       const models = agentModels(claudeCode);
       if (models) response.agentModels = { [claudeCode.subscription ? "claude-subscription" : "claude-code"]: models };
     } else if (claudeCode?.expired?.()) expired.push("claude-subscription");
-    if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) {
-      response.codex = true;
-      if (codex.completeText) response.flowAgents = [...(response.flowAgents ?? []), "codex"];
-      const models = agentModels(codex);
-      if (models) response.agentModels = { ...response.agentModels, codex: models };
-    } else if (codex?.expired?.()) expired.push("codex");
+    for (const [agent, host] of [
+      ["codex", codex],
+      ["antigravity", antigravity],
+    ] as const) {
+      if (editorSandbox && host?.available(spaceRoot, editorSandbox)) {
+        response[agent] = true;
+        if (isFlowAgent(agent) && host.completeText) response.flowAgents = [...(response.flowAgents ?? []), agent];
+        const models = agentModels(host);
+        if (models) response.agentModels = { ...response.agentModels, [agent]: models };
+      } else if (host?.expired?.()) expired.push(agent);
+    }
     if (expired.length) response.expiredAgents = expired;
-    const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);
+    const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex || response.antigravity);
     if (includeAcp) response.agentSpace = editorSandbox?.spaceId;
     const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);
     if (includeAcp || turns.length) response.turns = turns;

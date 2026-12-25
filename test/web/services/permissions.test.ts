@@ -124,6 +124,7 @@ describe("capabilityPrompt", () => {
   it.each([
     ["useClaudeCode", "Claude Code", "Anthropic", "Claude subscription", "extra charges"],
     ["useCodex", "Codex", "OpenAI", "ChatGPT plan", "credits"],
+    ["useAntigravity", "Antigravity", "Google", "Google account’s quota", "credits"],
   ])("explains %s access and usage for individual and grouped grants", (type, name, provider, plan, cost) => {
     const agent = { key: type, type };
     const single = capabilityPrompt(flow("Shots"), agent);

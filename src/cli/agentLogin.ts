@@ -15,7 +15,7 @@ export interface AgentCommand {
   env: Record<string, string>;
 }
 
-function authStatus(command: AgentCommand, args: string[], signal: AbortSignal) {
+function accountCommand(command: AgentCommand, args: string[], signal: AbortSignal) {
   const options = {
     cwd: command.cwd,
     env: command.env,
@@ -25,10 +25,10 @@ function authStatus(command: AgentCommand, args: string[], signal: AbortSignal) 
     timeout: 10_000,
     killSignal: "SIGKILL" as const,
   };
-  return new Promise<{ loggedIn: boolean; stdout: string; stderr: string }>((resolve, reject) => {
+  return new Promise<{ success: boolean; stdout: string; stderr: string }>((resolve, reject) => {
     execFile(command.executable, args, options, (error, stdout, stderr) => {
       if (error && error.code !== 1) return reject(error);
-      resolve({ loggedIn: !error, stdout, stderr });
+      resolve({ success: !error, stdout, stderr });
     });
   });
 }
@@ -42,10 +42,19 @@ export async function agentAccount(
 ): Promise<string | undefined> {
   signal.throwIfAborted();
   try {
-    const args = agent === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
-    const { loggedIn, stdout, stderr } = await authStatus(command, args, signal);
+    const args = {
+      claude: ["auth", "status", "--json"],
+      codex: ["login", "status"],
+      antigravity: ["login", "--status"],
+    }[agent];
+    const { success: loggedIn, stdout, stderr } = await accountCommand(command, args, signal);
     signal.throwIfAborted();
-    if (agent === "codex") {
+    if (agent === "antigravity") {
+      const status = stripVTControlCharacters([stdout, stderr].join("\n")).trim();
+      if (!loggedIn && status === "Error: not signed in; run 'agy login' to sign in") return;
+      const user = /^Signed in as ([^\s@]+@[^\s@]+) \(Google OAuth\)\.$/.exec(status);
+      if (loggedIn && user) return createHash("sha256").update(user[1]).digest("hex");
+    } else if (agent === "codex") {
       const lines = stripVTControlCharacters(stderr).trim().split(/\r?\n/);
       const status = lines.pop();
       if (lines.every((line) => line.startsWith("WARNING: "))) {
@@ -84,10 +93,38 @@ export async function agentAccount(
   }
   throw new WorkAreaError(
     "denied",
-    agent === "claude"
-      ? "Could not verify a Claude subscription."
-      : "Could not verify a ChatGPT account and workspace.",
+    {
+      claude: "Could not verify a Claude subscription.",
+      codex: "Could not verify a ChatGPT account and workspace.",
+      antigravity: "Could not verify a Google account.",
+    }[agent],
   );
+}
+
+export async function verifyAntigravityAgent(command: AgentCommand, name: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const result = await accountCommand(command, ["agents"], signal).catch(() => undefined);
+  signal.throwIfAborted();
+  check(
+    result?.success &&
+      stripVTControlCharacters(result.stdout)
+        .split(/\r?\n/)
+        .filter((line) => line === name).length === 1,
+    "denied",
+    "Antigravity could not confirm the tool-free agent. Update the CLI and try again.",
+  );
+}
+
+export async function signOutAntigravity(command: AgentCommand, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const { env, cwd } = command;
+  check(
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "1" && env.HOME === cwd && env.USERPROFILE === cwd,
+    "denied",
+    "Sign out only from the private Antigravity profile.",
+  );
+  const { success } = await accountCommand(command, ["logout"], signal);
+  check(success && !(await agentAccount("antigravity", command, signal)), "denied", "Could not confirm sign-out.");
 }
 
 type Challenge = (value: NonNullable<AgentSetupResult["challenge"]>) => void;
@@ -115,6 +152,21 @@ function codexChallenge(text: string) {
   if (code && lines.includes(deviceUrl)) return { url: deviceUrl, code };
 }
 
+function googleUrl(text: string) {
+  for (const line of text.split(/\r?\n/).slice(0, -1)) {
+    const url = URL.parse(line.trim());
+    if (url?.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/auth") continue;
+    if (url.username || url.password || url.hash || !url.searchParams.get("state")) continue;
+    const redirects = url.searchParams.getAll("redirect_uri");
+    if (
+      redirects.length === 1 &&
+      /^http:\/\/localhost:[1-9]\d{0,4}\/auth\/callback$/.test(redirects[0]) &&
+      URL.canParse(redirects[0])
+    )
+      return url.href;
+  }
+}
+
 async function runLogin(
   agent: SetupAgent,
   command: AgentCommand,
@@ -124,18 +176,19 @@ async function runLogin(
 ) {
   signal.throwIfAborted();
   const browserFile = browser && join(browser, "open.link");
-  const child = spawn(
-    command.executable,
-    agent === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"],
-    {
-      cwd: command.cwd,
-      env: browser ? { ...command.env, BROWSER: join(browser, "open") } : command.env,
-      signal,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-      stdio: "pipe",
-    },
-  );
+  const args = {
+    claude: ["auth", "login", "--claudeai"],
+    codex: ["login", "--device-auth"],
+    antigravity: ["login"],
+  }[agent];
+  const child = spawn(command.executable, args, {
+    cwd: command.cwd,
+    env: browser ? { ...command.env, BROWSER: join(browser, "open") } : command.env,
+    signal,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+    stdio: "pipe",
+  });
   let invalid = false;
   const fail = () => {
     invalid = true;
@@ -159,12 +212,19 @@ async function runLogin(
         const device = codexChallenge(stripVTControlCharacters(output.join("\n")));
         if (!device) return;
         challenge(device);
+      } else if (agent === "antigravity") {
+        const url = output.map((text) => googleUrl(stripVTControlCharacters(text))).find(Boolean);
+        if (!url) return;
+        challenge({ url });
       }
       shown = true;
     } catch {
       fail();
     }
   };
+  // Desktop sign-in returns to the CLI's local listener. With no display
+  // the CLI switches to a manual code prompt, which must not wait forever.
+  if (agent === "antigravity") child.stdin?.end();
   for (const [i, stream] of [child.stdout, child.stderr].entries()) {
     stream
       ?.on("error", fail)

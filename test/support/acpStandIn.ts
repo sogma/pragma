@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
 const mode = process.argv[2];
 const codex = mode.startsWith("codex");
+const antigravity = mode.startsWith("antigravity");
+const antigravityGeneration = antigravity && process.argv.includes("--agent");
 const sessionId = "agent-session";
 let promptId: number | undefined;
 let loaded = false;
@@ -62,21 +65,30 @@ function permission(id: string, toolCallId: string, session = sessionId) {
   send({ id, method: "session/request_permission", params });
 }
 
-const defaultId = codex ? "gpt-6.3-astra" : "default";
-const alternate = codex ? "gpt-6-luna" : "opus";
-function sessionOptions(currentValue = loaded ? alternate : defaultId, currentModeId = "read-only") {
+const catalog = {
+  antigravity: [
+    { value: "gemini-flash", name: "Gemini Flash" },
+    { value: "gemini-pro", name: "Gemini Pro" },
+  ],
+  codex: [
+    { value: "gpt-6.3-astra", name: "GPT-6.3 Astra", description: "private metadata" },
+    { value: "gpt-6-luna", name: "GPT-6 Luna" },
+  ],
+  claude: [
+    { value: "default", name: "Default", description: "Sonnet" },
+    { value: "sonnet", name: "Sonnet 5.5" },
+    { value: "opus", name: "Opus 4.8", description: "private metadata" },
+  ],
+}[antigravity ? "antigravity" : codex ? "codex" : "claude"];
+const defaultId = catalog[0].value;
+const alternate = catalog[catalog.length - 1].value;
+function sessionOptions(
+  currentValue = loaded ? alternate : defaultId,
+  currentModeId = antigravity ? "default" : "read-only",
+) {
   const modes = { currentModeId, availableModes: [{ id: currentModeId, name: currentModeId }] };
   const access = { id: "mode", type: "select", name: "Mode", currentValue: currentModeId, options: [] };
-  const choices = codex
-    ? [
-        { value: defaultId, name: "GPT-6.3 Astra", description: "private metadata" },
-        { value: alternate, name: "GPT-6 Luna" },
-      ]
-    : [
-        { value: defaultId, name: "Default", description: "Sonnet" },
-        { value: "sonnet", name: "Sonnet 5.5" },
-        { value: alternate, name: "Opus 4.8", description: "private metadata" },
-      ];
+  const choices = [...catalog];
   if (mode === "retired") choices.pop();
   if (mode === "duplicate") choices.push(choices[0]);
   if (mode === "invalid") choices.push({ value: "bad\nvalue", name: "Bad" });
@@ -93,6 +105,24 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "pinned") assert.equal(readFileSync(3, "utf8"), "original");
     assert.equal(params.protocolVersion, 1);
     assert.deepEqual(params.clientCapabilities, {});
+    if (antigravity) {
+      send({
+        id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "Antigravity ACP Server", version: "test" },
+          authMethods: [{ id: "oauth-personal", name: "Continue with Google" }],
+          agentCapabilities: {
+            auth: { logout: {} },
+            loadSession: true,
+            mcpCapabilities: { http: true },
+            promptCapabilities: { image: true },
+            sessionCapabilities: { close: {} },
+          },
+        },
+      });
+      continue;
+    }
     send({
       id,
       result: {
@@ -133,7 +163,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     send({ id, result: sessionOptions(defaultId, mode === "codexUnsafe" ? "workspace-write" : "read-only") });
   } else if (method === "session/new" || method === "session/load") {
-    assert.equal(params.cwd, process.argv[3]);
+    if (antigravityGeneration) assert.equal(realpathSync.native(params.cwd), process.cwd());
+    else assert.equal(params.cwd, process.argv[3]);
+    if (antigravityGeneration || (antigravity && params.mcpServers.length === 0)) {
+      assert.equal(method, "session/new");
+      assert.deepEqual(params.mcpServers, []);
+      assert.equal(params._meta, undefined);
+      completion = antigravityGeneration;
+      send({ id, result: { sessionId, ...sessionOptions() } });
+      continue;
+    }
     if (process.env.PRAGMA_CODEX_GENERATION === "1") {
       assert(codex && method === "session/new" && accountChecks === 1);
       assert.deepEqual(params.mcpServers, []);
@@ -168,8 +207,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     assert.equal(params.mcpServers.length, 1);
     server = params.mcpServers[0];
-    if (codex) {
-      assert.equal(params._meta, undefined);
+    if (codex || antigravity) {
+      if (antigravity) {
+        assert.equal(params.mcpServers[0].name, "pragma");
+        assert.deepEqual(params._meta.antigravity.eagerMcpServers, ["pragma"]);
+        assert.match(params._meta.antigravity.systemPrompt.append, /pragma MCP tools/);
+        assert.equal(params._meta.claudeCode, undefined);
+      } else assert.equal(params._meta, undefined);
       loaded = method === "session/load";
       if (loaded) {
         assert.equal(params.sessionId, sessionId);
@@ -177,8 +221,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         update("replay");
       }
       const unsafe = mode === "codexUnsafe" || (mode === "codexChanged" && loaded);
-      const currentModeId = unsafe ? "workspace-write" : "read-only";
-      send({ id, result: { ...(!loaded && { sessionId }), ...sessionOptions(undefined, currentModeId) } });
+      const options = sessionOptions(undefined, unsafe ? "workspace-write" : undefined);
+      if (mode === "antigravityUnsafe") options.modes.currentModeId = "auto";
+      if (mode === "antigravityUnsafeOption") options.configOptions[0].currentValue = "auto";
+      send({ id, result: { ...(!loaded && { sessionId }), ...options } });
       continue;
     }
     const options = params._meta.claudeCode.options;
@@ -213,11 +259,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "refused") send({ id, error: { code: -32602, message: "private model error" } });
     else {
       const value = mode === "mismatch" || (mode === "loadMismatch" && loaded) ? defaultId : params.value;
-      const { configOptions } = sessionOptions(value, mode === "codexEscalated" ? "workspace-write" : "read-only");
+      const { configOptions } = sessionOptions(value, mode === "codexEscalated" ? "workspace-write" : undefined);
       send({ id, result: { configOptions } });
     }
   } else if (method === "session/set_title") {
-    assert(completion || (codex && (!loaded || accountChecks === 2)));
+    assert(!antigravity && (completion || (codex && (!loaded || accountChecks === 2))));
     assert.deepEqual(params, { sessionId, title: "Pragma" });
     send({ id, result: { title: params.title } });
   } else if (method === "authentication/status") {
@@ -258,11 +304,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { state, accounts } });
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId);
-    if (process.argv[4] === "--record-prompts")
-      appendFileSync("prompts", `${JSON.stringify({ loaded, prompt: params.prompt })}\n`);
+    if (process.argv.includes("--record-prompts")) {
+      const path = antigravityGeneration ? join(process.argv[3], "prompts") : "prompts";
+      appendFileSync(path, `${JSON.stringify({ loaded, prompt: params.prompt })}\n`);
+    }
     const count = params.prompt.filter((block: { type: string }) => block.type === "image").length;
     const { text } = params.prompt[count * 2];
-    if (count && !codex && !completion) assert(verbatim);
+    if (count && !codex && !antigravity && !completion) assert(verbatim);
     if (count && mode === "codexTextModel") {
       send({
         id,
@@ -283,8 +331,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         update(text.slice(0, 2));
         update(text.slice(2));
       }
-      if (mode === "permission" || mode === "codexPermission") permission("permission", "attempt");
-      else if (mode === "tool" || mode === "codexTool") announce("attempt");
+      if (["permission", "codexPermission", "antigravityPermission"].includes(mode))
+        permission("permission", "attempt");
+      else if (["tool", "codexTool", "antigravityTool"].includes(mode)) announce("attempt");
       else if (mode === "failure") send({ id, error: { code: -32603, message: "private error" } });
       else if (mode !== "cancel" && mode !== "stall")
         send({ id, result: { stopReason: mode === "partial" ? "max_tokens" : "end_turn" } });
@@ -329,7 +378,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       await stage("Draft.md");
       process.exit(1);
     }
-    if (mode === "readonly") {
+    if (mode === "readonly" || mode === "antigravityPermission") {
+      if (antigravity) assert(await stage("Draft.md"));
       assert.equal(await tool("read_pragma_spec", { section: "generateVideo" }), true);
       send({
         id: "permission",

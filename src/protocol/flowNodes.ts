@@ -1200,7 +1200,7 @@ const generateText = withSlots({
   label: "Generate Text (AI)",
   description: "A model's reply to a prompt.",
   category: "AI",
-  keywords: ["ai", "llm", "model", "claude"],
+  keywords: ["ai", "llm", "model", "claude", "codex", "antigravity"],
   version: "1.0",
   reuse: "remembered",
   inputs: generationInputs,
@@ -2605,7 +2605,8 @@ export function wiredCapabilityOfKey(
   access: ReadonlySet<WiredPin>,
   key: string,
 ): WiredCapability | FlowUseAgentCapability | undefined {
-  if ((key === "useClaudeCode" || key === "useCodex") && access.has("textModel")) return { type: key };
+  if ((key === "useClaudeCode" || key === "useCodex" || key === "useAntigravity") && access.has("textModel"))
+    return { type: key };
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;
   const type = key.slice(0, colon);

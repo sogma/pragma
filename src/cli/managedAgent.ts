@@ -17,8 +17,9 @@ import { AgentTurnBusyError, agentFiles } from "../server/workArea/sandboxStore.
 import { WorkAreaError } from "../server/workArea/spaceFS.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { registeredAgentRoots } from "./acpSetup.ts";
-import { type AgentCommand, agentAccount, loginAgent } from "./agentLogin.ts";
+import { type AgentCommand, agentAccount, loginAgent, signOutAntigravity } from "./agentLogin.ts";
 import { ensureAgentSdk, installedAgentSdk } from "./agentSdk.ts";
+import { prepareAntigravityProfile, withAntigravityGeneration } from "./antigravityProfile.ts";
 import { nativeAgent } from "./nativeAgent.ts";
 
 const reconnect = "The agent or account changed. Reconnect in Settings → AI Models.";
@@ -51,8 +52,8 @@ export function managedAgent(
   current: () => boolean,
   lifetime: AbortSignal,
 ) {
-  const label = agent === "claude" ? "Claude Code" : "Codex";
-  const kind = agent === "claude" ? "claude-subscription" : "codex";
+  const label = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" }[agent];
+  const kind = agent === "claude" ? "claude-subscription" : agent;
   let connected: string | undefined;
   let offer: { id: string; launch: string; revision?: string } | undefined;
   let observed: string | undefined;
@@ -126,26 +127,39 @@ export function managedAgent(
         check(current() && read()?.revision === accepted.revision, "conflict", stale);
         const runtime = discover();
         check(runtime && runtime.launchId === accepted.launch, "conflict", stale);
-        return runtime.command;
+        return runtime;
       }
       approved();
       if (agent === "claude") await ensureAgentSdk(signal);
+      if (agent === "antigravity") prepareAntigravityProfile(files().cwd);
       update({ phase: "checking" });
-      let account = await agentAccount(agent, approved(), signal);
+      let account = await agentAccount(agent, approved().command, signal);
       if (!account) {
         update({ phase: "signing-in" });
-        await loginAgent(agent, approved(), signal, (challenge) => update({ phase: "signing-in", challenge }));
+        await loginAgent(agent, approved().command, signal, (challenge) => update({ phase: "signing-in", challenge }));
         update({ phase: "checking" });
-        account = await agentAccount(agent, approved(), signal);
+        account = await agentAccount(agent, approved().command, signal);
       }
       check(account, "denied", reconnect);
-      approved();
+      const runtime = approved();
       const revision = randomUUID();
       // A different login needs its own selection, even when the model
       // names match.
       const previous = read();
       const enabled = previous?.account === account ? previous.enabled : undefined;
-      save({ revision, launch: accepted.launch, account, enabled });
+      const trust: Trust = { revision, launch: accepted.launch, account, enabled };
+      if (kind === "antigravity") {
+        // A Google login alone says nothing about ACP support. Validate the
+        // native server before permanently enabling the space's review sandbox.
+        const matches = async (active: AbortSignal) =>
+          (await agentAccount(agent, approved().command, active)) === account;
+        const launch = { ...runtime.launch(files().cwd), account: { id: account, matches } };
+        const catalog = await discoverAcpModels(kind, launch, signal);
+        check(approved().build === runtime.build, "conflict", stale);
+        check(catalog.models.length, "denied", "No Antigravity models are available.");
+        updateCatalog(trust, catalog, runtime.build);
+      }
+      save(trust);
       try {
         activate();
       } catch (error) {
@@ -156,9 +170,26 @@ export function managedAgent(
     });
   }
 
-  async function disconnect() {
+  async function disconnect({ signOut }: { signOut?: AbortSignal } = {}) {
     await exclusive(async () => {
       check(current() && observed && read()?.revision === observed, "conflict", stale);
+      if (signOut) {
+        const saved = trusted();
+        const runtime = discover();
+        check(agent === "antigravity" && runtime && runtime.launchId === saved.launch, "denied", reconnect);
+        prepareAntigravityProfile(files().cwd);
+        const account = await checkAccount(runtime.command, signOut);
+        const checked = discover();
+        check(
+          account === saved.account &&
+            trusted().revision === saved.revision &&
+            checked?.launchId === saved.launch &&
+            checked?.build === runtime.build,
+          "denied",
+          reconnect,
+        );
+        await signOutAntigravity(runtime.command, signOut);
+      }
       save({ revision: randomUUID() });
       connected = offer = undefined;
     });
@@ -204,6 +235,7 @@ export function managedAgent(
     const runtime = discover();
     if (!runtime || runtime.launchId !== saved.launch) connected = undefined;
     check(connected && runtime, "denied", reconnect);
+    if (agent === "antigravity") prepareAntigravityProfile(files().cwd);
     const { build } = runtime;
     const approved = () => current() && read()?.revision === saved.revision && discover()?.launchId === saved.launch;
     const matches = async (active: AbortSignal) => {
@@ -278,6 +310,11 @@ export function managedAgent(
       await authorize();
       await checkModel(saved, model, active);
       const launch = await prepare(saved, active, () => files().cwd);
+      if (kind === "antigravity")
+        return withAntigravityGeneration(files().cwd, launch, active, async (isolated) => {
+          await authorize();
+          return completeAgentText(kind, { ...isolated, model }, prompt, active, images);
+        });
       return completeAgentText(kind, { ...launch, model }, prompt, active, images);
     }, active);
   };

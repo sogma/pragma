@@ -1,15 +1,16 @@
 import { isChatAgent, type ThreadSummary } from "./api.ts";
 
-export type SetupAgent = "claude" | "codex";
+export const SETUP_AGENTS = ["claude", "codex", "antigravity"] as const;
+export type SetupAgent = (typeof SETUP_AGENTS)[number];
 type Agent = NonNullable<ThreadSummary["agent"]>;
-export type FlowAgent = Exclude<Agent, "claude-code">;
 
 // The leading slash keeps these out of the provider/model namespace.
 // Everything after the prefix belongs to the agent, including slashes.
 const PREFIX = "/acp/";
 export const AGENT_FLOW_UNSUPPORTED_SETTINGS =
-  "Claude Code and Codex in Generate Text don't support context or effort. Remove them or choose another model.";
-export const AGENT_FLOW_NODE_ONLY = "Claude Code and Codex are available only in Generate Text. Choose another model.";
+  "Claude Code, Codex and Antigravity in Generate Text don't support context or effort. Remove them or choose another model.";
+export const AGENT_FLOW_NODE_ONLY =
+  "Claude Code, Codex and Antigravity are available only in Generate Text. Choose another model.";
 
 export function agentModelRef(agent: Agent, model: string): string {
   return `${PREFIX}${agent}/${model}`;
@@ -32,11 +33,18 @@ export function agentModelOf(ref?: string): { agent: Agent; agentModel: string }
 const FLOW_AGENTS = {
   "claude-subscription": { grant: "useClaudeCode", name: "Claude Code" },
   codex: { grant: "useCodex", name: "Codex" },
+  antigravity: { grant: "useAntigravity", name: "Antigravity" },
 } as const;
+
+export type FlowAgent = keyof typeof FLOW_AGENTS;
+
+export function isFlowAgent(agent: Agent): agent is FlowAgent {
+  return Object.hasOwn(FLOW_AGENTS, agent);
+}
 
 export function flowAgentOf(ref?: string) {
   const choice = agentModelOf(ref);
-  if (!choice || choice.agent === "claude-code") return;
+  if (!choice || !isFlowAgent(choice.agent)) return;
   return { agent: choice.agent, model: choice.agentModel, ...FLOW_AGENTS[choice.agent] };
 }
 
@@ -69,7 +77,7 @@ export function isAgentModelId(id: unknown): id is string {
 
 export interface AgentStatus {
   state: "available" | "connected" | "missing" | "managed" | "busy" | "expired";
-  // Startup flags can select API billing for Claude Code or leave either agent disabled.
+  // Startup flags can select API billing for Claude Code or leave an agent disabled.
   connection?: "api" | "subscription";
   detail?: string;
   executable?: string;
@@ -86,6 +94,7 @@ export interface AgentSettings {
 export type AgentAction = { space: string } & (
   | { action: "connect"; agent: SetupAgent; approval: string }
   | { action: "disconnect"; agent: SetupAgent }
+  | { action: "sign-out"; agent: "antigravity" }
   | { action: "discover-models"; agent: SetupAgent }
   | { action: "select-models"; agent: SetupAgent; enabled: string[] }
   | { action: "poll" | "cancel"; id: string }

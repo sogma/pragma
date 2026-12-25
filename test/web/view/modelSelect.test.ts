@@ -487,6 +487,33 @@ describe("wireModelPickers", () => {
     expect(opened[2].search?.filter("acp")).toEqual([]);
   });
 
+  it("keeps Antigravity distinct from Gemini in chat and in the shared text default", async () => {
+    const { chatPick, modelLists, chip, opened, defaultButton, chatAgents, agentModels } = wire("", "");
+    await modelLists.refresh();
+    const choose = vi.fn();
+    const lists = { antigravity: { models: [{ id: "gemini-pro-latest", name: "Gemini Pro" }] } };
+    chatAgents.set(["antigravity"]);
+    agentModels.set(lists);
+    chatPick.follow("", { available: chatAgents.get(), agentModels: lists, choose });
+    chip.click();
+    const rows = opened[0].search?.filter("Google account");
+    expect(rows).toMatchObject([
+      { label: "Antigravity", pill: "ACP", data: { vendor: "google" } },
+      { label: "Gemini Pro", group: "acp/antigravity" },
+    ]);
+    pickRow(rows, "Gemini Pro");
+    expect(choose).toHaveBeenCalledExactlyOnceWith("antigravity", undefined, "gemini-pro-latest");
+    defaultButton.click();
+    const defaults = opened[1].search?.filter("antigravity");
+    expect(defaults).toMatchObject([{ label: "Antigravity", pill: "ACP" }, { label: "Gemini Pro" }]);
+    expect(opened[1].items?.map((row) => row.label)).toContain("gemini-pro-latest");
+    pickRow(defaults, "Gemini Pro");
+    await vi.waitFor(() =>
+      expect(defaultButton.dataset.tooltip).toContain("Antigravity · Google account · Gemini Pro"),
+    );
+    expect(postDefaultModel).toHaveBeenCalledExactlyOnceWith("/acp/antigravity/gemini-pro-latest", "one");
+  });
+
   it("offers connected agents in the text default and keeps model IDs scoped to their connection", async () => {
     vi.mocked(fetchModels).mockImplementation(async () => ({
       models: [],
@@ -959,7 +986,7 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it.each(["claude-code", "claude-subscription", "codex"] as const)(
+  it.each(["claude-code", "claude-subscription", "codex", "antigravity"] as const)(
     "says what each mode lets Pragma's own tools do for %s",
     (agent) => {
       const { opened, chatPick } = wire("", "", "", "viewing");

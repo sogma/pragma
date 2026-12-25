@@ -1232,6 +1232,7 @@ export type AgentFlowCompletion = (request: {
 // Derive labels from the Flow's numbered pins in pin order. A request's
 // arbitrary keys must never become text blocks in the agent prompt.
 async function agentFlowImages(
+  agent: FlowAgent,
   images: GenerateRequestBody["images"],
   signal: AbortSignal,
 ): Promise<Record<string, AgentImage>> {
@@ -1246,12 +1247,13 @@ async function agentFlowImages(
     throw new FlowRequestError(400, `Use image pins from image_1 to image_${slots.max}.`);
   const prepared: Record<string, AgentImage> = {};
   try {
-    checkAgentImageBudget(Object.values(images));
+    checkAgentImageBudget(Object.values(images), agent);
     for (const key of keys) {
       signal.throwIfAborted();
       const { mediaType, data } = images[key];
       prepared[key] = await agentImage(`@${key}`, mediaType as RasterImageMediaType, data);
     }
+    if (agent === "antigravity") checkAgentImageBudget(Object.values(prepared), agent);
   } catch (error) {
     if (error instanceof WorkAreaError && error.code === "invalid") throw new FlowRequestError(400, error.message);
     throw error;
@@ -1275,7 +1277,7 @@ export async function performFlowGenerate(
         400,
         `Connect ${choice.name} in AI Models and run this Flow in the local editor, or choose a built-in model.`,
       );
-    const images = await agentFlowImages(request.images, signal);
+    const images = await agentFlowImages(choice.agent, request.images, signal);
     signal.throwIfAborted();
     const envelope = { instruction: request.instruction, values: request.values ?? {}, images };
     return dispatchAgentText(envelope, request.model, (prompt) =>

@@ -20,6 +20,7 @@ const available: AgentSettings = {
   agents: {
     claude: { state: "available", executable: "/Users/test/.local/bin/claude", approval: "claude-launch" },
     codex: { state: "available", executable: "C:\\Tools\\codex.exe", approval: "codex-launch" },
+    antigravity: { state: "available", executable: "/Users/test/.local/bin/agy", approval: "agy-launch" },
   },
 };
 const modelList = {
@@ -81,13 +82,13 @@ async function panel(initial?: SetupAgent) {
   await load();
   if (initial) {
     if (row(initial)) row(initial).click();
-    else await add(initial === "claude" ? "Claude Code" : "Codex");
+    else await add({ claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" }[initial]);
   }
   return { dialog, deps, load, add, addChoices };
 }
 
 describe("Settings → AI Models, local apps", () => {
-  it("lists only the app connected in this space and offers the other installed app in Add provider", async () => {
+  it("lists only the app connected in this space and offers the other installed apps in Add provider", async () => {
     settings.mockResolvedValueOnce({
       ...available,
       sandbox: true,
@@ -100,7 +101,10 @@ describe("Settings → AI Models, local apps", () => {
     expect(row("claude").querySelector(".settings-open-row-chevron")).not.toBeNull();
     expect(row("claude").querySelector("button, a")).toBeNull();
     expect(row("codex")).toBeNull();
-    expect(addChoices()).toMatchObject([{ label: "Codex", pill: "ACP" }]);
+    expect(addChoices()).toMatchObject([
+      { label: "Codex", pill: "ACP" },
+      { label: "Antigravity", pill: "ACP" },
+    ]);
     await add("Codex");
     expect(find("#agent-title").textContent).toBe("Codex");
     expect(start().ariaLabel).toBe("Connect Codex");
@@ -214,7 +218,7 @@ describe("Settings → AI Models, local apps", () => {
   it("ignores a late discovery when the user opens the other app", async () => {
     settings.mockResolvedValue({
       ...available,
-      agents: { claude: { state: "connected" }, codex: { state: "connected", modelList } },
+      agents: { ...available.agents, claude: { state: "connected" }, codex: { state: "connected", modelList } },
     });
     const pending = Promise.withResolvers<AgentSetupResult>();
     setup.mockReturnValueOnce(pending.promise);
@@ -235,6 +239,7 @@ describe("Settings → AI Models, local apps", () => {
       agents: {
         claude: { state: "managed", connection: "api", detail: "Configured on the command line." },
         codex: { state: "managed" },
+        antigravity: { state: "managed" },
       },
     });
     const { addChoices } = await panel();
@@ -253,7 +258,11 @@ describe("Settings → AI Models, local apps", () => {
   it("explains availability and offers another check on the local host", async () => {
     settings.mockRejectedValueOnce(new ApiError("Not found", 404)).mockResolvedValueOnce({
       ...available,
-      agents: { claude: { state: "managed" }, codex: { state: "missing", detail: "Install Codex." } },
+      agents: {
+        ...available.agents,
+        claude: { state: "managed" },
+        codex: { state: "missing", detail: "Install Codex." },
+      },
     });
     const { load, addChoices, add } = await panel();
     expect(find("#agents-list-status").textContent).toContain("local");
@@ -261,7 +270,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(addChoices()).toEqual([]);
     await load();
     expect(find("#agents-list-status").hidden).toBe(true);
-    expect(addChoices()).toMatchObject([{ label: "Codex", pill: "ACP" }]);
+    expect(addChoices()).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     await add("Codex");
     expect(find("#agents-sandbox").textContent).toContain("sandbox is off");
     expect(find("#agents-list button")).toBeNull();
@@ -347,7 +356,7 @@ describe("Settings → AI Models, local apps", () => {
     const choices = addChoices();
     result.resolve({ ...available, agents: { ...available.agents, claude: { state: "connected" } } });
     await loading;
-    expect(await choices).toMatchObject([{ label: "Codex" }]);
+    expect(await choices).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     expect(document.activeElement).toBe(find("#providers-add"));
     expect(row("claude").textContent).toContain("Connected in this space");
     await add("Codex");
@@ -360,6 +369,7 @@ describe("Settings → AI Models, local apps", () => {
   it.each([
     ["claude", "Claude Code", "Claude account", "Anthropic"],
     ["codex", "Codex", "ChatGPT account", "OpenAI"],
+    ["antigravity", "Antigravity", "Google account", "Google"],
   ] as const)(
     "keeps %s access and billing visible with technical details collapsed",
     async (key, name, account, provider) => {
@@ -368,6 +378,7 @@ describe("Settings → AI Models, local apps", () => {
       expect(addChoices()).toMatchObject([
         { label: "Claude Code", pill: "ACP" },
         { label: "Codex", pill: "ACP" },
+        { label: "Antigravity", pill: "ACP" },
       ]);
       expect(deps.openSettingsSubpage).toHaveBeenCalledWith("agent");
       expect(find("#agent-title").textContent).toBe(name);
@@ -402,7 +413,9 @@ describe("Settings → AI Models, local apps", () => {
       expect(details?.open).toBe(true);
       expect(details?.textContent).toContain(available.agents[key].executable);
       expect(details?.textContent).toContain("asks again if the program moves");
-      expect(details?.textContent).toContain("doesn’t store your credentials");
+      expect(details?.textContent).toContain(
+        key === "antigravity" ? "separate Google sign-in for this space" : "doesn’t store your credentials",
+      );
       expect(details?.textContent).toContain("other network requests");
       expect(details?.textContent?.includes("Claude Agent SDK")).toBe(key === "claude");
       expect(modal.innerHTML).not.toContain(available.agents[key].approval);
@@ -441,6 +454,7 @@ describe("Settings → AI Models, local apps", () => {
       agents: {
         claude: { state: "expired", detail: "Install Claude Code first." },
         codex: { ...available.agents.codex, state: "expired" },
+        antigravity: { ...available.agents.antigravity, state: "expired" },
       },
     });
     const { dialog, addChoices } = await panel("claude");
@@ -525,6 +539,46 @@ describe("Settings → AI Models, local apps", () => {
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
   });
 
+  it("guides Antigravity CLI setup and signs in to the Google account for chat", async () => {
+    settings.mockResolvedValueOnce({
+      ...available,
+      agents: { ...available.agents, antigravity: { state: "missing" } },
+    });
+    await panel("antigravity");
+    expect(find('[aria-label="Antigravity installation guide"]').getAttribute("href")).toBe(
+      "https://antigravity.google/docs/getting-started/?tab=cli",
+    );
+    expect(start().hidden).toBe(true);
+    find("#agents-refresh").click();
+    await tick();
+    expect(start().hidden).toBe(false);
+    const url = "https://accounts.google.com/o/oauth2/auth?state=private";
+    setup.mockResolvedValueOnce({ phase: "signing-in", id: "google", challenge: { url } });
+    start().click();
+    expect(find('[role="dialog"]').textContent).toContain("credentials in a local file for this space");
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledWith({
+      action: "connect",
+      agent: "antigravity",
+      space: "space",
+      approval: "agy-launch",
+    });
+    expect(find('[role="dialog"]').textContent).toContain("Finish signing in with Antigravity in your browser.");
+    expect(document.body.innerHTML).not.toContain(url);
+    proceed().click();
+    expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+    settings.mockResolvedValueOnce({
+      ...available,
+      sandbox: true,
+      agents: { ...available.agents, antigravity: { state: "connected", modelList } },
+    });
+    await tick(1200);
+    expect(row("antigravity").textContent).toContain("Connected in this space · Google account");
+    expect(find("#agent-usage").textContent).toContain("Google may receive prompts");
+    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Fast", "Balanced"]);
+  });
+
   it("guides Claude login, checks it and refreshes the available agents without a reload", async () => {
     const { deps, addChoices } = await panel("claude");
     const url = "https://claude.com/cai/oauth/authorize?state=private";
@@ -567,7 +621,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(start().hidden).toBe(true);
     expect(revoke().textContent).toBe("Disconnect");
     expect(find('[data-agent="claude"]').textContent).toContain("Connected in this space · Claude account");
-    expect(addChoices()).toMatchObject([{ label: "Codex", pill: "ACP" }]);
+    expect(addChoices()).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
     expect(find("#agents-status").textContent).toContain("model menu");
     expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
@@ -621,7 +675,11 @@ describe("Settings → AI Models, local apps", () => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { claude: { ...available.agents.claude, state: "expired" }, codex: { state: "busy" } },
+      agents: {
+        ...available.agents,
+        claude: { ...available.agents.claude, state: "expired" },
+        codex: { state: "busy" },
+      },
     });
     await panel("codex");
     expect(start().hidden).toBe(true);
@@ -654,14 +712,62 @@ describe("Settings → AI Models, local apps", () => {
       })
       .mockResolvedValue({ ...available, sandbox: true });
     const { addChoices } = await panel("codex");
-    expect(addChoices()).toMatchObject([{ label: "Claude Code" }]);
+    expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Antigravity" }]);
     revoke().click();
     proceed().click();
     await tick();
     expect(row("codex")).toBeNull();
     expect(find("#agent-models").hidden).toBe(true);
-    expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Codex" }]);
+    expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Codex" }, { label: "Antigravity" }]);
     expect(find("#agents-status").textContent).toContain("Codex disconnected");
+  });
+
+  it.each([false, true])("disconnects Antigravity with sign-out set to %s only on confirmation", async (signOut) => {
+    settings.mockResolvedValue({
+      ...available,
+      sandbox: true,
+      agents: { ...available.agents, antigravity: { state: "connected", modelList } },
+    });
+    const { dialog } = await panel("antigravity");
+    const toggle = () => find('[role="dialog"] [role="switch"]');
+    revoke().focus();
+    revoke().click();
+    expect(toggle().ariaLabel).toBe("Also sign out of Antigravity in this space");
+    expect(toggle().ariaChecked).toBe("false");
+    expect(find('[role="dialog"]').textContent).toContain("different Google account");
+    toggle().click();
+    expect(toggle().ariaChecked).toBe("true");
+    dialog.escape();
+    await tick();
+    expect(document.activeElement).toBe(revoke());
+    expect(setup).not.toHaveBeenCalled();
+    revoke().click();
+    expect(toggle().ariaChecked).toBe("false");
+    if (signOut) toggle().click();
+    settings.mockResolvedValue({ ...available, sandbox: true });
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledExactlyOnceWith({
+      action: signOut ? "sign-out" : "disconnect",
+      agent: "antigravity",
+      space: "space",
+    });
+    expect(find("#agents-status").textContent?.includes("signed out")).toBe(signOut);
+    expect(row("antigravity")).toBeNull();
+  });
+
+  it("only revokes approval for an expired Antigravity connection", async () => {
+    settings.mockResolvedValue({
+      ...available,
+      sandbox: true,
+      agents: { ...available.agents, antigravity: { state: "expired" } },
+    });
+    await panel("antigravity");
+    revoke().click();
+    expect(find('[role="dialog"] [role="switch"]')).toBeNull();
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledExactlyOnceWith({ action: "disconnect", agent: "antigravity", space: "space" });
   });
 
   it("confirms disconnect and preserves the server’s explanation of a refused change", async () => {
@@ -673,6 +779,7 @@ describe("Settings → AI Models, local apps", () => {
     await panel("codex");
     revoke().click();
     const dialog = find('[role="dialog"]');
+    expect(dialog.querySelector('[role="switch"]')).toBeNull();
     expect(dialog.textContent).toContain("Revoke Pragma’s permission");
     expect(dialog.textContent).toContain("personal sign-in");
     expect(dialog.textContent).toContain("review pending edits");

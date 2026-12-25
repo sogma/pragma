@@ -388,7 +388,7 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     return c.body(null, 204);
   });
 
-  // Only a local editor request can supply the subscription host. The
+  // Only a local editor request can supply an agent host. The
   // Flow's grants are still checked, including after a wait.
   flowRoute(
     "generate",

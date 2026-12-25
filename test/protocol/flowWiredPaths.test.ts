@@ -766,18 +766,27 @@ describe("agents in Generate Text", () => {
   it("keeps grants revocable for a blank model and limits fixed choices to their own provider", () => {
     const gen = node("generateText");
     const graph = { nodes: [gen], edges: [] };
-    const grants = ["useClaudeCode", "useCodex"];
+    const grants = ["useClaudeCode", "useCodex", "useAntigravity"];
     expect(flowPermissionRows(graph, [], path)).toEqual([{ type: "generateText" }]);
-    expect(flowPermissionRows(graph, grants, path)).toEqual([...both, { type: "useCodex" }]);
+    expect(flowPermissionRows(graph, grants, path)).toEqual([
+      ...both,
+      { type: "useCodex" },
+      { type: "useAntigravity" },
+    ]);
     gen.config.model = agentModelRef("codex", "gpt");
     expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }, { type: "useCodex" }]);
+    gen.config.model = agentModelRef("antigravity", "gemini-pro");
+    expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }, { type: "useAntigravity" }]);
     gen.config.model = "api/text";
     expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }]);
     expect(wiredPathAccess(graph).has("textModel")).toBe(false);
   });
 
-  it("resolves a blank wire to Codex and honors a direct model overriding an agent default", async () => {
-    const defaultTextModel = agentModelRef("codex", "account/model");
+  it.each([
+    ["codex", "useCodex"],
+    ["antigravity", "useAntigravity"],
+  ] as const)("resolves a blank wire to %s and honors a direct model overriding the default", async (agent, grant) => {
+    const defaultTextModel = agentModelRef(agent, "account/model");
     const ensureCapability = vi.fn(async () => true);
     const ctx = context({ defaultTextModel, ensureCapability });
     const gen = node("generateText", { model });
@@ -787,7 +796,7 @@ describe("agents in Generate Text", () => {
     }));
     ctx.access.generate = generate;
     await NODE_EXECUTORS.generateText(gen, { prompt, model: text("") }, ctx);
-    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }, { type: "useCodex" }]);
+    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }, { type: grant }]);
     expect(generate.mock.calls[0][2].model).toBeUndefined();
     expect(generate.mock.calls[0][2].expectedDefault).toBe(defaultTextModel);
     ensureCapability.mockClear();
@@ -797,21 +806,24 @@ describe("agents in Generate Text", () => {
     expect(generate.mock.calls[1][2].expectedDefault).toBeUndefined();
   });
 
-  it("rejects unsupported settings and structured calls when the default is Codex", async () => {
-    const ctx = context({ defaultTextModel: agentModelRef("codex", "gpt"), ensureContext: vi.fn() });
-    for (const type of ["generateObjects", "generateOptions"] as const) {
-      await expect(NODE_EXECUTORS[type](node(type), { prompt }, ctx)).rejects.toThrow("only in Generate Text");
-    }
-    await expect(
-      NODE_EXECUTORS.generateText(node("generateText", { effort: "high" }), { prompt }, ctx),
-    ).rejects.toThrow("context or effort");
-    await expect(
-      NODE_EXECUTORS.generateText(node("generateText"), { prompt, context: text("secret.md") }, ctx),
-    ).rejects.toThrow("context or effort");
-    expect(ctx.ensureContext).not.toHaveBeenCalled();
-    expect(ctx.ensureCapability).not.toHaveBeenCalled();
-    expect(ctx.access.generate).not.toHaveBeenCalled();
-  });
+  it.each(["codex", "antigravity"] as const)(
+    "rejects unsupported settings and structured calls when the default is %s",
+    async (agent) => {
+      const ctx = context({ defaultTextModel: agentModelRef(agent, "model"), ensureContext: vi.fn() });
+      for (const type of ["generateObjects", "generateOptions"] as const) {
+        await expect(NODE_EXECUTORS[type](node(type), { prompt }, ctx)).rejects.toThrow("only in Generate Text");
+      }
+      await expect(
+        NODE_EXECUTORS.generateText(node("generateText", { effort: "high" }), { prompt }, ctx),
+      ).rejects.toThrow("context or effort");
+      await expect(
+        NODE_EXECUTORS.generateText(node("generateText"), { prompt, context: text("secret.md") }, ctx),
+      ).rejects.toThrow("context or effort");
+      expect(ctx.ensureContext).not.toHaveBeenCalled();
+      expect(ctx.ensureCapability).not.toHaveBeenCalled();
+      expect(ctx.access.generate).not.toHaveBeenCalled();
+    },
+  );
 
   it("asks for the stored choice upfront and a wired choice only at runtime, keeping granted rows revocable", () => {
     const gen = node("generateText", { model });

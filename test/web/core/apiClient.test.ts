@@ -397,7 +397,7 @@ describe("postChat", () => {
     expect(url).toBe("/api/chat?folderPath=projects%2Fx");
   });
 
-  it.each(["claude-code", "claude-subscription", "codex"] as const)(
+  it.each(["claude-code", "claude-subscription", "codex", "antigravity"] as const)(
     "sends only the %s turn's explicit fields and cancellation signal",
     async (agent) => {
       const { signal } = new AbortController();
@@ -450,7 +450,7 @@ describe("postChat", () => {
     expect(response.attached).toEqual([{ file: "dawn 2.png" }]);
   });
 
-  it.each(["claude-code", "claude-subscription", "codex"] as const)(
+  it.each(["claude-code", "claude-subscription", "codex", "antigravity"] as const)(
     "sends only %s editor hints in the request body, keeping the URL free of paths",
     async (agent) => {
       const { signal } = new AbortController();

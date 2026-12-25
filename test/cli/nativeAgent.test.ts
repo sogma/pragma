@@ -1,6 +1,16 @@
-import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
+import { prepareAntigravityProfile } from "../../src/cli/antigravityProfile.ts";
 import { nativeAgent } from "../../src/cli/nativeAgent.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
@@ -26,11 +36,57 @@ function fixture() {
     vi.stubEnv(key, "secret");
   for (const agent of ["claude", "codex"]) writeFileSync(join(home, `${agent}.mjs`), "test");
   const cwd = join(home, "work");
-  return { home, bin, cwd, find: (agent: "claude" | "codex") => nativeAgent(agent, cwd, home) };
+  return { home, bin, cwd, find: (agent: "claude" | "codex" | "antigravity") => nativeAgent(agent, cwd, home) };
 }
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe("native Antigravity", () => {
+  it("isolates CLI sign-in and ACP from global Google, Codex and Gemini configuration", () => {
+    const { home, bin, cwd, find } = fixture();
+    const executable = join(bin, `agy${ext}`);
+    writeFileSync(executable, "program", { mode: 0o755 });
+    for (const key of ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_HOME", "XDG_CONFIG_HOME", "CODEX_HOME"])
+      vi.stubEnv(key, "secret");
+    const runtime = find("antigravity");
+    assert(runtime);
+    expect(existsSync(cwd)).toBe(false);
+    const { env } = runtime.command;
+    expect(runtime.command).toMatchObject({ executable, cwd });
+    expect(env).toMatchObject({ HOME: cwd, USERPROFILE: cwd, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" });
+    expect(JSON.stringify(env)).not.toContain("secret");
+    const session = join(home, "thread");
+    expect(runtime.launch(session)).toEqual({
+      executable,
+      args: ["acp", "--disable-telemetry", "--include-default-customizations=false"],
+      cwd: session,
+      sessionCwd: session,
+      env,
+    });
+    prepareAntigravityProfile(cwd);
+    expect(runtime.launch(cwd).sessionCwd).toBe(join(cwd, "models"));
+    const settings = join(cwd, ".gemini", "antigravity-cli", "settings.json");
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+    expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+      auth: { type: "oauth-personal" },
+      agentMode: "",
+      toolPermission: "request-review",
+      permissions: {
+        allow: ["mcp(pragma/*)"],
+        deny: ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)"],
+      },
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a redirected profile before writing settings", () => {
+    const { home, cwd } = fixture();
+    mkdirSync(cwd, { mode: 0o700 });
+    symlinkSync(home, join(cwd, ".gemini"));
+    expect(() => prepareAntigravityProfile(cwd)).toThrow("private Antigravity profile");
+    expect(existsSync(join(home, "antigravity-cli"))).toBe(false);
+  });
 });
 
 function appImageFixture() {

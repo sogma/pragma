@@ -5,11 +5,12 @@ import {
   type AgentSettings,
   type AgentSetupResult,
   isAgentModelId,
+  SETUP_AGENTS,
 } from "../../protocol/agentSetup.ts";
-import type { AcpHost, ClaudeCodeHost } from "./shared.ts";
+import type { AgentHosts } from "./shared.ts";
 
 export interface AgentSetup {
-  hosts(): { editorSandbox: boolean; claudeCode?: ClaudeCodeHost; codex?: AcpHost };
+  hosts(): AgentHosts & { editorSandbox: boolean };
   settings(): Promise<AgentSettings>;
   run(action: AgentAction, signal?: AbortSignal): Promise<AgentSetupResult>;
   close(): void;
@@ -18,10 +19,11 @@ export interface AgentSetup {
 export type AgentSetupFactory = (root: string, changed: () => void) => AgentSetup | undefined;
 
 const space = z.string().min(1);
-const agent = z.enum(["claude", "codex"]);
+const agent = z.enum(SETUP_AGENTS);
 const action = z.union([
   z.strictObject({ space, action: z.literal("connect"), agent, approval: z.uuidv4() }),
   z.strictObject({ space, action: z.literal("disconnect"), agent }),
+  z.strictObject({ space, action: z.literal("sign-out"), agent: z.literal("antigravity") }),
   z.strictObject({ space, action: z.literal("discover-models"), agent }),
   z.strictObject({
     space,
