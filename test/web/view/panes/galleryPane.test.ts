@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { GalleryLayout } from "../../../../src/protocol/api.ts";
 import type {
   FileResponse,
@@ -212,6 +212,7 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     dialog: createDialogService(),
     dialogHost: document.body,
     showExtensions: setting(false),
+    interfaceFont: setting("sans-serif"),
     readableLineLength: setting(true),
     videoLoop: setting(false),
     videoVolume: setting({ level: 1, muted: false }),
@@ -527,11 +528,12 @@ describe("cards", () => {
   // description shows it on the card, its tooltip the name alone.
   it("shows a document's opening in the plain lines its format makes of it", async () => {
     const formats = createFormats();
+    const cardText = vi.fn((opening: string) => opening.replace("@", ""));
     formats.register("screenplay", {
       extensions: () => [],
       links: () => ({ found: [], missing: [] }),
       embedsImages: false,
-      cardText: (opening) => opening.replace("@", ""),
+      cardText,
     });
     const listing = [
       file("110 Pier.fountain", { excerpt: "@LINA\nHello." }),
@@ -546,6 +548,92 @@ describe("cards", () => {
       "@ home.",
     ]);
     expect(tileNamed(pane, "Cold Open").dataset.tooltip).toBe("Cold Open.fountain");
+    expect(cardText).toHaveBeenCalledTimes(1);
+  });
+
+  it("measures distinct texts in batches and sizes every card to the tallest, even off screen", async () => {
+    const listing = Array.from({ length: 150 }, (_, i) => file(`${i}.md`, { description: String(i) }));
+    listing.unshift(file("Opening.md", { excerpt: "Long" }));
+    listing.push(file("Copy.md", { description: "0" }), file("Last.md", { description: "Long" }));
+    const { pane } = setup([], cardsOf(listing));
+    // A DOM write since the previous height read starts a new layout.
+    const mutations = new MutationObserver(() => {});
+    mutations.observe(pane.element, { childList: true, attributes: true, subtree: true });
+    let layouts = 0;
+    let reads = 0;
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (!this.classList.contains("is-card")) return 0;
+      if (mutations.takeRecords().length) layouts++;
+      reads++;
+      const text = this.querySelector(".gallery-card-description:not(.is-excerpt)");
+      return text?.textContent === "Long" ? 160 : 80;
+    });
+    onTestFinished(() => {
+      height.mockRestore();
+      mutations.disconnect();
+    });
+    await open(pane);
+    expect(reads).toBe(listing.length - 1);
+    expect(layouts).toBeGreaterThan(1);
+    expect(layouts).toBeLessThan(10);
+    expect(tiles(pane)[0].style.height).toBe("160px");
+    expect(tiles(pane).every((tile) => tile.style.height === "160px" && tile.style.visibility !== "hidden")).toBe(true);
+    expect(tileNamed(pane, "Last")).toBeUndefined();
+  });
+
+  it("reuses heights until the listing or font changes and keeps the first row in view", async () => {
+    let resize = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private readonly resized: () => void;
+        constructor(resized: () => void) {
+          this.resized = resized;
+        }
+        observe(target: Element) {
+          if (target.classList.contains("gallery-scroll")) resize = this.resized;
+        }
+        disconnect() {}
+      },
+    );
+    const interfaceFont = setting("sans-serif");
+    const widths: string[] = [];
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (!this.classList.contains("is-card")) return 0;
+      widths.push(this.style.width);
+      if (this.querySelector(".gallery-card-description")?.textContent === "New") return 160;
+      if (interfaceFont.get() === "monospace") return 120;
+      return this.style.width === "568px" ? 68 : 100;
+    });
+    onTestFinished(() => {
+      height.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const listing = Array.from({ length: 40 }, (_, i) => file(`${i}.md`, { description: "Same" }));
+    const { pane, deps, scroller } = setup([], { ...cardsOf(listing), interfaceFont });
+    await open(pane);
+    scroller.scrollTop = 10 * gridLayout(600, listing.length, 286, 68).rowHeight;
+    Object.defineProperty(scroller, "clientWidth", { value: 800 });
+    resize();
+    expect(scroller.scrollTop).toBe(5 * gridLayout(800, listing.length, 286, 100).rowHeight);
+    Object.defineProperty(scroller, "clientWidth", { value: 600 });
+    resize();
+    expect(tiles(pane)[0].style.height).toBe("68px");
+    expect(widths).toEqual(["568px", "378px"]);
+
+    interfaceFont.set("monospace");
+    expect(tiles(pane)[0].style.height).toBe("120px");
+    expect(scroller.scrollTop).toBe(10 * gridLayout(600, listing.length, 286, 120).rowHeight);
+
+    const entries = [file("0.md", { description: "New", version: "2" }), ...listing.slice(1)];
+    vi.mocked(deps.listFolder).mockResolvedValue({ entries, order: BY_NAME });
+    pane.refresh();
+    await settle();
+    expect(tiles(pane)[0].style.height).toBe("160px");
   });
 
   it("names a card on the card, in its head", async () => {

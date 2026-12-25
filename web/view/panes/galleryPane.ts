@@ -128,6 +128,9 @@ const TILE_WIDTHS: Record<Exclude<GalleryLayout, "cards">, number> = {
 // The narrowest a card may get, widened to fill the row as tiles are.
 const CARD_WIDTH = 286;
 
+// Keep the number of hidden cards independent of the folder's size.
+const CARD_BATCH = 64;
+
 // What a context shows until a layout is picked there.
 const DEFAULT_LAYOUT: GalleryLayout = "tiles-medium";
 
@@ -279,6 +282,12 @@ interface CardText {
   excerpt: boolean;
 }
 
+interface CardListing {
+  texts: (CardText | undefined)[];
+  distinct: (CardText | undefined)[];
+  heights: Map<number, number>;
+}
+
 /** A card's text: the entry's description, else a document's opening, which
  * `cardText` turns into plain lines where its format does. */
 function cardText(entry: FolderEntry, plain: ((opening: string) => string) | undefined): CardText | undefined {
@@ -307,6 +316,37 @@ function cardElement(icon: EntryIcon, name: HTMLElement, about: CardText | undef
     card.append(text);
   }
   return card;
+}
+
+// Only the visible rows are drawn, but every row has the tallest card's
+// height. Let the browser wrap and clamp the text at the real card width.
+// Fill a batch before reading any heights so it takes a single layout.
+function tallestCard(canvas: HTMLElement, width: number, texts: readonly (CardText | undefined)[]): number {
+  const probes = Array.from({ length: Math.min(CARD_BATCH, texts.length) }, () => {
+    const name = document.createElement("div");
+    name.className = "caption gallery-tile-name";
+    name.textContent = "\u00a0";
+    const card = cardElement({}, name, { text: "", excerpt: false });
+    card.style.visibility = "hidden";
+    card.style.width = `${width}px`;
+    return { card, description: card.querySelector<HTMLElement>(".gallery-card-description") };
+  });
+  canvas.append(...probes.map(({ card }) => card));
+  let height = 0;
+  for (let start = 0; start < texts.length; start += CARD_BATCH) {
+    const count = Math.min(CARD_BATCH, texts.length - start);
+    for (let i = 0; i < count; i++) {
+      const { description } = probes[i];
+      if (!description) continue;
+      const about = texts[start + i];
+      description.hidden = about === undefined;
+      description.textContent = about?.text ?? "";
+      description.classList.toggle("is-excerpt", about?.excerpt === true);
+    }
+    for (let i = 0; i < count; i++) height = Math.max(height, probes[i].card.offsetHeight);
+  }
+  for (const { card } of probes) card.remove();
+  return height;
 }
 
 export interface GalleryPaneDeps extends CanvasCopyUrls {
@@ -366,6 +406,7 @@ export interface GalleryPaneDeps extends CanvasCopyUrls {
   /** Where a previewed Table's picture that has gone says why. */
   dialog: DialogService;
   showExtensions: Pick<Setting<boolean>, "get" | "subscribe">;
+  interfaceFont: Pick<Setting<string>, "subscribe">;
   /** Settings → Editor's, which a previewed note is laid out by. */
   readableLineLength: Pick<Setting<boolean>, "subscribe">;
   /** The Loop a previewed clip's player shares with every other. */
@@ -582,14 +623,31 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     return { element: tile, dispose: () => tile.remove() };
   }
 
-  function aboutCard(entry: FolderEntry): CardText | undefined {
-    const format = entry.excerpt ? deps.formats.get(documentTypeFor(entry.path)) : undefined;
-    return cardText(entry, format?.cardText?.bind(format));
+  // Parsing a document's opening depends on the listing alone. Only wrapping
+  // it depends on the width, which a pane resize can visit more than once.
+  const cards = new WeakMap<FolderEntry[], CardListing>();
+  function cardListing() {
+    const cached = cards.get(entries);
+    if (cached) return cached;
+    const distinct = new Map<string, CardText | undefined>();
+    const texts = entries.map((entry) => {
+      const format = entry.excerpt ? deps.formats.get(documentTypeFor(entry.path)) : undefined;
+      const about = cardText(entry, format?.cardText?.bind(format));
+      distinct.set(about ? `${about.excerpt}\n${about.text}` : "", about);
+      return about;
+    });
+    const listing = { texts, distinct: [...distinct.values()], heights: new Map<number, number>() };
+    cards.set(entries, listing);
+    return listing;
   }
 
   function buildCard(entry: FolderEntry, index: number): TileView {
     const renaming = field && asked?.kind === "rename" && asked.path === entry.path ? field.input : undefined;
-    const card = cardElement(entryIconAt(entry.path, entry.type), renaming ?? nameLine(entry), aboutCard(entry));
+    const card = cardElement(
+      entryIconAt(entry.path, entry.type),
+      renaming ?? nameLine(entry),
+      cardListing().texts[index],
+    );
     card.classList.toggle("is-selected", index === selected);
     card.dataset.index = String(index);
     card.dataset.tooltip = tileTooltip(entry);
@@ -597,35 +655,12 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     return { element: card, dispose: () => card.remove() };
   }
 
-  // Every card in a folder is as tall as its tallest, so the rows keep one
-  // height and only those on screen need exist. Measured on a hidden stand-in
-  // at the cards' width, once for a width and a listing.
-  let measured: { width: number; entries: FolderEntry[]; height: number } | undefined;
   function cardHeight(width: number): number {
-    if (measured?.width === width && measured.entries === entries) return measured.height;
-    const name = document.createElement("div");
-    name.className = "caption gallery-tile-name";
-    name.textContent = "\u00a0";
-    const probe = cardElement({}, name, { text: "\u00a0", excerpt: false });
-    const description = probe.querySelector<HTMLElement>(".gallery-card-description");
-    probe.style.visibility = "hidden";
-    probe.style.width = `${width}px`;
-    canvas.append(probe);
-    let height = 0;
-    const seen = new Set<string>();
-    for (const about of entries.map(aboutCard)) {
-      const key = about ? `${about.excerpt}\n${about.text}` : "";
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (description) {
-        description.hidden = about === undefined;
-        description.textContent = about?.text ?? "";
-        description.classList.toggle("is-excerpt", about?.excerpt === true);
-      }
-      height = Math.max(height, probe.offsetHeight);
-    }
-    probe.remove();
-    measured = { width, entries, height };
+    const { heights, distinct } = cardListing();
+    const cached = heights.get(width);
+    if (cached !== undefined) return cached;
+    const height = tallestCard(canvas, width, distinct);
+    heights.set(width, height);
     return height;
   }
 
@@ -918,7 +953,10 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         ? gridLayout(width, entries.length, CARD_WIDTH, cardHeight(gridLayout(width, entries.length, CARD_WIDTH).tile))
         : gridLayout(width, entries.length, TILE_WIDTHS[shownLayout]);
     canvas.style.height = `${layout.height}px`;
-    if (before && (before.columns !== layout.columns || before.tile !== layout.tile)) {
+    if (
+      before &&
+      (before.columns !== layout.columns || before.tile !== layout.tile || before.rowHeight !== layout.rowHeight)
+    ) {
       const row = Math.floor(anchor / layout.columns);
       scroller.scrollTop = row === 0 ? 0 : canvas.offsetTop + row * layout.rowHeight;
     }
@@ -1384,6 +1422,12 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   // Each fires once on subscribe, before any folder is shown; relayout and
   // rebuild do nothing until one is.
   const unsubscribe = [
+    deps.interfaceFont.subscribe(() => {
+      // A new entry's temporary slot has its own listing until naming ends.
+      cards.get(listed)?.heights.clear();
+      cards.get(entries)?.heights.clear();
+      if (shownLayout === "cards") relayout();
+    }),
     deps.showExtensions.subscribe(() => {
       if (field) redrawWanted = true;
       else {
@@ -1709,6 +1753,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     openFolder: (path, place) => void wiring.tabs().openFolder(path, place),
     contextMenu: wiring.contextMenu,
     showExtensions: settings.showExtensions,
+    interfaceFont: settings.interfaceFont,
     readableLineLength: settings.readableLineLength,
     videoLoop: settings.videoLoop,
     videoVolume: settings.videoVolume,
