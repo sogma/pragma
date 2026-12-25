@@ -56,7 +56,7 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 | `GET /space` | Name, how many files are visible, what this token may do, and each context's property types |
 | `GET /files` | Every visible file, as space-relative paths; `?folder=` for one folder's |
 | `GET /files/<path>` | One file's text; `?section=` for one section of a note, by its heading |
-| `GET /links/<path>` | What a note or screenplay links to, and the notes that link to it |
+| `GET /links/<path>` | Outgoing links and backlinks for a visible file |
 | `GET /search?q=…` | Lines matching a string |
 | `POST /search/passages` | Ranked passages from Markdown notes, given a JSON body such as `{"query":"how the clock works","folder":"research"}` |
 | `GET /runnable` | The flows this token could run, with their inputs and outputs |
@@ -95,16 +95,20 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 | `search_space_files` | Lines matching a string, across visible documents |
 | `search_space_passages` | The best matching section per Markdown note, ranked by shared words, and possible references |
 | `read_space_file` | One file's text, by space-relative path, or one section of a note by its heading |
-| `list_space_file_links` | What a note or screenplay links to, and the notes that link to it |
+| `list_space_file_links` | Outgoing links and backlinks for a visible file |
 | `list_runnable_flows` | The flows allowed to run unattended, with their inputs and outputs |
 | `read_generations` | The generation log's recent Flow runs, as text, for one Flow or node, or only those that failed |
 | `read_pragma_spec` | One section of Pragma's spec, by heading anchor |
 | `inspect_flow` | Checks one without running it: its problems, whether given inputs would be taken, and what a run would still be checked for |
 | `run_flow` | Runs one, with optional inputs, returning its outputs; image outputs come back as images |
 
-**Visible** is narrower than "inside the space", and the same in every tool. A dot-prefixed folder never appears — so `.trash/` and `.git/` are not listed — and a document with `visibility: private` in its frontmatter, or frontmatter that doesn't parse, is excluded from listing, search, and reading alike. What a tool will not list it will not read: naming such a path directly answers the same "no such document" as naming one that does not exist.
+**Visibility** is the same across tools. Listings, searches and reads exclude dot-prefixed entries such as `.trash/` and `.git/`, Markdown files with invalid frontmatter, and documents marked `visibility: private` in Markdown frontmatter or [HTML metadata](protocol.md#metadata). Naming an excluded file gives the same response as naming a missing file.
 
-Raster images, video, PDFs and LUTs are listed but not readable as text, and a search returns a bounded number of matches. A `tag:name` term in an exact search keeps the documents carrying that tag or one nested under it. A query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched. A note's section is named by its heading or that heading's anchor and comes with its subsections. A link is counted only between visible files.
+Raster images, audio, video, PDFs and LUTs appear in listings and cannot be read as text. A note's section is named by its heading or that heading's anchor and comes with its subsections.
+
+**Links** count only visible files. Outgoing links follow a note's links to notes and screenplays or a screenplay's [world names](protocol.md#world-names). Backlinks include notes that embed the requested file, such as an image or canvas.
+
+**Exact search** returns up to 50 matches. A `tag:name` term keeps the documents carrying that tag or one nested under it. A query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched.
 
 **Passage search** takes a nonempty `query` and an optional space-relative `folder`. It searches the whole space by default. Only eligible Markdown notes under the searched folder contribute to BM25 scores and possible references. Results include up to seven notes ranked by their best section and up to two more matching notes that appear to link to them. A paraphrase with no shared words can be missed.
 

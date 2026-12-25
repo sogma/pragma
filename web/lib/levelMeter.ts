@@ -10,7 +10,7 @@ import { DisposableStore, listen } from "./disposable.ts";
 import type { Volume } from "./videoPlayer.ts";
 import { decibelText } from "./waveformView.ts";
 
-export const METER_FLOOR = -48;
+const METER_FLOOR = -48;
 // How fast a bar and a held peak fall, and how long a peak is held first.
 const FALL_PER_SECOND = 30;
 const HOLD_MS = 1000;

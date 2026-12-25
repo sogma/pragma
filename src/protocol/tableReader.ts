@@ -2,15 +2,7 @@
 // the server's, or a page's own when the Table pane reads a change made to
 // the Table it shows. The two must read one text alike, or the merge takes
 // a difference between the readers for an edit the user made.
-import type {
-  CardTile,
-  FieldDefinition,
-  MetadataEntry,
-  SmallCardTile,
-  TableColumn,
-  TableFile,
-  TableRow,
-} from "./types.ts";
+import type { CardTile, MetadataEntry, SmallCardTile, TableColumn, TableFile, TableRow } from "./types.ts";
 import { isColumnType, isScoreMax, parseFieldValueType, parseTableLayout } from "./types.ts";
 
 /** What the readers use of an element, which a page's elements and the
@@ -48,7 +40,7 @@ export function readTablePage(root: MarkupRoot): TableFile | undefined {
   if (html?.getAttribute("data-format") !== "table") return undefined;
 
   const data = root.querySelector("table[data-role=data]");
-  const columns = readFieldColumns(data?.querySelector("thead") ?? null).map(asColumn);
+  const columns = [...(data?.querySelector("thead")?.querySelectorAll("th") ?? [])].map(readColumn);
   const layout = parseTableLayout(data && attr(data, "data-layout"));
   const rowHeight = data && attr(data, "data-row-height");
   const card = readCardBlock(root.querySelector("body > ol[data-role=card]"));
@@ -70,9 +62,7 @@ export function readTablePage(root: MarkupRoot): TableFile | undefined {
   };
 }
 
-/** The `<dl data-role="metadata">` block a Flow and Class share
- * with a Table, in file order. Grouped as HTML groups a description list:
- * the `<dt>`s in a run share the `<dd>`s after them. A key written twice
+/** The `<dt>`s in a run share the `<dd>`s after them. A key written twice
  * keeps its first group, an empty value is none, and a key with none is
  * still an entry. */
 export function readMetadataBlock(root: MarkupRoot): MetadataEntry[] {
@@ -143,21 +133,22 @@ function tileSpans(li: MarkupElement): { columns?: number; rows?: number } {
   return { ...(columns ? { columns } : {}), ...(rows ? { rows } : {}) };
 }
 
-// What a type's attributes say whatever the type.
-const READ_ATTRIBUTES = ["data-type", "data-options", "data-media-folder"];
+const READ_ATTRIBUTES = ["data-field", "data-type", "data-options", "data-media-folder"];
 
-// A type and its settings, as a column's `<th>` or a key's `<dt>` says them,
-// and the attributes this build doesn't read but those in `own`, which the
-// element's reader takes itself.
-function readFieldDefinition(el: MarkupElement, own: readonly string[]): FieldDefinition {
+// A type a Table column can't take reads as text and is kept as written.
+function readColumn(el: MarkupElement): TableColumn {
   const written = attr(el, "data-type");
   const optionsAttr = attr(el, "data-options");
-  const field: FieldDefinition = { type: parseFieldValueType(written) };
+  const field: TableColumn = {
+    id: attr(el, "data-field") || "",
+    label: textOf(el),
+    type: parseFieldValueType(written),
+  };
   if (written && written !== field.type) field.unknownType = written;
   if (optionsAttr) field.options = optionsAttr.split(",").map((option) => option.trim());
   const mediaFolder = attr(el, "data-media-folder");
   if (mediaFolder) field.mediaFolder = mediaFolder;
-  const read = new Set([...own, ...READ_ATTRIBUTES]);
+  const read = new Set(READ_ATTRIBUTES);
   if (field.type === "media" && el.hasAttribute("data-show-name")) {
     field.showName = true;
     read.add("data-show-name");
@@ -177,24 +168,13 @@ function readFieldDefinition(el: MarkupElement, own: readonly string[]): FieldDe
   }
   const unknown = attributeList(el).filter(([name]) => !read.has(name.toLowerCase()));
   if (unknown.length > 0) field.unknownAttributes = unknown;
+  // Write Table compares serialized columns. A recognized property type
+  // outside the column vocabulary carries its unknown type last.
+  if (!isColumnType(field.type)) {
+    field.unknownType = field.type;
+    field.type = "text";
+  }
   return field;
-}
-
-/** A `<thead>`'s columns, the field definitions a Table and a Class
- * share, so the two kinds read them alike. */
-export function readFieldColumns(thead: MarkupElement | null): TableColumn[] {
-  if (!thead) return [];
-  return [...thead.querySelectorAll("th")].map((th) => {
-    const field = readFieldDefinition(th, ["data-field"]);
-    return { id: attr(th, "data-field") || "", label: textOf(th), ...field };
-  });
-}
-
-// A Table column of a type no column takes reads as text and is kept as
-// written, as a type this build doesn't know is.
-function asColumn(column: TableColumn): TableColumn {
-  if (isColumnType(column.type)) return column;
-  return { ...column, type: "text", unknownType: column.unknownType ?? column.type };
 }
 
 /** A Class's fields: each `<th>`'s key and label, and every other attribute

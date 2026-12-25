@@ -99,7 +99,7 @@ export interface GenerateResult extends GenerationMetrics {
 }
 
 /** One key of a `<dl data-role="metadata">` block with its values, one per
- * `<dd>` (docs/protocol.md's Metadata section). A Table, Flow or
+ * `<dd>` (docs/protocol.md's Metadata section). A Table, Flow, Canvas or
  * Class holds its block as a list of these, in file order. */
 export interface MetadataEntry {
   key: string;
@@ -130,11 +130,8 @@ export const FIELD_VALUE_TYPES = [
 ] as const;
 export type FieldValueType = (typeof FIELD_VALUE_TYPES)[number];
 
-/** Reads a `data-type` attribute (a Table's or a Class's `<th>`) into the
- * vocabulary. Anything unrecognized or absent is "text", so a file from a
- * later format version degrades to plain text fields rather than failing to
- * load. One function for both readers, so they can't drift apart on what the
- * vocabulary is. */
+/** Unknown types read as text so a Table column or context property
+ * can still show its values. */
 export function parseFieldValueType(raw: string | null | undefined): FieldValueType {
   const known: readonly string[] = FIELD_VALUE_TYPES;
   return raw && known.includes(raw) ? (raw as FieldValueType) : "text";
@@ -669,13 +666,6 @@ export function unusedRowId(taken: ReadonlySet<string | undefined>): string {
     const id = `r_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
     if (!taken.has(id)) return id;
   }
-}
-
-/** The row `id` names among `rows`, when exactly one has it: an id a copied
- * row line repeats names neither row. */
-export function rowWithId(rows: readonly TableRow[], id: string): TableRow | undefined {
-  const found = rows.filter((row) => row.id === id);
-  return found.length === 1 ? found[0] : undefined;
 }
 
 /** The document-format major this build writes. Bump it only for a breaking

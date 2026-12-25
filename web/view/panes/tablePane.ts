@@ -34,9 +34,7 @@ import { entryIconAt, offeredFiles, pathNames, writePathFrom } from "../../core/
 import { scopeOfTab } from "../../core/tabContext.ts";
 import {
   createMediaPreview,
-  createSelectedSection,
   type PreviewSources,
-  previewedFile,
   type SelectedReads,
   servedPreviewSources,
 } from "../../filePreview.ts";
@@ -89,11 +87,8 @@ function closeAddColumnPopover(): void {
   addColumnFlyout?.close();
 }
 
-// Opens the "Add column" popover anchored to `anchor`: the shared field form
-// (lib/fieldPopover.ts), whose submitted name, type and options become a
-// fully-formed TableColumn, id already derived, handed to `onAdd`. It never
-// touches `columns`/`rows`/persistence — the caller owns backfilling existing
-// rows and re-rendering.
+// The caller backfills existing rows and saves the Table once the column
+// has its id. Opening the form must leave the working copy alone.
 function openAddColumnPopover(
   anchor: HTMLElement,
   existingIds: ReadonlySet<string>,
@@ -1282,19 +1277,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   // The context the tab is seen in, whose guides and look a previewed
   // still or clip shows.
   let context = "";
-  const selected = createSelectedSection(deps.previewSources);
-  const media = createMediaPreview({
-    ...deps.previewSources,
-    details: selected,
-    host: frame,
-    context: () => context,
-    fields: element,
-    loadFile: deps.loadFile,
-    formats: deps.formats,
-    contextMenu: deps.contextMenu,
-    dialog: deps.dialog,
-    openPath: deps.openPath,
-  });
+  const media = createMediaPreview(deps, frame, element, () => context);
   const view = createTableView({
     ...deps,
     editorTable: element,
@@ -1387,7 +1370,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   const pane: TablePane = {
     kind: "table",
     element: frame,
-    inspector: selected.section,
+    inspector: media.inspector,
     toolbar: view.toolbar,
     toolbarAside: find.host,
     toolbarChange: proposals.controls,
@@ -1439,7 +1422,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       else find.close();
     },
     toggleOwnReading: () => view.toggleCardReading(),
-    selectedFile: () => previewedFile(media.shownPath()),
+    selectedFile: media.selectedFile,
     findable: () => (shown ? "find" : undefined),
     openFind: () => find.open(),
     propose: proposals.propose,

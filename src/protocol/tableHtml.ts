@@ -1,6 +1,5 @@
 import {
   type CardTile,
-  type FieldDefinition,
   type MetadataEntry,
   type SmallCardTile,
   type TableColumn,
@@ -24,9 +23,8 @@ function metadataRow({ key, values, attributes }: MetadataEntry): string {
   return `    <dt${writtenAttributes(attributes ?? [])}>${escapeHtml(key)}</dt>${cells}\n`;
 }
 
-/** The `<dl data-role="metadata">` block a Flow and Class share
- * with a Table, every entry in order. With none it is still written, empty,
- * so a file's shape never depends on its metadata. */
+/** Write the metadata block even when empty so the document's shape
+ * never depends on its metadata. */
 export function metadataBlock(metadata: readonly MetadataEntry[] | undefined): string {
   return `  <dl data-role="metadata">\n${(metadata ?? []).map(metadataRow).join("")}  </dl>`;
 }
@@ -35,14 +33,13 @@ export function metadataBlock(metadata: readonly MetadataEntry[] | undefined): s
 // would break the markup around it.
 const ATTRIBUTE_NAME = /^[^\s"'<>/=]+$/;
 
-// A type's attributes after `leading`, then those this build didn't read,
-// unless one of that name is written already. A text type is written only
-// where `typeAlways` asks for it: a key is text with none.
-function fieldAttributes(leading: readonly [string, string][], field: FieldDefinition, typeAlways: boolean): string {
-  // An undefined value is written bare, as a boolean attribute.
-  const attributes: [string, string | undefined][] = [...leading];
-  const type = field.unknownType ?? field.type;
-  if (typeAlways || type !== "text") attributes.push(["data-type", type]);
+// Preserve unread attributes unless the column already writes that name.
+// An undefined value is written bare, as a boolean attribute.
+function fieldHeaderCell(field: TableColumn): string {
+  const attributes: [string, string | undefined][] = [
+    ["data-field", field.id],
+    ["data-type", field.unknownType ?? field.type],
+  ];
   if (field.options?.length) attributes.push(["data-options", field.options.join(",")]);
   if (field.mediaFolder) attributes.push(["data-media-folder", field.mediaFolder]);
   if (field.showName) attributes.push(["data-show-name", undefined]);
@@ -53,15 +50,10 @@ function fieldAttributes(leading: readonly [string, string][], field: FieldDefin
   for (const [name, value] of field.unknownAttributes ?? []) {
     if (ATTRIBUTE_NAME.test(name) && !written.has(name.toLowerCase())) attributes.push([name, value || undefined]);
   }
-  return attributes
+  const html = attributes
     .map(([name, value]) => (value === undefined ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`))
     .join("");
-}
-
-/** One `<th>` of a Table's `<thead>`. An attribute this build didn't read
- * follows the ones it writes, unless it writes one of that name. */
-export function fieldHeaderCell(column: TableColumn): string {
-  return `        <th${fieldAttributes([["data-field", column.id]], column, true)}>${escapeHtml(column.label)}</th>\n`;
+  return `        <th${html}>${escapeHtml(field.label)}</th>\n`;
 }
 
 /** One `<th>` of a Class's fields: its key and label, then the attributes
@@ -105,10 +97,6 @@ export function smallCardBlock(tiles: readonly SmallCardTile[] | undefined): str
   return `\n  <ol data-role="small-card">\n${tiles.map(cardItem).join("")}  </ol>\n`;
 }
 
-/** Serializes a TableFile back to `.table.html` text. Column/row order is
- * exactly the order of the `columns`/`rows` arrays passed in. */
-// Left out when empty, so a Class or Table with no links is written as it
-// was before there were any.
 export function linksBlock(paths: readonly string[]): string {
   if (paths.length === 0) return "";
   const items = paths.map((path) => `    <li>${escapeHtml(path)}</li>\n`).join("");

@@ -1,8 +1,6 @@
-// The one menu every preset picker draws, New ▸ Template, a player's Looks
-// and a canvas's sizes: each source under a heading with its mark, in `_presets.json` order
-// and Pragma's own last, folders as flyouts, and a search over all of them.
-// A picker passes what a row does; the shape and the words are this
-// module's, so no two pickers' lists drift apart.
+// Templates, looks and canvas sizes share the order of sources in
+// `_presets.json`, with Pragma's own last. Menus and the size dialog
+// present those sources differently.
 import type { PresetFolderView } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { LOOKS } from "../../src/protocol/looks.ts";
@@ -34,7 +32,7 @@ export interface PresetSource {
   folders: { path: string; label: string; missing?: string; rows: PresetRow[] }[];
 }
 
-export const PRAGMA_SOURCE = "pragma";
+const PRAGMA_SOURCE = "pragma";
 
 const templateRow = (entry: TemplateEntry): PresetRow =>
   entry.kind === "group"
@@ -218,48 +216,6 @@ export function presetSearch(
 export function sizeDetail(size: Pick<SizePreset, "width" | "height" | "ppi">): string {
   const pixels = `${size.width} × ${size.height}`;
   return size.ppi ? `${pixels} @ ${size.ppi} ppi` : `${pixels} · ${formatAspectRatio(size.width, size.height)}`;
-}
-
-/** A size Table's sizes as menu items: each group under its heading, set in,
- * and the sizes with no group last, under none. */
-export function sizeItems(groups: readonly SizeGroup[], pick: (size: SizePreset) => MenuItem): MenuItem[] {
-  return groups.flatMap((group, index) => {
-    const key = `size-group-${index}`;
-    const sizes = group.sizes.map((size): MenuItem => ({ ...pick(size), detail: sizeDetail(size), group: key }));
-    if (!group.name) return sizes;
-    return [{ label: group.name, group: key }, ...sizes.map(indented)];
-  });
-}
-
-/** A search over every size the sources' Tables hold: the matches under
- * the heading of where they sit, its source, Table and group. */
-export function sizeSearch(sources: readonly PresetSource[], pick: (size: SizePreset) => MenuItem): MenuSearch {
-  return {
-    placeholder: "Search sizes",
-    filter(query) {
-      const wanted = query.trim().toLocaleLowerCase();
-      const matches: MenuItem[] = [];
-      const walk = (source: PresetSource, rows: readonly PresetRow[]) => {
-        for (const row of rows) {
-          if (row.rows) walk(source, row.rows);
-          for (const group of row.groups ?? []) {
-            const where = [source.label, row.label, group.name].filter(Boolean).join(" › ");
-            const key = `matches-${matches.length}`;
-            const found = group.sizes.filter((size) =>
-              `${size.name} ${sizeDetail(size)} ${where}`.toLocaleLowerCase().includes(wanted),
-            );
-            if (found.length === 0) continue;
-            matches.push(
-              { label: where, group: key },
-              ...found.map((size) => indented({ ...pick(size), detail: sizeDetail(size), group: key })),
-            );
-          }
-        }
-      };
-      for (const source of sources) for (const folder of source.folders) walk(source, folder.rows);
-      return matches;
-    },
-  };
 }
 
 /** The words a kind of preset goes by on every surface. */

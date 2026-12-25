@@ -10,15 +10,17 @@ We call Pragma a *creative operating environment* because you can shape the tool
 |---|---|---|
 | Text | `.md`, `.fountain` | Markdown notes and Fountain screenplays |
 | Table | `.table.html` | Rows with typed columns, edited as a grid |
-| Class | `.class.html` | Notes, screenplays, and media from chosen folders, selected by a filter and shown as rows |
+| Class | `.class.html` | Notes, screenplays, Tables, and media from chosen folders, selected by a filter and shown as rows |
 | Flow | `.flow.html` | A visual workflow that can load documents or rows, transform text, and call models to generate text, images, or video |
 | Applet | `.applet.html` | A small sandboxed app with its own interface |
+| Canvas | `.canvas.html` | A layered picture of linked images, text, shapes, gradients, and adjustments |
 
-Classes connect documents to tools. A Class selects documents by folder, tag, or another value; its linked Flows become buttons in each document's Tools tab. Flows also run from their graph, the command line, or an agent. The [protocol](docs/protocol.md) specifies every format.
+Classes connect documents to tools. A Class selects documents by folder, tag, or another value. Its linked Flows become buttons in each document's Tools tab. The [protocol](docs/protocol.md) specifies every format.
 
 ## What you can do
 
 - **Build visual workflows.** Connect nodes in a graph to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its graph or the command line.
+- **Compose a picture.** Arrange layers in the Canvas view and edit the selected layer in the Controls tab. Embed the canvas in a note, export a flattened image, or use a Flow to try a different title or image without changing the file.
 - **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Permissions are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require a permission of their own, and permissions stay with the host that granted them.
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
@@ -99,7 +101,7 @@ When a large folder is open in either editor group, built-in chat sends a number
 
 When the assistant lists files in a space or library, it gets about 6,000 characters of entries at a time. For a full inventory, it can request up to 20,000 characters per page to reduce model calls. An explicitly attached folder includes up to 20,000 characters of entries with your message. The assistant can continue from the next entry in each case. Every page reflects the files visible at the time of the request.
 
-If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
+If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. For identical results, chat points the model to the earlier text starting at 256 characters for searches and 1,024 for reads and listings. Changed text still goes to the model in full.
 
 For long web pages, chat limits the title sent to the model to 200 characters. The heading list accompanying an answer fits within 1,500 characters, with up to 50 headings of 120 characters each. The thread keeps the full title and saved page text.
 
@@ -111,11 +113,13 @@ Chat connects to enabled MCP servers each turn and lists permitted tool names. W
 
 When an MCP tool returns more than 20,000 characters of text or JSON, chat shows the model the beginning and end. During that reply the model can request passages from the local copy without repeating the external action. Each lookup can add a model call. Errors, mixed media and results arriving at the final step stay intact.
 
-In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
+In long threads, built-in chat sends previews of older, longer replies and web results. It keeps your messages, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
 
 When the nearest project `README.md` exceeds 8,000 characters, chat includes its beginning and end with a short list of headings when available. The assistant can read a section or the complete file as needed. This limit leaves the instructions in `AGENTS.md` intact.
 
-Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups, including in existing threads, the assistant gets a reference and can request passages by heading, page, exact text or character range. Each read can add a model call. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
+Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups the assistant gets a reference and can request passages by heading, page, exact text or character range. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
+
+To save a model call, name an earlier attachment, section or web result in your message, such as `brief.md`, `brief.md#budget` or `web result 2`. Chat includes the requested text up front when it fits within the length and token limits.
 
 For Flows, turn on **Settings → Advanced → Show Console** to see token counts by generation and run. Totals include model calls made to search for context. For a final request with text alone, the Console also estimates how the input divides among instructions, prompt and context by their share of the text. The estimate never adds to the total.
 

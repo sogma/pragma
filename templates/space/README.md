@@ -1,9 +1,10 @@
 # About this space
 
-This is a Pragma space — a folder of plain files that Pragma edits and any other tool can read: Markdown notes and Fountain screenplays, plus Tables, Applets and Flows stored as HTML.
+This is a Pragma space, a folder of plain files that any tool can read. Markdown notes and Fountain screenplays are text files. Tables, Classes, Applets, Flows and Canvases are HTML files.
 
 ## Layout
 
+- `.agents/skills/` holds the skills listed below the file tree. Once you trust this space, try `/find-in-context` followed by an idea in chat. The assistant looks for related notes before suggesting where to put it.
 - `projects/`: deliverables go here, one folder per project. A project folder's own `README.md` describes the project: anything nested under it can pull that README into AI context automatically.
 - `_tags.json`: colors for the space's tags, and tags to suggest before any document carries them. Tags, below the file tree, lists every tag the space's documents carry, and edits this file. A Class can hold every document carrying a tag and give each one a Flow's buttons in its Tools tab.
 - `presets/templates/`: the space's templates, listed under Presets below the file tree. New ▸ Template makes a file or folder from one, such as today's Daily Note or a new Project.

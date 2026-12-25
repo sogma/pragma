@@ -8,9 +8,8 @@ import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { isBuiltInLook } from "../../src/protocol/looks.ts";
 import { type Lut, readLutFile } from "../../src/protocol/lutFile.ts";
 import type { LutEntry } from "../../src/protocol/presets.ts";
-import { presetFolderAt, presetFolderOf } from "../../src/protocol/presets.ts";
 import { fetchFileRaw } from "../core/apiClient.ts";
-import { onPresetsChanged, presetFoldersOf, presets } from "../core/presets.ts";
+import { isPresetPath, onPresetsChanged, presetFoldersOf } from "../core/presets.ts";
 import type { LookChoice } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { builtInCube, type Look, NO_LOOK } from "../lib/videoLut.ts";
@@ -32,16 +31,12 @@ function readListed(): void {
   listed = keys;
 }
 
-// A kept LUT file is missing when a folder the space lists for LUTs should
-// hold it and doesn't. One outside every listed folder is another space's,
-// and only shows nothing.
-function isMissing(look: Look): boolean {
-  if (look.lut === null || isBuiltInLook(look.lut) || listed.has(entryNameKey(look.lut))) return false;
-  const folders = presets().folders.flatMap((view) => {
-    const folder = presetFolderOf(view.written);
-    return folder ? [{ kind: view.kind, written: view.written, folder }] : [];
-  });
-  return presetFolderAt(folders, look.lut, "luts") !== undefined;
+const unlisted = (lut: string) => !isBuiltInLook(lut) && !listed.has(entryNameKey(lut));
+
+// A file outside every listed LUT folder belongs to another space.
+// Leave the look off without reporting the file missing here.
+function isMissing({ lut }: Look): boolean {
+  return lut !== null && unlisted(lut) && isPresetPath(lut, "luts");
 }
 
 // Each context's look, told when the listed LUTs change or a cube lands.
@@ -83,9 +78,7 @@ export function createLookChoice(kept: Setting<Look>): LookChoice {
   const shown = (): Look => {
     if (trying !== undefined) return trying === null ? NO_LOOK : { lut: trying, on: true };
     const look = kept.get();
-    if (look.lut !== null && !isBuiltInLook(look.lut) && !listed.has(entryNameKey(look.lut))) {
-      return { ...look, on: false };
-    }
+    if (look.lut !== null && unlisted(look.lut)) return { ...look, on: false };
     return look;
   };
   // Told only when what shows changes, or a cube it waited for lands: a

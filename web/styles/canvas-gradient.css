@@ -91,12 +91,6 @@
 }
 
 /* A shape's color, or its gradient's type alone: the stops hold the colors. */
-.canvas-fill-field {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-}
-
 .canvas-fill-field > .canvas-text-swatch {
   flex: none;
   width: 28px;

@@ -35,11 +35,11 @@ export const EFFECT_NAMES: Record<EffectKey, string> = {
 };
 
 /** What an effect added from the menu starts as. */
-export const NEW_BLUR: LayerBlur = { radius: 8, edges: "soft" };
-export const NEW_STROKE: LayerStroke = { width: 3, color: "#000000", position: "outside" };
-export const NEW_SHADOW: LayerShadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
-export const NEW_INNER_GLOW: LayerGlow = { size: 6, spread: 0, color: "#ffe680", opacity: 0.75 };
-export const NEW_OUTER_GLOW: LayerGlow = { size: 10, spread: 0, color: "#ffe680", opacity: 0.75 };
+const NEW_BLUR: LayerBlur = { radius: 8, edges: "soft" };
+const NEW_STROKE: LayerStroke = { width: 3, color: "#000000", position: "outside" };
+const NEW_SHADOW: LayerShadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+const NEW_INNER_GLOW: LayerGlow = { size: 6, spread: 0, color: "#ffe680", opacity: 0.75 };
+const NEW_OUTER_GLOW: LayerGlow = { size: 10, spread: 0, color: "#ffe680", opacity: 0.75 };
 const NEW_EFFECTS: Required<LayerEffects> = {
   blur: NEW_BLUR,
   stroke: NEW_STROKE,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { setPresets } from "../../../web/core/presets.ts";
 import { formatFileSize } from "../../../web/lib/dom.ts";
 import {
   fitHud,
@@ -199,6 +200,25 @@ describe("fitHud", () => {
 });
 
 describe("a clip's LOOK badge", () => {
+  it("reports a missing file only inside a listed LUT folder", () => {
+    const look = createLookChoice(memorySetting<Look>({ lut: "looks/warm.cube", on: true }));
+    const folder = { written: "looks/", path: "looks" };
+    try {
+      setPresets({ folders: [{ ...folder, kind: "templates" }] });
+      expect(look.missing?.()).toBe(false);
+      setPresets({ folders: [{ ...folder, kind: "luts" }] });
+      expect(look.missing?.()).toBe(true);
+      expect(look.get().on).toBe(false);
+      setPresets({
+        folders: [{ ...folder, kind: "luts", luts: [{ kind: "lut", path: "looks/warm.cube", name: "warm.cube" }] }],
+      });
+      expect(look.missing?.()).toBe(false);
+      expect(look.get().on).toBe(true);
+    } finally {
+      setPresets({ folders: [] });
+    }
+  });
+
   it("stays empty until a look is picked, then reads LOOK, pressed while on, naming the look", () => {
     const look = memoryLook(NO_LOOK);
     const { element } = lookBadge(look, noMenu);

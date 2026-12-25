@@ -1593,9 +1593,8 @@ export async function runChatOn(
       () => undefined,
     ));
 
-  // An image reaches the model only through these looks: one the user has on
-  // screen, for the turn that asks, since history carries text alone. A
-  // canvas in the space on screen counts as its picture.
+  // The tools for on-screen images may show only what the user has in
+  // view. A canvas counts as its flattened image.
   const looks = createLooks(spaceRoot, {
     closed: (address) => assistantAccessOf(libraries, address) === "none",
     thumbnails,

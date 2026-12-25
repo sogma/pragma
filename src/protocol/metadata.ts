@@ -18,13 +18,12 @@ export function hasMetadataBlock(filePath: string): boolean {
   return isTableFile(filePath) || isFlowFile(filePath) || isClassFile(filePath) || isCanvasFile(filePath);
 }
 
-/** Whether a key may take `type`: a column's but `media` and `path`, whose
- * paths a move would leave behind in the block. */
+/** Metadata excludes media and paths because a move would leave their
+ * references behind in the block. */
 export function isMetadataType(type: FieldValueType): boolean {
   return type !== "media" && type !== "path";
 }
 
-/** A context's types as a block's keys take them: every one but `media`. */
 export function metadataTypes(types: PropertyTypes): TableColumn[] {
   return propertyFields(types).filter((field) => isMetadataType(field.type));
 }

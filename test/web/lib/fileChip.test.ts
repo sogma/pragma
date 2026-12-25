@@ -91,9 +91,8 @@ describe("a path chip's right-click", () => {
     expect(clipboard.writeText).toHaveBeenLastCalledWith("lib:personas/Lina/tester.png");
   });
 
-  // A standalone label is a value, such as a dialog's title, not a chip; a
-  // chip whose surface took the right-click, as the Flow canvas does, keeps
-  // that surface's menu.
+  // Standalone labels act as values. A chip on a surface that handles
+  // right-clicks, such as the Flow graph, keeps that surface's menu.
   it("leaves a standalone label, and a right-click something nearer took", () => {
     const value = createPathLabel("notes", names, { type: "directory", standalone: true });
     document.body.append(value);

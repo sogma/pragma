@@ -23,7 +23,7 @@ export const COPY_SYSTEM_PATH = "path.copySystemPath";
 export const COPY_PRAGMA_URL = "path.copyPragmaUrl";
 
 /** The path of the entry a menu's argument names, as Copy path copies it. */
-export function copiedPathOf(arg: unknown): string | undefined {
+function copiedPathOf(arg: unknown): string | undefined {
   return menuEntryOf(arg)?.path;
 }
 

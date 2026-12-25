@@ -116,7 +116,6 @@ describe("createRowSelection", () => {
     const { selection, at } = setup(["a", "b"]);
     const { tr, box, head } = drawn(selection, at("a"));
     expect(selection.rowOf(tr.cells[0])).toBe(at("a"));
-    expect(selection.elementOf(at("a"))).toBe(tr);
     selection.pick(at("a"));
     expect(tr.classList.contains("is-selected")).toBe(true);
     expect(box.checked).toBe(true);
@@ -141,6 +140,7 @@ describe("createRowSelection", () => {
     selection.pick(at("a"));
     expect(building.classList.contains("is-selected")).toBe(true);
     selection.prune();
-    expect(selection.elementOf(at("a"))).toBeUndefined();
+    selection.clear();
+    expect(building.classList.contains("is-selected")).toBe(true);
   });
 });

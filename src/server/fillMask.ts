@@ -4,6 +4,7 @@
 // so a change is what differs by more than the same picture does where the
 // model was to leave it alone.
 import type { Pixels } from "./compositing.ts";
+import { alphaBounds } from "./fillArea.ts";
 
 /** What a fill sent and got back, and where its layer shows it. */
 export interface FilledPicture {
@@ -99,24 +100,15 @@ function allChanged(shown: Float32Array, share: Float32Array, box: Box): boolean
 }
 
 function boxAround(alpha: Uint8Array, width: number, height: number): Box | undefined {
-  let [left, top, right, bottom] = [width, height, 0, 0];
-  for (let i = 0; i < alpha.length; i++) {
-    if (alpha[i] === 0) continue;
-    const x = i % width;
-    const y = (i - x) / width;
-    left = Math.min(left, x);
-    right = Math.max(right, x + 1);
-    top = Math.min(top, y);
-    bottom = y + 1;
-  }
-  if (right <= left) return undefined;
-  left = Math.max(0, left - AROUND);
-  top = Math.max(0, top - AROUND);
+  const bounds = alphaBounds(alpha, width, height);
+  if (!bounds) return undefined;
+  const left = Math.max(0, bounds.left - AROUND);
+  const top = Math.max(0, bounds.top - AROUND);
   return {
     left,
     top,
-    width: Math.min(width, right + AROUND) - left,
-    height: Math.min(height, bottom + AROUND) - top,
+    width: Math.min(width, bounds.right + AROUND) - left,
+    height: Math.min(height, bounds.bottom + AROUND) - top,
   };
 }
 

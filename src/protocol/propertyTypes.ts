@@ -1,8 +1,5 @@
-// A context's property types: the `types` of the `_properties.json` in the
-// folder whose AGENTS.md opens it (docs/protocol.md's Property types). The
-// one source of a key's type, for note frontmatter and the metadata blocks
-// of Tables, Classes and Flows alike. Pure, so the server and the browser
-// read and resolve them alike.
+// Note frontmatter and document metadata share the property types declared
+// in each context's `_properties.json` (docs/protocol.md's Property types).
 import { isListFrontmatterKey, PUBLICATION_DATE_KEY } from "./frontmatter.ts";
 import {
   FIELD_TYPES,
@@ -66,13 +63,6 @@ export function readPropertyTypes(file: unknown): PropertyTypes {
     if (field) types[key] = field;
   }
   return types;
-}
-
-/** The types a place reads, from its contexts' types outermost first: each
- * key's from the closest context that types it, an inner entry replacing an
- * outer one whole. */
-export function resolvePropertyTypes(contexts: readonly PropertyTypes[]): PropertyTypes {
-  return Object.assign({}, ...contexts);
 }
 
 /** Types as fields keyed and labeled by their keys, in key order. */

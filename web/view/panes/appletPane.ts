@@ -27,14 +27,6 @@ export interface AppletPaneDeps {
   onRendered(): void;
 }
 
-export interface AppletPane extends EditorPane {
-  readonly kind: "applet";
-}
-
-export function isAppletPane(pane: EditorPane): pane is AppletPane {
-  return pane.kind === "applet";
-}
-
 export function appletPane(deps: Omit<AppletPaneDeps, "onRendered">): EditorPaneDescriptor {
   return {
     kind: "applet",
@@ -60,7 +52,7 @@ function reloadButton(): HTMLButtonElement {
   return button;
 }
 
-export function createAppletPane(deps: AppletPaneDeps): AppletPane {
+export function createAppletPane(deps: AppletPaneDeps): EditorPane {
   const store = new DisposableStore();
 
   const element = el("div", "editor-applet");

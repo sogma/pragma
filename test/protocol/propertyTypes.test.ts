@@ -4,7 +4,6 @@ import {
   hasFixedType,
   propertyFields,
   readPropertyTypes,
-  resolvePropertyTypes,
   typedFields,
   withPropertyType,
 } from "../../src/protocol/propertyTypes.ts";
@@ -52,17 +51,6 @@ describe("hasFixedType", () => {
       expect(hasFixedType(key)).toBe(true);
     }
     expect(hasFixedType("status")).toBe(false);
-  });
-});
-
-describe("resolvePropertyTypes", () => {
-  it("takes each key from the closest context, an inner entry replacing an outer one whole", () => {
-    expect(
-      resolvePropertyTypes([
-        { status: { type: "select", options: ["a"] }, due: { type: "date" } },
-        { status: { type: "text" } },
-      ]),
-    ).toEqual({ status: { type: "text" }, due: { type: "date" } });
   });
 });
 

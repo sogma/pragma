@@ -47,7 +47,7 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
 | On/off setting | Use `toggleSettingRow` or `bindToggle` in `web/lib/toggleRow.ts`. For a standalone switch use `createSwitch`. A labeled native checkbox can use `.toggle-switch`. |
 | Mutually exclusive choices | Use `web/lib/segmented.ts` for visible segments and `web/lib/picker.ts` for a dropdown. |
 | Text or typed values | Use `.form-input`, adding `.form-input-quiet` for dense rows. For Table and Class cells use `web/lib/fieldValue.ts` for both editing and display. |
-| Number | Use `web/lib/numberBox.ts` for a draggable label, `web/lib/sliderField.ts` for a dropdown slider or `web/lib/sliderRow.ts` for a visible track. |
+| Number | Use `web/lib/numberBox.ts` for a draggable label or `web/lib/sliderRow.ts` for a visible track. |
 | Menu, popover or modal | Pass menu items to the context menu service in `web/services/menus.ts`. Use `openFlyout` in `web/lib/flyout.ts` for anchored content and the dialog service in `web/services/dialog.ts` for modals. |
 
 ## Preserve shared behavior

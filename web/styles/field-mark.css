@@ -1,6 +1,3 @@
-/* A field's label drawn inside its box (fieldMark.ts), first in a box padded
-   4px 8px as a picker is: a number box, a boxed slider field. */
-
 /* The label is the drag handle, so it reaches over the box's padding to
    the edges: a press anywhere left of the number takes it. */
 .field-mark {

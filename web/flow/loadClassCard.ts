@@ -12,7 +12,14 @@ import {
   nextLineId,
 } from "../../src/protocol/loadClassNode.ts";
 import { type FlowCapabilityDeclaration, type FlowNodeInstance, testTakesValues } from "../../src/protocol/types.ts";
-import { createFilterLines, type FilterLine, lineValues, ruleLabel, textButton } from "../lib/classFilterLines.ts";
+import {
+  createFilterLines,
+  type FilterLine,
+  lineValues,
+  ruleLabel,
+  setOptions,
+  textButton,
+} from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
 import { type Flyout, openFlyout } from "../lib/flyout.ts";
 import { createSelectControl } from "./controls.ts";
@@ -179,10 +186,7 @@ export function createQueryControls(
     for (const { key } of known.keys) offer(key, key);
     for (const fact of FILE_FIELDS) offer(fact.id, fact.label);
     offer(stored, stored);
-    sortKey.replaceChildren(
-      ...choices.map((option) => Object.assign(el("option", undefined, option.label), { value: option.value })),
-    );
-    sortKey.value = stored;
+    setOptions(sortKey, choices, stored);
     order.hidden = stored === "";
   }
   const sortRow = el("div", "flow-config-field flow-class-query-row");

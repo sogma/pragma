@@ -65,10 +65,13 @@
   border-color: var(--border-focus);
 }
 
+/* Keep the prompt and the shape fill picker aligned with their buttons
+   even when the prompt grows to several lines. */
 .canvas-fill-field {
   display: flex;
   align-items: flex-start;
-  gap: 4px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .canvas-fill-prompt {

@@ -9,10 +9,10 @@
 //
 // A layer is known by its id. One without an id of its own (none, or one
 // another layer repeats) is known by its kind and name, in order.
-import { canonicalize } from "./canonical.ts";
 import type { CanvasFile, CanvasGroup, CanvasLayer } from "./canvasFile.ts";
 import { movedMask } from "./canvasMask.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
+import { decide, keysOf, same } from "./mergeValues.ts";
 
 /** What two canvases are compared by. */
 export type CanvasContent = Pick<CanvasFile, "metadata" | "width" | "height" | "ppi" | "infinite" | "layers">;
@@ -54,16 +54,6 @@ export interface CanvasMerge {
   kept: KeptCanvasEdit[];
   /** Each live layer that stays, and the one it is in `canvas`. */
   nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>;
-}
-
-const same = (left: unknown, right: unknown): boolean =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-type Decision = "keep" | "take" | "kept";
-
-function decide(base: unknown, theirs: unknown, live: unknown): Decision {
-  if (same(theirs, base) || same(live, theirs)) return "keep";
-  return same(live, base) ? "take" : "kept";
 }
 
 const kindOf = (layer: CanvasLayer): string => layer.kind ?? "image";
@@ -128,10 +118,10 @@ const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
 // A layer's fields as the merge decides on them, each a list of keys. An
 // adjustment's look is one value: another look has other keys.
 function units(layers: readonly CanvasLayer[]): string[][] {
-  const keys = new Set(layers.flatMap((layer) => Object.keys(layer)).filter((key) => !OWN_KEYS.has(key)));
+  const keys = keysOf(layers).filter((key) => !OWN_KEYS.has(key));
   const kind = kindOf(layers[0]);
-  const coupled = kind === "adjustment" ? [[...keys].filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
-  const alone = [...keys].filter((key) => !coupled.some((unit) => unit.includes(key)));
+  const coupled = kind === "adjustment" ? [keys.filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
+  const alone = keys.filter((key) => !coupled.some((unit) => unit.includes(key)));
   return [...coupled.map((unit) => [...unit]), ...alone.map((key) => [key])];
 }
 

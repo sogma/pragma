@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
+import { prepareTable } from "../../src/protocol/tableCompile.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { readMetadataBlock } from "../../src/protocol/tableReader.ts";
@@ -13,7 +14,7 @@ import {
   formatDateTimeWithOffset,
   newTableRow,
   rowLines,
-  rowWithId,
+  type TableColumn,
   type TableFile,
 } from "../../src/protocol/types.ts";
 import { readTableFile } from "../../src/server/readTableFile.ts";
@@ -229,6 +230,20 @@ describe(".table.html round-tripping", () => {
     expect(read && serializeTableFile(read)).toBe(html);
   });
 
+  it("keeps the column JSON a Write Table node stores for a list property", () => {
+    const column: TableColumn = {
+      id: "tags",
+      label: "Tags",
+      type: "text",
+      unknownAttributes: [["data-note", "labels"]],
+      unknownType: "list",
+    };
+    const html = serializeTableFile({ version: "1.0", columns: [column], rows: [] });
+    const read = parseTableFile(html);
+    expect(JSON.stringify(read?.columns[0])).toBe(JSON.stringify(column));
+    expect(read && serializeTableFile(read)).toBe(html);
+  });
+
   it("writes an attribute it reads once, over one of that name it didn't", () => {
     const blank = serializeTableFile({
       version: "1.0",
@@ -427,8 +442,12 @@ describe("a row's id", () => {
     const table = parseTableFile(text);
     expect(table?.rows.map((row) => row.id)).toEqual(["r_0000000a", undefined, "r_0000000c", "r_0000000c"]);
     expect(table && serializeTableFile(table)).toBe(text);
-    expect(table && rowWithId(table.rows, "r_0000000a")?.values.shot).toBe("12A");
-    expect(table && rowWithId(table.rows, "r_0000000c")).toBeUndefined();
+    const prepared = table && prepareTable(table);
+    expect(prepared?.rowIndexesById.get("r_0000000a")).toEqual([0]);
+    expect(table?.rows[0].values.shot).toBe("12A");
+    expect(prepared?.rowIdAt(0)).toBe("r_0000000a");
+    expect(prepared?.rowIdAt(2)).toBeUndefined();
+    expect(prepared?.rowIdAt(3)).toBeUndefined();
   });
 
   it("is r_ and eight hex digits for a new row, which no row of its Table has", () => {

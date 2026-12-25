@@ -22,7 +22,20 @@ To keep the buttons beside your text, choose `⋮` › **Tools** while editing. 
 
 ## Try a canvas
 
-Open [[poster.canvas.html|Poster]], a canvas of three images and a title. Each image layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. Drag a layer on the canvas to move it, or a corner of the selected layer to scale it. The birds are a vector image, `images/birds.svg`, so they stay sharp at any size. In the inspector's **Controls** tab, drag a row to change the order or into a group, click a row's eye to hide its layer, or right-click a row to rename, duplicate or delete it. Under **Birds**, turn on **Solid color** to make the birds white. Select the adjustment and click its swatch to try another color. Select a layer to set its blend mode, opacity, position and size, or click **+** to add an image, text, an adjustment or a group. The title is a text layer: double-click it to type, drag a side of its box to change where its lines break, and set its font, size, color and alignment in its settings. Its font can be a font file in your space or one installed on your computer. The sun sits in the Light group in Screen mode, lightening the sky beneath it; pick **Normal** in place of **Pass through** in the group's **Blend** list and the sun no longer blends with the sky. The Saturation layer is an adjustment: it draws nothing of its own but deepens the colors of the layers beneath it, the sun and the sky, and leaves the birds and the title above it as they are. Change its amount or hide it to see the poster without it. Turn on **Levels** and select its row. Drag the gray input handle left to brighten the midtones in the sky or right to darken them. Hide Levels, then turn on **Curves** and select its row. The S-shaped RGB curve deepens the shadows and brightens the highlights. Drag a point or switch to **B** to adjust blue alone. The Black and white layer at the top is a LUT layer, hidden: click its eye to see the poster in Panchromatic, one of Pragma's looks, or pick another look in its **LUT** list, a `.cube` file in your space included. `⋮` › **Canvas size…** changes its size to one you pick or type, keeping each layer where the anchor says, and **Export…** saves the picture as a PNG, JPEG or WebP image of its own, in the space, in a library or on your device. Pick **Infinite** in Canvas size and the canvas has no set size: it grows and shrinks to fit whatever its layers draw.
+Open [[poster.canvas.html|Poster]], a canvas of three linked images and a title. Replacing `images/sky.jpg` changes the poster too. Drag a layer to move it or a corner of the selection to scale it. The birds come from `images/birds.svg`, a vector image that stays sharp at any size.
+
+Open **Canvas** in the left sidebar to see **Layers**. Drag a row to reorder it or move it into a group. Click its eye to hide it, or right-click to rename, duplicate or delete it. Click **+** beside Layers to add an image, text, an adjustment or a group.
+
+Select a row to see its settings in the **Controls** tab on the right. If the layer list is hidden, **Show in Layers** brings it back. Try these changes to the poster.
+
+- Under **Birds**, turn on **Solid color** to make the birds white. Select the adjustment and click its swatch in Controls to try another color.
+- Double-click **Morning light** on the canvas to edit the title. Drag a side of its box to change the line breaks. Set its font, size, color and alignment in Controls. You can use a font file in your space or a font installed on your computer.
+- The sun in the **Light** group uses Screen mode to lighten the sky. Change the group's **Blend** from **Pass through** to **Normal** to stop the sun blending with the sky.
+- Select **Saturation**. It deepens the colors of the sun and sky beneath it, leaving the birds and title above it alone. Click **Compare** beside Layers and drag the divider to see the poster without Saturation on the left and with it on the right. Click **Compare** again to close the split.
+- Turn on **Levels** and select its row. Drag the gray input handle left to brighten the midtones in the sky or right to darken them. Hide Levels, then turn on **Curves** and select its row. The S-shaped RGB curve deepens the shadows and brightens the highlights. Drag a point or switch to **B** to adjust blue alone.
+- Click the eye beside **Black and white** to see the poster in Panchromatic. Pick another look from the **LUT** list, including a `.cube` file in your space.
+
+Choose `⋮` › **Canvas size…** to resize the canvas around an anchor or pick **Infinite** to let it grow and shrink to fit the layers. **Export…** saves a flattened image as PNG, JPEG or WebP in the space, in a library or on your device.
 
 A note embeds a canvas the way it embeds an image, and shows it as one picture:
 
@@ -47,7 +60,7 @@ To read the poster's saved description, wire Load Canvas's `properties` output t
 
 ## Look inside
 
-In Story Expander, the toolbar's **Switch to Graph mode** toggle, left of `⋮`, shows the wiring. The starter and the dials' direction fill the Scene prompt's placeholders through Template Variables, then go through a Prompt to Generate and Show Text. Edit the Scene prompt's text to change what the AI is told.
+In Story Expander, the toolbar's **Switch to Graph mode** toggle, left of `⋮`, shows the wiring. Template Variables fills the Scene prompt's placeholders with the starter and the dials' direction. Prompt passes the result to Generate Text, and Show Text displays the scene. Edit the Scene prompt's text to change what the AI is told.
 
 In the toolkit, a click starts at its Button and runs only the branch wired after it. To try a change without leaving the Flow, open [[sample-scene]] beside it, select a sentence, and click **Run** on the Button's card. Each Button's comment appears on hover; right-click its node title and pick **Comment…** to edit it.
 

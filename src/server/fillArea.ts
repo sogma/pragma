@@ -3,7 +3,7 @@
 // Pragma gives what comes back. A model's masked edit answers with a whole
 // opaque picture, so the layer's transparency is made here, from the area.
 import { type AreaBox, type AreaShape, areaBox, coveredRows } from "../protocol/canvasArea.ts";
-import type { Pixels } from "./compositing.ts";
+import type { Pixels, Rect } from "./compositing.ts";
 import type { FillLimits } from "./modelSupport.ts";
 
 /** The part of the canvas a fill sends, in canvas pixels, and the size it is
@@ -146,16 +146,7 @@ export function layerAlpha(
   return alpha;
 }
 
-/** The layer cut from what a model made, and the picture of a mask of its
- * size where `shown` says how much of each pixel shows. Undefined when nothing
- * is left. */
-export function cutLayer(
-  made: Pixels,
-  alpha: Uint8Array,
-  window: FillWindow,
-  shown?: Uint8Array,
-): { pixels: Pixels; mask?: Pixels; place: AreaBox } | undefined {
-  const { width, height } = made;
+export function alphaBounds(alpha: Uint8Array, width: number, height: number): Rect | undefined {
   let [left, top, right, bottom] = [width, height, 0, 0];
   for (let i = 0; i < alpha.length; i++) {
     if (alpha[i] === 0) continue;
@@ -166,7 +157,22 @@ export function cutLayer(
     right = Math.max(right, x + 1);
     bottom = Math.max(bottom, y + 1);
   }
-  if (right <= left || bottom <= top) return undefined;
+  return right > left && bottom > top ? { left, top, right, bottom } : undefined;
+}
+
+/** The layer cut from what a model made, and the picture of a mask of its
+ * size where `shown` says how much of each pixel shows. Undefined when nothing
+ * is left. */
+export function cutLayer(
+  made: Pixels,
+  alpha: Uint8Array,
+  window: FillWindow,
+  shown?: Uint8Array,
+): { pixels: Pixels; mask?: Pixels; place: AreaBox } | undefined {
+  const { width, height } = made;
+  const bounds = alphaBounds(alpha, width, height);
+  if (!bounds) return undefined;
+  const { left, top, right, bottom } = bounds;
   const across = onCanvasPixels(left, right, width, window.width);
   const down = onCanvasPixels(top, bottom, height, window.height);
   const cut = { width: across.to - across.from, height: down.to - down.from };

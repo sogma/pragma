@@ -175,3 +175,30 @@ export function createSuggestionList(
     },
   };
 }
+
+// Tag and property fields let Enter keep a new value. The typed text
+// is a stop between the last row and the first, and Escape dismisses
+// the list before the enclosing dialog.
+export function bindSuggestionInput(
+  input: HTMLInputElement,
+  list: SuggestionList,
+  show: () => void,
+  count: () => number,
+): void {
+  input.addEventListener("blur", list.close);
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (!list.isOpen()) {
+      if (event.key === "ArrowDown") show();
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const stops = count() + 1;
+      list.highlight(((list.active() + 1 + (event.key === "ArrowDown" ? 1 : -1) + stops) % stops) - 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      list.close();
+    }
+  });
+}

@@ -35,8 +35,7 @@
   --chat-header-height: calc(var(--chat-header-row) + var(--thread-allowed-height));
 }
 
-.thread-allowed-label,
-.thread-allowed-remove {
+.thread-allowed-label {
   flex: none;
 }
 

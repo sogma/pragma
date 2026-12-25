@@ -297,7 +297,7 @@ export function pendingFileType(pending: PendingCreate): FileType | undefined {
 }
 
 /** Whether a listed folder is a scope's: its AGENTS.md opens one over it. */
-export function hasScope(node: SpaceTreeNode): boolean {
+function hasScope(node: SpaceTreeNode): boolean {
   return node.children?.some((child) => child.opensScope === true) ?? false;
 }
 
@@ -469,15 +469,9 @@ export function readOnlyReason(tab: { kind: string; path?: string; address?: str
  * `dragover` is also what marks a drag as an entry's. */
 export const DRAGGED_ENTRY_TYPE = "application/x-pragma-entry-type";
 
-/** What a confined tree's row drag carries in place of a path: no editor,
- * canvas or other tree reads it, so the drag lands only on the tree it came
- * from. */
-export const CONFINED_DRAG_TYPE = "application/x-pragma-confined-entry";
-
 /** What a Trash row's drag carries in place of a path. With its path on it,
  * a note would take the drop as a link to a file under `.trash/`, which
- * nothing can name; this way only the space tree takes it, and a confined
- * tree refuses it as it refuses every drag not its own. */
+ * nothing can name. Only the space tree can restore it. */
 export const TRASH_DRAG_TYPE = "application/x-pragma-trash-entry";
 
 /** What a drag of several selected rows carries in place of their paths. An
@@ -569,13 +563,6 @@ export function carriesDesktopFiles(event: DragEvent): boolean {
 /** The files a drop brings from outside Pragma, by that same rule. */
 export function desktopFiles(event: DragEvent): File[] {
   return carriesDesktopFiles(event) ? Array.from(event.dataTransfer?.files ?? []) : [];
-}
-
-/** Whether a tree takes a drag: a confined drag lands only on a confined
- * tree, and a confined tree takes nothing else but files from the desktop. */
-export function treeTakesDrag(event: DragEvent, confined: boolean): boolean {
-  const types = event.dataTransfer?.types ?? [];
-  return carriesDesktopFiles(event) || types.includes(CONFINED_DRAG_TYPE) === confined;
 }
 
 /** What a drop on a tree does: copies in what comes from outside the tree,

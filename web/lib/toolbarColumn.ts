@@ -44,7 +44,7 @@ export function columnLine(): HTMLElement {
 }
 
 // Shown and not on its way out.
-export function columnShowing(element: HTMLElement): boolean {
+function columnShowing(element: HTMLElement): boolean {
   return !element.hidden && !element.classList.contains("is-closing");
 }
 

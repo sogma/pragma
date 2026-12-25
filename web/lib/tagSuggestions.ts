@@ -2,14 +2,10 @@
 // (docs/protocol.md's Tags) and the tags its documents carry, narrowed by
 // what's typed, each tag with its color. A suggestion, never a rule: a tag
 // the list doesn't hold is still added.
-//
-// The input's own keydown takes the list's keys. It runs before the
-// document's keybinding dispatcher, so Escape closes the list without also
-// closing a dialog the input sits in.
 
 import { type TagDefinition, tagKey, unmarkedTagName } from "../../src/protocol/tags.ts";
 import { normalizeHexColor } from "../../src/protocol/types.ts";
-import { createSuggestionList, type SuggestionRow } from "./suggestionList.ts";
+import { bindSuggestionInput, createSuggestionList, type SuggestionRow } from "./suggestionList.ts";
 
 export interface TagSource {
   // The vocabulary as last read, drawn at once while `read` refreshes it:
@@ -85,23 +81,7 @@ export function attachTagSuggestions(input: HTMLInputElement, spec: TagSuggestio
     });
   });
   input.addEventListener("input", show);
-  input.addEventListener("blur", list.close);
-  input.addEventListener("keydown", (event) => {
-    if (event.isComposing) return;
-    if (!list.isOpen()) {
-      if (event.key === "ArrowDown") show();
-      return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      // -1 is the typed text itself, a stop between the last row and the first.
-      const stops = matches.length + 1;
-      list.highlight(((list.active() + 1 + (event.key === "ArrowDown" ? 1 : -1) + stops) % stops) - 1);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      list.close();
-    }
-  });
+  bindSuggestionInput(input, list, show, () => matches.length);
 
   return { highlighted: () => matches[list.active()]?.name };
 }

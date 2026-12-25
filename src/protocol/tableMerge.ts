@@ -9,7 +9,7 @@
 // A row is known by its id. One without an id of its own (none, or one
 // another row repeats) is known by its cells in the columns both Tables
 // have, so a change to its cells reads as removing it and adding another.
-import { canonicalize } from "./canonical.ts";
+import { decide, keysOf, same } from "./mergeValues.ts";
 import { newRowId, type TableColumn, type TableFile, type TableRow } from "./types.ts";
 
 /** A cell the change set: its column, and the value it had. */
@@ -48,16 +48,6 @@ export interface TableMerge {
   /** Each merged row the live Table has, and that row as the live Table
    * has it: with the cells of a column the change removed. */
   liveRows: Map<TableRow, TableRow>;
-}
-
-const same = (left: unknown, right: unknown): boolean =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-type Decision = "keep" | "take" | "kept";
-
-function decide(base: unknown, theirs: unknown, live: unknown): Decision {
-  if (same(theirs, base) || same(live, theirs)) return "keep";
-  return same(live, base) ? "take" : "kept";
 }
 
 // The pane saves the name, metadata and format version from its own copy,
@@ -137,10 +127,6 @@ function placeAdded<T>(
     placed.splice(index === 0 ? 0 : at === -1 ? placed.length : at + 1, 0, adding);
   });
   return placed;
-}
-
-function keysOf(...records: Record<string, unknown>[]): string[] {
-  return [...new Set(records.flatMap((record) => Object.keys(record)))];
 }
 
 export function mergeTableChange(base: TableFile, theirs: TableFile, live: TableFile): TableMerge {
@@ -287,7 +273,7 @@ export function mergeTableChange(base: TableFile, theirs: TableFile, live: Table
 
   const table: TableFile = { ...live, columns: placedColumns, rows: ordered };
   const records = [base, theirs, live] as unknown as Record<string, unknown>[];
-  for (const field of keysOf(...records).filter((key) => !OWN_FIELDS.has(key))) {
+  for (const field of keysOf(records).filter((key) => !OWN_FIELDS.has(key))) {
     const [was, wants, has] = records.map((record) => record[field]);
     const decision = decide(was, wants, has);
     if (decision === "kept") kept.push({ kind: "table", field, yours: has, theirs: wants });

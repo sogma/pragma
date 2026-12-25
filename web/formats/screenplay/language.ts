@@ -42,11 +42,12 @@ import {
   hiddenSyntax,
   hidingSwitched,
   type LinePrefix,
+  mergeHiddenSpans,
   type Run,
   type RunRules,
   syntaxHidden,
 } from "../../hiddenSyntax.ts";
-import { revealedSpans, shownSpans, shownSpansChanged, syntaxMark } from "../../shownSyntax.ts";
+import { revealedSpans, type Span, shownSpans, shownSpansChanged, syntaxMark } from "../../shownSyntax.ts";
 
 // One custom Tag per Fountain block type. We don't use these for CM6's
 // built-in token-coloring (`syntaxHighlighting`/`HighlightStyle`) — only to
@@ -247,11 +248,6 @@ export function multiLineNotes(doc: Text): NoteSpan[] {
   return notes;
 }
 
-interface Span {
-  from: number;
-  to: number;
-}
-
 /** What notes over several lines cover of `line`, relative to its start. */
 function noteParts(line: Line, notes: readonly NoteSpan[]): Span[] {
   return notes
@@ -331,18 +327,6 @@ function synopsisMark(text: string): Span[] {
 function numberWithBlank(text: string, number: SceneNumber): Span {
   const blank = text[number.from - 1] === " " || text[number.from - 1] === "\t";
   return { from: blank ? number.from - 1 : number.from, to: number.to };
-}
-
-// One line's hidden spans, joined where they overlap so each character is
-// hidden once: the space a note hides with it can be a forcing mark's.
-function joined(spans: readonly Span[]): Span[] {
-  const out: Span[] = [];
-  for (const span of [...spans].sort((a, b) => a.from - b.from)) {
-    const last = out.at(-1);
-    if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
-    else out.push({ ...span });
-  }
-  return out;
 }
 
 function isNoteOnly(text: string, parts: readonly Span[]): boolean {
@@ -826,7 +810,8 @@ function buildFountainDecorations(view: EditorView): DecorationSet {
             for (const mark of synopsisMark(line.text)) syntax(mark.from, mark.to, touches(line.from, line.to));
           }
         }
-        for (const span of joined(hidden)) marks.push({ from: span.from, to: span.to, mark: hiddenMarker });
+        // A note and a forcing mark can hide the same space.
+        for (const span of mergeHiddenSpans(hidden)) marks.push({ from: span.from, to: span.to, mark: hiddenMarker });
         const nameLine = worldNameLine(tag);
         if (resolve && nameLine) {
           for (const name of findWorldNames(line.text, nameLine, resolve)) {

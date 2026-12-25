@@ -62,7 +62,6 @@ export interface PinMenu {
 }
 
 export interface FlowMenus {
-  openContextMenu(clientX: number, clientY: number, flowX: number, flowY: number): void;
   openPinMenu(clientX: number, clientY: number, pin: PinMenu): void;
   openNodeMenu(
     clientX: number,
@@ -88,11 +87,6 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     return { label: portType.toUpperCase(), className: `pin-type-label type-${portType}` };
   }
 
-  function openContextMenu(clientX: number, clientY: number, flowX: number, flowY: number): void {
-    if (deps.locked()) return;
-    openAddNodeMenu(deps.contextMenu, { clientX, clientY, flowX, flowY }, deps.createNode);
-  }
-
   deps.pane.addEventListener("contextmenu", (event) => {
     // Text that selects, a config field's or a Prompt/Note box's, is left to
     // the text menu (lib/textMenu.ts) rather than suppressed below.
@@ -102,9 +96,10 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     event.preventDefault();
     // The title bar and pins have their own menus and the rest of a card
     // has none; this pane-level listener only ever handles empty pane.
-    if ((event.target as HTMLElement).closest(".flow-node")) return;
+    if (deps.locked() || (event.target as HTMLElement).closest(".flow-node")) return;
     const position = paneFlowPosition(deps.pane, deps.transform(), event);
-    openContextMenu(event.clientX, event.clientY, position.x, position.y);
+    const { clientX, clientY } = event;
+    openAddNodeMenu(deps.contextMenu, { clientX, clientY, flowX: position.x, flowY: position.y }, deps.createNode);
   });
 
   // A pin's right-click, on its dot, its name or a wire, and a field's: its
@@ -261,7 +256,6 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   }
 
   return {
-    openContextMenu,
     openPinMenu,
     openNodeMenu,
     openChipMenu,

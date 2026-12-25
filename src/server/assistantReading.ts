@@ -9,7 +9,6 @@ import type { ChatAttachment, LibraryRow } from "../protocol/api.ts";
 import { isChatTextFile } from "../protocol/chatFiles.ts";
 import { attachmentMentions } from "../protocol/pictureRegions.ts";
 import { parseRootedPath } from "../protocol/rootedPath.ts";
-import type { ScopeFolders } from "../protocol/scopes.ts";
 import { SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
@@ -22,7 +21,7 @@ import { readRasterImage } from "./spaceFiles.ts";
 import { createSpaceReader, type SpaceReader } from "./spaceReader.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./threadLog.ts";
 import type { ChatImages } from "./threads.ts";
-import { scopesOnDisk } from "./tree.ts";
+import { cachedScopes } from "./tree.ts";
 import type { Reading } from "./workArea/agentHost.ts";
 
 /** The link the assistant copies to name an entry, a folder ending in `/`;
@@ -34,15 +33,7 @@ export type LinkTo = (rootedPath: string, folder?: boolean) => string | undefine
  * handed links to copy, never the rule, so a change to the rule reaches the
  * links it writes too. A folder's scope is looked up once a turn. */
 export function linksFrom(spaceRoot: string): LinkTo {
-  const onDisk = scopesOnDisk(spaceRoot);
-  const known = new Map<string, boolean>();
-  const scopes: ScopeFolders = {
-    has(folder) {
-      const opens = known.get(folder) ?? onDisk.has(folder);
-      known.set(folder, opens);
-      return opens;
-    },
-  };
+  const scopes = cachedScopes(spaceRoot);
   return (rootedPath, folder = false) => {
     // No listing holds a skill's file, so no link finds one.
     if (isSkillAddress(rootedPath)) return undefined;

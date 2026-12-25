@@ -41,7 +41,6 @@ export interface RowSelection<Row> {
   /** Marks a row a grid drew, and finds it again by its element. */
   bind(element: HTMLTableRowElement, row: Row): void;
   rowOf(element: Element): Row | undefined;
-  elementOf(row: Row): HTMLTableRowElement | undefined;
   /** The checkbox ending a row, and the header's, kept as the ticks are. */
   box(row: Row): HTMLInputElement;
   headerBox(): HTMLInputElement;
@@ -155,10 +154,6 @@ export function createRowSelection<Row>(options: RowSelectionOptions<Row>): RowS
     rowOf(element) {
       const row = element.closest("tr");
       return row ? rowsByElement.get(row) : undefined;
-    },
-    elementOf(row) {
-      const element = elements.get(options.key(row));
-      return element && held(element) ? element : undefined;
     },
     box(row) {
       const box = checkbox("Select row");

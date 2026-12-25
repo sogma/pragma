@@ -219,7 +219,7 @@ export function flowCapabilityAsks(permissions: Permissions, flowPath: () => str
 }
 
 /** The Flow's leave to run unattended, as its file was read. */
-export function flowUnattendedGrant(file: FlowFileResponse): UnattendedGrant {
+function flowUnattendedGrant(file: FlowFileResponse): UnattendedGrant {
   return {
     granted: file.runsUnattended,
     until: file.unattendedUntil,

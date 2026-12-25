@@ -16,7 +16,7 @@ const SVG = "http://www.w3.org/2000/svg";
 /** How far from a lane's middle to its edge full scale (0 dBFS) reaches. A
  * limited master peaks at full scale throughout, and drawn edge to edge it
  * would hide the played ground under it; the dB ruler shares this scale. */
-export const FULL_SCALE = 0.94;
+const FULL_SCALE = 0.94;
 
 /** An empty waveform, to size with CSS and fill with drawWaveform. */
 export function createWaveformSvg(className = ""): SVGSVGElement {

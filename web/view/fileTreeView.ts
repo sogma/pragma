@@ -5,7 +5,6 @@ import type { SpaceTreeNode } from "../core/apiClient.ts";
 import { ownSortOf } from "../core/folderOrder.ts";
 import {
   CANT_OPEN,
-  CONFINED_DRAG_TYPE,
   displayName,
   entryIcon,
   extensionOf,
@@ -18,7 +17,6 @@ import {
   SELECTION_DRAG_TYPE,
   stripExtension,
   treeDropEffect,
-  treeTakesDrag,
   treeTotalsLabel,
   writeEntryDrag,
 } from "../core/paths.ts";
@@ -97,9 +95,6 @@ export interface TreeRenderContext {
   // down. Only a tree listed whole asks for it: one listed a folder at a
   // time would undercount every folder not yet opened.
   countsFolders?: boolean;
-  // A drag carries no path, so no editor, canvas or other tree can take it:
-  // only this tree's own drop, which knows its drag from its own state.
-  confinedDrags?: boolean;
   // Folders scrolled past stay pinned over the top of the viewport. The pins
   // stick to the scroller's top edge, so only a tree at the top of a scroller
   // of its own asks: under an accordion's header they would cover it.
@@ -1214,8 +1209,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     dragging = new Set((together ?? [row]).map((each) => each.rootedPath));
     // Something has to be set, or a browser never starts the drag.
     let outside = false;
-    if (ctx.confinedDrags) event.dataTransfer?.setData(CONFINED_DRAG_TYPE, row.node.type);
-    else if (together) event.dataTransfer?.setData(SELECTION_DRAG_TYPE, String(together.length));
+    if (together) event.dataTransfer?.setData(SELECTION_DRAG_TYPE, String(together.length));
     else if (event.dataTransfer) outside = writeEntryDrag(event.dataTransfer, row.rootedPath, row.node.type);
     if (together) showCount(event, together.length);
     // "move" is what a within-space drag does, and a file's drag allows the
@@ -1236,7 +1230,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   // holds it untouched.
   element.addEventListener("dragover", (event) => {
     const hit = rowAt(event);
-    if (!hit || !ctx || ctx.readOnly || !treeTakesDrag(event, ctx.confinedDrags === true)) return;
+    if (!hit || !ctx || ctx.readOnly) return;
     const { row, label } = hit;
     event.preventDefault();
     event.stopPropagation();
@@ -1257,7 +1251,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   });
   element.addEventListener("drop", (event) => {
     const hit = rowAt(event);
-    if (!hit || !ctx || ctx.readOnly || !treeTakesDrag(event, ctx.confinedDrags === true)) return;
+    if (!hit || !ctx || ctx.readOnly) return;
     const { row, label } = hit;
     event.preventDefault();
     event.stopPropagation();

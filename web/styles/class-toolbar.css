@@ -199,13 +199,6 @@
   flex: 1;
 }
 
-/* A file's own facts, each added with one press, side by side. */
-.class-popover-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
 .class-icon-button {
   width: 24px;
   height: 24px;

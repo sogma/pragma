@@ -129,6 +129,12 @@ const layer = (fields: Partial<CanvasImageLayer> & Pick<CanvasImageLayer, "name"
 const TOP = layer({ name: "Top", src: "art/top.png", x: 1, y: 1, opacity: 0.8 });
 const UNDER = layer({ name: "Under", src: "art/under.png" });
 
+const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
+const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
+
+const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+
 function canvasFile(
   content: string,
   images: Record<string, CanvasLayerImage>,
@@ -298,6 +304,9 @@ function setup(
   };
 }
 
+type SetUp = ReturnType<typeof setup>;
+type Pane = SetUp["pane"];
+
 // What the ⋮ and the open tab's menu hold for the canvas in `pane`.
 function toolbarMenu(pane: CanvasPane) {
   const commands = createCommands();
@@ -357,6 +366,23 @@ function fileDrag(pane: CanvasPane, files: File[], entry?: string, type = "drop"
   return event.defaultPrevented;
 }
 
+async function openLayers(layers: CanvasLayer[]): Promise<SetUp> {
+  const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+  await setUp.open();
+  return setUp;
+}
+
+const rowNamed = ({ pane }: SetUp, name: string) => {
+  const row = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
+    (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
+  );
+  if (!row) throw new Error(`no row ${name}`);
+  return row;
+};
+
+const selectedRow = ({ pane }: SetUp) =>
+  pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+
 // A press and let go on the layer row at `index`, which selects its layer
 // and gives the list the keys.
 function pressRow(pane: Pick<CanvasPane, "layers">, index: number): void {
@@ -391,6 +417,15 @@ function changedLines(before: string, after: string): string[] {
   return after.split("\n").filter((line, index) => line !== old[index]);
 }
 
+function enter(input: HTMLInputElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+}
+
+const heading = (pane: { controls?: HTMLElement }) =>
+  pane.controls?.querySelector(".canvas-settings-type")?.textContent;
+
 const numberField = (pane: { controls?: HTMLElement }, label: string) =>
   pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
@@ -398,9 +433,7 @@ const numberField = (pane: { controls?: HTMLElement }, label: string) =>
 function enterNumber(pane: { controls?: HTMLElement }, label: string, value: string): void {
   const input = numberField(pane, label);
   if (!input) throw new Error(`no ${label}`);
-  input.value = value;
-  input.dispatchEvent(new Event("input"));
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  enter(input, value);
 }
 
 describe("an open canvas", () => {
@@ -696,7 +729,6 @@ describe("Pixel view", () => {
 });
 
 describe("Compare", () => {
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const LOOKED = layer({
     ...{ name: "Under", src: "art/under.png" },
     adjustments: [
@@ -1257,8 +1289,6 @@ describe("groups and blend modes", () => {
   ];
   const levels = (pane: Pick<CanvasPane, "layers">) =>
     rowsAt(pane).map((row) => [row.querySelector(".canvas-layer-name")?.textContent, row.getAttribute("aria-level")]);
-  const heading = (pane: { controls?: HTMLElement }) =>
-    pane.controls?.querySelector(".canvas-settings-type")?.textContent;
 
   it("draws a pass-through group unstyled, its layers stacked with those around it", async () => {
     const { open, pane, stage, rows, info, group } = setup(nested(), BOTH);
@@ -2092,7 +2122,6 @@ describe("canvas settings", () => {
       row.querySelector(".canvas-summary-value")?.textContent ?? "",
     ]);
   }
-  const heading = (pane: CanvasPane) => pane.controls?.querySelector(".canvas-settings-type")?.textContent;
   const changeSizeButton = (pane: CanvasPane) =>
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-change-size") as HTMLButtonElement;
 
@@ -2348,21 +2377,11 @@ describe("text layers", () => {
   const FONT = { "fonts/Display.woff2": { path: "fonts/Display.woff2", version: "f1" } };
   const withSale = (fields: Partial<CanvasTextLayer> = {}) =>
     newCanvasHtml({ width: 600, height: 400, layers: [{ ...SALE, ...fields }, TOP] }, PATH);
-  const control = <T extends HTMLElement>(pane: { controls?: HTMLElement }, label: string) => {
-    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
-    if (!found) throw new Error(`no ${label}`);
-    return found;
-  };
   const settingsText = (pane: { controls?: HTMLElement }) =>
     pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent ?? "";
   const change = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
     input.value = value;
     input.dispatchEvent(new Event("change"));
-  };
-  const enter = (input: HTMLInputElement, value: string) => {
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   };
   interface Row {
     label: string;
@@ -2679,31 +2698,13 @@ describe("text layers", () => {
 });
 
 describe("adjustment layers", () => {
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
-  type Pane = ReturnType<typeof setup>["pane"];
   interface Row {
     label: string;
     run?(): void;
     checked?(): boolean;
     submenu?: Row[];
   }
-  const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
-    if (!found) throw new Error(`no ${label}`);
-    return found;
-  };
-  const enter = (input: HTMLInputElement, value: string) => {
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  };
   const lastMenu = (deps: { contextMenu: { open: Mock } }): Row[] => deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
-  const pick = (pane: Pane, index: number) => {
-    pane.layers.element
-      .querySelectorAll<HTMLElement>(".canvas-layer-row")
-      [index]?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
-    window.dispatchEvent(new PointerEvent("pointerup"));
-  };
   const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
     pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -2720,7 +2721,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     const sepia = addAdjustment(pane, deps, "Sepia");
     expect(sepia.labels).toEqual([
       "Brightness/Contrast",
@@ -2746,7 +2747,7 @@ describe("adjustment layers", () => {
       ["Sepia", ""],
       ["Under", ""],
     ]);
-    expect(pane.controls?.querySelector(".canvas-settings-type")?.textContent).toBe("Adjustment");
+    expect(heading(pane)).toBe("Adjustment");
     expect(saved()).toContain(
       '<li data-kind="adjustment" data-name="Invert" data-filter="invert(100%)" style="width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4"></li>',
     );
@@ -2766,7 +2767,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     addAdjustment(pane, deps, "Solid color").run();
     expect(rows()[1]).toEqual(["Solid color", ""]);
     const before = saved();
@@ -2795,7 +2796,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
     addAdjustment(pane, deps, "Levels").run();
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
@@ -2839,7 +2840,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
     addAdjustment(pane, deps, "Curves").run();
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
@@ -2873,9 +2874,9 @@ describe("adjustment layers", () => {
     pane.keyEdit("redo");
     expect(saved()).toBe(changed);
     expect(pane.controls?.querySelector(".canvas-curves")).toBe(editor);
-    pick(pane, 0);
+    pressRow(pane, 0);
     expect(pane.controls?.querySelector(".canvas-curves")).toBeNull();
-    pick(pane, 1);
+    pressRow(pane, 1);
     expect(pane.controls?.querySelector(".canvas-curves-graph")?.getAttribute("data-channel")).toBe("rgb");
   });
 
@@ -2883,7 +2884,7 @@ describe("adjustment layers", () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP, UNDER] }, PATH);
     const { open, pane, rows, saved, stage } = setup(content, BOTH);
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     const amount = control<HTMLInputElement>(pane, "Sepia");
     expect(amount.value).toBe("50%");
     const mark = amount.parentElement?.querySelector<HTMLElement>(".field-mark");
@@ -2906,7 +2907,7 @@ describe("adjustment layers", () => {
   it("saves an amount typed or picked from its list, which holds the one that changes nothing", async () => {
     const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH), BOTH);
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     const amount = control<HTMLInputElement>(pane, "Sepia");
     amount.focus();
     enter(amount, "40");
@@ -2932,7 +2933,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     addAdjustment(pane, deps, "Brightness/Contrast").run();
     expect(saved()).toContain('data-name="Brightness/Contrast" data-filter="brightness(100%) contrast(100%)"');
     expect(rows()[1]).toEqual(["Brightness/Contrast", ""]);
@@ -2969,7 +2970,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     addAdjustment(pane, deps, "Hue/Saturation").run();
     expect(saved()).toContain('data-name="Hue/Saturation" data-hue-saturation="0 0 0"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
@@ -3033,7 +3034,7 @@ describe("adjustment layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     addAdjustment(pane, deps, "Vignette").run();
     expect(saved()).toContain('data-name="Vignette" data-vignette="-50 75 50"');
     expect(rows()[1]).toEqual(["Vignette", ""]);
@@ -3078,7 +3079,7 @@ describe("adjustment layers", () => {
     const gray: CanvasAdjustmentLayer = { ...WARM, name: "Gray", filter: "grayscale", amount: 100 };
     const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [gray, TOP] }, PATH), BOTH);
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     control<HTMLButtonElement>(pane, "Show grayscale presets").click();
     const items = lastMenu(deps);
     expect(items.map((item) => item.label)).toEqual(["0%", "10%", "25%", "50%", "75%", "90%", "100%"]);
@@ -3088,7 +3089,7 @@ describe("adjustment layers", () => {
   it("shows only the adjustment control even when there is nothing below the layer", async () => {
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, WARM] }, PATH), BOTH);
     await open();
-    pick(pane, 1);
+    pressRow(pane, 1);
     const body = pane.controls?.querySelector(".canvas-layer-settings-body");
     expect(body?.childElementCount).toBe(1);
     expect(control<HTMLInputElement>(pane, "Sepia").value).toBe("50%");
@@ -3098,7 +3099,7 @@ describe("adjustment layers", () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH);
     const { open, pane, deps, rows, marks, stage } = setup(content, BOTH);
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     const blend = pane.controls?.querySelector<HTMLButtonElement>('button.picker[aria-label^="Blend mode: "]');
     blend?.click();
     const modes: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -3125,7 +3126,6 @@ describe("adjustment layers", () => {
 });
 
 describe("LUT layers", () => {
-  type Pane = ReturnType<typeof setup>["pane"];
   interface Row {
     label: string;
     detail?: string;
@@ -3136,12 +3136,6 @@ describe("LUT layers", () => {
   }
   const FILM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Film", filter: "lut", lut: "", opacity: 1 };
   const WARM_FILE = { "looks/warm.cube": { path: "looks/warm.cube", version: "w1" } };
-  const pick = (pane: Pane, index: number) => {
-    pane.layers.element
-      .querySelectorAll<HTMLElement>(".canvas-layer-row")
-      [index]?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
-    window.dispatchEvent(new PointerEvent("pointerup"));
-  };
   const picker = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
   const lutMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
     picker(pane)?.click();
@@ -3231,7 +3225,7 @@ describe("LUT layers", () => {
       BOTH,
     );
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     const items = lutMenu(pane, deps);
     expect(items.map((item) => item.label)).toEqual([
       "None",
@@ -3269,7 +3263,7 @@ describe("LUT layers", () => {
       { luts: WARM_FILE },
     );
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     row(lutMenu(pane, deps), "warm").run?.();
     await vi.waitFor(() => expect(saved()).toContain('data-lut="looks/warm.cube"'));
 
@@ -3293,14 +3287,14 @@ describe("LUT layers", () => {
     );
     deps.readLut.mockResolvedValue({ problem: "This is a 1D LUT, which Pragma can't apply yet." });
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     await vi.waitFor(() =>
       expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
         "warm.cube can't be drawn. This is a 1D LUT, which Pragma can't apply yet.",
       ),
     );
-    pick(pane, 1);
-    pick(pane, 0);
+    pressRow(pane, 1);
+    pressRow(pane, 0);
     expect(deps.readLut).toHaveBeenCalledTimes(1);
     expect(deps.readLut).toHaveBeenCalledWith("looks/warm.cube");
   });
@@ -3355,7 +3349,7 @@ describe("LUT layers", () => {
         BOTH,
       );
       await open();
-      pick(pane, 0);
+      pressRow(pane, 0);
       const answer = heldAnswer(deps);
       const items = lutMenu(pane, deps);
       row(items, "warm").preview?.show();
@@ -3376,7 +3370,7 @@ describe("LUT layers", () => {
       { luts: WARM_FILE },
     );
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     let answer = heldAnswer(deps);
     row(lutMenu(pane, deps), "warm").run?.();
     pane.keyEdit("delete");
@@ -3385,7 +3379,7 @@ describe("LUT layers", () => {
     await answer({ images: {}, fonts: {}, luts: WARM_FILE });
     expect(saved()).toBe(deleted);
 
-    pick(pane, 0);
+    pressRow(pane, 0);
     answer = heldAnswer(deps);
     row(lutMenu(pane, deps), "warm").run?.();
     await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [grade, TOP] }, "other.canvas.html"));
@@ -3401,7 +3395,7 @@ describe("LUT layers", () => {
       { luts: WARM_FILE },
     );
     await open();
-    pick(pane, 0);
+    pressRow(pane, 0);
     const answer = heldAnswer(deps);
     row(lutMenu(pane, deps), "warm").run?.();
     pane.keyEdit("delete");
@@ -3439,7 +3433,7 @@ describe("LUT layers", () => {
     await open();
     expect(rows()[0]).toEqual(["Film", "Missing"]);
     expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
-    pick(pane, 0);
+    pressRow(pane, 0);
     expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
       "gone.cube isn't in the space. The canvas draws without it.",
     );
@@ -3460,8 +3454,6 @@ describe("an infinite canvas", () => {
   const RIGHT = layer({ name: "Right", src: "art/under.png", x: 50, y: 60, width: 40, height: 10 });
   const HIDDEN = layer({ name: "Hidden", src: "art/under.png", x: 500, y: 500, width: 10, height: 10, hidden: true });
   const content = newCanvasHtml({ width: 100, height: 80, layers: [LEFT, RIGHT, HIDDEN] }, PATH);
-  type Pane = ReturnType<typeof setup>["pane"];
-  const settingsHeading = (pane: Pane) => pane.controls?.querySelector(".canvas-settings-type")?.textContent;
   const sizeRow = (pane: Pane) =>
     pane.controls?.querySelector(".canvas-summary > .canvas-field .canvas-summary-value")?.textContent;
   // Picks a mode in Canvas Size and applies it.
@@ -3479,7 +3471,7 @@ describe("an infinite canvas", () => {
     const { open, pane, saved, stage, group, canvasMode } = setup(content, BOTH);
     await open();
     pane.showCanvasSettings();
-    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(heading(pane)).toBe("Canvas");
     expect(sizeRow(pane)).toBe("100 × 80 px · 5:4");
     expect(pane.element.classList.contains("dot-grid")).toBe(false);
     pane.changeSize();
@@ -3496,7 +3488,7 @@ describe("an infinite canvas", () => {
     expect(after).toContain('data-name="Right" data-src="art/under.png" data-x="60" data-y="40"');
     expect(after).toContain('data-name="Hidden" data-src="art/under.png" data-x="510" data-y="480"');
     expect(canvasMode.mode.set).toHaveBeenCalledWith("infinite");
-    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(heading(pane)).toBe("Canvas");
     expect(sizeRow(pane)).toBe("Infinite · now 100 × 50");
     expect(group.reportReadout).toHaveBeenLastCalledWith(
       "3 layers · 100 × 50",
@@ -3583,7 +3575,7 @@ describe("an infinite canvas", () => {
   it("starts a blank canvas in the mode its context was last switched to", async () => {
     const { open, pane, saved, canvasMode, group } = setup("", {}, { width: 300, height: 200 }, { mode: "infinite" });
     await open();
-    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(heading(pane)).toBe("Canvas");
     expect(sizeRow(pane)).toBe("Infinite");
 
     // A blank canvas writes nothing for a mode alone: its first layer does.
@@ -3601,10 +3593,7 @@ describe("selecting, deleting and taking edits back", () => {
   const BIG = layer({ name: "Big", src: "art/top.png", x: 20, y: 10, width: 60, height: 40 });
   const SMALL = layer({ name: "Small", src: "art/under.png", width: 10, height: 10 });
   const content = newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL] }, PATH);
-  type SetUp = ReturnType<typeof setup>;
 
-  const selectedRow = ({ pane }: SetUp) =>
-    pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
   const stageAt = ({ pane }: SetUp) => pane.element.querySelector(".canvas-stage") as HTMLElement;
   const press = (target: Element, x: number, y: number) =>
     target.dispatchEvent(
@@ -3881,7 +3870,6 @@ describe("a layer's menu", () => {
     lut: "panchromatic",
     opacity: 1,
   };
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
   const OWN = {
@@ -3890,7 +3878,6 @@ describe("a layer's menu", () => {
   };
   // An adjustment layer takes a mask, and no adjustments or effects of its own.
   const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask"], after: ["Delete"] };
-  type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
     run(): void;
@@ -3900,11 +3887,9 @@ describe("a layer's menu", () => {
 
   // What a right-click on the row named `name`, or on its thumbnail, opened,
   // if anything.
-  const menuAt = ({ pane, deps }: SetUp, name: string, on: "row" | "thumb" = "row") => {
-    const row = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
-      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
-    );
-    if (!row) throw new Error(`no row ${name}`);
+  const menuAt = (setUp: SetUp, name: string, on: "row" | "thumb" = "row") => {
+    const { deps } = setUp;
+    const row = rowNamed(setUp, name);
     const target = on === "thumb" ? row.querySelector(".canvas-layer-thumb") : row;
     if (!target) throw new Error(`no thumbnail on ${name}`);
     deps.contextMenu.open.mockClear();
@@ -3915,8 +3900,6 @@ describe("a layer's menu", () => {
       options && { own: labels(options.items), after: labels(options.itemsAfter), menu: options.menu, arg: options.arg }
     );
   };
-  const selectedRow = ({ pane }: SetUp) =>
-    pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
 
   it("gives a Duplicate's copy a new id, keeping the layer's own, which Undo and Redo keep", async () => {
     const content = writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH);
@@ -4039,8 +4022,6 @@ describe("a layer's menu", () => {
   });
 
   it("opens from the stage on the selected layer under the pointer, else the top one there, and Rename… brings the list up and types in its row", async () => {
-    const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
-    const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
     const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers: [OVER, BENEATH] }, PATH), BOTH);
     const revealed = vi.fn();
     setUp.pane.layers.onReveal(revealed);
@@ -4080,42 +4061,25 @@ describe("a layer's menu", () => {
 });
 
 describe("a locked layer", () => {
-  const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
-  const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
-  type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
     run(): void;
     disabled?(): boolean;
   }
 
-  async function opened(layers: CanvasLayer[]): Promise<SetUp> {
-    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
-    await setUp.open();
-    return setUp;
-  }
-  const rowNamed = ({ pane }: SetUp, name: string) => {
-    const row = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
-      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
-    );
-    if (!row) throw new Error(`no row ${name}`);
-    return row;
-  };
   const menuOf = (setUp: SetUp, name: string): Row[] => {
     setUp.deps.contextMenu.open.mockClear();
     rowNamed(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const options = setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0];
     return [...(options?.items ?? []), ...(options?.itemsAfter ?? [])];
   };
-  const selectedRow = ({ pane }: SetUp) =>
-    pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
   const click = ({ pane }: SetUp, x: number, y: number) =>
     pane.element
       .querySelector(".canvas-checker")
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
 
   it("locks from its menu, its row showing a lock, which unlocks it", async () => {
-    const setUp = await opened([OVER, BENEATH]);
+    const setUp = await openLayers([OVER, BENEATH]);
     expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
     menuOf(setUp, "Over")
       .find((item) => item.label === "Lock")
@@ -4131,14 +4095,14 @@ describe("a locked layer", () => {
   });
 
   it("disables the replacement picker and all nine anchors on a locked image", async () => {
-    const { pane } = await opened([{ ...OVER, locked: true, replacementFit: "fill" }]);
+    const { pane } = await openLayers([{ ...OVER, locked: true, replacementFit: "fill" }]);
     pressRow(pane, 0);
     expect(picker(pane, "Scaling").disabled).toBe(true);
     expect(pane.controls?.querySelectorAll('[aria-label="Image alignment"] button:disabled')).toHaveLength(9);
   });
 
   it("lets a click or a drag on the stage through to the layer beneath, and shows no handles", async () => {
-    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, locked: true }, BENEATH]);
     click(setUp, 30, 30);
     expect(selectedRow(setUp)).toBe("Beneath");
     click(setUp, 10, 10);
@@ -4161,7 +4125,7 @@ describe("a locked layer", () => {
   });
 
   it("keeps its settings read-only and takes no Delete, adjustment or effect, but hides and renames", async () => {
-    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, locked: true }, BENEATH]);
     const { pane, saved } = setUp;
     pressRow(pane, 1);
     expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(false);
@@ -4199,7 +4163,7 @@ describe("a locked layer", () => {
       layers: [OVER],
       locked: true,
     };
-    const setUp = await opened([light, BENEATH]);
+    const setUp = await openLayers([light, BENEATH]);
     expect(rowNamed(setUp, "Light").querySelector(".canvas-layer-lock")).not.toBeNull();
     expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
     click(setUp, 30, 30);
@@ -4213,35 +4177,19 @@ describe("a locked layer", () => {
 });
 
 describe("a layer's label color", () => {
-  const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
-  const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
-  type SetUp = ReturnType<typeof setup>;
-
-  async function opened(layers: CanvasLayer[]): Promise<SetUp> {
-    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
-    await setUp.open();
-    return setUp;
-  }
-  const rowOf = ({ pane }: SetUp, name: string) => {
-    const row = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
-      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
-    );
-    if (!row) throw new Error(`no row ${name}`);
-    return row;
-  };
   const blockOf = (setUp: SetUp, name: string) => {
-    const block = rowOf(setUp, name).closest<HTMLElement>(".canvas-layer-block");
+    const block = rowNamed(setUp, name).closest<HTMLElement>(".canvas-layer-block");
     if (!block) throw new Error(`no block around ${name}`);
     return block;
   };
   const eyeOf = (setUp: SetUp, name: string) => {
-    const eye = rowOf(setUp, name).querySelector<HTMLButtonElement>(".canvas-layer-eye");
+    const eye = rowNamed(setUp, name).querySelector<HTMLButtonElement>(".canvas-layer-eye");
     if (!eye) throw new Error(`no eye on ${name}`);
     return eye;
   };
   const pickColor = (setUp: SetUp, name: string) => {
     setUp.deps.contextMenu.open.mockClear();
-    rowOf(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    rowNamed(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const options = setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0];
     const row = options?.items.find((item: { label: string }) => item.label === "Color…");
     if (!row) throw new Error(`no Color… on ${name}`);
@@ -4251,7 +4199,7 @@ describe("a layer's label color", () => {
     document.querySelector<HTMLButtonElement>(`.color-picker-swatch[aria-label="${label}"]`)?.click();
 
   it("colors a layer from its menu, on its block alone, and takes it away with No color", async () => {
-    const setUp = await opened([OVER, BENEATH]);
+    const setUp = await openLayers([OVER, BENEATH]);
     pickColor(setUp, "Over");
     swatch("Blue");
     expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-label-color="#0189d2"/);
@@ -4269,7 +4217,7 @@ describe("a layer's label color", () => {
   });
 
   it("colors the block as a color is typed, saving it once it settles, and Escape puts back the first", async () => {
-    const setUp = await opened([{ ...OVER, labelColor: "#0db14c" }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, labelColor: "#0db14c" }, BENEATH]);
     const before = setUp.saved();
     pickColor(setUp, "Over");
     typeHex("#ff0000");
@@ -4301,7 +4249,7 @@ describe("a layer's label color", () => {
   };
 
   it("tints the layers of a colored group that have no color of their own", async () => {
-    const setUp = await opened([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c")]);
+    const setUp = await openLayers([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c")]);
     expect(worn(setUp, "Things")).toEqual(["#0db14c", false]);
     expect(worn(setUp, "Over")).toEqual(["#0db14c", true]);
     expect(worn(setUp, "Beneath")).toEqual(["#0189d2", false]);
@@ -4311,12 +4259,12 @@ describe("a layer's label color", () => {
     const held = [OVER, { ...BENEATH, labelColor: "#0189d2" }];
     const joined = (setUp: SetUp) =>
       ["Things", "Over", "Beneath"].map((name) => blockOf(setUp, name).classList.contains("joined"));
-    expect(joined(await opened([things(held, "#0db14c")]))).toEqual([false, true, true]);
-    expect(joined(await opened([things(held)]))).toEqual([false, false, false]);
+    expect(joined(await openLayers([things(held, "#0db14c")]))).toEqual([false, true, true]);
+    expect(joined(await openLayers([things(held)]))).toEqual([false, false, false]);
   });
 
   it("tints a group's layers as its color is typed, and Escape puts back the first", async () => {
-    const setUp = await opened([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c")]);
+    const setUp = await openLayers([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c")]);
     pickColor(setUp, "Things");
     typeHex("#ff0000");
     expect(worn(setUp, "Things")).toEqual(["#ff0000", false]);
@@ -4337,7 +4285,7 @@ describe("a layer's label color", () => {
   };
 
   it("tints the settings' heading as the selected layer's block, its group's color included", async () => {
-    const setUp = await opened([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c"), OVER]);
+    const setUp = await openLayers([things([OVER, { ...BENEATH, labelColor: "#0189d2" }], "#0db14c"), OVER]);
     pressRow(setUp.pane, 0);
     expect(headWears(setUp)).toEqual(["#0db14c", true, false]);
     pressRow(setUp.pane, 1);
@@ -4352,7 +4300,7 @@ describe("a layer's label color", () => {
   });
 
   it("tints the heading as a color is typed, and Escape puts back the group's", async () => {
-    const setUp = await opened([things([OVER], "#0db14c")]);
+    const setUp = await openLayers([things([OVER], "#0db14c")]);
     pickColor(setUp, "Over");
     typeHex("#ff0000");
     expect(headWears(setUp)).toEqual(["#ff0000", true, false]);
@@ -4361,7 +4309,7 @@ describe("a layer's label color", () => {
   });
 
   it("offers a layer in a colored group the group's color as Default, which saves none", async () => {
-    const setUp = await opened([things([{ ...OVER, labelColor: "#0189d2" }], "#0db14c")]);
+    const setUp = await openLayers([things([{ ...OVER, labelColor: "#0189d2" }], "#0db14c")]);
     pickColor(setUp, "Over");
     swatch("Default");
     expect(setUp.saved()).not.toContain('data-label-color="#0189d2"');
@@ -4370,7 +4318,7 @@ describe("a layer's label color", () => {
 
   it("holds a layer's adjustments and effects in the block its color tints", async () => {
     const blur = { radius: 4, edges: "soft" as const };
-    const setUp = await opened([
+    const setUp = await openLayers([
       { ...OVER, labelColor: "#0db14c", blur },
       { ...BENEATH, blur },
     ]);
@@ -4384,7 +4332,7 @@ describe("a layer's label color", () => {
   });
 
   it("colors a locked layer, whose lock it keeps", async () => {
-    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, locked: true }, BENEATH]);
     pickColor(setUp, "Over");
     swatch("Yellow");
     expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-lock="locked" data-label-color="#ecb72b"/);
@@ -4410,7 +4358,7 @@ describe("a layer's label color", () => {
   afterEach(() => vi.useRealTimers());
 
   it("names the selected layer over the canvas in its label color, else in grey", async () => {
-    const setUp = await opened([
+    const setUp = await openLayers([
       { ...OVER, width: 200, labelColor: "#0db14c" },
       { ...BENEATH, width: 200 },
     ]);
@@ -4430,7 +4378,7 @@ describe("a layer's label color", () => {
   });
 
   it("shows the name once the pointer rests on the selected layer's turned box or a handle, as a tooltip shows", async () => {
-    const setUp = await opened([{ ...OVER, width: 200, rotation: 45 }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, width: 200, rotation: 45 }, BENEATH]);
     fakeTimers();
     pressRow(setUp.pane, 0);
     const name = nameOf(setUp);
@@ -4459,7 +4407,7 @@ describe("a layer's label color", () => {
   });
 
   it("hides the name while a handle or the layer is dragged, and waits again once it's let go", async () => {
-    const setUp = await opened([{ ...OVER, width: 200 }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, width: 200 }, BENEATH]);
     fakeTimers();
     pressRow(setUp.pane, 0);
     rest(setUp, 10, 10);
@@ -4499,7 +4447,7 @@ describe("a layer's label color", () => {
   });
 
   it("shows a color on the selected layer's name as it's typed, and Escape puts back the first", async () => {
-    const setUp = await opened([{ ...OVER, width: 200, labelColor: "#0db14c" }, BENEATH]);
+    const setUp = await openLayers([{ ...OVER, width: 200, labelColor: "#0db14c" }, BENEATH]);
     pressRow(setUp.pane, 0);
     pickColor(setUp, "Over");
     typeHex("#ff0000");
@@ -4509,7 +4457,7 @@ describe("a layer's label color", () => {
   });
 
   it("keeps the name clear of the rotate handle, lets a locked layer's run its width, and hides it where it can't fit", async () => {
-    const setUp = await opened([
+    const setUp = await openLayers([
       { ...OVER, width: 200 },
       { ...BENEATH, width: 200, locked: true },
       layer({ name: "Small", src: "art/under.png", width: 40, height: 40 }),
@@ -4638,8 +4586,7 @@ describe("a drag on the stage", () => {
   });
 
   it("moves only the selected subgroup, keeping its aligned image and adjustment in place through an infinite refit", async () => {
-    const warm: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
-    const inner = folder([warm, { ...BIG, replacementFit: "crop" }, SMALL], "Inside");
+    const inner = folder([WARM, { ...BIG, replacementFit: "crop" }, SMALL], "Inside");
     const layers = [folder([inner, { ...SMALL, name: "Outside", x: 90, y: 70 }])];
     const html = newCanvasHtml({ width: 100, height: 80, infinite: true, layers }, PATH);
     const { open, pane, stage, saved } = setup(html, BOTH);
@@ -4696,13 +4643,6 @@ describe("a drag on the stage", () => {
   });
 
   it("stretches the adjustments over a layer dragged past an infinite canvas's edge till the canvas grows to it", async () => {
-    const WARM: CanvasAdjustmentLayer = {
-      kind: "adjustment",
-      name: "Warm",
-      filter: "sepia",
-      amount: 50,
-      opacity: 1,
-    };
     const { open, stage, saved } = setup(
       newCanvasHtml({ width: 100, height: 80, infinite: true, layers: [WARM, BIG, SMALL] }, PATH),
       BOTH,
@@ -4728,7 +4668,6 @@ describe("a drag on the stage", () => {
 });
 
 describe("the heading of a canvas's settings", () => {
-  const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
   const things: CanvasGroup = {
     kind: "group",
     name: "Things",
@@ -4788,20 +4727,20 @@ describe("the heading of a canvas's settings", () => {
   });
 });
 
+const layerControl = <T extends HTMLElement>(pane: Pane, label: string) => {
+  const named = `[aria-label="${label}"]`;
+  const found = pane.controls?.querySelector<T>(named) ?? pane.layers.element.querySelector<T>(named);
+  if (!found) throw new Error(`no ${label}`);
+  return found;
+};
+
 describe("layer effects", () => {
-  type Pane = ReturnType<typeof setup>["pane"];
   interface Row {
     label: string;
     run(): void;
     disabled?(): boolean;
     submenu?: Row[];
   }
-  const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const named = `[aria-label="${label}"]`;
-    const found = pane.controls?.querySelector<T>(named) ?? pane.layers.element.querySelector<T>(named);
-    if (!found) throw new Error(`no ${label}`);
-    return found;
-  };
   // What a right-click on the layer row at `index` offers.
   const rowMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }, index = 0): Row[] => {
     pane.layers.element
@@ -4815,11 +4754,6 @@ describe("layer effects", () => {
     added(pane, deps)
       .find((item) => item.label === label)
       ?.run();
-  const enter = (input: HTMLInputElement, value: string) => {
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  };
   const effectRows = (pane: Pane) => [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-part")];
   const listed = (pane: Pane) =>
     effectRows(pane).map((row) => row.querySelector(".canvas-layer-part-name")?.textContent);
@@ -4829,9 +4763,7 @@ describe("layer effects", () => {
       ?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
   const selectedEffect = (pane: Pane) =>
     effectRows(pane).find((row) => row.getAttribute("aria-selected") === "true")?.textContent;
-  const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-settings-type")?.textContent;
   const fx = (pane: Pane) => pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
-  const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
   const STROKE = { width: 3, color: "#000000", position: "outside" as const };
 
   it("adds an effect from the layer's menu, one of each, listed under its layer and opened selected", async () => {
@@ -4851,7 +4783,7 @@ describe("layer effects", () => {
     expect(selectedEffect(pane)).toBe("Stroke");
     expect(pane.layers.element.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("false");
     expect(heading(pane)).toBe("Stroke");
-    expect(control<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
+    expect(layerControl<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
       ["Blur", false],
       ["Stroke", true],
@@ -4874,8 +4806,8 @@ describe("layer effects", () => {
     expect(fx(pane)?.dataset.tooltip).toBe("Stroke, Inner glow, Outer glow and Shadow");
     pressEffect(pane, "Outer glow");
     expect(heading(pane)).toBe("Outer glow");
-    enter(control<HTMLInputElement>(pane, "Outer glow spread"), "50");
-    enter(control<HTMLInputElement>(pane, "Outer glow size"), "20");
+    enter(layerControl<HTMLInputElement>(pane, "Outer glow spread"), "50");
+    enter(layerControl<HTMLInputElement>(pane, "Outer glow size"), "20");
     expect(saved()).toContain('data-outer-glow="20 50 #ffe680 0.75"');
     pressRow(pane, 0);
     expect(heading(pane)).toBe("Image");
@@ -4905,8 +4837,8 @@ describe("layer effects", () => {
     blurAt(2);
     expect(blurs()).toEqual(["8 soft", "8 keep", "8 keep"]);
     expect(pane.element.querySelector("filter#blur-keep-8")).not.toBeNull();
-    enter(control<HTMLInputElement>(pane, "Blur radius"), "20");
-    const edges = [...control(pane, "Blur edges").querySelectorAll("button")];
+    enter(layerControl<HTMLInputElement>(pane, "Blur radius"), "20");
+    const edges = [...layerControl(pane, "Blur edges").querySelectorAll("button")];
     expect(edges.map((each) => [each.textContent, each.getAttribute("aria-pressed")])).toEqual([
       ["Soft", "false"],
       ["Keep", "true"],
@@ -4926,12 +4858,12 @@ describe("layer effects", () => {
     pressRow(pane, 0);
     const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     const blend = () => strip?.querySelector("button.picker")?.getAttribute("aria-label");
-    const opacity = () => control<HTMLInputElement>(pane, "Opacity");
+    const opacity = () => layerControl<HTMLInputElement>(pane, "Opacity");
     const blur = () => saved()?.match(/data-blur="([^"]*)"/)?.[1];
     expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "80%"]);
     pressEffect(pane, "Blur");
     expect(strip?.hidden).toBe(false);
-    expect(strip?.nextElementSibling?.contains(control(pane, "Blur radius"))).toBe(true);
+    expect(strip?.nextElementSibling?.contains(layerControl(pane, "Blur radius"))).toBe(true);
     expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "100%"]);
     enter(opacity(), "60");
     expect(blur()).toBe("8 keep 0.6 normal");
@@ -4948,7 +4880,7 @@ describe("layer effects", () => {
     screen?.run();
     expect(blur()).toBe("8 keep 0.6 screen");
     expect(saved()).not.toContain("data-blend");
-    enter(control<HTMLInputElement>(pane, "Blur radius"), "20");
+    enter(layerControl<HTMLInputElement>(pane, "Blur radius"), "20");
     expect(blur()).toBe("20 keep 0.6 screen");
     enter(opacity(), "100");
     menu(deps, picker(pane, "Blend mode"))
@@ -4991,8 +4923,8 @@ describe("layer effects", () => {
     expect(selectedEffect(pane)).toBe("Blur");
     const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     expect(strip?.classList.contains("flash")).toBe(true);
-    expect(control<HTMLInputElement>(pane, "Opacity").value).toBe("60%");
-    enter(control<HTMLInputElement>(pane, "Opacity"), "100");
+    expect(layerControl<HTMLInputElement>(pane, "Opacity").value).toBe("60%");
+    enter(layerControl<HTMLInputElement>(pane, "Opacity"), "100");
     expect(marks()[0]?.getAttribute("aria-label")).toBe("Blend mode: Screen");
   });
 
@@ -5004,19 +4936,19 @@ describe("layer effects", () => {
     );
     await open();
     expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
-    control<HTMLButtonElement>(pane, "Hide the shadow").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the shadow").click();
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5 hidden"');
     expect(stage()[0].getAttribute("style")).not.toContain("drop-shadow");
     expect(effectRows(pane)[1].classList.contains("concealed")).toBe(true);
     expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
-    control<HTMLButtonElement>(pane, "Hide the stroke").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the stroke").click();
     expect(fx(pane)?.classList.contains("off")).toBe(true);
-    control<HTMLButtonElement>(pane, "Show the shadow").click();
+    layerControl<HTMLButtonElement>(pane, "Show the shadow").click();
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
     expect(fx(pane)?.classList.contains("off")).toBe(false);
     pressEffect(pane, "Shadow");
-    expect(control<HTMLButtonElement>(pane, "Remove the shadow").hidden).toBe(false);
-    control<HTMLButtonElement>(pane, "Remove the shadow").click();
+    expect(layerControl<HTMLButtonElement>(pane, "Remove the shadow").hidden).toBe(false);
+    layerControl<HTMLButtonElement>(pane, "Remove the shadow").click();
     expect(saved()).not.toContain("data-shadow");
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(heading(pane)).toBe("Image");
@@ -5126,14 +5058,14 @@ describe("layer effects", () => {
     await open();
     const before = saved();
     pressEffect(pane, "Stroke");
-    control<HTMLButtonElement>(pane, "Stroke color: #000000").click();
+    layerControl<HTMLButtonElement>(pane, "Stroke color: #000000").click();
     typeHex("#ff0000");
     expect(stage()[0].getAttribute("style")).toContain("url('#stroke-outside-3-ff0000')");
     expect(saved()).toBe(before);
     escapePicker();
     expect(stage()[0].getAttribute("style")).toContain("url('#stroke-outside-3-000000')");
     expect(saved()).toBe(before);
-    control<HTMLButtonElement>(pane, "Stroke color: #000000").click();
+    layerControl<HTMLButtonElement>(pane, "Stroke color: #000000").click();
     typeHex("#00ff00", true);
     expect(saved()).toContain('data-stroke="3 #00ff00 outside"');
   });
@@ -5146,44 +5078,37 @@ describe("layer effects", () => {
     );
     await open();
     const reset = (label: string) =>
-      control(pane, label)
+      layerControl(pane, label)
         .closest(".number-box")
         ?.querySelector(".field-mark")
         ?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     pressEffect(pane, "Stroke");
-    enter(control<HTMLInputElement>(pane, "Stroke width"), "6");
+    enter(layerControl<HTMLInputElement>(pane, "Stroke width"), "6");
     expect(saved()).toContain('data-stroke="6 #000000 outside"');
-    control<HTMLButtonElement>(pane, "Inside").click();
+    layerControl<HTMLButtonElement>(pane, "Inside").click();
     expect(saved()).toContain('data-stroke="6 #000000 inside"');
-    expect(control<HTMLButtonElement>(pane, "Inside").getAttribute("aria-pressed")).toBe("true");
-    enter(control<HTMLInputElement>(pane, "Stroke width"), "900");
+    expect(layerControl<HTMLButtonElement>(pane, "Inside").getAttribute("aria-pressed")).toBe("true");
+    enter(layerControl<HTMLInputElement>(pane, "Stroke width"), "900");
     expect(saved()).toContain('data-stroke="250 #000000 inside"');
-    expect(control<HTMLButtonElement>(pane, "Stroke color: #000000")).toBeTruthy();
-    expect(control<HTMLInputElement>(pane, "Stroke width").value).toBe("250 px");
+    expect(layerControl<HTMLButtonElement>(pane, "Stroke color: #000000")).toBeTruthy();
+    expect(layerControl<HTMLInputElement>(pane, "Stroke width").value).toBe("250 px");
     reset("Stroke width");
     expect(saved()).toContain('data-stroke="3 #000000 inside"');
     pressEffect(pane, "Shadow");
-    enter(control<HTMLInputElement>(pane, "Shadow opacity"), "80");
+    enter(layerControl<HTMLInputElement>(pane, "Shadow opacity"), "80");
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.8"');
-    enter(control<HTMLInputElement>(pane, "Shadow blur"), "10");
-    enter(control<HTMLInputElement>(pane, "Shadow angle"), "45");
-    enter(control<HTMLInputElement>(pane, "Shadow distance"), "10");
+    enter(layerControl<HTMLInputElement>(pane, "Shadow blur"), "10");
+    enter(layerControl<HTMLInputElement>(pane, "Shadow angle"), "45");
+    enter(layerControl<HTMLInputElement>(pane, "Shadow distance"), "10");
     expect(saved()).toContain('data-shadow="45 10 10 #000000 0.8"');
     expect(stage()[0].getAttribute("style")).toContain("drop-shadow(-7px 7px 10px rgb(0 0 0 / 0.8))");
-    expect(control<HTMLInputElement>(pane, "Shadow angle").value).toBe("45°");
-    expect(control<HTMLInputElement>(pane, "Shadow blur").value).toBe("10 px");
+    expect(layerControl<HTMLInputElement>(pane, "Shadow angle").value).toBe("45°");
+    expect(layerControl<HTMLInputElement>(pane, "Shadow blur").value).toBe("10 px");
     reset("Shadow blur");
     expect(saved()).toContain('data-shadow="45 10 6 #000000 0.8"');
   });
 
   it("offers none to an adjustment, and lists a group's under it, saying a group with effects is isolated", async () => {
-    const warm: CanvasAdjustmentLayer = {
-      kind: "adjustment",
-      name: "Warm",
-      filter: "sepia",
-      amount: 50,
-      opacity: 1,
-    };
     const things: CanvasGroup = {
       kind: "group",
       name: "Things",
@@ -5193,7 +5118,7 @@ describe("layer effects", () => {
       layers: [TOP],
     };
     const { open, pane, deps, rows } = setup(
-      newCanvasHtml({ width: 4, height: 4, layers: [warm, things, UNDER] }, PATH),
+      newCanvasHtml({ width: 4, height: 4, layers: [WARM, things, UNDER] }, PATH),
       BOTH,
     );
     await open();
@@ -5211,7 +5136,6 @@ describe("layer effects", () => {
 });
 
 describe("a layer's own adjustments", () => {
-  type Pane = ReturnType<typeof setup>["pane"];
   interface Row {
     label: string;
     glyph?: string;
@@ -5220,12 +5144,6 @@ describe("a layer's own adjustments", () => {
     disabled?(): boolean;
     submenu?: Row[];
   }
-  const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const named = `[aria-label="${label}"]`;
-    const found = pane.controls?.querySelector<T>(named) ?? pane.layers.element.querySelector<T>(named);
-    if (!found) throw new Error(`no ${label}`);
-    return found;
-  };
   // The first layer's menu's Add Adjustment rows.
   const adjustMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
     pane.layers.element
@@ -5238,11 +5156,6 @@ describe("a layer's own adjustments", () => {
     adjustMenu(pane, deps)
       .find((item) => item.label === label)
       ?.run?.();
-  const enter = (input: HTMLInputElement, value: string) => {
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  };
   // Each row under a layer as the list shows it, a label's text marked.
   const listed = (pane: Pane) =>
     [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-parts-label, .canvas-layer-part")].map(
@@ -5265,10 +5178,8 @@ describe("a layer's own adjustments", () => {
     parts(pane)
       .find((row) => row.getAttribute("aria-selected") === "true")
       ?.querySelector(".canvas-layer-part-name")?.textContent;
-  const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-settings-type")?.textContent;
   const mark = (pane: Pane) =>
     pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
-  const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 
   it("adds one of each look from the layer's menu, last in the layer's list, opened selected", async () => {
     const { open, pane, deps, saved, stage, rows } = setup(
@@ -5300,7 +5211,7 @@ describe("a layer's own adjustments", () => {
     expect(listed(pane)).toEqual(["[Adjustments]", "Sepia"]);
     expect(chosen(pane)).toBe("Sepia");
     expect(heading(pane)).toBe("Sepia");
-    enter(control<HTMLInputElement>(pane, "Sepia"), "40");
+    enter(layerControl<HTMLInputElement>(pane, "Sepia"), "40");
     expect(saved()).toContain('data-adjust="sepia(40%)"');
     add(pane, deps, "Brightness/Contrast");
     expect(saved()).toContain('data-adjust="sepia(40%); brightness(100%) contrast(100%)"');
@@ -5331,9 +5242,11 @@ describe("a layer's own adjustments", () => {
         ?.disabled?.(),
     ).toBe(true);
     const film = () => saved()?.match(/data-adjust="([^"]*)"/)?.[1];
-    const size = () => control<HTMLInputElement>(pane, "Grain size");
+    const size = () => layerControl<HTMLInputElement>(pane, "Grain size");
     const gauge = (mm: number) =>
-      [...control(pane, "Film format").querySelectorAll("button")].find((b) => b.textContent === `${mm} mm`)?.click();
+      [...layerControl(pane, "Film format").querySelectorAll("button")]
+        .find((b) => b.textContent === `${mm} mm`)
+        ?.click();
     expect(size().value).toBe("1.1×");
     gauge(16);
     expect(size().value).toBe("2.2×");
@@ -5346,12 +5259,12 @@ describe("a layer's own adjustments", () => {
     expect(parts(pane)[0].querySelector(".canvas-layer-opacity")).toBeNull();
     expect(saved()).toContain('data-opacity="0.8"');
     expect(saved()).not.toContain("data-film");
-    control<HTMLButtonElement>(pane, "Hide the film").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the film").click();
     expect(film()).toContain(")) hidden");
     expect(stage()[0].getAttribute("style")).not.toContain("film-");
-    control<HTMLButtonElement>(pane, "Show the film").click();
+    layerControl<HTMLButtonElement>(pane, "Show the film").click();
     expect(film()).toContain("grain(42 1.173469");
-    control<HTMLButtonElement>(pane, "Remove the film").click();
+    layerControl<HTMLButtonElement>(pane, "Remove the film").click();
     expect(film()).toBeUndefined();
   });
 
@@ -5361,7 +5274,7 @@ describe("a layer's own adjustments", () => {
     pressRow(pane, 0);
     add(pane, deps, "Invert");
     add(pane, deps, "Film");
-    enter(control<HTMLInputElement>(pane, "Grain size"), "2.1");
+    enter(layerControl<HTMLInputElement>(pane, "Grain size"), "2.1");
     const original = saved();
     expect(original).toContain('data-adjust="invert(100%); film(');
     const moves = () => {
@@ -5381,7 +5294,7 @@ describe("a layer's own adjustments", () => {
     expect(saved()).toContain('data-adjust="film(');
     expect(stage()[0].style.filter).toMatch(/film-.*invert/);
     expect(chosen(pane)).toBe("Film");
-    expect(control<HTMLInputElement>(pane, "Grain size").value).toBe("2.1×");
+    expect(layerControl<HTMLInputElement>(pane, "Grain size").value).toBe("2.1×");
     expect(
       moves()
         .find((item) => item.label === "Move up")
@@ -5435,19 +5348,19 @@ describe("a layer's own adjustments", () => {
         .filter((row) => row.classList.contains("concealed"))
         .map((row) => row.querySelector(".canvas-layer-part-name")?.textContent);
     expect(crossed()).toEqual(["Grayscale", "Stroke"]);
-    control(pane, "Hide Top").click();
+    layerControl(pane, "Hide Top").click();
     expect(crossed()).toEqual(["Invert", "Grayscale", "Stroke", "Shadow"]);
     expect(saved()).toContain('data-adjust="invert(100%); grayscale(50%) hidden"');
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
-    control(pane, "Show Top").click();
+    layerControl(pane, "Show Top").click();
     expect(crossed()).toEqual(["Grayscale", "Stroke"]);
 
-    control(pane, "Hide Top").click();
-    const stroke = control(pane, "Show the stroke");
+    layerControl(pane, "Hide Top").click();
+    const stroke = layerControl(pane, "Show the stroke");
     expect(stroke.dataset.tooltip).toBe("Show the stroke when the layer is visible");
     stroke.click();
     expect(crossed()).toEqual(["Invert", "Grayscale", "Stroke", "Shadow"]);
-    control(pane, "Show Top").click();
+    layerControl(pane, "Show Top").click();
     expect(crossed()).toEqual(["Grayscale"]);
   });
 
@@ -5464,16 +5377,16 @@ describe("a layer's own adjustments", () => {
       BOTH,
     );
     await open();
-    control<HTMLButtonElement>(pane, "Hide the invert").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the invert").click();
     expect(saved()).toContain('data-adjust="invert(100%) hidden; grayscale(50%)"');
     expect(stage()[0].getAttribute("style")).toContain("filter: grayscale(50%);");
     expect(parts(pane)[0].classList.contains("concealed")).toBe(true);
-    control<HTMLButtonElement>(pane, "Hide the grayscale").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the grayscale").click();
     expect(mark(pane)?.classList.contains("off")).toBe(true);
-    control<HTMLButtonElement>(pane, "Show the invert").click();
+    layerControl<HTMLButtonElement>(pane, "Show the invert").click();
     expect(saved()).toContain('data-adjust="invert(100%); grayscale(50%) hidden"');
     pressPart(pane, "Invert");
-    control<HTMLButtonElement>(pane, "Remove the invert").click();
+    layerControl<HTMLButtonElement>(pane, "Remove the invert").click();
     expect(saved()).toContain('data-adjust="grayscale(50%) hidden"');
     expect(heading(pane)).toBe("Image");
     pressPart(pane, "Grayscale");
@@ -5531,11 +5444,11 @@ describe("a layer's own adjustments", () => {
         .find((item) => item.label === "Solid color")
         ?.disabled?.(),
     ).toBe(true);
-    control<HTMLButtonElement>(pane, "Solid color: #000000").click();
+    layerControl<HTMLButtonElement>(pane, "Solid color: #000000").click();
     document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
     expect(listed(pane)).toEqual(["[Adjustments]", "Invert", "Solid color"]);
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url('#solid-color-9751d7')");
-    control<HTMLButtonElement>(pane, "Hide the solid color").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the solid color").click();
     expect(saved()).toContain('data-adjust="invert(100%); solid-color(#9751d7) hidden"');
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%);");
   });
@@ -5559,7 +5472,7 @@ describe("a layer's own adjustments", () => {
     expect(listed(pane)).toEqual(["[Adjustments]", "Invert", "Levels"]);
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255))"');
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url(");
-    control<HTMLButtonElement>(pane, "Hide the levels").click();
+    layerControl<HTMLButtonElement>(pane, "Hide the levels").click();
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%);");
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255)) hidden"');
   });
@@ -5729,7 +5642,6 @@ describe("layer thumbnails", () => {
       align: "left",
       opacity: 1,
     };
-    const warm: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
     const things: CanvasGroup = {
       kind: "group",
       name: "Things",
@@ -5738,7 +5650,7 @@ describe("layer thumbnails", () => {
       layers: [UNDER],
     };
     const logo = layer({ name: "Logo", src: "art/logo.png" });
-    const layers = [title, TOP, logo, warm, things];
+    const layers = [title, TOP, logo, WARM, things];
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH);
     await open();
     const rows = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")];
@@ -5856,7 +5768,6 @@ describe("a canvas's properties", () => {
 });
 
 describe("guides", () => {
-  type Pane = ReturnType<typeof setup>["pane"];
   const overlay = (pane: Pane) => pane.element.querySelector<HTMLElement>(".canvas-guides > .video-guides");
   const press = (target: Element | null | undefined, key: string, init: KeyboardEventInit = {}) =>
     target?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
@@ -5903,11 +5814,12 @@ describe("guides", () => {
   });
 });
 
+const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
+
 describe("the Tools column", () => {
   const column = (pane: CanvasPane) => pane.toolbarBelow as HTMLElement;
   const button = (pane: CanvasPane, tool: string) =>
     column(pane).querySelector<HTMLButtonElement>(`button[data-tool="${tool}"]`);
-  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
 
   it("shows under the toolbar while its setting is on, Move pressed, each tool named with its key", async () => {
     const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
@@ -6140,27 +6052,27 @@ describe("the frame stats", () => {
   });
 });
 
+const SIZE = { width: 400, height: 200 };
+const layersIn = (text: string | undefined) => parseCanvasFile(text ?? "")?.layers ?? [];
+
+// At 100% zoom with the stage in the window's corner, pointer coordinates
+// are canvas pixels.
+const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
+  new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
+const moveTo = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointermove", x, y, more));
+const letGo = (pane: CanvasPane, x: number, y: number) => {
+  window.dispatchEvent(at("pointerup", x, y));
+  stageOf(pane)?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+};
+
 describe("the Shape tool", () => {
-  const SIZE = { width: 400, height: 200 };
-  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
-  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
-    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
-  // The canvas lies at the window's corner at 100%, so its pixels are the
-  // pointer's.
   const press = (pane: CanvasPane, x: number, y: number) => stageOf(pane)?.dispatchEvent(at("pointerdown", x, y));
-  const moveTo = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointermove", x, y, more));
-  const letGo = (pane: CanvasPane, x: number, y: number) => {
-    window.dispatchEvent(at("pointerup", x, y));
-    stageOf(pane)?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
-  };
   const opened = async (layers: CanvasLayer[] = [UNDER], shape = "rectangle") => {
     const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
     await setUp.open();
     setUp.pane.pickTool("shape", shape);
     return setUp;
   };
-  const layersIn = (text: string | undefined) => parseCanvasFile(text ?? "")?.layers ?? [];
-  const heading = (pane: CanvasPane) => pane.controls?.querySelector(".canvas-settings-type")?.textContent;
 
   it("draws a shape from corner to corner as it drags, then selects it and goes back to Move", async () => {
     const { pane, stage, rows, group, deps, saved } = await opened();
@@ -6325,7 +6237,6 @@ describe("the Shape tool", () => {
 });
 
 describe("the Gradient tool", () => {
-  const SIZE = { width: 400, height: 200 };
   const CARD: CanvasShapeLayer = {
     kind: "shape",
     name: "Card",
@@ -6337,18 +6248,8 @@ describe("the Gradient tool", () => {
     color: "#c0392b",
     opacity: 1,
   };
-  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
-  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
-    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
-  // The canvas lies at the window's corner at 100%, so its pixels are the
-  // pointer's.
   const press = (pane: CanvasPane, x: number, y: number, on: Element | null = stageOf(pane)) =>
     on?.dispatchEvent(at("pointerdown", x, y));
-  const moveTo = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointermove", x, y, more));
-  const letGo = (pane: CanvasPane, x: number, y: number) => {
-    window.dispatchEvent(at("pointerup", x, y));
-    stageOf(pane)?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
-  };
   const drag = (pane: CanvasPane, [fromX, fromY]: number[], [x, y]: number[], more?: PointerEventInit) => {
     press(pane, fromX, fromY);
     moveTo(x, y, more);
@@ -6905,7 +6806,7 @@ describe("a shape layer's settings", () => {
 });
 
 describe("a canvas's Links tab", () => {
-  const WARM = "/luts/warm.cube";
+  const WARM_LUT = "/luts/warm.cube";
   const FONT = "/fonts/Title.woff2";
   const title: CanvasTextLayer = {
     ...TEXT_DEFAULTS,
@@ -6917,7 +6818,7 @@ describe("a canvas's Links tab", () => {
     text: "Hi",
     font: FONT,
   };
-  const grade: CanvasAdjustmentLayer = { kind: "adjustment", name: "Grade", opacity: 1, filter: "lut", lut: WARM };
+  const grade: CanvasAdjustmentLayer = { kind: "adjustment", name: "Grade", opacity: 1, filter: "lut", lut: WARM_LUT };
   const own = layer({ name: "Own", src: "poster.canvas/own.png" });
   const links = (pane: CanvasPane) =>
     [...(pane.links?.querySelectorAll(".inspector-section") ?? [])].map((section) => [
@@ -6929,7 +6830,7 @@ describe("a canvas's Links tab", () => {
   const opened = async (layers: CanvasLayer[], images: Record<string, CanvasLayerImage> = BOTH) => {
     const canvas = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), images, undefined, {
       fonts: { [FONT]: { path: "fonts/Title.woff2", version: "f1" } },
-      luts: { [WARM]: { path: "luts/warm.cube", version: "l1" } },
+      luts: { [WARM_LUT]: { path: "luts/warm.cube", version: "l1" } },
     });
     await canvas.open();
     return canvas;
@@ -7037,19 +6938,12 @@ describe("a canvas's Links tab", () => {
 });
 
 describe("the Brush and Eraser tools", () => {
-  const SIZE = { width: 400, height: 200 };
-  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
-  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
-    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
-  // The canvas lies at the window's corner at 100%, so its pixels are the
-  // pointer's.
   const stroke = (pane: CanvasPane, points: [x: number, y: number][], more?: PointerEventInit) => {
     const [first, ...rest] = points;
     stageOf(pane)?.dispatchEvent(at("pointerdown", ...first, more));
     for (const point of rest) window.dispatchEvent(at("pointermove", ...point, more));
     window.dispatchEvent(at("pointerup", ...(points.at(-1) ?? first), more));
   };
-  const layersIn = (text: string | undefined) => parseCanvasFile(text ?? "")?.layers ?? [];
   const opened = async (layers: CanvasLayer[] = [UNDER], tool: "brush" | "eraser" = "brush", size = 20) => {
     const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
     setUp.deps.brushes.brush.set({ ...setUp.deps.brushes.brush.get(), size });

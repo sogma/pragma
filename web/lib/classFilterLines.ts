@@ -46,7 +46,7 @@ const DATE_TEST_LABELS: Record<string, string> = {
 };
 
 /** A test's words on a key of `type`. */
-export function testLabel(test: string, type: FieldValueType | undefined): string {
+function testLabel(test: string, type: FieldValueType | undefined): string {
   const dated = type === "date" || type === "datetime" ? DATE_TEST_LABELS[test] : undefined;
   return dated ?? TEST_LABELS[test] ?? test;
 }

@@ -234,7 +234,7 @@ export function mediaPanes(contextMenu: ContextMenuService): EditorPaneDescripto
   return [imagePane(contextMenu), videoPane(contextMenu), audioPane(contextMenu)];
 }
 
-export function audioPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
+function audioPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
   const deps = audioDeps(contextMenu);
   return { kind: "audio", chrome: CHROME, create: () => createAudioPane(deps) };
 }

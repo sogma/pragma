@@ -2,13 +2,7 @@
 // what a picker offering the space's content leaves out, and what New ▸
 // Template, Looks, a canvas's sizes and the Presets section offer.
 import type { PresetFolderView, SpacePresetsResponse } from "../../src/protocol/api.ts";
-import {
-  isPresetPath as holds,
-  type PresetFolder,
-  type PresetKind,
-  presetFolderAt,
-  presetFolderOf,
-} from "../../src/protocol/presets.ts";
+import { type PresetFolder, type PresetKind, presetFolderAt, presetFolderOf } from "../../src/protocol/presets.ts";
 import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
 import { fetchPragmaSizes, postSpacePresetChange } from "./apiClient.ts";
 
@@ -39,13 +33,13 @@ export function presetFoldersOf(kind: PresetKind): PresetFolderView[] {
 }
 
 /** Whether the entry at a rooted path is in a listed folder. */
-export function isPresetPath(path: string): boolean {
-  return holds(folders, path);
+export function isPresetPath(path: string, kind?: PresetKind): boolean {
+  return presetFolderAt(folders, path, kind) !== undefined;
 }
 
 /** Whether the entry at a rooted path is in a folder listed for templates. */
 export function inTemplateFolders(path: string): boolean {
-  return presetFolderAt(folders, path, "templates") !== undefined;
+  return isPresetPath(path, "templates");
 }
 
 // Pragma's own sizes, asked for once: they ship with the app, so they never

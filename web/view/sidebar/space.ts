@@ -214,9 +214,6 @@ export interface SpaceView
   /** A write just landed: redraws the tree if it moved the document within a
    * folder ordered by property, or changed an AGENTS.md's icon. */
   noteSaved(path: string, content: string): void;
-  /** The Context dialog of the folder at the rooted path `folder`, focused
-   * on the setting with this id and flashing it, as a reveal does. */
-  openContext(folder: string, setting?: string): Promise<void>;
 }
 
 // The Context dialog's words: what the switch is for, and what a context
@@ -1731,7 +1728,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     noteSaved,
     confirmDelete: actions.confirmDelete,
     trash: actions.trash,
-    openContext,
   };
 }
 

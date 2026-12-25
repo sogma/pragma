@@ -375,7 +375,7 @@ function byHand(tr: Transaction): boolean {
   );
 }
 
-function merged(spans: readonly Span[]): Span[] {
+export function mergeHiddenSpans(spans: readonly Span[]): Span[] {
   const out: Span[] = [];
   for (const span of [...spans].sort((a, b) => a.from - b.from)) {
     const last = out.at(-1);
@@ -420,7 +420,7 @@ function deletion(state: EditorState, from: number, to: number): { parts: Span[]
     else if (meets(slash) && !within({ from: slash.to, to: escaped.to })) kept.push(slash);
   }
   if (!kept.length && !added.length) return { parts: [{ from, to }], at: from, changed: false };
-  const parts = without(merged([{ from, to }, ...added]), kept);
+  const parts = without(mergeHiddenSpans([{ from, to }, ...added]), kept);
   return { parts, at: parts[0]?.from ?? from, changed: true };
 }
 

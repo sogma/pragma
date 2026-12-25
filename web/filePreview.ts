@@ -38,6 +38,7 @@ import { fileTypeLabel, fileTypeText, type PageKind, pageKind, wireEntryDrag } f
 import { fileTypeAt, folderTotalsAt, readingResolvers } from "./core/spaceTree.ts";
 import { type ContextView, createViewBinding } from "./lib/contextView.ts";
 import { dateTimeLabel } from "./lib/dateText.ts";
+import { DisposableStore } from "./lib/disposable.ts";
 import {
   appendMetaRow,
   appendSystemFolderRow,
@@ -930,15 +931,35 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   };
 }
 
+/** Tables, Classes and Flows give the preview the pane's keys and size.
+ * The gallery handles both alongside its own selection and layout. */
+export function createPanePreview(deps: FilePreviewDeps): FilePreview {
+  const store = new DisposableStore();
+  const preview = store.add(createFilePreview(deps));
+  const { host } = deps;
+  host.tabIndex = -1;
+  const onKey = (event: KeyboardEvent) => {
+    if (event.target !== host || event.metaKey || event.ctrlKey) return;
+    if (preview.key(event.key)) event.preventDefault();
+  };
+  host.addEventListener("keydown", onKey);
+  store.add(() => host.removeEventListener("keydown", onKey));
+  if (typeof ResizeObserver !== "undefined") {
+    const resize = new ResizeObserver(() => preview.fit());
+    resize.observe(host);
+    store.add(() => resize.disconnect());
+  }
+  return { ...preview, dispose: () => store.dispose() };
+}
+
 /** The file a pane points at when its preview's is the only one it can. */
 export function previewedFile(path: string | undefined): SelectedFile | undefined {
   return path === undefined ? undefined : { path, previewing: true };
 }
 
 export interface MediaPreviewDeps
-  extends Omit<FilePreviewDeps, "refocus" | "count" | "fileAt" | "openInPlace" | "shown"> {
-  /** Where the pane lists its media fields. */
-  fields: HTMLElement;
+  extends Pick<FilePreviewDeps, "loadFile" | "formats" | "contextMenu" | "dialog" | "openPath"> {
+  previewSources: PreviewSources & SelectedReads;
 }
 
 export interface MediaPreview {
@@ -946,8 +967,8 @@ export interface MediaPreview {
    * place where there is no preview of it. */
   open(path: string, field: HTMLElement): void;
   isOpen(): boolean;
-  /** The file shown, while open. */
-  shownPath(): string | undefined;
+  readonly inspector: HTMLElement;
+  selectedFile(): SelectedFile | undefined;
   close(refocus?: boolean): void;
   dispose(): void;
 }
@@ -957,15 +978,29 @@ export interface MediaPreview {
  * the listing, as on a row's card, shows alone. Enter or a double-click opens
  * the file in place. While it shows, the pane's box holds focus for its keys;
  * closed, focus goes to the field it ended on. */
-export function createMediaPreview({ fields, ...deps }: MediaPreviewDeps): MediaPreview {
+export function createMediaPreview(
+  deps: MediaPreviewDeps,
+  host: HTMLElement,
+  fields: HTMLElement,
+  context: () => string,
+): MediaPreview {
+  const details = createSelectedSection(deps.previewSources);
   let strip: HTMLElement[] = [];
   let last: HTMLElement | undefined;
   const fileOf = (field: HTMLElement | undefined): PreviewFile | undefined => {
     const path = mediaFieldPath(field);
     return path === undefined ? undefined : { path, name: basenameOf(path) };
   };
-  const preview = createFilePreview({
-    ...deps,
+  const preview = createPanePreview({
+    ...deps.previewSources,
+    host,
+    context,
+    details,
+    loadFile: deps.loadFile,
+    formats: deps.formats,
+    contextMenu: deps.contextMenu,
+    dialog: deps.dialog,
+    openPath: deps.openPath,
     count: () => strip.length,
     fileAt: (index) => fileOf(strip[index]),
     openInPlace: (index) => {
@@ -974,20 +1009,13 @@ export function createMediaPreview({ fields, ...deps }: MediaPreviewDeps): Media
     },
     shown: (index) => {
       last = strip[index];
-      deps.host.focus({ preventScroll: true });
+      host.focus({ preventScroll: true });
     },
     refocus: () => {
       if (last?.isConnected) focusMediaField(last);
-      else deps.host.focus();
+      else host.focus();
     },
   });
-  deps.host.tabIndex = -1;
-  deps.host.addEventListener("keydown", (event) => {
-    if (event.target !== deps.host || event.metaKey || event.ctrlKey) return;
-    if (preview.key(event.key)) event.preventDefault();
-  });
-  const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => preview.fit());
-  resize?.observe(deps.host);
   return {
     open(path, field) {
       if (previewKind(path) === undefined || fileOf(field) === undefined) {
@@ -1000,14 +1028,12 @@ export function createMediaPreview({ fields, ...deps }: MediaPreviewDeps): Media
       preview.show(strip.indexOf(field));
     },
     isOpen: () => preview.shownIndex() !== undefined,
-    shownPath() {
+    inspector: details.section,
+    selectedFile() {
       const index = preview.shownIndex();
-      return index === undefined ? undefined : fileOf(strip[index])?.path;
+      return index === undefined ? undefined : previewedFile(fileOf(strip[index])?.path);
     },
     close: (refocus) => preview.close(refocus),
-    dispose() {
-      resize?.disconnect();
-      preview.dispose();
-    },
+    dispose: preview.dispose,
   };
 }

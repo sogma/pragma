@@ -30,6 +30,17 @@ async function space(): Promise<string> {
 }
 
 describe("placeTypes", () => {
+  it("drops an outer type's options when a closer context replaces it", async () => {
+    const root = await space();
+    await write(root, "films/loose/AGENTS.md", opensScope);
+    await write(root, "films/loose/_properties.json", types({ status: { type: "text" } }));
+    expect(placeTypes(root, "films/loose/a.md").types).toEqual({
+      status: { type: "text" },
+      due: { type: "date" },
+      rating: { type: "score" },
+    });
+  });
+
   it("gives each key its closest context's type, the folder typing it, and the closest context", async () => {
     const root = await space();
     expect(placeTypes(root, "films/loose/a.md")).toEqual({

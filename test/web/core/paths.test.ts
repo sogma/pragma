@@ -37,7 +37,6 @@ import {
   tabLockReason,
   tableContentsLabel,
   treeDropEffect,
-  treeTakesDrag,
   treeTotalsLabel,
   wireEntryDrag,
   writeEntryDrag,
@@ -418,17 +417,11 @@ describe("the files a drag brings from the desktop", () => {
     expect([carriesDesktopFiles(picture()), desktopFiles(picture())]).toEqual([false, []]);
   });
 
-  it("are all a confined tree takes", () => {
-    expect([treeTakesDrag(desktop(), true), treeTakesDrag(picture(), true)]).toEqual([true, false]);
-    expect([treeTakesDrag(desktop(), false), treeTakesDrag(picture(), false)]).toEqual([true, true]);
-  });
-
   it("are never a thread's image, which a tree takes as a copy of the thread's own", () => {
     const ref = { thread: "c".repeat(32), name: "fox 1.png" };
     const image = () => fakeDrag("drop", { data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(ref) }, files: [png] }).event;
     expect([carriesDesktopFiles(image()), desktopFiles(image()), carriesChatImage(image())]).toEqual([false, [], true]);
     expect(droppedChatImage(image())).toEqual(ref);
-    expect([treeTakesDrag(image(), false), treeTakesDrag(image(), true)]).toEqual([true, false]);
     expect([treeDropEffect(image()), treeDropEffect(desktop()), treeDropEffect(picture())]).toEqual([
       "copy",
       "copy",

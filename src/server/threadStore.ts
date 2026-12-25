@@ -1,9 +1,9 @@
 // Where a space's assistant threads are kept: host state in the space's own
 // host folder, never inside the space (docs/architecture.md, Space identity
 // and state ownership).
-import { appendFile, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { withHostStateLock } from "../config/hostStateFile.ts";
+import { endsLine, withHostStateLock } from "../config/hostStateFile.ts";
 import { globalThreadsDir } from "../config/loadConfig.ts";
 import { isThreadId, type ThreadSummary } from "../protocol/api.ts";
 import { chatFileMediaType } from "../protocol/chatFiles.ts";
@@ -116,21 +116,6 @@ export function createFileThreadStore(dirOf: (spaceId: string) => string = globa
   function filesOf(spaceId: string, threadId: string): string {
     if (!isThreadId(threadId)) throw new Error(`Not a thread id: ${threadId}`);
     return path.join(dirOf(spaceId), threadId);
-  }
-
-  // A line a crash cut short would swallow the next one written after it.
-  async function endsLine(file: string): Promise<boolean> {
-    const handle = await open(file, "r").catch(() => undefined);
-    if (!handle) return true;
-    try {
-      const { size } = await handle.stat();
-      if (size === 0) return true;
-      const last = Buffer.alloc(1);
-      await handle.read(last, 0, 1, size - 1);
-      return last[0] === 0x0a;
-    } finally {
-      await handle.close();
-    }
   }
 
   async function readEvents(file: string): Promise<ThreadEvent[] | undefined> {

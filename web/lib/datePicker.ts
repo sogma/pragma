@@ -53,7 +53,7 @@ export function parseDatePrefix(value: string): Day | undefined {
   return sameDay(normalize(day), day) ? day : undefined;
 }
 
-export function formatDate({ year, month, day }: Day): string {
+function formatDate({ year, month, day }: Day): string {
   return `${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 

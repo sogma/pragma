@@ -15,11 +15,11 @@ import { tempDir } from "../support/isolation.ts";
 // spirit as tableFile.test.ts for `.table.html` — assert on the
 // read/serialize input/output contract, not on node-html-parser.
 
-async function withTempFile(contents: string, run: (filePath: string) => Promise<void>): Promise<void> {
+async function readTempFlow(contents: string): Promise<FlowFile> {
   const dir = tempDir("pragma-flowfile-test-");
   const filePath = path.join(dir, "test.flow.html");
   await writeFile(filePath, contents, "utf8");
-  await run(filePath);
+  return readFlowFile(filePath);
 }
 
 describe(".flow.html round-tripping", () => {
@@ -71,16 +71,14 @@ describe(".flow.html round-tripping", () => {
       },
     };
 
-    await withTempFile(serializeFlowFile(file), async (filePath) => {
-      const firstPass = serializeFlowFile(file);
-      const reparsed = await readFlowFile(filePath);
-      const secondPass = serializeFlowFile(reparsed);
-      expect(secondPass).toBe(firstPass);
-      expect(reparsed.version).toBe(file.version);
-      expect(reparsed.name).toBe(file.name);
-      expect(reparsed.metadata).toEqual(file.metadata);
-      expect(reparsed.graph).toEqual(file.graph);
-    });
+    const firstPass = serializeFlowFile(file);
+    const reparsed = await readTempFlow(firstPass);
+    const secondPass = serializeFlowFile(reparsed);
+    expect(secondPass).toBe(firstPass);
+    expect(reparsed.version).toBe(file.version);
+    expect(reparsed.name).toBe(file.name);
+    expect(reparsed.metadata).toEqual(file.metadata);
+    expect(reparsed.graph).toEqual(file.graph);
   });
 
   it("omitted optional fields don't reappear as defaults after a round trip", async () => {
@@ -89,20 +87,18 @@ describe(".flow.html round-tripping", () => {
       graph: { nodes: [{ id: "n1", type: "comment", position: { x: 0, y: 0 }, config: {} }], edges: [] },
     };
 
-    await withTempFile(serializeFlowFile(file), async (filePath) => {
-      const reparsed = await readFlowFile(filePath);
-      expect(reparsed.name).toBeUndefined();
-      expect(reparsed.metadata).toEqual([]);
-      expect(reparsed.graph.viewport).toBeUndefined();
-      const node = reparsed.graph.nodes[0];
-      expect(node?.size).toBeUndefined();
-      expect(node?.label).toBeUndefined();
-      expect(node?.color).toBeUndefined();
-      expect(node?.buttonLabel).toBeUndefined();
-      expect(node?.buttonIcon).toBeUndefined();
-      expect(node?.collapsed).toBeUndefined();
-      expect(node?.typeVersion).toBeUndefined();
-    });
+    const reparsed = await readTempFlow(serializeFlowFile(file));
+    expect(reparsed.name).toBeUndefined();
+    expect(reparsed.metadata).toEqual([]);
+    expect(reparsed.graph.viewport).toBeUndefined();
+    const node = reparsed.graph.nodes[0];
+    expect(node?.size).toBeUndefined();
+    expect(node?.label).toBeUndefined();
+    expect(node?.color).toBeUndefined();
+    expect(node?.buttonLabel).toBeUndefined();
+    expect(node?.buttonIcon).toBeUndefined();
+    expect(node?.collapsed).toBeUndefined();
+    expect(node?.typeVersion).toBeUndefined();
   });
 
   it("writes one node field, one config setting and one wire to a line", () => {
@@ -203,10 +199,8 @@ describe(".flow.html round-tripping", () => {
 
     const html = serializeFlowFile(file);
     expect(html).not.toContain("</script> after");
-    await withTempFile(html, async (filePath) => {
-      const reparsed = await readFlowFile(filePath);
-      expect(reparsed.graph.nodes[0]?.config.text).toBe("before </script> after");
-    });
+    const reparsed = await readTempFlow(html);
+    expect(reparsed.graph.nodes[0]?.config.text).toBe("before </script> after");
   });
 
   it("escapes special characters in the name shown in <title>", async () => {
@@ -218,10 +212,8 @@ describe(".flow.html round-tripping", () => {
 
     const html = serializeFlowFile(file);
     expect(html).toContain("<title>A &lt;flow&gt; &amp; &quot;friends&quot;</title>");
-    await withTempFile(html, async (filePath) => {
-      const reparsed = await readFlowFile(filePath);
-      expect(reparsed.name).toBe('A <flow> & "friends"');
-    });
+    const reparsed = await readTempFlow(html);
+    expect(reparsed.name).toBe('A <flow> & "friends"');
   });
 
   it("escapes special characters in the description written to the metadata block", async () => {
@@ -233,10 +225,8 @@ describe(".flow.html round-tripping", () => {
 
     const html = serializeFlowFile(file);
     expect(html).toContain("<dd>Uses &lt;angle&gt; &amp; &quot;quoted&quot; text.</dd>");
-    await withTempFile(html, async (filePath) => {
-      const reparsed = await readFlowFile(filePath);
-      expect(metadataText(reparsed.metadata, "description")).toBe('Uses <angle> & "quoted" text.');
-    });
+    const reparsed = await readTempFlow(html);
+    expect(metadataText(reparsed.metadata, "description")).toBe('Uses <angle> & "quoted" text.');
   });
 });
 
@@ -249,68 +239,54 @@ describe("readFlowFile graceful fallback", () => {
   });
 
   it("reads an empty file as an empty flow file, preserving the raw (empty) html", async () => {
-    await withTempFile("", async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.html).toBe("");
-      expect(result.graph).toEqual({ nodes: [], edges: [] });
-    });
+    const result = await readTempFlow("");
+    expect(result.html).toBe("");
+    expect(result.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it("reads whitespace-only content as empty, preserving the raw html", async () => {
-    await withTempFile("   \n  ", async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.html).toBe("   \n  ");
-      expect(result.graph).toEqual({ nodes: [], edges: [] });
-    });
+    const result = await readTempFlow("   \n  ");
+    expect(result.html).toBe("   \n  ");
+    expect(result.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it('treats html missing data-format="flow" as empty', async () => {
-    await withTempFile("<html><body>not a flow file</body></html>", async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.graph).toEqual({ nodes: [], edges: [] });
-    });
+    const result = await readTempFlow("<html><body>not a flow file</body></html>");
+    expect(result.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it("falls back to empty when the graph script contains malformed JSON", async () => {
     const html = `<html data-format="flow" data-id="flow_x"><head>
       <script type="application/json" data-role="graph">{not valid json</script>
     </head><body></body></html>`;
-    await withTempFile(html, async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.graph).toEqual({ nodes: [], edges: [] });
-    });
+    const result = await readTempFlow(html);
+    expect(result.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it("defaults the graph but still reads the title when the graph script is absent", async () => {
     const html = `<html data-format="flow" data-format-version="1.0"><head>
       <title>Present</title>
     </head><body></body></html>`;
-    await withTempFile(html, async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.name).toBe("Present");
-      expect(result.graph).toEqual({ nodes: [], edges: [] });
-    });
+    const result = await readTempFlow(html);
+    expect(result.name).toBe("Present");
+    expect(result.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it("defaults the version when the root element declares none", async () => {
     const html = `<html data-format="flow"><head>
       <script type="application/json" data-role="graph">{"nodes":[{"id":"n1","type":"comment","position":{"x":1,"y":2},"config":{}}],"edges":[]}</script>
     </head><body></body></html>`;
-    await withTempFile(html, async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(result.version).toBe("1.0");
-      expect(result.graph.nodes).toHaveLength(1);
-    });
+    const result = await readTempFlow(html);
+    expect(result.version).toBe("1.0");
+    expect(result.graph.nodes).toHaveLength(1);
   });
 
   it("reads no description from a metadata block that has none", async () => {
     const html = `<html data-format="flow" data-id="flow_x"><head><title>No description</title></head><body>
       <dl data-role="metadata"></dl>
     </body></html>`;
-    await withTempFile(html, async (filePath) => {
-      const result = await readFlowFile(filePath);
-      expect(metadataText(result.metadata, "description")).toBeUndefined();
-    });
+    const result = await readTempFlow(html);
+    expect(metadataText(result.metadata, "description")).toBeUndefined();
   });
 });
 
@@ -343,11 +319,7 @@ describe("readFlowFile per-field parse tolerance", () => {
     const html = `<html data-format="flow" data-format-version="1.0" data-id="flow_x"><head>
       <script type="application/json" data-role="graph">${graphJson}</script>
     </head><body></body></html>`;
-    let result: Awaited<ReturnType<typeof readFlowFile>> | undefined;
-    await withTempFile(html, async (filePath) => {
-      result = await readFlowFile(filePath);
-    });
-    return result!.graph;
+    return (await readTempFlow(html)).graph;
   }
 
   it("skips non-object node entries and nodes missing id or type", async () => {

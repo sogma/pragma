@@ -120,8 +120,7 @@ function windowChromeOptions(): Pick<
     : { titleBarStyle: "hidden", titleBarOverlay: { color: "rgba(0, 0, 0, 0)", symbolColor: "#888", height: 39 } };
 }
 
-// Only ever a folder that exists: a space to open, or where a new one goes.
-async function pickSpace(): Promise<string | undefined> {
+async function pickFolder(): Promise<string | undefined> {
   const result = await dialog.showOpenDialog({ properties: ["openDirectory"] });
   return result.canceled ? undefined : result.filePaths[0];
 }
@@ -275,7 +274,7 @@ async function openSpace(spacePath: string): Promise<void> {
 // not through the shared HTTP API: placing a space anywhere or opening an
 // arbitrary folder can only be a local, Electron-only capability (see
 // preload.ts).
-ipcMain.handle("pragma:browse-space-location", () => pickSpace());
+ipcMain.handle("pragma:browse-space-location", pickFolder);
 
 ipcMain.handle("pragma:create-space-at", async (_event, name: string, parentDir: string, examples: unknown) => {
   const placed = newSpaceFolderIn(parentDir, name);
@@ -309,7 +308,7 @@ ipcMain.handle("pragma:open-space", async (_event, id: string) => {
 ipcMain.handle("pragma:relocate-space", async (_event, id: string) => {
   if (!loadGlobalConfig().spaces?.[id]) throw new Error("Not a known space");
 
-  const picked = await pickSpace();
+  const picked = await pickFolder();
   if (!picked) return undefined;
 
   // Read after the picker, which isn't modal: a copy read before it would
@@ -321,7 +320,7 @@ ipcMain.handle("pragma:relocate-space", async (_event, id: string) => {
 });
 
 ipcMain.handle("pragma:open-space-folder", async () => {
-  const picked = await pickSpace();
+  const picked = await pickFolder();
   if (picked) await openSpace(picked);
 });
 
@@ -416,15 +415,10 @@ ipcMain.handle("pragma:take-link", (event): LinkRequest | null => {
 // permission, label, removal, name no path and are ordinary routes. See
 // docs/architecture.md's Document writes and reference integrity.
 
-async function pickLibraryFolder(): Promise<string | undefined> {
-  const result = await dialog.showOpenDialog({ properties: ["openDirectory"] });
-  return result.canceled ? undefined : result.filePaths[0];
-}
-
 ipcMain.handle("pragma:add-library", async (): Promise<LibraryEntry | undefined> => {
   const spaceRoot = served?.root();
   if (spaceRoot === undefined) throw new Error("No space is open");
-  const picked = await pickLibraryFolder();
+  const picked = await pickFolder();
   return picked ? addSpaceLibrary(spaceRoot, picked) : undefined;
 });
 
@@ -436,7 +430,7 @@ ipcMain.handle("pragma:relocate-library", async (_event, id: string) => {
   const spaceRoot = served?.root();
   if (spaceRoot === undefined) throw new Error("No space is open");
   spaceLibrary(spaceRoot, id);
-  const picked = await pickLibraryFolder();
+  const picked = await pickFolder();
   if (!picked) return undefined;
   // Checked again after the picker, as relocating a space is.
   locateSpaceLibrary(spaceRoot, id, picked);

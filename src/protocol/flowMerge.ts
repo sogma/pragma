@@ -6,9 +6,9 @@
 // a node the live graph touched since the read stays, though `theirs`
 // removed it; one the live graph removed stays removed.
 import { APPLET_NODE_TYPE, withoutFrame } from "./appletNode.ts";
-import { canonicalize } from "./canonical.ts";
 import { newNodeId, nextIdSuffix, wireId } from "./flowIds.ts";
 import { FOR_EACH_END_TYPE, FOR_EACH_PAIR_KEY } from "./flowZones.ts";
+import { decide, keysOf, same } from "./mergeValues.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 
 /** One value of a node the merge decides on its own: a config key, or one
@@ -46,16 +46,6 @@ export interface FlowMerge {
   kept: KeptEdit[];
 }
 
-const same = (left: unknown, right: unknown): boolean =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-type Decision = "keep" | "take" | "kept";
-
-function decide(base: unknown, theirs: unknown, live: unknown): Decision {
-  if (same(theirs, base) || same(live, theirs)) return "keep";
-  return same(live, base) ? "take" : "kept";
-}
-
 // Where the graph is panned to and which mode it opens in are the user's: a
 // change never moves the view or leaves App mode.
 const VIEW_FIELDS = new Set(["nodes", "edges", "viewport", "appModeActive"]);
@@ -76,10 +66,6 @@ function wiresAt(edges: readonly FlowEdgeInstance[], id: string): string {
     .map((edge) => JSON.stringify([edge.source, edge.sourcePort, edge.target, edge.targetPort]))
     .sort()
     .join("\n");
-}
-
-function keysOf(...records: Record<string, unknown>[]): string[] {
-  return [...new Set(records.flatMap((record) => Object.keys(record)))];
 }
 
 // The changed node in place of the live one, keeping the live node's frame.
@@ -148,11 +134,11 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
       values.push(value);
     };
     const records = [baseNode, theirNode, liveNode] as unknown as Record<string, unknown>[];
-    for (const field of keysOf(...records)) {
+    for (const field of keysOf(records)) {
       if (field !== "id" && field !== "config") settle({ field }, merged, field, records);
     }
     const configs = [baseNode.config, paired(theirNode).config, liveNode.config];
-    for (const key of keysOf(...configs)) {
+    for (const key of keysOf(configs)) {
       if (liveNode.type !== APPLET_NODE_TYPE || !FRAME_KEYS.has(key)) settle({ config: key }, config, key, configs);
     }
     if (values.length === 0) return liveNode;
@@ -229,7 +215,7 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
     edges: edges.filter((edge) => present.has(edge.source) && present.has(edge.target)),
   };
   const graphs = [base, theirs, live] as unknown as Record<string, unknown>[];
-  for (const field of keysOf(...graphs).filter((key) => !VIEW_FIELDS.has(key))) {
+  for (const field of keysOf(graphs).filter((key) => !VIEW_FIELDS.has(key))) {
     const [was, wants, has] = graphs.map((record) => record[field]);
     const decision = decide(was, wants, has);
     if (decision === "kept") kept.push({ kind: "graph", field, yours: has, theirs: wants });

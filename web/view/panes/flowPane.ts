@@ -10,7 +10,7 @@ import { ApiError, type FileResponse, type FlowFileResponse, postFlowAppMode, ty
 import { readFlowHtml } from "../../core/htmlFiles.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import {
-  createFilePreview,
+  createPanePreview,
   createSelectedSection,
   type FilePreviewDeps,
   type PreviewFile,
@@ -174,7 +174,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
   let files: readonly PreviewFile[] = [];
   // Where focus was as the preview opened, given back as it closes.
   let opener: HTMLElement | undefined;
-  const preview = createFilePreview({
+  const preview = createPanePreview({
     ...deps,
     host,
     count: () => files.length,
@@ -184,13 +184,6 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
   });
-  host.tabIndex = -1;
-  host.addEventListener("keydown", (event) => {
-    if (event.target !== host || event.metaKey || event.ctrlKey) return;
-    if (preview.key(event.key)) event.preventDefault();
-  });
-  const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => preview.fit());
-  resize?.observe(host);
   return {
     show(results: readonly (string | LocalPicture)[], index: number) {
       const focused = document.activeElement;
@@ -213,10 +206,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
       preview.close(refocus);
       files = [];
     },
-    dispose() {
-      resize?.disconnect();
-      preview.dispose();
-    },
+    dispose: preview.dispose,
   };
 }
 

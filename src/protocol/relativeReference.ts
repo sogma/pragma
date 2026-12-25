@@ -137,29 +137,23 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-// The `..` hops and then the segments that lead from `fromDir` to
-// `targetPath`, both under the same root and relative to it, unencoded.
-function relativeSegments(fromDir: string, targetPath: string): string[] {
+/** Both paths must be in one root. The last target segment names the
+ * entry itself, even if a directory on the way has the same name. */
+export function formatRelativePath(fromDir: string, to: readonly string[], form: PathForm): string {
   const from = fromDir === "" ? [] : fromDir.split("/");
-  const to = targetPath === "" ? [] : targetPath.split("/");
-
-  // Stops one short of `to`'s last segment: that one names the file itself,
-  // never a directory the two paths can be said to share.
   let shared = 0;
   while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++;
 
   const hops = Array.from({ length: from.length - shared }, () => "..");
-  return [...hops, ...to.slice(shared)];
+  return joinSegments([...hops, ...to.slice(shared)], form);
 }
 
-function joinSegments(path: string, form: PathForm): string {
-  if (path === "") return "";
-  const segments = path.split("/");
+function joinSegments(segments: readonly string[], form: PathForm): string {
   return (form === "markdown" ? segments.map(encodeSegment) : segments).join("/");
 }
 
 function libraryPath(library: string, path: string, form: PathForm): string {
-  return path === "" ? `lib:${library}` : `lib:${library}/${joinSegments(path, form)}`;
+  return path === "" ? `lib:${library}` : `lib:${library}/${joinSegments(path.split("/"), form)}`;
 }
 
 export interface WritingOptions {
@@ -185,12 +179,12 @@ export function formatWrittenPath(docDir: string, target: RootedPath, options: W
     if (isLibraryRoot(doc.root) || !isLibraryRoot(target.root)) return undefined;
     return `${libraryPath(target.root.library, path, form)}${folder ? "/" : ""}`;
   }
+  const segments = path === "" ? [] : path.split("/");
   if (sameScope(scopes, doc, target)) {
-    const segments = relativeSegments(doc.path, path);
-    const relative = (form === "markdown" ? segments.map(encodeSegment) : segments).join("/");
+    const relative = formatRelativePath(doc.path, segments, form);
     return relative === "" ? "./" : `${relative}${slash}`;
   }
-  return `/${joinSegments(path, form)}${slash}`;
+  return `/${joinSegments(segments, form)}${slash}`;
 }
 
 /** An entry written from its root: `/a/b.md` in the space, `lib:<id>/a/b.md`
@@ -201,7 +195,7 @@ export function formatRootPath(target: RootedPath, folder = false, form: PathFor
   if (isLibraryRoot(target.root)) {
     return `${libraryPath(target.root.library, target.path, form)}${folder ? "/" : ""}`;
   }
-  return `/${joinSegments(target.path, form)}${folder && target.path !== "" ? "/" : ""}`;
+  return `/${joinSegments(target.path.split("/"), form)}${folder && target.path !== "" ? "/" : ""}`;
 }
 
 /** Whether a `/`-separated path names an entry a listing hides, one with a

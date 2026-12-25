@@ -539,7 +539,8 @@ describe("tag suggestions", () => {
     const container = document.createElement("div");
     document.body.appendChild(container); // focus() is a no-op on a detached element
     const tags = { known: () => VOCABULARY, read: async () => VOCABULARY };
-    const editor = createPropertyEditor(container, data, vi.fn(), { tags, contextMenu: fakeContextMenu() });
+    const onChange = vi.fn();
+    const editor = createPropertyEditor(container, data, onChange, { tags, contextMenu: fakeContextMenu() });
     editor.render();
     const input = (key: string) => {
       const found = container.querySelector<HTMLInputElement>(
@@ -557,7 +558,7 @@ describe("tag suggestions", () => {
       if (!found) throw new Error(`no ${item} pill under ${key}`);
       return found;
     };
-    return { input, names, pill };
+    return { input, names, pill, onChange };
   }
 
   afterEach(() => {
@@ -565,15 +566,18 @@ describe("tag suggestions", () => {
     document.body.replaceChildren();
   });
 
-  it("adds the highlighted suggestion on Enter, in place of the typed text", () => {
+  it("adds only the highlighted suggestion when replacing the input blurs it", () => {
     const data: Record<string, unknown> = { tags: [] };
-    const { input } = setupWithTags(data);
+    const { input, onChange } = setupWithTags(data);
     const tagInput = input("tags");
     tagInput.focus();
     tagInput.value = "scr";
     tagInput.dispatchEvent(new Event("input"));
+    onChange.mockImplementationOnce(() => tagInput.blur());
     tagInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
     expect(data.tags).toEqual(["screenplay"]);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input("tags"));
   });
 
   it("adds a clicked suggestion, then offers the rest from the rebuilt input", () => {

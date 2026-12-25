@@ -208,7 +208,7 @@ export async function loadPage(
 export const PREVIEW_OPEN_MENU = "preview.open";
 
 /** What a preview's open button opens, on a click and from its menu. */
-export interface OpenTarget {
+interface OpenTarget {
   path: string;
   open(): void;
   contextMenu: Pick<ContextMenuService, "open">;

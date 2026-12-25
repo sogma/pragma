@@ -1,15 +1,5 @@
-// The Add column / Add field form: a name, a type, and — only for `select` —
-// a comma-separated options list, with submit held disabled until the name is
-// filled and a select type has at least one option. The disabled button is
-// the only validity feedback, on purpose: no separate message.
-//
-// A `datetime` also gets the choice of filling new rows with the time they
-// are added, and a `score` its max and whether a value can be rejected.
-//
-// The opener owns everything around the form — appending it, placing it
-// beside its anchor, dismissing it on an outside click, and turning the
-// submitted values into its own record — so this module knows nothing about
-// Tables or Classes.
+// The Add column form leaves placement and dismissal to its opener.
+// A disabled submit button is the only feedback for an incomplete field.
 import { isScoreMax, parseFieldValueType, SCORE_MAX, SCORE_MAX_LIMIT } from "../../src/protocol/types.ts";
 import { fieldTypeIcon, setFieldTypeIcon } from "./fieldTypeIcon.ts";
 
@@ -20,10 +10,6 @@ export interface FieldPopoverSpec {
   nameLabel: string;
   typeLabel: string;
   types: ReadonlyArray<{ value: string; label: string }>;
-  // Names offered as the name is typed, and whether a typed one may be
-  // used; one that may not holds submit disabled, as an empty one does.
-  suggestions?: readonly string[];
-  acceptsName?: (name: string) => boolean;
   // `options` is present only for a `select` type, and then never empty;
   // `default` only for a `datetime`; `max` and `reject` only for a `score`,
   // `max` left out at its default.
@@ -45,9 +31,6 @@ export interface FieldPopover {
   focus(): void;
 }
 
-// A datalist is tied to its input by id, so each needs one of its own.
-let datalistCount = 0;
-
 export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
   const popover = document.createElement("div");
   popover.className = "popover";
@@ -59,13 +42,6 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
   labelInput.className = "form-input popover-input";
   labelInput.placeholder = spec.nameLabel;
   labelInput.setAttribute("aria-label", spec.nameLabel);
-  const suggestions = document.createElement("datalist");
-  if (spec.suggestions?.length) {
-    suggestions.id = `field-popover-names-${++datalistCount}`;
-    for (const name of spec.suggestions)
-      suggestions.appendChild(Object.assign(document.createElement("option"), { value: name }));
-    labelInput.setAttribute("list", suggestions.id);
-  }
 
   const typeSelect = document.createElement("select");
   typeSelect.className = "form-input popover-input";
@@ -128,8 +104,7 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
   const syncValidity = (): void => {
     const hasOptions = typeSelect.value !== "select" || optionsInput.value.split(",").some((o) => o.trim());
     const hasMax = typeSelect.value !== "score" || isScoreMax(Number(maxInput.value));
-    const name = labelInput.value.trim();
-    submit.disabled = !name || !hasOptions || !hasMax || !(spec.acceptsName?.(name) ?? true);
+    submit.disabled = !labelInput.value.trim() || !hasOptions || !hasMax;
   };
   labelInput.addEventListener("input", syncValidity);
   optionsInput.addEventListener("input", syncValidity);
@@ -171,6 +146,6 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
     }
   });
 
-  popover.append(labelInput, suggestions, typeField, optionsField, nowField, maxField, rejectField, submit);
+  popover.append(labelInput, typeField, optionsField, nowField, maxField, rejectField, submit);
   return { element: popover, focus: () => labelInput.focus() };
 }

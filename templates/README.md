@@ -8,9 +8,7 @@ The space scaffold. `pragma init`, the first-run questions of `pragma start` and
 
 The desktop app's Example projects switch, and the same question on the command line, can leave the worked examples out: the folders in `space/projects/`, the README lines that link into them, and the tags in `_tags.json`, which only their Classes use. Everything else is copied as is. Keep each example's links to it on their own lines of the README, so leaving it out leaves no dead link.
 
-One file a new space gets is *not* here: `.gitignore`. Every packager mangles that name — electron-builder drops it, npm rewrites it — so `scaffoldSpace.ts` writes it out instead. Edit it there.
-
-`space/projects/getting-started/` is a worked example of how Pragma's document kinds fit together: a Table, an Applet, two Flows and a Class that reference each other, and a sample note to try the toolkit's buttons on. It doubles as the reference corpus the format spec points at (see `docs/protocol.md`). Two things follow:
+`space/projects/getting-started/` shows how Pragma's document kinds fit together. One Flow combines a Table and an Applet, a second gives the sample note toolkit buttons through a Class, and a third replaces a Canvas title for one run. The [protocol](../docs/protocol.md#reference-implementation) points to this space for worked examples.
 
 - **It has to stay true.** When a format or a client API changes, update the example in the same change. An example that no longer works is worse than no example, and this one is what new users copy from.
 - **It has to stay small.** It is a first impression, not a feature tour. New users delete this folder when they are done with it; anything that belongs in the docs belongs in the docs.

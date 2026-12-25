@@ -65,7 +65,7 @@ export function smallCardFromParts(
 
 /** The tiles a card shows: its headings, its title, and those naming one of
  * `fields`, the fields a Class's view shows or a Table's columns. */
-export function smallCardTiles(fields: readonly TableColumn[], card: readonly SmallCardTile[]): SmallCardTile[] {
+function smallCardTiles(fields: readonly TableColumn[], card: readonly SmallCardTile[]): SmallCardTile[] {
   const ids = new Set(fields.map((field) => field.id));
   return card.filter((tile) => !("field" in tile) || ids.has(tile.field));
 }

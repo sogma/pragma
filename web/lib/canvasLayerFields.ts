@@ -12,7 +12,7 @@ const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
 
 // Each filter an adjustment applies alone, as + › Adjustment lists it after
 // Brightness/Contrast and Hue/Saturation, with the amount a new layer starts at.
-export const ADJUSTMENTS: readonly {
+const ADJUSTMENTS: readonly {
   filter: AdjustmentFilter;
   label: string;
   glyph: string;

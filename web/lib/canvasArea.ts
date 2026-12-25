@@ -15,7 +15,7 @@ import { type AreaPart, joined, movedSelection, onePart, type SelectedArea } fro
 export type { Point };
 
 export type AreaTool = "rectangle" | "ellipse" | "freehand" | "polygon";
-export type AreaMode = "new" | "add" | "subtract";
+type AreaMode = "new" | "add" | "subtract";
 
 export interface CanvasAreaDeps {
   // The pointer's place in canvas pixels, and a canvas point's on the stage.

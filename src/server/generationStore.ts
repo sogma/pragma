@@ -2,9 +2,9 @@
 // folder, never inside the space (docs/architecture.md, Space identity and
 // state ownership), one file of lines per local day, readable only by the
 // user's own account.
-import { appendFile, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { withHostStateLock } from "../config/hostStateFile.ts";
+import { endsLine, withHostStateLock } from "../config/hostStateFile.ts";
 import { globalGenerationsDir } from "../config/loadConfig.ts";
 import { localDay } from "../protocol/localDay.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
@@ -57,22 +57,6 @@ function isLine(value: unknown): value is GenerationLine {
     typeof line.at === "number" &&
     typeof line.kind === "string"
   );
-}
-
-// A line cut short by a crash parses as nothing and is skipped, so the next
-// append starts on a line of its own.
-async function endsLine(file: string): Promise<boolean> {
-  const handle = await open(file, "r").catch(() => undefined);
-  if (!handle) return true;
-  try {
-    const { size } = await handle.stat();
-    if (size === 0) return true;
-    const last = Buffer.alloc(1);
-    await handle.read(last, 0, 1, size - 1);
-    return last[0] === 0x0a;
-  } finally {
-    await handle.close();
-  }
 }
 
 export function createFileGenerationStore(dirOf: (spaceId: string) => string = globalGenerationsDir): GenerationStore {

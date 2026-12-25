@@ -13,6 +13,7 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { withFileLock } from "./fileLock.ts";
 
@@ -92,6 +93,22 @@ export function writeHostStateFile(filePath: string, value: unknown, options: { 
   } catch (error) {
     rmSync(tempPath, { force: true });
     throw error;
+  }
+}
+
+/** Check under the host-state lock. After a crash, the next record must
+ * start on its own line or the reader will skip it with the partial one. */
+export async function endsLine(file: string): Promise<boolean> {
+  const handle = await open(file, "r").catch(() => undefined);
+  if (!handle) return true;
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally {
+    await handle.close();
   }
 }
 

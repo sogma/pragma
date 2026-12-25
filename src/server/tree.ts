@@ -288,6 +288,20 @@ export function scopesOnDisk(spaceRoot: string): ScopeFolders {
   };
 }
 
+/** A single request may reuse a folder's scope. Sharing it across requests
+ * would hide edits to AGENTS.md or read another sandbox's answer. */
+export function cachedScopes(spaceRoot: string): ScopeFolders {
+  const onDisk = scopesOnDisk(spaceRoot);
+  const known = new Map<string, boolean>();
+  return {
+    has(folder) {
+      const opens = known.get(folder) ?? onDisk.has(folder);
+      known.set(folder, opens);
+      return opens;
+    },
+  };
+}
+
 /** The `pragma` value of the AGENTS.md the folder `folder` holds in
  * `rootDir`, its name in any case, or undefined for a folder that opens no
  * scope. */

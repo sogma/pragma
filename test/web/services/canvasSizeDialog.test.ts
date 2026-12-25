@@ -258,6 +258,8 @@ describe("New Canvas", () => {
     expect(dialog.nav().some((row) => row.endsWith(" *"))).toBe(false);
     dialog.type(dialog.search, "16:9");
     expect(dialog.tiles()).toEqual(["1 size", "Pragma › Broadcast and film › HD", ["1080p (1920 × 1080 · 16:9) *"]]);
+    dialog.type(dialog.search, "1:1");
+    expect(dialog.tiles()).toEqual(["1 size", "This space › Print", ["Square (1080 × 1080 · 1:1)"]]);
     dialog.type(dialog.search, "zebra");
     expect(dialog.tiles()).toEqual(["No sizes match"]);
     dialog.table("Print")?.click();

@@ -1,6 +1,6 @@
 // A Canvas's markup (docs/protocol.md's "Canvases"): layers listed top first
 // in `<ol data-role="layers">`, each an image linked from a file elsewhere,
-// text, a shape, an adjustment, or a group listing its own.
+// text, a shape, a gradient, an adjustment, or a group listing its own.
 //
 // A save patches the file's own text and re-serializes nothing: an element
 // it didn't change keeps its bytes, and an edited one every attribute it
@@ -39,7 +39,7 @@ import { drawsFilm, filmReach } from "./filmPixels.ts";
 import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import type { ColorChange } from "./pictureStack.ts";
-import { readWrittenPath } from "./relativeReference.ts";
+import { formatRelativePath, readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
 import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
@@ -1746,23 +1746,7 @@ export function derivedSrc(src: string, canvasPath: string): string | undefined 
   const target = layerAddress(src, canvasPath)?.target;
   const canvas = parseRootedPath(canvasPath);
   if (!target || !sameRoot(target.root, canvas.root) || isLibraryRoot(target.root)) return undefined;
-  const from = dirnameOf(canvas.path);
-  const fromSegments = from === "" ? [] : from.split("/");
-  const toSegments = target.path.split("/");
-  let shared = 0;
-  while (
-    shared < fromSegments.length &&
-    shared < toSegments.length - 1 &&
-    fromSegments[shared] === toSegments[shared]
-  ) {
-    shared++;
-  }
-  const hops = fromSegments.slice(shared).map(() => "..");
-  return [...hops, ...toSegments.slice(shared).map(encodeSegment)].join("/");
-}
-
-function encodeSegment(segment: string): string {
-  return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
+  return formatRelativePath(dirnameOf(canvas.path), target.path.split("/"), "markdown");
 }
 
 function imageTransform({

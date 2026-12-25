@@ -370,7 +370,7 @@ describe("flowMenus: a locked flow", () => {
   it("opens no menu that would start an edit", () => {
     const { menus, deps, opened } = setup({ locked: () => true });
 
-    menus.openContextMenu(0, 0, 10, 20);
+    deps.pane.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     menus.openNodeMenu(0, 0, "n1", vi.fn(), vi.fn(), vi.fn());
     menus.openPinMenu(0, 0, { portType: "text", edges: [edge("a", "out", "b", "in")] });
 

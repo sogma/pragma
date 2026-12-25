@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppletFileResponse, FileResponse } from "../../../../web/core/apiClient.ts";
-import { appletPane, createAppletPane, isAppletPane } from "../../../../web/view/panes/appletPane.ts";
+import { appletPane, createAppletPane } from "../../../../web/view/panes/appletPane.ts";
 
 function file(overrides: Partial<AppletFileResponse> = {}): AppletFileResponse {
   return {
@@ -66,7 +66,7 @@ describe("appletPane", () => {
     expect(pane.title()).toBe("Hello");
     expect(pane.titleHost?.()).toBe(pane.element.querySelector(".editor-applet-scroll"));
     expect(deps.onRendered).toHaveBeenCalledTimes(1);
-    expect(isAppletPane(pane)).toBe(true);
+    expect(pane.kind).toBe("applet");
     expect(appletPane(deps).kind).toBe("applet");
   });
 

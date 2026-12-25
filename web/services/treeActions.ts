@@ -62,7 +62,6 @@ import {
   removalDialog,
   removalLabel,
   treeDropEffect,
-  treeTakesDrag,
 } from "../core/paths.ts";
 import { isPresetPath } from "../core/presets.ts";
 import { copyPathItem } from "../lib/copyPath.ts";
@@ -233,7 +232,7 @@ export type TreeTarget = {
 
 // A directory is its own target; a file's is its parent, so right-clicking
 // a file acts on the folder it is already in.
-export function parentPathOf(node: SpaceTreeNode | null, root: PathRoot = "space"): string {
+function parentPathOf(node: SpaceTreeNode | null, root: PathRoot = "space"): string {
   if (!node) return formatRootedPath({ root, path: "" });
   return node.type === "directory" ? node.path : dirnameOf(node.path);
 }
@@ -741,7 +740,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // By the rule the rows follow: the tree's own drags, files and a thread's
   // images.
   function acceptDrag(event: DragEvent): void {
-    if (!treeTakesDrag(event, false)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = treeDropEffect(event);
   }

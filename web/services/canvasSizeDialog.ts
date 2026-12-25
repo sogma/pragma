@@ -108,7 +108,7 @@ interface SizeTile {
 /** Every size Table the sources hold, each source's under its heading: one
  * in a folder named by the folders it sits in, a source's listed folder too
  * when it lists several. A folder this computer can't find holds none. */
-export function sizeTablesOf(sources: readonly PresetSource[]): SourceTables[] {
+function sizeTablesOf(sources: readonly PresetSource[]): SourceTables[] {
   return sources.flatMap((source) => {
     const tables: SizeTable[] = [];
     const walk = (rows: readonly PresetRow[], within: readonly string[]) => {
@@ -156,7 +156,7 @@ const tenth = (value: number) => Math.round(value * 10) / 10;
 
 /** A size's picture: a photo frame at its proportions fitted in 76 by 56,
  * with a sun and a ridge that stretch with it. */
-export function sizePicture(width: number, height: number): SVGSVGElement {
+function sizePicture(width: number, height: number): SVGSVGElement {
   const scale = Math.min(76 / width, 56 / height);
   const w = Math.max(8, Math.round(width * scale));
   const h = Math.max(8, Math.round(height * scale));

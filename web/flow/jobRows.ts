@@ -53,7 +53,7 @@ const startedTitle = (job: JobView) => `${madeBy[job.kind].node} · started ${ve
 
 /** What a job makes, as one line: its model, named as its picker names it,
  * then each setting known. */
-export function settingsLine(job: JobView, models: JobModels): string {
+function settingsLine(job: JobView, models: JobModels): string {
   const list = models.get(job.kind);
   if (!list) models.load(job.kind);
   return describeSettings(modelNameOf(job.model, list), job.settings);
@@ -67,7 +67,7 @@ export function describeSettings(model: string | undefined, settings: JobSetting
   return [model, resolution, seconds, aspectRatio].filter(Boolean).join(" · ");
 }
 
-export function liveStage(job: JobView): string {
+function liveStage(job: JobView): string {
   if (job.problem !== undefined) return job.problem;
   if (job.stage === "starting") return "Starting the job";
   const quote = job.quote ? ` · quoted ${describeCost(job.quote)}` : "";

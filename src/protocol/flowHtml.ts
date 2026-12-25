@@ -1,15 +1,6 @@
 import { NODE_FIELDS } from "./flowGraph.ts";
-import { metadataBlock } from "./tableHtml.ts";
+import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "./types.ts";
-
-// Pure string-building, no Node/DOM APIs — same isomorphic reasoning as
-// tableHtml.ts (see its header comment): both server (scaffolding a new
-// file) and client (persisting a graph edit) call this exact function
-// rather than each re-deriving their own serialization.
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 // `</script>` inside embedded JSON (e.g. a prompt node's config text
 // containing that literal substring) would otherwise terminate the script

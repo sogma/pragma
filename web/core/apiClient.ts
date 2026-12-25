@@ -1661,7 +1661,7 @@ export async function putThumbnail(
   if (!response.ok) throw await readError(response, { fallback: "Thumbnail upload failed" });
 }
 
-export function waveformUrl(path: string): string {
+function waveformUrl(path: string): string {
   return `/api/file/waveform?path=${encodeURIComponent(path)}`;
 }
 

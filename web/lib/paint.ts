@@ -6,7 +6,7 @@
 /** A tile's side, in pixels. */
 export const TILE = 64;
 /** The most pixels one painted image holds, 160 MB of them. */
-export const MAX_PAINTED_PIXELS = 40_000_000;
+const MAX_PAINTED_PIXELS = 40_000_000;
 /** The longest side every browser's <canvas> can show. */
 const MAX_PAINTED_SIDE = 16_384;
 

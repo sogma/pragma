@@ -59,7 +59,7 @@ import {
   writtenIn,
 } from "./threadLog.ts";
 import { type ChatImageData, isChatImageName, readThreadInView, threadStore } from "./threadStore.ts";
-import { scopesOnDisk } from "./tree.ts";
+import { cachedScopes } from "./tree.ts";
 import type { AgentSnapshot } from "./workArea/agentImages.ts";
 import { settleWrites } from "./workArea/directWrites.ts";
 import type { EditorSandbox } from "./workArea/editorSandbox.ts";
@@ -304,15 +304,7 @@ function scopesNow(spaceRoot: string): ScopesByRoot {
     if (dir === undefined) return undefined;
     const kept = roots.get(dir);
     if (kept) return kept;
-    const onDisk = scopesOnDisk(dir);
-    const known = new Map<string, boolean>();
-    const scopes: ScopeFolders = {
-      has(folder) {
-        const opens = known.get(folder) ?? onDisk.has(folder);
-        known.set(folder, opens);
-        return opens;
-      },
-    };
+    const scopes = cachedScopes(dir);
     roots.set(dir, scopes);
     return scopes;
   };

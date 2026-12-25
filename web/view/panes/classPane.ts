@@ -81,9 +81,7 @@ import { tagVocabulary } from "../../core/tagVocabulary.ts";
 import { onWritten, writesNotified } from "../../core/written.ts";
 import {
   createMediaPreview,
-  createSelectedSection,
   type PreviewSources,
-  previewedFile,
   type SelectedReads,
   servedPreviewSources,
 } from "../../filePreview.ts";
@@ -319,19 +317,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // The context the tab is seen in, whose guides and look a previewed
   // still or clip shows.
   let context = "";
-  const selected = createSelectedSection(deps.previewSources);
-  const media = createMediaPreview({
-    ...deps.previewSources,
-    details: selected,
-    host: frame,
-    context: () => context,
-    fields: element,
-    loadFile: deps.loadFile,
-    formats: deps.formats,
-    contextMenu: deps.contextMenu,
-    dialog: deps.dialog,
-    openPath: deps.openPath,
-  });
+  const media = createMediaPreview(deps, frame, element, () => context);
   const properties = deps.metadataProperties();
   // Find searches the rows' titles and values, never replacing them.
   const find = createPageFind({ root: element, values: valueCells });
@@ -1611,7 +1597,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   return {
     kind: "class",
     element: frame,
-    inspector: selected.section,
+    inspector: media.inspector,
     properties: properties.section,
     toolbar: toolbar.element,
     toolbarAside: find.host,
@@ -1672,7 +1658,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       else find.close();
     },
     toggleOwnReading: () => rowCard.toggleReading(),
-    selectedFile: () => previewedFile(media.shownPath()),
+    selectedFile: media.selectedFile,
     findable: () => (open ? "find" : undefined),
     design: {
       isActive: () => designing,

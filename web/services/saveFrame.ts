@@ -67,7 +67,7 @@ export async function writableLibraryRows(): Promise<SpaceTreeNode[]> {
 }
 
 /** The roots a picture can go to: the space, then those libraries. */
-export async function writableRoots(): Promise<SpaceTreeNode[]> {
+async function writableRoots(): Promise<SpaceTreeNode[]> {
   return [spaceRow(), ...(await writableLibraryRows())];
 }
 

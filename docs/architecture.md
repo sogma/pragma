@@ -203,7 +203,7 @@ A tab's context is the scope its file sits in: its instructions and settings, it
 - A group has at most one tab per file; historical versions have separate identities. Renames repath tabs; the last group always retains a tab.
 - An open may ask for a view, like an Applet's Source mode; a new view joins an open's options, never a new way to open.
 - Document content, metadata and Undo are shared by path; selection, folds and scroll belong to each view.
-- Table, Class, Flow and Applet-source panes keep whole-file copies and may occupy only one group. Running Applets save nothing and may appear in both.
+- Panes that save their own whole-file copies may show a file in only one group. Running Applets save nothing and may appear in both.
 - Editing and reading views of the same file synchronize by source line, never relative height. Views in the same mode scroll independently.
 - Panes access chrome through their group; a pane's toolbar overflow menu never repeats a control the toolbar shows. Registered formats supply document language, rendering and formatting. Visual formatting preserves stored text; Source mode shows the file as written.
 - A format marks each rendered block with the file line it starts on, which synced scrolling reads. Hidden syntax shows where the selection touches it, at Find matches and in proposals, in every format; formatting actions edit the text as written; a type with no format opens as plain text.
@@ -238,7 +238,7 @@ External harnesses use Pragma's MCP server to read the space and run permitted F
 
 ### The embedded assistant
 
-The assistant runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
+The assistant runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Image bytes from attachments and tools reach the model only for that turn, with text alone in history.
 
 Threads belong to scopes. Outside its scope's folder, a thread's change waits for the user, in Editing too, unless the user has allowed that thread there; a library's Assistant level caps every thread. A thread may read what is on screen wherever it sits; being on screen never lets it change a file. Replies and proposals stay in their thread. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the assistant is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
 
@@ -246,7 +246,7 @@ The server's tool list enforces modes: Viewing excludes native proposals and per
 
 **Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. A pane that holds its file in memory, as a Flow's or Table's does, takes an applied proposal into its live state, as one Undo step if it has Undo, and saves it itself: nothing writes the file under it. Every write of a proposal carries the revision the model read, so a file changed since is never written over. A turn's proposals form one set: a path one of them names resolves to another before the space, and the set is written dependencies first. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the user's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
 
-The assistant cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
+The assistant cannot edit beneath a working copy in either group. Proposed Flows, Tables, Classes, Applets and canvases are validated before display, with new problems returned to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
 
 **Pragma downloads a page for the assistant only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the thread; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
 

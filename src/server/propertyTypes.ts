@@ -54,10 +54,6 @@ export function propertyTypesAt(spaceRoot: string, rooted: string): PropertyType
   return placeTypes(spaceRoot, rooted).types;
 }
 
-export function propertyContextOf(spaceRoot: string, rooted: string): string {
-  return placeTypes(spaceRoot, rooted).context;
-}
-
 /** Sets one key's type in the context whose scope folder is `context`, or
  * clears it with undefined, keeping what else its `_properties.json` holds. */
 export function setPropertyType(
@@ -81,7 +77,6 @@ export function setPropertyType(
 export function propertyTypesReader(spaceRoot: string): {
   placeAt(rooted: string): PlaceTypes;
   typesAt(rooted: string): PropertyTypes;
-  contextOf(rooted: string): string;
 } {
   const held = new Map<string, PlaceTypes>();
   const placeAt = (rooted: string): PlaceTypes => {
@@ -90,7 +85,7 @@ export function propertyTypesReader(spaceRoot: string): {
     held.set(folder, place);
     return place;
   };
-  return { placeAt, typesAt: (rooted) => placeAt(rooted).types, contextOf: (rooted) => placeAt(rooted).context };
+  return { placeAt, typesAt: (rooted) => placeAt(rooted).types };
 }
 
 /** The values the notes `key`'s type covers at `rooted` give it, each with

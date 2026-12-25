@@ -521,31 +521,14 @@ describe("createTreeView — drag source", () => {
     expect(dataTransfer.effectAllowed).toBe("copy");
   });
 
-  // Nothing but its own tree can read the drag, so a template row lands only
-  // among the templates.
-  it("puts no path on a confined tree's drag", () => {
-    const dataTransfer = dispatchDrag(labelOf(baseCtx({ confinedDrags: true })), "dragstart");
-    expect([...dataTransfer.data.keys()]).toEqual(["application/x-pragma-confined-entry"]);
-  });
-
-  it("drops a confined drag only on a confined tree, which takes nothing else but files", () => {
-    const dropOn = (ctx: TreeRenderContext, types: string[]) => {
+  it("routes entry, file and Trash drops to the writable tree", () => {
+    for (const types of [["text/plain"], ["Files"], ["Files", DRAGGED_ENTRY_TYPE], [TRASH_DRAG_TYPE]]) {
+      const ctx = baseCtx();
       const event = new Event("drop", { bubbles: true, cancelable: true });
       Object.defineProperty(event, "dataTransfer", { value: { types, files: [] } });
       labelOf(ctx).dispatchEvent(event);
-      return ctx.onDrop;
-    };
-    const confined = "application/x-pragma-confined-entry";
-    expect(dropOn(baseCtx(), [confined])).not.toHaveBeenCalled();
-    expect(dropOn(baseCtx(), ["text/plain"])).toHaveBeenCalled();
-    expect(dropOn(baseCtx({ confinedDrags: true }), ["text/plain"])).not.toHaveBeenCalled();
-    expect(dropOn(baseCtx({ confinedDrags: true }), [confined])).toHaveBeenCalled();
-    expect(dropOn(baseCtx({ confinedDrags: true }), ["Files"])).toHaveBeenCalled();
-    // A picture dragged from Pragma brings a copy of its bytes, but is an entry's drag.
-    expect(dropOn(baseCtx({ confinedDrags: true }), ["Files", DRAGGED_ENTRY_TYPE])).not.toHaveBeenCalled();
-    // A Trash row lands in the space tree, never among the templates.
-    expect(dropOn(baseCtx(), [TRASH_DRAG_TYPE])).toHaveBeenCalled();
-    expect(dropOn(baseCtx({ confinedDrags: true }), [TRASH_DRAG_TYPE])).not.toHaveBeenCalled();
+      expect(ctx.onDrop).toHaveBeenCalledOnce();
+    }
   });
 
   it("keeps a read-only row out of the drop path, and still reports a right-click", () => {

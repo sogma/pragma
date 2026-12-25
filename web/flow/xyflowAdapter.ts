@@ -33,7 +33,6 @@ import type { FlowElements } from "./flowElements.ts";
 import { createFlowFocus } from "./flowFocus.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
-import { flowTreePath } from "./flowPaths.ts";
 import { flowCapabilityAsks, flowPermissionSubject } from "./flowPermissions.ts";
 import { createFlowRun, type FlowRunHost, type FlowRunInfo } from "./flowRun.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";

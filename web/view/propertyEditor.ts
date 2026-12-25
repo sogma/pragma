@@ -188,6 +188,9 @@ export function createPropertyEditor(
         // tag, two spellings.
         const applied = key === "tags" ? tagsOf(current).some((each) => sameTag(each, item)) : current.includes(item);
         if (!applied) current.push(item);
+        // Replacing the focused cell can fire blur while it is still attached.
+        // A picked suggestion has already consumed the typed prefix.
+        addInput.value = "";
         onChange();
         refreshRowValue(key, refocus);
       };
