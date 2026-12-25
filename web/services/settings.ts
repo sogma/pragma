@@ -132,7 +132,12 @@ export const inspectorView = createStringSetting("pragma:inspector-view");
 export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collapsed", (stored) => stored === "true");
 
 // Whether the assistant's thread is folded down to its header and composer.
-export const threadCollapsed = createBooleanSetting("pragma:thread-collapsed", (stored) => stored === "true");
+// Folded until opened, as a new thread has nothing to show, unless the
+// inspector is folded: only one of the two can be, and the thread's fold would
+// open the inspector and save over that choice.
+export const threadCollapsed = createBooleanSetting("pragma:thread-collapsed", (stored) =>
+  stored === null ? !inspectorCollapsed.get() : stored === "true",
+);
 
 // The inspector's tabs as the user ordered them, by id: empty until one is
 // moved. Ids of tabs not registered now stay listed, so a tab that comes

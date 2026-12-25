@@ -247,6 +247,35 @@ describe("shortcuts", () => {
   });
 });
 
+describe("threadCollapsed", () => {
+  const load = async () => {
+    vi.resetModules();
+    return (await import("../../../web/services/settings.ts")).threadCollapsed;
+  };
+
+  it("starts folded with nothing saved, and stays open once opened", async () => {
+    const thread = await load();
+    expect(thread.get()).toBe(true);
+    thread.set(false);
+    expect((await load()).get()).toBe(false);
+  });
+
+  it("starts open with nothing saved over a folded inspector", async () => {
+    localStorage.setItem("pragma:inspector-collapsed", "true");
+    expect((await load()).get()).toBe(false);
+  });
+
+  it("starts as it was saved, whatever the inspector's fold", async () => {
+    for (const inspector of ["true", "false"]) {
+      for (const saved of ["true", "false"]) {
+        localStorage.setItem("pragma:inspector-collapsed", inspector);
+        localStorage.setItem("pragma:thread-collapsed", saved);
+        expect((await load()).get()).toBe(saved === "true");
+      }
+    }
+  });
+});
+
 describe("inspectorTabOrder", () => {
   it("is empty until a tab is moved, round-trips, and leaves no key once emptied", () => {
     expect(settings.inspectorTabOrder.get()).toEqual([]);
