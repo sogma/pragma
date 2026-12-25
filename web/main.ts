@@ -29,10 +29,10 @@ import { createGraphTab } from "./graph/graphView.ts";
 import { ignoreStrayFileDrops, must } from "./lib/dom.ts";
 import { registerFlyoutEscape } from "./lib/flyout.ts";
 import { createListItemMenuButton } from "./lib/listItemMenu.ts";
+import { applyShowExtensions } from "./lib/pathLabel.ts";
 import { spellcheckFields } from "./lib/spellcheck.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { installTooltips } from "./lib/tooltip.ts";
-import { wireServiceSettings } from "./serviceSettings.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { injectAppletRuntime } from "./services/appletPage.ts";
 import { bookmarks } from "./services/bookmarks.ts";
@@ -51,7 +51,7 @@ import { createFormats } from "./services/formats.ts";
 import { gitStatusStore } from "./services/gitStatus.ts";
 import { createHandedWrites } from "./services/handedWrites.ts";
 import { inspectorTabs } from "./services/inspectorTabs.ts";
-import { codeMirrorChords, createKeybindings, currentPlatform } from "./services/keybindings.ts";
+import { createKeybindings } from "./services/keybindings.ts";
 import { takeLinkRequests } from "./services/linkRequests.ts";
 import { createMenus } from "./services/menus.ts";
 import { createModelConsole } from "./services/modelConsole.ts";
@@ -66,8 +66,7 @@ import { spaceChanges } from "./services/spaceChanges.ts";
 import { switchSpace } from "./services/spaceSwitch.ts";
 import { createTabs, type PlacedOpenOptions } from "./services/tabs.ts";
 import { createToolkitTargets } from "./toolkitTargets.ts";
-import { mountAnimatedMark } from "./view/animatedMark.ts";
-import { wireApiPanel } from "./view/apiPanel.ts";
+import { createAiSettings } from "./view/aiSettings.ts";
 import { wireChat } from "./view/chat.ts";
 import { wireColorThemeControl } from "./view/colorTheme.ts";
 import { wireConsoleMenu } from "./view/consoleMenu.ts";
@@ -78,8 +77,6 @@ import { createDefaultAppMenu, registerShowInFolder } from "./view/defaultAppMen
 import { createFilesSettings } from "./view/filesSettings.ts";
 import { createTreeView } from "./view/fileTreeView.ts";
 import { wireEditorFontSize, wireFonts } from "./view/fonts.ts";
-import { bindFormatSwitches } from "./view/formatSwitches.ts";
-import { wireFormatsPanel } from "./view/formatsPanel.ts";
 import { createLinksList } from "./view/linksList.ts";
 import { createSpaceManager } from "./view/manageSpaces.ts";
 import { wireMenuBar } from "./view/menuBar.ts";
@@ -88,7 +85,7 @@ import { wireModelPickers } from "./view/modelSelect.ts";
 import { appletPane } from "./view/panes/appletPane.ts";
 import { canvasPane } from "./view/panes/canvasPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
-import { appletSourcePane, DOCUMENT_KEYMAP, documentPane, skillPane } from "./view/panes/documentPane.ts";
+import { appletSourcePane, documentPane, skillPane } from "./view/panes/documentPane.ts";
 import { emptyPane } from "./view/panes/emptyPane.ts";
 import { flowPane } from "./view/panes/flowPane.ts";
 import { galleryPane } from "./view/panes/galleryPane.ts";
@@ -97,10 +94,8 @@ import { pdfPane } from "./view/panes/pdfPane.ts";
 import { tablePane } from "./view/panes/tablePane.ts";
 import { createPropertyEditor } from "./view/propertyEditor.ts";
 import { createQuickOpen } from "./view/quickOpen.ts";
-import { wireRailSettings } from "./view/railSettings.ts";
 import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
-import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
 import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
@@ -116,13 +111,12 @@ import { createWebsitesView } from "./view/sidebar/websites.ts";
 import { createSiteDialogs, siteSettingsApi } from "./view/sites.ts";
 import { createSpaceSwitcher } from "./view/spaceSwitcher.ts";
 import { createSpaceTrust } from "./view/spaceTrust.ts";
-import { wireSpellcheckPanel } from "./view/spellcheckPanel.ts";
 import { createAppIndicators } from "./view/statusbar.ts";
 import { wireThemeControl } from "./view/theme.ts";
 import { createToolkitPanel } from "./view/toolkitPanel.ts";
 import { createToolkitRunner } from "./view/toolkitRunner.ts";
 import { createActiveRowMarker } from "./view/treeRows.ts";
-import { wireUpdateControl } from "./view/updateControl.ts";
+import { createUpdateControl } from "./view/updateControl.ts";
 import { wireWindowControls } from "./view/windowControls.ts";
 import { wireWindowTitle } from "./view/windowTitle.ts";
 import { wireZoom } from "./view/zoom.ts";
@@ -133,7 +127,6 @@ async function main(): Promise<void> {
   const rail = must<HTMLElement>("#rail");
   const railSettingsButton = must<HTMLButtonElement>("#rail-settings");
   const settingsPanel = must<HTMLDivElement>("#settings-panel");
-  const settingsBody = must<HTMLElement>("#settings-body");
   const sidebar = must<HTMLDivElement>("#sidebar");
   const sidebarResizeHandle = must<HTMLDivElement>("#sidebar-resize-handle");
   const treeContainer = must<HTMLElement>("#tree");
@@ -404,93 +397,52 @@ async function main(): Promise<void> {
   // Restore the sidebar width and window controls first. Both constrain the right sidebar.
   const inspector = wireRightSidebar(settings, { commands, keybindings, menus, contextMenu });
 
-  wireThemeControl(must<HTMLButtonElement>("#setting-theme"), settings.theme, contextMenu, window.pragmaElectron);
-  wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });
+  const bindTheme = wireThemeControl(settings.theme, contextMenu, window.pragmaElectron);
+  const bindZoom = wireZoom({
+    zoom: settings.zoom,
+    bridge: window.pragmaElectron,
+    commands,
+    keybindings,
+    menus,
+    contextMenu,
+  });
 
   const modelLists = createModelLists({ modelConsole, textDefault: spaceChanges.textDefault });
   const openConnections = () => settingsView.openConnections();
   const chatPick = wireModelPickers({
     openConnections,
     spaceChanges,
-    settingsModels: must<HTMLElement>('.settings-category[data-settings-category="models"]'),
     chatComposer: must<HTMLFormElement>("#chat-form"),
     settings,
     contextMenu,
     modelLists,
   });
 
-  // The Editor page's layout, for notes and screenplays. Only the switches
-  // are bound here: each pane lays itself out from the settings it was
-  // given, so an applet's Source mode can follow its own page instead.
-  bindToggle(must<HTMLButtonElement>("#setting-line-numbers"), settings.showLineNumbers);
-
-  // Fold markers are the only way to expand a folded block, so hiding them
-  // would otherwise strand any already-folded regions with no way back.
-  bindToggle(must<HTMLButtonElement>("#setting-fold-markers"), settings.showFoldMarkers, {
-    onChange: (show) => {
-      if (!show) editorArea.unfoldAll("document");
-    },
-  });
-
-  bindToggle(must<HTMLButtonElement>("#setting-readable-line-length"), settings.readableLineLength);
-
-  // Extensions show in two places at once: the tree redraws here, and a
-  // gallery hears the setting itself.
-  files.bind(settingsBody, {
-    showExtensions: settings.showExtensions,
-    onNamesChanged: () => space.render(),
-    onListingChanged: () => void space.refresh().then(() => editorArea.refreshGalleries()),
-  });
-  bindFormatSwitches();
-  bindToggle(must<HTMLButtonElement>("#setting-spellcheck"), settings.spellcheck, { apply: spellcheckFields });
-  bindToggle(must<HTMLButtonElement>("#setting-stats"), settings.showStats);
-  bindToggle(must<HTMLButtonElement>("#setting-console"), settings.showConsole, {
-    apply: (show) => {
-      consoleContainer.hidden = !show;
-      consoleResizeHandle.hidden = !show;
-    },
+  settings.showExtensions.subscribe(applyShowExtensions);
+  settings.spellcheck.subscribe(spellcheckFields);
+  settings.showConsole.subscribe((show) => {
+    consoleContainer.hidden = !show;
+    consoleResizeHandle.hidden = !show;
   });
 
   must<HTMLButtonElement>("#console-close").addEventListener("click", () => settings.showConsole.set(false));
   must<HTMLButtonElement>("#console-clear").addEventListener("click", () => modelConsole.clear());
   wireConsoleMenu({ consoleEntries, contextMenu, modelConsole });
 
-  const versionRow = wireUpdateControl(settingsBody, { alert: window.alert, bindToggle, commands, modelConsole });
-  mountAnimatedMark(must<HTMLImageElement>(".settings-logo"));
+  const updates = createUpdateControl({ alert: window.alert, bindToggle, commands, modelConsole });
 
   wireConsoleResize({ panel: consoleContainer, handle: consoleResizeHandle, editor: editorContainer });
 
-  wireEditorFontSize(settings.editorFontSize);
-  wireFonts({ interfaceFont: settings.interfaceFont, editorFont: settings.editorFont, contextMenu });
+  const bindEditorSize = wireEditorFontSize(settings.editorFontSize);
+  const fonts = wireFonts({ interfaceFont: settings.interfaceFont, editorFont: settings.editorFont, contextMenu });
 
   const formats = createFormats();
   formats.register("note", markdownFormat({ links: spaceTree, loadFile: fetchFile, tags: tagVocabulary }));
   formats.register("screenplay", screenplayFormat({ worldNames: spaceTree.worldNameResolver, contextMenu }));
   const code = wireCodeSettings({ contextMenu, onFoldMarkersHidden: () => editorArea.unfoldAll("applet-source") });
   const openSettingsSubpage = (id: string): void => settingsView.openSubpage(id);
-  wireFormatsPanel(settingsBody, { formats, pages: [code], openSettingsSubpage });
-  wireSpellcheckPanel(settingsBody, { openSettingsSubpage, contextMenu });
-  wireColorThemeControl(settingsBody, settings.colorTheme, { openSettingsSubpage });
-
-  const services = wireServiceSettings(settingsBody, {
-    openSettingsSubpage,
-    closeSettingsSubpage: () => settingsView.closeSubpage(),
-    dialog: () => dialog,
-    contextMenu,
-    flushPendingSave,
-    refreshAgents: () => spaceChanges.reviews.refresh(),
-    refreshModels: () => void modelLists.refresh(),
-  });
-
-  const refreshShortcutsPanel = wireShortcutsPanel(settingsBody, {
-    menus,
-    keybindings,
-    context: commandContext,
-    shortcuts: settings.shortcuts,
-    platform: currentPlatform(),
-    editorChords: codeMirrorChords(DOCUMENT_KEYMAP, currentPlatform()),
-  });
-
+  const bindColorTheme = wireColorThemeControl(settings.colorTheme, { openSettingsSubpage });
+  const ai = createAiSettings(() => dialog);
   const settingsView = createSettingsPanel(
     { panel: settingsPanel, railButton: railSettingsButton },
     {
@@ -499,11 +451,42 @@ async function main(): Promise<void> {
       keybindings,
       menus,
       modelLists,
-      onShowCategory: {
-        files: () => Promise.all([files.refresh(), services.sharing()]).then(() => {}),
-        shortcuts: refreshShortcutsPanel,
-        ...services.onShowCategory,
-        api: () => refreshApiPanel(),
+      async loadPages() {
+        const { createSettingsPages } = await import("./settingsPages.ts");
+        return createSettingsPages({
+          menus,
+          keybindings,
+          context: commandContext,
+          contextMenu,
+          dialog: () => dialog,
+          openSettingsSubpage,
+          closeSettingsSubpage: () => settingsView.closeSubpage(),
+          flushPendingSave,
+          refreshAgents: () => spaceChanges.reviews.refresh(),
+          refreshModels: () => void modelLists.refresh(),
+          ai,
+          files,
+          fileOptions: {
+            showExtensions: settings.showExtensions,
+            onNamesChanged: () => space.render(),
+            onListingChanged: () => void space.refresh().then(() => editorArea.refreshGalleries()),
+          },
+          formatOptions: { formats, pages: [code], openSettingsSubpage },
+          apps: sidebarViews.apps(),
+          bindUpdates: updates.bind,
+          bindAppearance(root) {
+            bindTheme(root);
+            bindColorTheme(root);
+            bindZoom(root);
+            fonts.appearance(root);
+          },
+          bindEditor(root) {
+            bindEditorSize(root);
+            fonts.editor(root);
+          },
+          bindDefaults: chatPick.wireDefaults,
+          unfold: () => editorArea.unfoldAll("document"),
+        });
       },
     },
   );
@@ -576,12 +559,6 @@ async function main(): Promise<void> {
   // content — opens through this one service (web/services/dialog.ts).
   const dialog = createDialogService(document.body, { commands, keybindings, contextMenu });
   const spaceTrust = createSpaceTrust({ dialog, fetchSpaceList, postSpaceTrust, store: gitStatusStore });
-  const refreshApiPanel = wireApiPanel(settingsBody, {
-    dialog,
-    openSettingsSubpage,
-    closeSettingsSubpage: () => settingsView.closeSubpage(),
-  });
-
   // Owns the Manage Spaces dialog and its row actions, including the
   // "Manage Spaces…" command the space switcher lists.
   createSpaceManager({
@@ -729,7 +706,6 @@ async function main(): Promise<void> {
     newCanvas: () => void commands.run("tree.newCanvas", commandContext()),
   });
   sidebarViews.register(canvasView);
-  wireRailSettings(must<HTMLDivElement>("#setting-rail-apps"), sidebarViews.apps());
   createQuickOpen({
     commands,
     menus,
@@ -782,7 +758,7 @@ async function main(): Promise<void> {
     ...spaceChanges,
     handed: createHandedWrites({ queue: saveQueue, tabs, proposals: editorArea }),
     openConnections,
-    promptSuggestions: services.promptSuggestions,
+    promptSuggestions: ai.promptSuggestions,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,
     proposals: editorArea,
@@ -799,12 +775,12 @@ async function main(): Promise<void> {
   // reflects the saved folds, and an open from the tree lands among the tabs.
   await Promise.all([collapsed.load(), tabs.restore()]);
   sidebarViews.restore();
-  await Promise.all([space.loadName(), space.refresh().catch(() => undefined), versionRow.load(APP_NAME)]);
+  await Promise.all([space.loadName(), space.refresh().catch(() => undefined), updates.load(APP_NAME)]);
   await tabs.showRestored();
   takeLinkRequests(window.pragmaElectron, { tabs, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();
   void publishers.refresh();
-  files.refresh();
+  void files.moveToTrash.refresh();
   // Fire-and-forget — /api/git/status runs a `git fetch`, so it must not
   // block first paint; the badge and panel just populate when it lands.
   void gitStatusStore.refresh();

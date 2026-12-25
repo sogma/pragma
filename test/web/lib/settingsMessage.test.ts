@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { URL as NodeURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createSettingsMessage } from "../../../web/lib/settingsMessage.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
-// Node's URL: under jsdom the global one is jsdom's, which Node's fs refuses.
-const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
-
-// A form's line on its subpage, as web/index.html has it.
 function setup() {
   document.body.innerHTML = `
     <section class="settings-subpage">
@@ -52,18 +47,18 @@ describe("createSettingsMessage", () => {
 
 describe("Settings' forms", () => {
   it("each open with their message line, above any intro or field", () => {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const forms = [...doc.querySelectorAll<HTMLFormElement>(".settings-subpage form")];
-    expect(forms.map((form) => form.id)).toEqual([
-      "mcp-server-form",
-      "sharing-form",
-      "publishers-form",
-      "providers-form",
+    const { panel } = settingsMarkup();
+    const forms = [...panel.querySelectorAll<HTMLFormElement>(".settings-subpage form")];
+    expect(forms.map((form) => form.id).sort()).toEqual([
       "api-token-form",
+      "mcp-server-form",
+      "providers-form",
+      "publishers-form",
+      "sharing-form",
     ]);
     for (const form of forms) {
       expect(form.firstElementChild?.classList.contains("settings-form-message"), form.id).toBe(true);
     }
-    expect(doc.querySelectorAll(".settings-form-message")).toHaveLength(forms.length);
+    expect(panel.querySelectorAll(".settings-form-message")).toHaveLength(forms.length);
   });
 });

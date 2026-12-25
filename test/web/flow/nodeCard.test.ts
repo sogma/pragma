@@ -1084,8 +1084,8 @@ describe("nodeCard", () => {
       "flow-port-label",
       "handle",
     ]);
-    expect(field.textContent).toBe("Required");
     const box = field.querySelector("input") as HTMLInputElement;
+    expect(box.nextElementSibling?.textContent).toBe("Required");
     expect(box.checked).toBe(true);
     box.checked = false;
     box.dispatchEvent(new Event("change"));

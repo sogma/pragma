@@ -1,0 +1,191 @@
+<section class="settings-category settings-ai" data-settings-category="models" hidden>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Default models</h3>
+    <div id="setting-default-models" class="settings-card"></div>
+    <p class="settings-group-note">New threads and Flows share these defaults across spaces unless you choose another model. Connect Claude Code, Codex or Antigravity separately in each space.</p>
+    <p id="setting-default-models-error" class="inline-error settings-group-note" hidden></p>
+  </div>
+  <div class="settings-group">
+    <h3 id="model-connections" class="section-label settings-group-title" tabindex="-1">AI Providers</h3>
+    <div class="settings-card">
+      <div id="agents-list" class="settings-card-list"></div>
+      <div id="providers-list" class="settings-card-list"></div>
+      <button id="providers-add" type="button" class="list-item settings-add-row" aria-haspopup="menu" aria-expanded="false">Add provider</button>
+    </div>
+    <p id="agents-list-status" class="settings-group-note" role="status" hidden></p>
+    <p id="providers-storage-note" class="settings-group-note" hidden></p>
+  </div>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Preferences</h3>
+    <div class="settings-card">
+      <div data-switch="setting-prompt-suggestions" data-checked>
+        <div class="field-row-title">Suggest next prompt</div>
+        <div id="prompt-suggestions-description" class="field-row-description">In built-in chat, suggest a follow-up after each reply. The extra model request may cost more.</div>
+      </div>
+      <div data-switch="setting-keep-generation-log" data-checked>
+        <div class="field-row-title">Log generations</div>
+        <div id="generation-log-description" class="field-row-description">Keep Flow requests and responses for 7 days in all spaces. Pragma stores the logs outside each space.</div>
+      </div>
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Clear generation log</div>
+          <div class="field-row-description">Delete the generation log for this space.</div>
+        </div>
+        <button id="setting-clear-generation-log" type="button" class="btn">Clear</button>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="settings-subpage settings-ai" data-settings-subpage="agent" data-settings-parent="models" hidden>
+  <h3 id="agent-title" data-back="AI Models">AI Models</h3>
+  <div id="agents-status" role="status" hidden></div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Installation</div>
+          <div id="agent-installation" class="field-row-description"></div>
+        </div>
+        <button id="agents-refresh" type="button" class="btn">Check again</button>
+      </div>
+      <div id="agent-account" class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Sign-in and billing</div>
+          <div id="agent-billing" class="field-row-description"></div>
+        </div>
+        <button id="agents-connect" type="button" class="btn primary" hidden></button>
+      </div>
+    </div>
+    <p id="agent-usage" class="settings-group-note"></p>
+  </div>
+  <div id="agent-models" class="settings-group" hidden>
+    <div class="settings-group-head">
+      <h4 class="section-label settings-group-title">Text models</h4>
+      <button id="agent-models-refresh" type="button" class="btn">Refresh</button>
+    </div>
+    <div class="settings-card">
+      <div class="settings-block">
+        <input
+          id="agent-model-search"
+          class="form-input settings-input"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search models"
+          aria-label="Search text models"
+        />
+      </div>
+      <div id="agent-models-list" class="providers-form-models-list settings-block"></div>
+    </div>
+  </div>
+  <div class="settings-group" id="agent-permissions">
+    <h4 class="section-label settings-group-title">Permissions</h4>
+    <div class="settings-card">
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Computer access</div>
+          <div id="agent-access" class="field-row-description"></div>
+        </div>
+      </div>
+      <div id="agent-details"></div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <button id="agents-disconnect" type="button" class="list-item settings-danger-row" hidden>Disconnect</button>
+    </div>
+  </div>
+</section>
+<section class="settings-subpage settings-ai" data-settings-subpage="provider" data-settings-parent="models" hidden>
+  <h3 id="providers-form-title" data-back="AI Models">Add provider</h3>
+  <form id="providers-form" class="settings-form-stack">
+    <p id="providers-form-message" class="settings-form-message" hidden></p>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div class="settings-field settings-custom-only" hidden>
+          <label for="providers-form-name">Name</label>
+          <input id="providers-form-name" class="form-input settings-input" autocomplete="off" placeholder="e.g. LM Studio" />
+        </div>
+        <div class="settings-field settings-custom-only" hidden>
+          <label for="providers-form-baseurl">Base URL</label>
+          <input id="providers-form-baseurl" class="form-input settings-input" autocomplete="off" placeholder="https://…/v1" />
+        </div>
+        <div id="providers-form-key-row" class="settings-field">
+          <label for="providers-form-key">API key</label>
+          <input id="providers-form-key" class="form-input settings-input" type="password" autocomplete="off" />
+          <button id="providers-form-set" type="submit" class="btn primary">Set</button>
+        </div>
+        <div id="providers-form-sign-in-row" class="settings-field" hidden>
+          <label for="providers-form-continue">Account</label>
+          <span id="providers-form-account" class="settings-sign-in-account"></span>
+          <button id="providers-form-continue" type="button" class="btn primary">
+            <span class="provider-mark" data-vendor="chatgpt" aria-hidden="true"></span>
+            Continue with ChatGPT
+          </button>
+          <button id="providers-form-allow-plan" type="button" class="btn primary" hidden>Allow plan use</button>
+          <button id="providers-form-sign-out" type="button" class="btn" hidden>Sign out</button>
+        </div>
+      </div>
+      <p id="providers-form-sign-in-status" class="settings-group-note" hidden></p>
+      <p class="settings-group-note settings-custom-only" hidden>Connect to any service that provides an OpenAI-compatible API, such as LM Studio or Ollama.</p>
+      <p id="providers-form-name-hint" class="settings-group-note" hidden></p>
+    </div>
+    <div id="providers-form-models" class="settings-form-stack" hidden>
+      <div class="settings-group">
+        <div class="settings-group-head">
+          <h4 class="section-label settings-group-title">Text models</h4>
+          <button id="providers-form-refresh" type="button" class="btn">Refresh</button>
+        </div>
+        <div class="settings-card">
+          <div class="settings-block">
+            <input
+              id="providers-form-model-search"
+              class="form-input settings-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search, or add a model by id"
+              aria-label="Search text models, or add one by id"
+            />
+          </div>
+          <div id="providers-form-models-list" class="providers-form-models-list settings-block"></div>
+        </div>
+      </div>
+      <div id="providers-form-image-models" class="settings-group" hidden>
+        <h4 class="section-label settings-group-title">Image models</h4>
+        <div class="settings-card">
+          <div class="settings-block">
+            <input
+              id="providers-form-image-model-search"
+              class="form-input settings-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search, or add an image model by id"
+              aria-label="Search image models, or add one by id"
+            />
+          </div>
+          <div id="providers-form-image-models-list" class="providers-form-models-list settings-block"></div>
+        </div>
+      </div>
+      <div id="providers-form-video-models" class="settings-group" hidden>
+        <h4 class="section-label settings-group-title">Video models</h4>
+        <div class="settings-card">
+          <div class="settings-block">
+            <input
+              id="providers-form-video-model-search"
+              class="form-input settings-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search, or add a video model by id"
+              aria-label="Search video models, or add one by id"
+            />
+          </div>
+          <div id="providers-form-video-models-list" class="providers-form-models-list settings-block"></div>
+        </div>
+      </div>
+    </div>
+  </form>
+  <div class="settings-group">
+    <div class="settings-card">
+      <button id="providers-form-remove" type="button" class="list-item settings-danger-row" hidden>Remove provider</button>
+    </div>
+  </div>
+</section>

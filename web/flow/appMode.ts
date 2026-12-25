@@ -44,6 +44,8 @@ import type { ContextMenuService } from "../services/menus.ts";
 import { type AppletFrame, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { combinedTileSize, createAppModeGrid, TILE_SIZES } from "./appModeGrid.ts";
 import {
+  createConfigLabel,
+  createConfigRow,
   createGenerateButton,
   createIntStepper,
   createSelectControl,
@@ -300,17 +302,13 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     description: string | undefined,
     checked: boolean,
   ): HTMLDivElement {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-config-field checkbox";
-    if (description) wrap.dataset.tooltip = description;
-    const title = document.createElement("label");
-    title.className = "flow-config-label";
-    title.textContent = label;
+    const { wrap } = createConfigRow(label, description);
+    wrap.classList.add("checkbox");
     const toggle = createSwitch(label, checked, (on) => {
       node.config[key] = on ? "true" : "false";
       persistAppModeEdit(node.id);
     });
-    wrap.append(title, toggle);
+    wrap.append(toggle);
     return wrap;
   }
 
@@ -322,9 +320,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   function buildAppModeOutputField(node: FlowNodeInstance, port: FlowPort): HTMLDivElement {
     const wrap = document.createElement("div");
     wrap.className = "flow-app-field flow-app-output";
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = formLabel(port.label);
+    const label = createConfigLabel(formLabel(port.label));
     const value = document.createElement("div");
     value.className = "flow-app-output-value empty";
     value.textContent = "Not run yet";
@@ -463,13 +459,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return buildAppModeSwitchField(node, port.id, formLabel(port.label), port.description, currentValue() === "true");
     }
 
-    const wrap = document.createElement("div");
-    wrap.className = "flow-config-field";
-    if (port.description) wrap.dataset.tooltip = port.description;
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = formLabel(port.label);
-    wrap.appendChild(label);
+    const { wrap } = createConfigRow(formLabel(port.label), port.description);
 
     if (widget.type === "select") {
       // An image's sizes are the picked model's, as on its card.
@@ -535,13 +525,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return buildAppModeSwitchField(node, field.key, field.label, field.description, currentValue === "true");
     }
 
-    const wrap = document.createElement("div");
-    wrap.className = "flow-config-field";
-    if (field.description) wrap.dataset.tooltip = field.description;
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = field.label;
-    wrap.appendChild(label);
+    const { wrap } = createConfigRow(field.label, field.description);
 
     if (field.type === "integer") {
       const stepper = createIntStepper(field, stored, save);
@@ -660,9 +644,6 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   ): HTMLDivElement {
     const wrap = document.createElement("div");
     wrap.className = "flow-app-field";
-    const labelEl = document.createElement("label");
-    labelEl.className = "flow-config-label";
-    labelEl.textContent = label;
     let picker = build(pickersFor(node, redraw));
     function redraw(): void {
       const next = build(pickersFor(node, redraw));
@@ -671,7 +652,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       picker = next;
     }
     appModePickers.add(() => picker.dispose?.());
-    wrap.append(labelEl, picker.el);
+    wrap.append(createConfigLabel(label), picker.el);
     return wrap;
   }
 

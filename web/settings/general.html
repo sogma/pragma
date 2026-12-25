@@ -1,0 +1,33 @@
+<section class="settings-category" data-settings-category="general">
+  <div class="field-row settings-version-row">
+    <div class="settings-about">
+      <img class="settings-logo" src="/images/mark.svg" alt="" width="36" height="36" />
+      <div class="settings-wordmark" role="img" aria-label="Pragma"></div>
+    </div>
+    <div class="field-row-control">
+      <span id="setting-version-value" class="field-row-value"></span>
+      <button id="setting-check-updates" type="button" class="btn">
+        Check for updates
+      </button>
+    </div>
+    <div id="setting-update-status" class="field-row-description" hidden></div>
+    <div id="setting-release-notes-line" hidden>
+      <button
+        id="setting-release-notes"
+        type="button"
+        class="btn btn-external"
+        data-tooltip="Opens the changelog at this version's entry"
+      >
+        Release notes
+      </button>
+    </div>
+  </div>
+  <div id="setting-automatic-updates-group" class="settings-group" hidden>
+    <div class="settings-card">
+      <div data-switch="setting-automatic-updates" data-checked>
+        <div class="field-row-title">Automatic updates</div>
+        <div class="field-row-description">Turn this off so Pragma won't check for updates at launch.</div>
+      </div>
+    </div>
+  </div>
+</section>

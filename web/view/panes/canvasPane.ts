@@ -7325,7 +7325,6 @@ export function createCanvasPane(
   // ---- Info ----
 
   const info = createInspectorSection("Canvas");
-  info.body.className = "meta-rows";
 
   function drawInfo(): void {
     info.section.hidden = !parsed;

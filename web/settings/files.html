@@ -1,0 +1,92 @@
+<section class="settings-category" data-settings-category="files" hidden>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="setting-show-all-file-types">
+        <div class="field-row-title">Show all file types</div>
+        <div class="field-row-description">Show files with any extension, including those Pragma can't open.</div>
+      </div>
+      <div data-switch="setting-show-extensions">
+        <div class="field-row-title">Show extensions</div>
+        <div class="field-row-description">Show file extensions in the file tree.</div>
+      </div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="setting-move-to-trash" data-checked>
+        <div class="field-row-title">Trash folder</div>
+        <div class="field-row-description">Deleted files move to a .trash folder in your space instead of being permanently deleted.</div>
+      </div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="setting-keep-history" data-checked>
+        <div class="field-row-title">History</div>
+        <div class="field-row-description">Keep earlier versions of your files for 7 days, outside your space.</div>
+      </div>
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Clear history</div>
+          <div class="field-row-description">Delete every earlier version kept for this space. Your files stay as they are.</div>
+        </div>
+        <button id="setting-clear-history" type="button" class="btn">Clear</button>
+      </div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Thumbnails and waveforms</div>
+          <div id="setting-thumbnails-usage" class="field-row-description">Kept outside your space, made as galleries show your images, clips and audio files.</div>
+        </div>
+        <button id="setting-clear-thumbnails" type="button" class="btn">Clear</button>
+      </div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div id="sharing-list" class="settings-card-list"></div>
+    </div>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="sharing" data-settings-parent="files" hidden>
+  <h3 data-back="Files">Sharing</h3>
+  <form id="sharing-form" class="settings-form-stack">
+    <p id="sharing-form-message" class="settings-form-message" hidden></p>
+    <p class="settings-intro">Some providers take reference images and videos only as links. Pragma puts each file in a bucket of your own, gives the provider a link that expires after a day, and deletes the file when the job ends.</p>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div class="settings-field">
+          <label for="sharing-form-endpoint">Endpoint</label>
+          <input id="sharing-form-endpoint" class="form-input settings-input" autocomplete="off" placeholder="https://…" />
+          <button id="sharing-form-check" type="button" class="btn" hidden>Test</button>
+        </div>
+        <div class="settings-field">
+          <label for="sharing-form-bucket">Bucket</label>
+          <input id="sharing-form-bucket" class="form-input settings-input" autocomplete="off" />
+        </div>
+        <div class="settings-field">
+          <label for="sharing-form-region">Region</label>
+          <input id="sharing-form-region" class="form-input settings-input" autocomplete="off" placeholder="from the endpoint" />
+        </div>
+        <div class="settings-field">
+          <label for="sharing-form-access-key">Key ID</label>
+          <input id="sharing-form-access-key" class="form-input settings-input" autocomplete="off" />
+        </div>
+        <div class="settings-field">
+          <label for="sharing-form-secret">Secret key</label>
+          <input id="sharing-form-secret" class="form-input settings-input" type="password" autocomplete="off" />
+          <button id="sharing-form-save" type="submit" class="btn primary">Save</button>
+        </div>
+      </div>
+      <p class="settings-group-note">Works with any S3-compatible storage. Saving puts a small file in the bucket, opens it by its link and deletes it, so a bucket that can't share files is never saved.</p>
+    </div>
+  </form>
+  <div class="settings-group">
+    <div class="settings-card">
+      <button id="sharing-form-remove" type="button" class="list-item settings-danger-row" hidden>Remove Sharing</button>
+    </div>
+  </div>
+</section>

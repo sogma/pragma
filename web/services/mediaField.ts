@@ -43,7 +43,8 @@ import {
   wireEntryDrag,
 } from "../core/paths.ts";
 import { listedAsGone, writePathFrom } from "../core/spaceTree.ts";
-import { formatFileSize } from "../lib/dom.ts";
+import { createDialogDetails, dialogActions, dialogButton } from "../lib/dialogParts.ts";
+import { el, formatFileSize } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { type ThumbnailFacts, type ThumbnailHud, thumbnailHud } from "../lib/mediaHud.ts";
 import { describeLoaded, readSvgStandInSize } from "../lib/svgSize.ts";
@@ -271,33 +272,15 @@ interface OfflineDetails {
 // Why, then which file. The value as written shows only where it says more
 // than the path and the name do: one relative to a folder, or escaped.
 function showOfflineDetails(dialog: DialogService, details: OfflineDetails): void {
-  const content = document.createElement("div");
-  content.className = "dialog-body";
-  const reason = document.createElement("p");
-  reason.className = "dialog-message";
-  reason.textContent = details.reason;
-  const facts = document.createElement("dl");
-  facts.className = "dialog-details";
-  const fact = (term: string, text: string) => {
-    const key = document.createElement("dt");
-    key.textContent = term;
-    const value = document.createElement("dd");
-    value.textContent = text;
-    facts.append(key, value);
-  };
-  fact("Path", details.path);
+  const content = el("div", "dialog-body");
+  const facts = createDialogDetails();
+  facts.add("Path", details.path);
   if (details.written !== details.path && details.written !== basenameOf(details.path)) {
-    fact("Value", details.written);
+    facts.add("Value", details.written);
   }
-  if (details.size !== undefined) fact("Size", formatFileSize(details.size));
-  const actions = document.createElement("div");
-  actions.className = "dialog-actions";
-  const ok = document.createElement("button");
-  ok.type = "button";
-  ok.className = "btn btn-large primary dialog-primary";
-  ok.textContent = "OK";
-  actions.append(ok);
-  content.append(reason, facts, actions);
+  if (details.size !== undefined) facts.add("Size", formatFileSize(details.size));
+  const ok = dialogButton("OK", { primary: true });
+  content.append(el("p", "dialog-message", details.reason), facts.element, dialogActions(ok));
   const handle = dialog.open({ title: "Media offline", content, initialFocus: ok });
   ok.addEventListener("click", () => handle.close());
 }

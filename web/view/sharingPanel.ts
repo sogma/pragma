@@ -7,13 +7,13 @@ import {
 } from "../core/apiClient.ts";
 import { buildOpenRow, must, replaceRows } from "../lib/dom.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
+import { settingsListMeta } from "../lib/settingsParts.ts";
 import type { DialogService } from "../services/dialog.ts";
 
 export interface SharingPanelDeps {
   openSettingsSubpage: (id: string) => void;
   // Closing the subpage re-runs Files' show hook, which reloads the row.
   closeSettingsSubpage: () => void;
-  // A getter: the dialog service exists only after Settings' markup is wired.
   dialog(): DialogService;
 }
 
@@ -115,25 +115,19 @@ export function wireSharingPanel(root: HTMLElement, deps: SharingPanelDeps): () 
   }
 
   async function load(): Promise<void> {
-    const name = document.createElement("span");
-    name.className = "settings-row-name";
-    name.textContent = "Sharing";
-    const sub = document.createElement("span");
-    sub.className = "settings-row-sub";
+    let detail: string;
     try {
       current = (await fetchSharing()).sharing;
-      sub.textContent = !current
+      detail = !current
         ? "Not set up"
         : current.keySource === "stored"
           ? `${current.bucket} · ${shortHost(current.endpoint)}`
           : "no key";
     } catch (error) {
       current = null;
-      sub.textContent = error instanceof Error ? error.message : "Couldn't load Sharing";
+      detail = error instanceof Error ? error.message : "Couldn't load Sharing";
     }
-    const meta = document.createElement("span");
-    meta.className = "settings-list-row-meta";
-    meta.append(name, sub);
+    const meta = settingsListMeta("Sharing", detail);
     replaceRows(list, [buildOpenRow("sharing", [meta], openForm)]);
   }
 

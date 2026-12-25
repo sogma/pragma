@@ -20,8 +20,9 @@ import {
 import type { DocumentType } from "../../src/protocol/types.ts";
 import { libraryName } from "../core/libraries.ts";
 import { folderListed, holdsDocumentType, pathNames, scopeBlockIn } from "../core/spaceTree.ts";
-import { buildOpenRow } from "../lib/dom.ts";
+import { buildOpenRow, el } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
+import { fieldRow, settingsGroup } from "../lib/settingsParts.ts";
 import type { ScopeSettingWords } from "./formats.ts";
 
 /** A document kind's words for its settings, by the kind's name. */
@@ -107,29 +108,6 @@ function settingFolderAt(folder: string, written: string): string | undefined {
   return found === undefined ? undefined : formatRootedPath({ root, path: found });
 }
 
-function groupElement(title: string | undefined, rows: HTMLElement[], cardClass = "settings-card"): HTMLElement {
-  const group = document.createElement("div");
-  group.className = "settings-group";
-  if (title !== undefined) {
-    const heading = document.createElement("h3");
-    heading.className = "section-label settings-group-title";
-    heading.textContent = title;
-    group.append(heading);
-  }
-  const card = document.createElement("div");
-  card.className = cardClass;
-  card.append(...rows);
-  group.append(card);
-  return group;
-}
-
-function text(className: string, value: string): HTMLDivElement {
-  const element = document.createElement("div");
-  element.className = className;
-  element.textContent = value;
-  return element;
-}
-
 function shownValue(value: unknown): string {
   if (isSettingsBlock(value)) {
     return Object.entries(value)
@@ -144,14 +122,11 @@ function shownValue(value: unknown): string {
 function unknownRows(entries: [string, unknown][]): HTMLElement[] {
   if (entries.length === 0) return [];
   return [
-    text("context-settings-unknown-label", "Not used by Pragma"),
+    el("div", "context-settings-unknown-label", "Not used by Pragma"),
     ...entries.map(([key, value]) => {
-      const row = document.createElement("div");
-      row.className = "field-row context-settings-unknown";
-      const words = document.createElement("div");
-      words.className = "field-row-text";
-      words.append(text("field-row-title", key));
-      row.append(words, text("field-row-value", shownValue(value)));
+      const row = fieldRow(key);
+      row.classList.add("context-settings-unknown");
+      row.append(el("div", "field-row-value", shownValue(value)));
       return row;
     }),
   ];
@@ -167,22 +142,19 @@ export function contextSettingsGroups(
   control: (row: SettingRow) => HTMLElement,
 ): HTMLElement[] {
   return settingGroups(folder, pragma, words).map((group) =>
-    groupElement(group.title, [
-      ...group.rows.map((row) => {
-        const element = document.createElement("div");
-        element.className = "field-row";
-        element.dataset.setting = settingId(row.setting);
-        const words = document.createElement("div");
-        words.className = "field-row-text";
-        words.append(text("field-row-title", row.label), text("field-row-description", row.description));
-        const holder = document.createElement("div");
-        holder.className = "field-row-control context-setting-control";
-        holder.append(control(row));
-        element.append(words, holder);
-        return element;
-      }),
-      ...unknownRows(group.unknown),
-    ]),
+    settingsGroup(
+      [
+        ...group.rows.map((row) => {
+          const holder = el("div", "field-row-control context-setting-control");
+          holder.append(control(row));
+          const element = fieldRow(row.label, row.description, holder);
+          element.dataset.setting = settingId(row.setting);
+          return element;
+        }),
+        ...unknownRows(group.unknown),
+      ],
+      { title: group.title },
+    ),
   );
 }
 
@@ -245,19 +217,18 @@ export function contextSettingsCard(
   card.className = "context-settings-card";
   card.append(
     ...groups.map((group) =>
-      groupElement(
-        group.title,
+      settingsGroup(
         [
           ...group.rows.map((row) =>
             buildOpenRow(
               settingId(row.setting),
-              [text("field-row-title", row.label), settingLabel(folder, row.setting, pragma)],
+              [el("div", "field-row-title", row.label), settingLabel(folder, row.setting, pragma)],
               () => open(row.setting),
             ),
           ),
           ...unknownRows(group.unknown),
         ],
-        "settings-card card",
+        { title: group.title, cardClass: "card" },
       ),
     ),
   );

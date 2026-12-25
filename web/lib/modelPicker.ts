@@ -3,12 +3,34 @@
 // composer, Settings and a Flow's model fields each draw one.
 import type { EffortLevel, GroupedModelOption, ModelProviderSummary } from "../core/apiClient.ts";
 import type { MenuItem, MenuSlider } from "../services/menus.ts";
+import { el } from "./dom.ts";
 import { EFFORT_LABEL, effortName } from "./effort.ts";
-import { createPickerButton, type PickerMenus, setPickerName, togglePickerMenu } from "./picker.ts";
+import { makePicker, type PickerMenus, setPickerName, togglePickerMenu } from "./picker.ts";
 import { providerLabel } from "./providerLabel.ts";
 import { goToSettingsLabel } from "./settingLink.ts";
 
-export type ModelKind = "text" | "image" | "video";
+export const MODEL_KINDS = ["text", "image", "video"] as const;
+export type ModelKind = (typeof MODEL_KINDS)[number];
+
+// Settings' defaults: each one's button, what it is called, and what its menu
+// says with nothing to pick.
+export const DEFAULT_PICKERS: Record<ModelKind, { id: string; role: string; empty: string }> = {
+  text: {
+    id: "setting-default-model",
+    role: "Default text model",
+    empty: "Add a provider to choose a text model.",
+  },
+  image: {
+    id: "setting-default-image-model",
+    role: "Default image model",
+    empty: "Add an image provider here or connect an image server in Tools & Skills.",
+  },
+  video: {
+    id: "setting-default-video-model",
+    role: "Default video model",
+    empty: "Add a video provider here or connect a video server in Tools & Skills.",
+  },
+};
 
 export interface ModelList {
   models: GroupedModelOption[];
@@ -264,17 +286,22 @@ export function toggleModelMenu(
   });
 }
 
-// A model picker built in code, for a surface with no markup of its own to
-// find one in; the chat's and Settings' are in index.html.
-export function createModelPickerButton(className: string): HTMLButtonElement {
-  const button = createPickerButton(className ? `model-picker ${className}` : "model-picker");
-  const mark = document.createElement("span");
-  mark.className = "provider-mark";
+export function makeModelPicker(button: HTMLButtonElement, kind: ModelKind): void {
+  const name = makePicker(button);
+  button.classList.add("model-picker");
+  const mark = el("span", "provider-mark");
   mark.setAttribute("aria-hidden", "true");
   button.prepend(mark);
-  const effort = document.createElement("span");
-  effort.className = "model-picker-effort";
-  effort.hidden = true;
-  button.querySelector(".picker-name")?.after(effort);
+  if (kind === "text") {
+    const effort = el("span", "model-picker-effort");
+    effort.hidden = true;
+    name.after(effort);
+  }
+}
+
+export function createModelPickerButton(className: string, kind: ModelKind = "text"): HTMLButtonElement {
+  const button = el("button");
+  makeModelPicker(button, kind);
+  if (className) button.className += ` ${className}`;
   return button;
 }

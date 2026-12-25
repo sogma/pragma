@@ -5,6 +5,7 @@
 import type { Tab } from "../../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../../core/changeView.ts";
 import { pathNames } from "../../core/spaceTree.ts";
+import { createChangePage } from "../../lib/changePage.ts";
 import { buildProposalAction, el } from "../../lib/dom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { diffLines, renderLineDiff } from "../../lineDiff.ts";
@@ -19,27 +20,16 @@ export function proposalPane(): EditorPaneDescriptor {
 }
 
 export function createProposalPane(): EditorPane {
-  const element = el("div", "editor-version");
-  const copy = el("button", "icon-button");
-  copy.type = "button";
-  copy.append(el("span", "version-copy-icon"));
-  const actions = el("div", "version-toolbar");
-  const toolbar = el("div", "version-toolbar");
-  toolbar.append(copy, actions);
-
   let shown: ChangeView | undefined;
   let unwatch: (() => void) | undefined;
+  const actions = el("div", "version-toolbar");
+  const copyLabel = "Copy the text after this change";
+  const page = createChangePage(copyLabel, () => shown?.after, actions);
+  const { element, toolbar } = page;
   // The page is drawn once per change; only the parts a decision moves are
   // drawn again, so the diff keeps its scroll.
   const outcome = el("div", "proposal-outcome");
   const related = el("div", "proposal-uses");
-  const who = el("span", "version-who");
-  const when = el("span", "caption version-when");
-
-  // A refused clipboard is swallowed, as every copy button's is.
-  copy.addEventListener("click", () => {
-    if (shown) navigator.clipboard.writeText(shown.after).catch(() => undefined);
-  });
 
   function actionButton(action: ChangeAction): HTMLButtonElement {
     const button = buildProposalAction(action.label, action.icon, action.look);
@@ -56,14 +46,11 @@ export function createProposalPane(): EditorPane {
   function draw(look: ChangeLook): void {
     toolbar.hidden = look.gone === true;
     if (look.gone) {
-      element.replaceChildren(
-        el("p", "caption version-note version-missing", "This change is no longer open: its thread was deleted."),
-      );
+      page.missing("This change is no longer open: its thread was deleted.");
       return;
     }
     actions.replaceChildren(...look.actions.map(actionButton));
-    who.textContent = look.who;
-    when.textContent = look.when;
+    page.setHeading(look.who, look.when);
     outcome.hidden = look.outcome === undefined;
     outcome.replaceChildren();
     if (look.outcome) {
@@ -83,16 +70,9 @@ export function createProposalPane(): EditorPane {
   }
 
   function render(change: ChangeView): void {
-    copy.setAttribute("aria-label", change.creates ? "Copy the new file's text" : "Copy the text after this change");
-    const heading = el("div", "version-heading");
-    const dot = el("span", "caption", "·");
-    dot.setAttribute("aria-hidden", "true");
-    heading.append(who, dot, when);
-    const body = el("div", "version-body");
-    body.append(renderLineDiff(diffLines(change.before, change.after)));
-    const page = el("div", "version-page");
-    page.append(heading, outcome, related, body);
-    element.replaceChildren(page);
+    page.copy.setAttribute("aria-label", change.creates ? "Copy the new file's text" : copyLabel);
+    page.body.replaceChildren(renderLineDiff(diffLines(change.before, change.after)));
+    page.show(outcome, related);
     draw(change.look());
   }
 
@@ -119,7 +99,7 @@ export function createProposalPane(): EditorPane {
     clearInput() {
       stop();
       actions.replaceChildren();
-      element.replaceChildren();
+      page.clear();
     },
     title: () => undefined, // no title bar: the heading names the change
     dispose() {

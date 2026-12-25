@@ -1,0 +1,69 @@
+<section class="settings-category settings-ai" data-settings-category="tools" hidden>
+  <p class="settings-intro">Connect MCP servers to give the assistant and Flows access to external tools.</p>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">MCP servers</h3>
+    <div class="settings-card">
+      <div id="mcp-server-list" class="settings-card-list"></div>
+      <button id="mcp-add-server" type="button" class="list-item settings-add-row">Add server</button>
+    </div>
+    <p id="mcp-storage-note" class="settings-group-note" hidden></p>
+    <p id="mcp-list-note" class="settings-group-note" hidden></p>
+  </div>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Skills</h3>
+    <div class="settings-card">
+      <div data-switch="setting-user-skills">
+        <div class="field-row-title">Enable user skills</div>
+        <div id="user-skills-description" class="field-row-description">Let the built-in assistant read skills from <code>~/.agents/skills/</code>.</div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="settings-subpage settings-ai" data-settings-subpage="mcp-server" data-settings-parent="tools" hidden>
+  <h3 id="mcp-form-title" data-back="Tools &amp; Skills">Add MCP server</h3>
+  <form id="mcp-server-form" class="settings-form-stack">
+    <p id="mcp-form-message" class="settings-form-message" hidden></p>
+    <p id="mcp-form-trust" class="settings-intro">Only add servers you trust.</p>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div id="mcp-form-name-row" class="settings-field" hidden>
+          <label for="mcp-form-name">Name</label>
+          <input id="mcp-form-name" class="form-input settings-input" autocomplete="off" />
+        </div>
+        <div class="settings-field">
+          <label for="mcp-form-url">URL</label>
+          <input id="mcp-form-url" class="form-input settings-input" autocomplete="off" placeholder="https://…/mcp" />
+          <span id="mcp-form-url-text" class="mcp-form-url-text" data-tooltip="Remove the server and add it again to use another URL" hidden></span>
+          <button id="mcp-form-test" type="button" class="btn" hidden>Test connection</button>
+        </div>
+        <div id="mcp-form-key-row" class="settings-field" hidden>
+          <label for="mcp-form-key">Token</label>
+          <input id="mcp-form-key" class="form-input settings-input" type="password" autocomplete="off" />
+        </div>
+      </div>
+      <p id="mcp-form-name-hint" class="settings-group-note" hidden></p>
+      <p id="mcp-form-status" class="settings-group-note" hidden></p>
+    </div>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div id="mcp-form-flows-row" data-switch="mcp-form-flows" hidden>
+          <label for="mcp-form-flows" class="field-row-title">Enable in Flows</label>
+          <div class="field-row-description">Allow Flows to use these tools.</div>
+        </div>
+        <div data-switch="mcp-form-assistant">
+          <label for="mcp-form-assistant" class="field-row-title">Enable in Assistant</label>
+          <div class="field-row-description">Let the built-in assistant use these tools.</div>
+        </div>
+      </div>
+    </div>
+    <div class="settings-form-actions">
+      <button id="mcp-form-sign-in" type="button" class="btn" hidden>Sign in</button>
+      <button id="mcp-form-set" type="submit" class="btn primary">Add</button>
+    </div>
+  </form>
+  <div class="settings-group">
+    <div class="settings-card">
+      <button id="mcp-form-remove" type="button" class="list-item settings-danger-row" hidden>Remove MCP server</button>
+    </div>
+  </div>
+</section>

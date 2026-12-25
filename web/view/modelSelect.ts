@@ -11,9 +11,12 @@ import { effortSlider } from "../lib/effort.ts";
 import {
   CHOOSE_MODEL,
   createModelPickerButton,
+  DEFAULT_PICKERS,
+  MODEL_KINDS,
   type ModelKind,
   type ModelList,
   type ModelMenu,
+  makeModelPicker,
   NONE_LABEL,
   namedDefaultLabel,
   providerAndModelOf,
@@ -21,7 +24,6 @@ import {
   renderModelPicker,
   toggleModelMenu,
 } from "../lib/modelPicker.ts";
-import { wirePickerKeys } from "../lib/picker.ts";
 import type { ImageModelPick } from "../services/chatImageCards.ts";
 import { createScopeChatModels } from "../services/chatModels.ts";
 import { contextChatModel } from "../services/contextPicks.ts";
@@ -39,8 +41,6 @@ export interface ComposerSettings {
 
 export interface ModelPickerDeps {
   openConnections(): void;
-  // The default pickers and their shared error message in AI Models.
-  settingsModels: HTMLElement;
   // The chat composer: its model and mode chips, and the field typing resumes
   // in once a model is picked.
   chatComposer: HTMLElement;
@@ -78,27 +78,6 @@ export interface ChatPick {
   nameImageModel(el: HTMLElement, ref: string): void;
 }
 
-// Settings' defaults: each one's button, what it is called, and what its menu
-// says with nothing to pick.
-const DEFAULTS: Record<ModelKind, { button: string; role: string; empty: string }> = {
-  text: {
-    button: "#setting-default-model",
-    role: "Default text model",
-    empty: "Add a provider to choose a text model.",
-  },
-  image: {
-    button: "#setting-default-image-model",
-    role: "Default image model",
-    empty: "Add an image provider here or connect an image server in Tools & Skills.",
-  },
-  video: {
-    button: "#setting-default-video-model",
-    role: "Default video model",
-    empty: "Add a video provider here or connect a video server in Tools & Skills.",
-  },
-};
-const KINDS: ModelKind[] = ["text", "image", "video"];
-
 // Each mode as its chip and its menu row name it. The descriptions say what
 // connected (MCP) tools do too: Suggesting doesn't hold those back, and the
 // name alone would promise that it does.
@@ -123,21 +102,16 @@ const AGENT_MODE_TEXT: Record<ChatMode, string> = {
   editing: "Pragma tools change files right away, each change with an Undo.",
 };
 
-export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
+export function wireModelPickers(deps: ModelPickerDeps): ChatPick & { wireDefaults(root: HTMLElement): void } {
   const { settings, modelLists } = deps;
   const { chatAgents, agentModels, agentSpace } = deps.spaceChanges;
   const scoped = createScopeChatModels();
   const chatModelButton = must<HTMLButtonElement>("#chat-model-button", deps.chatComposer);
-  wirePickerKeys(chatModelButton);
+  makeModelPicker(chatModelButton, "text");
   let thread: ThreadModels | undefined;
   const chatModeButton = must<HTMLButtonElement>("#chat-mode-button", deps.chatComposer);
   const chatInput = must<HTMLElement>("#chat-input", deps.chatComposer);
-  const defaultButtons: Record<ModelKind, HTMLButtonElement> = {
-    text: must<HTMLButtonElement>(DEFAULTS.text.button, deps.settingsModels),
-    image: must<HTMLButtonElement>(DEFAULTS.image.button, deps.settingsModels),
-    video: must<HTMLButtonElement>(DEFAULTS.video.button, deps.settingsModels),
-  };
-  const defaultsError = must<HTMLElement>("#setting-default-models-error", deps.settingsModels);
+  let defaultButtons: Record<ModelKind, HTMLButtonElement> | undefined;
   const listOf = (kind: ModelKind): ModelList => modelLists.get(kind) ?? { models: [], providers: [] };
   const levelsOf = (ref: string) => modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
   let defaultChanged: (() => void) | undefined;
@@ -245,22 +219,27 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     };
   }
 
-  function renderPickers(): void {
-    renderChatModel();
-    for (const kind of KINDS) {
+  function renderDefaults(): void {
+    if (!defaultButtons) return;
+    for (const kind of MODEL_KINDS) {
       if (kind === "text") {
         const selection = textSelection();
         if (selection.agent) {
-          renderAgent(defaultButtons.text, DEFAULTS.text.role, selection, selection.agent);
+          renderAgent(defaultButtons.text, DEFAULT_PICKERS.text.role, selection, selection.agent);
           continue;
         }
       }
       renderModelPicker(defaultButtons[kind], modelLists.defaultOf(kind), modelLists.get(kind), {
-        role: DEFAULTS[kind].role,
+        role: DEFAULT_PICKERS[kind].role,
         none: NONE_LABEL,
         effort: kind === "text" ? modelLists.effortOf("", "") : undefined,
       });
     }
+  }
+
+  function renderPickers(): void {
+    renderChatModel();
+    renderDefaults();
     for (const held of imageButtons) {
       const button = held.deref();
       if (!button) {
@@ -329,53 +308,61 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     toggleModelMenu(deps.contextMenu, chatModelButton, list, menu, { ariaLabel: "Chat model" });
   });
 
-  async function saveDefault(save: () => Promise<void>): Promise<void> {
-    defaultsError.hidden = true;
-    try {
-      await save();
-    } catch (error) {
-      defaultsError.textContent = error instanceof Error ? error.message : String(error);
-      defaultsError.hidden = false;
+  function wireDefaults(root: HTMLElement): void {
+    if (defaultButtons) return;
+    const defaultsError = must<HTMLElement>("#setting-default-models-error", root);
+    const buttonFor = (kind: ModelKind) => must<HTMLButtonElement>(`#${DEFAULT_PICKERS[kind].id}`, root);
+    defaultButtons = { text: buttonFor("text"), image: buttonFor("image"), video: buttonFor("video") };
+
+    async function saveDefault(save: () => Promise<void>): Promise<void> {
+      defaultsError.hidden = true;
+      try {
+        await save();
+      } catch (error) {
+        defaultsError.textContent = error instanceof Error ? error.message : String(error);
+        defaultsError.hidden = false;
+      }
     }
+
+    for (const kind of MODEL_KINDS) {
+      const button = defaultButtons[kind];
+      // At the end of its row, so the menu's right edge meets the button's.
+      button.addEventListener("click", () => {
+        const list = listOf(kind);
+        const levels = kind === "text" ? levelsOf(modelLists.defaultOf("text")) : undefined;
+        const selected = kind === "text" ? textSelection() : undefined;
+        const space = agentSpace.get();
+        const menu: ModelMenu = {
+          stored: selected?.agent ? undefined : modelLists.defaultOf(kind),
+          connections:
+            selected &&
+            agentConnections(selected, (agent, model) => {
+              if (!model || !space || space !== agentSpace.get() || !chatAgents.get().includes(agent)) return;
+              void saveDefault(() => modelLists.setDefault("text", agentModelRef(agent, model), space));
+            }),
+          pick: (ref: string) => void saveDefault(() => modelLists.setDefault(kind, ref)),
+          noneRow: true,
+          slider: levels?.length
+            ? effortSlider(levels, modelLists.defaultEffort(), (pick) => {
+                void saveDefault(() => modelLists.setDefaultEffort(pick));
+              })
+            : undefined,
+          ...(list.models.length === 0 &&
+            !selected?.available.length && { settingsRow: { ...manage, description: DEFAULT_PICKERS[kind].empty } }),
+        };
+        toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: DEFAULT_PICKERS[kind].role, align: "end" });
+      });
+    }
+    renderDefaults();
   }
+
   function refreshAgents() {
-    if (deps.contextMenu.isOpen(defaultButtons.text)) deps.contextMenu.close();
+    if (defaultButtons && deps.contextMenu.isOpen(defaultButtons.text)) deps.contextMenu.close();
     renderPickers();
   }
   chatAgents.subscribe(refreshAgents);
   agentModels.subscribe(refreshAgents);
   agentSpace.subscribe(refreshAgents);
-  for (const kind of KINDS) {
-    const button = defaultButtons[kind];
-    wirePickerKeys(button);
-    // At the end of its row, so the menu's right edge meets the button's.
-    button.addEventListener("click", () => {
-      const list = listOf(kind);
-      const levels = kind === "text" ? levelsOf(modelLists.defaultOf("text")) : undefined;
-      const selected = kind === "text" ? textSelection() : undefined;
-      const space = agentSpace.get();
-      const menu: ModelMenu = {
-        stored: selected?.agent ? undefined : modelLists.defaultOf(kind),
-        connections:
-          selected &&
-          agentConnections(selected, (agent, model) => {
-            if (!model || !space || space !== agentSpace.get() || !chatAgents.get().includes(agent)) return;
-            void saveDefault(() => modelLists.setDefault("text", agentModelRef(agent, model), space));
-          }),
-        pick: (ref: string) => void saveDefault(() => modelLists.setDefault(kind, ref)),
-        noneRow: true,
-        slider: levels?.length
-          ? effortSlider(levels, modelLists.defaultEffort(), (pick) => {
-              void saveDefault(() => modelLists.setDefaultEffort(pick));
-            })
-          : undefined,
-        ...(list.models.length === 0 &&
-          !selected?.available.length && { settingsRow: { ...manage, description: DEFAULTS[kind].empty } }),
-      };
-      toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: DEFAULTS[kind].role, align: "end" });
-    });
-  }
-
   scoped.model.subscribe(renderChatModel);
   scoped.effort.subscribe(renderChatModel);
   settings.chatImageModel.subscribe(renderPickers);
@@ -434,6 +421,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   });
 
   return {
+    wireDefaults,
     mode: () => settings.chatMode.get(),
     defaultFor(scope) {
       const project = contextChatModel(scope);

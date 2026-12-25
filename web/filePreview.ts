@@ -219,7 +219,6 @@ const isRasterStill = (entry: SelectedEntry) =>
 export function createSelectedSection(reads: SelectedReads): SelectedSection {
   const { section, body } = createInspectorSection("Selected");
   const title = must<HTMLElement>(".inspector-section-title", section);
-  body.className = "meta-rows";
   let shown: SelectedEntry | undefined;
   const asked = new WeakSet<SelectedEntry>();
 

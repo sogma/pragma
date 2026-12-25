@@ -22,33 +22,33 @@ export interface ColorThemeControlDeps {
   openSettingsSubpage: (id: string) => void;
 }
 
-/** Applies the stored theme now and keeps the row, the tiles and the root's
- * attribute in step with it from then on. */
 export function wireColorThemeControl(
-  root: HTMLElement,
   colorTheme: Setting<ColorTheme>,
   deps: ColorThemeControlDeps,
-): void {
-  const row = must<HTMLButtonElement>("#setting-color-theme", root);
-  const value = must<HTMLElement>("#setting-color-theme-value", root);
-  const tiles = COLOR_THEMES.map((name) => {
-    const tile = buildTile(name);
-    tile.addEventListener("click", () => colorTheme.set(name));
-    return tile;
-  });
-  const group = must<HTMLElement>("#color-theme-tiles", root);
-  group.setAttribute("role", "group");
-  group.setAttribute("aria-label", "Theme");
-  group.append(...tiles);
-  row.addEventListener("click", () => deps.openSettingsSubpage("color-theme"));
+): (root: HTMLElement) => void {
+  colorTheme.subscribe((picked) => document.documentElement.setAttribute("data-color-theme", picked));
 
-  colorTheme.subscribe((picked) => {
-    document.documentElement.setAttribute("data-color-theme", picked);
-    value.textContent = NAMES[picked];
-    tiles.forEach((tile, index) => {
-      tile.setAttribute("aria-pressed", String(COLOR_THEMES[index] === picked));
+  return (root) => {
+    const row = must<HTMLButtonElement>("#setting-color-theme", root);
+    const value = must<HTMLElement>("#setting-color-theme-value", root);
+    const tiles = COLOR_THEMES.map((name) => {
+      const tile = buildTile(name);
+      tile.addEventListener("click", () => colorTheme.set(name));
+      return tile;
     });
-  });
+    const group = must<HTMLElement>("#color-theme-tiles", root);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Theme");
+    group.append(...tiles);
+    row.addEventListener("click", () => deps.openSettingsSubpage("color-theme"));
+
+    colorTheme.subscribe((picked) => {
+      value.textContent = NAMES[picked];
+      tiles.forEach((tile, index) => {
+        tile.setAttribute("aria-pressed", String(COLOR_THEMES[index] === picked));
+      });
+    });
+  };
 }
 
 function bar(width: number | undefined, modifier?: string): HTMLElement {

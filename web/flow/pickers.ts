@@ -54,13 +54,19 @@ import {
   tableContentsLabel,
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
-import { countText, formatFrameRate } from "../lib/dom.ts";
+import { countText, el, formatFrameRate } from "../lib/dom.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
-import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
+import {
+  appendSelectOptions,
+  createConfigRow,
+  createNodeConfig,
+  createSelectControl,
+  fillPickSelect,
+} from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
 import { inlineImageFile } from "./modelImages.ts";
@@ -406,6 +412,21 @@ interface SpaceDropTarget {
   addDropArea(area: HTMLElement): void;
   // The chip menu's Clear: what the node forgets with its path.
   onClear(handler: () => void): void;
+}
+
+function pathPicker(target: SpaceDropTarget, ...fields: HTMLElement[]): PathPicker {
+  return { el: createNodeConfig(...fields, ...target.elements), target: target.elements[0] };
+}
+
+function classPicker(target: SpaceDropTarget): ClassPicker {
+  const [chip, detail] = target.elements;
+  return {
+    el: createNodeConfig(chip),
+    target: chip,
+    detail,
+    setDetail: target.setDetail,
+    setMissing: target.setMissing,
+  };
 }
 
 const MESSAGE_MS = 4000;
@@ -1053,8 +1074,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // computer: a run hands a clip on by reference, so it has to be a file the
   // host can read.
   function createVideoPicker(node: FlowNodeInstance): ClipPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
     const target = loaderTarget(node, "file", "Drag a clip from your space here");
     const clip = createResultClip("flow-node-video-result", deps.previewResult, deps.contextMenu, deps.viewContext);
     const stored = () => (typeof node.config.videoPath === "string" ? node.config.videoPath : "");
@@ -1120,8 +1139,17 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     // The clip's facts are on its hover bar, so the chip takes no stat line.
     const [chip] = target.elements;
-    wrap.append(chip, clip.el);
-    return { el: wrap, target: chip, dispose: clip.dispose };
+    return { el: createNodeConfig(chip, clip.el), target: chip, dispose: clip.dispose };
+  }
+
+  function loaderSelect(node: FlowNodeInstance, key: string, title: string) {
+    const { wrap, label } = createConfigRow(title);
+    const select = createSelectControl("", [], (value) => {
+      node.config[key] = value;
+      deps.persistGraph();
+    });
+    wrap.append(select);
+    return { wrap, label, select };
   }
 
   // A Load Row's "Select <column>" dropdown over its table's first column,
@@ -1137,23 +1165,11 @@ export function createPickers(deps: PickerDeps): Pickers {
     node: FlowNodeInstance,
     card?: { chip: SpaceDropTarget; renamed(label: string): void },
   ): LoaderSelect {
-    const selectField = document.createElement("div");
-    selectField.className = "flow-config-field";
-    const selectLabel = document.createElement("label");
-    selectLabel.className = "flow-config-label";
-    // "Select" alone until the loaded table's first column is known, then
-    // "Select <column>", a verb, since this label sits over the dropdown
-    // that does the picking rather than naming a value already picked.
-    selectLabel.textContent = "Select";
-    const select = createSelectControl("", [], (value) => {
-      node.config.selectedValue = value;
-      deps.persistGraph();
-    });
+    const { wrap, label, select } = loaderSelect(node, "selectedValue", "Select");
     select.disabled = true;
-    selectField.append(selectLabel, select);
     // The picked row's own display value is a real value by itself, unlike
     // tablePath, just a pointer to which table to read.
-    deps.bindExposeToggle(node, "selectedValue", "text", selectLabel, selectField);
+    deps.bindExposeToggle(node, "selectedValue", "text", label, wrap);
 
     // Re-reads the table at tablePath and refills the dropdown from its
     // first column. The editor's own read goes through the capability the
@@ -1166,7 +1182,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       // Every early return below leaves both labels at their generic
       // fallback rather than a stale column name from an earlier table.
       card?.renamed("selected");
-      selectLabel.textContent = "Select";
+      label.textContent = "Select";
       if (!path) return;
       const granted = await deps.ensureCapability({ type: "readFile", path }, consented);
       if (!granted) return;
@@ -1178,7 +1194,7 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (result.columns.length === 0 || result.rows.length === 0) return;
         const columnId = result.columns[0].id;
         card?.renamed(result.columns[0].label || "selected");
-        selectLabel.textContent = `Select ${result.columns[0].label || "row"}`;
+        label.textContent = `Select ${result.columns[0].label || "row"}`;
         const stored = typeof node.config.selectedValue === "string" ? node.config.selectedValue : "";
         const options = result.rows.map((row) => {
           const value = row.values[columnId] ?? "";
@@ -1198,16 +1214,13 @@ export function createPickers(deps: PickerDeps): Pickers {
     }
 
     void refresh();
-    return { el: selectField, target: select, refresh };
+    return { el: wrap, target: select, refresh };
   }
 
   // loadRow's card: its "Select <column>" dropdown, over a drag-only drop
   // target naming the table. `selectedLabelEl` is the "selected" output
   // port's label, already built by the caller.
   function createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): LoadRowPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "table", "Drag a Table from your space here");
     target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
     clearsTo(node, target, () => {
@@ -1242,8 +1255,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       })();
     });
 
-    wrap.append(rows.el, ...target.elements);
-    return { el: wrap, target: target.elements[0], pick: rows.target };
+    return { ...pathPicker(target, rows.el), pick: rows.target };
   }
 
   // loadRandomRow's config: the same table drop target, with an optional
@@ -1252,9 +1264,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // has no `integer` column; its "None (uniform)" first option keeps
   // weighting opt-in. `selectedLabelEl` gets loadRow's first-column rename.
   function createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "table", "Drag a Table from your space here");
     target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
     clearsTo(node, target, () => {
@@ -1262,19 +1271,10 @@ export function createPickers(deps: PickerDeps): Pickers {
       delete node.config.weightColumn;
     });
 
-    const weightField = document.createElement("div");
-    weightField.className = "flow-config-field";
-    weightField.hidden = true;
-    const weightLabel = document.createElement("label");
-    weightLabel.className = "flow-config-label";
-    weightLabel.textContent = "Weight column";
-    const weightSelect = createSelectControl("", [], (value) => {
-      node.config.weightColumn = value;
-      deps.persistGraph();
-    });
-    weightField.append(weightLabel, weightSelect);
     // Not exposable, like tablePath: a design-time schema choice, not a
     // per-run value an App mode user would pick.
+    const { wrap: weightField, select: weightSelect } = loaderSelect(node, "weightColumn", "Weight column");
+    weightField.hidden = true;
 
     function renamed(label: string): void {
       selectedLabelEl.textContent = label;
@@ -1347,8 +1347,7 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     void refresh();
 
-    wrap.append(weightField, ...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target, weightField);
   }
 
   // loadNote's config: the drag-only drop target, accepting only `.md` —
@@ -1356,9 +1355,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // return an applet or flow file's source (see flowNodes.ts's loadNote
   // entry). A table or image drop is pointed at its dedicated node.
   function createLoadNotePicker(node: FlowNodeInstance): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "markdown", "Drag a note from your space here");
     target.setPath(typeof node.config.notePath === "string" ? node.config.notePath : "");
     clearsTo(node, target, () => delete node.config.notePath);
@@ -1416,17 +1412,13 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     void refresh();
 
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // writeNote's and addToNote's config: loadNote's drop target, without its
   // read. Writing needs no look at what's there, and the drag isn't consent
   // to write: the run asks, naming the note, the first time it would.
   function createWriteNotePicker(node: FlowNodeInstance): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = createSpaceDropTarget("markdown", "Drag the note to write into here", deps);
     target.setPath(typeof node.config.notePath === "string" ? node.config.notePath : "");
     clearsTo(node, target, () => delete node.config.notePath);
@@ -1443,8 +1435,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       deps.persistGraph();
     });
 
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // The folder a Write Folder Note's notes or a Write Table's Tables go
@@ -1452,9 +1443,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // The drag isn't consent: one drag can't consent to a set of files, so the
   // run asks, naming the folder, the first time it would use it.
   function createFolderDropPicker(node: FlowNodeInstance, hint: string): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = createSpaceDropTarget("folder", hint, deps);
     target.setPath(typeof node.config.folderPath === "string" ? node.config.folderPath : "");
     clearsTo(node, target, () => delete node.config.folderPath);
@@ -1467,17 +1455,13 @@ export function createPickers(deps: PickerDeps): Pickers {
       deps.persistGraph();
     });
 
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // openToSide's config: any file in the space, by a drag. Opening one reads
   // nothing into the Flow, so the drag records no grant and there is no read
   // to describe it with.
   function createOpenToSidePicker(node: FlowNodeInstance): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = createSpaceDropTarget("file", "Drag the file to open here", deps);
     target.setPath(typeof node.config.documentPath === "string" ? node.config.documentPath : "");
     clearsTo(node, target, () => delete node.config.documentPath);
@@ -1494,16 +1478,13 @@ export function createPickers(deps: PickerDeps): Pickers {
       deps.persistGraph();
     });
 
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // An Applet node's file. A different Applet brings different ports, state
   // and outputs, so nothing of the last one's config is kept and the card is
   // rebuilt rather than patched.
   function createAppletPicker(node: FlowNodeInstance, onChosen: () => void): AppletPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
     const target = createSpaceDropTarget("applet", "Drag an Applet from your space here", deps);
     target.setPath(typeof node.config.appletPath === "string" ? node.config.appletPath : "");
     clearsTo(node, target, () => {
@@ -1520,8 +1501,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       deps.persistGraph();
       onChosen();
     });
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // makeObject's config: the Table whose columns it takes. A run never reads it.
@@ -1533,9 +1513,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // node, so a run never reads it. Another Table takes the recorded shape
   // with it, but never the folder or name, which are the node's own.
   function createTableShapePicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "table", "Drag a Table here for its columns");
     target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
     const forget = () => {
@@ -1560,9 +1537,8 @@ export function createPickers(deps: PickerDeps): Pickers {
       onChosen();
     });
 
-    wrap.append(...target.elements);
     return {
-      el: wrap,
+      el: createNodeConfig(...target.elements),
       describe: (columns, rows) => target.setDetail(tableContentsLabel(columns, rows)),
       setDetail: target.setDetail,
     };
@@ -1585,9 +1561,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // different columns, so what was typed for the last one's goes with it,
   // and the card is rebuilt rather than patched.
   function createTableColumnsPicker(node: FlowNodeInstance, emptyText: string, onChosen: () => void): AddRowPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "table", emptyText);
     target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
     clearsTo(node, target, () => {
@@ -1610,10 +1583,8 @@ export function createPickers(deps: PickerDeps): Pickers {
       onChosen();
     });
 
-    wrap.append(...target.elements);
     return {
-      el: wrap,
-      target: target.elements[0],
+      ...pathPicker(target),
       describe: (columns, rows) => target.setDetail(tableContentsLabel(columns, rows)),
       setDetail: target.setDetail,
       setMissing: target.setMissing,
@@ -1623,9 +1594,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // loadTableRows' config: the table drop target alone, its size as the stat
   // line. The whole table is the output, so there is no row to pick.
   function createLoadTableRowsPicker(node: FlowNodeInstance): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "table", "Drag a Table from your space here");
     target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
     clearsTo(node, target, () => delete node.config.tablePath);
@@ -1664,16 +1632,13 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     void refresh();
 
-    wrap.append(...target.elements);
-    return { el: wrap, target: target.elements[0] };
+    return pathPicker(target);
   }
 
   // loadClass's Class: the drop target alone, `chosen` once a drop is saved.
   // A drop asks for the grant rather than giving it: a Class holds an open
   // set of files, as a folder does, which one drag can't consent to.
   function createClassPicker(node: FlowNodeInstance, chosen: () => void): ClassPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
     const target = loaderTarget(node, "file", "Drag a Class from your space here");
     target.setPath(typeof node.config.classPath === "string" ? node.config.classPath : "");
     clearsTo(node, target, () => delete node.config.classPath);
@@ -1691,14 +1656,10 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (await deps.saveGraphNow()) chosen();
       })();
     });
-    const [chip, detail] = target.elements;
-    wrap.append(chip);
-    return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
+    return classPicker(target);
   }
 
   function createReferencePicker(node: FlowNodeInstance): ClassPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
     const source = referenceSource(node.config);
     const target = loaderTarget(
       node,
@@ -1726,9 +1687,7 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (saved) deps.remount(node.id);
       });
     });
-    const [chip, detail] = target.elements;
-    wrap.append(chip);
-    return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
+    return classPicker(target);
   }
 
   // A folder loader's "Selected …" dropdown of its folder's direct children
@@ -1742,18 +1701,9 @@ export function createPickers(deps: PickerDeps): Pickers {
   // would need its own gated read just to render.
   function createFolderSelect(node: FlowNodeInstance, chip?: SpaceDropTarget): LoaderSelect {
     const pick = FOLDER_PICKS[node.type];
-    const selectField = document.createElement("div");
-    selectField.className = "flow-config-field";
-    const selectLabel = document.createElement("label");
-    selectLabel.className = "flow-config-label";
-    selectLabel.textContent = `Selected ${pick.noun}`;
-    const select = createSelectControl("", [], (value) => {
-      node.config[pick.key] = value;
-      deps.persistGraph();
-    });
+    const { wrap, label, select } = loaderSelect(node, pick.key, `Selected ${pick.noun}`);
     select.disabled = true;
-    selectField.append(selectLabel, select);
-    deps.bindExposeToggle(node, pick.key, pick.portType, selectLabel, selectField);
+    deps.bindExposeToggle(node, pick.key, pick.portType, label, wrap);
 
     function refresh(): void {
       const folderPath = typeof node.config.folderPath === "string" ? node.config.folderPath : "";
@@ -1780,15 +1730,12 @@ export function createPickers(deps: PickerDeps): Pickers {
     }
 
     refresh();
-    return { el: selectField, target: select, refresh };
+    return { el: wrap, target: select, refresh };
   }
 
   // A folder loader's card: its "Selected …" dropdown, over a drop-only
   // folder.
   function createFolderPicker(node: FlowNodeInstance): PathPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
     const target = loaderTarget(node, "folder", "Drag a folder from your space here");
     target.setPath(typeof node.config.folderPath === "string" ? node.config.folderPath : "");
     const files = createFolderSelect(node, target);
@@ -1807,8 +1754,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       files.refresh();
     });
 
-    wrap.append(files.el, ...target.elements);
-    return { el: wrap, target: files.target };
+    return { el: createNodeConfig(files.el, ...target.elements), target: files.target };
   }
 
   // The keys a source's records will carry, read from the Table its executor
@@ -1904,24 +1850,18 @@ export function createPickers(deps: PickerDeps): Pickers {
   // chart's config: its type, then the x and y columns, each picked the way
   // Get Field picks a key, from the columns of the rows wired into it.
   function createChartPicker(node: FlowNodeInstance): ChartPicker {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config flow-chart-config";
-    const row = document.createElement("div");
-    row.className = "flow-chart-fields";
-    wrap.append(row);
+    const row = el("div", "flow-chart-fields");
+    const wrap = createNodeConfig(row);
+    wrap.classList.add("flow-chart-config");
     const save = (key: string, value: string) => {
       node.config[key] = value;
       deps.persistGraph();
     };
     const stored = (key: string) => (typeof node.config[key] === "string" ? (node.config[key] as string) : "");
     const field = (label: string, control: HTMLElement) => {
-      const el = document.createElement("div");
-      el.className = "flow-config-field";
-      const labelEl = document.createElement("label");
-      labelEl.className = "flow-config-label";
-      labelEl.textContent = label;
-      el.append(labelEl, control);
-      return el;
+      const { wrap } = createConfigRow(label);
+      wrap.append(control);
+      return wrap;
     };
 
     const typeSelect = createSelectControl(
@@ -1972,9 +1912,6 @@ export function createPickers(deps: PickerDeps): Pickers {
   // A wired folder hides only the target (`shows-result`): the result is the
   // run's, wherever it went.
   function createGenerationPicker(node: FlowNodeInstance): GenerationView {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config shows-result";
-
     const target = createSpaceDropTarget("folder", "Drag the folder for results here", deps);
     target.setPath(typeof node.config.outputFolderPath === "string" ? node.config.outputFolderPath : "");
     // The card keeps its last result: only the next run reads the folder.
@@ -2006,7 +1943,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     report.className = "flow-node-report nodrag";
     report.hidden = true;
 
-    wrap.append(...target.elements, clip?.el ?? picture, report);
+    const wrap = createNodeConfig(...target.elements, clip?.el ?? picture, report);
+    wrap.classList.add("shows-result");
     return {
       el: wrap,
       target: target.elements[0],

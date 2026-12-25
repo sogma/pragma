@@ -83,6 +83,7 @@ import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createSectionAction } from "../../lib/section.ts";
 import { createSectionStack } from "../../lib/sectionStack.ts";
+import { settingsGroup } from "../../lib/settingsParts.ts";
 import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
 import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
@@ -1474,29 +1475,14 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       },
     });
     const toggle = must<HTMLButtonElement>(".toggle-switch", switchRow);
-    const switchCard = document.createElement("div");
-    switchCard.className = "settings-card";
-    switchCard.append(switchRow);
-    const note = document.createElement("p");
-    note.className = "settings-group-note";
-    const top = document.createElement("div");
-    top.className = "settings-group";
-    top.append(switchCard, note);
-
-    const settingsHost = document.createElement("div");
-    settingsHost.className = "folder-context-settings";
-
-    const effectsTitle = document.createElement("h3");
-    effectsTitle.className = "section-label settings-group-title";
-    effectsTitle.textContent = "What a pragma context does";
-    const effectsCard = document.createElement("div");
-    effectsCard.className = "settings-card";
-    effectsCard.append(
-      ...CONTEXT_EFFECTS.map(({ glyph, title, text }) => contextEffect(effectGlyph(glyph), effectTitle(title), [text])),
+    const note = el("p", "settings-group-note");
+    const top = settingsGroup([switchRow], { note });
+    const settingsHost = el("div", "folder-context-settings");
+    const effects = settingsGroup(
+      CONTEXT_EFFECTS.map(({ glyph, title, text }) => contextEffect(effectGlyph(glyph), effectTitle(title), [text])),
+      { title: "What a pragma context does" },
     );
-    const effects = document.createElement("div");
-    effects.className = "settings-group folder-context-effects";
-    effects.append(effectsTitle, effectsCard);
+    effects.classList.add("folder-context-effects");
 
     const error = document.createElement("div");
     error.className = "inline-error";

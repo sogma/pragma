@@ -6,8 +6,9 @@ import { must } from "../../../web/lib/dom.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
 import type { InstalledFonts } from "../../../web/lib/fontPicker.ts";
 import type { Setting } from "../../../web/services/settings.ts";
-import { wireFonts } from "../../../web/view/fonts.ts";
+import { wireEditorFontSize, wireFonts } from "../../../web/view/fonts.ts";
 import { type FakeContextMenu, fakeContextMenu } from "../support/fakeContextMenu.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 const root = document.documentElement.style;
 
@@ -15,19 +16,11 @@ beforeEach(() => {
   document.body.replaceChildren();
   root.removeProperty("--font-interface");
   root.removeProperty("--font-text");
+  root.removeProperty("--editor-font-size");
   localStorage.clear();
 });
 
 afterEach(() => vi.unstubAllGlobals());
-
-function fakeFont(initial: string): Setting<string> {
-  const value = new Emitter<string>(initial);
-  return {
-    get: () => value.get(),
-    set: (next) => value.set(next),
-    subscribe: (listener) => value.subscribe(listener),
-  };
-}
 
 interface Wired {
   interfaceFont?: Setting<string>;
@@ -35,11 +28,10 @@ interface Wired {
   installed?: string[];
 }
 
-// Each row's slot sits in a card of its own page, as in index.html. Consolas
-// is the one installed font that is monospaced.
+// Consolas is the one installed font that is monospaced.
 function wire(options: Wired = {}) {
-  const interfaceFont = options.interfaceFont ?? fakeFont("sans-serif");
-  const editorFont = options.editorFont ?? fakeFont("sans-serif");
+  const interfaceFont = options.interfaceFont ?? new Emitter("sans-serif");
+  const editorFont = options.editorFont ?? new Emitter("sans-serif");
   const contextMenu = fakeContextMenu();
   const fonts: InstalledFonts = {
     list: async () => options.installed,
@@ -47,19 +39,18 @@ function wire(options: Wired = {}) {
     draws: (family) => ["Consolas", "Georgia"].includes(family),
     monospaced: (family) => family === "Consolas",
   };
-  const card = (slotId: string) => {
-    const element = document.createElement("div");
-    const slot = document.createElement("div");
-    slot.id = slotId;
-    slot.hidden = true;
-    element.append(slot);
-    document.body.append(element);
-    return element;
-  };
-  const appearance = card("setting-interface-font");
-  const editor = card("setting-editor-font");
-  wireFonts({ interfaceFont, editorFont, contextMenu, fonts });
-  return { interfaceFont, editorFont, contextMenu, appearance, editor };
+  const bind = wireFonts({ interfaceFont, editorFont, contextMenu, fonts });
+  return { interfaceFont, editorFont, contextMenu, bind };
+}
+
+function card(slotId: string) {
+  const element = document.createElement("div");
+  const slot = document.createElement("div");
+  slot.id = slotId;
+  slot.hidden = true;
+  element.append(slot);
+  document.body.append(element);
+  return element;
 }
 
 function fontRow(card: HTMLElement, resetLabel: string, contextMenu: FakeContextMenu) {
@@ -77,10 +68,48 @@ function fontRow(card: HTMLElement, resetLabel: string, contextMenu: FakeContext
 const textFont = () => root.getPropertyValue("--font-text");
 const interfaceFamily = () => root.getPropertyValue("--font-interface");
 
+it("applies both fonts before opening Settings and builds each picker with its latest value", () => {
+  const { bind, interfaceFont, editorFont } = wire();
+  interfaceFont.set("Georgia");
+  editorFont.set("Consolas");
+  expect(interfaceFamily()).toBe('"Georgia", var(--font-system)');
+  expect(textFont()).toBe('"Consolas", var(--font-system)');
+
+  const { panel } = settingsMarkup();
+  bind.editor(panel);
+  expect(panel.querySelector('[aria-label="Font: Consolas"]')).not.toBeNull();
+  expect(panel.querySelector("#setting-interface-font")).not.toBeNull();
+  bind.appearance(panel);
+  expect(panel.querySelector('[aria-label="Interface font: Georgia"]')).not.toBeNull();
+});
+
+it("sets the editor size before Settings opens and synchronizes the slider and reset on open", () => {
+  const size = new Emitter(18);
+  const bind = wireEditorFontSize(size);
+  const applied = () => root.getPropertyValue("--editor-font-size");
+  expect(applied()).toBe("18px");
+  size.set(20);
+  expect(applied()).toBe("20px");
+
+  const { panel } = settingsMarkup();
+  bind(panel);
+  const slider = must<HTMLInputElement>("#setting-editor-font-size", panel);
+  const value = must("#setting-editor-font-size-value", panel);
+  const reset = must<HTMLButtonElement>("#setting-editor-font-size-reset", panel);
+  expect([slider.value, value.textContent, reset.style.visibility]).toEqual(["20", "20px", ""]);
+  slider.value = "22";
+  slider.dispatchEvent(new Event("input"));
+  expect([size.get(), applied(), value.textContent]).toEqual([22, "22px", "22px"]);
+  reset.click();
+  expect([size.get(), applied(), slider.value, reset.style.visibility]).toEqual([16, "16px", "16", "hidden"]);
+});
+
 describe("the Editor's Font", () => {
   function open(initial: string, installed?: string[]) {
-    const wired = wire({ editorFont: fakeFont(initial), installed });
-    return { ...wired, ...fontRow(wired.editor, "Reset font to default", wired.contextMenu) };
+    const wired = wire({ editorFont: new Emitter(initial), installed });
+    const editor = card("setting-editor-font");
+    wired.bind.editor(editor);
+    return { ...wired, editor, ...fontRow(editor, "Reset font to default", wired.contextMenu) };
   }
 
   it("sets a note's text in a system font's own stack, or an installed one's over the system's", () => {
@@ -147,8 +176,10 @@ describe("the Editor's Font", () => {
 
 describe("Appearance's Interface font", () => {
   function open(initial: string, installed?: string[]) {
-    const wired = wire({ interfaceFont: fakeFont(initial), installed });
-    return { ...wired, ...fontRow(wired.appearance, "Reset interface font to default", wired.contextMenu) };
+    const wired = wire({ interfaceFont: new Emitter(initial), installed });
+    const appearance = card("setting-interface-font");
+    wired.bind.appearance(appearance);
+    return { ...wired, appearance, ...fontRow(appearance, "Reset interface font to default", wired.contextMenu) };
   }
 
   it("takes the slot's place as an Interface font row that says what it covers", () => {
@@ -177,7 +208,7 @@ describe("Appearance's Interface font", () => {
   });
 
   it("leaves a note's font alone, the Editor's picks falling back to the system's", () => {
-    const wired = wire({ interfaceFont: fakeFont("Georgia"), editorFont: fakeFont("sans-serif") });
+    const wired = wire({ interfaceFont: new Emitter("Georgia"), editorFont: new Emitter("sans-serif") });
     expect(textFont()).toBe("var(--font-system)");
     wired.interfaceFont.set("monospace");
     expect(textFont()).toBe("var(--font-system)");

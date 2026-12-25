@@ -25,17 +25,9 @@ export function stepZoom(percent: number, by: number): number {
   return ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, Math.max(0, from + by))] ?? 100;
 }
 
-export function wireZoom(deps: ZoomDeps): void {
+export function wireZoom(deps: ZoomDeps): (root: HTMLElement) => void {
   const { zoom, bridge } = deps;
-  if (!bridge) return;
-  must<HTMLElement>("#setting-zoom-row").replaceWith(
-    zoomSettingRow({
-      title: "Zoom",
-      description: "Size of everything in the window.",
-      setting: zoom,
-      contextMenu: deps.contextMenu,
-    }),
-  );
+  if (!bridge) return () => {};
   zoom.subscribe((percent) => bridge.setZoomFactor(percent / 100));
 
   deps.commands.register({ id: "window.zoomIn", label: "Zoom In", run: () => zoom.set(stepZoom(zoom.get(), 1)) });
@@ -52,4 +44,15 @@ export function wireZoom(deps: ZoomDeps): void {
     { command: "window.zoomOut" },
     { command: "window.zoomReset" },
   ]);
+
+  return (root) => {
+    must<HTMLElement>("#setting-zoom-row", root).replaceWith(
+      zoomSettingRow({
+        title: "Zoom",
+        description: "Size of everything in the window.",
+        setting: zoom,
+        contextMenu: deps.contextMenu,
+      }),
+    );
+  };
 }

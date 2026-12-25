@@ -4,6 +4,7 @@ import { must } from "../../../web/lib/dom.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { ContextMenuService, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { wireSpellcheckPanel } from "../../../web/view/spellcheckPanel.ts";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
@@ -19,31 +20,8 @@ interface Desktop {
   available?: string[];
 }
 
-// Settings → Editor's spellcheck rows and their subpages as web/index.html has them.
 function setup(desktop: Desktop | undefined) {
-  const root = document.createElement("div");
-  root.innerHTML = `
-    <section class="settings-category" data-settings-category="editor">
-      <div class="settings-card">
-        <button id="setting-spellcheck-languages" type="button" class="list-item settings-open-row" hidden>Spellcheck languages</button>
-        <div id="setting-spellcheck-languages-mac" class="field-row" hidden>macOS detects the language as you type.</div>
-        <button id="setting-added-words" type="button" class="list-item settings-open-row" hidden>Custom dictionary</button>
-      </div>
-    </section>
-    <section class="settings-subpage" data-settings-subpage="added-words" data-settings-parent="editor" hidden>
-      <div class="settings-subpage-head"><button type="button" class="settings-subpage-back">Editor</button></div>
-      <div class="settings-card">
-        <div id="added-words-list" class="settings-card-list"></div>
-        <p id="added-words-empty" class="settings-intro" hidden>No added words.</p>
-      </div>
-    </section>
-    <section class="settings-subpage" data-settings-subpage="spellcheck-languages" data-settings-parent="editor" hidden>
-      <div class="settings-subpage-head"><button type="button" class="settings-subpage-back">Editor</button></div>
-      <div class="settings-card">
-        <div id="spellcheck-language-list" class="settings-card-list"></div>
-        <button id="spellcheck-language-add" type="button" class="list-item settings-add-row">Add language</button>
-      </div>
-    </section>`;
+  const root = settingsPage("editor");
   document.body.replaceChildren(root);
   const words = [...(desktop?.words ?? [])];
   let chosen = [...(desktop?.chosen ?? ["en-US"])];

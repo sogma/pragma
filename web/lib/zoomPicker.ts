@@ -3,7 +3,9 @@
 // PDF's as the ⋮ menu's Zoom, its name and its steps alike everywhere.
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { ZoomSetting } from "../services/settings.ts";
+import { el } from "./dom.ts";
 import { wireChoicePicker } from "./picker.ts";
+import { fieldRow } from "./settingsParts.ts";
 
 function zoomLabel(percent: number): string {
   return `${percent}%`;
@@ -18,17 +20,7 @@ export interface ZoomRow {
 
 /** A Settings row: its name and what it does, and a picker for `setting`. */
 export function zoomSettingRow(options: ZoomRow): HTMLDivElement {
-  const title = document.createElement("div");
-  title.className = "field-row-title";
-  title.textContent = options.title;
-  const description = document.createElement("div");
-  description.className = "field-row-description";
-  description.textContent = options.description;
-  const text = document.createElement("div");
-  text.className = "field-row-text";
-  text.append(title, description);
-  const button = document.createElement("button");
-  button.className = "form-input settings-select";
+  const button = el("button", "form-input settings-select");
   const choices = options.setting.levels.map((percent) => ({ value: String(percent), label: zoomLabel(percent) }));
   const picker = wireChoicePicker(button, choices, {
     role: options.title,
@@ -37,10 +29,7 @@ export function zoomSettingRow(options: ZoomRow): HTMLDivElement {
     pick: (value) => options.setting.set(Number(value)),
   });
   options.setting.subscribe((percent) => picker.show(String(percent)));
-  const row = document.createElement("div");
-  row.className = "field-row";
-  row.append(text, button);
-  return row;
+  return fieldRow(options.title, options.description, button);
 }
 
 /** The ⋮ menu's Zoom, wherever a format or a pane offers one: `rows` are its

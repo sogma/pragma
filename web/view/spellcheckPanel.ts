@@ -2,8 +2,9 @@
 // dictionaries a word is checked against, and Custom dictionary, the words
 // the text menu's Add to Dictionary put there, each with Remove. Only the
 // desktop app shows them; a browser keeps both out of a page's reach.
-import { buildRemoveButton, must } from "../lib/dom.ts";
+import { buildRemoveButton, el, must } from "../lib/dom.ts";
 import { togglePickerMenu } from "../lib/picker.ts";
+import { settingsListMeta } from "../lib/settingsParts.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 
 export interface SpellcheckPanelDeps {
@@ -30,21 +31,8 @@ function focusAfterRemoval(list: HTMLElement, index: number, fallback: HTMLEleme
 }
 
 function textRow(name: string, sub?: string): HTMLElement {
-  const label = document.createElement("span");
-  label.className = "settings-row-name";
-  label.textContent = name;
-  const meta = document.createElement("span");
-  meta.className = "settings-list-row-meta";
-  meta.append(label);
-  if (sub !== undefined) {
-    const detail = document.createElement("span");
-    detail.className = "settings-row-sub";
-    detail.textContent = sub;
-    meta.append(detail);
-  }
-  const row = document.createElement("div");
-  row.className = "settings-list-row";
-  row.append(meta);
+  const row = el("div", "settings-list-row");
+  row.append(settingsListMeta(name, sub));
   return row;
 }
 

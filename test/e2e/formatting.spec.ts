@@ -353,7 +353,11 @@ test("keeps a note's syntax hidden at the caret, as Hide format syntax does by d
     ((await (await request.get(`/api/file?path=${name}`)).json()) as { content: string }).content;
 
   await page.goto("/");
+  await expect(page.locator(".editor-tab").first()).toBeVisible();
+  await page.locator("#rail-settings").click();
+  await page.locator("#settings-nav").getByRole("button", { name: "Editor", exact: true }).click();
   await expect(page.locator("#setting-hide-format-syntax")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await (await treeRow(page, name)).click();
   const prose = page.locator(".editor-cm .cm-line", { hasText: "See" });
   await prose.click();

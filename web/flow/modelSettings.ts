@@ -15,7 +15,7 @@ import type { FlowNodeInstance } from "../../src/protocol/types.ts";
 import { isTaskModes, modeConflict, taskMode, type WiredInputs } from "../../src/protocol/videoModes.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
-import { formLabel } from "./controls.ts";
+import { createTrashButton, formLabel } from "./controls.ts";
 import { createFoldLine } from "./foldLine.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 
@@ -167,13 +167,7 @@ export function createModelSettings(node: FlowNodeInstance, deps: ModelSettingsD
     const text = document.createElement("span");
     text.className = "flow-model-setting-unused-value";
     text.textContent = `${value} · not taken by this model`;
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "icon-button flow-remove-variable-button nodrag";
-    remove.setAttribute("aria-label", `Remove ${formLabel(name)}`);
-    const icon = document.createElement("span");
-    icon.className = "flow-remove-variable-icon";
-    remove.appendChild(icon);
+    const remove = createTrashButton(`Remove ${formLabel(name)}`);
     remove.addEventListener("click", () => save(name, undefined));
     el.append(text, remove);
     return el;

@@ -5,6 +5,7 @@
 import type { SpaceGraphResponse } from "../../src/protocol/api.ts";
 import { fetchSpaceGraph, isCarriedTab, type Tab, tabPath } from "../core/apiClient.ts";
 import { linkedEntry } from "../core/paths.ts";
+import { el, iconButton } from "../lib/dom.ts";
 import { bindFrameStats } from "../lib/frameStats.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { createSwitch } from "../lib/toggleRow.ts";
@@ -60,23 +61,15 @@ export interface GraphTabDeps {
 }
 
 export function createGraphTab(deps: GraphTabDeps): InspectorTab {
-  const panel = document.createElement("div");
-  panel.className = "graph-panel";
-  const host = document.createElement("div");
-  host.className = "graph-host";
-  const status = document.createElement("div");
-  status.className = "inspector-empty graph-status";
-  const optionsButton = document.createElement("button");
-  optionsButton.type = "button";
-  optionsButton.className = "icon-button graph-options-button";
-  optionsButton.setAttribute("aria-label", "Show options");
+  const panel = el("div", "graph-panel");
+  const host = el("div", "graph-host");
+  const status = el("div", "inspector-empty graph-status");
+  const optionsButton = iconButton("graph-options-button", "Show options");
   optionsButton.setAttribute("aria-expanded", "false");
-  optionsButton.append(Object.assign(document.createElement("span"), { className: "more-icon" }));
-  const options = document.createElement("div");
-  options.className = "popover graph-options";
+  optionsButton.append(el("span", "more-icon"));
+  const options = el("div", "popover graph-options");
   options.hidden = true;
-  const stats = document.createElement("div");
-  stats.className = "stat-box graph-stat";
+  const stats = el("div", "stat-box graph-stat");
   host.append(status, stats);
   bindFrameStats(stats, showStats);
   panel.append(host, optionsButton, options);
@@ -101,8 +94,7 @@ export function createGraphTab(deps: GraphTabDeps): InspectorTab {
 
   // ---- Colours, read from the theme's tokens ----
 
-  const probe = document.createElement("span");
-  probe.className = "graph-probe";
+  const probe = el("span", "graph-probe");
   panel.append(probe);
   const colorOf = (css: string): number => {
     probe.style.color = css;
@@ -212,14 +204,13 @@ export function createGraphTab(deps: GraphTabDeps): InspectorTab {
   }
 
   function toggle(label: string, on: boolean, set: (value: boolean) => void): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "graph-option";
-    row.append(Object.assign(document.createElement("span"), { textContent: label }), createSwitch(label, on, set));
+    const row = el("div", "graph-option");
+    row.append(el("span", undefined, label), createSwitch(label, on, set));
     return row;
   }
 
   options.append(
-    Object.assign(document.createElement("h3"), { className: "section-label graph-option-title", textContent: "Show" }),
+    el("h3", "section-label graph-option-title", "Show"),
     ...EDGE_GROUPS.map((group) =>
       toggle(group.label, show.edges.includes(group.key), (value) =>
         change({

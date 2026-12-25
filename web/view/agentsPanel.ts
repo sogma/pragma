@@ -8,6 +8,7 @@ import {
 } from "../../src/protocol/agentSetup.ts";
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.ts";
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
+import { createDialogDetails, dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { buildOpenRow, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
@@ -46,12 +47,6 @@ const agents = {
   },
 };
 
-function button(label: string, style = "btn") {
-  const button = el("button", style, label);
-  button.type = "button";
-  return button;
-}
-
 function checkResult(result: AgentSetupResult) {
   if (result.phase === "failed") throw new Error(result.message || "Setup failed. Try again.");
 }
@@ -65,8 +60,7 @@ function setupMessage(result: AgentSetupResult, agent: SetupAgent) {
 
 function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus) {
   const details = el("details", "agent-technical-details");
-  const facts = el("dl", "dialog-details");
-  const add = (term: string, value: string) => facts.append(el("dt", "", term), el("dd", "", value));
+  const { element: facts, add } = createDialogDetails();
   add("Protocol", "Agent Client Protocol (ACP)");
   if (executable) add("Program", executable);
   if (state !== "managed") {
@@ -139,10 +133,9 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
     );
   const code = el("code", "agent-device-code");
   code.hidden = true;
-  const actions = el("div", "dialog-actions");
-  const cancel = button("Cancel", "btn btn-large");
-  const proceed = button("Trust and connect", "btn btn-large primary dialog-primary danger");
-  actions.append(cancel, proceed);
+  const cancel = dialogButton("Cancel");
+  const proceed = dialogButton("Trust and connect", { primary: true, danger: true });
+  const actions = dialogActions(cancel, proceed);
   body.append(technicalDetails(agent, settings.agents[agent]), actions);
   const handle = deps.dialog().open({
     title: `Connect ${name}?`,
@@ -255,7 +248,8 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   const search = must<HTMLInputElement>("#agent-model-search", models);
   const pills = must<HTMLElement>("#agent-models-list", models);
   const message = createSettingsMessage(must("#agents-status", page));
-  const retry = button("Try again");
+  const retry = el("button", "btn", "Try again");
+  retry.type = "button";
   const checkLabel = check.textContent;
   let current: AgentSettings | undefined;
   let selected: SetupAgent | undefined;

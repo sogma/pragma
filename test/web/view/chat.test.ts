@@ -163,7 +163,7 @@ const fixed = { models: [], fixed: true as const };
 const startedWithFlags = { "claude-code": fixed, "claude-subscription": fixed, codex: fixed };
 
 function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { textDefault?: Emitter<string> } = {}) {
-  const { thread: panel, models } = chatMarkup();
+  const { thread: panel } = chatMarkup();
   const host = document.createElement("div");
   host.id = "pane-host";
   document.body.replaceChildren(panel, host);
@@ -229,7 +229,6 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { t
         agentModels: deps.agentModels ?? new Emitter(undefined),
         agentSpace: new Emitter("one"),
       },
-      settingsModels: models,
       chatComposer: document.getElementById("chat-form") as HTMLFormElement,
       settings: { chatMode: new Emitter(mode), chatImageModel: new Emitter("") },
       contextMenu: deps.contextMenu,

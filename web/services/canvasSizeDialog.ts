@@ -8,6 +8,7 @@ import type { SizeGroup, SizePreset } from "../../src/protocol/sizePresets.ts";
 import type { EntryIcon } from "../core/paths.ts";
 import { onPresetsChanged } from "../core/presets.ts";
 import { MAX_CANVAS_PPI, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE } from "../lib/canvasSides.ts";
+import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { DialogService } from "./dialog.ts";
@@ -353,15 +354,13 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     error,
   );
 
-  const actions = el("div", "dialog-actions size-dialog-actions");
   const manage = el("button", "size-dialog-manage");
   manage.type = "button";
   manage.append(el("span", "size-dialog-manage-icon"), "Manage Presets");
-  const cancel = el("button", "btn btn-large", "Cancel");
-  cancel.type = "button";
-  const primary = el("button", "btn btn-large primary dialog-primary");
-  primary.type = "button";
-  actions.append(manage, el("span", "size-dialog-spacer"), cancel, primary);
+  const cancel = dialogButton("Cancel");
+  const primary = dialogButton("", { primary: true });
+  const actions = dialogActions(manage, el("span", "size-dialog-spacer"), cancel, primary);
+  actions.classList.add("size-dialog-actions");
   content.append(body, actions);
 
   function infiniteNote(): string {

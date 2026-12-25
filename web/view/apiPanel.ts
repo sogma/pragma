@@ -13,8 +13,10 @@ import {
   postDeleteApiToken,
 } from "../core/apiClient.ts";
 import { dateLabel } from "../lib/dateText.ts";
+import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { buildRevokeButton, el } from "../lib/dom.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
+import { settingsListMeta } from "../lib/settingsParts.ts";
 import type { DialogService } from "../services/dialog.ts";
 
 export interface ApiPanelDeps {
@@ -38,13 +40,9 @@ export function wireApiPanel(root: HTMLElement, deps: ApiPanelDeps): () => void 
     const value = el("code", "api-token-value", secret);
     const warning = el("div", "inline-warning", "Copy it now. This is the one time it can be shown.");
 
-    const actions = el("div", "dialog-actions");
-    const copy = el("button", "btn btn-large", "Copy");
-    copy.type = "button";
-    const done = el("button", "btn btn-large primary dialog-primary", "Done");
-    done.type = "button";
-    actions.append(copy, done);
-    body.append(value, warning, actions);
+    const copy = dialogButton("Copy");
+    const done = dialogButton("Done", { primary: true });
+    body.append(value, warning, dialogActions(copy, done));
 
     const handle = deps.dialog.open({
       title: `Token for ${label}`,
@@ -127,14 +125,9 @@ export function wireApiPanel(root: HTMLElement, deps: ApiPanelDeps): () => void 
     list.replaceChildren();
     for (const token of tokens) {
       const row = el("div", "settings-list-row");
-      const meta = el("div", "settings-list-row-meta");
-      meta.append(
-        el("div", "settings-row-name", token.label),
-        el(
-          "div",
-          "settings-row-sub",
-          `Space: ${token.spaceLabel} · ${token.access === "read-write" ? "Read-write" : "Read-only"} · created ${dateLabel(token.createdAt)}`,
-        ),
+      const meta = settingsListMeta(
+        token.label,
+        `Space: ${token.spaceLabel} · ${token.access === "read-write" ? "Read-write" : "Read-only"} · created ${dateLabel(token.createdAt)}`,
       );
       const revoke = buildRevokeButton(token.label, async () => {
         if (!(await confirmRevoke(token.label))) return;

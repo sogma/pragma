@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { must } from "../../../web/lib/dom.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
-import type { Setting, Theme } from "../../../web/services/settings.ts";
+import type { Theme } from "../../../web/services/settings.ts";
 import { wireThemeControl } from "../../../web/view/theme.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   document.documentElement.removeAttribute("data-theme");
 });
 
-function setup(pick: Theme, systemDark: boolean, bridge?: { setNativeTheme: (theme: Theme) => Promise<void> }) {
+function start(pick: Theme, systemDark: boolean, bridge?: { setNativeTheme: (theme: Theme) => Promise<void> }) {
   const listeners: (() => void)[] = [];
   const query = {
     matches: systemDark,
@@ -23,26 +25,45 @@ function setup(pick: Theme, systemDark: boolean, bridge?: { setNativeTheme: (the
     for (const listener of listeners) listener();
   };
 
-  const button = document.createElement("button");
-  const stored = new Emitter<Theme>(pick);
-  const theme: Setting<Theme> = {
-    get: () => stored.get(),
-    set: (value) => stored.set(value),
-    subscribe: (listener) => stored.subscribe(listener),
-  };
+  const theme = new Emitter<Theme>(pick);
   const contextMenu = fakeContextMenu();
-  wireThemeControl(button, theme, contextMenu, bridge);
+  const bind = wireThemeControl(theme, contextMenu, bridge);
   const shown = () => document.documentElement.getAttribute("data-theme");
+  return { theme, contextMenu, bind, shown, matchMedia, switchSystem };
+}
+
+function setup(...args: Parameters<typeof start>) {
+  const wired = start(...args);
+  const { panel } = settingsMarkup();
+  wired.bind(panel);
+  const button = must<HTMLButtonElement>("#setting-theme", panel);
   // What the picker names, and the row its menu checks.
   const named = () => button.querySelector(".picker-choice.current")?.textContent;
   const choose = (label: string) => {
     button.click();
-    contextMenu.pick(label);
+    wired.contextMenu.pick(label);
   };
-  return { button, theme, matchMedia, switchSystem, shown, named, choose, contextMenu };
+  return { ...wired, button, named, choose };
 }
 
 describe("wireThemeControl", () => {
+  it("follows the OS and preference before Appearance opens, then shows the latest pick", () => {
+    const bridge = { setNativeTheme: vi.fn(async (_theme: Theme) => {}) };
+    const { bind, theme, switchSystem, shown } = start("system", true, bridge);
+    expect(shown()).toBe("dark");
+    switchSystem(false);
+    expect(shown()).toBe("light");
+    theme.set("dark");
+    expect(shown()).toBe("dark");
+    expect(bridge.setNativeTheme).toHaveBeenLastCalledWith("dark");
+    bridge.setNativeTheme.mockClear();
+
+    const { panel } = settingsMarkup();
+    bind(panel);
+    expect(must("#setting-theme", panel).getAttribute("aria-label")).toBe("Color scheme: Dark");
+    expect(bridge.setNativeTheme).not.toHaveBeenCalled();
+  });
+
   it("resolves System Default to the OS's mode and follows the OS as it switches", () => {
     const { button, matchMedia, switchSystem, shown, named } = setup("system", true);
     expect(matchMedia).toHaveBeenCalledWith("(prefers-color-scheme: dark)");

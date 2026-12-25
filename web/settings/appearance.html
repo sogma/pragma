@@ -1,0 +1,34 @@
+<section class="settings-category" data-settings-category="appearance" hidden>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Color scheme</div>
+          <div class="field-row-description">Color scheme for the app.</div>
+        </div>
+        <button id="setting-theme" type="button" class="form-input settings-select"></button>
+      </div>
+      <button id="setting-color-theme" type="button" class="list-item settings-open-row">
+        <span class="settings-list-row-meta">
+          <span class="settings-row-name">Theme</span>
+          <span class="settings-row-sub">Colors for Light and Dark.</span>
+        </span>
+        <span id="setting-color-theme-value" class="settings-open-row-value"></span>
+        <span class="settings-open-row-chevron" aria-hidden="true"></span>
+      </button>
+      <div id="setting-interface-font" hidden></div>
+      <div id="setting-zoom-row" hidden></div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Rail</h3>
+    <div id="setting-rail-apps" class="settings-card"></div>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="color-theme" data-settings-parent="appearance" hidden>
+  <h3 data-back="Appearance">Theme</h3>
+  <div class="theme-tiles-group">
+    <div id="color-theme-tiles" class="theme-tiles"></div>
+    <p class="settings-group-note">A theme sets colors for both Light and Dark. Color scheme picks which one you see.</p>
+  </div>
+</section>

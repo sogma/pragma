@@ -17,7 +17,7 @@ const failed = (fallback: string) => (error: unknown) =>
 
 // The switches apply across spaces. Clearing the generation log affects
 // only the open space.
-export function createAiSettings(root: HTMLElement, dialog: () => Pick<DialogService, "confirm">) {
+export function createAiSettings(dialog: () => Pick<DialogService, "confirm">) {
   const promptSuggestions = createServerSetting({
     initial: true,
     fetch: async () => (await fetchChatSettings()).promptSuggestions,
@@ -26,29 +26,37 @@ export function createAiSettings(root: HTMLElement, dialog: () => Pick<DialogSer
   });
   // Chat needs the saved preference even when the user never opens Settings.
   void promptSuggestions.refresh();
-  const userSkills = createServerSetting({
-    initial: false,
-    fetch: async () => (await fetchSkillSettings()).userSkills,
-    save: postSkillSettings,
-    onSaveFailed: failed("Couldn't save the skills setting"),
-  });
-  const keepGenerationLog = createServerSetting({
-    initial: true,
-    fetch: async () => (await fetchGenerationLogSettings()).keepGenerationLog,
-    save: postGenerationLogSettings,
-    onSaveFailed: failed("Couldn't save the generation log setting"),
-  });
-  bindToggle(must<HTMLButtonElement>("#setting-prompt-suggestions", root), promptSuggestions);
-  bindToggle(must<HTMLButtonElement>("#setting-user-skills", root), userSkills);
-  bindToggle(must<HTMLButtonElement>("#setting-keep-generation-log", root), keepGenerationLog);
-  must<HTMLButtonElement>("#setting-clear-generation-log", root).addEventListener("click", async () => {
-    const confirmed = await dialog().confirm({
-      title: "Clear log",
-      message: "Everything the generation log keeps for this space is deleted. Your files stay as they are.",
-      confirmLabel: "Clear",
-      danger: true,
-    });
-    if (confirmed) await postClearGenerationLog().catch(failed("Couldn't clear the generation log"));
-  });
-  return { promptSuggestions, userSkills, keepGenerationLog };
+  return {
+    promptSuggestions,
+    bindModels(root: HTMLElement) {
+      const keepGenerationLog = createServerSetting({
+        initial: true,
+        fetch: async () => (await fetchGenerationLogSettings()).keepGenerationLog,
+        save: postGenerationLogSettings,
+        onSaveFailed: failed("Couldn't save the generation log setting"),
+      });
+      bindToggle(must<HTMLButtonElement>("#setting-prompt-suggestions", root), promptSuggestions);
+      bindToggle(must<HTMLButtonElement>("#setting-keep-generation-log", root), keepGenerationLog);
+      must<HTMLButtonElement>("#setting-clear-generation-log", root).addEventListener("click", async () => {
+        const confirmed = await dialog().confirm({
+          title: "Clear log",
+          message: "Everything the generation log keeps for this space is deleted. Your files stay as they are.",
+          confirmLabel: "Clear",
+          danger: true,
+        });
+        if (confirmed) await postClearGenerationLog().catch(failed("Couldn't clear the generation log"));
+      });
+      return keepGenerationLog.refresh;
+    },
+    bindTools(root: HTMLElement) {
+      const userSkills = createServerSetting({
+        initial: false,
+        fetch: async () => (await fetchSkillSettings()).userSkills,
+        save: postSkillSettings,
+        onSaveFailed: failed("Couldn't save the skills setting"),
+      });
+      bindToggle(must<HTMLButtonElement>("#setting-user-skills", root), userSkills);
+      return userSkills.refresh;
+    },
+  };
 }

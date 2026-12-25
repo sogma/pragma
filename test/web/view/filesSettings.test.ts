@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", () => ({
   fetchFileTypeSettings: vi.fn(async () => ({ showAllFileTypes: false })),
@@ -17,31 +18,10 @@ const api = await import("../../../web/core/apiClient.ts");
 const { bindToggle } = await import("../../../web/lib/toggleRow.ts");
 const { createFilesSettings } = await import("../../../web/view/filesSettings.ts");
 
-// The page's controls, as Settings → Files holds them.
-function page(): HTMLElement {
-  const root = document.createElement("div");
-  for (const id of [
-    "setting-show-extensions",
-    "setting-show-all-file-types",
-    "setting-move-to-trash",
-    "setting-keep-history",
-    "setting-clear-history",
-    "setting-clear-thumbnails",
-  ]) {
-    const button = document.createElement("button");
-    button.id = id;
-    root.append(button);
-  }
-  const usage = document.createElement("div");
-  usage.id = "setting-thumbnails-usage";
-  root.append(usage);
-  return root;
-}
-
 function bound(confirmed: boolean) {
   const confirm = vi.fn(async () => confirmed);
   const files = createFilesSettings({ alert: vi.fn(), bindToggle, dialog: () => ({ confirm }) });
-  const root = page();
+  const root = settingsPage("files");
   files.bind(root, {
     showExtensions: { get: () => false, set: vi.fn(), subscribe: () => () => undefined },
     onNamesChanged: vi.fn(),

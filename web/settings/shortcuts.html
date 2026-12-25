@@ -1,0 +1,34 @@
+<section class="settings-category" data-settings-category="shortcuts" hidden>
+  <p class="settings-intro">The commands in the command palette, and the keys that run them.</p>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="setting-menu-hints" data-checked>
+        <div class="field-row-title">Show hints in menus</div>
+        <div class="field-row-description">Rest on a menu item to see the click or key that does the same.</div>
+      </div>
+    </div>
+  </div>
+  <div class="shortcuts-search">
+    <input
+      id="shortcuts-filter"
+      class="form-input settings-input shortcuts-filter"
+      type="text"
+      placeholder="Search commands"
+      aria-label="Search commands"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <button
+      id="shortcuts-by-key"
+      type="button"
+      class="icon-button shortcuts-by-key"
+      aria-label="Search by pressing a shortcut"
+      aria-pressed="false"
+    >
+      <span class="shortcuts-by-key-icon"></span>
+    </button>
+  </div>
+  <div class="settings-group">
+    <div id="shortcuts-list" class="settings-card"></div>
+  </div>
+</section>

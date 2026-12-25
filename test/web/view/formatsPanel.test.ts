@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { must } from "../../../web/lib/dom.ts";
 import { createFormats, type FormatSettings, type TextFormat } from "../../../web/services/formats.ts";
 import { wireFormatsPanel } from "../../../web/view/formatsPanel.ts";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
 function format(settings?: FormatSettings): TextFormat {
   return { extensions: () => [], links: () => ({ found: [], missing: [] }), embedsImages: false, settings };
@@ -15,23 +16,14 @@ function page(text: string): HTMLElement {
   return element;
 }
 
-// Settings → Editor's Formats group as web/index.html has it, inside the body
-// the subpages are mounted in.
 function setup(register: (formats: ReturnType<typeof createFormats>) => void) {
-  const root = document.createElement("div");
-  root.innerHTML = `
-    <section class="settings-category" data-settings-category="editor">
-      <div class="settings-group">
-        <h3 class="settings-group-title">Formats</h3>
-        <div class="settings-card"><div id="settings-format-list" class="settings-card-list"></div></div>
-      </div>
-    </section>`;
+  const root = settingsPage("editor");
   document.body.replaceChildren(root);
   const formats = createFormats();
   register(formats);
   const openSettingsSubpage = vi.fn();
   wireFormatsPanel(root, { formats, openSettingsSubpage });
-  return { root, openSettingsSubpage, group: must<HTMLElement>(".settings-group", root) };
+  return { root, openSettingsSubpage, group: must<HTMLElement>(".settings-group:has(#settings-format-list)", root) };
 }
 
 describe("wireFormatsPanel", () => {
@@ -62,8 +54,7 @@ describe("wireFormatsPanel", () => {
   });
 
   it("lists a page given for a view that is no format's after the formats' own", () => {
-    const root = document.createElement("div");
-    root.innerHTML = `<div class="settings-group"><div id="settings-format-list"></div></div>`;
+    const root = settingsPage("editor");
     const formats = createFormats();
     formats.register("screenplay", format({ label: "Screenplay", detail: "Fountain", page: () => page("Font") }));
     const openSettingsSubpage = vi.fn();

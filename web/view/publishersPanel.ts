@@ -8,6 +8,7 @@ import {
 import { buildOpenRow, must, replaceRows } from "../lib/dom.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
+import { settingsListMeta } from "../lib/settingsParts.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -21,9 +22,6 @@ export interface PublishersPanelDeps {
   // the category's show hook, which is what refreshes the list — so a save
   // never has to reload it on its own.
   closeSettingsSubpage: () => void;
-  // A getter, not the service: this panel is wired while Settings' markup is
-  // built, which is before the dialog service exists, and nothing here needs
-  // it until Remove is clicked.
   dialog(): DialogService;
   contextMenu: ContextMenuService;
 }
@@ -247,12 +245,6 @@ export function wirePublishersPanel(root: HTMLElement, deps: PublishersPanelDeps
       replaceRows(
         list,
         data.publishers.map((row) => {
-          const meta = document.createElement("span");
-          meta.className = "settings-list-row-meta";
-          const name = document.createElement("span");
-          name.className = "settings-row-name";
-          name.textContent = row.label;
-          meta.append(name);
           // The sub line is an attention marker, not a status readout: a fully
           // set-up publisher reads as a bare name, so the rows carrying text
           // under them are exactly the ones still missing something. Both
@@ -260,12 +252,7 @@ export function wirePublishersPanel(root: HTMLElement, deps: PublishersPanelDeps
           const missing: string[] = [];
           if (!row.baseURL) missing.push("no endpoint");
           if (row.keySource !== "stored") missing.push("no key");
-          if (missing.length) {
-            const sub = document.createElement("span");
-            sub.className = "settings-row-sub";
-            sub.textContent = missing.join(" · ");
-            meta.append(sub);
-          }
+          const meta = settingsListMeta(row.label, missing.length ? missing.join(" · ") : undefined);
           return buildOpenRow(row.id, [meta], () => openForm(row));
         }),
       );

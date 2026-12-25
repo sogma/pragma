@@ -55,22 +55,18 @@ export function togglePickerMenu(contextMenu: PickerMenus, button: HTMLElement, 
   else openPickerMenu(contextMenu, button, menu);
 }
 
-function span(className: string): HTMLSpanElement {
-  const element = document.createElement("span");
-  element.className = className;
-  return element;
-}
-
 /** Gives `button` a picker's parts: the name and the chevron after it. */
-function makePicker(button: HTMLButtonElement): void {
+export function makePicker(button: HTMLButtonElement): HTMLSpanElement {
   button.type = "button";
   button.classList.add("picker");
   button.setAttribute("aria-haspopup", "true");
   button.setAttribute("aria-expanded", "false");
-  const chevron = span("picker-chevron");
+  const name = el("span", "picker-name");
+  const chevron = el("span", "picker-chevron");
   chevron.setAttribute("aria-hidden", "true");
-  button.replaceChildren(span("picker-name"), chevron);
+  button.replaceChildren(name, chevron);
   wirePickerKeys(button);
+  return name;
 }
 
 export function wirePickerKeys(button: HTMLButtonElement): void {
@@ -149,11 +145,10 @@ export function wireChoicePicker(
   choices: PickerChoice[],
   options: ChoicePickerOptions,
 ): ChoicePicker {
-  makePicker(button);
-  const name = must<HTMLElement>(".picker-name", button);
+  const name = makePicker(button);
   name.classList.add("picker-choices");
   const labels = choices.map((choice) => {
-    const label = span("picker-choice");
+    const label = el("span", "picker-choice");
     if (choice.pill) label.append(el("span", "picker-choice-name", choice.label), labelPill(choice.pill));
     else label.textContent = choice.label;
     return label;

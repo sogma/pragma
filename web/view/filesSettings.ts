@@ -14,7 +14,6 @@ import {
   postTrashSettings,
 } from "../core/apiClient.ts";
 import { formatFileSize, must } from "../lib/dom.ts";
-import { applyShowExtensions } from "../lib/pathLabel.ts";
 import type { bindToggle } from "../lib/toggleRow.ts";
 import type { DialogService } from "../services/dialog.ts";
 import { createServerSetting, type ServerSetting } from "../services/serverSetting.ts";
@@ -104,7 +103,6 @@ export function createFilesSettings({ alert, bindToggle, dialog }: FilesSettings
     bind(page, deps) {
       listingChanged = deps.onListingChanged;
       bindToggle(must<HTMLButtonElement>("#setting-show-extensions", page), deps.showExtensions, {
-        apply: applyShowExtensions,
         onChange: deps.onNamesChanged,
       });
       bindToggle(must<HTMLButtonElement>("#setting-show-all-file-types", page), allFileTypes);

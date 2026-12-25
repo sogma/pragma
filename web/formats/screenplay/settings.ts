@@ -14,6 +14,7 @@ import {
   fontSettingRow,
   type InstalledFonts,
 } from "../../lib/fontPicker.ts";
+import { settingsGroup } from "../../lib/settingsParts.ts";
 import { zoomSettingRow } from "../../lib/zoomPicker.ts";
 import type { FormatSettings } from "../../services/formats.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
@@ -116,9 +117,7 @@ export function screenplaySettings(
         contextMenu,
         resetLabel: "Reset screenplay font to default",
       });
-      const card = document.createElement("div");
-      card.className = "settings-card";
-      card.append(
+      return settingsGroup([
         row,
         zoomSettingRow({
           title: "Page zoom",
@@ -126,11 +125,7 @@ export function screenplaySettings(
           setting: zoom,
           contextMenu,
         }),
-      );
-      const group = document.createElement("div");
-      group.className = "settings-group";
-      group.append(card);
-      return group;
+      ]);
     },
   };
 }

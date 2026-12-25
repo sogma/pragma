@@ -27,6 +27,37 @@ test("loads a space, opens a markdown document, and edits it", async ({ page }) 
   await expect(editor).toContainText("edited by the smoke test");
 });
 
+test("applies preferences at startup and builds each Settings page on its first visit", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("pragma:show-console", "true"));
+  await page.goto("/");
+  await expect(page.locator(".editor-tab").first()).toBeVisible();
+  await expect(page.locator("#console")).toBeVisible();
+  const pages = page.locator("#settings-body > .settings-category");
+  await expect(pages).toHaveCount(0);
+
+  await page.locator("#rail-settings").click();
+  const nav = page.locator("#settings-nav");
+  const items = await nav.locator(".settings-nav-item").all();
+  for (const [index, item] of items.entries()) {
+    const category = await item.getAttribute("data-settings-category");
+    await item.click();
+    await expect(pages).toHaveCount(index + 1);
+    await expect(page.locator("#settings-body > section:visible")).toHaveAttribute(
+      "data-settings-category",
+      category ?? "",
+    );
+  }
+
+  await nav.getByRole("button", { name: "Advanced" }).click();
+  await expect(page.locator("#setting-console")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(nav).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(pages).toHaveCount(items.length);
+  await page.locator("#setting-console").click();
+  await expect(page.locator("#console")).toBeHidden();
+});
+
 test("opens a .table.html document as a table pane", async ({ page }) => {
   await page.goto("/");
 

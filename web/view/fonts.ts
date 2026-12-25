@@ -8,6 +8,7 @@ import {
   createInstalledFonts,
   type FontChoice,
   type FontSetting,
+  fontResetButton,
   fontSettingRow,
   type InstalledFonts,
   installedFamily,
@@ -43,54 +44,65 @@ export interface FontsDeps {
   fonts?: InstalledFonts;
 }
 
-/** Puts the Interface font and Font rows in their Settings slots, and keeps
- * each one's property on :root on its pick. */
-export function wireFonts(deps: FontsDeps): void {
+export function wireFonts(deps: FontsDeps) {
   const { interfaceFont, editorFont, contextMenu } = deps;
-  const fonts = deps.fonts ?? createInstalledFonts();
-  const root = document.documentElement.style;
+  let fonts = deps.fonts;
+  const style = document.documentElement.style;
   // Resolved as index.html's first-paint script resolves it before this
   // module loads, so the window never paints in one font and then another;
   // a test holds the two alike.
   interfaceFont.subscribe((value) => {
-    if (value === DEFAULT_INTERFACE_FONT) root.removeProperty("--font-interface");
-    else root.setProperty("--font-interface", value.toLowerCase() === "segoe ui" ? SEGOE_UI : fontFamily(value));
+    if (value === DEFAULT_INTERFACE_FONT) style.removeProperty("--font-interface");
+    else style.setProperty("--font-interface", value.toLowerCase() === "segoe ui" ? SEGOE_UI : fontFamily(value));
   });
-  editorFont.subscribe((value) => root.setProperty("--font-text", fontFamily(value)));
+  editorFont.subscribe((value) => style.setProperty("--font-text", fontFamily(value)));
 
-  const row = (options: Pick<FontSetting, "title" | "setting" | "defaultValue" | "description" | "resetLabel">) =>
-    fontSettingRow({ ...options, builtIn: SYSTEM_FONTS, monospace: false, fonts, contextMenu });
-  must<HTMLElement>("#setting-interface-font").replaceWith(
-    row({
-      title: "Interface font",
-      setting: interfaceFont,
-      defaultValue: DEFAULT_INTERFACE_FONT,
-      description: "Font for menus and panels.",
-      resetLabel: "Reset interface font to default",
-    }),
-  );
-  must<HTMLElement>("#setting-editor-font").replaceWith(
-    row({
-      setting: editorFont,
-      defaultValue: DEFAULT_EDITOR_FONT,
-      description: "Font for notes.",
-      resetLabel: "Reset font to default",
-    }),
-  );
+  const row = (options: Pick<FontSetting, "title" | "setting" | "defaultValue" | "description" | "resetLabel">) => {
+    fonts ??= createInstalledFonts();
+    return fontSettingRow({ ...options, builtIn: SYSTEM_FONTS, monospace: false, fonts, contextMenu });
+  };
+  return {
+    appearance(root: HTMLElement) {
+      must<HTMLElement>("#setting-interface-font", root).replaceWith(
+        row({
+          title: "Interface font",
+          setting: interfaceFont,
+          defaultValue: DEFAULT_INTERFACE_FONT,
+          description: "Font for menus and panels.",
+          resetLabel: "Reset interface font to default",
+        }),
+      );
+    },
+    editor(root: HTMLElement) {
+      must<HTMLElement>("#setting-editor-font", root).replaceWith(
+        row({
+          setting: editorFont,
+          defaultValue: DEFAULT_EDITOR_FONT,
+          description: "Font for notes.",
+          resetLabel: "Reset font to default",
+        }),
+      );
+    },
+  };
 }
 
 /** The Editor's Font size slider, on :root as --editor-font-size. */
-export function wireEditorFontSize(fontSize: Setting<number>): void {
-  const slider = must<HTMLInputElement>("#setting-editor-font-size");
-  const value = must<HTMLSpanElement>("#setting-editor-font-size-value");
-  const reset = must<HTMLButtonElement>("#setting-editor-font-size-reset");
-  fontSize.subscribe((size) => {
-    document.documentElement.style.setProperty("--editor-font-size", `${size}px`);
-    slider.value = String(size);
-    value.textContent = `${size}px`;
-    // Hidden, not removed, as the Font row's is: the row keeps its height.
-    reset.style.visibility = size === DEFAULT_EDITOR_FONT_SIZE ? "hidden" : "";
-  });
-  slider.addEventListener("input", () => fontSize.set(Number(slider.value)));
-  reset.addEventListener("click", () => fontSize.set(DEFAULT_EDITOR_FONT_SIZE));
+export function wireEditorFontSize(fontSize: Setting<number>): (root: HTMLElement) => void {
+  fontSize.subscribe((size) => document.documentElement.style.setProperty("--editor-font-size", `${size}px`));
+
+  return (root) => {
+    const slider = must<HTMLInputElement>("#setting-editor-font-size", root);
+    const value = must<HTMLSpanElement>("#setting-editor-font-size-value", root);
+    const reset = fontResetButton("Reset font size to default");
+    reset.id = "setting-editor-font-size-reset";
+    value.before(reset);
+    fontSize.subscribe((size) => {
+      slider.value = String(size);
+      value.textContent = `${size}px`;
+      // Keep the reset button's space so the row keeps its height.
+      reset.style.visibility = size === DEFAULT_EDITOR_FONT_SIZE ? "hidden" : "";
+    });
+    slider.addEventListener("input", () => fontSize.set(Number(slider.value)));
+    reset.addEventListener("click", () => fontSize.set(DEFAULT_EDITOR_FONT_SIZE));
+  };
 }

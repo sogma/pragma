@@ -11,6 +11,7 @@ import {
   type Tab,
 } from "../../core/apiClient.ts";
 import { replacedBy } from "../../core/versionText.ts";
+import { createChangePage } from "../../lib/changePage.ts";
 import { dateTimeLabel } from "../../lib/dateText.ts";
 import { el } from "../../lib/dom.ts";
 import { diffLines, renderLineDiff } from "../../lineDiff.ts";
@@ -49,22 +50,16 @@ const SCOPES: readonly { compared: Compared; label: string }[] = [
 ];
 
 export function createVersionPane(deps: VersionPaneDeps): EditorPane {
-  const element = el("div", "editor-version");
-
-  const copy = el("button", "icon-button");
-  copy.type = "button";
-  copy.setAttribute("aria-label", "Copy the text before this change");
-  copy.append(el("span", "version-copy-icon"));
+  let shown: Shown | undefined;
   // The tab's one action, drawn as a Flow's Run is.
   const restore = el("button", "toolbar-action primary-fill version-restore-button");
   restore.type = "button";
   restore.dataset.tooltip = "Put back the text before this change";
   restore.append(el("span", "version-restore-icon"), el("span", "", "Restore"));
-  const toolbar = el("div", "version-toolbar");
-  toolbar.append(copy, restore);
+  const page = createChangePage("Copy the text before this change", () => shown?.content, restore);
+  const { element, toolbar, copy } = page;
 
   // The version on show, once its text has come: what the toolbar acts on.
-  let shown: Shown | undefined;
   const show = (next: Shown | undefined) => {
     shown = next;
     copy.disabled = restore.disabled = next === undefined;
@@ -72,11 +67,6 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
   show(undefined);
   let compared: Compared = "change";
 
-  // A refused clipboard is swallowed, as every copy button's is: only a
-  // permission-denied browser hits it.
-  copy.addEventListener("click", () => {
-    if (shown) navigator.clipboard.writeText(shown.content).catch(() => undefined);
-  });
   restore.addEventListener("click", () => {
     if (!shown) return;
     restore.disabled = true;
@@ -84,18 +74,6 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
       restore.disabled = shown === undefined;
     });
   });
-
-  function heading(version: HistoryVersion): HTMLElement {
-    const row = el("div", "version-heading");
-    const dot = el("span", "caption", "·");
-    dot.setAttribute("aria-hidden", "true");
-    row.append(
-      el("span", "version-who", replacedBy(version)),
-      dot,
-      el("span", "caption version-when", dateTimeLabel(version.time)),
-    );
-    return row;
-  }
 
   // Redrawn in place, so the pressed button keeps the focus a click gave it.
   function scopeSwitch(onChange: () => void): HTMLElement {
@@ -142,14 +120,10 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
   }
 
   function render(version: HistoryVersion, response: HistoryVersionResponse): void {
-    const page = el("div", "version-page");
-    const body = el("div", "version-body");
-    const draw = () => body.replaceChildren(...comparison(response));
-    page.append(heading(version));
-    if (response.next !== undefined) page.append(scopeSwitch(draw));
-    page.append(body);
+    const draw = () => page.body.replaceChildren(...comparison(response));
+    page.setHeading(replacedBy(version), dateTimeLabel(version.time));
     draw();
-    element.replaceChildren(page);
+    page.show(...(response.next !== undefined ? [scopeSwitch(draw)] : []));
   }
 
   return {
@@ -160,7 +134,7 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
       if (tab.kind !== "version") throw new Error(`the version pane can't show a "${tab.kind}" tab`);
       show(undefined);
       compared = "change";
-      element.replaceChildren();
+      page.clear();
       try {
         const response = await fetchHistoryVersion(tab.path, tab.version.id);
         if (!ctx.isCurrent()) return;
@@ -173,12 +147,12 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
         });
       } catch {
         if (!ctx.isCurrent()) return;
-        element.replaceChildren(el("p", "caption version-note version-missing", "This version is no longer kept."));
+        page.missing("This version is no longer kept.");
       }
     },
     clearInput() {
       show(undefined);
-      element.replaceChildren();
+      page.clear();
     },
     title: () => undefined, // no title bar: the heading names the version
     dispose: () => element.remove(),

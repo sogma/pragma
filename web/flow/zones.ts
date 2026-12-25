@@ -17,6 +17,7 @@ import {
   zonePartners,
 } from "../../src/protocol/flowZones.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { el } from "../lib/dom.ts";
 
 /** What a run shows on a zone's label: its items, the one the zone's cards
  * show and how many have settled, the failed ones, and, while it waits, the
@@ -69,13 +70,6 @@ export function withEnd(node: FlowNodeInstance, endId: () => string): FlowNodeIn
  * node alone. */
 export function pairOf(graph: FlowGraph, nodeId: string): Set<string> {
   return new Set([nodeId, ...zonePartners(graph, nodeId)]);
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
 }
 
 function labelButton(className: string, text: string, label: string, onClick: () => void): HTMLButtonElement {

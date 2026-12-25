@@ -26,6 +26,7 @@ import {
 import { el } from "../lib/dom.ts";
 import type { ListItemTarget } from "../lib/listItemMenu.ts";
 import { settingsNav } from "../lib/settingsNav.ts";
+import { fieldRow, settingsGroup } from "../lib/settingsParts.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { MenuRegistry } from "../services/menus.ts";
@@ -88,22 +89,17 @@ function describedText(className: string, text: string): HTMLElement {
 
 // One Settings-style row: the title on the left, labelling the control on
 // the right, with the description under the title when there is one.
-function fieldRow(
+function siteFieldRow(
   title: string,
   control: HTMLElement,
   labelled: HTMLElement = control,
   description?: string,
 ): HTMLElement {
-  const row = el("div", "field-row");
   const label = el("label", "field-row-title", title);
   label.htmlFor = labelled.id;
-  if (description) {
-    const text = el("div", "field-row-text");
-    text.append(label, describedText("field-row-description", description));
-    row.append(text, control);
-  } else {
-    row.append(label, control);
-  }
+  if (description) return fieldRow(label, describedText("field-row-description", description), control);
+  const row = el("div", "field-row");
+  row.append(label, control);
   return row;
 }
 
@@ -371,7 +367,7 @@ export function createSiteDialogs(deps: SiteDialogsDeps): SiteDialogs {
         rows: [],
       };
       categories.set(key, category);
-      category.rows.push(fieldRow(label, control, labelled, description));
+      category.rows.push(siteFieldRow(label, control, labelled, description));
     }
 
     // An image setting's Choose: the images in the site's folder, the one
@@ -457,11 +453,7 @@ export function createSiteDialogs(deps: SiteDialogsDeps): SiteDialogs {
       item.dataset.settingsCategory = key;
       nav.append(item);
       const section = el("section", "settings-category");
-      const group = el("div", "settings-group");
-      const card = el("div", "settings-card");
-      card.append(...category.rows);
-      group.append(card);
-      section.append(group);
+      section.append(settingsGroup(category.rows));
       sections.set(key, section);
       body.append(section);
     }

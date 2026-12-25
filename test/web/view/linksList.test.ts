@@ -11,7 +11,9 @@ Element.prototype.scrollIntoView ??= () => {};
 function groups(element: HTMLElement): string[][] {
   return [...element.querySelectorAll(".inspector-section")].map((section) => [
     section.querySelector(".inspector-section-title")?.textContent ?? "",
-    ...[...section.querySelectorAll(".inspector-link-name")].map((name) => name.textContent ?? ""),
+    ...[...section.querySelectorAll(".inspector-links-rows .inspector-link-name")].map(
+      (name) => name.textContent ?? "",
+    ),
   ]);
 }
 

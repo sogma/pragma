@@ -237,9 +237,8 @@
   cursor: pointer;
 }
 
-/* One switch in two forms: a role=switch <button> holding a .toggle-knob, and
-   a native checkbox, whose ::after is the knob, for a form where a <label>
-   toggles it and the keys come free. */
+/* Buttons expose state with aria-checked. Native checkboxes already
+   match :checked and keep their form and label behavior. */
 .toggle-switch {
   position: relative;
   flex-shrink: 0;
@@ -266,8 +265,8 @@ input.toggle-switch {
   cursor: default;
 }
 
-.toggle-knob,
-input.toggle-switch::after {
+.toggle-switch::after {
+  content: "";
   position: absolute;
   top: 2px;
   inset-inline-start: 2px;
@@ -278,12 +277,7 @@ input.toggle-switch::after {
   transition: inset-inline-start 0.15s ease;
 }
 
-input.toggle-switch::after {
-  content: "";
-}
-
-.toggle-switch[aria-checked="true"] .toggle-knob,
-input.toggle-switch:checked::after {
+.toggle-switch:is([aria-checked="true"], :checked)::after {
   inset-inline-start: 18px;
   background: var(--toggle-knob-on);
 }

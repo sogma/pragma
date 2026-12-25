@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchApiSettings, postApiSettings } from "../../../web/core/apiClient.ts";
 import type { DialogService } from "../../../web/services/dialog.ts";
 import { wireApiPanel } from "../../../web/view/apiPanel.ts";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -10,25 +11,10 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postApiSettings: vi.fn(),
 }));
 
-// Settings → API as web/index.html has it, trimmed to what the panel reads.
 beforeEach(() => {
   vi.mocked(fetchApiSettings).mockReset().mockResolvedValue({ enabled: false, port: 14320, tokens: [] });
   vi.mocked(postApiSettings).mockReset();
-  document.body.innerHTML = `
-    <button id="api-enabled" type="button" role="switch" aria-checked="false"></button>
-    <input id="api-port" />
-    <p id="api-restart-note" hidden></p>
-    <div id="api-token-list"></div>
-    <button id="api-add-token" type="button"></button>
-    <p id="api-error" hidden></p>
-    <section data-settings-subpage="api-token">
-      <form id="api-token-form">
-        <p id="api-token-error" hidden></p>
-        <input id="api-token-name" />
-        <button id="api-token-read-only" type="button" role="switch" aria-checked="true"></button>
-        <button id="api-token-create" type="submit"></button>
-      </form>
-    </section>`;
+  document.body.replaceChildren(settingsPage("api"));
 });
 
 describe("the API panel", () => {

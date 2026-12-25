@@ -36,9 +36,6 @@ export interface ProvidersPanelDeps {
   // Called after every save/delete that could change which models are
   // available, so the model pickers stay current.
   onProvidersChanged: () => void;
-  // A getter, not the service: this panel is wired while Settings' markup is
-  // built, which is before the dialog service exists, and nothing here needs
-  // it until Remove is clicked.
   dialog(): DialogService;
   contextMenu: ContextMenuService;
   agentChoices(): MenuItem[] | Promise<MenuItem[]>;

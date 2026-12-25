@@ -129,9 +129,8 @@ function shownFrom(path: string, context: string): string {
 const isInContext = (path: string, context: string) => !isRootPath(context) && isWithin(context, path);
 
 function group(title: string, rows: HTMLElement[]): HTMLElement {
-  const { section, body } = createInspectorSection(title);
+  const { section, body } = createInspectorSection(title, "inspector-links-rows");
   section.hidden = false;
-  body.className = "inspector-links-rows";
   body.append(...rows);
   return section;
 }
@@ -145,7 +144,7 @@ function item(row: HTMLElement): HTMLElement {
 // Searches are snapshots. A redraw from typing or a late backlink response
 // must neither repeat a space-wide scan nor replace the focused control.
 function relatedPassages(deps: LinksListDeps, store: DisposableStore, host: HTMLElement) {
-  const { section, body } = createInspectorSection();
+  const { section, body } = createInspectorSection(undefined, "inspector-related-body");
   const toggle = el("button", "inspector-related-toggle");
   toggle.type = "button";
   toggle.append(span("disclosure"), span("section-label", "Related passages"));
@@ -153,7 +152,6 @@ function relatedPassages(deps: LinksListDeps, store: DisposableStore, host: HTML
   const header = el("div", "inspector-related-header");
   header.append(toggle, refresh);
   section.prepend(header);
-  body.className = "inspector-related-body";
   const status = el("div", "caption");
   status.setAttribute("role", "status");
   const results = el("div", "inspector-related-results");

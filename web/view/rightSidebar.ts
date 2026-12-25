@@ -301,7 +301,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // Untitled, ahead of the titled sections a pane adds.
   const facts = createInspectorSection();
   facts.section.classList.add("inspector-facts");
-  facts.body.className = "meta-rows";
   panels.info.prepend(facts.section);
   const empty = document.createElement("p");
   empty.className = "inspector-empty";

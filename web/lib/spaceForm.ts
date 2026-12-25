@@ -10,6 +10,7 @@ import { DisposableStore, listen } from "./disposable.ts";
 import { el } from "./dom.ts";
 import { Emitter } from "./emitter.ts";
 import { canSlide, createPageSlide } from "./pageSlide.ts";
+import { fieldRow, settingsGroup, subpageHead } from "./settingsParts.ts";
 import { toggleSettingRow } from "./toggleRow.ts";
 
 // The Electron preload bridge's space half (electron/preload.ts).
@@ -43,27 +44,10 @@ function button(label: string, className: string): HTMLButtonElement {
   return node;
 }
 
-// A Settings row: what it is and what it does, then its control.
-function row(title: HTMLElement, description: HTMLElement, control: HTMLElement): HTMLDivElement {
-  const text = el("div", "field-row-text");
-  text.append(title, description);
-  const node = el("div", "field-row");
-  node.append(text, control);
-  return node;
-}
-
 // A form's own message, under its card.
 function note(): HTMLParagraphElement {
   const node = el("p", "settings-group-note inline-error");
   node.hidden = true;
-  return node;
-}
-
-function group(card: HTMLElement[], message: HTMLElement): HTMLDivElement {
-  const cardNode = el("div", "settings-card");
-  cardNode.append(...card);
-  const node = el("div", "settings-group");
-  node.append(cardNode, message);
   return node;
 }
 
@@ -83,33 +67,19 @@ export function createSpaceForm(bridge: SpaceFormBridge, options: SpaceFormOptio
   const startNote = note();
   const start = el("section", "settings-category space-form-start");
   start.append(
-    group(
+    settingsGroup(
       [
-        row(
-          el("div", "field-row-title", "Create new space"),
-          el("div", "field-row-description", "Starts a space in a new folder."),
-          createOpen,
-        ),
-        row(
-          el("div", "field-row-title", "Open folder as space"),
-          el("div", "field-row-description", "Choose an existing folder on this computer."),
-          open,
-        ),
+        fieldRow("Create new space", "Starts a space in a new folder.", createOpen),
+        fieldRow("Open folder as space", "Choose an existing folder on this computer.", open),
       ],
-      startNote,
+      { note: startNote },
     ),
   );
 
   // The Create page.
-  const back = el("button", "flat-button section-label settings-subpage-back");
-  back.type = "button";
-  const backIcon = el("span", "settings-subpage-back-icon");
-  backIcon.setAttribute("aria-hidden", "true");
-  back.append(backIcon, "Back");
-  const head = el("div", "settings-subpage-head");
-  head.append(back, el("h2", "settings-subpage-title", "Create new space"));
+  const { head, back } = subpageHead(el("h2", undefined, "Create new space"));
 
-  const nameLabel = el("label", "field-row-title", "Name");
+  const nameLabel = el("label", undefined, "Name");
   nameLabel.htmlFor = `${id}-name`;
   const nameInput = el("input", "form-input settings-input");
   nameInput.id = `${id}-name`;
@@ -119,7 +89,7 @@ export function createSpaceForm(bridge: SpaceFormBridge, options: SpaceFormOptio
 
   // No default location: a space goes where the user chose, never into a
   // folder picked for them.
-  const locationText = el("div", "field-row-description", "Choose where the space's folder goes.");
+  const locationText = el("div", undefined, "Choose where the space's folder goes.");
   const browse = button("Browse…", "");
 
   const examples = new Emitter(options.examples);
@@ -132,17 +102,17 @@ export function createSpaceForm(bridge: SpaceFormBridge, options: SpaceFormOptio
   create.hidden = true;
   create.append(
     head,
-    group(
+    settingsGroup(
       [
-        row(nameLabel, el("div", "field-row-description", "The new folder gets this name."), nameInput),
-        row(el("div", "field-row-title", "Location"), locationText, browse),
+        fieldRow(nameLabel, "The new folder gets this name.", nameInput),
+        fieldRow("Location", locationText, browse),
         toggleSettingRow({
           title: "Example projects",
           description: "Adds Getting started and Translation, two small projects to learn from.",
           setting: examples,
         }),
       ],
-      createNote,
+      { note: createNote },
     ),
     actions,
   );

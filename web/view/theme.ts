@@ -11,6 +11,7 @@
 // The desktop window's own UI is handed the pick itself, "system" included,
 // which keeps its prefers-color-scheme the OS's for System Default.
 import type { PragmaElectronBridge } from "../core/apiClient.ts";
+import { must } from "../lib/dom.ts";
 import { type PickerChoice, wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import * as settings from "../services/settings.ts";
@@ -21,30 +22,30 @@ const THEMES: PickerChoice[] = [
   { value: "dark", label: "Dark" },
 ];
 
-/** Applies the stored theme immediately and keeps the picker, the stored
- * value and the document attribute in step from then on. */
 export function wireThemeControl(
-  button: HTMLButtonElement,
   theme: settings.Setting<settings.Theme>,
   contextMenu: ContextMenuService,
   bridge?: Pick<PragmaElectronBridge, "setNativeTheme">,
-): void {
+): (root: HTMLElement) => void {
   const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-  const picker = wireChoicePicker(button, THEMES, {
-    role: "Color scheme",
-    contextMenu,
-    align: "end",
-    pick: (value) => theme.set(settings.parseTheme(value)),
-  });
 
   function apply(): void {
     const pick = theme.get();
     const dark = pick === "dark" || (pick === "system" && systemDark.matches);
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    picker.show(pick);
     void bridge?.setNativeTheme(pick);
   }
 
   theme.subscribe(apply);
   systemDark.addEventListener("change", apply);
+
+  return (root) => {
+    const picker = wireChoicePicker(must<HTMLButtonElement>("#setting-theme", root), THEMES, {
+      role: "Color scheme",
+      contextMenu,
+      align: "end",
+      pick: (value) => theme.set(settings.parseTheme(value)),
+    });
+    theme.subscribe(picker.show);
+  };
 }

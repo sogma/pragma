@@ -26,9 +26,6 @@ export interface McpServersPanelDeps {
   closeSettingsSubpage: () => void;
   // After every saved change: a server on for Flows lists image models.
   onServersChanged(): void;
-  // A getter, not the service: this panel is wired while Settings' markup is
-  // built, which is before the dialog service exists, and nothing here needs
-  // it until Remove is clicked.
   dialog(): DialogService;
 }
 

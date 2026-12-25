@@ -337,7 +337,8 @@
   color: var(--color-accent);
 }
 
-.settings-add-row-icon {
+.settings-add-row::before {
+  content: "";
   flex: none;
   width: 18px;
   height: 18px;

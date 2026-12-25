@@ -4,9 +4,8 @@ import { DOCUMENT_FORMAT_MAJOR } from "../../src/protocol/types.ts";
 import type { EntryIcon } from "../core/paths.ts";
 import { listenForOpens, type OpenPlace } from "./openPlace.ts";
 
-// querySelector that throws instead of returning null. Every layout element the
-// app wires up is present in web/index.html, so a miss is a build-time bug that
-// should fail loudly at boot rather than surface as a downstream null.
+// A missing element means the markup and its bindings disagree. Fail at the
+// binding site so the error identifies the missing selector.
 export function must<E extends Element>(selector: string, root: ParentNode = document): E {
   const found = root.querySelector<E>(selector);
   if (!found) throw new Error(`element not found: ${selector}`);
@@ -162,6 +161,13 @@ export function appendMetaRow(container: HTMLElement, key: string, value: string
   return valueEl;
 }
 
+// Reserve the rows before any lookup finishes so response order never
+// determines where a value appears.
+export function prepareMetaRows(body: HTMLElement, labels: readonly string[]): Map<string, HTMLElement> {
+  body.replaceChildren();
+  return new Map(labels.map((label) => [label, appendMetaRow(body, label, "…")]));
+}
+
 /** A meta row for an opaque value, such as a digest, held to one
  * line and cut with an ellipsis, like a tree name. The full value is a
  * tooltip only while it is actually cut off. */
@@ -193,21 +199,13 @@ export function showSystemFolder(valueEl: HTMLElement, folder: string): void {
   );
 }
 
-/** A block in the right sidebar's Info tab, under `title` when one is given.
- * Every pane that supplies one builds it here, so they share one heading
- * style and one hidden-when-empty convention: the section starts hidden, and
- * its owner shows it. */
-export function createInspectorSection(title?: string): { section: HTMLElement; body: HTMLElement } {
-  const section = document.createElement("section");
-  section.className = "inspector-section";
+/** Inspector sections start hidden until their owner has something to show.
+ * Info uses metadata rows. Links supplies its own row layout. */
+export function createInspectorSection(title?: string, bodyClass = "meta-rows") {
+  const section = el("section", "inspector-section");
   section.hidden = true;
-  if (title !== undefined) {
-    const heading = document.createElement("div");
-    heading.className = "section-label inspector-section-title";
-    heading.textContent = title;
-    section.append(heading);
-  }
-  const body = document.createElement("div");
+  if (title !== undefined) section.append(el("div", "section-label inspector-section-title", title));
+  const body = el("div", bodyClass);
   section.append(body);
   return { section, body };
 }

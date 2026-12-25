@@ -115,11 +115,14 @@ import {
   appendSelectOptions,
   applyNodeColor,
   createCollectPicker,
+  createConfigRow,
   createCopyHeader,
   createGenerateButton,
   createIntStepper,
+  createNodeConfig,
   createSelectControl,
   createSelectPicker,
+  createTrashButton,
   defaultNodeColor,
   formLabel,
   lockFieldControls,
@@ -1034,36 +1037,24 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     labelText = field.label,
   ): HTMLDivElement {
     const currentValue = typeof node.config[field.key] === "string" ? (node.config[field.key] as string) : "";
+    const { wrap, label } = createConfigRow(labelText, field.description);
+    wrap.dataset.configKey = field.key;
 
     if (field.type === "checkbox") {
-      const wrap = document.createElement("div");
-      wrap.className = "flow-config-field checkbox";
-      wrap.dataset.configKey = field.key;
+      wrap.classList.add("checkbox");
       const input = document.createElement("input");
       input.type = "checkbox";
       input.className = "nodrag";
       input.checked = currentValue === "true";
-      const label = document.createElement("label");
-      label.className = "flow-config-label";
-      label.textContent = labelText;
       input.addEventListener("change", () => {
         node.config[field.key] = input.checked ? "true" : "false";
         persistGraph();
       });
-      wrap.append(input, label);
-      if (field.description) wrap.dataset.tooltip = field.description;
+      wrap.prepend(input);
       bindExposeToggle(node, field.key, "boolean", label, wrap);
       return wrap;
     }
 
-    const wrap = document.createElement("div");
-    wrap.className = "flow-config-field";
-    wrap.dataset.configKey = field.key;
-    if (field.description) wrap.dataset.tooltip = field.description;
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = field.label;
-    wrap.appendChild(label);
     const save = (value: string) => {
       node.config[field.key] = value;
       persistGraph();
@@ -1951,17 +1942,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return button;
   }
 
-  function createTrashButton(label: string): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "icon-button flow-remove-variable-button nodrag";
-    button.setAttribute("aria-label", label);
-    const icon = document.createElement("span");
-    icon.className = "flow-remove-variable-icon";
-    button.appendChild(icon);
-    return button;
-  }
-
   function appendSlotRows(
     node: FlowNodeInstance,
     container: HTMLDivElement,
@@ -2469,32 +2449,21 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // disagree about what is chosen. The pick shares the output pin's label,
   // as Chart's drawing does: exposing either tints the one label.
   function createChoiceContent(node: FlowNodeInstance, textLabelEl: HTMLElement): HTMLDivElement {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-
-    const pickField = document.createElement("div");
-    pickField.className = "flow-config-field";
-    const pickLabel = document.createElement("label");
-    pickLabel.className = "flow-config-label";
-    pickLabel.textContent = "Pick";
+    const { wrap: pickField } = createConfigRow("Pick");
     const select = createSelectControl("", [], (value) => {
       node.config.text = value;
       persistGraph();
       showConfigPinValues(node);
     });
-    pickField.append(pickLabel, select);
+    pickField.append(select);
 
-    const optionsField = document.createElement("div");
-    optionsField.className = "flow-config-field";
+    const { wrap: optionsField } = createConfigRow("Options, one per line");
     optionsField.dataset.configKey = "options";
-    const optionsLabel = document.createElement("label");
-    optionsLabel.className = "flow-config-label";
-    optionsLabel.textContent = "Options, one per line";
     const textarea = document.createElement("textarea");
     textarea.className = "form-input nodrag";
     textarea.rows = 4;
     textarea.value = typeof node.config.options === "string" ? node.config.options : "";
-    optionsField.append(optionsLabel, textarea);
+    optionsField.append(textarea);
 
     const picked = () => (typeof node.config.text === "string" ? node.config.text : "");
     function renderPick(): void {
@@ -2519,8 +2488,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     renderPick();
     bindExposeToggle(node, "text", "text", textLabelEl, pickField);
-    wrap.append(pickField, optionsField);
-    return wrap;
+    return createNodeConfig(pickField, optionsField);
   }
 
   // An Applet node: its frame, then its file below it, so the Applet sits
@@ -3106,10 +3074,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       pathPicker = createRowWriterContent(flowNode);
       contentEl.appendChild(pathPicker.el);
       if (boxFields.length > 0) {
-        const configEl = document.createElement("div");
-        configEl.className = "flow-node-config";
-        for (const field of boxFields) configEl.appendChild(createConfigField(flowNode, field));
-        contentEl.appendChild(configEl);
+        contentEl.append(createNodeConfig(...boxFields.map((field) => createConfigField(flowNode, field))));
       }
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
@@ -3124,8 +3089,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const field = contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
       if (textOutput) placeTextPins(flowNode, field, textOutput);
     } else if (definition.action || boxFields.length > 0 || definition.contextPort) {
-      const configEl = document.createElement("div");
-      configEl.className = "flow-node-config";
+      const configEl = createNodeConfig();
       if (definition.action) {
         const editor = createButtonEditor(flowNode, {
           graph: deps.graph,

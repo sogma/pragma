@@ -1,17 +1,7 @@
-// Settings → General's version row. "Check for updates" is two mechanisms
-// behind one always-shown button: the desktop app checks in its main process
-// over the bridge (electron/autoUpdate.ts), where Windows and Linux go on to
-// download the update and report progress; a browser tab falls back to a
-// read-only version check against /api/updates/check.
-//
-// A release the app can't install itself (macOS) comes with its download
-// link, and the button offers Download until the next check.
-//
-// "Automatic updates" shows only in the desktop app: it gates the launch
-// check, which a browser tab doesn't make.
 import type { AppletInfoResponse, UpdateStatus } from "../../src/protocol/api.ts";
 import { fetchAppletInfo, fetchUpdateCheck } from "../core/apiClient.ts";
 import { must } from "../lib/dom.ts";
+import { Emitter } from "../lib/emitter.ts";
 import { openExternalLink } from "../lib/externalLinks.ts";
 import type { bindToggle } from "../lib/toggleRow.ts";
 import type { CommandRegistry } from "../services/commands.ts";
@@ -20,7 +10,6 @@ import { createServerSetting } from "../services/serverSetting.ts";
 
 export interface UpdateControlDeps {
   alert(message: string): void;
-  /** The Settings dialog's own, handed in since a view never imports one. */
   bindToggle: typeof bindToggle;
   commands: CommandRegistry;
   /** Takes a failed check's reason, which the status line leaves out, and
@@ -56,105 +45,99 @@ function statusText(status: UpdateStatus, autoDownloads: boolean): string {
 export const INSTALL_STEPS =
   "When it has downloaded, quit Pragma, open the disk image, and drag Pragma to Applications, choosing Replace.";
 
-export interface VersionRow {
-  /** Names the running version, and links its release notes when it has some. */
-  show(info: AppletInfoResponse): void;
-  /** Reads the running version into the row and the Console's welcome
-   * banner. Await it before the restored tabs show: a reopened file writes
-   * its problems to the Console, and a banner landing after them sits below. */
+export interface UpdateControl {
+  /** Await the welcome banner before restored tabs report problems to the Console. */
   load(appName: string): Promise<void>;
+  /** Called once when Settings → General first opens. */
+  bind(page: HTMLElement): void;
 }
 
-/** Wires the controls inside `page`, the Settings body. */
-export function wireUpdateControl(page: HTMLElement, deps: UpdateControlDeps): VersionRow {
-  const { alert, bindToggle } = deps;
-  const button = must<HTMLButtonElement>("#setting-check-updates", page);
-  const status = must<HTMLElement>("#setting-update-status", page);
-  const versionValue = must<HTMLElement>("#setting-version-value", page);
-  const releaseNotesLine = must<HTMLElement>("#setting-release-notes-line", page);
-  const releaseNotes = must<HTMLButtonElement>("#setting-release-notes", page);
+function busy(status: UpdateStatus | undefined): boolean {
+  return (
+    status?.phase === "checking" ||
+    status?.phase === "downloading" ||
+    (status?.phase === "available" && !status.downloadUrl)
+  );
+}
 
-  let releaseNotesUrl: string | undefined;
-  releaseNotes.addEventListener("click", () => {
-    if (releaseNotesUrl) openExternalLink(releaseNotesUrl);
-  });
-  const row: VersionRow = {
-    show(info) {
-      versionValue.textContent = `version ${info.version}`;
-      releaseNotesUrl = info.releaseNotesUrl;
-      releaseNotesLine.hidden = !releaseNotesUrl;
-    },
-    async load(appName) {
-      let version = "";
-      try {
-        const info = await fetchAppletInfo();
-        row.show(info);
-        version = info.version;
-      } catch {
-        // Best-effort: the row stays blank and the banner omits the version.
-      }
-      deps.modelConsole.welcome(version ? `Welcome to ${appName} v${version}` : `Welcome to ${appName}`);
-    },
-  };
-
+export function createUpdateControl({ alert, bindToggle, commands, modelConsole }: UpdateControlDeps): UpdateControl {
   const bridge = window.pragmaElectron;
   const autoDownloads = bridge !== undefined && bridge.platform !== "darwin";
-  // Electron reports one failed check several times (the updater's error
-  // event, then the check's own answer), so only the turn into "error"
-  // writes a Console entry.
-  let shownPhase: UpdateStatus["phase"] | undefined;
-  let downloadUrl: string | undefined;
-  function render(next: UpdateStatus): void {
-    if (next.phase === "error" && shownPhase !== "error") {
-      deps.modelConsole.logEntry("error", "Updates", "Update check failed", next.message);
+  const version = new Emitter<AppletInfoResponse | undefined>(undefined);
+  const progress = new Emitter<UpdateStatus | undefined>(undefined);
+
+  // Electron can report a failed check through both an event and the check's
+  // answer. Log once, even if Settings never opens.
+  function report(next: UpdateStatus): void {
+    if (next.phase === "error" && progress.get()?.phase !== "error") {
+      modelConsole.logEntry("error", "Updates", "Update check failed", next.message);
     }
-    shownPhase = next.phase;
-    downloadUrl = next.phase === "available" ? next.downloadUrl : undefined;
-    button.textContent = downloadUrl ? "Download" : "Check for updates";
-    button.classList.toggle("primary", downloadUrl !== undefined);
-    // Disabled for every phase that is still going somewhere, so a second
-    // click can't start a parallel check or interrupt a download.
-    button.disabled =
-      next.phase === "checking" || (next.phase === "available" && !downloadUrl) || next.phase === "downloading";
-    status.textContent = statusText(next, autoDownloads);
-    status.hidden = false;
+    progress.set(next);
+  }
+  bridge?.onUpdateStatus(report);
+
+  async function check(): Promise<void> {
+    if (busy(progress.get())) return;
+    report({ phase: "checking" });
+    try {
+      report(await (bridge ? bridge.checkForUpdates() : fetchUpdateCheck()));
+    } catch (error) {
+      report({ phase: "error", message: error instanceof Error ? error.message : "Network error" });
+    }
   }
 
-  const check = bridge
-    ? () => {
-        render({ phase: "checking" });
-        void bridge.checkForUpdates().then(render);
-      }
-    : () => {
-        render({ phase: "checking" });
-        void fetchUpdateCheck()
-          .then(render)
-          .catch((error: unknown) => {
-            const message = error instanceof Error ? error.message : "Network error";
-            render({ phase: "error", message });
-          });
-      };
-  button.addEventListener("click", () => {
-    if (downloadUrl === undefined) {
-      check();
-      return;
-    }
-    openExternalLink(downloadUrl);
-    status.textContent = INSTALL_STEPS;
-  });
-  // The menu's check, on the General page where its outcome shows. It checks
-  // even while the button offers Download, and not while a check is running.
-  deps.commands.register({
+  // The menu checks again even when the button offers a manual download.
+  commands.register({
     id: "settings.checkForUpdates",
     label: "Check for Updates",
-    run: (context) => {
-      void deps.commands.run("settings.open", context, "general");
-      if (!button.disabled) check();
+    async run(context) {
+      await commands.run("settings.open", context, "general");
+      await check();
     },
   });
 
-  if (bridge) {
-    bridge.onUpdateStatus(render);
+  async function load(appName: string): Promise<void> {
+    const info = await fetchAppletInfo().catch(() => undefined);
+    if (info) version.set(info);
+    modelConsole.welcome(info?.version ? `Welcome to ${appName} v${info.version}` : `Welcome to ${appName}`);
+  }
+
+  function bind(page: HTMLElement): void {
+    const versionValue = must<HTMLElement>("#setting-version-value", page);
+    const releaseNotesLine = must<HTMLElement>("#setting-release-notes-line", page);
+    const releaseNotes = must<HTMLButtonElement>("#setting-release-notes", page);
+    version.subscribe((info) => {
+      if (!info) return;
+      versionValue.textContent = `version ${info.version}`;
+      releaseNotesLine.hidden = !info.releaseNotesUrl;
+    });
+    releaseNotes.addEventListener("click", () => {
+      const url = version.get()?.releaseNotesUrl;
+      if (url) openExternalLink(url);
+    });
+
+    const button = must<HTMLButtonElement>("#setting-check-updates", page);
+    const status = must<HTMLElement>("#setting-update-status", page);
+    progress.subscribe((next) => {
+      if (!next) return;
+      const download = next.phase === "available" && !!next.downloadUrl;
+      button.textContent = download ? "Download" : "Check for updates";
+      button.classList.toggle("primary", download);
+      button.disabled = busy(next);
+      status.textContent = statusText(next, autoDownloads);
+      status.hidden = false;
+    });
+    button.addEventListener("click", () => {
+      const current = progress.get();
+      if (current?.phase === "available" && current.downloadUrl) {
+        openExternalLink(current.downloadUrl);
+        status.textContent = INSTALL_STEPS;
+      } else {
+        void check();
+      }
+    });
+
+    if (!bridge) return;
     const automatic = createServerSetting({
       initial: true,
       fetch: () => bridge.getAutomaticUpdates(),
@@ -166,5 +149,6 @@ export function wireUpdateControl(page: HTMLElement, deps: UpdateControlDeps): V
     must<HTMLElement>("#setting-automatic-updates-group", page).hidden = false;
     void automatic.refresh();
   }
-  return row;
+
+  return { load, bind };
 }

@@ -33,6 +33,7 @@ import {
   formatFileSize,
   formatFrameRate,
   must,
+  prepareMetaRows,
 } from "../../lib/dom.ts";
 import { createLevelMeter, type LevelMeter } from "../../lib/levelMeter.ts";
 import {
@@ -59,8 +60,8 @@ import { moreOptionsButton } from "../../lib/moreOptionsButton.ts";
 import { createPictureLayers, type PictureLayers } from "../../lib/pictureLayers.ts";
 import { dragToScroll, keepClickedPoint, shownPercent, zoomFrom } from "../../lib/pictureZoom.ts";
 import { describeLoaded, readSvgStandInSize } from "../../lib/svgSize.ts";
-import { type GuidesChoice, toggleGuides } from "../../lib/videoGuides.ts";
-import { type LutChoice, toggleLook } from "../../lib/videoLut.ts";
+import { toggleGuides } from "../../lib/videoGuides.ts";
+import { toggleLook } from "../../lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "../../lib/videoPlayer.ts";
 import { createWaveformView, type LanesChoice, type WaveformView } from "../../lib/waveformView.ts";
 import { contextView } from "../../services/contextPicks.ts";
@@ -121,24 +122,6 @@ export interface AudioPaneDeps extends MediaPaneDeps {
 }
 
 const CHROME = { toolbar: false, readingView: false, statusbar: true, actions: [] } as const;
-
-/** The pane's Info-tab section: the facts only the loaded bytes can answer.
- * Size, modified time and SHA-256 are the Info tab's own, for every kind. The
- * rows are created up front, empty, so whichever lookup finishes first cannot
- * decide the order they appear in. Returns each one's value element, by
- * label. */
-function fillDetails(body: HTMLElement, labels: readonly string[]): Map<string, HTMLElement> {
-  body.replaceChildren();
-  const values = new Map<string, HTMLElement>();
-  for (const label of labels) values.set(label, appendMetaRow(body, label, "…"));
-  return values;
-}
-
-function detailsSection(title: string): { section: HTMLElement; body: HTMLElement } {
-  const details = createInspectorSection(title);
-  details.body.className = "meta-rows";
-  return details;
-}
 
 /** A HEAD against the URL the element already points at: whether the file
  * is there at all — the one thing the element's own error event cannot tell
@@ -244,30 +227,15 @@ export function videoPane(contextMenu: ContextMenuService): EditorPaneDescriptor
   return { kind: "video", chrome: CHROME, create: () => createVideoPane(deps) };
 }
 
-/** The image's overlay: dimensions, the guides switch and the LOOK badge
- * once a guide or a look has been picked, and display scale along the top
- * edge; the file's details and the ⋮ along the bottom, its name being the
- * status bar's. The top holds three cells at most, so the badge stays
- * centred on the picture (web/styles/media-panes.css). */
-function createImageHud(lut: LutChoice, guides: GuidesChoice, menus: BadgeMenus, more: HTMLButtonElement) {
-  const [details, dimensions, scale] = hudCells(3);
+// Keep three cells across the top so the badges stay centred. The image's
+// ⋮ or the video's file size goes beside the details on the bottom bar.
+function createPictureHud(view: ContextView, menus: BadgeMenus, trailing: HTMLElement) {
+  const [dimensions, scale, details] = hudCells(3);
   details.className = "media-hud-details";
-  const look = lookBadge(lut, menus.looks);
-  const toggle = guidesSwitch(guides, menus.guides);
-  const root = hudRoot([dimensions, hudBadges(toggle.element, look.element), scale], [details, more]);
-  return { root, details, dimensions, scale, look, guides: toggle };
-}
-
-/** The video's overlay: the image's top bar, so its badge stays centred on
- * the picture too; what the header says of the picture and the file's size
- * along the bottom. The player's own controls show the duration. */
-function createVideoHud(lut: LutChoice, guides: GuidesChoice, menus: BadgeMenus) {
-  const [dimensions, scale, details, size] = hudCells(4);
-  details.className = "media-hud-details";
-  const look = lookBadge(lut, menus.looks);
-  const toggle = guidesSwitch(guides, menus.guides);
-  const root = hudRoot([dimensions, hudBadges(toggle.element, look.element), scale], [details, size]);
-  return { root, dimensions, scale, details, size, look, guides: toggle };
+  const look = lookBadge(view.look, menus.looks);
+  const guides = guidesSwitch(view.guides, menus.guides);
+  const root = hudRoot([dimensions, hudBadges(guides.element, look.element), scale], [details, trailing]);
+  return { root, dimensions, scale, details, look, guides };
 }
 
 // The display scale beside the facts, as a whole percent, and whether the
@@ -294,7 +262,7 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
   // while the picture scrolls beneath them.
   const scroller = document.createElement("div");
   scroller.className = "editor-image-scroller";
-  const details = detailsSection("Image");
+  const details = createInspectorSection("Image");
   const detailsTitle = must<HTMLElement>(".inspector-section-title", details.section);
   let shownPath: string | undefined;
   // A look grades pixels: a raster image's, never a vector image's.
@@ -318,7 +286,7 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
     (at) => openMore(more.element, at),
   );
   const badges = badgeMenus(deps.contextMenu, view.context, deps.views);
-  const hud = createImageHud(view.look, view.guides, badges, more.element);
+  const hud = createPictureHud(view, badges, more.element);
   let layers: PictureLayers | undefined;
   let shown: HTMLImageElement | undefined;
   // The width the picture counts as at 100%: its own, or an SVG's stand-in.
@@ -404,7 +372,7 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
       gradable = raster;
       hud.look.element.hidden = !raster;
       detailsTitle.textContent = raster ? "Image" : "Vector image";
-      const values = fillDetails(details.body, raster ? ["Dimensions", "Color mode", "Bit depth"] : ["Dimensions"]);
+      const values = prepareMetaRows(details.body, raster ? ["Dimensions", "Color mode", "Bit depth"] : ["Dimensions"]);
       details.section.hidden = false;
 
       const name = basenameOf(tab.path);
@@ -511,9 +479,10 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
 export function createVideoPane(deps: VideoPaneDeps): EditorPane {
   const element = document.createElement("div");
   element.className = "editor-video";
-  const details = detailsSection("Video");
+  const details = createInspectorSection("Video");
   const view = createViewBinding(deps.views);
-  const hud = createVideoHud(view.look, view.guides, badgeMenus(deps.contextMenu, view.context, deps.views));
+  const [size] = hudCells(1);
+  const hud = createPictureHud(view, badgeMenus(deps.contextMenu, view.context, deps.views), size);
   let mounted: HTMLVideoElement | undefined;
   let player: VideoPlayer | undefined;
   // A right-click on the clip opens the player's ⋮ menu where it lands.
@@ -563,10 +532,10 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       element.replaceChildren();
       view.bind(scopeOfTab(tab) ?? "");
 
-      const values = fillDetails(details.body, ["Dimensions", "Duration", "Frame rate", "Codec"]);
+      const values = prepareMetaRows(details.body, ["Dimensions", "Duration", "Frame rate", "Codec"]);
       details.section.hidden = false;
       hud.root.hidden = true;
-      for (const cell of [hud.dimensions, hud.scale, hud.details, hud.size]) cell.textContent = "";
+      for (const cell of [hud.dimensions, hud.scale, hud.details, size]) cell.textContent = "";
 
       const video = document.createElement("video");
       // Metadata only. Opening a tab costs a header, not the clip; the
@@ -673,7 +642,7 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       const head = await headOf(deps, tab.path);
       if (!ctx.isCurrent()) return;
       const length = head?.ok ? head.headers.get("content-length") : null;
-      if (length !== null) hud.size.textContent = formatFileSize(Number(length));
+      if (length !== null) size.textContent = formatFileSize(Number(length));
       if (head && !head.ok) {
         unplayable = false;
         failure.textContent = "This file isn't there any more. It may have been moved or deleted.";
@@ -702,7 +671,7 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
 export function createAudioPane(deps: AudioPaneDeps): EditorPane {
   const element = document.createElement("div");
   element.className = "editor-audio";
-  const details = detailsSection("Audio");
+  const details = createInspectorSection("Audio");
   const view = createViewBinding(deps.views);
   const [facts, size] = hudCells(2);
   facts.className = "media-hud-details";
@@ -752,7 +721,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
       element.replaceChildren();
       view.bind(scopeOfTab(tab) ?? "");
 
-      const values = fillDetails(details.body, [
+      const values = prepareMetaRows(details.body, [
         "Duration",
         "Codec",
         "Sample rate",

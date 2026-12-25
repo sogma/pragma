@@ -5,6 +5,7 @@
 // large enough that a silent wait reads as a failure, and worth stopping.
 import { isMarkdownFile, rawFileTypeForPath } from "../../src/protocol/types.ts";
 import type { CreateEntryResponse, UploadEntryResponse } from "../core/apiClient.ts";
+import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { el, formatFileSize } from "../lib/dom.ts";
 import type { DialogService } from "./dialog.ts";
 
@@ -74,12 +75,9 @@ export async function importDroppedFiles(
   bar.max = 1;
   bar.value = 0;
   const detail = el("p", "caption dialog-field-description");
-  const actions = el("div", "dialog-actions");
-  const cancel = el("button", "btn btn-large", "Cancel");
-  cancel.type = "button";
+  const cancel = dialogButton("Cancel");
   cancel.addEventListener("click", requestCancel);
-  actions.append(cancel);
-  content.append(line, bar, detail, actions);
+  content.append(line, bar, detail, dialogActions(cancel));
   const handle = deps.dialog.open({
     title: "Copying files",
     content,

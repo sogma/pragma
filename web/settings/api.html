@@ -1,0 +1,52 @@
+<section class="settings-category" data-settings-category="api" hidden>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="api-enabled">
+        <div class="field-row-title">Enable access</div>
+        <div class="field-row-description">Agents and scripts, over MCP or plain HTTP.</div>
+      </div>
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Port</div>
+          <div class="field-row-description">On this machine only.</div>
+        </div>
+        <input id="api-port" class="form-input settings-input settings-port" type="number" min="1" max="65535" />
+      </div>
+    </div>
+    <p id="api-restart-note" class="settings-group-note" hidden></p>
+  </div>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Tokens</h3>
+    <div class="settings-card">
+      <div id="api-token-list" class="settings-card-list"></div>
+      <button id="api-add-token" type="button" class="list-item settings-add-row">Create token</button>
+    </div>
+    <p id="api-error" class="inline-error settings-group-note" hidden></p>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="api-token" data-settings-parent="api" hidden>
+  <h3 data-back="Tokens">Create token</h3>
+  <form id="api-token-form" class="settings-form-stack">
+    <p id="api-token-error" class="settings-form-message" hidden></p>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div class="settings-field">
+          <label for="api-token-name">Name</label>
+          <input id="api-token-name" class="form-input settings-input" autocomplete="off" placeholder="e.g. Claude Desktop" />
+        </div>
+      </div>
+      <p class="settings-group-note">Name it for the client that will use it.</p>
+    </div>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div data-switch="api-token-read-only" data-checked>
+          <label for="api-token-read-only" class="field-row-title">Read-only</label>
+          <div class="field-row-description">Off lets this token change the space and run documents.</div>
+        </div>
+      </div>
+    </div>
+    <div class="settings-form-actions">
+      <button id="api-token-create" type="submit" class="btn primary">Create</button>
+    </div>
+  </form>
+</section>

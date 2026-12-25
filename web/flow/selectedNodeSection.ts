@@ -29,7 +29,6 @@ export function createSelectedNodeSection(
   flowPath: () => string,
 ): SelectedNodeSection {
   const { section, body } = createInspectorSection("Selected Node");
-  body.className = "meta-rows";
   let shown: string | undefined;
 
   return {

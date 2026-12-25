@@ -9,52 +9,136 @@ import { createDialogService } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
 import type { ModelLists } from "../../../web/services/modelLists.ts";
-import { createSettingsPanel } from "../../../web/view/settingsPanel.ts";
+import { addSettingsPage } from "../../../web/settings/markup.ts";
+import { createSettingsPanel, type MountSettingsPage } from "../../../web/view/settingsPanel.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
-import { settingsMarkup } from "../support/settingsMarkup.ts";
+import { settingsShell } from "../support/settingsMarkup.ts";
 
 function mountSettings() {
-  const elements = settingsMarkup();
+  const elements = settingsShell();
   document.body.replaceChildren(elements.railButton, elements.panel);
   return elements;
 }
 
-function settingsWithList(items: string[], subpage: "agent" | "provider" = "provider") {
+function pages(loads: Record<string, () => void | Promise<void>>) {
+  return async () => (category: string, root: HTMLElement) => {
+    addSettingsPage(root, category);
+    return loads[category];
+  };
+}
+
+async function settingsWithList(items: string[], subpage: "agent" | "provider" = "provider") {
   const elements = mountSettings();
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
   const dialog = createDialogService(document.body, { commands, keybindings, contextMenu: { closeOver: () => false } });
-  const list = must<HTMLElement>(subpage === "agent" ? "#agents-list" : "#providers-list");
+  const list = () => must<HTMLElement>(subpage === "agent" ? "#agents-list" : "#providers-list");
   const render = () =>
     replaceRows(
-      list,
+      list(),
       items.map((item) => buildOpenRow(item, [], () => settings.openSubpage(subpage))),
     );
   const settings = createSettingsPanel(elements, {
     dialog: () => dialog,
-    onShowCategory: { models: render },
+    loadPages: pages({ models: render }),
     commands,
     keybindings,
     menus: createMenus(commands),
     modelLists: emptyModelLists(),
   });
-  settings.open("models");
-  const row = (item: string) => must<HTMLButtonElement>(`[data-settings-item="${item}"]`, list);
+  await settings.open("models");
+  const row = (item: string) => must<HTMLButtonElement>(`[data-settings-item="${item}"]`, list());
   const section = (selector: string) => must<HTMLElement>(selector);
   const navItem = (category: string) =>
     must<HTMLButtonElement>(`.settings-nav-item[data-settings-category="${category}"]`);
   return { settings, dialog, row, render, section, navItem };
 }
 
+describe("Loading Settings", () => {
+  function panel(loadPages: () => Promise<MountSettingsPage>) {
+    const elements = mountSettings();
+    const commands = createCommands();
+    const keybindings = createKeybindings(commands);
+    const dialog = createDialogService(document.body, {
+      commands,
+      keybindings,
+      contextMenu: { closeOver: () => false },
+    });
+    const settings = createSettingsPanel(elements, {
+      dialog: () => dialog,
+      loadPages,
+      commands,
+      keybindings,
+      menus: createMenus(commands),
+      modelLists: emptyModelLists(),
+    });
+    return { settings, dialog, elements };
+  }
+
+  it("loads only on demand and binds each visited page once while refreshing it on every visit", async () => {
+    const refresh = vi.fn();
+    const load = vi.fn(pages({ models: refresh }));
+    const { settings, elements } = panel(load);
+    expect(load).not.toHaveBeenCalled();
+    expect(elements.panel.querySelector("section")).toBeNull();
+    await settings.open("models");
+    const button = must("#providers-add");
+    expect(elements.panel.querySelector("#setting-theme")).toBeNull();
+    await settings.open("appearance");
+    settings.close();
+    await Promise.resolve();
+    await settings.open("models");
+    expect(must("#providers-add")).toBe(button);
+    expect(elements.panel.querySelectorAll("#providers-add")).toHaveLength(1);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("shares a pending load and shows only the last requested page", async () => {
+    const pending = Promise.withResolvers<MountSettingsPage>();
+    const load = vi.fn(() => pending.promise);
+    const { settings, elements } = panel(load);
+    const first = settings.open("models");
+    const second = settings.open("editor");
+    pending.resolve(await pages({})());
+    await Promise.all([first, second]);
+    expect(load).toHaveBeenCalledOnce();
+    expect(elements.panel.querySelector("#providers-add")).toBeNull();
+    expect(must<HTMLElement>('[data-settings-category="editor"].settings-category').hidden).toBe(false);
+  });
+
+  it("leaves a closed dialog alone when the module arrives", async () => {
+    const pending = Promise.withResolvers<MountSettingsPage>();
+    const { settings, dialog, elements } = panel(() => pending.promise);
+    const opened = settings.open("general");
+    dialog.escape();
+    await Promise.resolve();
+    pending.resolve(await pages({})());
+    await opened;
+    expect(elements.panel.querySelector("section")).toBeNull();
+    await settings.open("editor");
+    expect(must<HTMLElement>("#setting-line-numbers")).toBeDefined();
+  });
+
+  it("lets the next visit retry a failed load", async () => {
+    const { settings, elements } = panel(vi.fn(pages({})).mockRejectedValueOnce(new Error("Offline")));
+    await settings.open();
+    expect(must('[role="alert"]', elements.panel).textContent).toContain("retry");
+    await settings.open("general");
+    expect(elements.panel.querySelector('[role="alert"]')).toBeNull();
+    expect(must("#setting-check-updates")).toBeDefined();
+  });
+});
+
 describe("Settings' categories", () => {
-  it("opens with focus on the category it shows", () => {
-    const { navItem } = settingsWithList(["anthropic"]);
+  it("opens with focus on the category it shows", async () => {
+    const { navItem } = await settingsWithList(["anthropic"]);
     expect(document.activeElement).toBe(navItem("models"));
     expect(navItem("models").classList.contains("active")).toBe(true);
   });
 
-  it("keeps AI Models and Tools & Skills in the flat list and arrow keys move focus without selecting", () => {
-    const { navItem, section } = settingsWithList([]);
+  it("keeps AI Models and Tools & Skills in the flat list and arrow keys move focus without selecting", async () => {
+    const { navItem, section } = await settingsWithList([]);
     const nav = section("#settings-nav");
     expect(navItem("models").parentElement).toBe(nav);
     expect(navItem("models").textContent).toBe("AI Models");
@@ -74,8 +158,8 @@ describe("Settings' categories", () => {
     expect(navItem("models").classList.contains("active")).toBe(false);
   });
 
-  it("opens the AI Providers list from another page or an empty model picker", () => {
-    const { navItem, section, settings } = settingsWithList([]);
+  it("opens the AI Providers list from another page or an empty model picker", async () => {
+    const { navItem, section, settings } = await settingsWithList([]);
     const heading = section("#model-connections");
     heading.scrollIntoView = vi.fn();
     settings.open("tools");
@@ -88,8 +172,8 @@ describe("Settings' categories", () => {
     expect(document.activeElement).toBe(heading);
   });
 
-  it("puts the AI Providers list between defaults and preferences, with app controls on the detail page", () => {
-    const { section } = settingsWithList([]);
+  it("puts the AI Providers list between defaults and preferences, with app controls on the detail page", async () => {
+    const { section, settings } = await settingsWithList([]);
     const models = section('.settings-category[data-settings-category="models"]');
     const groups = Array.from(models.querySelectorAll(".settings-group"));
     expect(groups.map((group) => group.querySelector(".settings-group-title")?.textContent)).toEqual([
@@ -114,6 +198,7 @@ describe("Settings' categories", () => {
     expect(agent.contains(section("#agents-refresh"))).toBe(true);
     const permissions = agent.querySelectorAll("#agent-permissions .field-row-title");
     expect(Array.from(permissions, (title) => title.textContent)).toEqual(["Computer access"]);
+    await settings.open("tools");
     const tools = section('.settings-category[data-settings-category="tools"]');
     expect(tools.contains(section("#mcp-server-list"))).toBe(true);
     expect(tools.contains(section("#setting-user-skills"))).toBe(true);
@@ -122,8 +207,8 @@ describe("Settings' categories", () => {
   it.each([
     ["provider", "models", "#providers-add"],
     ["mcp-server", "tools", "#mcp-add-server"],
-  ])("returns from %s to the right AI page", (id, name, add) => {
-    const { settings, section, navItem } = settingsWithList([]);
+  ])("returns from %s to the right AI page", async (id, name, add) => {
+    const { settings, section, navItem } = await settingsWithList([]);
     settings.open(name);
     section(add).focus();
     settings.openSubpage(id);
@@ -136,8 +221,8 @@ describe("Settings' categories", () => {
 });
 
 describe("Settings' dialog", () => {
-  it("wears the dialog service's header, named by its title, and its close button closes Settings", () => {
-    const { dialog } = settingsWithList(["anthropic"]);
+  it("wears the dialog service's header, named by its title, and its close button closes Settings", async () => {
+    const { dialog } = await settingsWithList(["anthropic"]);
     const panel = must<HTMLElement>(".dialog-panel");
     const title = must<HTMLElement>(".dialog-title", panel);
     expect(title.textContent).toBe("Settings");
@@ -150,8 +235,8 @@ describe("Settings' dialog", () => {
 });
 
 describe("Settings' drill-down", () => {
-  it("a row opens its subpage with focus on Back, and Back lands on that row again", () => {
-    const { row, section } = settingsWithList(["anthropic", "openai"]);
+  it("a row opens its subpage with focus on Back, and Back lands on that row again", async () => {
+    const { row, section } = await settingsWithList(["anthropic", "openai"]);
     row("openai").focus();
     row("openai").click();
     expect(section('.settings-category[data-settings-category="models"]').hidden).toBe(true);
@@ -167,8 +252,8 @@ describe("Settings' drill-down", () => {
   it.each([
     ["agent", "claude", "codex"],
     ["provider", "anthropic", "openai"],
-  ] as const)("returns focus to the same %s when the list was rebuilt during setup", (subpage, first, item) => {
-    const { row, render, section } = settingsWithList([first, item], subpage);
+  ] as const)("returns focus to the same %s when the list was rebuilt during setup", async (subpage, first, item) => {
+    const { row, render, section } = await settingsWithList([first, item], subpage);
     const opener = row(item);
     opener.focus();
     opener.click();
@@ -181,9 +266,9 @@ describe("Settings' drill-down", () => {
     expect(document.activeElement).toBe(row(item));
   });
 
-  it("returns focus to Add provider after the app is disconnected from its settings page", () => {
+  it("returns focus to Add provider after the app is disconnected from its settings page", async () => {
     const items = ["codex"];
-    const { settings, row, render, section } = settingsWithList(items, "agent");
+    const { settings, row, render, section } = await settingsWithList(items, "agent");
     row("codex").focus();
     row("codex").click();
     items.pop();
@@ -192,9 +277,9 @@ describe("Settings' drill-down", () => {
     expect(document.activeElement).toBe(section("#providers-add"));
   });
 
-  it("moves focus to the row now in its place once the item is removed", () => {
+  it("moves focus to the row now in its place once the item is removed", async () => {
     const items = ["anthropic", "openai", "gemini"];
-    const { settings, row } = settingsWithList(items);
+    const { settings, row } = await settingsWithList(items);
     row("openai").focus();
     row("openai").click();
     items.splice(1, 1);
@@ -202,8 +287,8 @@ describe("Settings' drill-down", () => {
     expect((document.activeElement as HTMLElement).dataset.settingsItem).toBe("gemini");
   });
 
-  it("Escape steps back out of the subpage before it closes Settings", () => {
-    const { dialog, row, section } = settingsWithList(["anthropic"]);
+  it("Escape steps back out of the subpage before it closes Settings", async () => {
+    const { dialog, row, section } = await settingsWithList(["anthropic"]);
     row("anthropic").click();
     dialog.escape();
     expect(section('.settings-category[data-settings-category="models"]').hidden).toBe(false);
@@ -213,7 +298,7 @@ describe("Settings' drill-down", () => {
   });
 
   it("reopens on the category last shown, not the subpage it was closed on", async () => {
-    const { settings, row, section } = settingsWithList(["anthropic"]);
+    const { settings, row, section } = await settingsWithList(["anthropic"]);
     row("anthropic").click();
     settings.close();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -223,7 +308,7 @@ describe("Settings' drill-down", () => {
   });
 
   it("a caller's category wins over the one last shown", async () => {
-    const { settings, section } = settingsWithList(["anthropic"]);
+    const { settings, section } = await settingsWithList(["anthropic"]);
     settings.close();
     await new Promise((resolve) => setTimeout(resolve, 0));
     settings.open("general");
@@ -256,11 +341,11 @@ function settingsForNeeds(noModels: ModelKind[] = []) {
   });
   const settings = createSettingsPanel(elements, {
     dialog: () => dialog,
-    onShowCategory: {
+    loadPages: pages({
       models: load("#providers-list", ["anthropic"], "provider"),
       publishing: load("#publishers-list", ["sogma"], "publisher"),
       files: load("#sharing-list", ["sharing"], "sharing"),
-    },
+    }),
     commands,
     keybindings,
     menus: createMenus(commands),

@@ -7,8 +7,9 @@
 // and is anchored inside it, centred over the thing it is about.
 import { type SetupNeed, withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { EntryIcon } from "../core/paths.ts";
+import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { createEntryIcon, el } from "../lib/dom.ts";
+import { createEntryIcon, el, iconButton } from "../lib/dom.ts";
 import { easeResize } from "../lib/easeResize.ts";
 import { closeFlyoutOver } from "../lib/flyout.ts";
 import { createOutcomeLine, type OutcomeLine } from "../lib/outcomeLine.ts";
@@ -235,10 +236,15 @@ const FOCUSABLE =
 // one of its own.
 let titleCount = 0;
 
-function button(label: string, className = ""): HTMLButtonElement {
-  const node = el("button", className, label);
-  node.type = "button";
-  return node;
+function questionBody({ message, warning }: ConfirmOptions | ChooseOptions): HTMLDivElement {
+  const content = el("div", "dialog-body");
+  for (const paragraph of [message].flat()) {
+    const line = el("p", "dialog-message");
+    line.append(paragraph);
+    content.append(line);
+  }
+  if (warning) content.append(el("div", "inline-warning", warning));
+  return content;
 }
 
 // The Space icon is lit in a title (space-icon.css); the logo is the image
@@ -326,8 +332,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
       }
       title.append(options.title);
       panel.setAttribute("aria-labelledby", title.id);
-      const close = button("", "icon-button dialog-close");
-      close.setAttribute("aria-label", "Close");
+      const close = iconButton("dialog-close", "Close");
       store.add(listen(close, "click", () => handle.close()));
       header.append(title, close);
       panel.append(header);
@@ -404,15 +409,10 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
   ): ActionParts & { actions: HTMLElement; error: HTMLElement } {
     const error = el("div", "dialog-error");
     const outcome = createOutcomeLine(error, { fallback: options.failureMessage ?? "Something went wrong." });
-    const actions = el("div", "dialog-actions");
-    const cancel = button(options.cancelLabel ?? "Cancel", "btn btn-large");
-    const primary = button(
-      primaryLabel,
-      danger ? "btn btn-large primary dialog-primary danger" : "btn btn-large primary dialog-primary",
-    );
+    const cancel = dialogButton(options.cancelLabel ?? "Cancel");
+    const primary = dialogButton(primaryLabel, { primary: true, danger });
     cancel.addEventListener("click", onCancel);
-    actions.append(cancel, primary);
-    return { actions, primary, cancel, error, outcome };
+    return { actions: dialogActions(cancel, primary), primary, cancel, error, outcome };
   }
 
   async function runAction(
@@ -450,13 +450,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           settled = true;
           resolve(value);
         };
-        const content = el("div", "dialog-body");
-        for (const paragraph of [options.message].flat()) {
-          const message = el("p", "dialog-message");
-          message.append(paragraph);
-          content.append(message);
-        }
-        if (options.warning) content.append(el("div", "inline-warning", options.warning));
+        const content = questionBody(options);
         const parts = buildActions(options, options.confirmLabel ?? "OK", options.danger ?? false, () =>
           handle.close(),
         );
@@ -683,7 +677,8 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
         if (options.message) content.append(el("p", "dialog-message", options.message));
         const list = el("div", "dialog-options");
         for (const option of options.options) {
-          const item = button("", "dialog-option");
+          const item = el("button", "dialog-option");
+          item.type = "button";
           item.append(el("span", "dialog-option-label", option.label));
           if (option.description) item.append(el("span", "dialog-option-description", option.description));
           item.addEventListener("click", () => {
@@ -692,12 +687,9 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           });
           list.append(item);
         }
-        content.append(list);
-        const actions = el("div", "dialog-actions");
-        const cancel = button("Cancel", "btn btn-large");
+        const cancel = dialogButton("Cancel");
         cancel.addEventListener("click", () => handle.close());
-        actions.append(cancel);
-        content.append(actions);
+        content.append(list, dialogActions(cancel));
         const handle = open({ title: options.title, content, host: options.host });
         options.onOpen?.(handle);
         void handle.closed.then(() => settle(null));
@@ -712,19 +704,13 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           settled = true;
           resolve(value);
         };
-        const content = el("div", "dialog-body");
-        for (const paragraph of [options.message].flat()) content.append(el("p", "dialog-message", paragraph));
-        if (options.warning) content.append(el("div", "inline-warning", options.warning));
-        const actions = el("div", "dialog-actions");
-        const cancel = button("Cancel", "btn btn-large");
+        const content = questionBody(options);
+        const cancel = dialogButton("Cancel");
         cancel.addEventListener("click", () => handle.close());
-        actions.append(cancel);
+        const actions = dialogActions(cancel);
         let primary: HTMLButtonElement | undefined;
         for (const choice of options.buttons) {
-          const classes = ["btn btn-large"];
-          if (choice.primary) classes.push("primary dialog-primary");
-          if (choice.danger) classes.push("danger");
-          const node = button(choice.label, classes.join(" "));
+          const node = dialogButton(choice.label, choice);
           if (choice.primary) primary = node;
           node.addEventListener("click", () => {
             settle(choice.id);

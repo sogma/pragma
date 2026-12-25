@@ -10,7 +10,7 @@ import {
 import type { ForEachEndCollect } from "../../src/protocol/flowSlots.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { readableTextColor } from "../lib/color.ts";
-import { buildCopyButton } from "../lib/dom.ts";
+import { buildCopyButton, el, iconButton } from "../lib/dom.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { BUTTON_ICONS } from "./buttonIcons.ts";
@@ -93,13 +93,37 @@ export function nodeColor(node: Pick<FlowNodeInstance, "type" | "color">): strin
   return node.color ?? defaultNodeColor(node.type);
 }
 
+export function createNodeConfig(...parts: HTMLElement[]): HTMLDivElement {
+  const wrap = el("div", "flow-node-config");
+  wrap.append(...parts);
+  return wrap;
+}
+
+export function createConfigLabel(text: string): HTMLLabelElement {
+  return el("label", "flow-config-label", text);
+}
+
+// The card needs the label itself for Expose and for names learned from a file.
+export function createConfigRow(text: string, description?: string) {
+  const wrap = el("div", "flow-config-field");
+  if (description) wrap.dataset.tooltip = description;
+  const label = createConfigLabel(text);
+  wrap.append(label);
+  return { wrap, label };
+}
+
+export function createTrashButton(label: string): HTMLButtonElement {
+  const button = iconButton("flow-remove-variable-button nodrag", label);
+  button.append(el("span", "flow-remove-variable-icon"));
+  return button;
+}
+
 export function createSelectControl(
   currentValue: string,
   options: { value: string; label: string }[],
   onChange: (value: string) => void,
 ): HTMLSelectElement {
-  const select = document.createElement("select");
-  select.className = "form-input nodrag";
+  const select = el("select", "form-input nodrag");
   appendSelectOptions(select, options);
   select.value = currentValue;
   select.addEventListener("change", () => onChange(select.value));
@@ -108,9 +132,8 @@ export function createSelectControl(
 
 export function appendSelectOptions(select: HTMLSelectElement, options: { value: string; label: string }[]): void {
   for (const option of options) {
-    const optionEl = document.createElement("option");
+    const optionEl = el("option", undefined, option.label);
     optionEl.value = option.value;
-    optionEl.textContent = option.label;
     select.appendChild(optionEl);
   }
 }
@@ -259,12 +282,10 @@ export function createIntStepper(
   stored: () => string,
   onChange: (value: string) => void,
 ): IntStepper {
-  const el = document.createElement("div");
-  el.className = "flow-int-stepper nodrag";
-  const input = document.createElement("input");
+  const stepper = el("div", "flow-int-stepper nodrag");
+  const input = el("input", "form-input");
   input.type = "text";
   input.inputMode = "numeric";
-  input.className = "form-input";
   input.maxLength = String(Number.MIN_SAFE_INTEGER).length;
   input.setAttribute("role", "spinbutton");
   input.setAttribute("aria-label", field.label);
@@ -291,14 +312,9 @@ export function createIntStepper(
 
   // Off the tab order, as a number box's own arrows are: ↑ and ↓ step it.
   function stepButton(by: number, label: string, part: string): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
+    const button = iconButton(`flow-int-stepper-step ${part}`, label);
     button.tabIndex = -1;
-    button.className = `icon-button flow-int-stepper-step ${part}`;
-    button.setAttribute("aria-label", label);
-    const icon = document.createElement("span");
-    icon.className = "flow-int-stepper-icon";
-    button.appendChild(icon);
+    button.append(el("span", "flow-int-stepper-icon"));
     button.addEventListener("click", () => step(by));
     return button;
   }
@@ -324,12 +340,12 @@ export function createIntStepper(
   });
 
   show(stored());
-  el.append(
+  stepper.append(
     stepButton(-1, "Subtract 1", "flow-int-stepper-less"),
     input,
     stepButton(1, "Add 1", "flow-int-stepper-more"),
   );
-  return { el, show: () => show(stored()) };
+  return { el: stepper, show: () => show(stored()) };
 }
 
 /** The row above a read-only text on a card, holding its Copy button. */

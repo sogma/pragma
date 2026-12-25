@@ -1,16 +1,10 @@
-// The app's switch: built for any surface, bound to a boolean setting (on
-// pages built in script as well as the ones written in web/index.html), and
-// the Settings row around one.
 import type { Setting } from "../services/settings.ts";
 import { el } from "./dom.ts";
+import { fieldRow } from "./settingsParts.ts";
 
-export interface ToggleBinding {
-  /** What the preference does, run at startup as well as on every change, so
-   * it is never in force without the button showing it or the reverse. */
-  apply?(value: boolean): void;
-  /** A one-off repair that only a *change* calls for, never startup — it acts
-   * on state the user built up under the old setting, which at startup
-   * doesn't exist yet. */
+interface ToggleBinding {
+  /** Only a click calls for a repair such as unfolding open documents.
+   * Preferences needed before the page opens subscribe at startup. */
   onChange?(value: boolean): void;
 }
 
@@ -24,7 +18,6 @@ export function createSwitch(label: string, checked = false, onChange?: (checked
   button.setAttribute("role", "switch");
   button.setAttribute("aria-label", label);
   button.setAttribute("aria-checked", String(checked));
-  button.append(el("span", "toggle-knob"));
   if (onChange) {
     button.addEventListener("click", () => {
       const next = button.getAttribute("aria-checked") !== "true";
@@ -35,15 +28,10 @@ export function createSwitch(label: string, checked = false, onChange?: (checked
   return button;
 }
 
-/** A checkbox-style control: reflects `setting` on the button's
- * `aria-checked` and applies it, now and on every change, and flips it on
- * click. It follows the setting rather than the click, so a server-held
- * value that loads late or a refused save that flips back still shows. */
+/** Follow the setting so the switch reflects a late server response or
+ * a refused save that flips it back. */
 export function bindToggle(button: HTMLElement, setting: Setting<boolean>, binding: ToggleBinding = {}): void {
-  setting.subscribe((value) => {
-    button.setAttribute("aria-checked", String(value));
-    binding.apply?.(value);
-  });
+  setting.subscribe((value) => button.setAttribute("aria-checked", String(value)));
   button.addEventListener("click", () => {
     const next = !setting.get();
     setting.set(next);
@@ -64,20 +52,9 @@ export interface ToggleRow extends ToggleBinding {
 
 /** A Settings row: its name and what it does, and a switch for `setting`. */
 export function toggleSettingRow(options: ToggleRow): HTMLDivElement {
-  const title = document.createElement("div");
-  title.className = "field-row-title";
-  if (options.shownTitle) title.append(options.shownTitle);
-  else title.textContent = options.title;
-  const description = document.createElement("div");
-  description.className = "field-row-description";
-  description.textContent = options.description;
-  const text = document.createElement("div");
-  text.className = "field-row-text";
-  text.append(title, description);
+  const title = el("div");
+  title.append(options.shownTitle ?? options.title);
   const button = createSwitch(options.title);
   bindToggle(button, options.setting, options);
-  const row = document.createElement("div");
-  row.className = "field-row";
-  row.append(text, button);
-  return row;
+  return fieldRow(title, options.description, button);
 }

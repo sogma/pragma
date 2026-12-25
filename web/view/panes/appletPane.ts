@@ -65,7 +65,6 @@ export function createAppletPane(deps: AppletPaneDeps): EditorPane {
   scroll.append(notice, frame);
   element.append(scroll);
   const details = createInspectorSection("Applet");
-  details.body.className = "meta-rows";
   const reload = reloadButton();
 
   let manifest: AppletManifest | undefined;

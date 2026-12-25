@@ -2,52 +2,64 @@
 import { readFileSync } from "node:fs";
 import { URL as NodeURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { must } from "../../../web/lib/dom.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
-import { type ColorTheme, parseColorTheme, type Setting } from "../../../web/services/settings.ts";
+import { type ColorTheme, parseColorTheme } from "../../../web/services/settings.ts";
 import { wireColorThemeControl } from "../../../web/view/colorTheme.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  document.body.replaceChildren();
   document.documentElement.removeAttribute("data-color-theme");
   localStorage.clear();
 });
 
-// The Appearance row and the Theme page, as in index.html.
-function setup(pick: ColorTheme) {
-  document.body.innerHTML = `
-    <button id="setting-color-theme" type="button"><span id="setting-color-theme-value"></span></button>
-    <div id="color-theme-tiles"></div>`;
-  const stored = new Emitter<ColorTheme>(pick);
-  const colorTheme: Setting<ColorTheme> = {
-    get: () => stored.get(),
-    set: (value) => stored.set(value),
-    subscribe: (listener) => stored.subscribe(listener),
-  };
+const shown = () => document.documentElement.getAttribute("data-color-theme");
+
+function start(pick: ColorTheme) {
+  const colorTheme = new Emitter<ColorTheme>(pick);
   const openSettingsSubpage = vi.fn();
-  wireColorThemeControl(document.body, colorTheme, { openSettingsSubpage });
-  const tiles = () => [...document.querySelectorAll<HTMLButtonElement>(".theme-tile")];
+  const bind = wireColorThemeControl(colorTheme, { openSettingsSubpage });
+  return { colorTheme, openSettingsSubpage, bind };
+}
+
+function setup(pick: ColorTheme) {
+  const wired = start(pick);
+  const { panel } = settingsMarkup();
+  wired.bind(panel);
+  const row = must<HTMLButtonElement>("#setting-color-theme", panel);
+  const tiles = () => [...panel.querySelectorAll<HTMLButtonElement>(".theme-tile")];
   const tile = (name: string) => {
     const found = tiles().find((button) => button.querySelector(".theme-tile-name")?.textContent === name);
     if (!found) throw new Error(`no tile named ${name}`);
     return found;
   };
   const pressed = () => tiles().filter((button) => button.getAttribute("aria-pressed") === "true");
-  const named = () => document.getElementById("setting-color-theme-value")?.textContent;
-  const shown = () => document.documentElement.getAttribute("data-color-theme");
-  return { colorTheme, openSettingsSubpage, tiles, tile, pressed, named, shown };
+  const named = () => must("#setting-color-theme-value", row).textContent;
+  return { ...wired, row, tiles, tile, pressed, named };
 }
 
 describe("wireColorThemeControl", () => {
+  it("applies changes before Appearance opens and selects the latest theme on first open", () => {
+    const { bind, colorTheme } = start("paper");
+    expect(shown()).toBe("paper");
+    colorTheme.set("focus");
+    expect(shown()).toBe("focus");
+    const { panel } = settingsMarkup();
+    bind(panel);
+    expect(must("#setting-color-theme-value", panel).textContent).toBe("Focus");
+    expect(must('.theme-tile[aria-pressed="true"] .theme-tile-name', panel).textContent).toBe("Focus");
+  });
+
   it("shows the stored theme on the root, the row and its tile", () => {
-    const { tile, pressed, named, shown } = setup("focus");
+    const { tile, pressed, named } = setup("focus");
     expect(shown()).toBe("focus");
     expect(named()).toBe("Focus");
     expect(pressed()).toEqual([tile("Focus")]);
   });
 
   it("puts a picked tile's theme on the root and keeps it", () => {
-    const { colorTheme, tile, pressed, named, shown } = setup("default");
+    const { colorTheme, tile, pressed, named } = setup("default");
     expect(shown()).toBe("default");
     tile("Focus").click();
     expect(colorTheme.get()).toBe("focus");
@@ -72,8 +84,8 @@ describe("wireColorThemeControl", () => {
   });
 
   it("opens the Theme page from its row", () => {
-    const { openSettingsSubpage } = setup("default");
-    document.getElementById("setting-color-theme")?.click();
+    const { row, openSettingsSubpage } = setup("default");
+    row.click();
     expect(openSettingsSubpage).toHaveBeenCalledWith("color-theme");
   });
 });
@@ -105,7 +117,7 @@ describe("index.html's first-paint script", () => {
       const painted = document.documentElement.getAttribute("data-color-theme");
       document.documentElement.removeAttribute("data-color-theme");
 
-      const { shown } = setup(parseColorTheme(stored));
+      start(parseColorTheme(stored));
       expect(shown()).toBe(painted);
     },
   );

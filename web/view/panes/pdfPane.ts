@@ -9,7 +9,7 @@ import type { SearchQuery } from "@codemirror/search";
 import { fetchFileRaw, trashMediaReads } from "../../core/apiClient.ts";
 import { createPaneFind, type FindCount, type Finder, seedText, slideIn, slideOut } from "../../findCard.ts";
 import { DisposableStore, toDisposable } from "../../lib/disposable.ts";
-import { appendMetaRow, createInspectorSection, el } from "../../lib/dom.ts";
+import { createInspectorSection, el, prepareMetaRows } from "../../lib/dom.ts";
 import { openExternalLink } from "../../lib/externalLinks.ts";
 import { zoomMenu, zoomMenuItems } from "../../lib/zoomPicker.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
@@ -312,7 +312,6 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   element.append(stage);
 
   const details = createInspectorSection("PDF");
-  details.body.className = "meta-rows";
   let rows = new Map<string, HTMLElement>();
 
   // The document the pane shows. Its bytes are kept, not transferred, so a
@@ -539,12 +538,6 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
     }),
   );
 
-  function fillDetails(): void {
-    details.body.replaceChildren();
-    rows = new Map(["Pages", "Title", "Author"].map((label) => [label, appendMetaRow(details.body, label, "…")]));
-    details.section.hidden = false;
-  }
-
   return {
     kind: "pdf",
     element,
@@ -558,7 +551,8 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
       resetView();
       find.show(tab.path);
       showMessage(undefined);
-      fillDetails();
+      rows = prepareMetaRows(details.body, ["Pages", "Title", "Author"]);
+      details.section.hidden = false;
       command({ type: "close" });
 
       const response = await deps.fetchFile(tab.path).catch(() => undefined);

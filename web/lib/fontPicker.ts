@@ -4,7 +4,9 @@
 // into its search box, checked against what this browser can draw.
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { Setting } from "../services/settings.ts";
+import { el, iconButton } from "./dom.ts";
 import { createPickerButton, openPickerMenu, setPickerName } from "./picker.ts";
+import { fieldRow } from "./settingsParts.ts";
 
 /** A font a setting ships with or names itself: Courier Prime, System monospace. */
 export interface FontChoice {
@@ -312,30 +314,20 @@ export interface FontSetting {
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>';
 
-function div(className: string, text?: string): HTMLDivElement {
-  const element = document.createElement("div");
-  element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
+export function fontResetButton(label: string): HTMLButtonElement {
+  const button = iconButton("", label, "Reset to default");
+  button.innerHTML = RESET_ICON;
+  return button;
 }
 
 /** A Font row, the same on every page that has one. */
 export function fontSettingRow(options: FontSetting): HTMLDivElement {
   const { setting, defaultValue, builtIn, fonts, title = "Font" } = options;
-  const text = div("field-row-text");
-  text.append(div("field-row-title", title));
-  if (options.description) text.append(div("field-row-description", options.description));
-  const reset = document.createElement("button");
-  reset.type = "button";
-  reset.className = "icon-button";
-  reset.dataset.tooltip = "Reset to default";
-  reset.setAttribute("aria-label", options.resetLabel);
-  reset.innerHTML = RESET_ICON;
+  const reset = fontResetButton(options.resetLabel);
   const picker = createPickerButton("form-input settings-select settings-wide-picker");
-  const control = div("field-row-control");
+  const control = el("div", "field-row-control");
   control.append(reset, picker);
-  const row = div("field-row");
-  row.append(text, control);
+  const row = fieldRow(title, options.description, control);
 
   // At the default the button says what it does, and nothing is there to
   // reset; a font picked over it is named, with the way back. The reset

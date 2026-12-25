@@ -170,7 +170,9 @@ describe("createModelSettings", () => {
     toggle.click();
     expect(toggle.dataset.tooltip?.split("\n")).toContain("speedramp: slowmo (not taken by this model)");
     toggle.click();
-    (unused.querySelector("button") as HTMLButtonElement).click();
+    const remove = unused.querySelector("button") as HTMLButtonElement;
+    expect(remove.getAttribute("aria-label")).toBe("Remove speedramp");
+    remove.click();
     expect(node.config.modelSettings).toEqual({ genre: "noir" });
     expect(view.el.querySelector(".flow-model-setting.unused")).toBeNull();
   });

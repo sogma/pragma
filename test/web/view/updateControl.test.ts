@@ -6,30 +6,24 @@ import type { UpdateStatus } from "../../../src/protocol/api.ts";
 import type { PragmaElectronBridge } from "../../../web/core/apiClient.ts";
 import { bindToggle } from "../../../web/lib/toggleRow.ts";
 import { createCommands } from "../../../web/services/commands.ts";
-import { INSTALL_STEPS, wireUpdateControl } from "../../../web/view/updateControl.ts";
+import { createUpdateControl, INSTALL_STEPS } from "../../../web/view/updateControl.ts";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
-function setup(bridge?: Partial<PragmaElectronBridge>) {
+function setup(bridge?: Partial<PragmaElectronBridge>, { lazy = false } = {}) {
   window.pragmaElectron = bridge as PragmaElectronBridge | undefined;
-  const page = document.createElement("div");
-  page.innerHTML = `
-    <span id="setting-version-value"></span>
-    <button id="setting-check-updates"></button>
-    <div id="setting-update-status" hidden></div>
-    <div id="setting-release-notes-line" hidden>
-      <button id="setting-release-notes"></button>
-    </div>
-    <div id="setting-automatic-updates-group" hidden>
-      <button id="setting-automatic-updates" aria-checked="true"></button>
-    </div>`;
+  const page = settingsPage("general");
   const alert = vi.fn();
   const commands = createCommands();
   const showPage = vi.fn();
   commands.register({ id: "settings.open", label: "Open Settings", run: (_, category) => showPage(category) });
   const logEntry = vi.fn();
   const welcome = vi.fn();
-  const row = wireUpdateControl(page, { alert, bindToggle, commands, modelConsole: { logEntry, welcome } });
+  const updates = createUpdateControl({ alert, bindToggle, commands, modelConsole: { logEntry, welcome } });
+  const bind = () => updates.bind(page);
+  if (!lazy) bind();
   return {
-    row,
+    updates,
+    bind,
     commands,
     showPage,
     logEntry,
@@ -46,9 +40,14 @@ function setup(bridge?: Partial<PragmaElectronBridge>) {
 }
 
 function electron(platform: string, stored: boolean, save = vi.fn(async (_on: boolean) => undefined)) {
+  let listener: (status: UpdateStatus) => void;
   return {
     platform,
-    onUpdateStatus: () => () => undefined,
+    onUpdateStatus(callback: (status: UpdateStatus) => void) {
+      listener = callback;
+      return () => undefined;
+    },
+    report: (status: UpdateStatus) => listener(status),
     getAutomaticUpdates: vi.fn(async () => stored),
     setAutomaticUpdates: save,
   };
@@ -63,10 +62,19 @@ afterEach(() => {
 describe("Release notes", () => {
   const RELEASE = "https://pragma.sogma.com/changelog#desktop-v0.4.0";
 
-  it("names the version and opens its release notes in the browser", () => {
+  it("welcomes before Settings opens and shows the loaded version and release notes on first open", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ version: "0.4.0", releaseNotesUrl: RELEASE })),
+    );
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { row, versionValue, releaseNotesLine, releaseNotes } = setup();
-    row.show({ version: "0.4.0", releaseNotesUrl: RELEASE });
+    const { updates, bind, welcome, versionValue, releaseNotesLine, releaseNotes } = setup(undefined, { lazy: true });
+    await updates.load("Pragma");
+    expect(welcome).toHaveBeenCalledExactlyOnceWith("Welcome to Pragma v0.4.0");
+    expect(versionValue.textContent).toBe("");
+
+    bind();
+    expect(fetch).toHaveBeenCalledOnce();
     expect(versionValue.textContent).toBe("version 0.4.0");
     expect(releaseNotesLine.hidden).toBe(false);
 
@@ -74,28 +82,28 @@ describe("Release notes", () => {
     expect(open).toHaveBeenCalledWith(RELEASE, "_blank", "noopener,noreferrer");
   });
 
-  it("stays hidden when the server sends no link", () => {
-    const { row, releaseNotesLine } = setup(electron("linux", true));
-    row.show({ version: "0.4.0" });
-    expect(releaseNotesLine.hidden).toBe(true);
-  });
-
-  it("loads the running version into the row and the welcome banner, or welcomes without it", async () => {
+  it("keeps release notes hidden when the server sends no link", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ version: "0.4.0" })),
     );
-    const { row, versionValue, welcome } = setup();
-    await row.load("Pragma");
+    const { updates, versionValue, releaseNotesLine, welcome } = setup(electron("linux", true));
+    await updates.load("Pragma");
+    expect(releaseNotesLine.hidden).toBe(true);
     expect(versionValue.textContent).toBe("version 0.4.0");
     expect(welcome).toHaveBeenLastCalledWith("Welcome to Pragma v0.4.0");
+  });
 
+  it("welcomes without a version when loading fails before the page opens", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("down", { status: 500 })),
     );
-    await row.load("Pragma");
+    const { updates, bind, versionValue, welcome } = setup(undefined, { lazy: true });
+    await updates.load("Pragma");
     expect(welcome).toHaveBeenLastCalledWith("Welcome to Pragma");
+    bind();
+    expect(versionValue.textContent).toBe("");
   });
 });
 
@@ -139,34 +147,59 @@ describe("Automatic updates", () => {
 describe("Check for Updates", () => {
   it("opens the page it reports on and runs the button's check", async () => {
     const checkForUpdates = vi.fn(async () => ({ phase: "not-available" as const }));
-    const { commands, showPage, status } = setup({ ...electron("win32", true), checkForUpdates });
+    const { bind, commands, showPage, status } = setup({ ...electron("win32", true), checkForUpdates }, { lazy: true });
+    const opening = Promise.withResolvers<void>();
+    showPage.mockReturnValue(opening.promise);
 
-    await commands.run("settings.checkForUpdates", { tab: { kind: "empty" }, pane: undefined });
-
+    const checking = commands.run("settings.checkForUpdates", { tab: { kind: "empty" }, pane: undefined });
     expect(showPage).toHaveBeenCalledExactlyOnceWith("general");
+    expect(checkForUpdates).not.toHaveBeenCalled();
+
+    bind();
+    opening.resolve();
+    await checking;
     expect(checkForUpdates).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(status.textContent).toBe("Pragma is up to date."));
   });
 
   const FAILED = { phase: "error", message: "404 Not Found" } satisfies UpdateStatus;
 
+  it("logs launch failures before Settings opens and binds the latest status without starting a second check", async () => {
+    const bridge = electron("linux", false);
+    const checkForUpdates = vi.fn();
+    const { bind, button, status, logEntry, commands, automaticToggle } = setup(
+      { ...bridge, checkForUpdates },
+      { lazy: true },
+    );
+    bridge.report(FAILED);
+    bridge.report(FAILED);
+    expect(logEntry).toHaveBeenCalledExactlyOnceWith("error", "Updates", "Update check failed", FAILED.message);
+    expect(bridge.getAutomaticUpdates).not.toHaveBeenCalled();
+
+    bridge.report({ phase: "downloading", percent: 41 });
+    bind();
+    expect(status.hidden).toBe(false);
+    expect(status.textContent).toBe("Downloading update… 41%");
+    expect(button.disabled).toBe(true);
+    await commands.run("settings.checkForUpdates", { tab: { kind: "empty" }, pane: undefined });
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(automaticToggle.getAttribute("aria-checked")).toBe("false"));
+
+    bridge.report({ phase: "downloaded", version: "0.7.0" });
+    expect(button.disabled).toBe(false);
+    expect(status.textContent).toBe("Update 0.7.0 downloaded. Restart to install.");
+  });
+
   it("writes a failed check's reason to the Console once, however often Electron reports it", async () => {
-    let report: (status: UpdateStatus) => void = () => undefined;
+    const bridge = electron("linux", true);
     // The updater's error event and the main process's own report, then the
     // check's answer.
     const checkForUpdates = vi.fn(async () => {
-      report(FAILED);
-      report(FAILED);
+      bridge.report(FAILED);
+      bridge.report(FAILED);
       return FAILED;
     });
-    const { button, status, logEntry } = setup({
-      ...electron("linux", true),
-      onUpdateStatus: (callback) => {
-        report = callback;
-        return () => undefined;
-      },
-      checkForUpdates,
-    });
+    const { button, status, logEntry } = setup({ ...bridge, checkForUpdates });
 
     button.click();
     await checkForUpdates.mock.results[0]?.value;
@@ -215,18 +248,12 @@ describe("A release to install by hand", () => {
 
   it("shows what the launch check found, and Check for Updates checks again instead of downloading", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    let report: (status: UpdateStatus) => void = () => undefined;
+    const bridge = electron("darwin", true);
     const checkForUpdates = vi.fn(async () => ({ phase: "not-available" as const }));
-    const { button, commands, status } = setup({
-      ...electron("darwin", true),
-      onUpdateStatus: (callback) => {
-        report = callback;
-        return () => undefined;
-      },
-      checkForUpdates,
-    });
+    const { bind, button, commands, status } = setup({ ...bridge, checkForUpdates }, { lazy: true });
 
-    report(FOUND);
+    bridge.report(FOUND);
+    bind();
     expect(button.textContent).toBe("Download");
 
     await commands.run("settings.checkForUpdates", { tab: { kind: "empty" }, pane: undefined });

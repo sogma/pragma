@@ -13,9 +13,11 @@ import type { AccessKind } from "../core/apiClient.ts";
 import { type EntryIcon, folderTitle, stripExtension, treePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { dateLabel } from "../lib/dateText.ts";
+import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { el } from "../lib/dom.ts";
 import { fieldTypeIcon } from "../lib/fieldTypeIcon.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
+import { fieldRow } from "../lib/settingsParts.ts";
 import type { DialogHandle, DialogService } from "./dialog.ts";
 import { type FolderAccess, offerFolders } from "./folderAccess.ts";
 import type { ContextMenuService, MenuItem } from "./menus.ts";
@@ -447,33 +449,11 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
     });
   }
 
-  // A row's button sits in a .dialog-actions, as the prompt's do, so it
-  // lines up at the row's end.
-  function actionsFor(button: HTMLButtonElement): HTMLElement {
-    const actions = el("div", "dialog-actions");
-    actions.append(button);
-    return actions;
-  }
-
-  // A row's text: the label, with a muted target when there is one, over an
-  // optional quiet second line. A description is written to follow a prompt's
-  // sentence in parentheses, so a line of its own capitalizes it.
-  function rowText(label: string, target?: string, description?: string): HTMLElement {
-    const text = el("div", "field-row-text");
-    const title = el("div", "field-row-title");
-    title.textContent = label;
-    if (target) {
-      const muted = el("span", "permission-target");
-      muted.textContent = target;
-      title.append(" ", muted);
-    }
-    text.append(title);
-    if (description) {
-      const detail = el("div", "field-row-description");
-      detail.textContent = description.charAt(0).toUpperCase() + description.slice(1);
-      text.append(detail);
-    }
-    return text;
+  // Descriptions follow a prompt in parentheses. Capitalize a standalone line.
+  function permissionRow(label: string, target?: string, description?: string): HTMLElement {
+    const title = el("div", undefined, label);
+    if (target) title.append(" ", el("span", "permission-target", target));
+    return fieldRow(title, description ? description.charAt(0).toUpperCase() + description.slice(1) : undefined);
   }
 
   // Lists every declared capability, not just the granted ones — an
@@ -483,15 +463,13 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
   function renderPermissions(target: PermissionSubject, list: HTMLElement, error: HTMLElement): void {
     list.replaceChildren();
     for (const capability of target.capabilities()) {
-      const row = el("div", "field-row");
-      row.append(
-        rowText(ROW_ACTIONS[capability.type] ?? capability.type, rowTarget(capability.path), capability.description),
+      const row = permissionRow(
+        ROW_ACTIONS[capability.type] ?? capability.type,
+        rowTarget(capability.path),
+        capability.description,
       );
       if (target.grantedCapabilities.has(capability.key)) {
-        const revoke = document.createElement("button");
-        revoke.type = "button";
-        revoke.className = "btn btn-large";
-        revoke.textContent = "Revoke";
+        const revoke = dialogButton("Revoke");
         revoke.addEventListener("click", () => {
           void (async () => {
             revoke.disabled = true;
@@ -507,7 +485,7 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
             }
           })();
         });
-        row.append(actionsFor(revoke));
+        row.append(dialogActions(revoke));
       } else {
         const status = el("span", "field-row-value");
         status.textContent = "Not granted";
@@ -529,18 +507,17 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
   ): HTMLElement {
     // Set apart from the capabilities: it is not something a run may touch
     // but whether one may start at all.
-    const row = el("div", "field-row permission-standing");
     // Checked against the clock here too, so a panel opened after the last
     // day says so without the file being read again.
     const allowed = grant.granted && (grant.until === undefined || grant.until >= localDay(new Date()));
     const ending = grant.until === undefined ? undefined : `${allowed ? "until" : "expired"} ${dayLabel(grant.until)}`;
-    const label = rowText("Run unattended", ending, "Lets the agent API start this flow when nobody is watching.");
-    const date = label.querySelector<HTMLElement>(".permission-target");
+    const row = permissionRow("Run unattended", ending, "Lets the agent API start this flow when nobody is watching.");
+    row.classList.add("permission-standing");
+    const date = row.querySelector<HTMLElement>(".permission-target");
     if (date && allowed) date.dataset.tooltip = "Through the end of that day";
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-large";
+    // Granting access carries the warning in both the prompt and this row.
+    const button = allowed ? dialogButton("Revoke") : dialogButton("Allow", { primary: true, danger: true });
 
     async function change(allow: boolean, until?: string): Promise<void> {
       button.disabled = true;
@@ -562,18 +539,15 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
       }
     }
 
-    // Styled as the first-use prompt's pair: Allow is its danger grant, Revoke
-    // its plain Deny, so the same act looks the same in both places.
     if (allowed) {
-      button.textContent = "Revoke";
       button.addEventListener("click", () => void change(false));
     } else {
-      button.className = "btn btn-large primary dialog-primary danger permission-allow";
+      button.classList.add("permission-allow");
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
       const chevron = el("span", "picker-chevron");
       chevron.setAttribute("aria-hidden", "true");
-      button.append("Allow", chevron);
+      button.append(chevron);
       button.addEventListener("click", () => {
         if (deps.contextMenu.isOpen(button)) {
           deps.contextMenu.close();
@@ -595,7 +569,7 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
         deps.contextMenu.open({ anchor: button, align: "end", ariaLabel: "Allow for", items });
       });
     }
-    row.append(label, actionsFor(button));
+    row.append(dialogActions(button));
     return row;
   }
 

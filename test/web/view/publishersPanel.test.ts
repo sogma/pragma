@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { URL as NodeURL } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchPublishers, postSavePublisher } from "../../../web/core/apiClient.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { wirePublishersPanel } from "../../../web/view/publishersPanel.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -13,13 +12,10 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postSavePublisher: vi.fn(),
 }));
 
-// Node's URL: under jsdom the global one is jsdom's, which Node's fs refuses.
-const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
-
 describe("Settings → Publishing's list", () => {
   it("says why the list couldn't load", async () => {
     vi.mocked(fetchPublishers).mockRejectedValue(new Error("config.json: publishers[0] has no id"));
-    document.body.innerHTML = must("#settings-body", new DOMParser().parseFromString(html, "text/html")).outerHTML;
+    document.body.replaceChildren(settingsMarkup().panel);
     wirePublishersPanel(must<HTMLElement>("#settings-body"), {
       openSettingsSubpage: vi.fn(),
       closeSettingsSubpage: vi.fn(),
@@ -43,7 +39,7 @@ describe("Settings → Publishing's form", () => {
       publishers: [],
       store: { kind: "plain-files", encrypted: false, available: true },
     });
-    document.body.innerHTML = must("#settings-body", new DOMParser().parseFromString(html, "text/html")).outerHTML;
+    document.body.replaceChildren(settingsMarkup().panel);
     const deps = {
       openSettingsSubpage: vi.fn(),
       closeSettingsSubpage: vi.fn(),

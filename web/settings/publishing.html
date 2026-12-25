@@ -1,0 +1,44 @@
+<section class="settings-category" data-settings-category="publishing" hidden>
+  <p class="settings-intro">The services your websites publish to.</p>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div id="publishers-list" class="settings-card-list"></div>
+      <button id="publishers-add" type="button" class="list-item settings-add-row">Add publisher</button>
+    </div>
+    <p id="publishers-storage-note" class="settings-group-note" hidden></p>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="publisher" data-settings-parent="publishing" hidden>
+  <h3 id="publishers-form-title" data-back="Publishing">Add publisher</h3>
+  <form id="publishers-form" class="settings-form-stack">
+    <p id="publishers-form-message" class="settings-form-message" hidden></p>
+    <div class="settings-group">
+      <div class="settings-card">
+        <div class="settings-field" id="publishers-form-preset-row">
+          <label for="publishers-form-preset">Service</label>
+          <button id="publishers-form-preset" type="button" class="form-input settings-select"></button>
+        </div>
+        <div class="settings-field settings-custom-only" hidden>
+          <label for="publishers-form-name">Name</label>
+          <input id="publishers-form-name" class="form-input settings-input" autocomplete="off" placeholder="e.g. Sogma (staging)" />
+        </div>
+        <div class="settings-field settings-custom-only" hidden>
+          <label for="publishers-form-baseurl">Base URL</label>
+          <input id="publishers-form-baseurl" class="form-input settings-input" autocomplete="off" placeholder="https://…/v1" />
+        </div>
+        <div class="settings-field">
+          <label for="publishers-form-key">API key</label>
+          <input id="publishers-form-key" class="form-input settings-input" type="password" autocomplete="off" />
+          <button id="publishers-form-set" type="submit" class="btn primary">Set</button>
+        </div>
+      </div>
+      <p class="settings-group-note settings-custom-only" hidden>Connect to any service that implements Sogma’s publishing API.</p>
+      <p id="publishers-form-name-hint" class="settings-group-note" hidden></p>
+    </div>
+  </form>
+  <div class="settings-group">
+    <div class="settings-card">
+      <button id="publishers-form-remove" type="button" class="list-item settings-danger-row" hidden>Remove publisher</button>
+    </div>
+  </div>
+</section>

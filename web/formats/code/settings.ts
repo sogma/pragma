@@ -10,6 +10,7 @@ import {
   fontSettingRow,
   type InstalledFonts,
 } from "../../lib/fontPicker.ts";
+import { settingsGroup } from "../../lib/settingsParts.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
 import type { FormatSettings } from "../../services/formats.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
@@ -64,9 +65,7 @@ export function codeSettings(deps: CodeSettingsDeps): FormatSettings {
     label: "Code",
     detail: "An applet in Source mode",
     page() {
-      const card = document.createElement("div");
-      card.className = "settings-card";
-      card.append(
+      return settingsGroup([
         toggleSettingRow({
           title: "Readable line length",
           description: "Limit code to a comfortable width.",
@@ -103,11 +102,7 @@ export function codeSettings(deps: CodeSettingsDeps): FormatSettings {
           contextMenu: deps.contextMenu,
           resetLabel: "Reset code font to default",
         }),
-      );
-      const group = document.createElement("div");
-      group.className = "settings-group";
-      group.append(card);
-      return group;
+      ]);
     },
   };
 }

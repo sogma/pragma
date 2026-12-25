@@ -50,48 +50,33 @@ describe("createSwitch", () => {
 });
 
 describe("bindToggle", () => {
-  it("reflects and applies the stored value at startup, without firing onChange", () => {
+  it("reflects the stored value on binding without firing onChange", () => {
     const setting = fakeSetting(false);
-    const apply = vi.fn();
     const onChange = vi.fn();
     const el = button();
-    bindToggle(el, setting, { apply, onChange });
+    bindToggle(el, setting, { onChange });
     expect(el.getAttribute("aria-checked")).toBe("false");
-    expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith(false);
-    // The trap this guards: a repair that acts on state built up under the
-    // old setting (unfolding every open tab, say) must not run at boot,
-    // where that state doesn't exist yet.
     expect(onChange).not.toHaveBeenCalled();
     expect(setting.sets).toEqual([]);
   });
 
-  it("a click flips the setting, re-applies, and then fires onChange once with the new value", () => {
+  it("a click updates the setting and the button before reporting the change", () => {
     const setting = fakeSetting(true);
-    const order: string[] = [];
     const el = button();
-    bindToggle(el, setting, {
-      apply: (value) => order.push(`apply ${value}`),
-      onChange: (value) => order.push(`change ${value}`),
-    });
+    const onChange = vi.fn((value: boolean) => [value, setting.get(), el.getAttribute("aria-checked")]);
+    bindToggle(el, setting, { onChange });
     el.click();
-    expect(setting.get()).toBe(false);
-    expect(el.getAttribute("aria-checked")).toBe("false");
-    expect(order).toEqual(["apply true", "apply false", "change false"]);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange).toHaveReturnedWith([false, false, "false"]);
   });
 
-  // A server-held setting answers after the button is bound, and a refused
-  // save flips it back: the button and its effect follow either way, and
-  // neither counts as a change the user made.
   it("follows a value that changes after binding, without firing onChange", () => {
     const setting = fakeSetting(true);
-    const apply = vi.fn();
     const onChange = vi.fn();
     const el = button();
-    bindToggle(el, setting, { apply, onChange });
+    bindToggle(el, setting, { onChange });
     setting.set(false);
     expect(el.getAttribute("aria-checked")).toBe("false");
-    expect(apply).toHaveBeenLastCalledWith(false);
     expect(onChange).not.toHaveBeenCalled();
   });
 

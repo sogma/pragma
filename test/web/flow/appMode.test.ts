@@ -326,9 +326,11 @@ describe("appMode", () => {
       node("loadImage", { optional: "false" }, ["optional"]),
     ]);
     appMode.setActive(true);
-    const name = (nodeId: string) =>
-      elements.appModePane.querySelector(`[data-node-id="${nodeId}"] .toggle-switch`)?.getAttribute("aria-label");
-    expect([name("toggleText-1"), name("loadImage-1")]).toEqual(["true", "Optional"]);
+    const toggle = (nodeId: string) => elements.appModePane.querySelector(`[data-node-id="${nodeId}"] .toggle-switch`);
+    const widget = toggle("toggleText-1");
+    expect(widget?.previousElementSibling?.textContent).toBe("true");
+    expect(widget?.getAttribute("aria-label")).toBe("true");
+    expect(toggle("loadImage-1")?.getAttribute("aria-label")).toBe("Optional");
   });
 
   // The form's Run asks again for every reply, Generate for this one alone.

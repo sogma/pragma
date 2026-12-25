@@ -9,6 +9,7 @@ import {
 } from "../../../web/core/apiClient.ts";
 import type { ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
 import { type SharingPanelDeps, wireSharingPanel } from "../../../web/view/sharingPanel.ts";
+import { settingsPage } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -32,23 +33,10 @@ const savedAt = (endpoint: string): SharingResponse => ({
 });
 const saved = savedAt("https://store.example.test");
 
-// Settings → Files' Sharing row and page, as web/index.html has them,
-// trimmed to what the panel reads.
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(fetchSharing).mockResolvedValue({ sharing: null, store });
-  document.body.innerHTML = `
-    <div id="settings-body">
-      <div id="sharing-list"></div>
-      <form id="sharing-form">
-        <p id="sharing-form-message" hidden></p>
-        <input id="sharing-form-endpoint" /><button id="sharing-form-check" type="button"></button>
-        <input id="sharing-form-bucket" /><input id="sharing-form-region" />
-        <input id="sharing-form-access-key" />
-        <input id="sharing-form-secret" /><button id="sharing-form-save" type="submit">Save</button>
-      </form>
-      <button id="sharing-form-remove" hidden></button>
-    </div>`;
+  document.body.replaceChildren(settingsPage("files"));
 });
 
 function wire(overrides: Partial<SharingPanelDeps> = {}) {

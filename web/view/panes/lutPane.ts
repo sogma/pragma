@@ -117,7 +117,6 @@ export function createLutPane(deps: LutPaneDeps): EditorPane {
   message.hidden = true;
   element.append(body, message);
   const details = createInspectorSection("LUT");
-  details.body.className = "meta-rows";
 
   function showMessage(text: string): void {
     message.textContent = text;

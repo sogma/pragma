@@ -10,6 +10,7 @@ import { flash } from "./flash.ts";
 import { createInlineError } from "./inlineError.ts";
 import type { ListItemTarget } from "./listItemMenu.ts";
 import { wireChoicePicker } from "./picker.ts";
+import { fieldRow, settingsGroup } from "./settingsParts.ts";
 
 export type LibraryTarget = Extract<ListItemTarget, { kind: "library" }>;
 
@@ -49,16 +50,6 @@ export interface LibraryPropertiesDeps {
 
 // Each dialog's fields need ids of their own for their labels, and dialogs stack.
 let dialogCount = 0;
-
-// A Settings row: what it is, and what it does when that needs saying.
-function fieldRow(title: string, description?: string): HTMLDivElement {
-  const text = el("div", "field-row-text");
-  text.append(el("div", "field-row-title", title));
-  if (description) text.append(el("div", "field-row-description", description));
-  const row = el("div", "field-row");
-  row.append(text);
-  return row;
-}
 
 // A labelled text field, as Settings' forms draw one.
 function textField(id: string, label: string, value: string, maxLength?: number) {
@@ -142,10 +133,7 @@ export async function openLibraryProperties(
   const description = textField(`${ids}-description`, "Description", held.description, DESCRIPTION_LIMIT);
   const folder = fieldRow("Folder", target.missing && located ? "Not found right now." : undefined);
   folder.append(el("span", "field-row-value library-properties-folder", target.path ?? "Not located on this computer"));
-  const spaceCard = el("div", "settings-card");
-  spaceCard.append(folder, name.row, description.row);
-  const spaceGroup = el("div", "settings-group");
-  spaceGroup.append(spaceCard);
+  const spaceGroup = settingsGroup([folder, name.row, description.row]);
   const spaceFailures = failures(spaceGroup);
 
   // A blank name takes the folder's own, or the id where this computer has
@@ -196,10 +184,8 @@ export async function openLibraryProperties(
     });
   }
 
-  const computerCard = el("div", "settings-card");
-  const computerGroup = el("div", "settings-group");
-  computerGroup.append(el("h3", "section-label settings-group-title", "Access"), computerCard);
-  const computerFailures = failures(computerGroup);
+  const content = el("div", "dialog-body dialog-cards");
+  content.append(spaceGroup);
   let landing: { row: HTMLElement; control: HTMLElement } | undefined;
 
   // What Pragma and the assistant may do need a folder on this computer, so a
@@ -271,20 +257,17 @@ export async function openLibraryProperties(
       box.append(picker);
       return box;
     };
-    const access = fieldRow("You", "You and the Flows you run. This computer only.");
-    access.append(control(accessButton));
+    const access = fieldRow("You", "You and the Flows you run. This computer only.", control(accessButton));
     const assistant = fieldRow(
       "Assistant",
       "What the chat model can see or change in this library. Never more than your access.",
+      control(assistantButton),
     );
-    assistant.append(control(assistantButton));
-    computerCard.append(access, assistant);
+    const computerGroup = settingsGroup([access, assistant], { title: "Access" });
+    const computerFailures = failures(computerGroup);
+    content.append(computerGroup);
     if (at === "assistant") landing = { row: assistant, control: assistantButton };
   }
-
-  const content = el("div", "dialog-body dialog-cards");
-  content.append(spaceGroup);
-  if (located) content.append(computerGroup);
 
   const handle = deps.dialog().open({
     title,

@@ -26,6 +26,7 @@ import type { ContextChatModel } from "../../../web/services/contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { createModelLists } from "../../../web/services/modelLists.ts";
 import { wireModelPickers } from "../../../web/view/modelSelect.ts";
+import { chatMarkup, settingsPage } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -134,20 +135,7 @@ describe("wireModelPickers", () => {
   const chat = (context: string) => kept.get(context) ?? keep(context);
 
   beforeEach(() => {
-    const picker = (id: string, effort = "") =>
-      `<button id="${id}"><span class="provider-mark"></span><span class="picker-name"></span>${effort}</button>`;
-    document.body.innerHTML = `
-      <section class="settings-category" data-settings-category="models">
-        ${picker("setting-default-model", '<span class="model-picker-effort" hidden></span>')}
-        ${picker("setting-default-image-model")}
-        ${picker("setting-default-video-model")}
-        <p id="setting-default-models-error" hidden></p>
-      </section>
-      <form id="chat-form">
-        <textarea id="chat-input"></textarea>
-        ${picker("chat-model-button", '<span class="model-picker-effort" hidden></span>')}
-        <button id="chat-mode-button"><span class="chat-mode-name"></span></button>
-      </form>`;
+    document.body.replaceChildren(settingsPage("models"), chatMarkup().thread);
     saved = { text: null, image: imageList.defaultModel, effort: null };
     vi.mocked(fetchModels)
       .mockReset()
@@ -177,7 +165,7 @@ describe("wireModelPickers", () => {
 
   // `defaultModel` is the text default the server holds when the pickers
   // load, and `chatModel` and `chatEffort` the space's own thread's.
-  function wire(
+  function startChat(
     chatModel: string,
     defaultModel: string,
     chatEffort: EffortLevel | "" = "",
@@ -208,7 +196,6 @@ describe("wireModelPickers", () => {
     const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
     const chatPick = wireModelPickers({
       openConnections,
-      settingsModels: document.querySelector<HTMLElement>(".settings-category") as HTMLElement,
       chatComposer: document.querySelector<HTMLElement>("#chat-form") as HTMLElement,
       settings,
       contextMenu,
@@ -244,6 +231,29 @@ describe("wireModelPickers", () => {
       },
     };
   }
+
+  function wire(...args: Parameters<typeof startChat>) {
+    const controls = startChat(...args);
+    controls.chatPick.wireDefaults(document.body);
+    return controls;
+  }
+
+  it("uses loaded lists when Settings opens after chat and wires its buttons only once", async () => {
+    const { chip, chatPick, defaultButton, imageButton, modelLists, name, opened } = startChat("", "lmstudio/qwen/q");
+    await modelLists.ready("text");
+    await modelLists.ready("image");
+    expect(name(chip)).toBe("qwen/q");
+    expect(name(defaultButton)).toBe("");
+    expect(name(imageButton)).toBe("");
+
+    chatPick.wireDefaults(document.body);
+    expect(name(defaultButton)).toBe("qwen/q");
+    expect(name(imageButton)).toBe("gemini-nano-banana-2.1");
+    chatPick.wireDefaults(document.body);
+    defaultButton.click();
+    expect(opened).toHaveLength(1);
+    expect(fetchModels).toHaveBeenCalledOnce();
+  });
 
   it("names the model chat will use, its own pick or else the default, with its provider's mark", async () => {
     const { chip, name, modelLists, chatPick } = wire("", "anthropic/claude-sonnet-5");
@@ -961,7 +971,7 @@ describe("wireModelPickers", () => {
   it("names the assistant's mode on its chip, offers each with what it does, and sends the pick", async () => {
     const { settings, opened, chatPick } = wire("", "anthropic/claude-sonnet-5", "", "viewing");
     const modeChip = document.querySelector<HTMLButtonElement>("#chat-mode-button") as HTMLButtonElement;
-    expect([modeChip.dataset.chatMode, modeChip.textContent]).toEqual(["viewing", "Viewing"]);
+    expect([modeChip.dataset.chatMode, modeChip.textContent.trim()]).toEqual(["viewing", "Viewing"]);
     expect(modeChip.getAttribute("aria-label")).toBe("Assistant mode: Viewing");
     expect(chatPick.request().mode).toBe("viewing");
 
@@ -981,7 +991,7 @@ describe("wireModelPickers", () => {
 
     pickRow(items, "Editing");
     expect(settings.chatMode.get()).toBe("editing");
-    expect([modeChip.dataset.chatMode, modeChip.textContent]).toEqual(["editing", "Editing"]);
+    expect([modeChip.dataset.chatMode, modeChip.textContent.trim()]).toEqual(["editing", "Editing"]);
     expect(chatPick.request().mode).toBe("editing");
     expect(document.activeElement?.id).toBe("chat-input");
   });
@@ -1003,7 +1013,7 @@ describe("wireModelPickers", () => {
       expect(modeChip.dataset.tooltip).toBe(items[0].description);
       for (const label of ["Suggesting", "Editing", "Viewing"]) {
         pickRow(items, label);
-        expect(modeChip.textContent).toBe(label);
+        expect(modeChip.textContent.trim()).toBe(label);
         expect(modeChip.ariaLabel).toBe(`Pragma tool access: ${label}`);
         expect(modeChip.dataset.tooltip).toBe(items.find((item) => item.label === label)?.description);
       }

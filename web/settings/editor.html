@@ -1,0 +1,94 @@
+<section class="settings-category" data-settings-category="editor" hidden>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div data-switch="setting-readable-line-length" data-checked>
+        <div class="field-row-title">Readable line length</div>
+        <div class="field-row-description">Limit the editor, reading view and App mode to a comfortable width.</div>
+      </div>
+      <div data-switch="setting-line-numbers">
+        <div class="field-row-title">Line numbers</div>
+        <div class="field-row-description">Show line numbers in the gutter.</div>
+      </div>
+      <div data-switch="setting-fold-markers" data-checked>
+        <div class="field-row-title">Folding markers</div>
+        <div class="field-row-description">Show gutter icons for expanding and collapsing code blocks.</div>
+      </div>
+      <div id="setting-editor-font" hidden></div>
+      <div class="field-row">
+        <div class="field-row-text">
+          <div class="field-row-title">Font size</div>
+          <div class="field-row-description">Font size in pixels for the editing area. Screenplays use Page zoom instead.</div>
+        </div>
+        <div class="field-row-control">
+          <span id="setting-editor-font-size-value" class="field-row-value">16px</span>
+          <input
+            id="setting-editor-font-size"
+            type="range"
+            class="settings-slider"
+            min="10"
+            max="24"
+            step="1"
+            value="16"
+            aria-label="Font size"
+          />
+        </div>
+      </div>
+      <div data-switch="setting-spellcheck" data-checked>
+        <div class="field-row-title">Spellcheck</div>
+        <div class="field-row-description">Underline misspelled words in notes, screenplays and text fields.</div>
+      </div>
+      <button id="setting-spellcheck-languages" type="button" class="list-item settings-open-row" hidden>
+        <span class="settings-row-name">Spellcheck languages</span>
+        <span class="settings-open-row-chevron" aria-hidden="true"></span>
+      </button>
+      <div id="setting-spellcheck-languages-mac" class="field-row" hidden>
+        <div class="field-row-text">
+          <div class="field-row-title">Spellcheck languages</div>
+          <div class="field-row-description">macOS detects the language as you type.</div>
+        </div>
+      </div>
+      <button id="setting-added-words" type="button" class="list-item settings-open-row" hidden>
+        <span class="settings-row-name">Custom dictionary</span>
+        <span class="settings-open-row-chevron" aria-hidden="true"></span>
+      </button>
+      <div data-switch="setting-use-wikilinks" data-checked>
+        <div class="field-row-title">Use [[Wikilinks]]</div>
+        <div class="field-row-description">Automatically format links as [[links]]. Turn this off to use Markdown links instead.</div>
+      </div>
+      <div data-switch="setting-single-line-breaks" data-checked>
+        <div class="field-row-title">Single line breaks</div>
+        <div class="field-row-description">Keep a paragraph's line breaks in reading view. Turn this off to join its lines, as standard Markdown does.</div>
+      </div>
+      <div data-switch="setting-hide-format-syntax" data-checked>
+        <div class="field-row-title">Hide format syntax</div>
+        <div class="field-row-description">Hide marks like ** and # while you edit a note or a screenplay. Source mode still shows them.</div>
+      </div>
+    </div>
+  </div>
+  <div class="settings-group">
+    <h3 class="section-label settings-group-title">Formats</h3>
+    <div class="settings-card">
+      <div id="settings-format-list" class="settings-card-list"></div>
+    </div>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="added-words" data-settings-parent="editor" hidden>
+  <h3 data-back="Editor">Custom dictionary</h3>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div id="added-words-list" class="settings-card-list"></div>
+      <p id="added-words-empty" class="settings-intro" hidden>No added words.</p>
+    </div>
+    <p class="settings-group-note">Words you added with Add to Dictionary. A removed word counts as misspelled again.</p>
+  </div>
+</section>
+<section class="settings-subpage" data-settings-subpage="spellcheck-languages" data-settings-parent="editor" hidden>
+  <h3 data-back="Editor">Spellcheck languages</h3>
+  <div class="settings-group">
+    <div class="settings-card">
+      <div id="spellcheck-language-list" class="settings-card-list"></div>
+      <button id="spellcheck-language-add" type="button" class="list-item settings-add-row">Add language</button>
+    </div>
+    <p class="settings-group-note">A word passes if any language listed knows it.</p>
+  </div>
+</section>

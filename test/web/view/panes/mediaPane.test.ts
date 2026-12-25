@@ -112,7 +112,7 @@ function details(pane: EditorPane): HTMLElement {
 
 function rows(pane: EditorPane): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const row of details(pane).querySelectorAll(".meta-row")) {
+  for (const row of details(pane).querySelectorAll(".meta-rows > .meta-row")) {
     const key = row.querySelector(".meta-key")?.textContent ?? "";
     out[key] = row.querySelector(".meta-value")?.textContent ?? "";
   }
