@@ -20,6 +20,7 @@ import {
   TEXT_DEFAULTS,
   newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../../../../src/protocol/canvasFilm.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
@@ -201,7 +202,7 @@ function setup(
       luts: Object.fromEntries(srcs.flatMap((src) => (luts[src] ? [[src, luts[src]]] : []))),
     })),
     noteRevision: vi.fn(),
-    settledRevision: vi.fn(() => "r1"),
+    settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn(),
     pendingContent: vi.fn((_path: string): string | undefined => undefined),
     flush: vi.fn(async () => true),
@@ -1009,8 +1010,42 @@ describe("a canvas still loading", () => {
   });
 });
 
+// jsdom draws no HTML in a canvas and has no GPU: these stand in for a
+// browser that does both.
+async function inDrawingBrowser(run: () => Promise<void>): Promise<void> {
+  const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint?: () => void };
+  const context = globalThis as { CanvasRenderingContext2D?: unknown };
+  const hadContext = "CanvasRenderingContext2D" in context;
+  context.CanvasRenderingContext2D ??= class {};
+  const drawing = (context.CanvasRenderingContext2D as { prototype: Record<string, unknown> }).prototype;
+  drawing.drawElementImage = () => undefined;
+  prototype.requestPaint = vi.fn();
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return { getExtension: () => null };
+      }
+    },
+  );
+  try {
+    await run();
+  } finally {
+    delete drawing.drawElementImage;
+    delete prototype.requestPaint;
+    if (!hadContext) delete context.CanvasRenderingContext2D;
+  }
+}
+
 describe("Pixel view", () => {
   const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH);
+  const film: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Film",
+    filter: "film",
+    film: DEFAULT_FILM,
+    opacity: 1,
+  };
   const toggle = (pane: CanvasPane) =>
     pane.element.querySelector('.zoom-controls button[aria-label="Pixel view"]') as HTMLButtonElement;
 
@@ -1061,6 +1096,75 @@ describe("Pixel view", () => {
     expect(pane.element.querySelector(".canvas-proof")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     pane.dispose();
+  });
+
+  it("uses the saved pixels only while Film reduces the picture, keeping them through view changes", async () => {
+    await inDrawingBrowser(async () => {
+      const canvas = (width: number) => newCanvasHtml({ width, height: 64, layers: [film, OVER] }, PATH);
+      const { open, pane, deps } = setup(canvas(8193), BOTH);
+      const proof = () => pane.element.querySelector(".canvas-proof");
+      await open();
+      await vi.runAllTimersAsync();
+      const shown = proof();
+      expect(shown).not.toBeNull();
+      expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+      toggle(pane).click();
+      toggle(pane).click();
+      const compare = document.querySelector(".canvas-layers-compare") as HTMLButtonElement;
+      compare.click();
+      expect(pane.element.querySelector(".canvas-original .canvas-proof")).toBeNull();
+      expect(proof()).toBe(shown);
+      compare.click();
+      pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-eye")?.click();
+      expect(proof()).toBeNull();
+      await vi.runAllTimersAsync();
+      await openOther(pane, canvas(8192));
+      await vi.runAllTimersAsync();
+      expect(proof()).toBeNull();
+      expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+      pane.dispose();
+    });
+  });
+
+  it("keeps the live Film preview if the full picture fails, without retrying or switching views", async () => {
+    await inDrawingBrowser(async () => {
+      const canvas = newCanvasHtml({ width: 3000, height: 2000, layers: [film, OVER] }, PATH);
+      const { open, pane, deps, group } = setup(canvas, BOTH);
+      deps.fetchPicture.mockRejectedValue(new Error("Can't render"));
+      await open();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+      expect(pane.element.querySelector(".canvas-proof")).toBeNull();
+      expect(pane.element.querySelector(".canvas-film-layer")).not.toBeNull();
+      expect(group.announce).not.toHaveBeenCalled();
+      toggle(pane).click();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(deps.fetchPicture).toHaveBeenCalledTimes(2);
+      expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+      expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel view"));
+      pane.dispose();
+    });
+  });
+
+  it("restores detail after a save finishes during a click without a drag", async () => {
+    await inDrawingBrowser(async () => {
+      const canvas = newCanvasHtml({ width: 3000, height: 2000, layers: [{ ...film, hidden: true }, OVER] }, PATH);
+      const { open, pane, stage, deps } = setup(canvas, BOTH);
+      await open();
+      deps.settledRevision.mockReturnValue(undefined);
+      pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-eye")?.click();
+      await vi.runAllTimersAsync();
+      const at = { bubbles: true, button: 0, clientX: 1, clientY: 1 };
+      stage()[1].dispatchEvent(new PointerEvent("pointerdown", at));
+      deps.settledRevision.mockReturnValue("r2");
+      deps.scheduleSave.mock.calls[0][2]();
+      await vi.runAllTimersAsync();
+      expect(deps.fetchPicture).not.toHaveBeenCalled();
+      window.dispatchEvent(new PointerEvent("pointerup", at));
+      await vi.runAllTimersAsync();
+      expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r2");
+      pane.dispose();
+    });
   });
 
   it("keeps the choice across a refresh and resets it when the canvas changes or closes", async () => {
@@ -3569,33 +3673,6 @@ describe("LUT layers", () => {
     }),
   );
   afterEach(() => setPresets({ folders: [] }));
-
-  // jsdom draws no HTML in a canvas and has no GPU: these stand in for a
-  // browser that does both.
-  async function inDrawingBrowser(run: () => Promise<void>): Promise<void> {
-    const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint?: () => void };
-    const context = globalThis as { CanvasRenderingContext2D?: unknown };
-    const hadContext = "CanvasRenderingContext2D" in context;
-    context.CanvasRenderingContext2D ??= class {};
-    const drawing = (context.CanvasRenderingContext2D as { prototype: Record<string, unknown> }).prototype;
-    drawing.drawElementImage = () => undefined;
-    prototype.requestPaint = vi.fn();
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class {
-        getContext() {
-          return { getExtension: () => null };
-        }
-      },
-    );
-    try {
-      await run();
-    } finally {
-      delete drawing.drawElementImage;
-      delete prototype.requestPaint;
-      if (!hadContext) delete context.CanvasRenderingContext2D;
-    }
-  }
 
   it("marks a LUT layer's row with the cube, and a filter layer's with the adjustment glyph", async () => {
     const sepia: CanvasAdjustmentLayer = { ...FILM, name: "Sepia", filter: "sepia", amount: 50 };

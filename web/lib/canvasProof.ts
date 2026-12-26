@@ -61,5 +61,5 @@ export function createCanvasProof(box: HTMLElement, source: PictureSource, faile
     timer = window.setTimeout(() => void draw(path, request), 150);
   }
 
-  return { clear, schedule };
+  return { clear, schedule, showing: () => !!shown };
 }

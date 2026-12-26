@@ -1356,17 +1356,24 @@ export function createCanvasPane(
   // is dragged, with the pointer outside the group.
   const statsReadout = el("div", "stat-box canvas-stat");
   const stats = bindFrameStats(statsReadout, deps.showStats);
+  // Whether the canvas is split now: only while a layer that shows is selected.
+  let split = false;
+  let pixelView = false;
+  let proofHeld = false;
   const proof = createCanvasProof(box, deps, () => {
+    if (!pixelView || split) return;
     setPixelView(false);
     group.announce("Pixel view couldn't be loaded. Showing Vector view.");
   });
-  let pixelView = false;
   // Its hover text says what a click does, and its name stays "Pixel view":
   // a screen reader reads the pressed state beside the name.
   const viewToggle = iconButton("canvas-view-toggle icon-toggle", "Pixel view");
   viewToggle.setAttribute("aria-pressed", "false");
   viewToggle.dataset.tooltip = "Turn on pixel view";
-  viewToggle.addEventListener("click", () => setPixelView(!pixelView));
+  viewToggle.addEventListener("click", () => {
+    setPixelView(!pixelView);
+    updateProof("view");
+  });
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
   zoom.element.prepend(viewToggle, el("span", "floating-toolbar-line"));
   const changeSaid = createCanvasChangeSaid(stagePoint, zoom.element);
@@ -1467,12 +1474,20 @@ export function createCanvasPane(
         }
       }, 150);
     }
+    // At 1:1, centering can land the entire viewport half a device pixel
+    // off the grid. The compositor then averages each pair of columns or
+    // rows, even when the picture itself is drawn without interpolation.
+    const ratio = window.devicePixelRatio || 1;
+    if (next.zoom * ratio === 1) {
+      const snap = (n: number) => Math.round(n * ratio) / ratio;
+      next = { ...next, x: snap(next.x), y: snap(next.y) };
+    }
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
     showSelectionName();
     moveDotGrid(element, next);
-    viewport.classList.toggle("canvas-viewport-pixels", next.zoom >= 2);
+    showPixelScale();
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
@@ -1947,12 +1962,14 @@ export function createCanvasPane(
     pixelView = on;
     viewToggle.setAttribute("aria-pressed", String(on));
     showViewToggle();
-    updateProof();
   }
 
-  // The picture is of the canvas itself, never of what stands in for it, and
-  // it would cover the original beside the canvas.
+  function showPixelScale(): void {
+    viewport.classList.toggle("canvas-viewport-pixels", pixelView && !split && view.zoom >= 2);
+  }
+
   function showViewToggle(): void {
+    showPixelScale();
     viewToggle.disabled = !parsed || !!parsed.readOnly || standIn !== undefined || split;
     viewToggle.dataset.tooltip = split
       ? "Pixel view is off while you compare"
@@ -1961,11 +1978,15 @@ export function createCanvasPane(
         : "Turn on pixel view";
   }
 
-  function updateProof(): void {
-    if (!pixelView || !path || dragging || editing || standIn || split || staged !== layers || textInk.pending()) {
+  function updateProof(change: "view" | "artwork" = "artwork"): void {
+    // Use the saved pixels where Film had to shrink the artwork. The proof
+    // stays inside the edited side, so a comparison still clips it.
+    const needed = (pixelView && !split) || (filmStage.reduced() && !parsed?.readOnly);
+    if (!needed || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
+    if (change === "view" && proof.showing()) return;
     proof.schedule(path);
   }
 
@@ -2124,7 +2145,7 @@ export function createCanvasPane(
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
           const img = sized(pictureOf(image, nth, side), layer);
-          const canvas = side.film.draw(pathKey(at), placed, img, drawn);
+          const canvas = shown ? side.film.draw(pathKey(at), placed, img, drawn) : undefined;
           if (canvas) placed = afterFilm(placed, drawn);
           item.append(canvas ?? img);
         }
@@ -2500,8 +2521,6 @@ export function createCanvasPane(
   // Asked for with the Compare button, held while the window is open and in no
   // file, as the tint is.
   let comparing = false;
-  // Whether the canvas is split now: only while a layer that shows is selected.
-  let split = false;
   let original: StageSide | undefined;
   // What the original side draws, as text: a drag on the selected layer's
   // sliders changes nothing there, so it is left alone.
@@ -2547,7 +2566,7 @@ export function createCanvasPane(
       viewport.classList.toggle("canvas-viewport-split", split);
       if (split) loading.dropTile();
       showViewToggle();
-      updateProof();
+      updateProof("view");
     }
     if (original) original.clip.hidden = !split;
     compareLine.show(tree && comparedName());
@@ -3819,6 +3838,8 @@ export function createCanvasPane(
     redrawHeld = false;
     reach = undefined;
     if (owed) drawStage();
+    else if (proofHeld) updateProof();
+    proofHeld = false;
     return opened === path;
   }
 
@@ -4215,7 +4236,10 @@ export function createCanvasPane(
       content,
       () => {
         if (path !== at || parsed?.html !== content) return;
-        if (!dragging) updateProof();
+        // A press without movement ends without a redraw. Keep the proof
+        // due if the save lands between pointer down and release.
+        if (dragging) proofHeld = true;
+        else updateProof();
         // Undo or redo can restore bytes at a cached address on save.
         if (restoring) void refreshImages();
       },

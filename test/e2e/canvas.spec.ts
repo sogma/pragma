@@ -2799,6 +2799,77 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   expectNear(await seen(), png, "the reopened composite");
 });
 
+test("Film restores one-pixel detail on large images and adjustment layers after a drag", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const width = 3072;
+  const height = 1536;
+  // Keep Film active with only Bloom. Both stripes fall below its threshold,
+  // so any loss of contrast comes from resampling.
+  const stripes = Buffer.alloc(width * height, Buffer.from([192, 32]));
+  const png = await sharp(stripes, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
+  await put(root, `${folder}/stripes.png`, png);
+  const film = { ...DEFAULT_FILM, softnessOff: true, grainOff: true, halationOff: true, bloomThreshold: 100 };
+  const image: CanvasImageLayer = { name: "Stripes", src: "stripes.png", x: 0, y: 0, opacity: 1 };
+  const cases: Record<string, CanvasLayer[]> = {
+    image: [{ ...image, adjustments: [{ filter: "film", film }] }],
+    adjustment: [{ kind: "adjustment", name: "Film", filter: "film", film, opacity: 1 }, image],
+  };
+  for (const [name, layers] of Object.entries(cases)) {
+    const file = `${folder}/${name}.canvas.html`;
+    await put(root, file, newCanvasHtml({ width, height, layers }, file));
+  }
+  await page.goto("/");
+  await noteTabs(page);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const proof = page.locator(".editor-canvas .canvas-proof");
+  const detail = () =>
+    proof.evaluate((picture: HTMLImageElement) => {
+      const context = document.createElement("canvas").getContext("2d");
+      if (!context) throw new Error("No canvas context");
+      const { naturalWidth: w, naturalHeight: h } = picture;
+      context.drawImage(picture, 0, 0);
+      const top = context.getImageData(0, 0, 1, 1).data[3];
+      context.drawImage(picture, -w / 2, -h / 2);
+      const pair = context.getImageData(0, 0, 2, 1).data;
+      return [w, h, pair[0], pair[4], top];
+    });
+  for (const [name, layers] of Object.entries(cases)) {
+    await openCanvas(page, `${folder}/${name}.canvas.html`);
+    await expect(box.locator(":scope > li")).toHaveCount(layers.length);
+    await expect(page.getByRole("button", { name: "Pixel view" })).toHaveAttribute("aria-pressed", "false");
+    await expect(proof).toBeVisible();
+    expect(await detail()).toEqual([width, height, 192, 32, 255]);
+    const at = await box.boundingBox();
+    if (!at) throw new Error("no canvas box");
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 4);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 3 });
+    await expect(proof).toBeHidden();
+    await page.mouse.up();
+    await expect(proof).toBeVisible();
+    expect(await detail()).toEqual([width, height, 192, 32, 0]);
+
+    // A sharp bitmap can still lose both stripes when centered half a
+    // screen pixel from the grid. Check the displayed pair at 1:1 too.
+    const zoom = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+    await zoom.fill("100");
+    await zoom.press("Enter");
+    await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", "1");
+    const x = Math.floor(at.x + at.width / 2);
+    const y = Math.floor(at.y + at.height / 2);
+    const screen = await page.screenshot({ clip: { x, y, width: 2, height: 1 } });
+    const pair = await sample(screen, [
+      [0, 0],
+      [0.5, 0],
+    ]);
+    expect(pair.map(([red]) => red).sort((a, b) => a - b)).toEqual([32, 192]);
+  }
+});
+
 test("zoom reuses Film and the Navigator picture, then an edit draws Film once for both", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;

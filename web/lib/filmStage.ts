@@ -77,7 +77,8 @@ function adjust(
 
 export function createFilmStage(cube: Cube, dragging: () => boolean) {
   const pictures = new Map<string, Picture>();
-  const used = new Set<string>();
+  const used = new Map<string, number>();
+  let reduced = false;
   let renderer: FilmRenderer | undefined;
   let drawn = 0;
   let sample: HTMLCanvasElement | undefined;
@@ -186,7 +187,7 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
       paint(picture, film);
       picture.output.style.width = `${width}px`;
       picture.output.style.height = `${height}px`;
-      used.add(key);
+      used.set(key, scale);
       return picture.output;
     } catch (error) {
       // A tainted image can still draw through the layer's SVG filter.
@@ -197,8 +198,8 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
   // A backdrop canvas is repainted in place. Keep a separate snapshot so
   // a grain drag never feeds last frame's Film back into its own input.
   function backdrop(key: string, width: number, height: number, film: LayerFilm) {
-    used.add(key);
     const full = previewScale(width, height);
+    used.set(key, full);
     const draft = previewScale(width, height, DRAG_PIXELS);
     const backdrop = { film };
     let scale = full;
@@ -242,6 +243,7 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
   function dispose() {
     pictures.clear();
     used.clear();
+    reduced = false;
     renderer?.dispose();
     renderer = undefined;
     sample = undefined;
@@ -260,9 +262,13 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
       return true;
     },
     clear: dispose,
+    reduced: () => reduced,
     finish() {
       for (const key of pictures.keys()) if (!used.has(key)) pictures.delete(key);
       if (!used.size && renderer) dispose();
+      // A backdrop paints later. Count its resting scale when it is placed,
+      // before the pane decides whether to request the full-size picture.
+      reduced = [...used.values()].some((scale) => scale < 1);
       used.clear();
     },
     dispose() {
