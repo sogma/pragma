@@ -35,7 +35,7 @@ import type {
   VideoReferencePayload,
   WriteTableResponse,
 } from "./api.ts";
-import { appletNodeConfig } from "./appletNode.ts";
+import { type AppletCall, appletComputes, appletNodeConfig, appletResultFrom } from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
 import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
@@ -396,6 +396,10 @@ export interface NodeExecutionContext {
   /** Where the row a node handed on in its last run was read, from the
    * host's memory: what a Generate's run and a refresh keep a random pick to. */
   lastRow?: (nodeId: string) => RowPlace | undefined;
+  /** Calls the function of an Applet with inputs and outputs, answering with
+   * what it returned, unchecked. Absent where no window can run one, and then
+   * a run holding such a node is refused before anything starts. */
+  computeApplet?: (call: AppletCall) => Promise<unknown>;
 }
 
 /** A text generation as it settled: the host's answer, or what it failed
@@ -1228,12 +1232,25 @@ const chart: NodeExecutor = async (node, inputs) => {
   return { rows: { type: "object", value: rows } };
 };
 
-// What the Applet last reported, saved in the node's config. A run never
-// executes an Applet, so a run with no browser behind it gives the same
-// values, and they are exactly what the Flow's grant hash covers.
-const applet: NodeExecutor = async (node) => {
+/** Why a run with no window stops at an Applet it would have to call. */
+export const APPLET_NEEDS_WINDOW =
+  "This Applet works its outputs out from its inputs, which needs an open Pragma window. Run this Flow there.";
+
+// An Applet with no inputs gives what it last reported, saved in the node's
+// config: a run never executes it, so one with no window gives the same
+// values. One with inputs and outputs is called, since what it reported
+// before answers another run's inputs.
+const applet: NodeExecutor = async (node, inputs, context) => {
   const config = appletNodeConfig(node.config);
   if (!config.appletPath) throw new Error("Drag an Applet from your space onto this node");
+  if (config.ports && appletComputes(config.ports)) {
+    if (!context.computeApplet) throw new NeedsUserError(APPLET_NEEDS_WINDOW);
+    const { appletPath, appletHash, state } = config;
+    const returned = await context.computeApplet({ nodeId: node.id, appletPath, appletHash, inputs, state });
+    const result = appletResultFrom(config.ports, returned);
+    if ("error" in result) throw new Error(result.error);
+    return result.outputs;
+  }
   const declared = config.ports?.outputs ?? [];
   const outputs: Record<string, PortValue> = {};
   for (const port of declared) {

@@ -28,6 +28,7 @@ import type { Work } from "../services/fileWork.ts";
 import { failedCallEntry, logRunUsage, type ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { PermissionSubject, Permissions } from "../services/permissions.ts";
+import { createAppletCalls } from "./appletCalls.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import {
@@ -279,8 +280,10 @@ export async function runToolkitAction(
   };
   const run = randomId();
   const calls: (TokenUsage | undefined)[] = [];
+  const applets = createAppletCalls(file.path);
   const context = createFlowContext({
     flowPath: file.path,
+    applets,
     defaultTextModel: selection.defaultTextModel,
     run,
     pickedImages: new Map(),
@@ -346,6 +349,7 @@ export async function runToolkitAction(
     if (failure) throw failure;
     return { lines: [...shown, ...resultRows(graph, result)], warnings };
   } finally {
+    applets.dispose();
     logRunUsage(deps.modelConsole, `${file.name || file.path} on ${path} · Run`, calls);
     const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
     const outcome = signal.aborted ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";

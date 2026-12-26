@@ -128,6 +128,37 @@ describe("injectAppletNodeRuntime", () => {
     const result = injectAppletRuntime(html, manifest());
     expect(result).toContain("state: undefined,");
     expect(result).toContain("setOutputs: function () {},");
+    expect(result).toContain("compute: function () {},");
+  });
+
+  // The injected client itself, run against a stand-in for the frame's window.
+  it("answers each call of its function by the call's id, with what it returns, resolves to or throws", async () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(injectAppletNodeRuntime(html, manifest(), [], undefined))?.[1];
+    const listeners: ((event: { data: unknown }) => void)[] = [];
+    const posted: unknown[] = [];
+    const frame = {
+      parent: { postMessage: (data: unknown) => posted.push(data) },
+      addEventListener: (type: string, listener: (event: { data: unknown }) => void) => {
+        if (type === "message") listeners.push(listener);
+      },
+    } as unknown as { pragma: { compute(fn: (inputs: { n: number }, state: unknown) => unknown): void } };
+    new Function("window", "document", script ?? "")(frame, { addEventListener() {}, documentElement: {} });
+    const ask = async (id: number, n: number, state?: unknown) => {
+      for (const each of listeners)
+        each({ data: { source: "pragma-host", type: "compute", id, inputs: { n }, state } });
+      await new Promise((resolve) => setTimeout(resolve));
+      return posted.at(-1);
+    };
+    const said = { source: "pragma-applet", type: "computed" };
+    expect(await ask(1, 0)).toEqual({ ...said, id: 1, error: expect.stringContaining("must call pragma.compute") });
+
+    frame.pragma.compute(({ n }, state) => {
+      if (n === 0) throw new Error("no zero");
+      return n > 1 ? Promise.resolve({ n, state }) : { n };
+    });
+    expect(await ask(2, 1)).toEqual({ ...said, id: 2, outputs: { n: 1 } });
+    expect(await ask(3, 2, "s")).toEqual({ ...said, id: 3, outputs: { n: 2, state: "s" } });
+    expect(await ask(4, 0)).toEqual({ ...said, id: 4, error: "no zero" });
   });
 });
 

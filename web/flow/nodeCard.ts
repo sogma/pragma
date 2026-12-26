@@ -484,6 +484,10 @@ export interface NodeCards {
   // into it, or none while they have given no prompt. A run's results go to
   // it as they go to the card, and stay while the next run starts.
   showPrompt(nodeId: string, outputs: NodeRunOutcome["outputs"] | undefined): void;
+  // The Applets among these nodes, each handed what a refresh now brings to
+  // its inputs, or nothing where no wire brings any. A run's inputs reach
+  // them with its results.
+  followInputs(outputs: NodeRunOutcome["outputs"], nodeIds: readonly string[]): void;
   // These cards showing no result, their foot left as it is.
   emptyResults(nodeIds: readonly string[]): void;
   // What a refresh says of a node on its card's foot, muted since nobody ran
@@ -721,6 +725,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
     for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
     for (const id of receivedPrompts.keys()) if (included(id)) showReceived(id, undefined);
+  }
+
+  // Whether the node is an Applet that hears what its wires bring.
+  function takesInputs(nodeId: string): boolean {
+    const node = appletFrames.has(nodeId) && deps.graph().nodes.find((each) => each.id === nodeId);
+    return node ? nodePorts(node).inputs.length > 0 : false;
   }
 
   function showReceived(nodeId: string, prompt: PromptValue | undefined): void {
@@ -3206,9 +3216,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textboxEls.has(nodeId) ||
       chartViews.has(nodeId) ||
       canvasCards.has(nodeId) ||
+      takesInputs(nodeId) ||
       (promptImageViews.has(nodeId) && wiresAt(nodeId, "prompt", "target").length > 0),
     showsPrompt: (nodeId) => promptSections.get(nodeId)?.showing() ?? false,
     showPrompt: (nodeId, outputs) => promptSections.get(nodeId)?.show(outputs),
+    followInputs(outputs, nodeIds) {
+      for (const id of nodeIds) appletFrames.get(id)?.followInputs(runInputs(deps.graph(), { outputs }, id));
+    },
     emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
     showNote(nodeId, message) {
       // A loader says in red that its file is gone, in these words.

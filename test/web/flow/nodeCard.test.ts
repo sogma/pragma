@@ -1509,6 +1509,47 @@ describe("an Applet node's card", () => {
     expect(applet.config.state).toEqual({ lens: 35 });
   });
 
+  it("hands on what a refresh brings only when it changed, and nothing once its wires bring nothing", async () => {
+    const inputs = [{ id: "caption", type: "text", label: "caption" }];
+    const { cards, deps } = setup();
+    const file = { ...stage, manifest: { ...stage.manifest, ports: { inputs, outputs: [] } } };
+    deps.loadApplet = vi.fn(async () => file) as unknown as NodeCardDeps["loadApplet"];
+    const applet = node("applet", { appletPath: "a.applet.html", ports: { inputs, outputs: [] } });
+    const graph = {
+      nodes: [applet],
+      edges: [{ id: "e", source: "text-1", sourcePort: "text", target: "applet-1", targetPort: "caption" }],
+    };
+    deps.graph = () => graph as unknown as FlowGraph;
+    const el = cards.build(applet);
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector("iframe")).not.toBeNull());
+    expect(cards.refreshes("applet-1")).toBe(true);
+
+    const post = vi.spyOn((el.querySelector("iframe") as HTMLIFrameElement).contentWindow as Window, "postMessage");
+    const heard = () => post.mock.calls.map(([message]) => message.inputs);
+    const says = (value: string) => new Map([["text-1", { text: { type: "text" as const, value } }]]);
+    const none = new Map();
+    for (const outputs of [none, says("a"), says("a"), says("b"), none, none])
+      cards.followInputs(outputs, ["applet-1"]);
+    expect(heard()).toEqual([{ caption: { type: "text", value: "a" } }, { caption: { type: "text", value: "b" } }, {}]);
+  });
+
+  it("refuses outputs an Applet with inputs reports, which its function gives instead", async () => {
+    const { cards, deps } = setup();
+    const ports = { inputs: [{ id: "n", type: "number", label: "n" }], outputs: stage.manifest.ports.outputs };
+    const file = { ...stage, manifest: { ...stage.manifest, ports } };
+    deps.loadApplet = vi.fn(async () => file) as unknown as NodeCardDeps["loadApplet"];
+    const applet = node("applet", { appletPath: "a.applet.html" });
+    const el = cards.build(applet);
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector("iframe")).not.toBeNull());
+    const data = { source: "pragma-applet", type: "outputs", outputs: { description: "x" } };
+    const source = (el.querySelector("iframe") as HTMLIFrameElement).contentWindow;
+    window.dispatchEvent(new MessageEvent("message", { data, source }));
+    expect(applet.config.outputs).toBeUndefined();
+    expect(el.querySelector(".flow-applet-status")?.textContent).toContain("come from pragma.compute");
+  });
+
   it("a Generate Image card takes a results folder, picks image models, and shows its last result", async () => {
     const { cards, deps, modelFields } = setup();
     deps.directoryChildren = vi.fn((dir: string) => (dir === "art" ? [] : undefined));

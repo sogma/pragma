@@ -142,6 +142,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
       refreshes: vi.fn(() => false),
       showsPrompt: vi.fn(() => false),
       showPrompt: vi.fn(),
+      followInputs: vi.fn(),
       emptyResults: vi.fn(),
       showNote: vi.fn(),
     },

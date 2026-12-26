@@ -26,6 +26,7 @@ import type { BesideDocument } from "../services/documentBinding.ts";
 import type { Work } from "../services/fileWork.ts";
 import { logRunUsage } from "../services/modelConsole.ts";
 import type { RunAsk } from "../services/permissions.ts";
+import { createAppletCalls } from "./appletCalls.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
@@ -360,6 +361,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           if (deps.besideDocument()?.path !== beside.path) cancel(state);
         })
       : undefined;
+    const applets = createAppletCalls(flow.file.path);
     const hold = refresh.runStarting(
       state.flowPath,
       target.nodes.map((node) => node.id),
@@ -414,6 +416,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         flowPath: flow.file.path,
         defaultTextModel: selection.defaultTextModel,
         run: logged,
+        applets,
         pickedImages: new Map(deps.pickedImages),
         ensureCapability: deps.ensureCapability,
         ensureCapabilities: async (needs) => (await deps.ensureCapabilities(needs)).allowed,
@@ -661,6 +664,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       release(state, (id) => id >= state.id);
     } finally {
       unwatch?.();
+      applets.dispose();
       if (logged !== undefined) {
         logRunUsage(deps.modelConsole, runLabel, calls);
         const errors = [...(ended ? runFailures(ended) : [])].map(([node, message]) => ({ node, message }));

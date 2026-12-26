@@ -8,6 +8,7 @@
 //
 // One pass goes at a time, and an edit made meanwhile starts the next as it
 // ends: a canvas can take longer to draw than the pauses in typing.
+import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import {
   analyzeFlow,
   type FlowAnalysis,
@@ -24,6 +25,7 @@ import { rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowEdgeInstance, FlowGraph } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";
 import type { FileWork, Work } from "../services/fileWork.ts";
+import { createLiveAppletCalls, type LiveAppletCalls } from "./appletCalls.ts";
 import { createFlowContext } from "./browserEnvironment.ts";
 import { promptCapability } from "./flowPermissions.ts";
 import type { NodeCards } from "./nodeCard.ts";
@@ -47,7 +49,14 @@ export interface LiveRefreshDeps {
   pickedImages: ReadonlyMap<string, { mediaType: string; data: string; name: string }>;
   cards: Pick<
     NodeCards,
-    "refreshes" | "showsPrompt" | "clearRunState" | "showRunResult" | "showPrompt" | "emptyResults" | "showNote"
+    | "refreshes"
+    | "showsPrompt"
+    | "clearRunState"
+    | "showRunResult"
+    | "showPrompt"
+    | "followInputs"
+    | "emptyResults"
+    | "showNote"
   >;
   fileWork: Pick<FileWork, "start">;
 }
@@ -89,6 +98,8 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   // tries it again.
   const shownFrom = new Map<string, string>();
   const holds = new Set<{ flowPath: string; pending: Set<string>; shown: Set<string> }>();
+  // The open Flow's Applets, kept loaded from one refresh to the next.
+  let applets: { flowPath: string; calls: LiveAppletCalls } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let current: AbortController | undefined;
   let again = false;
@@ -153,6 +164,25 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     return `${capabilityDigest({ nodes, edges: part.edges })} ${brought.join(" ")}`;
   }
 
+  // What a card shows comes from the node's own settings too, except an
+  // Applet's: its card shows its inputs, and one that saves its state as they
+  // arrive would be due again each time.
+  function cardSource(analysis: FlowAnalysis, given: ReadonlyMap<string, object>, nodeId: string): string {
+    if (analysis.nodesById.get(nodeId)?.type !== APPLET_NODE_TYPE) return sourceOf(analysis, given, nodeId);
+    return analysis.graph.edges
+      .filter((edge) => edge.target === nodeId)
+      .map((edge) => `${edge.targetPort} ${edge.sourcePort} ${sourceOf(analysis, given, edge.source)}`)
+      .join("\n");
+  }
+
+  function appletCalls(flowPath: string): LiveAppletCalls {
+    if (applets?.flowPath !== flowPath) {
+      applets?.calls.dispose();
+      applets = { flowPath, calls: createLiveAppletCalls(flowPath) };
+    }
+    return applets.calls;
+  }
+
   async function pass(): Promise<void> {
     timer = undefined;
     const flow = deps.flow();
@@ -200,7 +230,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
         emptied.push(id);
         continue;
       }
-      const source = sourceOf(analysis, plan.given, id);
+      const source = cardSource(analysis, plan.given, id);
       if (shownFrom.get(id) !== source) targets.set(id, source);
     }
     const duePrompts = [...prompts].flatMap(([id, wires]) => {
@@ -214,7 +244,10 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     const flowPath = flow.file.path;
     const { emptied, targets: due, duePrompts: promptsDue } = workFor(flowPath, deps.graph());
     for (const id of emptied) shownFrom.delete(id);
-    if (emptied.length > 0) deps.cards.clearRunState(emptied);
+    if (emptied.length > 0) {
+      deps.cards.clearRunState(emptied);
+      deps.cards.followInputs(new Map(), emptied);
+    }
     for (const { id, source } of promptsDue) {
       if (source !== NO_PROMPT) continue;
       deps.cards.showPrompt(id, undefined);
@@ -248,10 +281,12 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
         .map((node) => node.id)
         .filter((id) => !prepared.given.has(id) && !held.has(id));
       const failed = nodes.filter((id) => !ran.outputs.has(id));
+      const isApplet = (id: string) => analysis.nodesById.get(id)?.type === APPLET_NODE_TYPE;
       deps.cards.showRunResult(
         ran,
-        nodes.filter((id) => ran.outputs.has(id)),
+        nodes.filter((id) => ran.outputs.has(id) && !isApplet(id)),
       );
+      deps.cards.followInputs(ran.outputs, nodes.filter(isApplet));
       deps.cards.emptyResults(failed);
       for (const id of nodes) deps.cards.showNote(id, noteFor(ran, id));
       for (const [id, source] of targets) shownFrom.set(id, ran.outputs.has(id) ? source : UNKNOWN);
@@ -287,6 +322,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
       pickedImages: new Map(deps.pickedImages),
       ensureCapability,
       ensureCapabilities: async (needs) => needs.every(granted),
+      applets: appletCalls(flowPath),
       beginLlmActivity: () => {},
       endLlmActivity: () => {},
       generations: { log: () => {}, warned: () => {} },
@@ -334,11 +370,12 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
         ended() {
           holds.delete(hold);
           if (deps.flow()?.file.path !== flowPath) return;
+          applets?.calls.retry(nodeIds);
           // The run's results stand until something they came from changes.
           const { analysis, prompts, plan } = planFor(flowPath, deps.graph());
           for (const id of nodeIds.filter((each) => deps.cards.refreshes(each))) {
             const stands = edits === started && hold.shown.has(id) && plan.ready.includes(id);
-            shownFrom.set(id, stands ? sourceOf(analysis, plan.given, id) : UNKNOWN);
+            shownFrom.set(id, stands ? cardSource(analysis, plan.given, id) : UNKNOWN);
           }
           for (const [id, wires] of prompts) {
             if (!nodeIds.includes(id)) continue;
@@ -357,6 +394,8 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
       current = undefined;
       again = false;
       settle();
+      applets?.calls.dispose();
+      applets = undefined;
       shownFrom.clear();
     },
   };

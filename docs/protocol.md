@@ -785,7 +785,13 @@ The host reads each import and hands it to the frame as a `data:` URL in an impo
 
 An Applet is a node in a Flow through the `ports` its manifest declares: `{ "inputs": [...], "outputs": [...] }`, each port `{ id, type, description }` over the Flow port types but `video` and `prompt` (see [Ports and types](#ports-and-types)), the optional `description` one line on what it carries. The id should follow the built-in style, lowercase snake_case, and is the pin's only name; a `label` is ignored. The node names its Applet by path rather than holding its code, so one Applet serves every Flow that uses it, a fix lands once, and a Flow holds only each use's state. A port without a usable id or type is dropped, as is a repeated id, and every input is optional. **A port id is a wire identifier for every Flow that uses the Applet**, as a built-in node's is.
 
-**A run never executes an Applet.** The host runs it live in the node while the Flow is open and saves what it reports; a run reads those saved outputs, so a Flow holding one runs headless exactly as it runs from its graph. A node whose Applet has reported nothing fails, naming why. An Applet node takes inputs or gives outputs, never both: outputs computed from inputs would lag the run by one execution. The host refuses an Applet declaring both as a node.
+The host runs an Applet live in its node while the Flow is open. Its ports decide what a run does with it:
+
+- **Outputs only.** The host saves what the Applet reports, and a run reads those saved outputs without executing it, so it runs headless exactly as it runs from its graph. A node whose Applet has reported nothing fails, naming why.
+- **Inputs only.** The host hands it the values wired in after each run, and after a refresh that changed them.
+- **Inputs and outputs.** A run or a refresh calls the function the Applet gave `pragma.compute` and hands on what it returns, once per item inside a For Each. What an earlier call returned answers other inputs, so none of it is saved in the Flow, and outputs such an Applet reports are refused.
+
+The host calls that function in a sandboxed frame apart from the one the user sees, one call at a time for each node. It answers from its two arguments alone, since a host may start a new frame for any call and may reuse an answer while both stay the same. The host sets a time limit, shorter for a refresh than for a run, and stops a call that passes it. It calls only code matching the node's `appletHash`. A host with no window to run a frame in refuses the run before any node starts.
 
 The node's config holds `appletPath`, dragged from the tree; the `appletHash` and `ports` its file had when last read, so a run and the graph type edges without reading it; and the `state` and `outputs` it last reported, each capped at 2 MB of JSON. The client the host injects into a node's frame:
 
@@ -793,10 +799,13 @@ The node's config holds `appletPath`, dragged from the tree; the `appletHash` an
 pragma.state               // what the Applet last handed back, or undefined
 pragma.setState(value)     // saved in the node's config, handed back on the next open
 pragma.setOutputs(values)  // keyed by output port id; an image port takes a data: URL
-pragma.onInputs(listener)  // called after a run with the values wired into its inputs
+pragma.onInputs(listener)  // called with the values wired into its inputs, when a run or a refresh brings them
+pragma.compute(fn)         // fn(inputs, state) returns the outputs, or a promise of them
 ```
 
-A report is checked against the declared ports, and one value of the wrong type, or for a port not declared, refuses all of it. An Applet running on its own gets inert versions of the same calls, so one file serves both ways.
+Inputs arrive as `{ type, value }` by input port id, an image as `{ type, mediaType, data }` with its bytes in base64. An input no value reached is absent.
+
+A report, or what a call returns, is checked against the declared ports, and one value of the wrong type, or for a port not declared, refuses all of it. An Applet running on its own gets inert versions of the same calls, so one file serves both ways.
 
 `appletHash` covers the Applet file and every import it loads. The Applet's code shapes what reaches the Flow's Generate and write nodes, as a Prompt node's text does, so **a save where an Applet node already in the graph records a different hash does not carry the Flow's grants forward** (see [Capability digest](#capability-digest)), whether the code changed inside the host or outside it. A node first added is the user's own drag, and doesn't count.
 
@@ -1217,7 +1226,7 @@ A node whose [Flow nodes](flow-nodes.md) entry lists a path input, `path` or a G
 
 A run is always an explicit action. Between runs, an editor may refresh nodes that only compute or read files the Flow is already granted. A node that calls a service, modifies a file or acts on the editor never runs unprompted. Before either the host saves the file, so [grant checks](#capability-digest) see current content.
 
-Built-in nodes are host-trusted code. The host enforces [capabilities and grants](#capabilities-and-grants) for their reads, writes, and model calls. [Applet nodes](#applet-nodes) retain their sandbox boundary and saved-output execution model. Node code the host does not ship gets an Applet node's sandbox and recorded hash, never the built-in nodes' trusted path.
+Built-in nodes are host-trusted code. The host enforces [capabilities and grants](#capabilities-and-grants) for their reads, writes, and model calls. [Applet nodes](#applet-nodes) keep their sandbox boundary, called by a run or not. Node code the host does not ship gets an Applet node's sandbox and recorded hash, never the built-in nodes' trusted path.
 
 A run follows [order and failure rules](#run-order-and-failure), [disabled-node propagation](#disabled-node-propagation), [For Each zones](#for-each-zones), [result reuse](#run-result-reuse), [node value updates](#node-value-updates), [unattended-run requirements](#unattended-runs), and [input and result rules](#run-inputs-and-results). A toolkit button also follows [Actions](#actions).
 
@@ -1325,7 +1334,7 @@ The source map below is the only part of this document that names implementation
 | Metadata, and the privacy it and frontmatter mark | `src/protocol/metadata.ts`, `src/protocol/privacy.ts` |
 | Applet manifest read, content hash | `src/protocol/appletFile.ts` |
 | Applet imports | `src/server/appletImports.ts` |
-| Applet nodes: config, reports, the save rule | `src/protocol/appletNode.ts`, `web/flow/appletFrame.ts` |
+| Applet nodes: config, reports, calls, the save rule | `src/protocol/appletNode.ts`, `web/flow/appletFrame.ts`, `web/flow/appletCalls.ts` |
 | Column pins of Make Object, Add Row and Update Row nodes: config, field values | `src/protocol/columnPins.ts` |
 | Make Object nodes: ports | `src/protocol/makeObjectNode.ts` |
 | Add Row nodes: ports, cell text | `src/protocol/addRowNode.ts` |

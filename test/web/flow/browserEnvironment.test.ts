@@ -5,6 +5,7 @@ import { withSetupNeed } from "../../../src/protocol/setupNeed.ts";
 import { createFlowContext } from "../../../web/flow/browserEnvironment.ts";
 
 const unrecorded = { log: () => {}, warned: () => {} };
+const applets = { compute: async () => undefined };
 
 function sentBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
   return fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
@@ -44,6 +45,7 @@ describe("the browser's flow environment", () => {
     vi.useFakeTimers();
     try {
       const { access } = createFlowContext({
+        applets,
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
@@ -102,6 +104,7 @@ describe("the browser's flow environment", () => {
     vi.useFakeTimers();
     try {
       const { access } = createFlowContext({
+        applets,
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
@@ -147,6 +150,7 @@ describe("the browser's flow environment", () => {
     const jobStarting = vi.fn((_startId: string) => (job?: string) => void heard.push(job));
     const run = new AbortController();
     const { access } = createFlowContext({
+      applets,
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -188,6 +192,7 @@ describe("the browser's flow environment", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const { access } = createFlowContext({
+      applets,
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -222,6 +227,7 @@ describe("the browser's flow environment", () => {
     vi.stubGlobal("fetch", fetchMock);
     const ensureCapabilities = vi.fn(async () => false);
     const { ensureContext } = createFlowContext({
+      applets,
       flowPath: "tools/f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -273,6 +279,7 @@ describe("the browser's flow environment", () => {
     await spaceTree.refresh();
     expect(spaceTree.listedAsGone("stills/new.png")).toBe(true);
     const { access } = environment.createFlowContext({
+      applets,
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -299,6 +306,7 @@ describe("a run's record of its text generations", () => {
   function recorded() {
     const generations = { log: vi.fn(), warned: vi.fn() };
     const context = createFlowContext({
+      applets,
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,

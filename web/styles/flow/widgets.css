@@ -133,6 +133,20 @@
   background: var(--bg-primary);
 }
 
+/* The frame an Applet's function runs in (appletCalls.ts). Hidden by
+   visibility, not display, and given a size: with no box, an Applet that
+   measures or draws would find itself zero pixels wide. */
+.flow-applet-call {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 800px;
+  height: 600px;
+  border: none;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .flow-applet-status {
   font-size: 11px;
   color: var(--text-muted);

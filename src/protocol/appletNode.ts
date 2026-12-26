@@ -1,10 +1,8 @@
-// An Applet as a Flow node: what its config holds, which Applets may be one,
-// and how what its frame reports becomes the values a run reads.
+// An Applet as a Flow node: what its config holds, whether a run calls it,
+// and how what it reports or returns becomes the values a run hands on.
 import type { PortValue } from "./flowExecutors.ts";
 import {
-  type AppletManifest,
   type AppletPorts,
-  appletRefusal,
   type FlowGraph,
   type FlowNodeInstance,
   type FlowPort,
@@ -28,6 +26,24 @@ export interface AppletNodeConfig {
   ports?: AppletPorts;
   state?: unknown;
   outputs?: Record<string, PortValue>;
+}
+
+/** One call of the function an Applet with inputs and outputs names, for a
+ * node of a run: the file and the hash the node recorded of it, the values
+ * its wires bring, and the state it last handed back. */
+export interface AppletCall {
+  nodeId: string;
+  appletPath: string;
+  appletHash?: string;
+  inputs: Record<string, PortValue>;
+  state: unknown;
+}
+
+/** Whether a run works a node's outputs out by calling its Applet, rather
+ * than reading what the Applet last reported: only one with inputs has
+ * anything to work them out from. */
+export function appletComputes(ports: AppletPorts | undefined): boolean {
+  return ports !== undefined && ports.inputs.length > 0 && ports.outputs.length > 0;
 }
 
 /** The node without what its Applet's frame wrote into its config, `state`
@@ -74,18 +90,6 @@ export function appletNodeConfig(config: Record<string, unknown>): AppletNodeCon
   };
 }
 
-/** Why an Applet can't be a Flow node, or undefined when it can. A run never
- * executes an Applet, so one that took inputs and gave outputs would hand on
- * values computed from the previous run's inputs. */
-export function appletNodeProblem(manifest: AppletManifest): string | undefined {
-  const refusal = appletRefusal(manifest);
-  if (refusal) return refusal;
-  if (manifest.ports && manifest.ports.inputs.length > 0 && manifest.ports.outputs.length > 0) {
-    return "An Applet node takes inputs or gives outputs, not both.";
-  }
-  return undefined;
-}
-
 const DATA_URL = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/;
 
 function portValue(port: FlowPort, raw: unknown): PortValue | string {
@@ -121,13 +125,9 @@ function portValue(port: FlowPort, raw: unknown): PortValue | string {
   }
 }
 
-/** The outputs a frame reported, checked against the node's declared output
- * ports: a port it doesn't declare, or a value of the wrong type, refuses the
- * whole report rather than saving part of it. */
-export function appletOutputsFrom(
-  ports: AppletPorts,
-  raw: unknown,
-): { outputs: Record<string, PortValue> } | { error: string } {
+type AppletOutputs = { outputs: Record<string, PortValue> } | { error: string };
+
+function portValues(ports: AppletPorts, raw: unknown): AppletOutputs {
   if (!isRecord(raw)) return { error: "Outputs must be an object keyed by output port" };
   const outputs: Record<string, PortValue> = {};
   for (const [id, value] of Object.entries(raw)) {
@@ -140,7 +140,29 @@ export function appletOutputsFrom(
     if (typeof converted === "string") return { error: converted };
     outputs[id] = converted;
   }
-  return JSON.stringify(outputs).length > MAX_SAVED_LENGTH ? { error: "Outputs are too large to save" } : { outputs };
+  return { outputs };
+}
+
+/** The outputs a frame reported, checked against the node's declared output
+ * ports: a port it doesn't declare, or a value of the wrong type, refuses the
+ * whole report rather than saving part of it. */
+export function appletOutputsFrom(ports: AppletPorts, raw: unknown): AppletOutputs {
+  const result = portValues(ports, raw);
+  if ("error" in result || JSON.stringify(result.outputs).length <= MAX_SAVED_LENGTH) return result;
+  return { error: "Outputs are too large to save" };
+}
+
+/** The outputs an Applet's function returned, checked as a report is. Put
+ * through JSON first, so what a run hands on is what a file could hold,
+ * though none of it is saved. */
+export function appletResultFrom(ports: AppletPorts, raw: unknown): AppletOutputs {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(raw);
+  } catch {
+    return { error: "Outputs must be plain data" };
+  }
+  return portValues(ports, json === undefined ? undefined : JSON.parse(json));
 }
 
 /** The state a frame handed back, kept only if it survives a round trip

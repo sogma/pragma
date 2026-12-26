@@ -2,15 +2,23 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  type AppletCall,
   appletCodeChanged,
-  appletNodeProblem,
+  appletComputes,
   appletOutputsFrom,
+  appletResultFrom,
   appletStateFrom,
 } from "../../src/protocol/appletNode.ts";
-import { NODE_EXECUTORS, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
+import { NODE_EXECUTORS, type NodeExecutionContext, type PortValue } from "../../src/protocol/flowExecutors.ts";
 import { nodePorts } from "../../src/protocol/flowNodes.ts";
 import { runFlow } from "../../src/protocol/flowRuntime.ts";
-import type { AppletManifest, AppletPorts, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import {
+  type AppletManifest,
+  type AppletPorts,
+  appletRefusal,
+  type FlowGraph,
+  type FlowNodeInstance,
+} from "../../src/protocol/types.ts";
 import { readAppletFile } from "../../src/server/readAppletFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -21,6 +29,11 @@ const ports: AppletPorts = {
     { id: "frame", type: "image", label: "frame" },
     { id: "count", type: "number", label: "count" },
   ],
+};
+
+const both: AppletPorts = {
+  inputs: [{ id: "words", type: "number", label: "words", required: false }],
+  outputs: [{ id: "count", type: "number", label: "count" }],
 };
 
 const manifest = (overrides: Partial<AppletManifest> = {}): AppletManifest => ({
@@ -120,21 +133,76 @@ describe("appletStateFrom", () => {
   });
 });
 
-describe("appletNodeProblem", () => {
-  it("allows a capability-free Applet that takes inputs or gives outputs", () => {
-    expect(appletNodeProblem(manifest({ ports }))).toBeUndefined();
-    expect(appletNodeProblem(manifest())).toBeUndefined();
-  });
-
-  it("refuses an Applet that declares capabilities, or one that takes inputs and gives outputs", () => {
-    expect(appletNodeProblem(manifest({ declaresCapabilities: true }))).toMatch(
+describe("appletRefusal", () => {
+  it("refuses only an Applet that declares capabilities", () => {
+    expect(appletRefusal(manifest({ ports: both }))).toBeUndefined();
+    expect(appletRefusal(manifest())).toBeUndefined();
+    expect(appletRefusal(manifest({ declaresCapabilities: true }))).toMatch(
       /declares capabilities.*Rebuild it as a Flow/,
     );
-    expect(
-      appletNodeProblem(
-        manifest({ ports: { inputs: [{ id: "a", type: "text", label: "a" }], outputs: ports.outputs } }),
-      ),
-    ).toBe("An Applet node takes inputs or gives outputs, not both.");
+  });
+});
+
+describe("an Applet's function", () => {
+  const count = (inputs: Record<string, PortValue>) => ({ count: inputs.words?.type === "number" ? 2 : 0 });
+
+  it("is called only for one with inputs and outputs", () => {
+    expect([undefined, ports, { inputs: both.inputs, outputs: [] }, both].map(appletComputes)).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("gives a node's outputs for this run's inputs, never what it reported before", async () => {
+    const computeApplet = vi.fn(async (call: AppletCall) => count(call.inputs));
+    const outputs = { count: { type: "number", value: 99 } };
+    const node = appletNode({ appletPath: "a.applet.html", appletHash: "h1", ports: both, state: { k: 1 }, outputs });
+    const inputs = { words: { type: "number", value: 7 } } as const;
+    expect(await NODE_EXECUTORS.applet(node, inputs, { ...context(), computeApplet })).toEqual({
+      count: { type: "number", value: 2 },
+    });
+    expect(computeApplet).toHaveBeenCalledExactlyOnceWith({
+      nodeId: "applet-1",
+      appletPath: "a.applet.html",
+      appletHash: "h1",
+      inputs,
+      state: { k: 1 },
+    });
+  });
+
+  it("is checked against the ports, and handed on as a file could hold it", () => {
+    const rows: AppletPorts = { ...both, outputs: [{ id: "rows", type: "object", label: "rows" }] };
+    const when = new Date("2026-12-25T00:00:00Z");
+    expect(appletResultFrom(rows, { rows: [{ when, bad: Number.NaN, gone: undefined }] })).toEqual({
+      outputs: { rows: { type: "object", value: [{ when: when.toISOString(), bad: null }] } },
+    });
+    // A result is passed on, not saved, so the size a file may hold is no limit.
+    expect(appletResultFrom(rows, { rows: "x".repeat(2_000_001) })).toHaveProperty("outputs");
+    expect(appletResultFrom(both, { count: "2" })).toEqual({ error: '"count" takes a number' });
+    expect(appletResultFrom(both, undefined)).toEqual({ error: "Outputs must be an object keyed by output port" });
+    const loop: Record<string, unknown> = {};
+    loop.count = loop;
+    expect(appletResultFrom(both, loop)).toEqual({ error: "Outputs must be plain data" });
+  });
+
+  it("fails a run with no window before any node starts, so nothing is paid for on the way to it", async () => {
+    const generate = vi.fn();
+    const graph: FlowGraph = {
+      nodes: [
+        { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text: "hi" } },
+        { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: {} },
+        appletNode({ appletPath: "a.applet.html", ports: both }),
+      ],
+      edges: [{ id: "e", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" }],
+    };
+    const base = context();
+    const host = { ...base, access: { ...base.access, generate }, checkDependencies: async () => [] };
+    const ran = await runFlow(graph, host);
+    expect([ran.refused, ran.reasons.get("applet-1"), generate.mock.calls.length]).toEqual([true, "needsUser", 0]);
+    expect(ran.errors.get("applet-1")).toContain("needs an open Pragma window");
+    await expect(NODE_EXECUTORS.applet(graph.nodes[2], {}, base)).rejects.toThrow("needs an open Pragma window");
   });
 });
 

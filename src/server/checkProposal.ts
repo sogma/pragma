@@ -8,7 +8,7 @@ import path from "node:path";
 import { type HTMLElement, parse } from "node-html-parser";
 import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";
 import { contentHashFor, parseAppletFile } from "../protocol/appletFile.ts";
-import { APPLET_NODE_TYPE, appletNodeConfig, appletNodeProblem } from "../protocol/appletNode.ts";
+import { APPLET_NODE_TYPE, appletComputes, appletNodeConfig } from "../protocol/appletNode.ts";
 import { parseCanvasFile } from "../protocol/canvasFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { columnPinsConfig, recordColumns } from "../protocol/columnPins.ts";
@@ -31,6 +31,7 @@ import { parseTableFile } from "../protocol/tableFile.ts";
 import { serializeTableFile } from "../protocol/tableHtml.ts";
 import {
   type AppletManifest,
+  appletRefusal,
   FIELD_VALUE_TYPES,
   type FlowFile,
   type FlowGraph,
@@ -376,7 +377,7 @@ async function fillAppletNode(lookup: FlowLookup, flowDir: string, node: FlowNod
     "spaceRoot" in lookup
       ? await readAppletImports(lookup.spaceRoot, dirnameOf(at), manifest, proposedSource(lookup))
       : await gatherAppletImports(lookup.imported, dirnameOf(at), manifest);
-  const problems = [error, appletNodeProblem(manifest)].filter((problem) => problem !== undefined);
+  const problems = [error, appletRefusal(manifest)].filter((problem) => problem !== undefined);
   if (problems.length) return problems.map((problem) => `${name}: ${problem}`);
   node.config.appletHash = contentHashFor(
     html,
@@ -632,8 +633,14 @@ async function appletProblems(imports: Imports, relativePath: string, content: s
       );
     }
   }
-  const nodeProblem = appletNodeProblem(manifest);
-  if (nodeProblem) problems.push(nodeProblem);
+  const refusal = appletRefusal(manifest);
+  if (refusal) problems.push(refusal);
+  // An import may be what calls it, and none is read here.
+  if (appletComputes(manifest.ports) && !manifest.imports?.length && !content.includes("compute")) {
+    problems.push(
+      "It has inputs and outputs, so its script must call pragma.compute with the function that works them out.",
+    );
+  }
   const { error } = await imports(dirnameOf(relativePath), manifest);
   if (error) problems.push(error);
   return problems;

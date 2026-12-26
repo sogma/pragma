@@ -35,6 +35,7 @@ const PRAGMA_CLIENT_SCRIPT = `
     setState: function () {},
     setOutputs: function () {},
     onInputs: function () {},
+    compute: function () {},
   };
 ${HEIGHT_REPORT}
 })();
@@ -149,22 +150,36 @@ function injectIntoDocument(html: string, tags: string, afterPolicy = ""): strin
   return doctype + SANDBOX_CSP_TAG + afterPolicy + tags + html;
 }
 
-// The client an Applet sees as a Flow node: it touches nothing; it reports
-// state and outputs for the host to save, and
-// hears its inputs after a run. `state` is what it last reported, written in
-// as a JSON literal with `<` escaped so it can't end the script element.
+// The client an Applet sees as a Flow node: it touches nothing. It reports
+// state and outputs for the host to save, hears its inputs, and answers the
+// host's calls of the function it names. `state` is what it last reported,
+// written in as a JSON literal with `<` escaped so it can't end the script
+// element.
 function nodeClientScript(state: unknown): string {
   const stateLiteral = JSON.stringify(state ?? null).replace(/</g, "\\u003c");
   return `
 (function () {
   var inputListeners = [];
+  var answer;
   window.addEventListener("message", function (event) {
     var data = event.data;
-    if (!data || data.source !== "pragma-host" || data.type !== "inputs") return;
+    if (!data || data.source !== "pragma-host") return;
+    if (data.type === "compute") compute(data);
+    if (data.type !== "inputs") return;
     for (var i = 0; i < inputListeners.length; i++) inputListeners[i](data.inputs);
   });
   function post(type, payload) {
     window.parent.postMessage(Object.assign({ source: "pragma-applet", type: type }, payload), "*");
+  }
+  function compute(call) {
+    new Promise(function (resolve) {
+      if (!answer) throw new Error("This Applet has inputs and outputs, so its script must call pragma.compute.");
+      resolve(answer(call.inputs, call.state));
+    }).then(function (outputs) {
+      post("computed", { id: call.id, outputs: outputs });
+    }).catch(function (error) {
+      post("computed", { id: call.id, error: String((error && error.message) || error) });
+    });
   }
   window.pragma = {
     state: ${stateLiteral},
@@ -177,6 +192,11 @@ function nodeClientScript(state: unknown): string {
     },
     onInputs: function (listener) {
       inputListeners.push(listener);
+    },
+    // Called with the inputs and the state; returns the outputs, or a
+    // promise of them.
+    compute: function (fn) {
+      answer = fn;
     },
   };
 ${HEIGHT_REPORT}

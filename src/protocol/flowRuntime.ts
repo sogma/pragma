@@ -5,6 +5,7 @@ import { isAgentModelRef } from "./agentSetup.ts";
 import { shortDigest } from "./canonical.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
+  APPLET_NEEDS_WINDOW,
   forEachItems,
   generationModel,
   isHeld,
@@ -359,6 +360,9 @@ export async function runPrepared(
     for (const { nodeId, need } of prepared.userNeeds) {
       if (need === "pickedImage" && !context.pickedImages.has(nodeId)) {
         fail(nodeId, { reason: "needsUser", message: `No image picked for node "${nodeId}"` });
+      }
+      if (need === "window" && !context.computeApplet) {
+        fail(nodeId, { reason: "needsUser", message: APPLET_NEEDS_WINDOW });
       }
     }
     for (const { nodeId, message } of problems) fail(nodeId, { reason: "node", message });

@@ -186,6 +186,17 @@ describe("knowing before a run what only a user gives it", () => {
     ]);
   });
 
+  it("names an Applet a run has to call, which only a window can", () => {
+    const port = { id: "a", type: "text" };
+    const applet = (id: string, inputs: unknown[], outputs: unknown[]) =>
+      node(id, "applet", { appletPath: "a.applet.html", ports: { inputs, outputs } });
+    const graph: FlowGraph = {
+      nodes: [applet("gives", [], [port]), applet("shows", [port], []), applet("both", [port], [port])],
+      edges: [],
+    };
+    expect(needs(graph)).toEqual([["both", "window"]]);
+  });
+
   it("leaves out what the run never starts, and what it is given", () => {
     const graph: FlowGraph = {
       nodes: [

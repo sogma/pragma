@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PortValue, promptOf } from "../../../src/protocol/flowExecutors.ts";
+import { nodePorts } from "../../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   type FlowFileResponse,
+  fetchKeptFile,
   requestFlowCanvasPicture,
   requestFlowGenerate,
   requestFlowGenerateImage,
@@ -13,8 +15,11 @@ import {
   requestFlowRead,
   requestFlowWrite,
 } from "../../../web/core/apiClient.ts";
+import { LIVE_LIMIT_MS, TOO_SLOW_TO_FOLLOW } from "../../../web/flow/appletCalls.ts";
+import { runInputs } from "../../../web/flow/appletFrame.ts";
 import { createLiveRefresh, REFRESH_DELAY_MS } from "../../../web/flow/liveRefresh.ts";
 import { createRunMemory } from "../../../web/flow/runMemory.ts";
+import { appletFile, fakeAppletFrames } from "../support/fakeAppletFrames.ts";
 import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 // Cards that follow an edit with nobody pressing Run: what they show, what
@@ -29,6 +34,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   requestFlowGenerateVideo: vi.fn(),
   requestFlowWrite: vi.fn(),
   requestFlowRead: vi.fn(),
+  fetchKeptFile: vi.fn(),
   requestFlowCanvasPicture: vi.fn(),
   fetchCanvasLayers: vi.fn(async () => []),
 }));
@@ -61,13 +67,18 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
   const state = { graph, paused: false, path: PATH, saves: true };
   const values = new Map<string, unknown>();
   const notes = new Map<string, string>();
+  const heard = new Map<string, Record<string, PortValue>>();
   const REFRESHED = new Set(["showText", "showObject", "chart", "loadCanvas"]);
   const typeOf = (id: string) => state.graph.nodes.find((each) => each.id === id)?.type ?? "";
+  const takesInputs = (id: string) => {
+    const applet = state.graph.nodes.find((each) => each.id === id);
+    return !!applet && nodePorts(applet).inputs.length > 0;
+  };
   // The Generate cards with their Prompt section open, and what each shows.
   const sections = new Set<string>();
   const prompts = new Map<string, string | undefined>();
   const cards = {
-    refreshes: (id: string) => REFRESHED.has(typeOf(id)),
+    refreshes: (id: string) => REFRESHED.has(typeOf(id)) || (typeOf(id) === "applet" && takesInputs(id)),
     showsPrompt: (id: string) => sections.has(id),
     showPrompt: vi.fn((id: string, outputs: ReadonlyMap<string, Record<string, PortValue | undefined>> | undefined) => {
       const edge = state.graph.edges.find((each) => each.target === id && each.targetPort === "prompt");
@@ -88,6 +99,10 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
         }
       },
     ),
+    // What each Applet heard last, whether or not it differs.
+    followInputs: vi.fn((outputs: Parameters<typeof runInputs>[1]["outputs"], ids: readonly string[]) => {
+      for (const id of ids) if (takesInputs(id)) heard.set(id, runInputs(state.graph, { outputs }, id));
+    }),
     emptyResults: vi.fn((ids: readonly string[]) => {
       for (const id of ids) if (typeOf(id) !== "loadCanvas") values.delete(id);
     }),
@@ -116,6 +131,7 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
     state,
     values,
     notes,
+    heard,
     sections,
     prompts,
     cards,
@@ -231,6 +247,82 @@ describe("a refresh", () => {
       expect(drawn()).toEqual(curve(y).rows);
       expect(notes.size).toBe(0);
     }
+  });
+
+  // Text into an Applet, which gives it to a Show Text with its own setting.
+  function throughApplet(): { graph: FlowGraph; applet: FlowNodeInstance } {
+    const port = (id: string) => ({ id, type: "text" as const, label: id });
+    const ports = { inputs: [port("words")], outputs: [port("said")] };
+    vi.mocked(fetchKeptFile).mockImplementation(async () => appletFile(ports));
+    const applet = node("applet-1", "applet", {
+      appletPath: "say.applet.html",
+      appletHash: "hash-1",
+      ports,
+      state: "!",
+    });
+    return {
+      applet,
+      graph: {
+        nodes: [node("text-1", "text", { text: "a kite" }), applet, node("show-2", "showText")],
+        edges: [wire("text-1", "text", "applet-1", "words"), wire("applet-1", "said", "show-2", "text")],
+      },
+    };
+  }
+
+  it("follows an Applet's function as its inputs or its own settings change, handing the Applet its inputs", async () => {
+    const answer = vi.fn((inputs: Record<string, PortValue>, state: unknown) => ({
+      said: `${promptOf(inputs.words).text}${state}`,
+    }));
+    fakeAppletFrames(answer);
+    const { graph, applet } = throughApplet();
+    const { cards, edit, heard, open, refresh, values } = setUp(graph);
+    await open();
+    expect(values.get("show-2")).toBe("a kite!");
+    expect(heard.get("applet-1")).toEqual({ words: { type: "text", value: "a kite" } });
+
+    await edit((each) => textOf(each, "a red kite"));
+    expect(values.get("show-2")).toBe("a red kite!");
+    await edit(() => {
+      applet.config.state = "?";
+    });
+    expect(values.get("show-2")).toBe("a red kite?");
+    expect(answer).toHaveBeenCalledTimes(3);
+
+    // Its card shows its inputs, so its own settings alone never make it due.
+    cards.followInputs.mockClear();
+    await edit((each) => {
+      each.edges = each.edges.filter((edge) => edge.target !== "show-2");
+      applet.config.state = "…";
+    });
+    expect([cards.followInputs.mock.calls.flatMap(([, ids]) => ids), answer.mock.calls.length]).toEqual([
+      ["show-2"],
+      3,
+    ]);
+    await edit((each) => {
+      each.edges = [];
+    });
+    expect(heard.get("applet-1")).toEqual({});
+    refresh.stop();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("says on an Applet too slow to follow edits that Run updates it, and tries it again after one", async () => {
+    let slow = true;
+    fakeAppletFrames(() => (slow ? new Promise(() => {}) : { said: "at last" }));
+    const { graph } = throughApplet();
+    const { edit, notes, open, refresh, values } = setUp(graph);
+    await open();
+    await vi.advanceTimersByTimeAsync(LIVE_LIMIT_MS);
+    expect([...notes]).toEqual([["applet-1", TOO_SLOW_TO_FOLLOW]]);
+    expect(values.has("show-2")).toBe(false);
+    slow = false;
+    await edit((each) => textOf(each, "a red kite"));
+    expect(notes.get("applet-1")).toBe(TOO_SLOW_TO_FOLLOW);
+
+    refresh.runStarting(PATH, ["applet-1"]).ended();
+    await settle();
+    expect([notes.size, values.get("show-2")]).toEqual([0, "at last"]);
+    refresh.stop();
   });
 
   it("runs nothing for an edit that changes no card's value, a drag above all", async () => {

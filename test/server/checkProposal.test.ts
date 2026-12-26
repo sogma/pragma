@@ -558,9 +558,9 @@ describe("checkProposal", () => {
     expect(
       await check('{"ports":{"outputs":[{"id":"a","type":"text"},{"id":"a","type":"text"},{"type":"text"}]}}'),
     ).toEqual(["2 of its outputs would be dropped: a port needs an id of its own and a Flow port type."]);
-    expect(await check('{"ports":{"inputs":[{"id":"a","type":"text"}],"outputs":[{"id":"b","type":"text"}]}}')).toEqual(
-      ["An Applet node takes inputs or gives outputs, not both."],
-    );
+    const both = '"ports":{"inputs":[{"id":"a","type":"text"}],"outputs":[{"id":"b","type":"text"}]}';
+    expect(await check(`{${both}}`)).toEqual([expect.stringContaining("must call pragma.compute")]);
+    expect(await check(`{${both}}</script><script>pragma.compute(() => ({ b: "" }));`)).toEqual([]);
     expect(await check('{"capabilities":["generate"]}')).toEqual([expect.stringContaining("declares capabilities")]);
     expect(await check('{"imports":{"x":"missing.js"}}')).toEqual(['Import "x" (missing.js) isn\'t there.']);
     expect(await check('{"ports":{"outputs":[{"id":"a","type":"text"}]}}')).toEqual([]);

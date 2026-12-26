@@ -51,6 +51,7 @@ import { bytesToBase64 } from "../lib/base64.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";
+import type { AppletCalls } from "./appletCalls.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { jobsFeed } from "./jobsFeed.ts";
 import { fitImagesForModel } from "./modelImages.ts";
@@ -231,8 +232,10 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
 export function createFlowContext(
   flow: Omit<
     NodeExecutionContext,
-    "access" | "decodeImageDimensions" | "scopes" | "clock" | "generated" | "ensureContext"
+    "access" | "decodeImageDimensions" | "scopes" | "clock" | "generated" | "ensureContext" | "computeApplet"
   > & {
+    // The caller's to dispose of once its runs are over.
+    applets: Pick<AppletCalls, "compute">;
     jobStarting?: JobStarting;
     generations: GenerationRecord;
     // Several grants in one prompt, true once all are allowed.
@@ -241,7 +244,7 @@ export function createFlowContext(
     run?: string;
   },
 ): NodeExecutionContext {
-  const { jobStarting, generations, ensureCapabilities, run, ...context } = flow;
+  const { applets, jobStarting, generations, ensureCapabilities, run, ...context } = flow;
   const traced = <T extends object>(body: T): T => (run === undefined ? body : { ...body, run });
   return {
     ...context,
@@ -261,6 +264,7 @@ export function createFlowContext(
       return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
     },
     generated: (nodeId, generation) => recordGeneration(generations, nodeId, generation),
+    computeApplet: (call) => applets.compute(call, context.signal),
     access: {
       ...browserAccess,
       read: (kind, path, targetPath) => requestFlowRead(kind, path, targetPath, run),

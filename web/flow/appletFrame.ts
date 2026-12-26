@@ -1,9 +1,17 @@
 // An Applet running as a Flow node, in its card or its App mode field: one
 // sandboxed frame, what it reports saved into the node's config, and the
-// node's inputs handed to it after a run.
-import { appletNodeProblem, appletOutputsFrom, appletStateFrom } from "../../src/protocol/appletNode.ts";
+// node's inputs handed to it after a run or a refresh. The function of one
+// that also gives outputs is called in another frame (appletCalls.ts).
+import { appletComputes, appletOutputsFrom, appletStateFrom } from "../../src/protocol/appletNode.ts";
+import { shortDigest } from "../../src/protocol/canonical.ts";
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
-import type { AppletManifest, AppletPorts, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import {
+  type AppletManifest,
+  type AppletPorts,
+  appletRefusal,
+  type FlowGraph,
+  type FlowNodeInstance,
+} from "../../src/protocol/types.ts";
 import type { AppletFileResponse, AppletImportSource, FileResponse } from "../core/apiClient.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 
@@ -25,6 +33,9 @@ export interface AppletFrame {
   // The values wired into the node on the last run, for an Applet that
   // shows them; kept, and handed on again if the frame reloads.
   deliverInputs(inputs: Record<string, PortValue>): void;
+  // The same after a refresh, handed on only when they changed: an Applet may
+  // save its state as it hears them, which starts the next refresh.
+  followInputs(inputs: Record<string, PortValue>): void;
   dispose(): void;
 }
 
@@ -86,6 +97,10 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
       node.config.state = result.state;
       deps.persist();
     } else if (data.type === "outputs") {
+      if (appletComputes(ports)) {
+        showStatus("This Applet has inputs, so its outputs come from pragma.compute, not pragma.setOutputs.", true);
+        return;
+      }
       const result = appletOutputsFrom(ports, data.outputs);
       if ("error" in result) {
         showStatus(result.error, true);
@@ -113,7 +128,7 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
       showStatus(`${path} isn't an Applet`, true);
       return;
     }
-    const problem = file.refusal ?? appletNodeProblem(file.manifest);
+    const problem = file.refusal ?? appletRefusal(file.manifest);
     if (problem) {
       showStatus(problem, true);
       return;
@@ -137,15 +152,20 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
     el.appendChild(frame);
   }
 
+  function deliverInputs(inputs: Record<string, PortValue>): void {
+    lastInputs = inputs;
+    post({ source: "pragma-host", type: "inputs", inputs });
+  }
+
   const path = typeof node.config.appletPath === "string" ? node.config.appletPath : "";
   if (path) void load(path);
   else showStatus("");
 
   return {
     el,
-    deliverInputs(inputs) {
-      lastInputs = inputs;
-      post({ source: "pragma-host", type: "inputs", inputs });
+    deliverInputs,
+    followInputs(inputs) {
+      if (shortDigest(inputs) !== shortDigest(lastInputs ?? {})) deliverInputs(inputs);
     },
     dispose() {
       disposed = true;

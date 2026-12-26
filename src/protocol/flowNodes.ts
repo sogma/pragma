@@ -1,7 +1,7 @@
 import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowPorts } from "./addRowNode.ts";
 import { flowAgentOf } from "./agentSetup.ts";
 import type { ModelSettingValue } from "./api.ts";
-import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
+import { APPLET_NODE_TYPE, appletComputes, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
 import { columnIdOf } from "./columnId.ts";
 import {
@@ -165,9 +165,9 @@ export const FLOW_NODE_CATEGORIES = ["Text", "Image", "Video", "Data", "AI", "Ed
 
 export type FlowNodeCategory = (typeof FLOW_NODE_CATEGORIES)[number];
 
-/** What only a user gives a run: an image picked on the computer, or the
- * document a toolkit button was clicked in. */
-export type UserNeed = "pickedImage" | "document";
+/** What only a user gives a run: an image picked on the computer, the
+ * document a toolkit button was clicked in, or a window to call an Applet in. */
+export type UserNeed = "pickedImage" | "document" | "window";
 
 /** One built-in node type's metadata — pure data; running it is
  * flowExecutors.ts's job. `capabilityFor` is what lets a Flow's capability
@@ -740,10 +740,10 @@ const chart: FlowNodeTypeDefinition = {
 };
 
 /** An Applet from the space, run in a sandboxed frame in the graph. Its
- * ports are its file's, so they live in its config. So does what it last
- * reported, which is all it gives a run or a refresh: it declares no
- * capability, and being live never runs it (appletNode.ts). A placed node
- * shows its Applet's own description in place of this type's. */
+ * ports are its file's, so they live in its config. It declares no
+ * capability and is live, since it reaches nothing its wires don't bring:
+ * it gives what it last reported, or what its function returns for its
+ * inputs. A placed node shows its Applet's own description. */
 const applet: FlowNodeTypeDefinition = {
   type: APPLET_NODE_TYPE,
   label: "Applet",
@@ -755,6 +755,7 @@ const applet: FlowNodeTypeDefinition = {
   inputs: [],
   outputs: [],
   portsFrom: (config) => appletNodeConfig(config).ports ?? { inputs: [], outputs: [] },
+  needsUser: (config) => (appletComputes(appletNodeConfig(config).ports) ? "window" : undefined),
   configFields: [],
   configKeys: ["appletPath", "appletHash", "ports", "state", "outputs"],
 };
