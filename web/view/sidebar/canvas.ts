@@ -4,17 +4,21 @@
 // screen. It reads the focused group's canvas, or the other group's while the
 // focused one shows something else, and nothing at all while it is hidden.
 import { fetchRecentCanvases } from "../../core/apiClient.ts";
+import { linkDropEffect } from "../../core/paths.ts";
 import * as workspace from "../../core/workspace.ts";
 import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
 import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
 import { el } from "../../lib/dom.ts";
+import type { ImageDrag } from "../../lib/entryDrag.ts";
+import { takeDrops } from "../../lib/folderCrumbs.ts";
 import { createSection, createSectionAction } from "../../lib/section.ts";
 import { createSegmented } from "../../lib/segmented.ts";
 import { createRecentCanvases, type RecentState } from "../../services/recentCanvases.ts";
 import * as settings from "../../services/settings.ts";
-import type { RegisteredApp, SidebarApp, SidebarViewsService } from "../../services/sidebarViews.ts";
+import type { RegisteredApp, SidebarApp, SidebarView, SidebarViewsService } from "../../services/sidebarViews.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import type { NewCanvasImages } from "../../services/treeActions.ts";
 
 export const CANVAS_VIEW_ID = "canvas";
 
@@ -38,8 +42,11 @@ export interface CanvasViewDeps {
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
   // Says when the view shows and hides, the whole sidebar included.
   sidebar: Pick<SidebarViewsService, "subscribe" | "activate">;
-  // Asks for a name and a size, and makes it beside the document in front.
-  newCanvas(): void;
+  // Asks for a name and a size, and makes it beside the document in front,
+  // or for images.
+  newCanvas(holding?: NewCanvasImages): void;
+  // Reads the images a drag inside the app brings.
+  drags: ImageDrag;
   // The app's own, unless a test hands in another.
   fetchRecent?: typeof fetchRecentCanvases;
 }
@@ -97,12 +104,57 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     const part = canvas?.layers;
     layersBody.replaceChildren(...(part ? [part.element] : []));
     layersActions.replaceChildren(...(part ? [part.actions] : []));
-    unwatch = part?.onReveal(() => {
-      layers.setOpen(true);
-      deps.sidebar.activate(CANVAS_VIEW_ID);
-    });
+    unwatch = part?.onReveal(showLayers);
     tellInSight();
   }
+
+  function showLayers(): void {
+    layers.setOpen(true);
+    deps.sidebar.activate(CANVAS_VIEW_ID);
+  }
+
+  // ---- Images dragged in ----
+
+  // The canvas on screen takes them itself. With none, New Canvas and the
+  // recent ones do, the canvas opening first.
+  const offer = (event: DragEvent) => {
+    if (!deps.drags.carriesImages(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = linkDropEffect(event);
+  };
+
+  function dropped(event: DragEvent, take: (images: readonly string[]) => void): void {
+    const images = deps.drags.droppedImages(event);
+    if (!images.length) return;
+    event.preventDefault();
+    take(images);
+  }
+
+  function addOnTop(path: string, images: readonly string[]): void {
+    if (canvas?.path === path) void canvas.layers?.addImages(images, "top");
+  }
+
+  const newCanvasFor = (images: readonly string[]) =>
+    deps.newCanvas({ images, opened: (path) => addOnTop(path, images) });
+
+  const railDrop: SidebarView["drop"] = {
+    takes: (event) => deps.drags.carriesImages(event) && (!canvas || canvas.layers?.takesImages() === true),
+    async run(event) {
+      const images = deps.drags.droppedImages(event);
+      if (!images.length) return false;
+      if (canvas) {
+        canvas.focus();
+        return (await canvas.layers?.addImages(images)) ?? false;
+      }
+      newCanvasFor(images);
+      return false;
+    },
+    rest: {
+      open: showLayers,
+      landed: ({ target }) =>
+        target instanceof Element && (panel.contains(target) || target.closest(".canvas-stage") !== null),
+    },
+  };
 
   // ---- Navigator ----
 
@@ -330,6 +382,9 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       recentState = state;
       arrange();
     },
+    dragOver: offer,
+    drop: (event, path) =>
+      dropped(event, (images) => void deps.tabs.openSpacePath(path).then(() => addOnTop(path, images))),
   });
   recentBody.append(recentMessage, recent.element);
 
@@ -379,6 +434,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     const button = el("button", "btn", "New Canvas");
     button.type = "button";
     button.addEventListener("click", () => deps.newCanvas());
+    takeDrops(button, offer, (event) => dropped(event, newCanvasFor));
     return button;
   }
 
@@ -499,6 +555,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     label: "Canvas",
     icon: ICON,
     panel,
+    drop: railDrop,
     app: {
       onScreen,
       always: settings.canvasOnRail,

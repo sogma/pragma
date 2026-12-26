@@ -22,9 +22,9 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../../src/protocol/canvasFilm.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
-import { stillFileUrl } from "../../../../web/core/apiClient.ts";
+import { type SpaceTreeNode, stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
-import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts";
+import { noteDragInFlight, SELECTION_DRAG_TYPE, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import {
   BRUSH_DEFAULTS,
@@ -34,6 +34,7 @@ import {
 } from "../../../../web/lib/brushSettings.ts";
 import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
 import { lineOf, type PathLayer } from "../../../../web/lib/canvasPath.ts";
+import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
@@ -59,6 +60,7 @@ import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { canvasLoaded } from "../../support/canvasLoaded.ts";
+import { fakeDrag } from "../../support/drag.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeFileWork } from "../../support/fakeFileWork.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
@@ -236,6 +238,7 @@ function setup(
     metadataProperties: testMetadataProperties(),
     toolsColumn: memorySetting(false),
     showStats: memorySetting(false),
+    drags: createEntryDrag(),
     painted,
     brushes,
     wand: fakeWand(),
@@ -1578,6 +1581,106 @@ describe("adding an image", () => {
     expect(fileDrag(pane, [sunset], src)).toBe(true);
     await vi.waitFor(() => expect(saved()).toContain(`data-src="${src}"`));
     expect(deps.importImage).not.toHaveBeenCalled();
+  });
+
+  describe("from the file tree and into the Layers list", () => {
+    const node = (path: string): SpaceTreeNode => ({ name: path, path, type: "file" });
+    const linked = (path: string) => ({ [path]: { path, version: "s1", size: { width: 10, height: 20 } } });
+    const FILES = { ...BOTH, ...linked("art/a.png"), ...linked("art/b.svg"), ...linked("art/c.png") };
+    const names = ({ rows }: SetUp) => rows().map(([name]) => name);
+
+    async function opened(layers: CanvasLayer[] = [TOP, UNDER]) {
+      const setUp = await openLayers(layers);
+      setUp.replaceImages(FILES);
+      const list = setUp.pane.layers.element;
+      const line = list.querySelector(".canvas-layer-drop") as HTMLElement;
+      // Rows 40px high, so a gap is a multiple of 40.
+      const drag = (type: string, clientY: number, target = list, files: File[] = []) => {
+        for (const [index, row] of [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].entries()) {
+          vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
+        }
+        const { event } = fakeDrag(type, { files, data: files.length ? {} : { [SELECTION_DRAG_TYPE]: "2" } });
+        Object.assign(event, { clientX: 0, clientY });
+        target.dispatchEvent(event);
+        return event;
+      };
+      return { ...setUp, list, line, drag };
+    }
+
+    it("puts several in where the line shows, in the tree's order, as one step of Undo", async () => {
+      const setUp = await opened();
+      const { deps, drag, line, pane } = setUp;
+      deps.drags.start([node("art/a.png"), node("notes.md"), node("art/b.svg")]);
+      const over = drag("dragover", 40);
+      expect([over.defaultPrevented, over.dataTransfer?.dropEffect]).toEqual([true, "move"]);
+      expect([line.hidden, line.style.top]).toEqual([false, "39px"]);
+      expect(drag("drop", 40).defaultPrevented).toBe(true);
+      expect(line.hidden).toBe(true);
+      await vi.waitFor(() => expect(names(setUp)).toEqual(["Top", "a", "b", "Under"]));
+      expect(selectedRow(setUp)).toBe("a");
+      expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+      pane.keyEdit("undo");
+      expect(names(setUp)).toEqual(["Top", "Under"]);
+    });
+
+    it("puts them above the selected layer from the stage, or on top when asked to", async () => {
+      const setUp = await opened();
+      const { deps, drag, pane } = setUp;
+      pressRow(pane, 1);
+      deps.drags.start([node("art/a.png"), node("art/b.svg")]);
+      drag("drop", 0, pane.element.querySelector(".canvas-stage") as HTMLElement);
+      await vi.waitFor(() => expect(names(setUp)).toEqual(["Top", "a", "b", "Under"]));
+      expect(await pane.layers.addImages(["art/c.png"], "top")).toBe(true);
+      expect(names(setUp)).toEqual(["c", "Top", "a", "b", "Under"]);
+      expect(await pane.layers.addImages(["art/gone.png"])).toBe(false);
+    });
+
+    it("takes a desktop image at the line too", async () => {
+      const setUp = await opened();
+      const { deps, drag, replaceImages } = setUp;
+      deps.importImage.mockResolvedValue(imported);
+      replaceImages({ ...FILES, [imported.src]: { path: imported.src, version: "s1" } });
+      drag("drop", 100, undefined, [sunset]);
+      await vi.waitFor(() => expect(names(setUp)).toEqual(["Top", "Under", "sunset"]));
+    });
+
+    it("goes above the selected layer once the layers changed while the images were read", async () => {
+      const setUp = await opened();
+      const { deps, drag, pane } = setUp;
+      const { resolve, promise } = Promise.withResolvers<Awaited<ReturnType<typeof deps.fetchImages>>>();
+      deps.fetchImages.mockReturnValueOnce(promise);
+      deps.drags.start([node("art/a.png")]);
+      drag("drop", 100);
+      pressRow(pane, 0);
+      pane.keyEdit("delete");
+      expect(names(setUp)).toEqual(["Under"]);
+      resolve({ images: linked("art/a.png"), fonts: {}, luts: {} });
+      await vi.waitFor(() => expect(names(setUp)).toEqual(["a", "Under"]));
+    });
+
+    it("hides the line as the drag leaves, and shows none for a drag with no image", async () => {
+      const { deps, drag, line, list, pane } = await opened();
+      deps.drags.start([node("art/a.png")]);
+      drag("dragover", 40);
+      expect(line.hidden).toBe(false);
+      list.dispatchEvent(new Event("dragleave"));
+      expect(line.hidden).toBe(true);
+      deps.drags.start([node("notes.md")]);
+      expect(drag("dragover", 40).defaultPrevented).toBe(false);
+      expect(line.hidden).toBe(true);
+      pane.dispose();
+    });
+
+    it("takes none on a canvas it can't edit", async () => {
+      const setUp = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH).replace("1.0", "9.0"), FILES);
+      await setUp.open();
+      expect(setUp.pane.layers.takesImages()).toBe(false);
+      expect(await setUp.pane.layers.addImages(["art/a.png"])).toBe(false);
+      setUp.deps.drags.start([node("art/a.png")]);
+      const { event } = fakeDrag("dragover", { data: { [SELECTION_DRAG_TYPE]: "1" } });
+      setUp.pane.layers.element.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    });
   });
 
   it("ignores a cancelled hover, unsupported file and a drop while the canvas can't save", async () => {

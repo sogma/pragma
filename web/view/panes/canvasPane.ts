@@ -76,7 +76,7 @@ import {
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
 import { copyName, entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
-import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
 import {
   fontMediaTypeForPath,
@@ -132,15 +132,7 @@ import {
 } from "../../core/canvasLayerTree.ts";
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { libraryIds, libraryRowOf, onLibraryRows } from "../../core/libraries.ts";
-import {
-  carriesDesktopFiles,
-  desktopFiles,
-  draggedPathInFlight,
-  isEntryDrop,
-  isReadOnlyTab,
-  readDraggedPath,
-  stripExtension,
-} from "../../core/paths.ts";
+import { carriesDesktopFiles, desktopFiles, isReadOnlyTab, linkDropEffect, stripExtension } from "../../core/paths.ts";
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
@@ -245,6 +237,7 @@ import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
+import type { ImageDrag } from "../../lib/entryDrag.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { afterFilm, createFilmStage } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
@@ -714,6 +707,8 @@ export interface CanvasPaneDeps {
   toolsColumn: Setting<boolean>;
   /** Whether the frame stats show (Settings → Advanced → Show stats). */
   showStats: StatsSwitch;
+  /** Reads the images a drag inside the app brings. */
+  drags: ImageDrag;
   /** The images painted in this window. */
   painted: PaintedImages;
   /** How the Brush and the Eraser are set, in every group. */
@@ -832,6 +827,7 @@ export interface CanvasPaneWiring {
   reviews: CanvasPaneDeps["reviews"];
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
+  treeActions: ImageDrag;
   commandContext(): CommandContext;
   metadataProperties(): MetadataProperties;
   createLinksList: CanvasPaneDeps["createLinksList"];
@@ -1004,6 +1000,7 @@ export function canvasPane(
         metadataProperties,
         toolsColumn: canvasToolsColumn,
         showStats,
+        drags: wiring.treeActions,
         painted: paintedImages,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         selectionBrush: canvasSelectionBrush,
@@ -4173,34 +4170,38 @@ export function createCanvasPane(
 
   // ---- Image drops ----
 
-  const takesDrops = () => canEdit() && !loading.active();
-  const droppable = (dragged: string | undefined) =>
-    dragged !== undefined && imageMediaTypeForPath(dragged) !== undefined && takesDrops();
-  stage.addEventListener("dragover", (event) => {
-    const dragged = draggedPathInFlight();
-    if (carriesDesktopFiles(event) ? !takesDrops() : !droppable(dragged && formatRootedPath(dragged))) return;
+  // A desktop drag names no file before its drop, so any may land.
+  const carriesPictures = (event: DragEvent) => carriesDesktopFiles(event) || deps.drags.carriesImages(event);
+
+  // Marks a drag of images as one the target under it takes.
+  function offerDrop(event: DragEvent): void {
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-  });
-  stage.addEventListener("drop", (event) => {
-    if (carriesDesktopFiles(event)) {
-      event.preventDefault();
-      if (!takesDrops()) return;
-      const files = desktopFiles(event).filter((file) => imageMediaTypeForPath(file.name) !== undefined);
-      if (!files.length) {
-        group.announce("Drop an image Pragma can draw.");
-        return;
-      }
-      stage.focus({ preventScroll: true });
-      stopTyping();
-      void addDesktopImages(files);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = linkDropEffect(event);
+  }
+
+  // Takes a drop's images into the layers, at `place` or above the selected
+  // one, the keys going to `target`. The place is read once typing has ended:
+  // a text layer left empty goes, and moves the ones after it.
+  function takeDrop(event: DragEvent, target: HTMLElement, place?: () => LayerPath | undefined): void {
+    event.preventDefault();
+    const desktop = carriesDesktopFiles(event);
+    const files = desktopFiles(event).filter((file) => imageMediaTypeForPath(file.name) !== undefined);
+    const linked = desktop ? [] : deps.drags.droppedImages(event);
+    if (!files.length && !linked.length) {
+      if (desktop) group.announce("Drop an image Pragma can draw.");
       return;
     }
-    const dragged = readDraggedPath(event);
-    const target = dragged && formatRootedPath(dragged);
-    if (!isEntryDrop(event) || !droppable(target) || target === undefined) return;
-    event.preventDefault();
-    void addImageFrom(target);
+    target.focus({ preventScroll: true });
+    stopTyping();
+    const at = place?.();
+    void (desktop ? addDesktopImages(files, at) : addImages(linked, at));
+  }
+
+  stage.addEventListener("dragover", (event) => {
+    if (carriesPictures(event) && canEdit() && !loading.active()) offerDrop(event);
+  });
+  stage.addEventListener("drop", (event) => {
+    if (carriesPictures(event) && canEdit() && !loading.active()) takeDrop(event, stage);
   });
 
   // ---- Edits ----
@@ -4769,15 +4770,30 @@ export function createCanvasPane(
     };
   }
 
-  async function addImageFrom(target: string): Promise<void> {
+  // Links each of `targets` in a layer of its own, the first on top, all in
+  // one change: at `at` while the layers are those it was picked among, else
+  // above the selected one. False when none went in.
+  async function addImages(targets: readonly string[], at?: LayerPath): Promise<boolean> {
     const opened = path;
-    const linked = await linkTo(target);
-    if (!linked || opened !== path) return;
-    const size = await measure(linked.image);
-    if (!size || opened !== path || !canEdit()) return;
-    const at = selected && selectedLayer() ? selected : [0];
-    commit(insertAt(layers, at, newImage(target, linked.src, size)));
-    select(at);
+    const among = layers;
+    const read = await Promise.all(
+      targets.map(async (target) => {
+        const linked = await linkTo(target);
+        const size = linked && (await measure(linked.image));
+        return size ? [{ target, src: linked.src, size }] : [];
+      }),
+    );
+    const found = read.flat();
+    if (!found.length || opened !== path || !canEdit()) return false;
+    const to = at && layers === among ? at : above();
+    commit(
+      found.reduceRight<readonly CanvasLayer[]>(
+        (tree, { target, src, size }) => insertAt(tree, to, newImage(target, src, size)),
+        layers,
+      ),
+    );
+    select(to);
+    return true;
   }
 
   // An image the app holds, written into the canvas's own folder and drawn by
@@ -4821,10 +4837,13 @@ export function createCanvasPane(
     return change.layers;
   }
 
-  async function addDesktopImages(files: File[]): Promise<void> {
+  // `to` is a place among the layers as they are, and among those each of the
+  // files adds; once anything else changed them it names another.
+  async function addDesktopImages(files: File[], to?: LayerPath): Promise<void> {
     const load = loads;
+    let among = layers;
     for (const file of files) {
-      const at = above();
+      const at = to && layers === among ? to : above();
       try {
         const done = await importLayer(
           file,
@@ -4834,6 +4853,7 @@ export function createCanvasPane(
           },
           (apply) => {
             apply();
+            among = layers;
             select(at);
           },
         );
@@ -5068,7 +5088,7 @@ export function createCanvasPane(
 
   function addImage(): void {
     if (!path || !canEdit()) return;
-    deps.pickImage(addButton, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
+    deps.pickImage(addButton, "Choose an image to add", dirnameOf(path), (target) => void addImages([target]));
   }
 
   // ---- The list of layers ----
@@ -5989,8 +6009,9 @@ export function createCanvasPane(
   // Where a row dragged to (`x`, `y`) lands, counted before it is taken out,
   // and the line that shows it. Just below an open group is its top. Where
   // groups end, the pointer's distance from the list's left edge picks how
-  // many of them the layer lands in; none of them is the dragged layer.
-  function dropTarget(x: number, y: number, from: LayerPath): LayerPath | undefined {
+  // many of them the layer lands in; none of them is the dragged layer, which
+  // an image dragged in from outside the list has none of.
+  function dropTarget(x: number, y: number, from?: LayerPath): LayerPath | undefined {
     const nodes = layerNodes(layers, isFolded);
     const rows = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")];
     let gap = rows.findIndex((row) => {
@@ -6013,7 +6034,7 @@ export function createCanvasPane(
       else if (above) target = [...above.path.slice(0, depth), above.path[depth] + 1];
       else target = [0];
     }
-    if (isWithin(target, from)) {
+    if (from && isWithin(target, from)) {
       dropLine.hidden = true;
       return undefined;
     }
@@ -6027,6 +6048,22 @@ export function createCanvasPane(
     dropLine.hidden = false;
     return target;
   }
+
+  // Images dragged in from a tree or the desktop land where the line shows,
+  // the room under the last row included.
+  layersPart.addEventListener("dragover", (event) => {
+    if (!carriesPictures(event) || !canEdit()) return;
+    offerDrop(event);
+    dropTarget(event.clientX, event.clientY);
+  });
+  layersPart.addEventListener("dragleave", (event) => {
+    if (!(event.relatedTarget instanceof Node && layersPart.contains(event.relatedTarget))) dropLine.hidden = true;
+  });
+  layersPart.addEventListener("drop", (event) => {
+    if (!carriesPictures(event) || !canEdit()) return;
+    takeDrop(event, list, () => dropTarget(event.clientX, event.clientY));
+    dropLine.hidden = true;
+  });
 
   // An image layer's thumbnail offers its picture's file rows alone, and the
   // rest of its row the layer's: a Delete beside the file's rows would read
@@ -8766,6 +8803,8 @@ export function createCanvasPane(
         listWanted.add(listener);
         return () => listWanted.delete(listener);
       },
+      takesImages: canEdit,
+      addImages: (paths, place) => addImages(paths, place && [0]),
     },
     title: () => parsed?.name || undefined,
     spaceChanged() {

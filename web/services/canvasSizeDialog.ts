@@ -1,8 +1,8 @@
 // New Canvas and Canvas Size, one dialog: a size picked from the size Tables
 // the space lists and Pragma's own (docs/protocol.md's Sizes) or typed, with
 // its resolution, or Infinite. Each tile draws its size's proportions; the
-// Tables are the presets' order, the space's first and Pragma's last. New
-// Canvas asks for the name too; Canvas Size for where the layers stay.
+// space's Tables come first, in the presets' order, and Pragma's last. New
+// Canvas asks for a name and a folder too, Canvas Size where the layers stay.
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import type { SizeGroup, SizePreset } from "../../src/protocol/sizePresets.ts";
 import type { EntryIcon } from "../core/paths.ts";
@@ -13,6 +13,7 @@ import { createEntryIcon, el } from "../lib/dom.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { DialogService } from "./dialog.ts";
 import { type PresetRow, type PresetSource, sizeDetail } from "./presetMenu.ts";
+import { createFolderField, spaceRow } from "./treePicker.ts";
 
 interface Size {
   width: number;
@@ -27,6 +28,8 @@ export interface SizeChoice extends Size {
 
 export interface NewCanvasChoice extends SizeChoice {
   name: string;
+  /** The folder of the space picked. */
+  folder: string;
 }
 
 /** Where the layers stay as the size changes, as a share of each side. */
@@ -47,15 +50,18 @@ interface SizeDialogOptions {
 }
 
 export interface NewCanvasOptions extends SizeDialogOptions {
-  /** The folder it is made in, as text, beside the title. */
+  /** The folder of the space the Folder field starts on. */
   folder: string;
+  /** The name it starts with, selected so typing replaces it. */
+  name?: string;
   /** The size the fields start at. */
   size: Size;
-  /** Whether a canvas made here starts Infinite, as far as that's known. */
-  startsInfinite(): boolean;
-  /** Settles once `startsInfinite` has its answer: the mode switches to it
-   * unless one was picked meanwhile. */
-  modeRead?: Promise<unknown>;
+  /** Whether a canvas made in `folder` starts Infinite, as far as that's
+   * known. */
+  startsInfinite(folder: string): boolean;
+  /** Settles once `startsInfinite` has its answer for `folder`: the mode
+   * switches to it unless one was picked meanwhile. */
+  modeRead?(folder: string): Promise<unknown>;
   /** Makes the canvas. The dialog stays open while it runs, and a throw
    * shows its message there. */
   create(choice: NewCanvasChoice): Promise<void>;
@@ -212,7 +218,8 @@ export function openCanvasSizeDialog(dialog: DialogService, options: CanvasSizeO
 
 function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   const resizing = setup.kind === "resize" ? setup : undefined;
-  let mode: Mode = (setup.kind === "resize" ? setup.infinite : setup.startsInfinite()) ? "infinite" : "fixed";
+  const infinite = setup.kind === "resize" ? setup.infinite : setup.startsInfinite(setup.folder);
+  let mode: Mode = infinite ? "infinite" : "fixed";
   let modePicked = false;
   let sources = sizeTablesOf(setup.sources());
   let tableKey: string | undefined;
@@ -232,9 +239,35 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   const name = el("input", "form-input dialog-input size-dialog-name");
   name.type = "text";
   name.placeholder = "Canvas name";
+  if (setup.kind === "new" && setup.name) name.value = setup.name;
   name.spellcheck = false;
   const nameField = el("label", "dialog-field");
   nameField.append(el("span", "dialog-field-label", "Name"), name);
+  const place =
+    setup.kind === "new"
+      ? createFolderField({
+          value: setup.folder,
+          roots: async () => [spaceRow()],
+          label: "Choose a folder",
+          onPick: () => {
+            showError("");
+            followFolder();
+          },
+        })
+      : undefined;
+  const nameLine = el("div", "dialog-field-line size-dialog-place");
+  nameLine.append(nameField);
+  if (place) {
+    // The button shows its value, which a label around it would replace as
+    // its name: the two name it together.
+    const label = el("span", "dialog-field-label", "Folder");
+    label.id = "size-dialog-folder-label";
+    place.element.id = "size-dialog-folder";
+    place.element.setAttribute("aria-labelledby", `${label.id} ${place.element.id}`);
+    const folderField = el("div", "dialog-field");
+    folderField.append(label, place.element);
+    nameLine.append(folderField);
+  }
 
   const modes = createSegmented<Mode>(
     "Canvas mode",
@@ -345,7 +378,7 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   const error = el("p", "size-dialog-error");
   error.hidden = true;
   body.append(
-    ...(resizing ? [] : [nameField]),
+    ...(resizing ? [] : [nameLine]),
     bar,
     picker,
     infinitePanel,
@@ -405,6 +438,16 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     primary.textContent = !resizing ? "Create" : fixed ? "Resize" : resizing.infinite ? "Apply" : "Make Infinite";
     showError("");
     drawPicked();
+  }
+
+  // A context keeps the mode its canvases were last switched to, so the mode
+  // goes with the folder until one is picked here.
+  function followFolder(): void {
+    if (setup.kind !== "new" || !place) return;
+    const folder = place.value();
+    void Promise.resolve(setup.modeRead?.(folder)).then(() => {
+      if (!modePicked && place.value() === folder) setMode(setup.startsInfinite(folder) ? "infinite" : "fixed");
+    });
   }
 
   function drawNav(): void {
@@ -687,7 +730,7 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     primary.disabled = true;
     cancel.disabled = true;
     try {
-      if (setup.kind === "new") await setup.create({ name: typed, ...choice });
+      if (setup.kind === "new") await setup.create({ name: typed, folder: place?.value() ?? setup.folder, ...choice });
       else {
         const box = matched ? setup.selection?.box : undefined;
         await setup.apply({ ...choice, anchor, ...(box ? { shift: { x: -box.x, y: -box.y } } : {}) });
@@ -712,8 +755,8 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
   setMode(mode);
   draw();
   const title = document.createDocumentFragment();
-  const [asks, about] = setup.kind === "new" ? ["New Canvas", setup.folder] : ["Canvas Size", setup.name];
-  title.append(`${asks} `, el("span", "dialog-title-muted", about));
+  if (resizing) title.append("Canvas Size ", el("span", "dialog-title-muted", resizing.name));
+  else title.append("New Canvas");
   handle = dialog.open({
     title,
     icon: { glyph: "canvas" },
@@ -721,17 +764,14 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     className: "dialog-wide size-dialog-panel",
     initialFocus: !resizing ? name : mode === "fixed" ? width : primary,
   });
-  if (resizing && mode === "fixed") width.select();
+  if (!resizing) name.select();
+  else if (mode === "fixed") width.select();
   const stop = onPresetsChanged(() => {
     sources = sizeTablesOf(setup.sources());
     if (!touched) startAt();
     draw();
   });
-  if (setup.kind === "new") {
-    void setup.modeRead?.then(() => {
-      if (!modePicked) setMode(setup.startsInfinite() ? "infinite" : "fixed");
-    });
-  }
+  followFolder();
   void handle.closed.then(stop);
   return handle.closed;
 }

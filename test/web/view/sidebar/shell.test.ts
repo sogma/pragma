@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Emitter } from "../../../../web/lib/emitter.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
@@ -346,6 +346,110 @@ describe("createSidebarShell", () => {
     await Promise.resolve();
     expect(button("bookmarks").classList.contains("drop-pulse")).toBe(false);
     expect(sidebar.get().activeId).toBe("git");
+  });
+
+  describe("a drag that rests on a button", () => {
+    // `taken` stands in for a target that takes the drop, which it says by
+    // preventing its default.
+    function setup({ hidden = false } = {}) {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      const els = elements();
+      const sidebar = createSidebarViews({ hidden: fakeSetting(hidden) });
+      const canvas = view("canvas");
+      const landed = vi.fn((event: DragEvent) => canvas.panel.contains(event.target as Node));
+      const run = vi.fn(async () => true);
+      sidebar.register(view("space"));
+      sidebar.register(view("git"));
+      sidebar.register({
+        ...canvas,
+        drop: { takes: () => true, run, rest: { open: () => sidebar.activate("canvas"), landed } },
+      });
+      const shell = createSidebarShell(els, sidebar, noWidth());
+      onTestFinished(() => shell.dispose());
+      const button = els.rail.querySelector<HTMLElement>('[data-view="canvas"]') as HTMLElement;
+      const drag = (type: string, target: EventTarget, taken = false) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        if (taken) target.addEventListener(type, (each) => each.preventDefault(), { once: true });
+        target.dispatchEvent(event);
+      };
+      const rest = () => {
+        drag("dragstart", document.body);
+        drag("dragover", button);
+        vi.advanceTimersByTime(500);
+      };
+      const shown = () => [sidebar.get().activeId, sidebar.get().hidden];
+      return { sidebar, button, panel: canvas.panel, drag, rest, shown, run };
+    }
+
+    it("opens the view after a moment, and nothing under one passing over", () => {
+      const { button, drag, shown } = setup();
+      drag("dragover", button);
+      vi.advanceTimersByTime(400);
+      drag("dragleave", button);
+      vi.advanceTimersByTime(500);
+      expect(shown()).toEqual(["space", false]);
+
+      drag("dragover", button);
+      vi.advanceTimersByTime(300);
+      drag("dragover", button);
+      vi.advanceTimersByTime(200);
+      expect(shown()).toEqual(["canvas", false]);
+    });
+
+    it("stays on it for a drop the view takes, and for one on the button itself", () => {
+      const { sidebar, button, panel, drag, rest, shown, run } = setup();
+      rest();
+      drag("drop", panel, true);
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["canvas", false]);
+
+      sidebar.activate("space");
+      rest();
+      drag("drop", button);
+      drag("dragend", document.body);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(shown()).toEqual(["canvas", false]);
+    });
+
+    it("brings the view before back when the drag is dropped, let go or taken elsewhere", () => {
+      const { sidebar, panel, drag, rest, shown } = setup();
+      sidebar.activate("git");
+      rest();
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["git", false]);
+
+      rest();
+      drag("drop", panel);
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["git", false]);
+
+      rest();
+      drag("drop", document.body, true);
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["git", false]);
+    });
+
+    it("closes a sidebar it had opened, and leaves a view picked since", () => {
+      const { sidebar, drag, rest, shown } = setup({ hidden: true });
+      rest();
+      expect(shown()).toEqual(["canvas", false]);
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["space", true]);
+
+      rest();
+      sidebar.activate("git");
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["git", false]);
+    });
+
+    it("forgets a drag whose end never came as the next one starts", () => {
+      const { drag, rest, shown } = setup();
+      rest();
+      drag("dragstart", document.body);
+      drag("dragend", document.body);
+      expect(shown()).toEqual(["canvas", false]);
+    });
   });
 
   describe("width", () => {

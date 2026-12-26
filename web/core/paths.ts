@@ -572,6 +572,13 @@ export function treeDropEffect(event: DragEvent): "copy" | "move" {
   return carriesDesktopFiles(event) || carriesChatImage(event) ? "copy" : "move";
 }
 
+/** What a drop that only links to an entry shows, leaving it where it is: a
+ * copy, but a move for several rows together. Their drag allows nothing else,
+ * and a target asking for a copy would be refused the drop. */
+export function linkDropEffect(event: DragEvent): "copy" | "move" {
+  return event.dataTransfer?.types.includes(SELECTION_DRAG_TYPE) ? "move" : "copy";
+}
+
 /** The rooted path of the drag in flight, for a target deciding *whether to
  * accept a drop* during `dragover`, where `dataTransfer.getData` returns ""
  * until the drop itself. Same-document drags only: an OS file drag leaves it

@@ -15,6 +15,7 @@ import {
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { COPY_PATH, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
+import { readPictureSize } from "../../../web/lib/pictureSize.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import {
   type ChooseOptions,
@@ -45,6 +46,14 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
     path: `${folder}/${image}`,
   })),
 }));
+
+// What the New Canvas dialog's folder picker lists.
+vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../web/core/spaceTree.ts")>()),
+  getTree: () => listing,
+}));
+
+vi.mock("../../../web/lib/pictureSize.ts", () => ({ readPictureSize: vi.fn() }));
 
 vi.mock("../../../web/services/mediaImport.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../web/services/mediaImport.ts")>()),
@@ -296,7 +305,7 @@ describe("creating", () => {
     deps.dialog = () => createDialogService(document.body);
     await commands.run("tree.newCanvas", emptyContext, { node: notes } satisfies TreeTarget);
     await vi.waitFor(() => expect(document.querySelector(".size-dialog-panel")).not.toBeNull());
-    expect(document.querySelector(".dialog-title")?.textContent).toBe("New Canvas notes");
+    expect(document.querySelector(".size-dialog-panel .folder-field")?.textContent).toBe("notes");
     const name = document.querySelector<HTMLInputElement>(".size-dialog-name") as HTMLInputElement;
     name.value = "Poster";
     const width = document.querySelector<HTMLInputElement>('input[aria-label="Width"]') as HTMLInputElement;
@@ -313,6 +322,94 @@ describe("creating", () => {
     expect(lastCanvasSize.get()).toEqual({ width: 800, height: 1080 });
     expect(document.querySelector(".size-dialog-panel")).toBeNull();
     lastCanvasSize.set(undefined);
+  });
+
+  it("makes a canvas in the folder picked, which then keeps the mode it was made in", async () => {
+    const { commands, deps } = harness();
+    deps.dialog = () => createDialogService(document.body);
+    const kept = { notes: vi.fn(), other: vi.fn() };
+    deps.canvasMode = ((path: "notes" | "other") => ({
+      mode: { get: () => undefined, set: kept[path], subscribe: () => () => undefined },
+      read: Promise.resolve(),
+    })) as typeof deps.canvasMode;
+    await commands.run("tree.newCanvas", emptyContext, { node: notes } satisfies TreeTarget);
+    const press = (label: string) =>
+      [...document.querySelectorAll("button")].find((button) => button.textContent === label)?.click();
+    const name = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLInputElement>(".size-dialog-name");
+      if (!found) throw new Error("The dialog isn't open.");
+      return found;
+    });
+    name.value = "Board";
+    press("Infinite");
+    document.querySelector<HTMLButtonElement>(".folder-field")?.click();
+    await vi.waitFor(() => expect(document.querySelector(".tree-picker")).not.toBeNull());
+    document.querySelector<HTMLElement>('.tree-picker [data-path="other"]')?.click();
+    press("Create");
+    await vi.waitFor(() => expect(kept.other).toHaveBeenCalledWith("infinite"));
+    expect(vi.mocked(postCreateEntry).mock.calls[0].slice(0, 2)).toEqual(["other", "Board.canvas.html"]);
+    expect(kept.notes).not.toHaveBeenCalled();
+  });
+
+  describe("New Canvas for images", () => {
+    const openFor = async (images: string[], context = emptyContext) => {
+      const at = (path: string) =>
+        ["art/poster.canvas.html"].includes(path) || vi.mocked(postCreateEntry).mock.calls.length
+          ? file(path)
+          : find(listing, path);
+      const { actions, deps } = harness({ findEntry: at });
+      deps.dialog = () => createDialogService(document.body);
+      const opened = vi.fn();
+      void actions.newCanvas(context, { images, opened });
+      await vi.waitFor(() => expect(document.querySelector(".size-dialog-panel")).not.toBeNull());
+      const field = (selector: string) => document.querySelector<HTMLInputElement>(selector) as HTMLInputElement;
+      const shown = () => [
+        document.querySelector(".size-dialog-panel .folder-field")?.textContent,
+        ...[".size-dialog-name", '[aria-label="Width"]', '[aria-label="Height"]'].map((each) => field(each).value),
+      ];
+      const press = (label: string) =>
+        [...document.querySelectorAll("button")].find((button) => button.textContent === label)?.click();
+      return { deps, opened, field, shown, press };
+    };
+
+    afterEach(() => {
+      document.body.replaceChildren();
+      lastCanvasSize.set(undefined);
+    });
+
+    it("starts on the first one's name, size and folder, and tells once the canvas has opened", async () => {
+      vi.mocked(readPictureSize).mockResolvedValue({ width: 640, height: 9 });
+      const { deps, opened, shown, press } = await openFor(["art/sunset.jpg", "b.png"]);
+      expect(readPictureSize).toHaveBeenCalledWith("art/sunset.jpg");
+      expect(shown()).toEqual(["art", "sunset", "640", "16"]);
+      press("Create");
+      await vi.waitFor(() => expect(opened).toHaveBeenCalledWith("art/sunset.canvas.html"));
+      expect(deps.openBeside).toHaveBeenCalledWith("art/sunset.canvas.html", true);
+      expect(lastCanvasSize.get()).toBeUndefined();
+    });
+
+    it("remembers a size typed over the image's, and makes nothing when cancelled", async () => {
+      vi.mocked(readPictureSize).mockResolvedValue({ width: 640, height: 480 });
+      const first = await openFor(["art/sunset.jpg"]);
+      first.press("Cancel");
+      expect(postCreateEntry).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(document.querySelector(".size-dialog-panel")).toBeNull());
+      const { field, press } = await openFor(["art/sunset.jpg"]);
+      field('[aria-label="Width"]').value = "800";
+      field('[aria-label="Width"]').dispatchEvent(new Event("input"));
+      press("Create");
+      await vi.waitFor(() => expect(lastCanvasSize.get()).toEqual({ width: 800, height: 480 }));
+      expect(first.opened).not.toHaveBeenCalled();
+    });
+
+    it("keeps out of a folder a canvas owns, and out of a library", async () => {
+      vi.mocked(readPictureSize).mockResolvedValue(undefined);
+      const owned = await openFor(["art/poster.canvas/6a8c.jpg"]);
+      expect(owned.shown()).toEqual(["art", "6a8c", "1920", "1080"]);
+      document.body.replaceChildren();
+      const linked = await openFor(["lib:one/shots/a.png"], tabOn("notes/a.md"));
+      expect(linked.shown()[0]).toBe("notes");
+    });
   });
 
   it("creates in the focused file's folder when no row is named, bringing that folder into view", () => {

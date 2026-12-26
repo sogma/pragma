@@ -34,9 +34,15 @@ export interface SidebarView {
   // as dragover must, and lights the button. `run` is handed the drop and
   // the button, and resolves true once it took something, which the button
   // shows with a pulse: the sidebar stays on the view it was on.
+  //
+  // With `rest`, a drag that rests on the button opens the view, to be let go
+  // in it. `landed` answers for a drop some target took: whether that was the
+  // view's to take. The view before comes back after a drag that ends any
+  // other way.
   drop?: {
     takes(event: DragEvent): boolean;
     run(event: DragEvent, button: HTMLElement): Promise<boolean>;
+    rest?: { open(): void; landed(event: DragEvent): boolean };
   };
   // Kept current by the view; the shell draws it on the rail button.
   status?: { subscribe(listener: (status: RailStatus) => void): () => void };

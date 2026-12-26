@@ -31,6 +31,8 @@ function setup(first: RecentCanvas[] | Error) {
   const onScreen = new Set<string>();
   const states: RecentState[] = [];
   const open = vi.fn();
+  const drop = vi.fn();
+  const images = { carried: false };
   const recent = createRecentCanvases({
     fetch: async () => {
       if (answer instanceof Error) throw answer;
@@ -40,6 +42,10 @@ function setup(first: RecentCanvas[] | Error) {
     isOnScreen: (path) => onScreen.has(path),
     isShowing: () => true,
     onState: (state) => states.push(state),
+    dragOver: (event) => {
+      if (images.carried) event.preventDefault();
+    },
+    drop,
   });
   document.body.append(recent.element);
   const rows = () => [...recent.element.querySelectorAll<HTMLElement>(".canvas-recent")];
@@ -53,7 +59,7 @@ function setup(first: RecentCanvas[] | Error) {
       .find((row) => row.dataset.path === path)
       ?.querySelector("img") as HTMLImageElement;
   const src = (path: string) => img(path).getAttribute("src");
-  return { recent, rows, read, img, src, onScreen, states, open };
+  return { recent, rows, read, img, src, onScreen, states, open, drop, images };
 }
 
 const parts = (row: HTMLElement) =>
@@ -151,5 +157,19 @@ describe("the recent canvases", () => {
     await read([canvas("a.canvas.html", 1)]);
     await read(new Error("offline"));
     expect([rows().length, states]).toEqual([1, ["failed", "listed"]]);
+  });
+
+  it("marks the row under a drag it takes, and hands the drop over with the row's canvas", async () => {
+    const { rows, read, drop, images } = setup([canvas("art/poster.canvas.html", 2), canvas("cover.canvas.html", 3)]);
+    await read();
+    const drag = (type: string) => rows()[1].dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    drag("dragover");
+    expect(rows()[1].classList.contains("drag-over")).toBe(false);
+    images.carried = true;
+    drag("dragover");
+    expect(rows().map((row) => row.classList.contains("drag-over"))).toEqual([false, true]);
+    drag("drop");
+    expect(rows()[1].classList.contains("drag-over")).toBe(false);
+    expect(drop).toHaveBeenCalledWith(expect.any(Event), "cover.canvas.html");
   });
 });

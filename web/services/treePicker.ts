@@ -462,6 +462,8 @@ export interface FolderFieldSpec {
    * read as the picker opens. */
   roots(): Promise<SpaceTreeNode[]>;
   label: string;
+  /** Told of each pick, for a form where more hangs on the folder. */
+  onPick?(folder: string): void;
 }
 
 export interface FolderField {
@@ -501,6 +503,7 @@ export function createFolderField(spec: FolderFieldSpec): FolderField {
           value = folder;
           draw();
           entry.focus();
+          spec.onPick?.(folder);
         },
         onClose: reset,
       });

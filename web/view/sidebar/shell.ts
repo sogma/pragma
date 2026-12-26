@@ -36,10 +36,27 @@ function createRailButton(view: SidebarView): HTMLButtonElement {
   return button;
 }
 
-// A drag the view takes lights its button until it leaves, ends or drops. A
-// leave into the button's own glyph is no leave.
-function wireRailDrop(button: HTMLButtonElement, drop: NonNullable<SidebarView["drop"]>): Disposable {
-  const light = (on: boolean) => button.classList.toggle("drag-over", on);
+// How long a drag stays on a button before it opens the view. One only
+// passing over, on its way to another button, opens nothing.
+const REST_MS = 500;
+
+// A drag the view takes lights its button until it leaves, ends or drops, and
+// `rested` hears one that stays. A leave into the button's own glyph is no
+// leave.
+function wireRailDrop(
+  button: HTMLButtonElement,
+  drop: NonNullable<SidebarView["drop"]>,
+  rested: () => void,
+): Disposable {
+  let lit = false;
+  let timer = 0;
+  const light = (on: boolean) => {
+    if (on === lit) return;
+    lit = on;
+    button.classList.toggle("drag-over", on);
+    window.clearTimeout(timer);
+    if (on) timer = window.setTimeout(rested, REST_MS);
+  };
   const over = (event: DragEvent) => {
     if (!drop.takes(event)) return;
     event.preventDefault();
@@ -63,7 +80,10 @@ function wireRailDrop(button: HTMLButtonElement, drop: NonNullable<SidebarView["
     });
   });
   button.addEventListener("animationend", () => button.classList.remove("drop-pulse"));
-  return listen(document, "dragend", () => light(false));
+  const store = new DisposableStore();
+  store.add(listen(document, "dragend", () => light(false)));
+  store.add(toDisposable(() => light(false)));
+  return store;
 }
 
 // The badge is hidden from assistive tech: the detail, which says what it
@@ -150,12 +170,60 @@ export function createSidebarShell(
         }),
       );
     }
-    if (view.drop) wired.add(wireRailDrop(button, view.drop));
+    if (view.drop) wired.add(wireRailDrop(button, view.drop, () => openUnderDrag(view)));
     if (view.status) wired.add(view.status.subscribe((status) => renderRailStatus(button, view, status)));
     const added = { view, button, wired };
     shown.set(view.id, added);
     return added;
   }
+
+  // The view a resting drag opened, and where the sidebar was before it.
+  let underDrag: { view: SidebarView; from: SidebarState; landed: boolean } | undefined;
+
+  function openUnderDrag(view: SidebarView): void {
+    const from = sidebarViews.get();
+    if (!view.drop?.rest || (from.activeId === view.id && !from.hidden)) return;
+    underDrag = { view, from, landed: false };
+    view.drop.rest.open();
+  }
+
+  // Whether the drop landed is asked of the drop itself. A drag's end can't
+  // say: the window prevents every stray drop's default, so to the browser
+  // each of them was taken.
+  store.add(
+    listen(document, "drop", (event) => {
+      if (!underDrag || !event.defaultPrevented) return;
+      const button = shown.get(underDrag.view.id)?.button;
+      underDrag.landed =
+        (event.target instanceof Node && button?.contains(event.target)) ||
+        underDrag.view.drop?.rest?.landed(event as DragEvent) === true;
+    }),
+  );
+  store.add(
+    listen(document, "dragend", () => {
+      const ended = underDrag;
+      underDrag = undefined;
+      if (!ended || ended.landed) return;
+      const { view, from } = ended;
+      const { views, activeId } = sidebarViews.get();
+      if (activeId !== view.id) return;
+      const before = views.find(({ id }) => id === from.activeId);
+      if (before && before !== view) sidebarViews.activate(before.id);
+      if (from.hidden) sidebarViews.setHidden(true);
+    }),
+  );
+  // A dragged row taken off the page mid-drag never says that its drag ended.
+  // Heard on the way down: a tree keeps its rows' own from the document.
+  store.add(
+    listen(
+      document,
+      "dragstart",
+      () => {
+        underDrag = undefined;
+      },
+      true,
+    ),
+  );
 
   // .animated carries the open/close slide's transitions, and only a render
   // that changes the collapsed state adds it: the first render restores the

@@ -7,6 +7,7 @@ import { canvasCopyUrl, heldCanvasTileUrl } from "../core/apiClient.ts";
 import { displayName } from "../core/paths.ts";
 import { dateTimeLabel } from "../lib/dateText.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
+import { takeDrops } from "../lib/folderCrumbs.ts";
 import { oneAtATime } from "../lib/oneAtATime.ts";
 import { listenForOpens, type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { createSinceClock } from "../lib/sinceClock.ts";
@@ -24,6 +25,10 @@ export interface RecentCanvasesDeps {
   /** Whether the rows can be seen, which keeps their times counting. */
   isShowing(): boolean;
   onState(state: RecentState): void;
+  /** A drag over a row, accepted by preventing its default; then `drop` takes
+   * it into the row's canvas. */
+  dragOver(event: DragEvent): void;
+  drop(event: DragEvent, path: string): void;
 }
 
 export interface RecentCanvases {
@@ -87,6 +92,7 @@ export function createRecentCanvases(deps: RecentCanvasesDeps): RecentCanvases {
     const folder = dirnameOf(path);
     if (folder) text.append(el("span", "ellipsis canvas-recent-folder", folder));
     button.append(picture, text);
+    takeDrops(button, deps.dragOver, (event) => deps.drop(event, path));
     return { element: button, name, time, icon, img, canvas };
   }
 

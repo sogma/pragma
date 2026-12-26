@@ -259,6 +259,14 @@
   background: var(--bg-hover);
 }
 
+/* Images dragged over what opens or makes a canvas for them, in the tree's
+   drop target look. */
+.canvas-view :is(.btn, .canvas-recent).drag-over {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}
+
 /* The canvas on screen, in the grey of the tree's open file. */
 .canvas-recent[aria-current] {
   background: var(--bg-selected);

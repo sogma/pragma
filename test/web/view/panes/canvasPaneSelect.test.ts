@@ -12,6 +12,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import type { contentFill } from "../../../../web/lib/contentFill.ts";
+import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { type PaintedImage, paintedImage } from "../../../../web/lib/paint.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
@@ -118,6 +119,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
       penPressure: memorySetting(false),
     },
     showStats: memorySetting(false),
+    drags: createEntryDrag(),
     shortcutFor: () => undefined,
   } satisfies CanvasPaneDeps;
   const group = {

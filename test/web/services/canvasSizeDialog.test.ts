@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SpaceTreeNode } from "../../../src/protocol/api.ts";
 import type { SizeEntry } from "../../../src/protocol/sizePresets.ts";
 import { setPresets } from "../../../web/core/presets.ts";
 import {
@@ -35,6 +36,18 @@ const FILM: SizeEntry = {
     { name: "DCI", sizes: [{ name: "2K scope", width: 2048, height: 858 }] },
   ],
 };
+
+const directory = (path: string, children: SpaceTreeNode[] = []): SpaceTreeNode => ({
+  name: path.split("/").at(-1) ?? path,
+  path,
+  type: "directory",
+  children,
+});
+// What the folder picker lists.
+vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../web/core/spaceTree.ts")>()),
+  getTree: () => [directory("posters", [directory("posters/spring")]), directory("reels")],
+}));
 
 let pragma: SizeEntry[] = [FILM];
 
@@ -101,6 +114,16 @@ function parts() {
     match: q<HTMLButtonElement>(".size-dialog-match"),
     selection: () => q(".size-dialog-selection").textContent,
     title: () => document.querySelector(".dialog-title")?.textContent,
+    folder: q<HTMLButtonElement>(".folder-field"),
+    pickFolder: async (path: string) => {
+      q<HTMLButtonElement>(".folder-field").click();
+      const row = await vi.waitFor(() => {
+        const found = document.querySelector<HTMLElement>(`.tree-picker .node-label[data-path="${path}"]`);
+        if (!found) throw new Error(`No row for ${path}.`);
+        return found;
+      });
+      row.click();
+    },
     from: () => q(".size-dialog-from").textContent,
     ratio: () => q(".size-dialog-ratio").textContent,
     error: () => (q(".size-dialog-error").hidden ? undefined : q(".size-dialog-error").textContent),
@@ -116,8 +139,53 @@ beforeEach(() => {
 afterEach(() => setPresets({ folders: [] }));
 
 describe("New Canvas", () => {
-  it("names the folder the canvas is made in", () => {
-    expect(open().title()).toBe("New Canvas posters/spring");
+  it("starts on the folder it is handed, and makes the canvas in the one picked", async () => {
+    const dialog = open();
+    expect([dialog.title(), dialog.folder.textContent]).toEqual(["New Canvas", "posters/spring"]);
+    const named = dialog.folder.getAttribute("aria-labelledby")?.split(" ") ?? [];
+    expect(named.map((id) => document.getElementById(id)?.textContent)).toEqual(["Folder", "posters/spring"]);
+    await dialog.pickFolder("reels");
+    expect([dialog.folder.textContent, document.activeElement]).toEqual(["reels", dialog.folder]);
+    dialog.type(dialog.name, "Poster");
+    dialog.button("Create")?.click();
+    await dialog.closed;
+    expect(dialog.create).toHaveBeenCalledWith({
+      name: "Poster",
+      folder: "reels",
+      width: 1920,
+      height: 1080,
+      infinite: false,
+    });
+  });
+
+  it("clears what the last folder refused once another is picked", async () => {
+    const create = vi.fn(async () => {
+      throw new Error("Poster.canvas.html already exists.");
+    });
+    const dialog = open({ name: "Poster", create });
+    dialog.button("Create")?.click();
+    await vi.waitFor(() => expect(dialog.error()).toBe("Poster.canvas.html already exists."));
+    await dialog.pickFolder("reels");
+    expect(dialog.error()).toBeUndefined();
+  });
+
+  it("goes to the mode the picked folder's canvases were last in, unless one was picked here", async () => {
+    const startsInfinite = (folder: string) => folder === "reels";
+    const dialog = open({ startsInfinite, modeRead: async () => undefined });
+    expect(dialog.shown(".size-dialog-picker")).toBe(true);
+    await dialog.pickFolder("reels");
+    await vi.waitFor(() => expect(dialog.shown(".size-dialog-infinite")).toBe(true));
+    dialog.button("Infinite")?.click();
+    await dialog.pickFolder("posters");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([dialog.folder.textContent, dialog.shown(".size-dialog-infinite")]).toEqual(["posters", true]);
+  });
+
+  it("starts on a name it is handed, selected so typing replaces it", () => {
+    const { name } = open({ name: "sunset" });
+    expect([name.value, name.selectionStart, name.selectionEnd]).toEqual(["sunset", 0, 6]);
+    expect(document.activeElement).toBe(name);
   });
 
   it("lists each source's Tables, and opens on the one holding the size it starts at, that size picked", () => {
@@ -155,6 +223,7 @@ describe("New Canvas", () => {
     await dialog.closed;
     expect(dialog.create).toHaveBeenCalledWith({
       name: "Poster",
+      folder: "posters/spring",
       width: 2480,
       height: 3508,
       ppi: 300,
@@ -177,6 +246,7 @@ describe("New Canvas", () => {
     await dialog.closed;
     expect(dialog.create).toHaveBeenCalledWith({
       name: "Banner",
+      folder: "posters/spring",
       width: 1200,
       height: 3508,
       ppi: 300,
@@ -189,7 +259,13 @@ describe("New Canvas", () => {
     dialog.type(dialog.name, "Scope");
     dialog.tile("2K scope")?.dispatchEvent(new MouseEvent("dblclick"));
     await dialog.closed;
-    expect(dialog.create).toHaveBeenCalledWith({ name: "Scope", width: 2048, height: 858, infinite: false });
+    expect(dialog.create).toHaveBeenCalledWith({
+      name: "Scope",
+      folder: "posters/spring",
+      width: 2048,
+      height: 858,
+      infinite: false,
+    });
   });
 
   it("refuses no name and a side a canvas can't take, and shows a failed create, staying open", async () => {
@@ -225,7 +301,13 @@ describe("New Canvas", () => {
     dialog.type(dialog.name, "Board");
     dialog.button("Create")?.click();
     await dialog.closed;
-    expect(dialog.create).toHaveBeenCalledWith({ name: "Board", width: 1920, height: 1080, infinite: true });
+    expect(dialog.create).toHaveBeenCalledWith({
+      name: "Board",
+      folder: "posters/spring",
+      width: 1920,
+      height: 1080,
+      infinite: true,
+    });
   });
 
   it("starts in the mode its context last used once that arrives, unless one was picked meanwhile", async () => {
@@ -234,7 +316,7 @@ describe("New Canvas", () => {
     const modeRead = new Promise<void>((resolve) => {
       arrive = resolve;
     });
-    const dialog = open({ startsInfinite: () => infinite, modeRead });
+    const dialog = open({ startsInfinite: () => infinite, modeRead: () => modeRead });
     expect(dialog.shown(".size-dialog-picker")).toBe(true);
     infinite = true;
     arrive();
@@ -242,7 +324,8 @@ describe("New Canvas", () => {
 
     document.body.replaceChildren();
     let late: () => void = () => undefined;
-    const picked = open({ startsInfinite: () => infinite, modeRead: new Promise<void>((resolve) => (late = resolve)) });
+    const read = new Promise<void>((resolve) => (late = resolve));
+    const picked = open({ startsInfinite: () => infinite, modeRead: () => read });
     expect(picked.shown(".size-dialog-infinite")).toBe(true);
     picked.button("Fixed")?.click();
     late();

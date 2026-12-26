@@ -48,25 +48,23 @@ import {
 import { isWritableRoot } from "../core/libraries.ts";
 import {
   type ChatImageRef,
-  DRAGGED_ENTRY_TYPE,
   desktopFiles,
-  draggedPathInFlight,
   droppedChatImage,
   type EntryGlyph,
   flattenTreeFilePaths,
   folderTitle,
-  isEntryDrop,
   joinSpacePath,
   pathTitle,
-  readDraggedPath,
   removalDialog,
   removalLabel,
+  stripExtension,
   treeDropEffect,
 } from "../core/paths.ts";
 import { isPresetPath } from "../core/presets.ts";
+import { clampCanvasSide } from "../lib/canvasSides.ts";
 import { copyPathItem } from "../lib/copyPath.ts";
 import { countText, SLOT_SIZED } from "../lib/dom.ts";
-import { createDragHold } from "../lib/dragHold.ts";
+import { createEntryDrag, type EntryDrag } from "../lib/entryDrag.ts";
 import type { CreateKind, NamingSurface, PendingCreate } from "../lib/inlineEdit.ts";
 import {
   NEW_TAB_CLICKS,
@@ -75,6 +73,7 @@ import {
   SIDE_CLICKS,
   SIDE_KEYS,
 } from "../lib/openPlace.ts";
+import { readPictureSize } from "../lib/pictureSize.ts";
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
 import { openNewCanvasDialog } from "./canvasSizeDialog.ts";
 import { saveChatImageCopy } from "./chatImageCopies.ts";
@@ -174,7 +173,16 @@ export type TreeEditing = Pick<
   | "onCreateCancel"
 >;
 
-export interface TreeActions {
+/** What a canvas made for images holds. */
+export interface NewCanvasImages {
+  /** Their rooted paths. The first gives the canvas its name, its size and,
+   * in the space, its folder. */
+  images: readonly string[];
+  /** Puts them in, once the canvas has opened. */
+  opened(path: string): void;
+}
+
+export interface TreeActions extends EntryDrag {
   /** The tree listing every root `owns` answers true for: its rows' writes,
    * and the commands run on them, go through `host`. */
   attach(owns: (root: PathRoot) => boolean, host: TreeHost): void;
@@ -197,12 +205,9 @@ export interface TreeActions {
   acceptDrag(event: DragEvent): void;
   /** Resolves once what the drop brought has landed. */
   dropInto(event: DragEvent, folder: string): Promise<void>;
-  /** What a drop outside the trees takes: the rows a tree's own drag holds,
-   * else the entry another surface's drag names. */
-  draggedEntries(event: DragEvent): SpaceTreeNode[] | undefined;
-  /** The rooted paths of those same entries, read during `dragover` and
-   * left for the drop to take. */
-  draggedPaths(): string[] | undefined;
+  /** Opens New Canvas, for one beside the document in front or for images.
+   * Resolves once the dialog has closed. */
+  newCanvas(context: CommandContext, holding?: NewCanvasImages): Promise<void>;
   /** The tree menu's New Note, New Folder and New rows. `arg` names where
    * they make for a menu whose own argument names something else, as a
    * gallery's ⋮ does. `icons` for a menu whose every row wears one. */
@@ -342,7 +347,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     changed: () => deps.commands.changed(),
   });
 
-  const drag = createDragHold<SpaceTreeNode[]>();
+  const { start: startDrag, ...drag } = createEntryDrag();
   // Inline-edit state — at most one of these is active at a time, driving
   // the input row the renderer draws in place of a normal label.
   let editingPath: string | undefined;
@@ -364,7 +369,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     // takes no writes picks one at a time and takes no Delete key.
     const writes = isWritableRoot(root);
     return {
-      onDragStart: (nodes) => drag.start(nodes),
+      onDragStart: startDrag,
       onDrop: (event, node, zone) => handleDrop(event, node, zone, root),
       selectsMany: writes,
       onDelete: writes ? (nodes) => void confirmDelete(nodes) : undefined,
@@ -385,13 +390,14 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     created: CreateEntryResponse,
     edit: boolean,
     shown?: (path: string) => boolean,
+    opened?: (path: string) => void,
   ): Promise<void> {
     const host = hostFor(created.path);
     if (!host) return;
     await host.refresh();
     if (created.type !== "file") return;
     if (!(shown ? shown(created.path) : host.hasRow(created.path))) return;
-    void (edit ? openMade(created.path) : deps.openBeside(created.path, false));
+    void (edit ? openMade(created.path) : deps.openBeside(created.path, false)).then(() => opened?.(created.path));
   }
 
   // The user's own new file. The rail waits for the tab: with its switch in
@@ -462,28 +468,51 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     }
   }
 
-  // New Canvas asks for the name and the size together, so the file is
-  // written with its size, or as infinite, from the start.
-  async function newCanvas(context: CommandContext, parentPath: string): Promise<void> {
-    const format = await import("../../src/protocol/canvasFile.ts");
-    const picks = deps.canvasMode(parentPath);
+  // New Canvas asks for the name, the folder and the size together, so the
+  // file is written where it stays, with its size or as infinite, from the
+  // start. `parentPath` is the folder it starts on.
+  async function newCanvas(context: CommandContext, parentPath: string, holding?: NewCanvasImages): Promise<void> {
+    const [first] = holding?.images ?? [];
+    const [format, imageSize] = await Promise.all([
+      import("../../src/protocol/canvasFile.ts"),
+      first === undefined ? undefined : readPictureSize(first),
+    ]);
+    const own = imageSize && {
+      width: clampCanvasSide(imageSize.width),
+      height: clampCanvasSide(imageSize.height),
+    };
     await openNewCanvasDialog(deps.dialog(), {
-      folder: pathTitle(parentPath),
+      folder: parentPath,
+      name: first === undefined ? undefined : stripExtension(basenameOf(first)),
       sources: () => deps.sizeSources(),
-      size: lastCanvasSize.get() ?? format.DEFAULT_CANVAS_SIZE,
-      startsInfinite: () => picks.mode.get() === "infinite",
-      modeRead: picks.read,
+      size: own ?? lastCanvasSize.get() ?? format.DEFAULT_CANVAS_SIZE,
+      startsInfinite: (folder) => deps.canvasMode(folder).mode.get() === "infinite",
+      modeRead: (folder) => deps.canvasMode(folder).read,
       manage: () => void deps.commands.run(MANAGE_PRESETS, context, { kind: "sizes" }),
-      create: async ({ name, width, height, ppi, infinite }) => {
+      create: async ({ name, folder, width, height, ppi, infinite }) => {
         const { fileName } = seedForKind("canvas", name);
         const canvas = { width, height, ...(ppi ? { ppi } : {}), ...(infinite ? { infinite } : {}), layers: [] };
-        const content = format.newCanvasHtml(canvas, joinSpacePath(parentPath, fileName));
-        const created = await postCreateEntry(parentPath, fileName, "file", content);
-        if (!infinite) lastCanvasSize.set({ width, height });
-        if ((picks.mode.get() === "infinite") !== infinite) picks.mode.set(infinite ? "infinite" : "fixed");
-        await revealCreated(created, true, isListed);
+        const content = format.newCanvasHtml(canvas, joinSpacePath(folder, fileName));
+        const created = await postCreateEntry(folder, fileName, "file", content);
+        // An image's own size was nobody's pick, so the next canvas doesn't
+        // start at it.
+        const picked = own?.width !== width || own.height !== height;
+        if (!infinite && picked) lastCanvasSize.set({ width, height });
+        const { mode } = deps.canvasMode(folder);
+        if ((mode.get() === "infinite") !== infinite) mode.set(infinite ? "infinite" : "fixed");
+        await revealCreated(created, true, isListed, holding?.opened);
       },
     });
+  }
+
+  // An image's own folder, as New Canvas on its row takes, else the folder of
+  // the document in front. An image a canvas owns is in a folder that goes
+  // when that canvas does, so the new one is made beside it instead.
+  function canvasFolder(context: CommandContext, holding?: NewCanvasImages): string {
+    const [first] = holding?.images ?? [];
+    if (first === undefined || isLibraryPath(first)) return parentPathOf(focusedEntry(context));
+    const folder = dirnameOf(first);
+    return hostOf("space")?.findEntry(`${folder}.html`) && isCanvasFile(`${folder}.html`) ? dirnameOf(folder) : folder;
   }
 
   // A Class made in a folder reads its own folder, its fields the keys the
@@ -682,33 +711,13 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     await host.refresh();
   }
 
-  // What a drop on a tree of `root` moves: the rows a tree's own drag holds,
-  // else the entry another surface's drag names (a gallery tile, a
-  // bookmark), never text that only reads as a path. Entries of another root
-  // stay where they are: carried across, a move would be a copy.
+  // What a drop on a tree of `root` moves: the entries the drag carries, never
+  // text that only reads as a path. Entries of another root stay where they
+  // are: carried across, a move would be a copy.
   function draggedInto(event: DragEvent, root: PathRoot): SpaceTreeNode[] | undefined {
-    const dragged = draggedEntries(event);
+    const dragged = drag.draggedEntries(event);
     if (!dragged) return undefined;
     return dragged.every((entry) => sameRoot(parseRootedPath(entry.path).root, root)) ? dragged : undefined;
-  }
-
-  function draggedEntries(event: DragEvent): SpaceTreeNode[] | undefined {
-    const dragged = drag.take() ?? entryDragged(event);
-    return dragged?.length ? dragged : undefined;
-  }
-
-  function draggedPaths(): string[] | undefined {
-    const held = drag.peek();
-    if (held?.length) return held.map((node) => node.path);
-    const inFlight = draggedPathInFlight();
-    return inFlight ? [formatRootedPath(inFlight)] : undefined;
-  }
-
-  function entryDragged(event: DragEvent): SpaceTreeNode[] | undefined {
-    const named = isEntryDrop(event) ? readDraggedPath(event) : undefined;
-    if (!named?.path) return undefined;
-    const type = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory" ? "directory" : "file";
-    return [{ name: basenameOf(named.path), path: formatRootedPath(named), type }];
   }
 
   function handleDrop(event: DragEvent, node: SpaceTreeNode, zone: DropZone, root: PathRoot): void {
@@ -846,8 +855,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     id: "tree.newCanvas",
     label: "New Canvas",
     when: seedsHere,
-    run: (context, arg?: TreeTarget) =>
-      void newCanvas(context, arg ? targetFolder(arg) : parentPathOf(focusedEntry(context))),
+    run: (context, arg?: TreeTarget) => void newCanvas(context, arg ? targetFolder(arg) : canvasFolder(context)),
   });
   commands.register({
     id: "tree.newClass",
@@ -1235,8 +1243,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     trash,
     acceptDrag,
     dropInto,
-    draggedEntries,
-    draggedPaths,
+    newCanvas: (context, holding) => newCanvas(context, canvasFolder(context, holding), holding),
+    ...drag,
     createItems,
   };
 }

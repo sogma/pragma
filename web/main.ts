@@ -657,10 +657,10 @@ async function main(): Promise<void> {
       reportProblems: fileNotices.reportProblems,
     }),
   );
-  const lazy = { tabs: () => tabs, dialog: () => dialog };
+  const lazy = { tabs: () => tabs, dialog: () => dialog, treeActions: space.treeActions };
   editorPanes.register(canvasPane(commands, menus, { ...documentPaneDeps, ...dataPaneDeps, ...lazy, keybindings }));
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
-  editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, treeActions: space.treeActions, formats }));
+  editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
   const hasAppletSource = (path: string) => tabs.hasAppletSource(path);
   editorPanes.register(appletPane({ loadFile, injectRuntime: injectAppletRuntime, saveQueue, hasAppletSource }));
@@ -702,7 +702,8 @@ async function main(): Promise<void> {
     tabs,
     canvas: editorArea.canvasOnScreen,
     sidebar: sidebarViews,
-    newCanvas: () => void commands.run("tree.newCanvas", commandContext()),
+    newCanvas: (holding) => void space.treeActions.newCanvas(commandContext(), holding),
+    drags: space.treeActions,
   });
   sidebarViews.register(canvasView);
   createQuickOpen({

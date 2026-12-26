@@ -18,6 +18,12 @@
   gap: 12px;
 }
 
+/* The name and the folder share their line evenly. */
+.size-dialog-place > .dialog-field {
+  flex: 1;
+  min-width: 0;
+}
+
 .size-dialog-bar {
   display: flex;
   align-items: center;

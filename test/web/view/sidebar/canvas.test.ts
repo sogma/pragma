@@ -15,7 +15,7 @@ import { drawColorScope } from "../../../../web/lib/colorScopes.ts";
 import { Emitter } from "../../../../web/lib/emitter.ts";
 import * as settings from "../../../../web/services/settings.ts";
 import type { SidebarState } from "../../../../web/services/sidebarViews.ts";
-import { CANVAS_VIEW_ID, createCanvasView } from "../../../../web/view/sidebar/canvas.ts";
+import { CANVAS_VIEW_ID, type CanvasViewDeps, createCanvasView } from "../../../../web/view/sidebar/canvas.ts";
 
 // jsdom paints no canvas: what each scope is asked to draw is what a test sees.
 vi.mock("../../../../web/lib/colorScopes.ts", () => ({ drawColorScope: vi.fn() }));
@@ -101,6 +101,8 @@ function fakeLayers(name = "Sky") {
   const actions = document.createElement("span");
   actions.append(Object.assign(document.createElement("button"), { textContent: `Add to ${name}` }));
   const setInSight = vi.fn();
+  const takesImages = vi.fn(() => true);
+  const addImages = vi.fn<CanvasLayersPart["addImages"]>(async () => true);
   const layers: CanvasLayersPart = {
     element,
     actions,
@@ -109,13 +111,15 @@ function fakeLayers(name = "Sky") {
       wanted.add(listener);
       return () => wanted.delete(listener);
     },
+    takesImages,
+    addImages,
   };
-  return { layers, setInSight, wanted };
+  return { layers, setInSight, wanted, takesImages, addImages };
 }
 
 // A canvas as the editor hands it out: one of a file that can't be read has
 // neither a reader nor layers.
-const openCanvas = (path: string, reader?: CanvasReader, layers = reader && fakeLayers().layers): OpenCanvas => ({
+const openCanvas = (path: string, reader?: CanvasReader, layers = reader && fakeLayers().layers) => ({
   path,
   reader,
   layers,
@@ -147,9 +151,11 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
   const onTabs = (listener: unknown) => heardTabs.subscribe(listener as () => void);
   const openSpacePath = vi.fn(async () => undefined);
   const tabs = { onActivate: onTabs, onGroupClosed: onTabs, openSpacePath };
-  const asked = { newCanvas: vi.fn() };
+  const asked = { newCanvas: vi.fn<CanvasViewDeps["newCanvas"]>() };
+  const dragged: { images: string[] } = { images: [] };
+  const drags = { carriesImages: () => dragged.images.length > 0, droppedImages: () => dragged.images };
   const fetchRecent = vi.fn(async () => ({ canvases: recent }));
-  const view = createCanvasView({ tabs, canvas, sidebar, ...asked, fetchRecent });
+  const view = createCanvasView({ tabs, canvas, sidebar, ...asked, drags, fetchRecent });
   view.panel.hidden = false;
   document.body.append(view.panel);
   const $ = <E extends HTMLElement>(selector: string) => view.panel.querySelector<E>(selector) as E;
@@ -167,7 +173,7 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
   const switchedTab = () => heardTabs.set();
   return {
     ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, current, switchedTab, fetchRecent },
-    ...{ ...asked, openSpacePath, ...read, ...list },
+    ...{ ...asked, dragged, openSpacePath, ...read, ...list },
   };
 }
 
@@ -533,5 +539,76 @@ describe("the Canvas view", () => {
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
     const message = $(".canvas-recent-body > .section-message");
     expect([message.hidden, message.textContent]).toEqual([false, "No canvases in this space yet."]);
+  });
+
+  describe("with images dragged in", () => {
+    const over = () => new Event("dragover") as DragEvent;
+    const dropAt = (target: HTMLElement) => {
+      const event = new Event("drop", { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("adds what is dropped on its rail button to the canvas on screen, while that takes any", async () => {
+      const { view, shown, dragged, takesImages, addImages, newCanvas } = setup();
+      const { drop } = view;
+      expect(drop?.takes(over())).toBe(false);
+      dragged.images = ["art/a.png", "art/b.png"];
+      expect(drop?.takes(over())).toBe(true);
+      expect(await drop?.run(over(), document.body)).toBe(true);
+      expect(shown?.focus).toHaveBeenCalled();
+      expect(addImages).toHaveBeenCalledWith(["art/a.png", "art/b.png"]);
+      expect(newCanvas).not.toHaveBeenCalled();
+      takesImages.mockReturnValue(false);
+      expect(drop?.takes(over())).toBe(false);
+    });
+
+    it("comes up on its layers under a drag, and counts a drop in it or on a canvas as its own", () => {
+      const { view, sidebar } = setup({ showing: false });
+      settings.canvasLayersOpen.set(false);
+      view.drop?.rest?.open();
+      expect(settings.canvasLayersOpen.get()).toBe(true);
+      expect(sidebar.activate).toHaveBeenCalledWith(CANVAS_VIEW_ID);
+
+      const stage = document.createElement("div");
+      stage.className = "canvas-stage";
+      const inside = stage.appendChild(document.createElement("img"));
+      const landed = (target: Element) => view.drop?.rest?.landed({ target } as unknown as DragEvent);
+      expect([view.panel, inside, document.body].map(landed)).toEqual([true, true, false]);
+    });
+
+    it("makes a canvas for them with none open, from the rail button or New Canvas, and puts them in once it opens", async () => {
+      const { view, dragged, newCanvas, button, canvas } = setup({ open: false });
+      await vi.waitFor(() => expect(button("New Canvas").closest("[hidden]")).toBeNull());
+      expect(dropAt(button("New Canvas"))).toBe(false);
+      dragged.images = ["art/a.png"];
+      expect(view.drop?.takes(over())).toBe(true);
+      expect(await view.drop?.run(over(), document.body)).toBe(false);
+      expect(dropAt(button("New Canvas"))).toBe(true);
+      expect(newCanvas.mock.calls.map(([holding]) => holding?.images)).toEqual([["art/a.png"], ["art/a.png"]]);
+
+      const { layers, addImages } = fakeLayers();
+      canvas.set(openCanvas("art/a.canvas.html", fakeReader().reader, layers));
+      const opened = newCanvas.mock.calls[0][0]?.opened;
+      opened?.("art/other.canvas.html");
+      expect(addImages).not.toHaveBeenCalled();
+      opened?.("art/a.canvas.html");
+      expect(addImages).toHaveBeenCalledWith(["art/a.png"], "top");
+    });
+
+    it("opens a recent canvas they are dropped on, and puts them on top", async () => {
+      const { rows, dragged, openSpacePath, canvas, $ } = setup({ open: false });
+      await vi.waitFor(() => expect(rows().length).toBeGreaterThan(0));
+      const { layers, addImages } = fakeLayers();
+      const path = "cover.canvas.html";
+      openSpacePath.mockImplementation(async () => {
+        canvas.set(openCanvas(path, fakeReader().reader, layers));
+        return undefined;
+      });
+      dragged.images = ["art/a.png"];
+      expect(dropAt($(`.canvas-recent[data-path="${path}"]`))).toBe(true);
+      expect(openSpacePath).toHaveBeenCalledWith(path);
+      await vi.waitFor(() => expect(addImages).toHaveBeenCalledWith(["art/a.png"], "top"));
+    });
   });
 });

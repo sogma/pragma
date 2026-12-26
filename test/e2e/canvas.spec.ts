@@ -3873,6 +3873,158 @@ test("moves the rail to Canvas while a canvas is on screen in either group, leav
   await expect(active).toHaveAccessibleName("Space");
 });
 
+// Picks the tree's row at `path` up and holds it over the rail's Canvas icon.
+async function carryToCanvasIcon(page: Page, path: string): Promise<void> {
+  await (await treeRow(page, path)).hover();
+  await page.mouse.down();
+  await railApp(page).hover();
+  await railApp(page).hover();
+}
+
+test("drops images from the tree on the Canvas icon, or rests there for Layers and drops them at a place in it, and gives the tree back from a drag that goes nowhere", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  for (const [name, color] of Object.entries({ red: "#ff0000", blue: "#0000ff" })) {
+    await put(root, `${folder}/art/${name}.png`, await solid(color, 10, 10));
+  }
+  await page.goto("/");
+  await noteTabs(page);
+  await openFolder(page, folder);
+  await openFolder(page, `${folder}/art`);
+  await openFolder(page, `${folder}/projects`);
+  await (await treeRow(page, canvasPath)).click();
+  const layers = page.locator(".canvas-view .canvas-layer-name");
+  await expect(layers).toHaveText(["Dot", "Side"]);
+  const active = page.locator("#rail .active");
+  const icon = railApp(page);
+
+  // Let go at once, it lands above the selected layer and the tree stays.
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await expect(icon).toHaveClass(/\bdrag-over\b/);
+  await page.mouse.up();
+  await expect.poll(fileText(root, canvasPath)).toContain('data-name="red"');
+  await expect(active).toHaveAccessibleName("Space");
+  await railApp(page).click();
+  await expect(layers).toHaveText(["red", "Dot", "Side"]);
+
+  // Two rows rest on the icon, then land under Dot, in the tree's order.
+  await (await treeRow(page, `${folder}/art/blue.png`)).click({ modifiers: ["ControlOrMeta"] });
+  await (await treeRow(page, `${folder}/art/red.png`)).click({ modifiers: ["ControlOrMeta"] });
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  const dot = page.locator(".canvas-view .canvas-layer-row", { hasText: "Dot" });
+  await dot.hover();
+  await dot.hover({ position: { x: 60, y: 36 } });
+  await expect(page.locator(".canvas-layer-drop")).toBeVisible();
+  await page.mouse.up();
+  await expect(layers).toHaveText(["red", "Dot", "blue", "red", "Side"]);
+  await expect(page.locator(".canvas-layer-drop")).toBeHidden();
+  await expect(active).toHaveAccessibleName("Canvas");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(layers).toHaveText(["red", "Dot", "Side"]);
+
+  // Escape, and a drop on something that takes none, bring the tree back.
+  await carryToCanvasIcon(page, `${folder}/art/dot.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  await page.keyboard.press("Escape");
+  await expect(active).toHaveAccessibleName("Space");
+  await page.mouse.up();
+  await carryToCanvasIcon(page, `${folder}/art/dot.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  await page.locator(".canvas-navigator").hover();
+  await page.mouse.up();
+  await expect(active).toHaveAccessibleName("Space");
+  await expect(page.locator("#tree")).toBeVisible();
+
+  // From the icon on to the canvas itself, the two rows still picked.
+  await carryToCanvasIcon(page, `${folder}/art/blue.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  await page.locator(".editor-canvas .canvas-stage").hover();
+  await page.mouse.up();
+  await expect(layers).toHaveText(["blue", "red", "red", "Dot", "Side"]);
+  await expect(active).toHaveAccessibleName("Canvas");
+
+  // A note lights nothing.
+  await carryToCanvasIcon(page, `${folder}/projects/AGENTS.md`);
+  await expect(icon).not.toHaveClass(/\bdrag-over\b/);
+  await page.mouse.up();
+  await expect(layers).toHaveCount(5);
+});
+
+test("makes a canvas for an image dropped on New Canvas with none open, and puts one dropped on a recent canvas on top of it", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/art/red.png`, await solid("#ff0000", 60, 30));
+  await page.goto("/");
+  await noteTabs(page);
+  await openFolder(page, folder);
+  await openFolder(page, `${folder}/art`);
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  const view = page.locator(".canvas-view");
+  const layers = view.locator(".canvas-layer-name");
+  const active = page.locator("#rail .active");
+  const name = page.locator(".size-dialog-name");
+
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  const make = view.getByRole("button", { name: "New Canvas" });
+  await make.hover();
+  await make.hover();
+  await expect(make).toHaveClass(/\bdrag-over\b/);
+  await page.mouse.up();
+  await expect(name).toHaveValue("red");
+  await expect(page.getByLabel("Width", { exact: true })).toHaveValue("60");
+  await expect(page.getByLabel("Height", { exact: true })).toHaveValue("30");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.locator(".editor-tab.active")).toContainText("red");
+  await expect(layers).toHaveText(["red"]);
+  await expect
+    .poll(fileText(root, `${folder}/art/red.canvas.html`))
+    .toContain('data-name="red" data-src="red.png" data-width="60" data-height="30"');
+
+  // Dropped on the icon itself, it asks too, over the tree. Escape shuts the
+  // folder picker alone, and a canvas made in another folder finds the image.
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await page.mouse.up();
+  const picker = page.locator(".tree-picker");
+  const place = page.getByRole("button", { name: /^Folder/ });
+  await expect(place).toContainText("art");
+  await place.click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(name).toBeVisible();
+  await place.click();
+  await picker.locator(`.node-label[data-path="${folder}"]`).click();
+  await expect(place).not.toContainText("art");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(layers).toHaveText(["red"]);
+  await expect.poll(fileText(root, `${folder}/red.canvas.html`)).toContain('data-name="red" data-src="art/red.png"');
+
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await page.mouse.up();
+  await expect(name).toHaveValue("red");
+  await page.keyboard.press("Escape");
+  await expect(name).toBeHidden();
+
+  await carryToCanvasIcon(page, `${folder}/art/red.png`);
+  await expect(active).toHaveAccessibleName("Canvas");
+  const recent = view.locator(`.canvas-recent[data-path="${canvasPath}"]`);
+  await recent.hover();
+  await recent.hover();
+  await expect(recent).toHaveClass(/\bdrag-over\b/);
+  await page.mouse.up();
+  await expect(page.locator(".editor-tab.active")).toContainText("poster");
+  await expect(layers).toHaveText(["red", "Dot", "Side"]);
+  await expect(active).toHaveAccessibleName("Canvas");
+});
+
 test("goes from the tree to a canvas's layers with nothing between, and starts on them after a reload", async ({
   page,
   request,

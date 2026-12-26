@@ -57,6 +57,11 @@ export interface CanvasLayersPart {
   setInSight(inSight: boolean): void;
   /** Hears that the pane wants the list in sight. */
   onReveal(listener: () => void): () => void;
+  /** Whether the layers can be added to now. */
+  takesImages(): boolean;
+  /** Links the images at these rooted paths in new layers, the first on top,
+   * above the selected layer or as the top ones. False when none went in. */
+  addImages(paths: readonly string[], place?: "top"): Promise<boolean>;
 }
 
 /** The canvas on screen. */

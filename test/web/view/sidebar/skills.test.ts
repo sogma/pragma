@@ -36,6 +36,9 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   postImportSkill: vi.fn(async (name: string) => ({ address: `.agents/skills/${name}/SKILL.md` })),
   fetchFile: vi.fn(),
   fetchLinkedFrom: vi.fn(async () => ({ files: [], links: 0 })),
+  // The space's tree takes these as it loads.
+  fetchLibraryTree: vi.fn(),
+  fetchLibraryPaths: vi.fn(),
 }));
 
 const {
