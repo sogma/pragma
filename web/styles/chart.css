@@ -1,12 +1,25 @@
 /* A chart drawn by web/chart/plotChart.ts. Plot draws axes and marks in
-   currentColor, and fills behind line markers with --plot-background, which
-   a surface that isn't --bg-primary overrides. Plot's own defaults sit in
-   :where(), so these win without specificity. */
+   currentColor, and rings a line's points in the chart's background, which a
+   surface that isn't --bg-primary sets as --chart-background. Setting Plot's
+   own --plot-background here does nothing: Plot writes a stylesheet into each
+   chart, outside every layer, and that one wins. */
 .chart {
-  --plot-background: var(--bg-primary);
+  --chart-background: var(--bg-primary);
   color: var(--text-muted);
 }
 
 .chart .chart-marks {
   color: var(--color-accent);
+}
+
+.chart .chart-level {
+  color: var(--text-primary);
+}
+
+/* Keeps the number readable where it crosses the data. */
+.chart text.chart-level,
+.chart .chart-level text {
+  paint-order: stroke;
+  stroke: var(--chart-background);
+  stroke-width: 3px;
 }

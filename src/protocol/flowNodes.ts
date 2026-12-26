@@ -730,20 +730,20 @@ const chart: FlowNodeTypeDefinition = {
   label: "Chart",
   description: "Rows, drawn as a chart.",
   category: "Data",
-  keywords: ["plot", "graph", "bar", "line", "visualize", "visualise", "display"],
+  keywords: ["plot", "graph", "bar", "line", "points", "scatter", "visualize", "visualise", "display"],
   version: "1.0",
   live: true,
   inputs: [objectPort("rows", "A list of rows, such as Load Table's.")],
   outputs: [objectPort("rows")],
   configFields: [],
-  configKeys: ["chartType", "x", "y"],
+  configKeys: ["chartType", "x", "y", "level"],
 };
 
 /** An Applet from the space, run in a sandboxed frame in the graph. Its
- * ports are its file's, so they live in its config, not here; it declares
- * no capability, since everything it gives a run is what it last reported,
- * saved in that same config (appletNode.ts). A placed node shows its
- * Applet's own description in place of this type's. */
+ * ports are its file's, so they live in its config. So does what it last
+ * reported, which is all it gives a run or a refresh: it declares no
+ * capability, and being live never runs it (appletNode.ts). A placed node
+ * shows its Applet's own description in place of this type's. */
 const applet: FlowNodeTypeDefinition = {
   type: APPLET_NODE_TYPE,
   label: "Applet",
@@ -751,6 +751,7 @@ const applet: FlowNodeTypeDefinition = {
   category: "Applets",
   keywords: ["html", "custom", "widget", "view", "3d", "stage"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [],
   portsFrom: (config) => appletNodeConfig(config).ports ?? { inputs: [], outputs: [] },

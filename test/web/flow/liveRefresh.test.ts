@@ -211,6 +211,28 @@ describe("a refresh", () => {
     expect(values.has("show-2")).toBe(false);
   });
 
+  it("follows what an Applet reports, with no run, and says on the Applet when it has reported nothing", async () => {
+    const curve = (y: number) => ({ rows: { type: "object", value: [{ x: 1, y }] } });
+    const ports = { inputs: [], outputs: [{ id: "rows", type: "object" }] };
+    const applet = node("applet-1", "applet", { appletPath: "dials.applet.html", ports });
+    const { cards, edit, notes, open } = setUp({
+      nodes: [applet, node("chart-2", "chart", { chartType: "line", x: "x", y: "y" })],
+      edges: [wire("applet-1", "rows", "chart-2", "rows")],
+    });
+    const drawn = () => cards.showRunResult.mock.lastCall?.[0].outputs.get("chart-2")?.rows;
+    await open();
+    expect(drawn()).toBeUndefined();
+    expect([...notes.keys()]).toEqual(["applet-1"]);
+
+    for (const y of [2, 3]) {
+      await edit(() => {
+        applet.config.outputs = curve(y);
+      });
+      expect(drawn()).toEqual(curve(y).rows);
+      expect(notes.size).toBe(0);
+    }
+  });
+
   it("runs nothing for an edit that changes no card's value, a drag above all", async () => {
     const { cards, edit, fileWork, flushSave, open } = setUp(typed("a kite"));
     await open();

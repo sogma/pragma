@@ -25,6 +25,7 @@ import {
 } from "../../src/protocol/rootedPath.ts";
 import {
   CHART_TYPES,
+  type ChartType,
   chartSpecFrom,
   type FlowCapabilityDeclaration,
   type FlowGraph,
@@ -134,6 +135,8 @@ export interface PickerDeps {
   // by output port; a port left out shows nothing.
   showPinValues(node: FlowNodeInstance, values: Record<string, string | undefined>): void;
 }
+
+const CHART_LABELS: Record<ChartType, string> = { bar: "Bar", line: "Line", points: "Points" };
 
 // What a folder loader picks from its folder: the key it stores the pick
 // under, the noun the pick goes by, its output's type, and the files it takes.
@@ -1848,7 +1851,8 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   // chart's config: its type, then the x and y columns, each picked the way
-  // Get Field picks a key, from the columns of the rows wired into it.
+  // Get Field picks a key, from the columns of the rows wired into it, then
+  // the level it marks.
   function createChartPicker(node: FlowNodeInstance): ChartPicker {
     const row = el("div", "flow-chart-fields");
     const wrap = createNodeConfig(row);
@@ -1866,7 +1870,7 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     const typeSelect = createSelectControl(
       chartSpecFrom(node.config).type,
-      CHART_TYPES.map((type) => ({ value: type, label: type === "bar" ? "Bar" : "Line" })),
+      CHART_TYPES.map((type) => ({ value: type, label: CHART_LABELS[type] })),
       (value) => save("chartType", value),
     );
     const axes = [
@@ -1882,6 +1886,21 @@ export function createPickers(deps: PickerDeps): Pickers {
       },
     ];
     row.append(field("Chart", typeSelect), ...axes.map((axis) => field(axis.label, axis.control.el)));
+
+    const level = el("input", "form-input nodrag");
+    level.type = "text";
+    level.inputMode = "decimal";
+    level.placeholder = "None";
+    level.setAttribute("aria-label", "Level");
+    level.value = stored("level");
+    level.addEventListener("change", () => {
+      const typed = level.value.trim();
+      if (Number.isFinite(Number(typed)) && typed !== stored("level")) save("level", typed);
+      level.value = stored("level");
+    });
+    const levelRow = createConfigRow("Level", "Marks this value of Y with a dashed line.").wrap;
+    levelRow.append(level);
+    wrap.append(levelRow);
 
     let keys: SourceKey[] | undefined;
     let latest = 0;

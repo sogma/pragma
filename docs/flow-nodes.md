@@ -137,9 +137,9 @@ Displays its input and passes it through unchanged, so it can sit mid-chain.
 
 - **Inputs:** `rows: object`
 - **Outputs:** `rows: object` (passthrough)
-- **Config:** `chartType`, `x`, `y`
+- **Config:** `chartType`, `x`, `y`, `level`
 
-Draws its rows and passes them through: `chartType` is `bar` (the default) or `line`, and `x` and `y` name columns by the keys the rows hold them under, a Table's column ids; an editor that knows a column's name titles its axis with it. Input that isn't a list of rows, a column not chosen, or one the rows lack fails the node, naming the columns the rows have.
+Draws its rows and passes them through: `chartType` is `bar` (the default), `line` or `points`, and `x` and `y` name columns by the keys the rows hold them under, a Table's column ids; an editor that knows a column's name titles its axis with it. A line whose `x` values are all numbers joins them in increasing order, any other in the rows' own. `level`, a number written as text, marks that value of `y` across the chart, always in view; any other text marks none. Input that isn't a list of rows, a column not chosen, or one the rows lack fails the node, naming the columns the rows have.
 
 ### `makeObject`
 

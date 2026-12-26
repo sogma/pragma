@@ -291,7 +291,7 @@
 }
 
 .flow-app-chart .chart {
-  --plot-background: var(--bg-primary);
+  --chart-background: var(--bg-primary);
 }
 
 /* A boolean-only tile is its switch (appMode.ts): lit while on, its title

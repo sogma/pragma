@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import { GET_FIELD_SLOTS } from "../../../src/protocol/flowNodes.ts";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { FlowNodeInstance } from "../../../src/protocol/types.ts";
@@ -1059,6 +1059,28 @@ describe("pickers", () => {
       ["name", "Name"],
       ["weight", "Weight"],
     ]);
+  });
+
+  it("offers a Chart's three types, and keeps a typed level but never one that isn't a number", () => {
+    const { deps, pickers } = setup();
+    const chart = node("chart", { chartType: "points", level: "5" });
+    const { el } = pickers.createChartPicker(chart);
+    const type = el.querySelector("select");
+    expect([...(type?.options ?? [])].map((option) => option.textContent)).toEqual(["Bar", "Line", "Points"]);
+    expect(type?.value).toBe("points");
+
+    const level = el.querySelector<HTMLInputElement>('[aria-label="Level"]');
+    assert.isNotNull(level);
+    const enter = (text: string) => {
+      level.value = text;
+      level.dispatchEvent(new Event("change"));
+      return [chart.config.level, level.value];
+    };
+    expect(level.value).toBe("5");
+    expect(enter(" 0.05 ")).toEqual(["0.05", "0.05"]);
+    expect(enter("5%")).toEqual(["0.05", "0.05"]);
+    expect(enter("")).toEqual(["", ""]);
+    expect(deps.persistGraph).toHaveBeenCalledTimes(2);
   });
 
   // A Generate node's details hold the same keys every run, so they list

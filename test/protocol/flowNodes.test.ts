@@ -196,7 +196,7 @@ describe("live types", () => {
         ...["addRow", "updateRow", "writeTable", "writeNote", "addToNote", "writeFolderNote"],
         ...["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"],
         ...["button", "currentDocument", "replaceSelection", "showResult", "openToSide"],
-        ...["forEach", "forEachEnd", "applet", "comment"],
+        ...["forEach", "forEachEnd", "comment"],
       ].sort(),
     );
   });

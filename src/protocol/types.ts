@@ -1363,23 +1363,30 @@ export interface FlowGraph {
   appModeActive?: boolean;
 }
 
-export const CHART_TYPES = ["bar", "line"] as const;
+export const CHART_TYPES = ["bar", "line", "points"] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
 
 /** What a Chart node draws, read from its config: Pragma's own description,
  * never a chart library's options, so a host draws it with any library and a
  * library upgrade touches no saved Flow. `x` and `y` name columns of the rows
- * wired into it. */
+ * wired into it, and `level` is a value of `y` to mark. */
 export interface ChartSpec {
   type: ChartType;
   x: string;
   y: string;
+  level?: number;
 }
 
 export function chartSpecFrom(config: Record<string, unknown>): ChartSpec {
   const text = (key: string) => (typeof config[key] === "string" ? (config[key] as string) : "");
   const type = CHART_TYPES.find((candidate) => candidate === config.chartType) ?? "bar";
-  return { type, x: text("x"), y: text("y") };
+  const level = text("level").trim();
+  return {
+    type,
+    x: text("x"),
+    y: text("y"),
+    ...(level !== "" && Number.isFinite(Number(level)) ? { level: Number(level) } : {}),
+  };
 }
 
 /** Declares intent to read one document, or every child of a folder, or a

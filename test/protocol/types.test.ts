@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   audioMediaTypeForPath,
+  chartSpecFrom,
   DOCUMENT_FORMAT_MAJOR,
   dateTimeInstant,
   emptyFieldValue,
@@ -97,6 +98,24 @@ describe("document kinds", () => {
 
 // The extension is the only thing that decides, for video exactly as for
 // images — the bytes are never sniffed.
+describe("chartSpecFrom", () => {
+  it("reads a level written as a number, zero included, and no other", () => {
+    const level = (value: unknown) => chartSpecFrom({ level: value }).level;
+    expect(["5", " 0.05 ", "0", "-2"].map(level)).toEqual([5, 0.05, 0, -2]);
+    expect(["", " ", "5%", "high", undefined].map(level)).toEqual(Array(5).fill(undefined));
+  });
+
+  it("draws bars for a type it doesn't know", () => {
+    expect(["bar", "line", "points", "pie", undefined].map((chartType) => chartSpecFrom({ chartType }).type)).toEqual([
+      "bar",
+      "line",
+      "points",
+      "bar",
+      "bar",
+    ]);
+  });
+});
+
 describe("videoMediaTypeForPath", () => {
   it("maps each listed container to the type the route serves it as", () => {
     expect(videoMediaTypeForPath("takes/a.mp4")).toBe("video/mp4");

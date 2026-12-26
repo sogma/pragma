@@ -147,7 +147,7 @@
 }
 
 .flow-chart .chart {
-  --plot-background: var(--bg-secondary);
+  --chart-background: var(--bg-secondary);
 }
 
 /* Inside .flow-node-config, whose padding and gap already space it; its own
