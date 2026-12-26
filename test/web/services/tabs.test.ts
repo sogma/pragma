@@ -1338,6 +1338,79 @@ describe("close", () => {
     expect(workspace.focusedGroup().activeTabIndex).toBe(1);
     expect(log).toEqual(["flush", "strip"]);
   });
+
+  describe("the tab shown next", () => {
+    // Three tabs brought back at launch, the first of them showing.
+    async function launched(activeTabIndex = 0) {
+      const paths = ["a.png", "b.png", "c.png"];
+      const context = await setup({
+        loadLayout: persisted([{ tabs: paths.map((path) => ({ kind: "image", path })), activeTabIndex }]),
+      });
+      await launch(context.tabs);
+      const group = context.workspace.focusedGroup();
+      const showing = () => tabPath(context.workspace.activeTab());
+      const closeShown = () => context.tabs.close(GROUP, group.activeTabIndex);
+      return { ...context, group, showing, closeShown };
+    }
+
+    it("is the one a new tab was opened from, beside it or at the end", async () => {
+      const { tabs, group, showing, closeShown } = await launched();
+      await tabs.openEntryBeside("x.md");
+      expect(group.activeTabIndex).toBe(1);
+      await closeShown();
+      expect(showing()).toBe("a.png");
+
+      await tabs.openNew(GROUP);
+      expect(group.activeTabIndex).toBe(3);
+      await closeShown();
+      expect(showing()).toBe("a.png");
+    });
+
+    it("goes back one tab at a time", async () => {
+      const { tabs, showing, closeShown } = await launched();
+      await tabs.switchTo(GROUP, 2);
+      await tabs.openEntryBeside("x.md");
+      await tabs.openEntryBeside("y.md");
+      const shown: (string | undefined)[] = [];
+      for (let closes = 0; closes < 3; closes++) {
+        await closeShown();
+        shown.push(showing());
+      }
+      expect(shown).toEqual(["x.md", "c.png", "a.png"]);
+    });
+
+    it("is the one that takes its place when no other has been shown since launch", async () => {
+      const { showing, closeShown } = await launched(1);
+      await closeShown();
+      expect(showing()).toBe("c.png");
+    });
+
+    it("is the same tab after another file opened in it, or its file was renamed", async () => {
+      const { tabs, showing, closeShown } = await launched();
+      await tabs.openEntry("d.md");
+      await tabs.switchTo(GROUP, 2);
+      tabs.repath("d.md", "e.md");
+      await closeShown();
+      expect(showing()).toBe("e.md");
+    });
+
+    it("is the same tab after it was dragged, or a tab before it closed", async () => {
+      const { tabs, group, showing, closeShown } = await launched();
+      await tabs.switchTo(GROUP, 1);
+      await tabs.switchTo(GROUP, 2);
+      tabs.reorder(GROUP, 1, 0);
+      expect(group.tabs.map(tabPath)).toEqual(["b.png", "a.png", "c.png"]);
+      await closeShown();
+      expect(showing()).toBe("b.png");
+
+      await tabs.openNew(GROUP);
+      await tabs.switchTo(GROUP, 1);
+      await tabs.switchTo(GROUP, 2);
+      await tabs.close(GROUP, 0);
+      await closeShown();
+      expect(showing()).toBe("a.png");
+    });
+  });
 });
 
 describe("dropGone", () => {
@@ -2098,6 +2171,30 @@ describe("two groups", () => {
     expect(left.tabs.map((tab) => ("path" in tab ? tab.path : ""))).toEqual(["b.md", "a.md"]);
     expect(left.activeTabIndex).toBe(1);
     expect(workspace.focusedGroup()).toBe(left);
+  });
+
+  it("goes back to the tab shown before the one moved away, each group keeping its own order", async () => {
+    const { tabs, workspace } = await withGroups();
+    await tabs.openEntry("a.md");
+    await tabs.openNew(GROUP);
+    await tabs.openEntry("b.md");
+    await tabs.openNew(GROUP);
+    await tabs.openEntry("c.md");
+    await tabs.switchTo(GROUP, 0);
+    await tabs.openEntryBeside("d.md");
+    const [left] = workspace.groups();
+
+    await tabs.moveToOtherGroup(GROUP, 1);
+    const [, right] = workspace.groups();
+    expect(tabPath(workspace.activeTabOf(left))).toBe("a.md");
+    expect(tabPath(workspace.activeTabOf(right))).toBe("d.md");
+
+    await tabs.openEntryBeside("e.md");
+    await tabs.switchTo(GROUP, 2);
+    await tabs.close(right.id, right.activeTabIndex);
+    expect(tabPath(workspace.activeTabOf(right))).toBe("d.md");
+    await tabs.close(GROUP, 2);
+    expect(tabPath(workspace.activeTabOf(left))).toBe("a.md");
   });
 
   it("a dropped tab lands where it was dropped among the other group's tabs", async () => {

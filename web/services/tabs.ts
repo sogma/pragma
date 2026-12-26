@@ -132,6 +132,7 @@ export interface Tabs {
   /** A pane wrote where its tab is left onto the tab: the layout saves it. */
   placeChanged(): void;
   switchTo(groupId: string, index: number): Promise<void>;
+  /** Closing the tab a group shows goes back to the one it showed before. */
   close(groupId: string, index: number): Promise<void>;
   openNew(groupId: string): Promise<void>;
   /** Shows the focused tab — or `source`, a tab's place in its group — in
@@ -373,6 +374,42 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   const activeTabOf = workspace.activeTabOf;
 
+  // When each of a group's tabs was last shown, matched to it by position: a
+  // replacement, a rename and a delete each put a new object in a tab that is
+  // still the same one to the user. So a tab is added, taken out or shown only
+  // through the functions below, which keep the two lists in step.
+  const shownAt = new WeakMap<EditorGroup, number[]>();
+  let shows = 0;
+
+  function shownIn(group: EditorGroup): number[] {
+    const shown = Array.from(group.tabs, (_, index) => shownAt.get(group)?.[index] ?? 0);
+    shownAt.set(group, shown);
+    return shown;
+  }
+
+  function insertTab(group: EditorGroup, at: number, tab: Tab): void {
+    shownIn(group).splice(at, 0, 0);
+    group.tabs.splice(at, 0, tab);
+  }
+
+  function removeTab(group: EditorGroup, at: number): void {
+    shownIn(group).splice(at, 1);
+    group.tabs.splice(at, 1);
+  }
+
+  function setActive(group: EditorGroup, index: number): void {
+    group.activeTabIndex = index;
+    shownIn(group)[index] = ++shows;
+  }
+
+  // Once the active tab, at `was`, is taken out: the tab shown before it, or
+  // the one now in its slot when none has been shown since launch.
+  function setActiveAfter(group: EditorGroup, was: number): void {
+    const shown = shownIn(group);
+    const latest = Math.max(...shown);
+    setActive(group, latest > 0 ? shown.indexOf(latest) : Math.min(was, group.tabs.length - 1));
+  }
+
   function activePath(groupId?: string): string | undefined {
     const group = groupId === undefined ? workspace.focusedGroup() : workspace.groupById(groupId);
     const tab = group && activeTabOf(group);
@@ -495,12 +532,12 @@ export function createTabs(deps: TabsDeps): Tabs {
   function activate(group: EditorGroup, tab: Tab, beside = false, arrival?: Step): void {
     const tabsList = group.tabs;
     if (tabsList.length === 0) {
-      tabsList.push(tab);
-      group.activeTabIndex = tabsList.length - 1;
+      insertTab(group, 0, tab);
+      setActive(group, 0);
     } else if (beside) {
       const index = group.activeTabIndex + 1;
-      tabsList.splice(index, 0, tab);
-      group.activeTabIndex = index;
+      insertTab(group, index, tab);
+      setActive(group, index);
     } else {
       const outgoing = tabsList[group.activeTabIndex];
       if (outgoing) releaseModel(outgoing);
@@ -526,10 +563,11 @@ export function createTabs(deps: TabsDeps): Tabs {
   function insertAt(group: EditorGroup, tab: Tab, at: number): void {
     if (group.tabs.length === 1 && group.tabs[0].kind === "empty") {
       group.tabs[0] = tab;
-      group.activeTabIndex = 0;
+      setActive(group, 0);
     } else {
-      group.activeTabIndex = Math.min(Math.max(at, 0), group.tabs.length);
-      group.tabs.splice(group.activeTabIndex, 0, tab);
+      const index = Math.min(Math.max(at, 0), group.tabs.length);
+      insertTab(group, index, tab);
+      setActive(group, index);
     }
     announce(group, tab);
     listChanged();
@@ -608,7 +646,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       // A later switch that had nothing to wait for has the group by now.
       if (!alive(group) || (promptSwitches.get(group) ?? 0) !== before) return;
     }
-    group.activeTabIndex = index;
+    setActive(group, index);
     await renderActive(group);
   }
 
@@ -771,13 +809,15 @@ export function createTabs(deps: TabsDeps): Tabs {
     if (!alive(target) || !alive(from) || was === -1) return;
 
     const wasActive = was === from.activeTabIndex;
-    from.tabs.splice(was, 1);
-    if (wasActive) from.activeTabIndex = Math.min(was, from.tabs.length - 1);
-    else if (was < from.activeTabIndex) from.activeTabIndex--;
+    removeTab(from, was);
+    if (!wasActive && was < from.activeTabIndex) from.activeTabIndex--;
     // Settled before the tab mounts again, so the pane leaving it writes
     // its view state back first, not over the new pane's.
     if (from.tabs.length === 0) removeGroup(from);
-    else if (wasActive) await renderActive(from);
+    else if (wasActive) {
+      setActiveAfter(from, was);
+      await renderActive(from);
+    }
     if (!alive(target)) return;
     // A Source mode state is the old pane's, wired to its saves: the new
     // pane reads the file again instead. A document's is rebuilt anyway.
@@ -1138,7 +1178,8 @@ export function createTabs(deps: TabsDeps): Tabs {
       if (!group) return;
       await deps.flush();
       const wasActive = index === group.activeTabIndex;
-      const [closed] = group.tabs.splice(index, 1);
+      const closed = group.tabs[index];
+      removeTab(group, index);
       if (closed) releaseModel(closed);
 
       if (group.tabs.length === 0 && workspace.groups().length > 1) {
@@ -1146,8 +1187,8 @@ export function createTabs(deps: TabsDeps): Tabs {
         return;
       }
       if (group.tabs.length === 0) {
-        group.tabs.push({ kind: "empty" });
-        group.activeTabIndex = 0;
+        insertTab(group, 0, { kind: "empty" });
+        setActive(group, 0);
         await renderActive(group);
         return;
       }
@@ -1158,7 +1199,7 @@ export function createTabs(deps: TabsDeps): Tabs {
         return;
       }
 
-      group.activeTabIndex = Math.min(index, group.tabs.length - 1);
+      setActiveAfter(group, index);
       await renderActive(group);
     },
 
@@ -1166,8 +1207,8 @@ export function createTabs(deps: TabsDeps): Tabs {
       const group = workspace.groupById(groupId);
       if (!group) return;
       await deps.flush();
-      group.tabs.push({ kind: "empty" });
-      group.activeTabIndex = group.tabs.length - 1;
+      insertTab(group, group.tabs.length, { kind: "empty" });
+      setActive(group, group.tabs.length - 1);
       await renderActive(group);
     },
 
@@ -1198,10 +1239,12 @@ export function createTabs(deps: TabsDeps): Tabs {
       if (!group || !tab) return;
       const at = Math.min(Math.max(to > index ? to - 1 : to, 0), group.tabs.length - 1);
       if (at === index) return;
-      const shown = activeTabOf(group);
+      const active = activeTabOf(group);
+      const [shown] = shownIn(group).splice(index, 1);
       group.tabs.splice(index, 1);
-      group.tabs.splice(at, 0, tab);
-      group.activeTabIndex = group.tabs.indexOf(shown);
+      insertTab(group, at, tab);
+      shownIn(group)[at] = shown;
+      group.activeTabIndex = group.tabs.indexOf(active);
       listChanged();
     },
 
@@ -1214,7 +1257,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       const wasActive = activeTabOf(group) === keep;
       for (const tab of group.tabs) if (tab !== keep) releaseModel(tab);
       group.tabs = [keep];
-      group.activeTabIndex = 0;
+      setActive(group, 0);
       if (wasActive) listChanged();
       else await renderActive(group);
     },
@@ -1231,8 +1274,8 @@ export function createTabs(deps: TabsDeps): Tabs {
         removeGroup(group);
         return;
       }
-      group.tabs.push({ kind: "empty" });
-      group.activeTabIndex = 0;
+      insertTab(group, 0, { kind: "empty" });
+      setActive(group, 0);
       await renderActive(group);
     },
 
@@ -1496,7 +1539,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       const groups = restored.map((entry, index) => {
         const group = index === 0 ? first : workspace.addGroup();
         group.tabs = entry.tabs;
-        group.activeTabIndex = entry.activeTabIndex;
+        setActive(group, entry.activeTabIndex);
         group.readingView = entry.readingView;
         group.sourceMode = entry.sourceMode;
         return group;
