@@ -6753,8 +6753,10 @@ export function createCanvasPane(
         if (!layer) return;
         const next = replaceAt(layers, at, { ...layer, ...lookFields(layer, index, change) } as CanvasLayer);
         const key = pathKey(at);
-        if ("film" in change && !lutStage.needsCopy(key) && filmStage.preview(key, index, change.film)) {
+        if ("film" in change && filmStage.preview(key, index, change.film)) {
+          loading.dropTile();
           staged = next;
+          lutStage.redrawAbove(key);
           updateProof();
         } else drawStage(next);
       },
@@ -6917,17 +6919,14 @@ export function createCanvasPane(
     }
     const item = stageItems.get(pathKey(at));
     if (!item || !takesEffects(layer)) return;
-    const copy = item.cloneNode(true) as HTMLElement;
+    const copy = copyDrawn(item, copyToFill);
     const rendered = isImage(layer) && contentOf(copy).querySelector("canvas.canvas-film-render");
     let adjustments = layer.adjustments?.slice(0, index);
     if (rendered && isImage(layer) && adjustments) {
       const baked = (layer.adjustments?.length ?? 0) - (afterFilm(layer, format).adjustments?.length ?? 0);
       if (adjustments.length < baked) rendered.replaceWith(sized(el("img"), layer));
-      else {
-        copyPaintings(item, copy);
-        adjustments = adjustments.slice(baked);
-      }
-    } else copyPaintings(item, copy);
+      else adjustments = adjustments.slice(baked);
+    }
     const frame = format.vignetteFrame(layer, { width, height });
     const content = contentOf(copy);
     copy.style.filter = copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
@@ -6992,7 +6991,7 @@ export function createCanvasPane(
     height: number,
     side: StageSide,
   ): BackdropDraw[] {
-    const found: { draw: BackdropDraw; depth: number; stack: number }[] = [];
+    const found: FoundDraw[] = [];
     const walk = (list: readonly CanvasLayer[], parent: LayerPath, scope: Scope, depth: number, shown: boolean) => {
       list.forEach((layer, index) => {
         const at = [...parent, index];
@@ -7013,15 +7012,49 @@ export function createCanvasPane(
           const film = side.film.backdrop(key, width, height, layer.film);
           item.style.backdropFilter = "";
           if (layer.blend) item.style.mixBlendMode = layer.blend;
-          found.push({ draw: { ...base, ...film }, depth, stack });
+          found.push({ draw: { ...base, ...film }, depth, stack, layer, scope });
         } else if (layer.filter === "lut" && showsLutFiles()) {
           const read = cubeOf(layer);
-          if (typeof read === "object" && "lut" in read) found.push({ draw: { ...base, lut: read.lut }, depth, stack });
+          if (typeof read === "object" && "lut" in read)
+            found.push({ draw: { ...base, lut: read.lut }, depth, stack, layer, scope });
         }
       });
     };
     walk(tree, [], { layers: tree, path: [] }, 0, true);
+    for (const each of found) each.draw.under = rightBelow(found, each, stacks)?.draw.key;
     return found.sort((a, b) => b.depth - a.depth || a.stack - b.stack).map(({ draw }) => draw);
+  }
+
+  interface FoundDraw {
+    draw: BackdropDraw;
+    layer: CanvasFilmLayer | CanvasLutLayer;
+    depth: number;
+    stack: number;
+    scope: Scope;
+  }
+
+  // The adjustment another one lies right on, whose pixels are all it reads.
+  // One with an opacity, a blend or a mask is the page's to lay on what it
+  // read. A LUT and a Film are drawn at different sizes, and the browser
+  // shrinks a canvas more smoothly inside a copy than on its own.
+  function rightBelow(
+    found: readonly FoundDraw[],
+    { layer, stack, scope }: FoundDraw,
+    stacks: ReadonlyMap<CanvasLayer, number>,
+  ): FoundDraw | undefined {
+    const next = found
+      .filter((each) => each.stack < stack && samePath(each.scope.path, scope.path))
+      .sort((a, b) => b.stack - a.stack)[0];
+    if (!next || next.layer.filter !== layer.filter) return undefined;
+    const { opacity, blend, mask } = next.layer;
+    const between = (list: readonly CanvasLayer[]): boolean =>
+      list.some((each) => {
+        if (each.hidden) return false;
+        if (each.kind === "group" && !format?.isIsolated(each)) return between(each.layers);
+        const at = stacks.get(each) ?? 1;
+        return at > next.stack && at < stack;
+      });
+    return opacity < 1 || blend || mask || between(scope.layers) ? undefined : next;
   }
 
   // The layers of a scope that lie below a stacking position, copied from the
@@ -7048,40 +7081,48 @@ export function createCanvasPane(
           group.firstElementChild?.append(...inner);
           return [group];
         }
-        if ((stacks.get(layer) ?? 1) >= below) return [];
-        const copy = item.cloneNode(true) as HTMLElement;
-        copyPaintings(item, copy);
-        copy.removeAttribute("contenteditable");
-        copy.classList.remove("editing");
-        return [copy];
+        return (stacks.get(layer) ?? 1) < below ? [copyDrawn(item, copyToFill)] : [];
       });
     return stageCopy(copies(scope.layers, scope.path), width, height, side);
+  }
+
+  // An adjustment's canvas in a copy: empty, for the LUT stage to fill once
+  // it has drawn the one on the stage.
+  function copyToFill(canvas: HTMLCanvasElement): HTMLCanvasElement {
+    const copy = el("canvas", canvas.className);
+    copy.dataset.copyOf = canvas.dataset.backdrop;
+    return copy;
+  }
+
+  // An element of the stage copied, with `picture` in place of each canvas an
+  // adjustment draws: cloning the copy inside one would run every lower
+  // adjustment again. Walk only the branches leading to one, including
+  // masked groups.
+  function copyDrawn(item: Element, picture: (canvas: HTMLCanvasElement) => HTMLElement): HTMLElement {
+    if (item instanceof HTMLCanvasElement && item.hasAttribute("data-backdrop")) return picture(item);
+    const nested = item.querySelector("canvas[data-backdrop]");
+    const copy = item.cloneNode(!nested) as HTMLElement;
+    if (nested) copy.append(...Array.from(item.children, (child) => copyDrawn(child, picture)));
+    else copyPaintings(item, copy);
+    copy.removeAttribute("contenteditable");
+    copy.classList.remove("editing");
+    return copy;
   }
 
   // All of it as drawn now, a preview or a change shown in its place included.
   function copyStage() {
     const { width, height } = canvasSize();
     if (!format || !width || !height) return;
-    // Sample a finished backdrop as pixels. Cloning its drawable children
-    // would run every lower adjustment again for the navigator and scopes.
-    // Walk only the branches leading to one, including masked groups.
-    function snapshot(item: Element): HTMLElement {
-      if (item instanceof HTMLCanvasElement && item.hasAttribute("data-backdrop")) {
-        const bitmap = el("canvas", item.className);
-        bitmap.width = item.width;
-        bitmap.height = item.height;
-        if (item.width && item.height) bitmap.getContext("2d")?.drawImage(item, 0, 0);
-        return bitmap;
-      }
-      const nested = item.querySelector("canvas[data-backdrop]");
-      const copy = item.cloneNode(!nested) as HTMLElement;
-      if (nested) copy.append(...Array.from(item.children, snapshot));
-      else copyPaintings(item, copy);
-      copy.removeAttribute("contenteditable");
-      copy.classList.remove("editing");
-      return copy;
-    }
-    const root = stageCopy(Array.from(box.children, snapshot), width, height);
+    // The navigator and the scopes sample what is on the stage.
+    const drawn = (canvas: HTMLCanvasElement) => {
+      const bitmap = el("canvas", canvas.className);
+      bitmap.width = canvas.width;
+      bitmap.height = canvas.height;
+      if (canvas.width && canvas.height) bitmap.getContext("2d")?.drawImage(canvas, 0, 0);
+      return bitmap;
+    };
+    const items = Array.from(box.children, (item) => copyDrawn(item, drawn));
+    const root = stageCopy(items, width, height);
     return { root, area: reach ?? { x: 0, y: 0, width, height } };
   }
 

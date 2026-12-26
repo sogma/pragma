@@ -3924,11 +3924,88 @@ describe("LUT layers", () => {
       expect(copied(outer)).toEqual(["Through", "Low", "Isolated", "Inner film", "Inner", "Under"]);
       expect(outer?.firstElementChild?.hasAttribute("drawable")).toBe(true);
       expect(outer?.getAttribute("aria-hidden")).toBe("true");
-      const inner = box?.querySelector('li[data-name="Inner film"] > canvas.canvas-lut');
+      // The copy of the isolated group holds an empty canvas in place of its
+      // LUT layer's, which draws once for every copy.
+      const [standIn, ...others] = outer?.querySelectorAll("canvas.canvas-lut") ?? [];
+      expect(others).toEqual([]);
+      expect(standIn.childElementCount).toBe(0);
+      const inner = [...(box?.querySelectorAll('li[data-name="Inner film"] > canvas.canvas-lut') ?? [])].find(
+        (canvas) => canvas !== standIn,
+      );
       expect(copied(inner)).toEqual(["Inner"]);
-      // The copy of the isolated group holds a copy of its LUT layer's canvas.
-      expect(outer?.querySelectorAll("canvas.canvas-lut")).toHaveLength(1);
+      expect((standIn as HTMLElement).dataset.copyOf).toBe((inner as HTMLElement).dataset.backdrop);
     });
+  });
+
+  describe("over another adjustment", () => {
+    const lut = { ...FILM, name: "LUT", lut: "looks/warm.cube" };
+    const grain: CanvasAdjustmentLayer = {
+      ...{ kind: "adjustment", name: "Grain", opacity: 1 },
+      ...{ filter: "film", film: DEFAULT_FILM },
+    };
+    const group = (isolation: CanvasGroup["isolation"], layers: CanvasLayer[]): CanvasGroup => ({
+      ...{ kind: "group", name: "Group", opacity: 1 },
+      ...{ isolation, layers },
+    });
+    // The canvases of a stage, the top layer's first.
+    async function canvasesOf(layers: CanvasLayer[], check: (all: HTMLCanvasElement[]) => void) {
+      await inDrawingBrowser(async () => {
+        const content = newCanvasHtml({ width: 4, height: 4, layers }, PATH);
+        const { open, pane } = setup(content, BOTH, undefined, { luts: WARM_FILE });
+        await open();
+        const all = () => [...pane.element.querySelectorAll<HTMLCanvasElement>(".canvas-box canvas[data-backdrop]")];
+        await vi.waitFor(() => expect(all().length).toBeGreaterThan(1));
+        check(all());
+        pane.dispose();
+      });
+    }
+
+    it.each<[string, CanvasLayer[]]>([
+      ["each Film under a Film", [grain, grain, grain, UNDER]],
+      ["a LUT under a LUT", [lut, lut, UNDER]],
+      ["one with only a hidden layer between", [grain, { ...TOP, hidden: true }, grain, UNDER]],
+      ["one in a group passed through", [grain, group("pass-through", [grain, TOP]), UNDER]],
+    ])("copies nothing to read %s", (_, layers) =>
+      canvasesOf(layers, (all) => {
+        const lowest = all.pop();
+        expect(all.map((canvas) => canvas.childElementCount)).toEqual(all.map(() => 0));
+        expect(lowest?.childElementCount).toBe(1);
+      }),
+    );
+
+    it.each<[string, CanvasLayer[]]>([
+      ["another kind", [lut, grain, UNDER]],
+      ["one faded", [grain, { ...grain, opacity: 0.5 }, UNDER]],
+      ["one blended", [grain, { ...grain, blend: "screen" }, UNDER]],
+      ["one masked", [grain, { ...grain, mask: { src: "art/top.png", x: 0, y: 0, width: 4, height: 4 } }, UNDER]],
+      ["one with a layer between", [grain, TOP, grain, UNDER]],
+      ["one with a layer between in its group", [grain, group("pass-through", [TOP, grain]), UNDER]],
+      ["one in a group of its own", [grain, group("isolate", [grain, WARM, UNDER]), WARM, TOP]],
+    ])("copies all that lies below to read %s", (_, layers) =>
+      canvasesOf(layers, ([top, lower]) => {
+        const [standIn, ...others] = top.querySelectorAll<HTMLCanvasElement>("canvas");
+        expect(others).toEqual([]);
+        expect(standIn.dataset.copyOf).toBe(lower.dataset.backdrop);
+        expect(top.querySelector('li[data-name="Under"]')).not.toBeNull();
+      }),
+    );
+
+    it("has a group's own Levels sample the one inside it as the stage draws it", () =>
+      inDrawingBrowser(async () => {
+        const rgb = { black: 0, gamma: 2, white: 255, outBlack: 0, outWhite: 255 };
+        const adjustments: LayerAdjustment[] = [{ filter: "levels", levels: { rgb } }];
+        const pair = { ...group("isolate", [grain, UNDER]), adjustments };
+        const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [pair] }, PATH), BOTH);
+        await open();
+        pane.layers.element
+          .querySelector(".canvas-layer-part")
+          ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+        const drawn = pane.element.querySelector<HTMLCanvasElement>(".canvas-box canvas[data-backdrop]");
+        const sample = pane.controls?.querySelector(".canvas-levels-sample");
+        const inside = [...(sample?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [])];
+        expect(inside.map((canvas) => canvas.dataset.copyOf)).toEqual([drawn?.dataset.backdrop]);
+        pane.dispose();
+      }));
   });
 
   it("draws the LUT file pointed at in the LUT field once the space's LUT files are found", async () => {

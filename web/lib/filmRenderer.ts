@@ -10,6 +10,7 @@ import {
   filmDiffusion,
   filmNoise,
   filmParameters,
+  LIGHT_SPREADS,
   prepareFilm,
 } from "../../src/protocol/filmPixels.ts";
 
@@ -66,6 +67,9 @@ void main() {
   }
   pixel = vec4(clamp(color / 255.0, 0.0, 1.0) * src.a, src.a);
 }`;
+
+// The seeds whose grain is kept, 2 MB of video memory each.
+const SEEDS = 8;
 
 // Color offsets are whole texels. Packing them alongside the base grain
 // lets one filtered texture sample carry all four values.
@@ -243,8 +247,26 @@ function pipeline(gl: WebGL2RenderingContext) {
     return from;
   };
 
-  const source = texture(),
-    tile = texture(true);
+  const source = texture();
+  // Films stacked with different seeds are drawn in turn, and a grain is slow
+  // to make. The one drawn last comes last.
+  const tiles = new Map<number, WebGLTexture>();
+  function grainOf(seed: number): WebGLTexture {
+    let tile = tiles.get(seed);
+    tiles.delete(seed);
+    if (!tile) {
+      tile = texture(true);
+      const packed = packNoise(filmNoise(seed).map);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 512, 512, 0, gl.RGBA, gl.FLOAT, packed);
+      if (tiles.size === SEEDS) {
+        const [[oldest, spent]] = tiles;
+        tiles.delete(oldest);
+        gl.deleteTexture(spent);
+      }
+    }
+    tiles.set(seed, tile);
+    return tile;
+  }
   const colorSpare = plane(true),
     diffusion = plane(true);
   const emission = plane(),
@@ -253,7 +275,6 @@ function pipeline(gl: WebGL2RenderingContext) {
     narrow = plane();
   const halo = plane(),
     bloom = plane();
-  let lastSeed: number | undefined;
   let softened: WebGLTexture | undefined;
   let lastHalo = "",
     lastBloom = "";
@@ -288,8 +309,8 @@ function pipeline(gl: WebGL2RenderingContext) {
       gl.uniform1i(stepSize, step);
       gl.uniform1f(cut, threshold * 0.0092);
       draw(light, source);
-      const a = blur(light, filmBoxes((size * 0.44) / step), spare(w, h), narrow(w, h));
-      const b = blur(light, filmBoxes((size * 1.58) / step), spare(w, h), broad(w, h));
+      const a = blur(light, filmBoxes((size * LIGHT_SPREADS.narrow) / step), spare(w, h), narrow(w, h));
+      const b = blur(light, filmBoxes((size * LIGHT_SPREADS.broad) / step), spare(w, h), broad(w, h));
       gl.useProgram(scatter.linked);
       bind(b, 1);
       bind(light, 2);
@@ -311,17 +332,15 @@ function pipeline(gl: WebGL2RenderingContext) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     gl.useProgram(mix.linked);
+    // A new seed's texture is made on the first unit, so before the picture
+    // takes it.
+    const noise = pass.amp ? grainOf(film.seed) : source;
     bind(source);
     bind(softened ?? source, 1);
     bind(halation, 2);
     bind(haze, 3);
-    bind(pass.amp ? tile : source, 4);
-    if (pass.amp && film.seed !== lastSeed) {
-      const packed = packNoise(filmNoise(film.seed).map);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 512, 512, 0, gl.RGBA, gl.FLOAT, packed);
-      lastSeed = film.seed;
-      gl.uniform1ui(seed, film.seed);
-    }
+    bind(noise, 4);
+    gl.uniform1ui(seed, film.seed);
     gl.uniform2i(origin, pass.x, pass.y);
     gl.uniform4f(lightGrid, grid.left + 0.5, grid.top + 0.5, grid.width * grid.step, grid.height * grid.step);
     gl.uniform4f(grain, pass.amp, pass.size, pass.roughness, pass.chroma);

@@ -195,33 +195,29 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
     }
   }
 
-  // A backdrop canvas is repainted in place. Keep a separate snapshot so
-  // a grain drag never feeds last frame's Film back into its own input.
+  // A backdrop canvas is repainted in place, from what it read, so a grain
+  // drag never feeds last frame's Film back into its own input.
   function backdrop(key: string, width: number, height: number, film: LayerFilm) {
     const full = previewScale(width, height);
     used.set(key, full);
     const draft = previewScale(width, height, DRAG_PIXELS);
     const backdrop = { film };
+    // A menu ends one preview and starts the next before the stage has
+    // painted. The next one lands on the picture drawn last, so that picture
+    // shares this Film, or the paint to come shows the saved look instead.
+    const held = pictures.get(key);
+    if (held?.backdrop) held.backdrop = backdrop;
     let scale = full;
     return {
       scale() {
         scale = dragging() ? draft : full;
         return scale;
       },
-      paint(output: HTMLCanvasElement, primary: boolean) {
-        const frame = { x: 0, y: 0, width, height, scale };
-        const input = el("canvas");
-        input.width = output.width;
-        input.height = output.height;
-        const context = input.getContext("2d");
-        if (!context) return;
-        context.drawImage(output, 0, 0);
-        const picture = { input, output, frame, backdrop: primary ? backdrop : undefined };
+      paint(output: HTMLCanvasElement, input: HTMLCanvasElement) {
+        const picture = { input, output, frame: { x: 0, y: 0, width, height, scale }, backdrop };
         paint(picture, backdrop.film);
-        if (primary) {
-          pictures.set(key, picture);
-          if (key === selected) select(key);
-        }
+        pictures.set(key, picture);
+        if (key === selected) select(key);
       },
     };
   }

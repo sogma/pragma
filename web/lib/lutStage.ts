@@ -1,6 +1,7 @@
 // File LUTs and Film need the pixels under their adjustment layer.
 // Give each a drawable copy of that part of the stage, including any
-// lower adjustments, bounded by the nearest isolated group.
+// lower adjustments, bounded by the nearest isolated group. One lying right
+// on another reads that one's pixels instead.
 
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { createLutRenderer, type LutRenderer } from "./videoLut.ts";
@@ -51,9 +52,13 @@ export type BackdropDraw = {
   width: number;
   height: number;
   /** A fresh copy of what lies beneath it, as a layer list holding the
-   * SVG filters its layers name. */
+   * SVG filters its layers name. A lower draw's canvas in it is an empty one
+   * naming that draw in `data-copy-of`, which the stage fills. */
   beneath(): HTMLElement;
-} & ({ lut: Lut } | { scale(): number; paint(canvas: HTMLCanvasElement, primary: boolean): void });
+  /** The draw it lies right on. What that one read and its result over it
+   * are all this one reads, so nothing is copied. */
+  under?: string;
+} & ({ lut: Lut } | { scale(): number; paint(canvas: HTMLCanvasElement, input: HTMLCanvasElement): void });
 
 export interface StageSampler {
   element: HTMLCanvasElement;
@@ -79,8 +84,8 @@ type OnSample = (image: HTMLCanvasElement | undefined) => void;
 export interface LutStage {
   /** Draws these, lowest first, once the stage is built. */
   draw(draws: readonly BackdropDraw[]): void;
-  /** An edit underneath another copied backdrop needs a new copy. */
-  needsCopy(key: string): boolean;
+  /** Draws what reads this one again, its pixels having changed. */
+  redrawAbove(key: string): void;
   /** Draws them again at the screen pixels a canvas pixel spans now. */
   rescale(): void;
   /** The image is reused by the next paint or color probe. */
@@ -98,7 +103,6 @@ let serial = 0;
 function ownIds(root: Element): void {
   const renamed = new Map<string, string>();
   for (const each of root.querySelectorAll("filter[id], mask[id], linearGradient[id], radialGradient[id]")) {
-    if (each.closest("[drawable]") !== root) continue;
     const id = `${each.id}-${++serial}`;
     renamed.set(each.id, id);
     each.id = id;
@@ -106,7 +110,6 @@ function ownIds(root: Element): void {
   if (!renamed.size) return;
   for (const name of ["style", "filter", "fill", "mask"]) {
     for (const element of root.querySelectorAll(`[${name}*='url(']`)) {
-      if (element.closest("[drawable]") !== root) continue;
       const value = element.getAttribute(name) ?? "";
       element.setAttribute(
         name,
@@ -123,58 +126,125 @@ function ownIds(root: Element): void {
  * canvas pixel. */
 export function createLutStage(box: HTMLElement, scale: () => number): LutStage {
   let canvases = new Map<string, PaintedCanvas>();
+  // Lowest first.
   let draws: readonly BackdropDraw[] = [];
-  let byKey = new Map<string, BackdropDraw>();
   let renderer: LutRenderer | undefined;
   let frame = 0;
-  const watched = new WeakSet<HTMLCanvasElement>();
+  // Those the next paint draws, and when each was drawn last.
+  const due = new Set<string>();
+  const drawnAt = new Map<string, CSSNumberish | null>();
+  // The draws each one reads, what it read last, and which drawing it holds.
+  const reads = new Map<string, Set<string | undefined>>();
+  const inputs = new Map<string, HTMLCanvasElement>();
+  const versions = new Map<string, number>();
+  const filled = new WeakMap<HTMLCanvasElement, number>();
+  const samplers = new Set<HTMLCanvasElement>();
 
-  function paint(canvas: HTMLCanvasElement): void {
-    const context = canvas.getContext("2d") as ElementDrawing | null;
-    if (!context) return;
+  // The browser asks for the canvases in an order of its own, and only for
+  // those whose copy changed. The first it asks for draws every one that is
+  // due, or a layer would show what lay beneath it before.
+  function asked(key: string): void {
+    if (drawnAt.get(key) === document.timeline.currentTime) return;
+    due.add(key);
+    drawDue();
+  }
+
+  // Lowest first, each with all that reads it, so a change reaches the top
+  // layer in the frame it is made.
+  function drawDue(): void {
+    const changed = new Set<string>();
+    for (const draw of draws) {
+      const { key } = draw;
+      if (!due.delete(key) && ![...changed].some((lower) => reads.get(key)?.has(lower))) continue;
+      changed.add(key);
+      paint(draw);
+    }
+    if (!changed.size) return;
+    for (const each of samplers) {
+      if (each.isConnected) fillCopies(each);
+      else samplers.delete(each);
+    }
+  }
+
+  function paint(draw: BackdropDraw): void {
+    const { key } = draw;
+    const canvas = canvases.get(key);
+    const context = canvas?.getContext("2d") as ElementDrawing | null | undefined;
+    if (!canvas || !context) return;
     context.reset();
-    const draw = byKey.get(canvas.dataset.backdrop ?? "");
     const root = canvas.firstElementChild;
-    if (!draw || !root) return;
     try {
-      context.drawElementImage(root, 0, 0, canvas.width, canvas.height);
+      if (draw.under !== undefined) {
+        for (const each of [inputs.get(draw.under), canvases.get(draw.under)]) if (each) context.drawImage(each, 0, 0);
+      } else if (root) {
+        // The browser asks for it again after a write, maybe ahead of those
+        // under it: due, it is drawn after them.
+        if (fillCopies(root)) due.add(key);
+        context.drawElementImage(root, 0, 0, canvas.width, canvas.height);
+      }
     } catch {
       context.reset();
       return;
     }
-    if ("paint" in draw) {
-      draw.paint(canvas, canvas.parentElement === draw.item);
-      return;
+    drawnAt.set(key, document.timeline.currentTime);
+    versions.set(key, ++serial);
+    if ("paint" in draw || draws.some(({ under }) => under === key)) {
+      const input = document.createElement("canvas");
+      input.width = canvas.width;
+      input.height = canvas.height;
+      input.getContext("2d")?.drawImage(canvas, 0, 0);
+      inputs.set(key, input);
+      if ("paint" in draw) {
+        draw.paint(canvas, input);
+        return;
+      }
     }
     renderer ??= createLutRenderer();
     const looked = renderer.draw(canvas, canvas.width, canvas.height, draw.lut);
     context.clearRect(0, 0, canvas.width, canvas.height);
     if (looked) context.drawImage(looked, 0, 0);
-    if (canvas.parentElement === draw.item) canvas.dataset.drawn = String(++serial);
+    canvas.dataset.drawn = String(serial);
   }
 
-  function watch(canvas: PaintedCanvas): void {
-    if (!watched.has(canvas)) {
-      watched.add(canvas);
-      canvas.addEventListener("paint", () => paint(canvas));
+  // The browser asks for a copy's paint again after a write to a canvas in
+  // it. One that holds the latest drawing is left alone, or that never ends.
+  function fillCopies(root: Element): boolean {
+    let wrote = false;
+    for (const copy of root.querySelectorAll<HTMLCanvasElement>("canvas[data-copy-of]")) {
+      const key = copy.dataset.copyOf ?? "";
+      const from = canvases.get(key);
+      const version = versions.get(key);
+      if (!from || version === undefined || filled.get(copy) === version) continue;
+      filled.set(copy, version);
+      copy.width = from.width;
+      copy.height = from.height;
+      copy.getContext("2d")?.drawImage(from, 0, 0);
+      wrote = true;
     }
-    canvas.requestPaint();
+    return wrote;
   }
 
-  // A copy of a lower LUT layer's element holds a copy of its canvas, which
-  // draws nothing until it is painted too.
   function mount(canvas: PaintedCanvas, root: HTMLElement): void {
     root.setAttribute("drawable", "");
     root.inert = true;
-    for (const drawn of [root, ...root.querySelectorAll("[drawable]")]) ownIds(drawn);
+    ownIds(root);
     canvas.replaceChildren(root);
-    for (const copy of root.querySelectorAll<PaintedCanvas>("canvas[data-backdrop]")) watch(copy);
+    canvas.requestPaint();
   }
 
   function fill(canvas: PaintedCanvas, draw: BackdropDraw): void {
     if ("scale" in draw) sized(canvas, draw.width, draw.height, draw.scale());
-    mount(canvas, draw.beneath());
-    watch(canvas);
+    due.add(draw.key);
+    if (draw.under !== undefined) {
+      reads.set(draw.key, new Set([draw.under]));
+      canvas.replaceChildren();
+      canvas.requestPaint();
+      return;
+    }
+    const root = draw.beneath();
+    const copies = root.querySelectorAll<HTMLElement>("canvas[data-copy-of]");
+    reads.set(draw.key, new Set(Array.from(copies, (copy) => copy.dataset.copyOf)));
+    mount(canvas, root);
   }
 
   function drawable(): PaintedCanvas {
@@ -190,6 +260,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     const canvas = drawable();
     canvas.className = "lut" in draw ? "canvas-lut" : "canvas-film-layer";
     canvas.dataset.backdrop = draw.key;
+    canvas.addEventListener("paint", () => asked(draw.key));
     return canvas;
   }
 
@@ -217,6 +288,8 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
       const root = element.firstElementChild;
       if (!context || !root) return;
       const { width, height } = element;
+      drawDue();
+      fillCopies(root);
       try {
         context.reset();
         context.drawElementImage(root, 0, 0, width, height);
@@ -232,7 +305,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
         full = { width, height };
         sized(element, width, height, Math.min(1, 512 / Math.max(width, height)));
         mount(element, root);
-        element.requestPaint();
+        samplers.add(element);
       },
       pixel(x, y) {
         const context = contextOf();
@@ -290,7 +363,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     draw(next) {
       cancelFrame();
       draws = next;
-      byKey = new Map(next.map((draw) => [draw.key, draw]));
+      for (const held of [due, drawnAt, reads, inputs, versions]) held.clear();
       const kept = new Map<string, PaintedCanvas>();
       for (const draw of next) {
         const held = canvases.get(draw.key);
@@ -305,7 +378,14 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
       else observer.disconnect();
       observer.takeRecords();
     },
-    needsCopy: (key) => draws.at(-1)?.key !== key && byKey.has(key),
+    redrawAbove(key) {
+      versions.set(key, ++serial);
+      for (const draw of draws) {
+        if (!reads.get(draw.key)?.has(key)) continue;
+        due.add(draw.key);
+        canvases.get(draw.key)?.requestPaint();
+      }
+    },
     rescale: () => fillAll(true),
     sampler,
     dispose() {

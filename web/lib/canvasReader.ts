@@ -178,18 +178,13 @@ export function createCanvasReader(source: CanvasReaderSource) {
     };
   }
 
-  // A backdrop's nested drawables are inputs. Sample its finished bitmap
-  // when the outer canvas signals a paint, never a half-built copy.
+  // What a backdrop's canvas holds is its input. Sample its finished bitmap
+  // when the canvas signals a paint, never a half-built copy.
   const changes = new MutationObserver((records) => {
     const visible = records.some(({ target, attributeName }) => {
       const item = target instanceof Element ? target : target.parentElement;
       const backdrop = item?.closest("canvas[data-backdrop]");
-      if (!backdrop) return true;
-      return (
-        target === backdrop &&
-        attributeName === "data-drawn" &&
-        !backdrop.parentElement?.closest("canvas[data-backdrop]")
-      );
+      return !backdrop || (target === backdrop && attributeName === "data-drawn");
     });
     if (visible) changed();
   });

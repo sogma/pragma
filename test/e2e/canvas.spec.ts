@@ -17,7 +17,7 @@ import {
   parseCanvasFile,
   TEXT_DEFAULTS,
 } from "../../src/protocol/canvasFile.ts";
-import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import { DEFAULT_FILM, FILM_EMULSIONS, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { canvasPinLayers, loadCanvasConfig } from "../../src/protocol/loadCanvasNode.ts";
@@ -706,6 +706,47 @@ test("takes edits from the sidebars while the stage loads, and keeps a value hal
   await expect(x).toHaveValue("37");
   await page.keyboard.press("Enter");
   await expect.poll(written).toContain('data-x="37"');
+});
+
+test("takes the loading picture off as a Film under another is dragged", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/films.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 40, 40));
+  const film = { kind: "adjustment", filter: "film", film: DEFAULT_FILM, opacity: 1 } as const;
+  const layers: CanvasLayer[] = [
+    { ...film, name: "Top" },
+    { ...film, name: "Low" },
+    { name: "Red", src: "red.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers }, canvasPath));
+  expect((await request.get(`${pictureUrl(canvasPath)}&copy=tile`)).ok()).toBe(true);
+  await page.goto("/");
+  await noteTabs(page);
+  const stills = Promise.withResolvers<void>();
+  await page.route("**/api/file/still?**", async (route) => {
+    await stills.promise;
+    await route.continue();
+  });
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const tile = stage.locator(".canvas-viewport .canvas-loading-tile");
+  try {
+    await openCanvas(page, canvasPath);
+    await expect(tile).toBeVisible();
+    const rows = await canvasPanels(page);
+    await rows.locator(".canvas-layer-name", { hasText: "Low" }).click();
+    const slider = page.locator("#inspector-controls .canvas-film").getByRole("slider", { name: "Grain amount" });
+    await expect(tile).toBeVisible();
+    await slider.hover();
+    await page.mouse.down();
+    await expect(tile).toHaveCount(0);
+    await expect(stage).toHaveClass(/is-loading/);
+    await page.mouse.up();
+  } finally {
+    stills.resolve();
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
 });
 
 test("hides the checker and early layers until an uncached canvas is ready", async ({ page, request }) => {
@@ -3671,6 +3712,167 @@ test("draws a LUT file's look alike in the editor and as its PNG, as far as the 
   expect((await fromDisk(page, path.join(root, ...canvasPath.split("/")), points))[0]).toEqual(WARM);
 });
 
+test("draws stacked Films and a LUT file as their PNG, whichever copy a picture lands in last, and as the lowest changes", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const width = 256;
+  const height = 192;
+  const light = await solid("#ffffff", width / 2, height);
+  const dark = await solid("#505050", width, height);
+  const lit = (side: number) =>
+    sharp(dark)
+      .composite([{ input: light, left: side, top: 0 }])
+      .png()
+      .toBuffer();
+  const pictures = { right: await lit(width / 2), left: await lit(0) };
+  await put(root, `${folder}/half.png`, await solid("#ffffff", 8, 8));
+  await put(
+    root,
+    `${folder}/swap.cube`,
+    cube(([r, g, b]) => [b, r, g]),
+  );
+  const look = { kind: "adjustment", opacity: 1 } as const;
+  const film = { ...look, filter: "film", film: { ...DEFAULT_FILM, grainOff: true } } as const;
+  // The mask leaves the second Film its lower half.
+  const mask = { src: "half.png", x: 0, y: height / 2, width, height: height / 2 };
+  for (const [name, picture] of Object.entries(pictures)) {
+    await put(root, `${folder}/${name}.png`, picture);
+    const layers: CanvasLayer[] = [
+      { ...film, name: "Top" },
+      { ...look, name: "Swap", filter: "lut", lut: "swap.cube" },
+      { ...film, name: "Masked", mask },
+      { ...film, name: "Low" },
+      { name: "Scene", src: `${name}.png`, x: 0, y: 0, opacity: 1 },
+    ];
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+  }
+  // Ten pixels each side of the light's edge, above the mask and in it.
+  const points = [48, 144].flatMap((y) => [118, 138].map((x) => [(x + 0.5) / width, (y + 0.5) / height] as const));
+  const pngs = {
+    right: await asPng(request, `${folder}/right.canvas.html`, points),
+    left: await asPng(request, `${folder}/left.canvas.html`, points),
+  };
+  await page.goto("/");
+  await noteTabs(page);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const seen = async () => sample(await box.screenshot(), points);
+  const far = (colors: readonly Rgb[], png: readonly Rgb[]) =>
+    colors.filter((color, index) => color.some((channel, at) => Math.abs(channel - png[index][at]) > 4));
+  for (const side of ["left", "right", "left", "right"] as const) {
+    await openCanvas(page, `${folder}/${side}.canvas.html`);
+    await expect
+      .poll(async () => far(await seen(), pngs[side]), { message: `${side}, opened`, timeout: 10_000 })
+      .toEqual([]);
+  }
+
+  // Each copy's picture swapped in place, all at once or a frame or two
+  // apart, as one that is slow to load lands.
+  const land = (picture: Buffer, last: "all" | "highest" | "lowest") =>
+    page.evaluate(
+      async ([url, last]) => {
+        const copied = [...document.querySelectorAll<HTMLImageElement>(".canvas-box canvas img")];
+        const stack = (img: HTMLImageElement) =>
+          Number(getComputedStyle(img.closest(".canvas-box > li") as Element).zIndex);
+        copied.sort((a, b) => (last === "lowest" ? stack(b) - stack(a) : stack(a) - stack(b)));
+        const landed = async (images: HTMLImageElement[]) => {
+          for (const img of images) img.src = url;
+          await Promise.all(images.map((img) => img.decode()));
+          for (let k = 0; k < 2; k++) await new Promise(requestAnimationFrame);
+        };
+        if (last === "all") await landed(copied);
+        else for (const img of copied) await landed([img]);
+        return copied.length;
+      },
+      [`data:image/png;base64,${picture.toString("base64")}`, last],
+    );
+  for (const last of ["all", "lowest", "highest"] as const) {
+    for (const side of ["left", "right"] as const) {
+      expect(await land(pictures[side], last)).toBeGreaterThan(1);
+      await expect
+        .poll(async () => far(await seen(), pngs[side]), { message: `${side}, the ${last} one last` })
+        .toEqual([]);
+    }
+  }
+
+  // Held at none, the lowest Film's halation shows through all above it.
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-name", { hasText: "Low" }).click();
+  const slider = page.locator("#inspector-controls .canvas-film").getByRole("slider", { name: "Halation amount" });
+  const track = await slider.boundingBox();
+  if (!track) throw new Error("No halation slider");
+  const text = fileText(root, `${folder}/right.canvas.html`);
+  const before = await text();
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + 1, track.y + track.height / 2, { steps: 4 });
+  await expect(slider).toHaveValue("0");
+  const held = await seen();
+  expect(await text()).toBe(before);
+  await page.mouse.up();
+  await expect.poll(text).toContain("halation(0 ");
+  const changed = await asPng(request, `${folder}/right.canvas.html`, points);
+  expect(far(changed, pngs.right)).not.toEqual([]);
+  expect(far(held, changed)).toEqual([]);
+  await expect.poll(async () => far(await seen(), changed)).toEqual([]);
+});
+
+test("shows each emulsion pointed at in turn, on a Film under another and on the one above", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const width = 256;
+  const height = 192;
+  const light = await solid("#ffffff", width / 2, height);
+  const scene = sharp(await solid("#505050", width, height)).composite([{ input: light, left: width / 2, top: 0 }]);
+  await put(root, `${folder}/scene.png`, await scene.png().toBuffer());
+  const film = { ...DEFAULT_FILM, grainOff: true };
+  const make = async (name: string, looks: { Top?: LayerFilm; Low?: LayerFilm } = {}) => {
+    const layers: CanvasLayer[] = [
+      { kind: "adjustment", name: "Top", filter: "film", film: looks.Top ?? film, opacity: 1 },
+      { kind: "adjustment", name: "Low", filter: "film", film: looks.Low ?? film, opacity: 1 },
+      { name: "Scene", src: "scene.png", x: 0, y: 0, opacity: 1 },
+    ];
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+    return canvasPath;
+  };
+  // In the dark, beside the light's edge.
+  const points = [100, 118].map((x) => [(x + 0.5) / width, 0.5] as const);
+  const far = (colors: readonly Rgb[], png: readonly Rgb[]) =>
+    colors.filter((color, index) => color.some((channel, at) => Math.abs(channel - png[index][at]) > 4));
+  const canvasPath = await make("saved");
+  const saved = await asPng(request, canvasPath, points);
+  await page.goto("/");
+  await noteTabs(page);
+  await openCanvas(page, canvasPath);
+  const seen = async () => sample(await page.locator(".editor-canvas .canvas-box").screenshot(), points);
+  await expect.poll(async () => far(await seen(), saved), { timeout: 10_000 }).toEqual([]);
+
+  const rows = await canvasPanels(page);
+  for (const layer of ["Low", "Top"] as const) {
+    await rows.locator(".canvas-layer-name", { hasText: layer }).click();
+    await page.locator("#inspector-controls .canvas-film-emulsion button").first().click();
+    for (const emulsion of ["fine", "fast", "silver"] as const) {
+      const { name, params } = FILM_EMULSIONS[emulsion];
+      const look = await make(`${layer}-${emulsion}`, { [layer]: { ...film, emulsion, ...params } });
+      const png = await asPng(request, look, points);
+      expect(far(png, saved)).not.toEqual([]);
+      await page.locator(".context-menu button", { hasText: name }).hover();
+      await expect.poll(async () => far(await seen(), png), { message: `${layer} as ${name}` }).toEqual([]);
+    }
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => far(await seen(), saved), { message: `${layer} as saved` }).toEqual([]);
+  }
+});
+
 test("keeps a LUT file's look on the layers beneath it as one is dragged", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;
@@ -4256,6 +4458,47 @@ test("samples a layer's own Levels after earlier adjustments, without the backgr
   const adjusted = [RED, [128, 0, 128] as const, RED, BLUE];
   expectNear(await sample(await page.locator(".editor-canvas .canvas-box").screenshot()), adjusted, "the editor");
   expectNear(await asPng(request, canvasPath), adjusted, "the PNG");
+});
+
+test("samples a group's own Levels after the look of a LUT file inside it", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/grouped.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#ff0000", CELL, CELL));
+  await put(
+    root,
+    `${folder}/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  const pair: CanvasLayer = {
+    kind: "group",
+    name: "Pair",
+    opacity: 1,
+    isolation: "isolate",
+    layers: [
+      { kind: "adjustment", name: "Invert", filter: "lut", lut: "invert.cube", opacity: 1 },
+      { name: "Red", src: "red.png", x: 0, y: 0, opacity: 1 },
+    ],
+  };
+  await put(root, canvasPath, newCanvasHtml({ width: CELL, height: CELL, layers: [pair] }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-name", { hasText: "Pair" }).click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Levels", exact: true }).click();
+  const editor = page.locator("#inspector-controls .canvas-levels");
+  await editor.getByRole("button", { name: "R", exact: true }).click();
+  // Red inverted holds no red at all.
+  await expect
+    .poll(() =>
+      editor
+        .locator(".canvas-levels-group > svg path")
+        .evaluate((path: SVGPathElement) => [0.5, 255.5].map((x) => path.isPointInFill(new DOMPoint(x, 90)))),
+    )
+    .toEqual([true, false]);
 });
 
 test("edits a Curves point live, drags it off the grid, undoes and resets a point or all channels", async ({

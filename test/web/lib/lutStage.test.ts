@@ -88,6 +88,216 @@ it("on zoom redraws from the first resized LUT, or from the bottom for a pending
   stage.dispose();
 });
 
+// A browser that draws HTML in a canvas, each canvas told in words: a picture
+// by its name, an adjustment by its name around all it read. A write to a
+// canvas in another's copy has the browser ask for that one again.
+function tellingBrowser() {
+  const drawn = new Map<HTMLCanvasElement, string>();
+  const asked = new Set<HTMLCanvasElement>();
+  const refused = new Set<HTMLCanvasElement>();
+  const draws = new Map<HTMLCanvasElement, number>();
+  const clock = { currentTime: 0 };
+  const told = (canvas: HTMLCanvasElement) => drawn.get(canvas) ?? "";
+  function write(canvas: HTMLCanvasElement, text: string) {
+    drawn.set(canvas, text);
+    const outer = canvas.parentElement?.closest("canvas");
+    if (outer) asked.add(outer);
+  }
+  const contextOf = (canvas: HTMLCanvasElement) => ({
+    reset: () => write(canvas, ""),
+    clearRect: () => write(canvas, ""),
+    drawImage: (from: HTMLCanvasElement) => write(canvas, `${told(canvas)} ${told(from)}`.trim()),
+    drawElementImage(root: Element) {
+      if (refused.delete(canvas)) throw new DOMException("No cached paint record for element.", "InvalidStateError");
+      const layers = Array.from(root.children, ({ firstChild }) =>
+        firstChild instanceof HTMLCanvasElement ? told(firstChild) : firstChild?.textContent,
+      );
+      write(canvas, layers.join(" "));
+    },
+  });
+  /** Its look in place of what `canvas` shows, or of `input`. */
+  function look(name: string, canvas: HTMLCanvasElement, input = canvas) {
+    draws.set(canvas, (draws.get(canvas) ?? 0) + 1);
+    return `${name}(${told(input)})`;
+  }
+
+  const undoDrawing = drawingBrowser(true);
+  const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint(): void };
+  prototype.requestPaint = function () {
+    asked.add(this);
+  };
+  // Setting a canvas's size clears it, the size it has included.
+  const resize = Object.getOwnPropertyDescriptor(prototype, "width")?.set;
+  vi.spyOn(prototype, "width", "set").mockImplementation(function (this: HTMLCanvasElement, width) {
+    resize?.call(this, width);
+    drawn.delete(this);
+  });
+  vi.spyOn(prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    return contextOf(this) as unknown as RenderingContext;
+  });
+  Object.defineProperty(document, "timeline", { value: clock, configurable: true });
+  vi.doMock("../../../web/lib/videoLut.ts", () => ({
+    createLutRenderer: () => ({
+      draw(canvas: HTMLCanvasElement) {
+        const looked = document.createElement("canvas");
+        drawn.set(looked, look("lut", canvas));
+        return looked;
+      },
+      dispose: () => undefined,
+    }),
+  }));
+  undo = () => {
+    undoDrawing();
+    vi.doUnmock("../../../web/lib/videoLut.ts");
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document, "timeline");
+  };
+  return {
+    ...{ told, write, look, asked, refused, draws },
+    /** Asks for each canvas that changed, in the order `rank` gives them. */
+    frame(rank: (canvas: HTMLCanvasElement) => number) {
+      clock.currentTime += 16;
+      const now = [...asked].sort((a, b) => rank(a) - rank(b));
+      asked.clear();
+      draws.clear();
+      for (const canvas of now) canvas.dispatchEvent(new Event("paint"));
+    },
+  };
+}
+
+describe("a stack of adjustments", () => {
+  // Lowest first. One right on another of its kind reads its pixels, and any
+  // other a copy: a masked one isn't all that lies there.
+  const STACKS = {
+    "three Films": ["low", "mid", "top"],
+    "a masked Film between two": ["low", "masked", "top"],
+    "a LUT between two Films": ["low", "lut", "top"],
+    "two LUTs under a Film": ["lut", "lut", "top"],
+    "two LUTs over a Film": ["low", "lut", "lut"],
+  };
+  const orders = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ];
+  const everyWay = Object.entries(STACKS).flatMap(([kind, names]) => orders.map((order) => ({ kind, names, order })));
+
+  async function stacked(names: readonly string[], order: readonly number[]) {
+    const browser = tellingBrowser();
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    const items = names.map(() => document.createElement("li"));
+    // All an adjustment reads: the photo, then each one below it.
+    function copy(below: number) {
+      const root = document.createElement("ol");
+      root.appendChild(document.createElement("li")).textContent = "photo";
+      for (let index = 0; index < below; index++) {
+        const canvas = root.appendChild(document.createElement("li")).appendChild(document.createElement("canvas"));
+        canvas.dataset.copyOf = String(index);
+      }
+      return root;
+    }
+    stage.draw(
+      names.map((name, index) => {
+        const lower = names[index - 1];
+        const alike = lower !== undefined && lower !== "masked" && (lower === "lut") === (name === "lut");
+        const base = {
+          ...{ key: String(index), item: items[index], width: 8, height: 8, beneath: () => copy(index) },
+          under: alike ? String(index - 1) : undefined,
+        };
+        if (name === "lut") return { ...base, lut: grayLut([1, 0, 0], 2) };
+        return {
+          ...{ ...base, scale: () => 1 },
+          paint: (output, input) => browser.write(output, browser.look(name, output, input)),
+        };
+      }),
+    );
+    const canvases = items.map((item) => item.firstElementChild as HTMLCanvasElement);
+    return {
+      ...{ ...browser, stage, copy, canvases },
+      frame: () => browser.frame((canvas) => order.indexOf(canvases.indexOf(canvas))),
+      shown: () => canvases.map(browser.told),
+      mostDraws: () => Math.max(0, ...browser.draws.values()),
+    };
+  }
+
+  // What each shows once it has read all that lies under it as drawn now.
+  function wanted(names: readonly string[], photo = "photo"): string[] {
+    const read = [photo];
+    for (const name of names) read.push(`${name}(${read.join(" ")})`);
+    return read.slice(1);
+  }
+
+  it.each(everyWay)("draws $kind whole in one frame, each once, the browser asking $order", async (way) => {
+    const { shown, frame, mostDraws, asked, stage } = await stacked(way.names, way.order);
+    // One that wrote in its copy is asked for again, and so is each over it.
+    for (const _ of way.names) {
+      frame();
+      expect(shown()).toEqual(wanted(way.names));
+      expect(mostDraws()).toBeLessThan(2);
+    }
+    expect(asked.size).toBe(0);
+    stage.dispose();
+  });
+
+  it.each(everyWay)("shows a picture that lands late in the copies of $kind, in turn $order", async (way) => {
+    const { shown, frame, canvases, asked, stage } = await stacked(way.names, [0, 1, 2]);
+    for (const _ of way.names) frame();
+    for (const index of way.order) {
+      const photo = canvases[index].querySelector("li");
+      if (!photo) continue;
+      photo.textContent = "late";
+      asked.add(canvases[index]);
+      frame();
+    }
+    expect(shown()).toEqual(wanted(way.names, "late"));
+    stage.dispose();
+  });
+
+  it.each(everyWay)("carries a change to the lowest of $kind up in one frame, asked $order", async (way) => {
+    const { shown, frame, canvases, mostDraws, draws, write, stage } = await stacked(way.names, way.order);
+    for (const _ of way.names) frame();
+    write(canvases[0], "changed(photo)");
+    stage.redrawAbove("0");
+    frame();
+    expect(shown()).toEqual(wanted(["changed", ...way.names.slice(1)]));
+    expect([mostDraws(), draws.has(canvases[0])]).toEqual([1, false]);
+    stage.dispose();
+  });
+
+  it("draws one the browser refused once it asks for that one", async () => {
+    const names = STACKS["a masked Film between two"];
+    const { shown, frame, canvases, refused, stage } = await stacked(names, [0, 1, 2]);
+    refused.add(canvases[2]);
+    frame();
+    expect(shown()).toEqual(wanted(names));
+    stage.dispose();
+  });
+
+  it("fills a sample of what lies under one with the adjustments there, as drawn and as each changes", async () => {
+    const names = STACKS["a masked Film between two"];
+    const { frame, canvases, copy, told, write, asked, stage } = await stacked(names, [0, 1, 2]);
+    const sampler = stage.sampler(vi.fn());
+    if (!sampler) throw new Error("No sampler");
+    document.body.append(sampler.element);
+    sampler.draw(copy(2), 8, 8);
+    // Asked for ahead of the stack itself.
+    sampler.element.dispatchEvent(new Event("paint"));
+    expect(told(sampler.element)).toBe(["photo", ...wanted(names).slice(0, 2)].join(" "));
+    for (const _ of [sampler, ...names]) frame();
+    expect(asked.size).toBe(0);
+    write(canvases[0], "changed(photo)");
+    stage.redrawAbove("0");
+    for (let k = 0; k < 2; k++) frame();
+    expect(told(sampler.element)).toBe(["photo", ...wanted(["changed", "masked"])].join(" "));
+    sampler.element.remove();
+    stage.dispose();
+  });
+});
+
 describe("sampling the input to an adjustment", () => {
   it("offers no sampler where a canvas cannot draw HTML", async () => {
     const { createLutStage } = await import("../../../web/lib/lutStage.ts");
