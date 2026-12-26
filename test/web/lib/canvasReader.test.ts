@@ -59,6 +59,43 @@ function setup({ reads = true } = {}) {
 }
 
 describe("a canvas's pixels", () => {
+  it("captures the next complete copy, ignoring an earlier paint still in flight", async () => {
+    const { reader, capture, element, change, paint } = setup();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const stop = reader.onSample(vi.fn());
+    vi.advanceTimersByTime(0);
+    paint(element);
+    await change();
+    vi.advanceTimersByTime(100);
+    const keep = vi.fn();
+    capture(keep);
+    stop();
+    paint(element);
+    expect(keep).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    paint(element);
+    expect(keep).toHaveBeenCalledExactlyOnceWith(expect.any(HTMLCanvasElement));
+    expect(keep.mock.calls[0][0]).not.toBe(element);
+    expect(element.isConnected).toBe(false);
+  });
+
+  it("releases the sampler on cancellation or if the browser never paints", () => {
+    const { capture, element, paint } = setup();
+    const keep = vi.fn();
+    const cancel = capture(keep);
+    vi.advanceTimersByTime(0);
+    expect(element.isConnected).toBe(true);
+    cancel();
+    expect(element.isConnected).toBe(false);
+    capture(keep);
+    vi.runAllTimers();
+    paint(element);
+    expect(keep).not.toHaveBeenCalled();
+    expect(element.isConnected).toBe(false);
+  });
+
   it("keeps a snapshot for Navigator and reads it only once when a scope needs it", () => {
     const { reader, element, paint } = setup();
     const data = new Uint8ClampedArray([20, 40, 60, 255]);

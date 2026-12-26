@@ -1,19 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCanvasLoading, LET_GO_AFTER_MS, loadingTile } from "../../../web/lib/canvasLoading.ts";
+import type { CanvasFileResponse } from "../../../src/protocol/api.ts";
+import { createCanvasLoading, LET_GO_AFTER_MS } from "../../../web/lib/canvasLoading.ts";
+
+const file: CanvasFileResponse = {
+  kind: "canvas",
+  path: "poster.canvas.html",
+  content: "",
+  revision: "one",
+  images: {},
+  fonts: {},
+  luts: {},
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function setup() {
   const stage = document.createElement("div");
   const tools = document.createElement("div");
   const ended = vi.fn();
-  const loading = createCanvasLoading({ stage, tools, ended });
+  const cancel = vi.fn();
+  const capture = vi.fn((_keep: (image: HTMLCanvasElement) => void) => cancel);
+  const loading = createCanvasLoading({ stage, tools, ended, capture });
   const side = document.createElement("div");
   stage.append(side, loading.cover);
   const looks = () => ({
@@ -22,42 +36,128 @@ function setup() {
     busy: stage.hasAttribute("aria-busy"),
     spinner: loading.cover.querySelector(".spinner") !== null,
   });
-  return { loading, ended, looks, stage, side };
+  function showTile(picture: Promise<void>, opened = file) {
+    const tile = loading.tile(side, opened, "/tile");
+    loading.begin(() => [picture], tile);
+    tile.image.dispatchEvent(new Event("load"));
+    vi.advanceTimersToNextFrame();
+    const preview = side.nextElementSibling as HTMLElement;
+    expect(preview.contains(tile.image)).toBe(true);
+    expect(tile.image.nextElementSibling?.className).toBe("picture-soft");
+    return preview;
+  }
+  return { loading, ended, looks, stage, side, showTile, capture, cancel };
 }
 
 const FREE = { held: false, muted: false, busy: false, spinner: false };
 const never = new Promise<void>(() => undefined);
 
 describe("a canvas held while it loads", () => {
-  it("never waits for its tile or shows one arriving after its layers", async () => {
+  it("skips a tile when the layers are ready before the first paint", async () => {
     const { loading, side, stage } = setup();
-    const tile = loadingTile(side, "/tile");
+    const tile = loading.tile(side, file, "/tile");
     const ready = Promise.resolve();
     loading.begin(() => [ready], tile);
+    tile.image.dispatchEvent(new Event("load"));
     await vi.advanceTimersByTimeAsync(0);
     expect(loading.active()).toBe(false);
     tile.image.dispatchEvent(new Event("load"));
-    expect(stage.querySelector(".canvas-loading-tile, .picture-soft")).toBeNull();
+    vi.advanceTimersToNextFrame();
+    expect(stage.querySelector(".canvas-loading-preview")).toBeNull();
+  });
+
+  it("reuses the tile synchronously only for the same file and linked assets", () => {
+    const { loading, side, showTile } = setup();
+    const image = showTile(never).querySelector("img");
+    loading.end();
+    loading.begin(() => [never], loading.tile(side, file, "/tile"));
+    expect(side.nextElementSibling?.querySelector("img")).toBe(image);
+    loading.end();
+    const linked = { path: "linked", version: "two" };
+    for (const change of [
+      { path: "other.canvas.html" },
+      { revision: "two" },
+      { images: { mask: linked } },
+      { fonts: { face: linked } },
+      { luts: { look: linked } },
+    ]) {
+      showTile(never);
+      loading.end();
+      const next = loading.tile(side, { ...file, ...change }, "/tile");
+      loading.begin(() => [never], next);
+      expect(side.nextElementSibling).toBe(loading.cover);
+      loading.end();
+    }
+  });
+
+  it("keeps a finished stage sample on a cache miss and drops it when libraries change", async () => {
+    const { loading, side, capture } = setup();
+    const ready = Promise.resolve();
+    loading.begin(() => [ready], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(0);
+    const bitmap = document.createElement("canvas");
+    capture.mock.calls[0][0](bitmap);
+    loading.begin(() => [never], loading.tile(side, file, "/tile"));
+    expect(side.nextElementSibling?.contains(bitmap)).toBe(true);
+    loading.clearPreviews();
+    expect(loading.tile(side, file, "/tile").image).not.toBe(bitmap);
+  });
+
+  it("never keeps an incomplete stage or a sample from another canvas", async () => {
+    const { loading, side, capture, cancel } = setup();
+    const broken = Promise.reject(new Error("image failed"));
+    loading.begin(() => [broken], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).not.toHaveBeenCalled();
+    const ready = Promise.resolve();
+    loading.begin(() => [ready], loading.tile(side, file, "/tile"));
+    await vi.advanceTimersByTimeAsync(0);
+    loading.begin(() => [never]);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the stage take edits during the fade and leaves the next preview alone", async () => {
+    const { loading, side, showTile } = setup();
+    const picture = Promise.withResolvers<void>();
+    const preview = showTile(picture.promise);
+    const fade = Promise.withResolvers<Animation>();
+    const animation = { finished: fade.promise } as Animation;
+    preview.animate = () => animation;
+    picture.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loading.active()).toBe(false);
+    expect(side.nextElementSibling).toBe(preview);
+
+    const second = showTile(never);
+    expect(preview.parentElement).toBeNull();
+    fade.resolve(animation);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(side.nextElementSibling).toBe(second);
+  });
+
+  it("reveals the layers immediately with reduced motion", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const { showTile } = setup();
+    const picture = Promise.withResolvers<void>();
+    const preview = showTile(picture.promise);
+    preview.animate = vi.fn();
+    picture.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preview.animate).not.toHaveBeenCalled();
+    expect(preview.parentElement).toBeNull();
   });
 
   it("drops the tile and its blur on a switch, a change under review or a timeout", async () => {
-    const { loading, side, stage } = setup();
-    const open = () => {
-      const tile = loadingTile(side, "/tile");
-      loading.begin(() => [never], tile);
-      tile.image.dispatchEvent(new Event("load"));
-      expect(side.nextElementSibling).toBe(tile.image);
-      expect(tile.image.nextElementSibling?.className).toBe("picture-soft");
-    };
-    const cleared = () => expect(stage.querySelector(".canvas-loading-tile, .picture-soft")).toBeNull();
-    open();
+    const { loading, stage, showTile } = setup();
+    const cleared = () => expect(stage.querySelector(".canvas-loading-preview")).toBeNull();
+    showTile(never);
     loading.begin(() => [never]);
     cleared();
-    open();
+    showTile(never);
     loading.dropTile();
     cleared();
     expect(loading.active()).toBe(true);
-    open();
+    showTile(never);
     await vi.advanceTimersByTimeAsync(LET_GO_AFTER_MS);
     cleared();
     expect(loading.active()).toBe(false);

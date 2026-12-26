@@ -597,7 +597,7 @@ test("updates an open gallery's tile when an image the canvas links is replaced 
   expectNear(await sample(await redrawn.body()), [RED, [255, 128, 128], RED, BLUE], "the new tile");
 });
 
-test("opens on a softened cached tile until the live layers can take an edit", async ({ page, request }) => {
+test("fades the softened cached tile over the live layers once they are ready", async ({ page, request }) => {
   const { canvasPath } = await made(request);
   expect((await request.get(`${pictureUrl(canvasPath)}&copy=tile`)).ok()).toBe(true);
   await page.goto("/");
@@ -608,24 +608,61 @@ test("opens on a softened cached tile until the live layers can take an edit", a
     if (pathname === "/api/canvas/picture" && searchParams.get("path") === canvasPath)
       pictures.push([searchParams.get("copy"), searchParams.get("held")]);
   });
+  const thumbnail = Promise.withResolvers<void>();
+  await page.route("**/api/canvas/picture?**held=current**", async (route) => {
+    await thumbnail.promise;
+    await route.continue();
+  });
   const stills = Promise.withResolvers<void>();
   await page.route("**/api/file/still?**", async (route) => {
     await stills.promise;
     await route.continue();
   });
   const stage = page.locator(".editor-canvas .canvas-stage");
-  const tile = stage.locator(".canvas-viewport .canvas-loading-tile");
+  const preview = stage.locator(".canvas-viewport .canvas-loading-preview");
+  const checker = stage.locator(".canvas-viewport > .canvas-checker");
+  const tile = preview.locator(".canvas-loading-tile");
+  const layers = stage.locator(".canvas-side");
   try {
     await openCanvas(page, canvasPath);
+    await expect(stage).toHaveAttribute("aria-busy", "true");
+    await expect(checker).toBeHidden();
+    await expect(tile).toHaveCount(0);
+    thumbnail.resolve();
     await expect(tile).toBeVisible();
     await expect(stage).toHaveClass(/is-loading/);
-    await expect(stage.locator(".picture-soft")).toHaveCSS("backdrop-filter", /blur\(/);
+    await expect(checker).toBeHidden();
+    await expect(preview.locator(".canvas-checker")).toBeVisible();
+    await expect(preview.locator(".picture-soft")).toHaveCSS("backdrop-filter", /blur\(/);
+    await expect(layers).toHaveCSS("opacity", "0");
+    // Pause at the handoff so a slow test runner can't miss the fade.
+    await stage.evaluate((stage) => {
+      const ready = new MutationObserver(() => {
+        if (stage.classList.contains("is-loading")) return;
+        ready.disconnect();
+        for (const fade of stage.querySelector(".canvas-loading-preview")?.getAnimations() ?? []) fade.pause();
+      });
+      ready.observe(stage, { attributes: true, attributeFilter: ["class"] });
+    });
   } finally {
+    thumbnail.resolve();
     stills.resolve();
   }
   await expect(stage).not.toHaveClass(/is-loading/);
-  await expect(tile).toHaveCount(0);
-  await expect(stage.locator(".picture-soft")).toHaveCount(0);
+  await expect(checker).toBeVisible();
+  await expect(layers).toHaveCSS("opacity", "1");
+  await expect(tile).toBeVisible();
+  const halfway = await preview.evaluate((preview) => {
+    const [fade] = preview.getAnimations();
+    fade.currentTime = 100;
+    const opacity = Number(getComputedStyle(preview).opacity);
+    fade.finish();
+    return { opacity, duration: fade.effect?.getTiming().duration };
+  });
+  expect(halfway.duration).toBe(200);
+  expect(halfway.opacity).toBeGreaterThan(0);
+  expect(halfway.opacity).toBeLessThan(1);
+  await expect(preview).toHaveCount(0);
   expect(pictures).toEqual([["tile", "current"]]);
   await stage.focus();
   await page.keyboard.press("Delete");
@@ -671,10 +708,7 @@ test("takes edits from the sidebars while the stage loads, and keeps a value hal
   await expect.poll(written).toContain('data-x="37"');
 });
 
-test("brings in the pictures that are quick no brighter than the cover over them while a slow one loads", async ({
-  page,
-  request,
-}) => {
+test("hides the checker and early layers until an uncached canvas is ready", async ({ page, request }) => {
   const { canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
@@ -684,30 +718,72 @@ test("brings in the pictures that are quick no brighter than the cover over them
     await route.continue();
   });
   const stage = page.locator(".editor-canvas .canvas-stage");
-  // Each frame of the wait: how far the layers are in, and the cover.
-  await page.evaluate(() => {
-    const frames: [number, number][] = [];
-    (window as unknown as { frames: typeof frames }).frames = frames;
-    const opacity = (selector: string) => Number(getComputedStyle(document.querySelector(selector) as Element).opacity);
+  // A flash before the first picture arrives is easy to miss after opening.
+  const opening = await page.evaluateHandle(() => {
+    const seen = { loading: false, checker: false, layers: false };
+    const visible = (selector: string) => {
+      const node = document.querySelector(selector);
+      return (
+        !!node?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+        node.getBoundingClientRect().width > 0
+      );
+    };
     const look = () => {
-      if (document.querySelector(".canvas-stage.is-loading"))
-        frames.push([opacity(".canvas-stage .canvas-side"), opacity(".canvas-stage > .canvas-loading")]);
+      if (document.querySelector(".canvas-stage.is-loading")) seen.loading = true;
+      else if (seen.loading) return;
+      seen.checker ||= visible(".canvas-viewport > .canvas-checker");
+      seen.layers ||= visible(".canvas-stage .canvas-side");
       requestAnimationFrame(look);
     };
     look();
+    return seen;
   });
   try {
     await openCanvas(page, canvasPath);
+    await loaded(page, '.canvas-side img[src*="dot.png"]');
     await expect(stage.locator(".canvas-loading")).toHaveCSS("opacity", "1");
     await expect(stage).toHaveClass(/is-loading/);
-    const frames = await page.evaluate(() => (window as unknown as { frames: [number, number][] }).frames);
-    expect(frames.at(-1)).toEqual([1, 1]);
-    expect(frames.filter(([layers, cover]) => layers > cover + 0.01)).toEqual([]);
+    await expect(stage.locator(".canvas-loading-preview")).toHaveCount(0);
   } finally {
     slow.resolve();
   }
   await expect(stage).not.toHaveClass(/is-loading/);
+  expect(await opening.jsonValue()).toEqual({ loading: true, checker: false, layers: false });
+  await expect(stage.locator(".canvas-viewport > .canvas-checker")).toBeVisible();
   await expect(stage.locator(".canvas-side")).toHaveCSS("opacity", "1");
+});
+
+test("returns to an uncached canvas tab on its last complete picture", async ({ page, request }) => {
+  const { canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath), DRAWN, "the first open");
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(stage).toHaveCount(0);
+
+  // A picture in the browser cache can decode before a second request.
+  const release = await page.evaluateHandle(() => {
+    const gate = Promise.withResolvers<void>();
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function () {
+      if (this.src.includes("side.jpg")) await gate.promise;
+      return decode.call(this);
+    };
+    return gate.resolve;
+  });
+  try {
+    await page.locator(".editor-tab.active .editor-tab-close").click();
+    const preview = stage.locator("canvas.canvas-loading-tile");
+    await expect(preview).toBeVisible();
+    await expect(stage).toHaveClass(/is-loading/);
+    const png = await preview.evaluate((bitmap: HTMLCanvasElement) => bitmap.toDataURL().split(",")[1]);
+    expectNear(await sample(Buffer.from(png, "base64")), DRAWN, "the previous picture");
+  } finally {
+    await release.evaluate((resolve) => resolve());
+  }
+  await expect(stage).not.toHaveClass(/is-loading/);
+  await expect(stage.locator(".canvas-loading-preview")).toHaveCount(0);
 });
 
 test("requests a hidden group's text outlines only when the group is shown", async ({ page, request }) => {

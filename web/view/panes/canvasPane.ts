@@ -131,7 +131,7 @@ import {
   showsAlone,
 } from "../../core/canvasLayerTree.ts";
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
-import { onLibraryRows } from "../../core/libraries.ts";
+import { libraryIds, libraryRowOf, onLibraryRows } from "../../core/libraries.ts";
 import {
   carriesDesktopFiles,
   desktopFiles,
@@ -215,7 +215,7 @@ import {
   sayLine,
 } from "../../lib/canvasLine.ts";
 import { createLineFields, createLineHandles } from "../../lib/canvasLineFields.ts";
-import { createCanvasLoading, loadingTile, pictureReady } from "../../lib/canvasLoading.ts";
+import { createCanvasLoading, pictureReady } from "../../lib/canvasLoading.ts";
 import { createMaskFields, type MaskFields, maskChain, maskThumb } from "../../lib/canvasMaskControls.ts";
 import { createMaskTint } from "../../lib/canvasMaskDrawing.ts";
 import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
@@ -1170,6 +1170,7 @@ export function createCanvasPane(
   const sheet = el("style");
   const stage = el("div", "canvas-stage");
   const viewport = el("div", "canvas-viewport");
+  viewport.hidden = true;
   // The checker lies behind the canvas, not on it: the canvas's own
   // background is part of what an adjustment filters.
   const checker = el("div", "canvas-checker");
@@ -1327,6 +1328,12 @@ export function createCanvasPane(
   const loading = createCanvasLoading({
     stage,
     tools: toolColumn.element,
+    capture(keep) {
+      const opened = layers;
+      return reading.capture((image) => {
+        if (staged === opened && layers === opened && !editing && !dragging && !standIn && !split) keep(image);
+      });
+    },
     ended() {
       drawRing();
       settleLanded();
@@ -2049,6 +2056,7 @@ export function createCanvasPane(
     staged = tree;
     const { width, height } = canvasSize();
     const infinite = isInfinite();
+    viewport.hidden = !parsed;
     checker.hidden = infinite;
     placeGuides(width, height);
     element.classList.toggle("dot-grid", infinite);
@@ -4214,7 +4222,22 @@ export function createCanvasPane(
     );
   }
   let drawnEditable = false;
+  // A library id can point to a different folder. Simply opening the
+  // Libraries panel also refreshes the list and must leave a preview up.
+  const libraryFolders = () =>
+    JSON.stringify(
+      libraryIds()
+        .sort()
+        .map((id) => {
+          const row = libraryRowOf(id);
+          return [id, row?.path, row?.missing];
+        }),
+    );
+  let folders = libraryFolders();
   const offLibraries = onLibraryRows(() => {
+    const next = libraryFolders();
+    if (next !== folders) loading.clearPreviews();
+    folders = next;
     if (!parsed || canEdit() === drawnEditable) return;
     draw();
     showProperties();
@@ -8493,7 +8516,7 @@ export function createCanvasPane(
     }
     const tile =
       opened && queued === undefined && read?.source && !read.readOnly && layers.length
-        ? loadingTile(edited.clip, cachedCanvasTileUrl(file.path, file.revision))
+        ? loading.tile(edited.clip, file, cachedCanvasTileUrl(file.path, file.revision))
         : undefined;
     draw();
     drawLinks(true);
@@ -8807,6 +8830,7 @@ export function createCanvasPane(
       clearPictures();
       edited.pictures.clear();
       loading.end();
+      loading.clearPreviews();
       proposals.dispose();
       offToolsColumn();
       toolColumn.dispose();

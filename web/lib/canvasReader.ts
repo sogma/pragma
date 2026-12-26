@@ -109,6 +109,7 @@ export function createCanvasReader(source: CanvasReaderSource) {
   let area: CanvasArea = { x: 0, y: 0, width: 0, height: 0 };
   let timer = 0;
   let readAt = Number.NEGATIVE_INFINITY;
+  let reads = 0;
   let painting = false;
   let stale = false;
   const reading = () => samples.size + colors.size > 0;
@@ -129,6 +130,7 @@ export function createCanvasReader(source: CanvasReaderSource) {
     stale = false;
     const copy = source.copy();
     if (!sampler || !copy) return;
+    reads++;
     readAt = performance.now();
     painting = true;
     area = copy.area;
@@ -346,6 +348,24 @@ export function createCanvasReader(source: CanvasReaderSource) {
 
   return {
     reader,
+    // A listener can hear the previous picture immediately, or a copy
+    // started while the stage was loading. Wait for a fresh, settled paint.
+    capture(keep: (image: HTMLCanvasElement) => void): () => void {
+      if (!sampler) return () => {};
+      const before = reads;
+      const stop = reader.onSample(({ bitmap }) => {
+        if (reads === before || stale) return;
+        cancel();
+        if (bitmap) keep(bitmap);
+      });
+      const expiry = window.setTimeout(cancel, PAINT_WAIT_MS);
+      function cancel() {
+        window.clearTimeout(expiry);
+        stop();
+      }
+      changed();
+      return cancel;
+    },
     /** The stage panned, zoomed or was resized. */
     moved: tellView,
     /** Another canvas opened, or none: its points are no longer places on it. */

@@ -9,7 +9,6 @@
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--bg-primary) 60%, transparent);
   color: var(--text-secondary);
   transition:
     opacity 150ms ease,
@@ -29,22 +28,18 @@
   cursor: progress;
 }
 
-/* What is in before the cover shows waits, then comes in with it at its
-   pace. Drawn at once, it would stand at full strength and then wash out. */
-.canvas-stage.is-loading:not([aria-busy]) .canvas-side {
+/* Hide the artwork and its checker together from the first frame. The
+   preview has its own checker, visible only once the picture arrives. */
+.canvas-stage.is-loading .canvas-viewport > .canvas-checker {
+  visibility: hidden;
+}
+
+.canvas-stage.is-loading .canvas-side {
   opacity: 0;
 }
 
-.canvas-stage.is-loading[aria-busy] .canvas-side {
-  transition: opacity 150ms ease;
-}
-
-/* Keep the live layers measurable, but out of the tile's transparent areas. */
-.canvas-viewport:has(> .canvas-loading-tile) > .canvas-side {
-  opacity: 0;
-}
-
-.canvas-viewport > :is(.canvas-loading-tile, .picture-soft) {
+.canvas-loading-preview,
+.canvas-loading-preview > :is(.canvas-loading-tile, .picture-soft) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -52,12 +47,23 @@
   pointer-events: none;
 }
 
-.canvas-viewport > .picture-soft {
-  --picture-scale: var(--canvas-zoom);
+/* Fade the tile with its own backing so translucent pixels don't darken
+   where they overlap the same pixels on the live canvas. */
+.canvas-loading-preview {
+  background-color: var(--bg-primary);
 }
 
-.canvas-stage:has(.picture-soft) > .canvas-loading {
-  background: transparent;
+/* Keep the blur in screen pixels. At a zoom below one, Chromium can
+   mirror part of a scaled backdrop into the middle of the picture. */
+.canvas-loading-preview > .picture-soft {
+  width: calc(100% * var(--canvas-zoom));
+  height: calc(100% * var(--canvas-zoom));
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--canvas-zoom)));
+}
+
+.dot-grid .canvas-loading-preview > .canvas-checker {
+  display: none;
 }
 
 /* Handles over a picture that isn't there would offer an edit it can't take. */

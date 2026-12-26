@@ -3,13 +3,16 @@
 // layers and the settings, in the sidebars, take edits throughout.
 //
 // Held from the first moment, it is muted only once the wait shows. Most
-// canvases are in within a few frames, where a mute would be a flicker. Until
-// one or the other, the stage draws no layer (web/styles/canvas-loading.css).
-import { buildSpinner } from "./dom.ts";
-import { sharpenPicture, softenPicture } from "./focusIn.ts";
+// canvases are in within a few frames, where a mute would be a flicker.
+import type { CanvasFileResponse } from "../../src/protocol/api.ts";
+import { buildSpinner, el } from "./dom.ts";
+import { softenPicture } from "./focusIn.ts";
+import { canAnimate } from "./pictureZoom.ts";
 
 const MUTE_AFTER_MS = 150;
 const SPIN_AFTER_MS = 1000;
+// Both the server tile and the stage sample fit in 512 by 512 pixels.
+const PREVIEW_LIMIT = 8;
 /** A file that never answers must not keep the canvas from its user. */
 export const LET_GO_AFTER_MS = 10_000;
 
@@ -17,6 +20,8 @@ export interface CanvasLoading {
   /** Lies over the stage, so a press lands on no layer and still pans. */
   readonly cover: HTMLElement;
   active(): boolean;
+  tile(side: HTMLElement, file: CanvasFileResponse, url: string): LoadingTile;
+  clearPreviews(): void;
   /** Holds the canvas till each of `arrivals` has settled, and those that
    * joined them meanwhile. One that fails counts as in. */
   begin(arrivals: () => readonly Promise<unknown>[], tile?: LoadingTile): void;
@@ -24,52 +29,96 @@ export interface CanvasLoading {
   end(): void;
 }
 
+type Picture = HTMLImageElement | HTMLCanvasElement;
+
 interface LoadingTile {
   side: HTMLElement;
-  image: HTMLImageElement;
-}
-
-// Start before the stage requests its layers. A folder of large images
-// can otherwise fill every connection ahead of the small copy.
-export function loadingTile(side: HTMLElement, url: string): LoadingTile {
-  const image = document.createElement("img");
-  image.className = "canvas-loading-tile";
-  image.alt = "";
-  image.fetchPriority = "high";
-  image.src = url;
-  return { side, image };
+  image: Picture;
+  remember?(picture: Picture): void;
 }
 
 export interface CanvasLoadingParts {
   stage: HTMLElement;
   /** The column of tools that edit on the stage. */
   tools: HTMLElement;
+  capture(keep: (image: HTMLCanvasElement) => void): () => void;
   ended(): void;
 }
 
-export function createCanvasLoading({ stage, tools, ended }: CanvasLoadingParts): CanvasLoading {
+export function createCanvasLoading({ stage, tools, capture, ended }: CanvasLoadingParts): CanvasLoading {
   const cover = document.createElement("div");
   cover.className = "canvas-loading";
   tools.classList.add("canvas-loading-tools");
   let hold: { timers: number[] } | undefined;
-  let tile: HTMLImageElement | undefined;
-  let soft: HTMLElement | undefined;
+  const previews = new Map<string, { version: string; picture: Picture }>();
+  let tile: LoadingTile | undefined;
+  let preview: HTMLElement | undefined;
+  let cancelCapture: (() => void) | undefined;
 
-  // A late or missing tile costs no time. A new input also takes away
-  // any blur still lifting from the last one.
-  function dropTile(sharpen = false): void {
-    if (tile) {
-      tile.onload = null;
-      tile.remove();
-      tile.removeAttribute("src");
-      tile = undefined;
+  // The file can be unchanged while a linked image, mask, font or LUT was
+  // replaced or became inaccessible. Only reuse after a fresh file read.
+  function tileFor(
+    side: HTMLElement,
+    { path, revision, images, fonts, luts }: CanvasFileResponse,
+    url: string,
+  ): LoadingTile {
+    const version = JSON.stringify([revision, images, fonts, luts]);
+    const held = previews.get(path);
+    previews.delete(path);
+    if (held?.version === version) {
+      previews.set(path, held);
+      return { side, image: held.picture };
     }
-    if (!soft) return;
-    if (sharpen) sharpenPicture(soft);
-    else {
-      soft.remove();
-      soft = undefined;
-    }
+    // Start ahead of the layers, before large images fill every connection.
+    const image = el("img");
+    image.alt = "";
+    image.fetchPriority = "high";
+    image.src = url;
+    return {
+      side,
+      image,
+      remember(picture) {
+        previews.set(path, { version, picture });
+        if (previews.size > PREVIEW_LIMIT) previews.delete(previews.keys().next().value as string);
+      },
+    };
+  }
+
+  function dropTile(): void {
+    cancelCapture?.();
+    cancelCapture = undefined;
+    if (!tile) return;
+    const { image } = tile;
+    image.onload = null;
+    image.remove();
+    if (!preview && tile.remember) image.removeAttribute("src");
+    preview?.remove();
+    tile = undefined;
+    preview = undefined;
+  }
+
+  function showTile(next: LoadingTile): void {
+    const { image, side } = next;
+    tile = next;
+    const show = () => {
+      if (tile !== next) return;
+      image.onload = null;
+      image.className = "canvas-loading-tile";
+      preview = el("div", "canvas-loading-preview");
+      preview.append(el("div", "canvas-checker"), image, softenPicture());
+      side.after(preview);
+      next.remember?.(image);
+    };
+    if (!next.remember) show();
+    else image.onload = () => requestAnimationFrame(show);
+  }
+
+  function fadeTile(fading: HTMLElement): void {
+    const run = fading.animate({ opacity: [1, 0] }, { duration: 200, easing: "ease-out" });
+    const remove = () => {
+      if (preview === fading) dropTile();
+    };
+    void run.finished.then(remove, remove);
   }
 
   function mute(on: boolean): void {
@@ -83,8 +132,9 @@ export function createCanvasLoading({ stage, tools, ended }: CanvasLoadingParts)
     tools.inert = on;
   }
 
-  function end(sharpen = false): void {
-    dropTile(sharpen);
+  function end(fade = false): void {
+    if (fade && preview && canAnimate(preview)) fadeTile(preview);
+    else dropTile();
     if (!hold) return;
     for (const timer of hold.timers) window.clearTimeout(timer);
     hold = undefined;
@@ -97,13 +147,18 @@ export function createCanvasLoading({ stage, tools, ended }: CanvasLoadingParts)
   return {
     cover,
     active: () => hold !== undefined,
-    begin(arrivals, preview) {
+    tile: tileFor,
+    clearPreviews() {
+      dropTile();
+      previews.clear();
+    },
+    begin(arrivals, cached) {
       end();
       const seen = new Set<Promise<unknown>>();
       const waiting = () => arrivals().filter((each) => !seen.has(each));
       let waits = waiting();
       if (!waits.length) {
-        preview?.image.removeAttribute("src");
+        if (cached?.remember) cached.image.removeAttribute("src");
         return;
       }
       const mine = {
@@ -115,23 +170,25 @@ export function createCanvasLoading({ stage, tools, ended }: CanvasLoadingParts)
       };
       hold = mine;
       show(true);
-      if (preview) {
-        const { image, side } = preview;
-        tile = image;
-        image.onload = () => {
-          if (tile !== image) return;
-          soft = softenPicture();
-          side.after(image, soft);
-        };
+      let painted = false;
+      if (cached) {
+        showTile(cached);
+        requestAnimationFrame(() => {
+          painted = true;
+        });
       }
       void (async () => {
+        let failed = false;
         while (waits.length) {
           for (const each of waits) seen.add(each);
-          await Promise.allSettled(waits);
+          const results = await Promise.allSettled(waits);
+          if (results.some(({ status }) => status === "rejected")) failed = true;
           if (hold !== mine) return;
           waits = waiting();
         }
-        end(true);
+        const remember = !failed && !preview && tile?.remember;
+        end(painted);
+        if (remember) cancelCapture = capture(remember);
       })();
     },
     dropTile,
