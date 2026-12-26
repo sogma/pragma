@@ -1,16 +1,19 @@
 // Installs the npm package's tarball under a scratch prefix and runs it as a
-// user would: --version, init, then start, the app and a route. Everything it
-// writes, Pragma's config included, stays in a temporary folder.
+// user would: --version, init, then start, the app, a route and a canvas's
+// picture. Everything it writes, Pragma's config included, stays in a
+// temporary folder.
 //
 //   node scripts/smoke-npm.mjs dist/sogma-pragma-<version>.tgz
 
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { newCanvasHtml } from "../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM } from "../src/protocol/canvasFilm.ts";
 
 const NAME = "@sogma/pragma";
 const windows = process.platform === "win32";
@@ -130,6 +133,17 @@ try {
   check(templates.ok, `GET /api/templates answered ${templates.status}.`);
   check((await templates.json()).templates.length > 0, "GET /api/templates listed none of Pragma's own templates.");
 
+  // Large enough for Film to be drawn on threads, whose code is a file of its
+  // own in the package. Without that file the picture fails.
+  const canvas = "film.canvas.html";
+  const layers = [
+    { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },
+    { kind: "solid", name: "Sky", color: "#8090a0", opacity: 1 },
+  ];
+  writeFileSync(path.join(space, canvas), newCanvasHtml({ width: 1600, height: 1000, layers }, canvas));
+  const picture = await fetch(`${base}/api/canvas/picture?path=${canvas}`);
+  if (!picture.ok) throw new Error(`A canvas with Film answered ${picture.status}: ${await picture.text()}`);
+
   for (const file of [...READ_LATER, ...NOTICES])
     check(existsSync(path.join(installed, file)), `The package has no ${file}.`);
 
@@ -153,7 +167,9 @@ try {
       `The package's Flow conformance vectors lack ${file}, which their index lists.`,
     );
 
-  console.log(`${NAME}@${version} installs, reports its version, makes a space, serves the app and its routes.`);
+  console.log(
+    `${NAME}@${version} installs, reports its version, makes a space, serves the app and its routes, and draws a canvas.`,
+  );
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   if (serverOutput) console.error(`pragma start printed:\n${serverOutput}`);

@@ -7,9 +7,10 @@
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
-import { applyFilmTiles, filmReach } from "../protocol/filmPixels.ts";
+import { filmReach } from "../protocol/filmPixels.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 import { recolorFor } from "../protocol/recolor.ts";
+import { drawFilm } from "./filmThreads.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -551,15 +552,13 @@ export async function withChanges(layer: Placed, changes: readonly ColorChange[]
   for (let i = 0; i < changes.length; ) {
     const change = changes[i++];
     if ("film" in change) {
-      const target = new Uint8Array(data.length);
       const crop = {
         x: layer.x - frame.left,
         y: layer.y - frame.top,
         width: frame.right - frame.left,
         height: frame.bottom - frame.top,
       };
-      await applyFilmTiles(data, width, height, change.film, crop, handBack, target);
-      data = target;
+      data = await drawFilm(data, width, height, change.film, crop, handBack);
       continue;
     }
     const recolors = [recolorFor(change, rect, frame)];

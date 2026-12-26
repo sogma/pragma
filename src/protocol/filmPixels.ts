@@ -14,7 +14,8 @@ export interface FilmFrame {
 
 const MAX_SOFTNESS = 16;
 const MAX_STEP = 8;
-const TILE = 384;
+/** A picture is drawn in squares this many pixels wide. */
+export const FILM_TILE = 384;
 const SLICE = 1 << 20;
 
 export function drawsFilm(film: LayerFilm): boolean {
@@ -293,7 +294,8 @@ export function createFilmSource(
   };
 }
 
-function complete<T>(work: Generator<void, T>): T {
+/** Runs work that can pause to its end. */
+export function complete<T>(work: Generator<void, T>): T {
   for (;;) {
     const next = work.next();
     if (next.done) return next.value;
@@ -515,10 +517,10 @@ export async function applyFilmTiles(
     await handBack();
     next = work.next();
   }
-  for (let y = 0; y < height; y += TILE) {
-    for (let x = 0; x < width; x += TILE) {
+  for (let y = 0; y < height; y += FILM_TILE) {
+    for (let x = 0; x < width; x += FILM_TILE) {
       if (x || y) await handBack();
-      drawTile(next.value, target, x, y, Math.min(TILE, width - x), Math.min(TILE, height - y));
+      drawTile(next.value, target, x, y, Math.min(FILM_TILE, width - x), Math.min(FILM_TILE, height - y));
     }
   }
 }
