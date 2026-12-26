@@ -123,8 +123,12 @@
   image-rendering: pixelated;
 }
 
+/* Without `will-change`, hiding the stage or showing it again makes the
+   browser paint every adjustment once more. Only while it is hidden: on a
+   stage in sight, it softens an image drawn smaller. */
 .canvas-box:not(.canvas-box-infinite):has(+ .canvas-proof) {
   opacity: 0;
+  will-change: opacity;
 }
 
 /* On an infinite canvas, shadows and overflowing ink can extend past

@@ -2875,49 +2875,62 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   expectNear(await seen(), png, "the reopened composite");
 });
 
-test("Film restores one-pixel detail on large images and adjustment layers after a drag", async ({ page, request }) => {
-  const root = await spaceRoot(request);
-  const folder = `canvas-${Date.now()}`;
-  left = { folder };
-  const width = 3072;
-  const height = 1536;
-  // Keep Film active with only Bloom. Both stripes fall below its threshold,
-  // so any loss of contrast comes from resampling.
-  const stripes = Buffer.alloc(width * height, Buffer.from([192, 32]));
-  const png = await sharp(stripes, { raw: { width, height, channels: 1 } })
-    .png()
-    .toBuffer();
-  await put(root, `${folder}/stripes.png`, png);
-  const film = { ...DEFAULT_FILM, softnessOff: true, grainOff: true, halationOff: true, bloomThreshold: 100 };
-  const image: CanvasImageLayer = { name: "Stripes", src: "stripes.png", x: 0, y: 0, opacity: 1 };
-  const cases: Record<string, CanvasLayer[]> = {
-    image: [{ ...image, adjustments: [{ filter: "film", film }] }],
-    adjustment: [{ kind: "adjustment", name: "Film", filter: "film", film, opacity: 1 }, image],
-  };
-  for (const [name, layers] of Object.entries(cases)) {
-    const file = `${folder}/${name}.canvas.html`;
-    await put(root, file, newCanvasHtml({ width, height, layers }, file));
-  }
-  await page.goto("/");
-  await noteTabs(page);
-  const box = page.locator(".editor-canvas .canvas-box");
-  const proof = page.locator(".editor-canvas .canvas-proof");
-  const detail = () =>
-    proof.evaluate((picture: HTMLImageElement) => {
-      const context = document.createElement("canvas").getContext("2d");
-      if (!context) throw new Error("No canvas context");
-      const { naturalWidth: w, naturalHeight: h } = picture;
-      context.drawImage(picture, 0, 0);
-      const top = context.getImageData(0, 0, 1, 1).data[3];
-      context.drawImage(picture, -w / 2, -h / 2);
-      const pair = context.getImageData(0, 0, 2, 1).data;
-      return [w, h, pair[0], pair[4], top];
-    });
-  for (const [name, layers] of Object.entries(cases)) {
-    await openCanvas(page, `${folder}/${name}.canvas.html`);
+// Only Bloom is on, and both stripes fall below its threshold, so any loss of
+// contrast comes from resampling.
+const STRIPED_FILM = { ...DEFAULT_FILM, softnessOff: true, grainOff: true, halationOff: true, bloomThreshold: 100 };
+const STRIPES: CanvasImageLayer = { name: "Stripes", src: "stripes.png", x: 0, y: 0, opacity: 1 };
+for (const [kind, layers] of [
+  ["a large image", [{ ...STRIPES, adjustments: [{ filter: "film", film: STRIPED_FILM }] }]],
+  [
+    "a large canvas as an adjustment layer",
+    [{ kind: "adjustment", name: "Film", filter: "film", film: STRIPED_FILM, opacity: 1 }, STRIPES],
+  ],
+] satisfies [string, CanvasLayer[]][]) {
+  test(`Film on ${kind} restores one-pixel detail after a drag`, async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const root = await spaceRoot(request);
+    const folder = `canvas-${Date.now()}`;
+    left = { folder };
+    const canvasPath = `${folder}/striped.canvas.html`;
+    const width = 3072;
+    const height = 1536;
+    const stripes = Buffer.alloc(width * height, Buffer.from([192, 32]));
+    const png = await sharp(stripes, { raw: { width, height, channels: 1 } })
+      .png()
+      .toBuffer();
+    await put(root, `${folder}/stripes.png`, png);
+    await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+    await page.goto("/");
+    await noteTabs(page);
+    const box = page.locator(".editor-canvas .canvas-box");
+    const proof = page.locator(".editor-canvas .canvas-proof");
+    const detail = () =>
+      proof.evaluate((picture: HTMLImageElement) => {
+        const context = document.createElement("canvas").getContext("2d");
+        if (!context) throw new Error("No canvas context");
+        const { naturalWidth: w, naturalHeight: h } = picture;
+        context.drawImage(picture, 0, 0);
+        const top = context.getImageData(0, 0, 1, 1).data[3];
+        context.drawImage(picture, -w / 2, -h / 2);
+        const pair = context.getImageData(0, 0, 2, 1).data;
+        return [w, h, pair[0], pair[4], top];
+      });
+    // Drawing Film without a GPU, saving and flattening take seconds on a slow
+    // machine. The server's answer is waited for on its own, so a failure says
+    // whether the picture was never asked for, never drawn or never shown.
+    const sharpened = async (change: () => Promise<void>) => {
+      const asked = `${pictureUrl(canvasPath)}&revision=`;
+      const [answer] = await Promise.all([
+        page.waitForResponse((response) => response.url().includes(asked), { timeout: 20_000 }),
+        change(),
+      ]);
+      expect(answer.status(), "the saved picture's answer").toBe(200);
+      await expect(proof).toBeVisible({ timeout: 15_000 });
+    };
+
+    await sharpened(() => openCanvas(page, canvasPath));
     await expect(box.locator(":scope > li")).toHaveCount(layers.length);
     await expect(page.getByRole("button", { name: "Pixel view" })).toHaveAttribute("aria-pressed", "false");
-    await expect(proof).toBeVisible();
     expect(await detail()).toEqual([width, height, 192, 32, 255]);
     const at = await box.boundingBox();
     if (!at) throw new Error("no canvas box");
@@ -2925,8 +2938,7 @@ test("Film restores one-pixel detail on large images and adjustment layers after
     await page.mouse.down();
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 3 });
     await expect(proof).toBeHidden();
-    await page.mouse.up();
-    await expect(proof).toBeVisible();
+    await sharpened(() => page.mouse.up());
     expect(await detail()).toEqual([width, height, 192, 32, 0]);
 
     // A sharp bitmap can still lose both stripes when centered half a
@@ -2943,7 +2955,68 @@ test("Film restores one-pixel detail on large images and adjustment layers after
       [0.5, 0],
     ]);
     expect(pair.map(([red]) => red).sort((a, b) => a - b)).toEqual([32, 192]);
-  }
+  });
+}
+
+// Counts writes to the actual Film output, including any second rendering in
+// a sampled copy, and each paint a sampled copy asks for. Copying the
+// finished bitmap needs no backdrop.
+const countDraws = (page: Page) =>
+  page.evaluateHandle(() => {
+    const count = { film: 0, samples: 0 };
+    const context = CanvasRenderingContext2D.prototype;
+    context.drawImage = new Proxy(context.drawImage, {
+      apply(draw, target: CanvasRenderingContext2D, args) {
+        if (target.canvas.matches(".canvas-film-layer[data-backdrop]")) count.film++;
+        return Reflect.apply(draw, target, args);
+      },
+    });
+    const canvas = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint(): void };
+    const paint = canvas.requestPaint;
+    canvas.requestPaint = function () {
+      if (this.matches(".canvas-sample")) count.samples++;
+      paint.call(this);
+    };
+    return count;
+  });
+
+test("shows the saved picture over the stage and takes it away without drawing Film again", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/covered.canvas.html`;
+  await put(root, `${folder}/dark.png`, await solid("#505050", 256, 192));
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },
+    { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 256, height: 192, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const calls = await countDraws(page);
+  // Two frames without a draw: what a change made due has been drawn.
+  const settled = () =>
+    page.evaluate(async (count) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      for (let last = -1; last !== count.film; ) {
+        last = count.film;
+        for (let k = 0; k < 2; k++) await frame();
+      }
+      return count.film;
+    }, calls);
+  const before = await settled();
+  const toggle = page.getByRole("button", { name: "Pixel view" });
+  const proof = page.locator(".editor-canvas .canvas-proof");
+  await toggle.click();
+  await expect(proof).toBeVisible();
+  expect(await settled()).toBe(before);
+  await toggle.click();
+  await expect(proof).toHaveCount(0);
+  expect(await settled()).toBe(before);
 });
 
 test("zoom reuses Film and the Navigator picture, then an edit draws Film once for both", async ({ page, request }) => {
@@ -2980,25 +3053,7 @@ test("zoom reuses Film and the Navigator picture, then an edit draws Film once f
   await expect.poll(red).toBeGreaterThan(110);
   await page.clock.runFor(400);
 
-  // Count writes to the actual Film output, including any second rendering
-  // in a sampled copy. Copying the finished bitmap needs no backdrop.
-  const calls = await page.evaluateHandle(() => {
-    const count = { film: 0, samples: 0 };
-    const context = CanvasRenderingContext2D.prototype;
-    context.drawImage = new Proxy(context.drawImage, {
-      apply(draw, target: CanvasRenderingContext2D, args) {
-        if (target.canvas.matches(".canvas-film-layer[data-backdrop]")) count.film++;
-        return Reflect.apply(draw, target, args);
-      },
-    });
-    const canvas = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint(): void };
-    const paint = canvas.requestPaint;
-    canvas.requestPaint = function () {
-      if (this.matches(".canvas-sample")) count.samples++;
-      paint.call(this);
-    };
-    return count;
-  });
+  const calls = await countDraws(page);
   await zoom(175);
   await zoom(400);
   expect(await calls.jsonValue()).toEqual({ film: 0, samples: 0 });

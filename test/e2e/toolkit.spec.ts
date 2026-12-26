@@ -56,7 +56,11 @@ test("edits a toolkit button and uses it to open a file beside the focused docum
   const groups = page.locator("#editor-groups > .editor-group");
   const strips = page.locator("#header-tabs > .editor-group-tabs");
   await (await treeRow(page, `opener-${stamp}.flow.html`)).click();
-  const card = page.locator('.flow-node[data-node-type="button"]:visible');
+  // By name: the Flow an earlier test left open has Buttons too, and a field
+  // that matches several fails at once instead of waiting for this one's.
+  const card = page
+    .locator('.flow-node[data-node-type="button"]:visible')
+    .filter({ has: page.locator(".flow-node-name", { hasText: "Open reference file" }) });
   const label = card.getByRole("textbox", { name: "Button label" });
   await expect(label).toHaveValue("Button");
   await label.fill("Open guide");
