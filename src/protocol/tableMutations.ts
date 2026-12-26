@@ -1,6 +1,7 @@
 // A change returns a new Table, or the same snapshot when no save is
 // needed. Keep the original intact for other readers and failed writes.
 import type { FlowUpdateRowRequestBody } from "./api.ts";
+import { localDay } from "./localDay.ts";
 import { stampTableDates } from "./metadata.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import type { RootedPath } from "./rootedPath.ts";
@@ -79,7 +80,7 @@ function writtenCells(columns: readonly TableColumn[], values: Cells, paths: Tab
 }
 
 function stamped(table: TableFile, now: Date): TableFile {
-  return { ...table, metadata: stampTableDates(table.metadata, now.toISOString().slice(0, 10)) };
+  return { ...table, metadata: stampTableDates(table.metadata, localDay(now)) };
 }
 
 export function addRow(prepared: PreparedTable, values: Cells, context: TableWriteContext): TableFile {

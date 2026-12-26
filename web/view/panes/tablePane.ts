@@ -2,6 +2,7 @@ import type { CardMode, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import { cardWithField, cardWithFieldRenamed, cardWithoutField } from "../../../src/protocol/card.ts";
 import { columnIdFor, columnIdOf } from "../../../src/protocol/columnId.ts";
 import type { FlowAction } from "../../../src/protocol/flowActions.ts";
+import { localDay } from "../../../src/protocol/localDay.ts";
 import { isPrivateMetadata, stampTableDates, TABLE_DATE_KEYS } from "../../../src/protocol/metadata.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { serializeTableFile } from "../../../src/protocol/tableHtml.ts";
@@ -319,9 +320,11 @@ export function createTableView(deps: TableViewDeps): TableView {
     // locked file drops whatever this build couldn't parse out of it.
     if (file.locked) return;
     settlePending();
-    const today = new Date().toISOString().slice(0, 10);
     const working = workingFile(activeTable);
-    const content = serializeTableFile({ ...working, metadata: stampTableDates(working.metadata, today) });
+    const content = serializeTableFile({
+      ...working,
+      metadata: stampTableDates(working.metadata, localDay(new Date())),
+    });
     // A save that overtakes the one carrying a links change carries it too,
     // so whichever lands reads the toolkits again.
     deps.scheduleSave(

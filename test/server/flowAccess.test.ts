@@ -465,14 +465,14 @@ describe("adding a row", () => {
   });
 
   it("fills a column given nothing as a new row: the time added where asked, a select's first option, no tick", async () => {
-    vi.useFakeTimers({ now: new Date("2026-10-07T12:32:05.250Z"), toFake: ["Date"] });
+    vi.useFakeTimers({ now: new Date(2026, 9, 7, 12, 32, 5, 250), toFake: ["Date"] });
     try {
       const result = await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", {
         prompt: "a red door",
       });
       expect(result).toEqual({ path: "renders/log.table.html" });
       expect(lastRow()).toBe(
-        `<tr><td>a red door</td><td></td><td>false</td><td>Draft</td><td>${formatDateTimeWithOffset(new Date("2026-10-07T12:32:05Z"))}</td><td></td></tr>`,
+        `<tr><td>a red door</td><td></td><td>false</td><td>Draft</td><td>${formatDateTimeWithOffset(new Date(2026, 9, 7, 12, 32, 5))}</td><td></td></tr>`,
       );
       const written = readFileSync(logPath(), "utf8");
       expect(written).toContain("<dt>created</dt><dd>2026-01-01</dd>");
@@ -671,7 +671,7 @@ describe("updating a row", () => {
 
   // A diff of the change is the row's line and the modified date.
   it("writes the row read at its place when it is still as read, setting only the cells given", async () => {
-    vi.useFakeTimers({ now: new Date("2026-10-07T12:32:05.250Z"), toFake: ["Date"] });
+    vi.useFakeTimers({ now: new Date(2026, 9, 7, 12, 32, 5, 250), toFake: ["Date"] });
     try {
       const result = await update(asRead(0), { status: "Framed", frame: "space:shots/12a.png" }, 0);
       expect(result).toEqual({ path: "shots/shots.table.html" });
@@ -1207,7 +1207,7 @@ describe("writing a Table", () => {
 
   it("writes a new Table in the shape given, each row filled as a new row is, with no title", async () => {
     await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
-    vi.useFakeTimers({ now: new Date("2026-11-30T12:32:05.250Z"), toFake: ["Date"] });
+    vi.useFakeTimers({ now: new Date(2026, 10, 30, 12, 32, 5, 250), toFake: ["Date"] });
     try {
       await write([{ name: "111A", framing: "MS", frame: "frames/111A.png" }, { name: "111B" }]);
     } finally {
@@ -1233,7 +1233,7 @@ describe("writing a Table", () => {
               name: "111A",
               framing: "MS",
               frame: "../frames/111A.png",
-              added: formatDateTimeWithOffset(new Date("2026-11-30T12:32:05Z")),
+              added: formatDateTimeWithOffset(new Date(2026, 10, 30, 12, 32, 5)),
             },
           },
           {
@@ -1242,7 +1242,7 @@ describe("writing a Table", () => {
               name: "111B",
               framing: "WS",
               frame: "",
-              added: formatDateTimeWithOffset(new Date("2026-11-30T12:32:05Z")),
+              added: formatDateTimeWithOffset(new Date(2026, 10, 30, 12, 32, 5)),
             },
           },
         ],
@@ -1268,7 +1268,7 @@ describe("writing a Table", () => {
         links: ["/tools/shots.flow.html"],
       }),
     );
-    vi.useFakeTimers({ now: new Date("2026-11-30T09:00:00Z"), toFake: ["Date"] });
+    vi.useFakeTimers({ now: new Date(2026, 10, 30, 9), toFake: ["Date"] });
     try {
       await write([{ name: "111A", added: "" }]);
     } finally {

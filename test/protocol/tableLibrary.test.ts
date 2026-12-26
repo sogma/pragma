@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   addRow,
   emptyTable,
@@ -15,7 +15,7 @@ import {
 
 const context: TableWriteContext = {
   targetPath: "/shots/takes.table.html",
-  now: new Date("2026-08-03T14:05:00Z"),
+  now: new Date(2026, 7, 3, 14, 5),
   paths: { sourceDir: "flows", tableDir: "shots", scopes: new Set() },
 };
 
@@ -105,6 +105,20 @@ describe("the portable Table library", () => {
     const later = { ...context, now: new Date("2026-08-04"), original: serializeTableFile(changed) };
     expect(writeTable(prepareTable(changed), shape, rows, later)).toBe(changed);
     expect(writeTable(prepareTable(changed), shape, rows, context)).toBe(changed);
+  });
+
+  it.each([
+    ["America/Los_Angeles", "2026-12-26T02:10:00Z", "2026-12-25"],
+    ["Asia/Tokyo", "2026-12-25T23:00:00Z", "2026-12-26"],
+  ])("dates a change by the day in %s, not in UTC", (zone, now, day) => {
+    vi.stubEnv("TZ", zone);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const table = { ...shots(), metadata: [] };
+    const added = addRow(prepareTable(table), { shot: "C" }, { ...context, now: new Date(now) });
+    expect(added.metadata).toEqual([
+      { key: "created", values: [day] },
+      { key: "modified", values: [day] },
+    ]);
   });
 
   it("round-trips columns named like object properties without filling omitted cells from the prototype", () => {

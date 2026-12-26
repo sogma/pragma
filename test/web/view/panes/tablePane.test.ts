@@ -194,6 +194,28 @@ describe("tablePane", () => {
     expect(saved?.rows).toEqual([{ values: { value: "one" } }]);
   });
 
+  it.each([
+    ["America/Los_Angeles", "2026-12-26T02:10:00Z", "2026-12-25"],
+    ["Asia/Tokyo", "2026-12-25T23:00:00Z", "2026-12-26"],
+  ])("dates a save by the day in %s, not in UTC", async (zone, now, day) => {
+    vi.stubEnv("TZ", zone);
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+    const { pane, scheduleSave } = setup(file({ metadata: [DESCRIPTION] }));
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    const field = pane.properties?.querySelector<HTMLTextAreaElement>('[data-key="description"] textarea');
+    if (!field) throw new Error("no description field");
+    field.value = "Every model on this machine.";
+    field.dispatchEvent(new Event("input"));
+
+    const saved = parseTableFile(scheduleSave.mock.calls.at(-1)?.[1] ?? "");
+    expect(metadataText(saved?.metadata, "created")).toBe(day);
+    expect(metadataText(saved?.metadata, "modified")).toBe(day);
+  });
+
   it("saves an edit to any other key with the table, every key in its place", async () => {
     const tags = { key: "tags", values: ["studio"] };
     const { pane, scheduleSave } = setup(file({ metadata: [DESCRIPTION, tags, CREATED] }));
