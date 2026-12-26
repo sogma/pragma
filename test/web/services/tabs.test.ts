@@ -1912,6 +1912,24 @@ describe("two groups", () => {
     expect(left.tabs).toEqual([{ kind: "applet-source", path: "tool.applet.html" }]);
     expect(right.tabs).toEqual([{ kind: "applet", path: "tool.applet.html" }]);
     expect(workspace.focusedGroup()).toBe(right);
+    expect(tabs.hasAppletSource("tool.applet.html")).toBe(true);
+    expect(tabs.hasAppletSource("other.applet.html")).toBe(false);
+  });
+
+  it("invalidates cached Source before reloading the running Applet in another group", async () => {
+    const { tabs, workspace, deps } = await withGroups();
+    const path = "tool.applet.html";
+    await tabs.openEntry(path);
+    await tabs.split();
+    const [left] = workspace.groups();
+    const source: Tab = { kind: "applet-source", path, state: {} as never };
+    left.tabs = [{ kind: "empty" }, source];
+    expect(tabs.hasAppletSource(path)).toBe(true);
+    vi.mocked(deps.mount).mockImplementation(async () => {
+      expect(tabs.hasAppletSource(path)).toBe(false);
+    });
+    await tabs.reloadPath(path);
+    expect(source.state).toBeUndefined();
   });
 
   it("opens an Applet to the side of its own code, running", async () => {

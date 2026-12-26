@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
-import { writeFileAtomic } from "../../src/server/spaceFiles.ts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { writeFileAtomic, writeFileAtomicSync } from "../../src/server/spaceFiles.ts";
 import { tempDir } from "../support/isolation.ts";
 
 let dir: string;
@@ -24,6 +24,21 @@ describe("writeFileAtomic", () => {
   it("leaves no temp file behind", async () => {
     await writeFileAtomic(path.join(dir, "note.md"), "content");
 
+    expect(readdirSync(dir)).toEqual(["note.md"]);
+  });
+
+  it("keeps overlapping writes to the same path in separate temp files within one clock tick", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => now.mockRestore());
+    const target = path.join(dir, "note.md");
+    async function* chunks() {
+      yield Buffer.from("one");
+      writeFileAtomicSync(target, "another write");
+      expect(readFileSync(target, "utf8")).toBe("another write");
+      yield Buffer.from(" two");
+    }
+    await writeFileAtomic(target, chunks());
+    expect(readFileSync(target, "utf8")).toBe("one two");
     expect(readdirSync(dir)).toEqual(["note.md"]);
   });
 

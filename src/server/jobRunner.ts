@@ -160,6 +160,7 @@ const inputsKey = ({ spaceId, folder, digest }: JobInputs) => JSON.stringify([sp
 const startKey = (inputs: JobInputs, take: number) => `${inputsKey(inputs)}:${take}`;
 const makes = (job: JobRecord, inputs: JobInputs) =>
   job.digest === inputs.digest && job.folder === inputs.folder && job.spaceId === inputs.spaceId;
+const hasEnded = (job: JobRecord) => job.stage !== "starting" && job.stage !== "running";
 
 export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   const starting = new Map<string, Promise<JobRecord>>();
@@ -167,40 +168,53 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
   async function setProblem(job: JobRecord, problem: string | undefined): Promise<JobRecord> {
     if (job.problem === problem) return job;
-    return (await deps.store().update(job.id, (stored) => ({ ...stored, problem }))) ?? { ...job, problem };
+    const stored = await deps
+      .store()
+      .update(job.id, (current) => (hasEnded(current) ? current : { ...current, problem }));
+    return stored ?? { ...job, problem };
   }
 
-  function cancelled(waiters: Set<Waiter>, job: JobRecord): void {
-    for (const waiter of waiters) waiter.reject(new Error(job.error ?? cancelledText(job)));
+  async function settle(waiters: Set<Waiter>, job: JobRecord): Promise<void> {
+    if (job.stage === "cancelled") {
+      for (const waiter of waiters) waiter.reject(new Error(job.error ?? cancelledText(job)));
+    } else {
+      // A background check can finish before the run joins the wait.
+      if (!job.delivered && waiters.size > 0) {
+        await deps.store().update(job.id, (stored) => ({ ...stored, delivered: true }));
+      }
+      const outcome =
+        job.stage === "saved" && job.file !== undefined
+          ? { file: job.file }
+          : { error: job.error ?? "The job ended without a result." };
+      for (const waiter of waiters) waiter.resolve(outcome);
+    }
     waiters.clear();
+    if (following.get(job.id) === waiters) following.delete(job.id);
   }
 
-  // A job cancelled meanwhile stays cancelled, and `written`, the file this
-  // loop wrote for it, goes: a cancelled job's clip is never kept.
+  // Several hosts can follow a job. Only the first to end it reports the
+  // outcome. All hosts give their waiters the same recorded result.
   async function finish(job: JobRecord, waiters: Set<Waiter>, outcome: JobOutcome, written?: string): Promise<void> {
     const ended =
       outcome.file !== undefined
         ? { stage: "saved" as const, file: outcome.file }
         : { stage: "failed" as const, error: outcome.error };
-    const stored = await deps.store().update(job.id, (current) =>
-      current.stage === "cancelled"
-        ? current
-        : {
-            ...current,
-            ...ended,
-            endedAt: deps.now(),
-            delivered: waiters.size > 0 || (current.watchedUntil ?? 0) > deps.now(),
-            owed: (current.watchedUntil ?? 0) > deps.now(),
-            problem: undefined,
-          },
-    );
-    if (stored?.stage === "cancelled") {
-      if (written !== undefined) await rm(written, { force: true });
-      return cancelled(waiters, stored);
-    }
-    if (stored) await deps.ended?.(stored);
-    for (const waiter of waiters) waiter.resolve(outcome);
-    waiters.clear();
+    let ending = false;
+    const stored = await deps.store().update(job.id, (current) => {
+      ending = !hasEnded(current);
+      if (!ending) return current;
+      return {
+        ...current,
+        ...ended,
+        endedAt: deps.now(),
+        delivered: waiters.size > 0 || (current.watchedUntil ?? 0) > deps.now(),
+        owed: (current.watchedUntil ?? 0) > deps.now(),
+        problem: undefined,
+      };
+    });
+    if (written !== undefined && stored && stored.stage !== "saved") await rm(written, { force: true });
+    if (ending && stored) await deps.ended?.(stored);
+    return settle(waiters, stored ?? { ...job, ...ended });
   }
 
   // A thread's image, kept with the thread once: a record another process has
@@ -286,7 +300,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         return;
       }
       job = stored;
-      if (job.stage === "cancelled") return cancelled(waiters, job);
+      if (hasEnded(job)) return settle(waiters, job);
       const age = deps.now() - job.startedAt;
       const waited = waiters.size > 0 || (job.watchedUntil ?? 0) > deps.now();
       const noun = KINDS[job.kind].noun;
@@ -314,6 +328,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         if (deps.now() - failingSince >= FAILING_NOTICE_MS && job.problem === undefined) {
           job = await setProblem(job, `Can't reach the provider: ${errorText(error)} Checking again.`);
         }
+        if (hasEnded(job)) return settle(waiters, job);
         const backoff = Math.min(5 * MINUTE, 10_000 * 2 ** (failures - 1));
         await deps.sleep(Math.max(checkPause(age, waited), backoff));
         continue;
@@ -321,11 +336,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       if (check.status === "failed") return finish(job, waiters, { error: check.error });
       if (check.status === "running") {
         job = await setProblem(job, undefined);
+        if (hasEnded(job)) return settle(waiters, job);
         await deps.sleep(checkPause(age, waited));
         continue;
       }
-      // A cancel that landed while the provider finished: nothing is downloaded.
-      if ((await deps.store().get(job.id))?.stage === "cancelled") continue;
+      // Another host may have ended the job while the provider answered.
+      const latest = await deps.store().get(job.id);
+      if (latest && hasEnded(latest)) return settle(waiters, latest);
       try {
         const { file, written } = await save(job, check.file);
         return finish(job, waiters, { file }, written);
@@ -333,6 +350,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         if (error instanceof Unkept) return finish(job, waiters, { error: error.message });
         const message = `${errorText(error)} The ${noun} is made, and Pragma tries saving it again.`;
         job = await setProblem(job, message);
+        if (hasEnded(job)) return settle(waiters, job);
         for (const waiter of waiters) waiter.reject(new UnsavedResult(message));
         waiters.clear();
         if (saveTries >= SAVE_RETRIES_MS.length) return;
@@ -455,13 +473,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   async function cancel(id: string): Promise<JobRecord | undefined> {
     let ending = false;
     const job = await deps.store().update(id, (stored) => {
-      if (stored.stage !== "starting" && stored.stage !== "running") return stored;
+      if (hasEnded(stored)) return stored;
       ending = true;
       return { ...stored, stage: "cancelled", endedAt: deps.now(), error: cancelledText(stored), problem: undefined };
     });
     const waiters = following.get(id);
     if (ending && job) await deps.ended?.(job);
-    if (job?.stage === "cancelled" && waiters) cancelled(waiters, job);
+    if (job?.stage === "cancelled" && waiters) await settle(waiters, job);
     return job;
   }
 

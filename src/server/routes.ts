@@ -9,6 +9,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
+import { SPACE_HEADER } from "../protocol/api.ts";
 import type { AuthCheck } from "./auth.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
@@ -42,6 +43,7 @@ import { mountTemplateRoutes } from "./routes/templates.ts";
 import { mountTrashRoutes } from "./routes/trash.ts";
 import { mountUpdateRoutes } from "./routes/updates.ts";
 import type { ServedSpace } from "./servedSpace.ts";
+import { revisionOf } from "./spaceFiles.ts";
 import { createDiskThumbnailStore } from "./thumbnailStore.ts";
 import { createDiskWaveformStore } from "./waveformStore.ts";
 import { createEditorSandbox } from "./workArea/editorSandbox.ts";
@@ -88,6 +90,14 @@ export function createSpaceApiRoutes(
   // An empty body, so a miss says nothing beyond "no such route".
   app.notFound((c) => c.body(null, 404));
   app.onError(answerError);
+  const space = revisionOf(spaceRoot);
+  app.use(async (c, next) => {
+    const expected = c.req.header(SPACE_HEADER);
+    if (expected !== undefined && expected !== space)
+      return c.json({ message: "This tab belongs to another space. Switch back to it to save your edits." }, 412);
+    c.header(SPACE_HEADER, space);
+    await next();
+  });
   app.use(nameWrites);
   const editorSandbox = options.ownMachine && options.editorSandbox ? createEditorSandbox(spaceRoot) : undefined;
   if (editorSandbox) app.use(editorSandbox.read);

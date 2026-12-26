@@ -259,12 +259,25 @@ export async function rewriteMovedReferences(
         if (replacement !== undefined && replacement !== raw) pairs.push({ was: raw, now: replacement });
         return replacement;
       };
-      const path = (raw: string, form: PathForm) =>
-        replace(
+      const path = (raw: string, form: PathForm) => {
+        const same = (candidate: string) =>
+          (form !== "wikilink" || !/[[\]|]/.test(candidate)) && namesSamePath(raw, candidate, form, place, indexes);
+        return replace(
           raw,
-          () => rewritePath(raw, form, place, indexes, isCanvasFile(docPath)),
-          (candidate) => namesSamePath(raw, candidate, form, place, indexes),
+          () => {
+            const next = rewritePath(raw, form, place, indexes, isCanvasFile(docPath));
+            // A legal filename can break the brackets or make an abbreviated
+            // target ambiguous. Keep the author's link intact for a move back.
+            if (next !== undefined && form === "wikilink" && !same(next)) {
+              if (same(`${next}.md`)) return `${next}.md`;
+              warnings.push(`“${docPath}” still links to “${raw}”. Use a Markdown link for “${next}”.`);
+              return undefined;
+            }
+            return next;
+          },
+          same,
         );
+      };
 
       const edits = [];
       for (const reference of isMarkdownFile(docPath) ? findMarkdownReferences(content) : []) {
@@ -325,5 +338,5 @@ export async function rewriteMovedReferences(
     }
   }
 
-  return { rewritten, warnings: warnings.sort(), rewrites };
+  return { rewritten, warnings: [...new Set(warnings)].sort(), rewrites };
 }

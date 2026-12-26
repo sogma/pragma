@@ -31,6 +31,7 @@ import type {
 import { bookmarksAfterMove } from "../../protocol/bookmarks.ts";
 import {
   createdFileName,
+  entryNameKey,
   illegalEntryNameReason,
   isHiddenName,
   newEntryNameProblem,
@@ -83,7 +84,7 @@ import {
   resolveSiteForPath,
 } from "../sites.ts";
 import { keepSpaceBookmarks } from "../spaceBookmarks.ts";
-import { findNameCollision, foldersToMake, moveEntryToTrash, uniqueEntryName } from "../spaceFiles.ts";
+import { findNameCollision, foldersToMake, moveEntryToTrash, uniqueEntryName, withFileLock } from "../spaceFiles.ts";
 import { type ReferenceRewriteResult, readRewriteRestore, rewriteMovedReferences } from "../spaceReferences.ts";
 import {
   duplicateStructureEntry,
@@ -382,16 +383,6 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     const companion = await withCompanion(from, async (assets) => {
       if (assets && !isCanvasFile(toPath))
         throw new PathAccessError(400, "A canvas with images must keep its .canvas.html extension.");
-      const name = path.basename(toPath);
-      const taken =
-        (assets && findNameCollision(toDir, companionDir(name), assets.dir)) ??
-        findNameCollision(toDir, name, fromPath);
-      if (taken) {
-        const type = contentFiles.lstatSync(contentFiles.path(toDir, taken)).isDirectory() ? "directory" : "file";
-        const free = assets ? freeCanvasName(toDir, name) : uniqueEntryName(toDir, name);
-        return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
-      }
-
       // Moving a space entry can rewrite links across the entire space.
       const writes = isSpaceTarget(from) ? [""] : [body.from, body.to];
       if (assets) {
@@ -400,11 +391,26 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
           writes.push(folder);
         }
       }
-      return writeKeptEntries(editorSandbox, writes, async () => {
-        if (assets)
-          return moveCanvasPair(from, assets, toPath, { restore: restore?.[formatWithinRoot(from, fromPath)] });
-        await rename(fromPath, toPath);
-      });
+      // A host without staging also needs to reserve the destination. Lock
+      // the folder so a canvas and its companion claim both names together.
+      return withFileLock(`move\0${entryNameKey(toDir)}`, () =>
+        writeKeptEntries(editorSandbox, writes, async () => {
+          refuseLink(from.rootDir, fromPath);
+          refuseLink(to.rootDir, toPath);
+          const name = path.basename(toPath);
+          const taken =
+            (assets && findNameCollision(toDir, companionDir(name), assets.dir)) ??
+            findNameCollision(toDir, name, fromPath);
+          if (taken) {
+            const type = contentFiles.lstatSync(contentFiles.path(toDir, taken)).isDirectory() ? "directory" : "file";
+            const free = assets ? freeCanvasName(toDir, name) : uniqueEntryName(toDir, name);
+            return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
+          }
+          if (assets)
+            return moveCanvasPair(from, assets, toPath, { restore: restore?.[formatWithinRoot(from, fromPath)] });
+          await rename(fromPath, toPath);
+        }),
+      );
     });
     if (companion instanceof Response) return companion;
     const paired = companion && { from: companion.from, to: companion.to };

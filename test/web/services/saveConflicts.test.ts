@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CreateEntryResponse } from "../../../src/protocol/api.ts";
 import { ApiError, type PutFileResponse, postCreateEntry, SaveConflictError } from "../../../web/core/apiClient.ts";
 import { createSaveConflicts } from "../../../web/services/saveConflicts.ts";
 import { createSaveQueue } from "../../../web/services/saveQueue.ts";
@@ -73,6 +74,22 @@ describe("createSaveConflicts", () => {
     expect(onCopySaved).toHaveBeenCalled();
     expect(queue.hasPending()).toBe(false);
     expect(reloadPath).toHaveBeenCalledWith("notes/song.table.html");
+  });
+
+  it("keeps a conflict held if more edits arrived while Keep both saved the copy", async () => {
+    const copy = Promise.withResolvers<CreateEntryResponse>();
+    createFile.mockReturnValueOnce(copy.promise);
+    const { queue, reloadPath, onCopySaved } = await setup("copy");
+    expect(createFile).toHaveBeenCalledWith("notes", expect.any(String), "file", "mine");
+    const path = "notes/song.table.html";
+    queue.schedule(path, "mine and more");
+    copy.resolve({ path: "copy.table.html", type: "file" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onCopySaved).toHaveBeenCalledOnce();
+    expect(queue.state().conflictPaths).toEqual([path]);
+    expect(queue.pendingContent(path)).toBe("mine and more");
+    expect(reloadPath).not.toHaveBeenCalled();
   });
 
   it("steps around a copy name that is already taken", async () => {

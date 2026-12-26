@@ -1,7 +1,9 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openAgentEndpoint } from "../../src/cli/hostSpace.ts";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { SPACE_HEADER, type TextFileResponse } from "../../src/protocol/api.ts";
 import type { AgentEndpoint } from "../../src/server/apiServer.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
@@ -26,6 +28,35 @@ afterEach(async () => {
 });
 
 describe("a switch of the served space", () => {
+  it("refuses a stale editor's save even when the new space has identical content", async () => {
+    const served = createServedSpace(first);
+    const routes = spaceRoutes(served, { ownMachine: true, editorSandbox: true });
+    const url = "/api/file?path=README.md";
+    for (const root of [first, second]) writeFileSync(path.join(root, "README.md"), "same");
+    const response = await routes().request(url);
+    const opened = response.headers.get(SPACE_HEADER);
+    if (!opened) throw new Error("Missing space identity");
+    const { revision } = (await response.json()) as TextFileResponse;
+    const headers = { [SPACE_HEADER]: opened, "content-type": "application/json" };
+    const switched = await routes().request("/api/space/switch", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: second }),
+    });
+    expect(switched.status).toBe(204);
+    const save = {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ path: "README.md", content: "edited", baseRevision: revision }),
+    };
+    expect((await routes().request(url, save)).status).toBe(412);
+    for (const root of [first, second]) expect(readFileSync(path.join(root, "README.md"), "utf8")).toBe("same");
+    served.switchTo(first);
+    expect((await routes().request(url, save)).status).toBe(200);
+    expect(readFileSync(path.join(first, "README.md"), "utf8")).toBe("edited");
+    routes.close();
+  });
+
   it("moves a CLI host's agent endpoint, tokens and all", async () => {
     const firstToken = mintApiToken(first, { label: "reader" });
     const secondToken = mintApiToken(second, { label: "reader" });

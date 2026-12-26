@@ -4,7 +4,7 @@ import { MockVideoModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageCheck } from "../../src/protocol/imageGeneration.ts";
 import type { VideoJob, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
-import { checkPause, createJobRunner, type JobRunner } from "../../src/server/jobRunner.ts";
+import { checkPause, createJobRunner, type JobRunner, type JobRunnerDeps } from "../../src/server/jobRunner.ts";
 import { createFileJobStore, type JobRecord, type JobStore } from "../../src/server/jobs.ts";
 import type { ResolvedImageModel, ResolvedVideoModel } from "../../src/server/mediaModels.ts";
 import type { ChatImageData } from "../../src/server/threadStore.ts";
@@ -27,6 +27,7 @@ let clock: number;
 let status: () => Promise<VideoStatusResult>;
 let resolve: () => ResolvedVideoModel;
 let resolveImage: () => ResolvedImageModel;
+let deps: JobRunnerDeps;
 let runner: JobRunner;
 // A thread's image job keeps its image here, under the name the thread gives
 // it; undefined stands for a thread deleted meanwhile.
@@ -91,7 +92,7 @@ beforeEach(() => {
     keptInThread.push({ job, image });
     return `fox ${keptInThread.length}.png`;
   };
-  runner = createJobRunner({
+  deps = {
     store: () => store,
     resolve: () => resolve(),
     resolveImage: () => resolveImage(),
@@ -102,7 +103,8 @@ beforeEach(() => {
     now: () => clock,
     spaceRoot: (spaceId) => (spaceId === "spc_1" ? space : undefined),
     keepChatImage: async (job, image) => keepInThread(job, image),
-  });
+  };
+  runner = createJobRunner(deps);
 });
 
 describe("checkPause", () => {
@@ -134,6 +136,50 @@ describe("createJobRunner", () => {
   it("names a result by its take", async () => {
     add(job("third", { take: 3 }));
     expect(await runner.collect(job("third", { take: 3 }))).toEqual({ file: `_${"b".repeat(12)}_0003.mp4` });
+  });
+
+  it("marks a job delivered when a run collects it after another host saved it", async () => {
+    const shared = add(job("shared"));
+    const ended = vi.fn(async () => {});
+    deps.ended = ended;
+    status = vi.fn(done);
+    runner.follow(shared);
+    await vi.waitFor(() => expect(records.get(shared.id)).toMatchObject({ stage: "saved", delivered: false }));
+    const stored = records.get(shared.id);
+
+    expect(await createJobRunner(deps).collect(shared)).toEqual({ file: stored?.file });
+    expect(records.get(shared.id)).toEqual({ ...stored, delivered: true });
+    expect(status).toHaveBeenCalledOnce();
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it.each(["saved", "failed"])("gives both hosts the first outcome of a shared job (%s)", async (stage) => {
+    const shared = add(job("shared"));
+    const ended = vi.fn(async () => {});
+    deps.ended = ended;
+    const other = createJobRunner(deps);
+    const first = Promise.withResolvers<VideoStatusResult>();
+    const second = Promise.withResolvers<VideoStatusResult>();
+    status = vi.fn(done).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const one = runner.collect(shared);
+    const two = other.collect(shared);
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+
+    const failed: VideoStatusResult = { status: "error", error: "Result expired.", response };
+    const file = `_${"b".repeat(12)}_0001.mp4`;
+    const outcome = stage === "saved" ? { file } : { error: failed.error };
+    first.resolve(stage === "saved" ? done() : failed);
+    expect(await one).toEqual(outcome);
+    const stored = records.get(shared.id);
+    expect(stored).toMatchObject({ stage, ...outcome });
+
+    second.resolve(stage === "saved" ? failed : done());
+    expect(await two).toEqual(outcome);
+    expect(await other.collect(shared)).toEqual(outcome);
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(records.get(shared.id)).toEqual(stored);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(stored);
+    expect(readdirSync(path.join(space, "clips"))).toEqual(stage === "saved" ? [file] : []);
   });
 
   it("tells live jobs apart by their take, and names the highest take one makes", async () => {

@@ -63,7 +63,7 @@ import { createSaveQueue, guardUnload, readPastSaves, type SaveQueueState } from
 import * as settings from "./services/settings.ts";
 import { createSidebarViews } from "./services/sidebarViews.ts";
 import { spaceChanges } from "./services/spaceChanges.ts";
-import { switchSpace } from "./services/spaceSwitch.ts";
+import { createSpaceSwitch } from "./services/spaceSwitch.ts";
 import { createTabs, type PlacedOpenOptions } from "./services/tabs.ts";
 import { createToolkitTargets } from "./toolkitTargets.ts";
 import { createAiSettings } from "./view/aiSettings.ts";
@@ -210,8 +210,7 @@ async function main(): Promise<void> {
   registerPaneDismiss(commands, keybindings);
   registerFlyoutEscape(commands, keybindings);
 
-  // The space switcher menu behind the space name atop the tree
-  // (view/spaceSwitcher.ts); the space manager below registers Manage Spaces….
+  const switchSpace = createSpaceSwitch(flushPendingSave);
   const spaceSwitcher = createSpaceSwitcher({
     commands,
     menus,
@@ -548,9 +547,8 @@ async function main(): Promise<void> {
   saveQueue.subscribe(indicators.renderSave);
   guardUnload(saveQueue);
 
-  // Resolves to the queue's state when something is still unwritten, else
-  // undefined. Navigation carries on either way, the content safe in the
-  // queue; a move, a rename and the git actions refuse, naming the file.
+  // Navigation can keep edits in memory. Moves, space switches and Git
+  // actions need the files on disk and report any failed saves.
   async function flushPendingSave(): Promise<SaveQueueState | undefined> {
     return (await saveQueue.flush()) ? undefined : saveQueue.state();
   }
@@ -664,7 +662,8 @@ async function main(): Promise<void> {
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
   editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, treeActions: space.treeActions, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
-  editorPanes.register(appletPane({ loadFile, injectRuntime: injectAppletRuntime, saveQueue }));
+  const hasAppletSource = (path: string) => tabs.hasAppletSource(path);
+  editorPanes.register(appletPane({ loadFile, injectRuntime: injectAppletRuntime, saveQueue, hasAppletSource }));
   // The tab session (services/tabs.ts): each group's tabs, focus, opening,
   // persistence and restore. It reaches the groups and tree only through these.
   const tabs = createTabs({
@@ -777,7 +776,7 @@ async function main(): Promise<void> {
   sidebarViews.restore();
   await Promise.all([space.loadName(), space.refresh().catch(() => undefined), updates.load(APP_NAME)]);
   await tabs.showRestored();
-  takeLinkRequests(window.pragmaElectron, { tabs, notify: (message) => window.alert(message) });
+  takeLinkRequests(window.pragmaElectron, { tabs, switchSpace, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();
   void publishers.refresh();
   void files.moveToTrash.refresh();

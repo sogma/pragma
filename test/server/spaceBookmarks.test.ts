@@ -71,6 +71,18 @@ describe("the space's bookmarks", () => {
     expect(existsSync(path.join(space, ".pragma"))).toBe(false);
   });
 
+  it("keeps a move and a simultaneous bookmark addition", async () => {
+    hold({ bookmarks: [{ path: "notes/a.md" }] });
+    await Promise.all([
+      keepSpaceBookmarks(space, (file) => bookmarksAfterMove(file, "notes", "archive")),
+      changeSpaceBookmark(space, { add: "lib:refs/moodboard.png" }),
+    ]);
+    expect(readSpaceBookmarks(space).bookmarks).toEqual([
+      { path: "archive/a.md" },
+      { path: "lib:refs/moodboard.png", type: "file" },
+    ]);
+  });
+
   it("leaves no file, and no folder, once the last bookmark goes", async () => {
     await changeSpaceBookmark(space, { add: "notes/a.md" });
     expect(await changeSpaceBookmark(space, { remove: "notes/a.md" })).toEqual({ bookmarks: [] });

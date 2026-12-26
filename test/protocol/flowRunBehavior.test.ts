@@ -117,6 +117,33 @@ describe("independent writes", () => {
   });
 });
 
+describe("a path wired into Load Random Row", () => {
+  const pick = (text: string): FlowGraph => ({
+    nodes: [
+      node("source", "text", { text }),
+      node("pick", "loadRandomRow"),
+      node("save", "writeNote", { notePath: "out.md" }),
+    ],
+    edges: [wire("source", "text", "pick", "path"), wire("pick", "selected", "save", "text")],
+  });
+
+  it("fails on a note before the empty pick can overwrite another note", async () => {
+    const { trace, context, hooks } = traced();
+    const result = await runFlow(pick("source.md"), context, hooks);
+    expect(result.errors.get("pick")).toMatch(/isn't a table/);
+    expect(result.reasons.get("save")).toBe("upstream");
+    expect(trace).not.toContain("write out.md");
+  });
+
+  it("allows an empty Table to give an empty pick", async () => {
+    const { context } = traced();
+    vi.spyOn(context.access, "read").mockResolvedValue({ kind: "table", columns: [], rows: [] });
+    const result = await runFlow(pick("empty.table.html"), context);
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("pick")?.selected).toEqual({ type: "text", value: "" });
+  });
+});
+
 describe("an unknown node type", () => {
   it("fails alone, with what it feeds, while a branch beside it runs", async () => {
     const graph: FlowGraph = {

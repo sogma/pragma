@@ -89,9 +89,12 @@ type Mode = "suggesting" | "editing";
 type Step =
   | { at: "pending" }
   | { at: "drawn"; shown: number; conflict: boolean }
-  | { at: "applied"; how: "created" | "written" | "inline"; revision?: string; said?: string; whole?: true }
+  | ({ at: "applied"; said?: string; whole?: true } & (
+      | { how: "created" | "inline" }
+      | { how: "written"; revision: string }
+    ))
   | { at: "declined"; said?: string; why?: string; whole?: true }
-  | { at: "undone"; why?: string }
+  | { at: "undone"; why?: string; incomplete?: boolean }
   | { at: "refused"; said: string; why: string; unwritten?: true };
 
 interface Row {
@@ -554,6 +557,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   // A need left unwritten holds back what needs it.
   const blocked = (row: Row) => needsOf(row).some((need) => !applied(need));
 
+  async function writeClosed(row: Row): Promise<void> {
+    const edit = fileEdit(row);
+    const { revision } = await putFile(row.path, row.after, edit.revision, assistantSave(edit));
+    row.step = { at: "applied", how: "written", revision };
+  }
+
   async function apply(row: Row, opens: boolean): Promise<void> {
     for (const need of needsOf(row)) if (decides(need)) await apply(need, false);
     if (row.step.at === "drawn") return decideDrawn(row, true);
@@ -570,7 +579,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     // takes the change.
     if (isDrawnWhole(row.path) && editOnScreen(row)) return;
     try {
-      await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row)));
+      await writeClosed(row);
     } catch (error) {
       if (!(error instanceof SaveConflictError)) throw error;
       if ((await draw(row, true)) === undefined) {
@@ -583,7 +592,6 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       }
       return;
     }
-    row.step = { at: "applied", how: "written" };
     noted(`(The user applied your edit to "${row.path}"; it's saved with the new text.)`);
     if (opens) await deps.tabs.openEntryBeside(row.path);
   }
@@ -630,8 +638,21 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     for (const other of dependents(row)) if (decides(other)) await decline(other);
   }
 
-  async function undo(row: Row): Promise<void> {
-    for (const other of dependents(row).reverse()) if (applied(other)) await undo(other);
+  async function undo(row: Row, attempted = new Set<Row>()): Promise<void> {
+    // A cancelled move to the Trash leaves its row applied. Undo all
+    // must not ask again through a change that row depends on.
+    if (attempted.has(row)) return;
+    attempted.add(row);
+    for (const other of dependents(row).reverse()) {
+      if (applied(other)) await undo(other, attempted);
+      if (applied(other)) return;
+      // Undo all may already have tried this dependent. A refused write
+      // needs nothing, but a refused undo leaves the dependency in place.
+      if ((other.step.at === "refused" && other.made) || (other.step.at === "undone" && other.step.incomplete)) {
+        row.step = { at: "refused", said: "Not undone", why: `Not undone: ${other.path} may still need ${row.path}.` };
+        return;
+      }
+    }
     const { step } = row;
     if (step.at !== "applied") return;
     if (step.how === "created") {
@@ -687,7 +708,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           : dropped
             ? `Undid ${outcome.accepted} of ${outcome.accepted + dropped} changes. The rest ran into your own edits.`
             : undefined;
-    row.step = { at: "undone", ...(why ? { why } : {}) };
+    const incomplete = shown > 0 && (!outcome || dropped > 0 || outcome.rejected > 0 || outcome.replaced);
+    row.step = { at: "undone", incomplete, ...(why ? { why } : {}) };
     noted(`(The user undid your changes to "${row.path}".)`);
   }
 
@@ -770,8 +792,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function writeEdit(row: Row): Promise<void> {
     if (editOnScreen(row)) return;
     try {
-      const { revision } = await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row)));
-      row.step = { at: "applied", how: "written", revision };
+      await writeClosed(row);
     } catch (error) {
       if (error instanceof SaveConflictError) {
         row.step = {
@@ -995,7 +1016,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   }
 
   async function undoAll(): Promise<void> {
-    for (const row of [...rows].reverse()) if (written(row)) await undo(row);
+    const attempted = new Set<Row>();
+    for (const row of [...rows].reverse()) if (written(row)) await undo(row, attempted);
   }
 
   // Redrawn whole on every change. A button that had the focus hands it to

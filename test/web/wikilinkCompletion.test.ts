@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { type Completion, CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
+import { syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Table } from "@lezer/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { findMarkdownReferences } from "../../src/protocol/markdownLinks.ts";
 import { wikilinkSyntax } from "../../src/protocol/wikilinkSyntax.ts";
 import type { FileResponse } from "../../web/core/apiClient.ts";
 import { setPresets } from "../../web/core/presets.ts";
@@ -296,11 +298,16 @@ describe("what a pick writes in a table", () => {
     await vi.waitFor(() => expect(row(prose.view)).toBe("a | [[../cast/bob|Bob | Smith]]"));
   });
 
-  it("keeps display text the link already has, its pipe escaped", async () => {
+  it("keeps the whole caption in one cell, escaping each pipe once", async () => {
     for (const pipe of ["\\|", "|"]) {
-      const { view, result, loadFile } = setup(table(`| [[bo^${pipe}Bob]] | 2 |`));
+      const { view, result, loadFile } = setup(table(`| [[bo^${pipe}Bob | Smith \\| Jr]] | 2 |`));
       await pick(view, result(), "bob", "projects/a/cast");
-      expect(row(view)).toBe("| [[../cast/bob\\|Bob]] | 2 |");
+      expect(row(view)).toBe("| [[../cast/bob\\|Bob \\| Smith \\| Jr]] | 2 |");
+      const body = syntaxTree(view.state).topNode.getChild("Table")?.getChild("TableRow");
+      expect(body?.getChildren("TableCell")).toHaveLength(2);
+      expect(findMarkdownReferences(view.state.doc.toString())).toMatchObject([
+        { raw: "../cast/bob", caption: "Bob | Smith | Jr" },
+      ]);
       expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("\\|"));
       expect(loadFile).not.toHaveBeenCalled();
     }

@@ -2,6 +2,7 @@
 // switcher's menu and the menu bar's Switch Space list the same spaces.
 import { type fetchSpaceList, postSwitchSpace } from "../core/apiClient.ts";
 import type { MenuItem } from "./menus.ts";
+import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
 
 // What a menu row needs, flattened out of SpaceRef: one display name, and
 // the path a switch names.
@@ -47,12 +48,21 @@ export function recentSpaceRows(spaces: RecentSpaces): MenuItem[] {
   }));
 }
 
-/** Serves the registered space at `path` and reloads the page onto it. */
-export async function switchSpace(path: string): Promise<void> {
-  try {
-    await postSwitchSpace(path);
-    window.location.reload();
-  } catch {
-    window.alert("Failed to switch space.");
-  }
+/** Flush before the server changes roots. A save started by unloading
+ * would arrive at a different space. */
+export function createSpaceSwitch(flush: () => Promise<SaveQueueState | undefined>) {
+  return async (path: string): Promise<void> => {
+    if (document.body.inert) return;
+    document.body.inert = true;
+    try {
+      const unsaved = await flush();
+      if (unsaved) return window.alert(describeUnsaved(unsaved, "switching spaces"));
+      await postSwitchSpace(path);
+      window.location.reload();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Failed to switch space.");
+    } finally {
+      document.body.inert = false;
+    }
+  };
 }

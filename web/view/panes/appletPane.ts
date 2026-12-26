@@ -13,11 +13,7 @@ import type { SaveQueue } from "../../services/saveQueue.ts";
 
 export interface AppletPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
-  // Each mount records the revision it runs, which outside edits are checked
-  // against (services/outsideEdits.ts). Unrecorded, a running Applet would
-  // never follow its file, or would reload on every check against an older
-  // revision its Source mode left.
-  //
+  hasAppletSource(path: string): boolean;
   // Reload writes what is queued for the file first, so it runs what Edit
   // code shows, not the last save.
   saveQueue: Pick<SaveQueue, "noteRevision" | "flush">;
@@ -100,6 +96,9 @@ export function createAppletPane(deps: AppletPaneDeps): EditorPane {
   // load gets a new opaque origin, and a same-element cross-process swap
   // is the prime suspect for a frame silently failing to render.
   function mount(file: AppletFileResponse): void {
+    // A runner alone follows outside edits. With Source open, advancing
+    // the shared revision here would let older code overwrite unseen edits.
+    if (!deps.hasAppletSource(file.path)) deps.saveQueue.noteRevision(file.path, file.revision);
     unmount();
     manifest = file.manifest;
     const refusal = file.refusal ?? appletRefusal(file.manifest);
@@ -153,7 +152,6 @@ export function createAppletPane(deps: AppletPaneDeps): EditorPane {
       return;
     }
     if (at !== inputs || file.kind !== "applet") return;
-    deps.saveQueue.noteRevision(file.path, file.revision);
     mount(file);
   }
   reload.addEventListener("click", () => void reloadShown());
@@ -170,7 +168,6 @@ export function createAppletPane(deps: AppletPaneDeps): EditorPane {
       const file = prefetched ?? (await deps.loadFile(tab.path));
       if (!ctx.isCurrent()) return;
       if (file.kind !== "applet") throw new Error(`${tab.path} is not an applet`);
-      deps.saveQueue.noteRevision(file.path, file.revision);
       mount(file);
     },
     clearInput: clear,

@@ -173,6 +173,8 @@ export interface Tabs {
    * the file under each group's active tab of a kind that keeps its own copy:
    * a kind only one group may show, or a running Applet. */
   openCopies(): string[];
+  /** An Applet's code owns the save revision even when cached in a background tab. */
+  hasAppletSource(path: string): boolean;
   /** Re-points every tab at or under `from` to the same place under `to`,
    * in every group, a skill tab by its address. Resolves whether any tab
    * moved. */
@@ -574,6 +576,15 @@ export function createTabs(deps: TabsDeps): Tabs {
       );
       if (index !== -1) return { group, index };
     }
+    return undefined;
+  }
+
+  function appletSource(path: string) {
+    if (!isAppletFile(path)) return undefined;
+    const held = heldElsewhere(path, undefined, "applet-source");
+    if (!held) return undefined;
+    const tab = held.group.tabs[held.index];
+    if (tab.kind === "applet-source" && (tab.state || held.index === held.group.activeTabIndex)) return tab;
     return undefined;
   }
 
@@ -1256,15 +1267,21 @@ export function createTabs(deps: TabsDeps): Tabs {
     async reloadPath(path) {
       // Every tab on a document model follows the model's own reload.
       await deps.documents.get(path)?.reload();
+      // A running Applet can trigger a refresh while its Source tab is in
+      // the background. Drop that cached copy before remounting the runner.
+      const source = appletSource(path);
+      if (source) source.state = undefined;
       for (const group of workspace.groups()) {
         const tab = activeTabOf(group);
         if (tab.kind === "document" || tabCopyKey(tab) !== path) continue;
         // A cached editor state is the working copy being discarded; without
         // it the mount reads the file again, as every other kind's does.
-        if (tab.kind === "applet-source" || tab.kind === "skill") tab.state = undefined;
+        if (tab.kind === "skill") tab.state = undefined;
         await deps.mount(group, tab);
       }
     },
+
+    hasAppletSource: (path) => appletSource(path) !== undefined,
 
     openCopies() {
       const paths = new Set<string>();

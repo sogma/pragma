@@ -1279,7 +1279,8 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
     const granted = await context.ensureCapability(readCapability(context, tablePath, wired));
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
     const result = await context.access.read("flow", context.flowPath, tablePath);
-    if (result.kind === "table" && result.columns.length > 0 && result.rows.length > 0) {
+    if (result.kind !== "table") throw new Error(`"${tablePath}" isn't a table`);
+    if (result.columns.length > 0 && result.rows.length > 0) {
       const weighted = weightColumn
         ? result.rows
             .map((candidate, index) => ({ index, weight: Number.parseInt(candidate.values[weightColumn] ?? "", 10) }))

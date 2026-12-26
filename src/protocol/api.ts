@@ -324,6 +324,10 @@ export interface ImportSkillRequest {
 
 export const CHANGES_HEADER = "X-Pragma-Changes";
 
+// The editor echoes the root it opened. Two spaces can have the same
+// path and file revision, so neither alone can detect a stale tab.
+export const SPACE_HEADER = "X-Pragma-Space";
+
 // The entries a request wrote into a space or library, rooted, which the page
 // tells its views to read again: a JSON list, URI-encoded so any name
 // survives a header. The space's top folder is "", which a list keeps.
@@ -2037,11 +2041,11 @@ export interface PublishDocumentResponse {
   writeBacks: PublishWriteBack[];
 }
 
-// One file a publish wrote `id`/`pushed` (and a first push's `date`) into.
-// `revision` is the file's revision after that write: an editor holding the
-// file open bases its next save on it, or that save is refused as stale.
+// The editor can advance to the published revision only if it held the
+// file the metadata was added to. A second editor may have saved meanwhile.
 export interface PublishWriteBack {
   path: string;
+  baseRevision: string;
   revision: string;
   id: string;
   pushed: string;
@@ -2625,10 +2629,9 @@ export interface SpellcheckLanguages {
   available: string[];
 }
 
-// What a Pragma link asks of the desktop app's window, once the space it
-// names is open: an entry to open there ("" for the space itself), or why
-// the link opens nothing.
-export type LinkRequest = { open: { path: string; folder: boolean } } | { refusal: string };
+// A desktop switch goes through the editor's save guard. A link's entry
+// waits for the new window to open the requested space.
+export type LinkRequest = { switchSpace: string } | { open: { path: string; folder: boolean } } | { refusal: string };
 
 // The desktop app's macOS menu bar as the page describes it, for the main
 // process to draw. A pick of a command item comes back to the page as its

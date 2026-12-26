@@ -1461,10 +1461,7 @@ async function readClipReferences(
   const files: Array<{ clip: VideoReferencePayload; filePath: string; mediaType: string }> = [];
   let total = 0;
   for (const [index, clip] of [...videos, ...audio].entries()) {
-    const target = resolveDeclared(doc, clip.path);
-    const capability = findReadCapability(doc, target) ?? wiredRequest(doc, "read", target);
-    if (!capability) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of "${clip.path}"`);
-    await requireGranted(spaceRoot, doc, capability.key);
+    const target = await requireReadable(spaceRoot, doc, clip.path);
     const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const video = index < videos.length;
     const mediaType = video ? videoMediaTypeForPath(filePath) : audioMediaTypeForPath(filePath);

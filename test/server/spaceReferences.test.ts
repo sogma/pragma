@@ -93,6 +93,27 @@ describe("paths to a moved file", () => {
     expect(await read(root, "notes/index.md")).toBe(table("roadmap"));
   });
 
+  it("warns and keeps unrepresentable wikilinks intact through a rename and undo", async () => {
+    const links = "See [[Plan|Next]].\n\n| a | b |\n| - | - |\n| [[Plan\\|Next \\| step]] | 2 |\n\n";
+    const original = `${links}[Next](Plan.md)\n`;
+    const root = await space({ "index.md": original, "Plan.md": "# Plan" });
+    const away = await move(root, "Plan.md", "Plan [draft].md");
+    expect(away.warnings).toEqual([expect.stringMatching(/index\.md.*Plan.*Plan \[draft\]/)]);
+    expect(await read(root, "index.md")).toBe(`${links}[Next](Plan%20%5Bdraft%5D.md)\n`);
+    expect(away.rewrites["index.md"]).toEqual([{ was: "Plan.md", now: "Plan%20%5Bdraft%5D.md" }]);
+
+    const back = await move(root, "Plan [draft].md", "Plan.md", away.rewrites);
+    expect(back.warnings).toEqual([]);
+    expect(await read(root, "index.md")).toBe(original);
+  });
+
+  it("keeps the extension when an abbreviated wikilink no longer resolves uniquely", async () => {
+    const root = await space({ "index.md": "See [[Plan]].", "Plan.md": "", Draft: "" });
+    const result = await move(root, "Plan.md", "Draft.md");
+    expect(result.warnings).toEqual([]);
+    expect(await read(root, "index.md")).toBe("See [[Draft.md]].");
+  });
+
   // A wikilink is a path: one that only named its file by name names
   // nothing, so a move has nothing of it to keep, and no collision to report.
   it("leaves a wikilink that names nothing as it was, and warns of nothing", async () => {

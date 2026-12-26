@@ -137,7 +137,8 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
 
   const spaceFile = (file: string) => entryNode({ root: "space", path: file }, "file");
 
-  for (const file of space.files) if (isTreeVisibleFile(basenameOf(file))) spaceFile(file);
+  const documents = space.files.filter((file) => isTreeVisibleFile(basenameOf(file)));
+  for (const file of documents) spaceFile(file);
   for (const folder of space.folders) entryNode({ root: "space", path: folder }, "directory");
 
   // A document's own tags, each once whatever case it is written in.
@@ -163,7 +164,6 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
   }
 
   // A file that can't be read or parsed holds no paths, as for one with none.
-  const documents = [...nodes.keys()].filter((id) => !id.endsWith("/") && !id.startsWith("#"));
   for (let at = 0; at < documents.length; at += 64) {
     await Promise.all(documents.slice(at, at + 64).map((file) => readDocument(file).catch(() => undefined)));
   }

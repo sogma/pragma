@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -652,6 +652,11 @@ describe("recording a push", () => {
     const result = await runPublish(root, publisher(), "blog/post.md", pictures);
     expect(result.ok).toBe(true);
 
+    expect(result).toMatchObject({
+      writeBacks: [
+        { baseRevision: revisionOf("---\ndate: 2026-09-01\nupdated: later\n---\n\n# Post\n\ntyped meanwhile\n") },
+      ],
+    });
     const written = await readFile(postPath, "utf8");
     expect(written).toContain("typed meanwhile");
     expect(written).toContain("updated: later");
@@ -659,6 +664,39 @@ describe("recording a push", () => {
     expect(JSON.parse(await readFile(path.join(root, "blog/_queue.json"), "utf8"))).toEqual([
       { op: "publish", id: "doc_1" },
     ]);
+  });
+
+  it.each(["moved", "deleted", "malformed", "different id"])(
+    "keeps a page %s during publication intact",
+    async (change) => {
+      const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "# Post\n" });
+      const file = path.join(root, "blog/post.md");
+      const moved = path.join(root, "blog/moved.md");
+      const latest =
+        change === "malformed" ? "---\ntitle: wrong: yaml\n---\nnew body" : "---\nid: unrelated\n---\nnew body";
+      stub.beforeDocumentAnswer = async () => {
+        if (change === "moved") await rename(file, moved);
+        else if (change === "deleted") await unlink(file);
+        else await writeFile(file, latest);
+      };
+      const result = await runPublish(root, publisher(), "blog/post.md", pictures);
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("Published blog/post.md as doc_1") });
+      if (change === "moved" || change === "deleted") expect(existsSync(file)).toBe(false);
+      else expect(await readFile(file, "utf8")).toBe(latest);
+      if (change === "moved") expect(await readFile(moved, "utf8")).toBe("# Post\n");
+      expect(JSON.parse(await readFile(path.join(root, "blog/_queue.json"), "utf8"))).toEqual([
+        { op: "publish", id: "doc_1" },
+      ]);
+    },
+  );
+
+  it("reports the remote id without recreating a site moved during the push", async () => {
+    const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "# Post\n" });
+    const dir = path.join(root, "blog");
+    stub.beforeDocumentAnswer = () => rename(dir, path.join(root, "elsewhere"));
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("Published blog/post.md as doc_1") });
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("reports every file it wrote back, sections first, each at the revision it left", async () => {

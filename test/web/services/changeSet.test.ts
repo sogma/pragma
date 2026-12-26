@@ -792,6 +792,59 @@ describe("a turn's changes in Editing", () => {
     ]);
   });
 
+  it.each(["manual", "automatic"])("keeps a Table when undo of a %s Flow edit conflicts", async (mode) => {
+    const flow: TurnChange = {
+      kind: "edit",
+      path: "Add cast.flow.html",
+      before: "original",
+      newContent: "uses the new table",
+      revision: "r1",
+      needs: [0],
+      ...(mode === "manual" ? { outside: "" } : {}),
+    };
+    const { set, deps } = setup([{ ...CAST[2], needs: [] }, flow], "editing");
+    await set.start();
+    if (mode === "manual") button(set, flow.path, "apply")?.click();
+    await vi.waitFor(() => expect(head(set)).toBe("Made 2 changes."));
+
+    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
+    if (mode === "manual") button(set, "cast/cast.table.html", "undo")?.click();
+    else footer(set, "Undo all")?.click();
+    await vi.waitFor(() => expect(rows(set).map(([, said]) => said)).toEqual(["Not undone", "Not undone"]));
+    expect(putFile).toHaveBeenLastCalledWith(flow.path, flow.before, "r2");
+    expect(deps.trashEntry).not.toHaveBeenCalled();
+  });
+
+  it("leaves a folder in place when Undo all could not trash its file", async () => {
+    const trashEntry = vi.fn<ChangeSetDeps["trashEntry"]>().mockResolvedValueOnce(undefined);
+    const { set } = setup(CAST.slice(0, 2), "editing", { trashEntry });
+    await set.start();
+    footer(set, "Undo all")?.click();
+    await vi.waitFor(() => expect(button(set, "cast", "undo")?.disabled).toBe(false));
+    expect(trashEntry).toHaveBeenCalledExactlyOnceWith("cast/Mara.md");
+    expect(rows(set).map(([, said]) => said)).toEqual(["Created", "Created"]);
+  });
+
+  it("keeps the Table when only part of an open note's edit could be undone", async () => {
+    const propose = vi.fn<ProposalSurface["propose"]>((edit, settle) => {
+      settle(edit.newContent === "# Outline\n" ? { ...allApplied(1), dropped: 1 } : allApplied(2));
+      return 2;
+    });
+    const { set, deps } = setup(
+      [
+        { ...CAST[2], needs: [] },
+        { ...OUTLINE, needs: [0] },
+      ],
+      "editing",
+      { propose },
+    );
+    await set.start();
+    button(set, "cast/cast.table.html", "undo")?.click();
+    await vi.waitFor(() => expect(rows(set)[0][1]).toBe("Not undone"));
+    expect(propose).toHaveBeenCalledTimes(2);
+    expect(deps.trashEntry).not.toHaveBeenCalled();
+  });
+
   it("leaves a file changed since unwritten, for the user to review in the editor", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
     let open = false;

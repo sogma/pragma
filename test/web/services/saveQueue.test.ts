@@ -5,7 +5,13 @@ import {
   type PutFileResponse,
   SaveConflictError,
 } from "../../../web/core/apiClient.ts";
-import { createSaveQueue, describeUnsaved, readPastSaves, type SaveSource } from "../../../web/services/saveQueue.ts";
+import {
+  createSaveQueue,
+  describeUnsaved,
+  guardUnload,
+  readPastSaves,
+  type SaveSource,
+} from "../../../web/services/saveQueue.ts";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -64,6 +70,21 @@ describe("createSaveQueue", () => {
     expect(putFile).toHaveBeenCalledTimes(1);
     expect(queue.pendingContent("a")).toBe("other");
     expect(queue.state().conflictPaths).toEqual(["a"]);
+  });
+
+  it("guards unload while a save is in flight, until the server acknowledges it", async () => {
+    const { queue, putFile } = setup();
+    const write = Promise.withResolvers<PutFileResponse>();
+    putFile.mockReturnValueOnce(write.promise);
+    const target = new EventTarget();
+    guardUnload(queue, target);
+    const canLeave = () => target.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const saving = queue.saveNow("a.md", "unsaved");
+    expect(queue.hasPending("a.md")).toBe(true);
+    expect(canLeave()).toBe(false);
+    write.resolve({ revision: "saved" });
+    await saving;
+    expect(canLeave()).toBe(true);
   });
 
   it("writes after the delay, once, with the latest content for that path", async () => {
@@ -496,6 +517,7 @@ describe("createSaveQueue", () => {
   });
 
   describe("rebase", () => {
+    const published = { path: "a.md", baseRevision: "rev-0", revision: "rev-published" };
     const stamp = (content: string) => `${content} +id`;
 
     it("names the new revision next, and patches content still queued", async () => {
@@ -503,7 +525,7 @@ describe("createSaveQueue", () => {
       queue.noteRevision("a.md", "rev-0");
       const resume = queue.pause("a.md");
       queue.schedule("a.md", "typed meanwhile");
-      await queue.rebase("a.md", "rev-published", stamp);
+      await queue.rebase(published, stamp);
       resume();
       await vi.advanceTimersByTimeAsync(0);
 
@@ -513,7 +535,7 @@ describe("createSaveQueue", () => {
     it("sets the base for the next edit when nothing is queued", async () => {
       const { queue, putFile } = setup();
       queue.noteRevision("a.md", "rev-0");
-      await queue.rebase("a.md", "rev-published", stamp);
+      await queue.rebase(published, stamp);
       queue.schedule("a.md", "later");
       await vi.advanceTimersByTimeAsync(500);
 
@@ -532,7 +554,7 @@ describe("createSaveQueue", () => {
       queue.schedule("a.md", "one");
       await vi.advanceTimersByTimeAsync(10);
 
-      const rebased = queue.rebase("a.md", "rev-published", stamp);
+      const rebased = queue.rebase({ ...published, baseRevision: "after-one" }, stamp);
       release();
       await rebased;
       queue.schedule("a.md", "two");
@@ -546,7 +568,7 @@ describe("createSaveQueue", () => {
       putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
       queue.schedule("a.md", "mine");
       await vi.advanceTimersByTimeAsync(500);
-      await queue.rebase("a.md", "rev-published", stamp);
+      await queue.rebase(published, stamp);
 
       expect(queue.pendingContent("a.md")).toBe("mine +id");
       expect(queue.state().conflictPaths).toEqual(["a.md"]);

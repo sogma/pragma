@@ -38,7 +38,7 @@ export async function publishDocument(path: string, deps: DocumentPublishDeps): 
       const model = deps.documents.get(writeBack.path);
       const properties = model?.properties();
       if (model && properties) model.adoptWrittenProperties(publishWriteBackKeys(properties, writeBack));
-      await deps.queue.rebase(writeBack.path, writeBack.revision, (content) => withWriteBack(content, writeBack));
+      await deps.queue.rebase(writeBack, (content) => withWriteBack(content, writeBack));
     }
     return result;
   } finally {

@@ -219,14 +219,20 @@ function insertLink(
   const end = close ? to + rest.length : to;
   // A link that already has display text keeps it, and needs no title.
   const piped = close.endsWith("|");
-  const splitsRow = close === "|" && inTable(view.state, from);
+  // An unfinished caption can run into the next cell. Only a closing
+  // bracket pair tells us which pipes belong to this link.
+  const kept =
+    piped && inTable(view.state, from)
+      ? (/^[^[\]\n]*(?=\]\])/.exec(view.state.sliceDoc(end, view.state.doc.lineAt(to).to))?.[0] ?? "")
+      : "";
   const at = from + target.length;
   const id = nextPendingId++;
   view.dispatch({
-    changes: [
-      { from, to: end, insert: close ? target : `${target}]]` },
-      ...(splitsRow ? [{ from: end, insert: "\\" }] : []),
-    ],
+    changes: {
+      from,
+      to: end + kept.length,
+      insert: close ? target + escapePipes(unescapePipes(kept)) : `${target}]]`,
+    },
     selection: { anchor: piped ? at : at + 2 },
     effects: piped ? [] : addPending.of({ id, at }),
     annotations: pickedCompletion.of(completion),

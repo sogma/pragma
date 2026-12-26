@@ -10,6 +10,7 @@ import type { Tabs } from "./tabs.ts";
 
 export interface LinkRequestDeps {
   tabs: Pick<Tabs, "openSpacePath">;
+  switchSpace(path: string): Promise<void>;
   notify(message: string): void;
 }
 
@@ -22,6 +23,7 @@ export function takeLinkRequests(
   const act = async (request: LinkRequest | null): Promise<void> => {
     if (request === null) return;
     if ("refusal" in request) return deps.notify(request.refusal);
+    if ("switchSpace" in request) return deps.switchSpace(request.switchSpace);
     const { path, folder } = request.open;
     // A link to the space itself asks for what the window already shows.
     if (path !== "") await deps.tabs.openSpacePath(folder ? `${path}/` : path, { place: "tab" });

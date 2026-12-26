@@ -2,7 +2,7 @@
 // space, the private-document refusal every model-facing read goes
 // through, the trash, and the nearest project README.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -103,10 +103,10 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const tempPath = atomicTempPath(filePath);
   try {
-    await writeFile(tempPath, content, { encoding: typeof content === "string" ? "utf8" : null, mode: options.mode });
+    await writeFile(tempPath, content, { flag: "wx", mode: options.mode });
     await rename(tempPath, filePath);
   } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => {});
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") await rm(tempPath, { force: true }).catch(() => {});
     throw error;
   }
 }
@@ -116,16 +116,16 @@ export async function writeFileAtomic(
 export function writeFileAtomicSync(filePath: string, content: string): void {
   const tempPath = atomicTempPath(filePath);
   try {
-    writeFileSync(tempPath, content, "utf8");
+    writeFileSync(tempPath, content, { flag: "wx" });
     renameSync(tempPath, filePath);
   } catch (error) {
-    rmSync(tempPath, { force: true });
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(tempPath, { force: true });
     throw error;
   }
 }
 
 function atomicTempPath(filePath: string): string {
-  return path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  return path.join(path.dirname(filePath), `.pragma-${randomUUID()}.tmp`);
 }
 
 /** Changes `kind`'s file in `spaceRoot` to what `change` makes of the file as
@@ -138,25 +138,29 @@ export async function changeEntryListFile(
   change: (file: Record<string, unknown> | undefined) => Record<string, unknown> | undefined,
   onWrite?: () => void,
 ): Promise<Record<string, unknown> | undefined> {
-  const { file, problem } = readEntryListFile(spaceRoot, kind);
-  if (problem !== undefined) throw new EntryListFileError(problem);
-  const next = change(file);
-  if (next === undefined) return file;
-  const filePath = kind.at(spaceRoot);
-  refuseLink(spaceRoot, filePath);
-  onWrite?.();
-  const folder = kind.folder?.(spaceRoot);
-  const empty = Object.entries(next).every(
-    ([key, value]) => kind.lists.includes(key) && Array.isArray(value) && value.length === 0,
-  );
-  if (empty) {
-    if (contentFiles.exists(filePath)) await unlink(filePath);
-    if (folder !== undefined) await rmdir(folder).catch(() => undefined);
-  } else {
-    if (folder !== undefined) await mkdir(folder, { recursive: true });
-    await writeFileAtomic(filePath, kind.serialize(next));
-  }
-  return next;
+  // Tag changes can already hold the staging lock. A document save takes
+  // its file lock first, so sharing that key here would invert the order.
+  return withFileLock(`entry-list\0${entryNameKey(kind.at(spaceRoot))}`, async () => {
+    const { file, problem } = readEntryListFile(spaceRoot, kind);
+    if (problem !== undefined) throw new EntryListFileError(problem);
+    const next = change(file);
+    if (next === undefined) return file;
+    const filePath = kind.at(spaceRoot);
+    refuseLink(spaceRoot, filePath);
+    onWrite?.();
+    const folder = kind.folder?.(spaceRoot);
+    const empty = Object.entries(next).every(
+      ([key, value]) => kind.lists.includes(key) && Array.isArray(value) && value.length === 0,
+    );
+    if (empty) {
+      if (contentFiles.exists(filePath)) await unlink(filePath);
+      if (folder !== undefined) await rmdir(folder).catch(() => undefined);
+    } else {
+      if (folder !== undefined) await mkdir(folder, { recursive: true });
+      await writeFileAtomic(filePath, kind.serialize(next));
+    }
+    return next;
+  });
 }
 
 /** A file's revision: an opaque token for its exact bytes, which a save

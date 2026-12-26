@@ -4945,11 +4945,12 @@ export function createCanvasPane(
   }
 
   async function relink(at: LayerPath, target: string): Promise<void> {
+    const load = loads;
     const asked = layerAtPath(layers, at);
     const linked = await linkTo(target);
-    if (!linked || !isImage(asked)) return;
+    if (load !== loads || !linked || !isImage(asked)) return;
     const size = asked.replacementFit || asked.width === undefined ? await measure(linked.image) : {};
-    if (size) changeLater(at, asked, { src: linked.src, ...size });
+    if (size && load === loads) changeLater(at, asked, { src: linked.src, ...size });
   }
 
   // A box across the middle of the canvas, its text selected to type over.

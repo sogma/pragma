@@ -2076,9 +2076,11 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       return (model && formatOf(model).actions?.sourceGlyph) ?? "source-mode";
     },
     openFind(replace) {
-      if (readingTimer !== undefined) renderReading();
-      if (!reading.hidden) openFindOnPage(view, selectedText(readingContent));
-      else if (replace) openReplace(shownEditor(view));
+      if (!reading.hidden) {
+        const seed = selectedText(readingContent);
+        if (readingTimer !== undefined) renderReading();
+        openFindOnPage(view, seed);
+      } else if (replace) openReplace(shownEditor(view));
       else openSearchPanel(shownEditor(view));
     },
     // Find's card over a rendered page, which Escape on the page closes as

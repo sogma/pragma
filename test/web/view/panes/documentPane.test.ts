@@ -1657,6 +1657,28 @@ describe("documentPane", () => {
       }
     });
 
+    it("seeds Find from the selection before refreshing the page to count matches", async () => {
+      const { a, b, page } = await previewPair();
+      const aside = a.toolbarAside;
+      if (!aside) throw new Error("missing toolbar");
+      document.body.append(aside);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        typeAtEnd(b.view, "first line again");
+        const range = document.createRange();
+        range.selectNodeContents(q(page, "p"));
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+
+        a.openFind(false);
+        expect(q<HTMLInputElement>(aside, ".find-card-input").value).toBe("first line");
+        expect(q(aside, ".find-card-count").textContent).toBe("1 of 2");
+      } finally {
+        window.getSelection()?.removeAllRanges();
+        vi.useRealTimers();
+      }
+    });
+
     it("shows pending edits for Find and cancels redraws when leaving reading view", async () => {
       const { a, b, setReadingView, page } = await previewPair();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

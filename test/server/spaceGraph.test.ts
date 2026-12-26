@@ -41,6 +41,24 @@ beforeEach(() => {
 });
 
 describe("the space graph", () => {
+  it("reads a file starting with # alongside the tag and the file without it", async () => {
+    const root = await space({
+      "#Work.md": "# Hash title\n\nSee [[Note]]. #work\n",
+      "Work.md": "# Plain title\n\nSee [[Note]]. #work\n",
+      "Note.md": "",
+    });
+    const graph = await buildSpaceGraph(root);
+    expect(node(graph, "#Work.md")).toMatchObject({ kind: "note", label: "Hash title" });
+    expect(node(graph, "Work.md")).toMatchObject({ kind: "note", label: "Plain title" });
+    expect(node(graph, "#work")?.kind).toBe("tag");
+    expect(edges(graph)).toEqual([
+      "#Work.md -> #work (tag)",
+      "#Work.md -> Note.md (link)",
+      "Work.md -> #work (tag)",
+      "Work.md -> Note.md (link)",
+    ]);
+  });
+
   it("checks each note once per build and picks up tag changes on disk", async () => {
     const root = await space({ "a.md": "A #draft.\n" });
     await buildSpaceGraph(root);

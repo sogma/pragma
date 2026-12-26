@@ -476,6 +476,17 @@ export async function runPrepared(
         grew = true;
       }
     }
+    // A cycle would leave every item looking successful to the End, which
+    // could send empty text to a writer in place of the missing values.
+    const blocked = [...zone.members].filter((id) => !done.has(id) && !placed.has(id));
+    if (blocked.length) {
+      for (const id of blocked) {
+        fail(id, NEVER_RUNNABLE);
+        done.add(id);
+      }
+      failZone(NEVER_RUNNABLE);
+      return;
+    }
     const word: "Row" | "Item" = itemWord(graph, forEachId) === "row" ? "Row" : "Item";
     const run: ZoneRun = { items: Array.from({ length: items.length }, () => undefined), stopped: false };
     zoneRuns.set(forEachId, run);
@@ -623,10 +634,6 @@ export async function runPrepared(
       const fingerprint = last?.fingerprints.get(id);
       if (fingerprint) fingerprints.set(id, fingerprint);
       if (context.signal?.aborted && !outputs.has(id) && !errors.has(id)) fail(id, stopped(context.signal));
-      done.add(id);
-    }
-    for (const id of zone.members) {
-      if (!done.has(id)) fail(id, NEVER_RUNNABLE);
       done.add(id);
     }
     const forEachOutputs = last?.outputs.get(forEachId);

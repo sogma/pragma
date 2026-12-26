@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppletFileResponse, FileResponse } from "../../../../web/core/apiClient.ts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { type AppletFileResponse, type FileResponse, SaveConflictError } from "../../../../web/core/apiClient.ts";
+import { createSaveQueue } from "../../../../web/services/saveQueue.ts";
 import { appletPane, createAppletPane } from "../../../../web/view/panes/appletPane.ts";
 
 function file(overrides: Partial<AppletFileResponse> = {}): AppletFileResponse {
@@ -23,6 +24,7 @@ beforeEach(() => {
 function setup(onDisk: FileResponse = file()) {
   const deps = {
     loadFile: vi.fn(async (_path: string) => onDisk),
+    hasAppletSource: () => false,
     saveQueue: { noteRevision: vi.fn(), flush: vi.fn(async (_path?: string) => true) },
     injectRuntime: vi.fn((html: string) => `<!--rt-->${html}`),
     onRendered: vi.fn(),
@@ -123,6 +125,35 @@ describe("appletPane", () => {
     await pane.setInput(tab, current, file({ revision: "r3", refusal: 'Import "three" isn\'t there.' }));
     expect(noteRevision).toHaveBeenLastCalledWith("tools/hello.applet.html", "r3");
     expect(noteRevision).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["open", "reload"])("keeps Source's save base on %s after an outside edit", async (action) => {
+    const putFile = vi.fn(async (_path: string, _content: string, base?: string) => {
+      if (base !== "r2") throw new SaveConflictError("Changed on disk", 409);
+      return { revision: "r3" };
+    });
+    const saveQueue = createSaveQueue({ putFile });
+    saveQueue.noteRevision(tab.path, "r1");
+    const pane = createAppletPane({
+      saveQueue,
+      hasAppletSource: (path) => path === tab.path,
+      loadFile: async () => file({ revision: "r2", html: "external" }),
+      injectRuntime: (html) => html,
+      onRendered: vi.fn(),
+    });
+    document.body.append(pane.element);
+    onTestFinished(() => pane.dispose());
+    if (action === "open") await pane.setInput(tab, current);
+    else {
+      await pane.setInput(tab, current, file());
+      (pane.toolbar as HTMLButtonElement).click();
+    }
+    await vi.waitFor(() => expect(frameOf(pane).srcdoc).toBe("external"));
+    expect(saveQueue.settledRevision(tab.path)).toBe("r1");
+    saveQueue.schedule(tab.path, "local");
+    expect(await saveQueue.flush()).toBe(false);
+    expect(saveQueue.state().conflictPaths).toEqual([tab.path]);
+    expect(saveQueue.pendingContent(tab.path)).toBe("local");
   });
 
   it("Reload saves the file first, then runs it again in a fresh frame", async () => {

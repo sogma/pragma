@@ -266,6 +266,7 @@ import {
   CHANGES_HEADER,
   FILE_VERSION_HEADER,
   readWrittenPaths,
+  SPACE_HEADER,
   WRITTEN_HEADER,
 } from "../../src/protocol/api.ts";
 import type { CanvasCopy } from "../../src/protocol/canvasCopies.ts";
@@ -346,10 +347,29 @@ async function readError(response: Response, options: ApiRequestOptions): Promis
   return withUsage(withSetupNeed(error, body?.need), body?.usage);
 }
 
+// The first response binds this page. Several reads can start together
+// at boot, so check their replies too before exposing any of their data.
+let openedSpace: string | undefined;
+
+async function spaceFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (openedSpace !== undefined) {
+    const headers = new Headers(init?.headers);
+    headers.set(SPACE_HEADER, openedSpace);
+    init = { ...init, headers };
+  }
+  const response = await fetch(path, init);
+  const served = response.headers.get(SPACE_HEADER);
+  if (served) {
+    openedSpace ??= served;
+    if (served !== openedSpace) throw new ApiError("The open space changed. Reload this tab.", 412);
+  }
+  return response;
+}
+
 /** The raw reply, for a call that reads a 204 as a result rather than an
  * absence. Everything else wants the parsed-JSON helper. */
 async function apiFetch(path: string, options: ApiRequestOptions): Promise<Response> {
-  const response = await fetch(
+  const response = await spaceFetch(
     path,
     options.body === undefined
       ? { method: options.method, signal: options.signal }
@@ -971,6 +991,7 @@ export function postUploadFile(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/space/upload?${query}`);
+    if (openedSpace !== undefined) xhr.setRequestHeader(SPACE_HEADER, openedSpace);
     xhr.setRequestHeader("content-type", file.type || "application/octet-stream");
     xhr.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable) options.onProgress?.(event.loaded, event.total);
@@ -1136,8 +1157,8 @@ export function trashRawUrl(name: string): string {
 /** What the media panes read of a file, for one at the top of the trash. */
 export const trashMediaReads = {
   rawFileUrl: trashRawUrl,
-  fetchFile: (name: string): Promise<Response> => fetch(trashRawUrl(name)),
-  headFile: (name: string): Promise<Response> => fetch(trashRawUrl(name), { method: "HEAD" }),
+  fetchFile: (name: string): Promise<Response> => spaceFetch(trashRawUrl(name)),
+  headFile: (name: string): Promise<Response> => spaceFetch(trashRawUrl(name), { method: "HEAD" }),
   pixelFormat: (name: string): Promise<PixelFormatResponse> =>
     request<PixelFormatResponse>(`/api/space/trash/pixel-format?name=${encodeURIComponent(name)}`, {
       fallback: "Header read failed",
@@ -1525,11 +1546,11 @@ export function rawFilePath(url: URL): string | undefined {
 // Same URL-building either way, so callers pick the verb they need rather
 // than this wrapper picking one for them.
 export async function fetchFileRaw(path: string): Promise<Response> {
-  return fetch(rawFileUrl(path));
+  return spaceFetch(rawFileUrl(path));
 }
 
 export async function headFileRaw(path: string): Promise<Response> {
-  return fetch(rawFileUrl(path), { method: "HEAD" });
+  return spaceFetch(rawFileUrl(path), { method: "HEAD" });
 }
 
 // A raster image as a canvas draws its layer: its first frame when it moves.
@@ -1548,7 +1569,7 @@ export function canvasPictureUrl(path: string, version?: string): string {
 // canvas's size; `at` is its place among the layers.
 export async function fetchCanvasLayerPicture(path: string, revision: string, at: readonly number[]): Promise<Blob> {
   const query = `&revision=${encodeURIComponent(revision)}&layer=${at.join(".")}`;
-  const response = await fetch(canvasPictureUrl(path) + query);
+  const response = await spaceFetch(canvasPictureUrl(path) + query);
   if (!response.ok) throw await readError(response, { fallback: "Couldn't draw the layer" });
   return response.blob();
 }
@@ -1575,7 +1596,7 @@ export async function fetchRecentCanvases(): Promise<RecentCanvasesResponse> {
 
 // Why the canvas at `path` has no picture, in the host's words.
 export async function getCanvasProblem(path: string): Promise<string> {
-  const response = await fetch(canvasPictureUrl(path));
+  const response = await spaceFetch(canvasPictureUrl(path));
   const said = response.ok ? "" : await response.text();
   if (response.ok) void response.body?.cancel();
   return said || "The canvas couldn't be drawn.";
@@ -1595,7 +1616,7 @@ export async function postCanvasImport(path: string, file: File, baseRevision: s
   // Keep the desktop name out of both the request URL and the stored image path.
   const name = randomId() + splitDocumentName(file.name).extension;
   const query = new URLSearchParams({ path, name, baseRevision });
-  const response = await fetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
+  const response = await spaceFetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
   return response.json() as Promise<CanvasImportResponse>;
 }
@@ -1603,7 +1624,7 @@ export async function postCanvasImport(path: string, file: File, baseRevision: s
 // Holds a painted image on the host until the save that names it.
 export async function postPaintedImage(path: string, name: string, image: Blob): Promise<void> {
   const query = new URLSearchParams({ path, name });
-  const response = await fetch(`/api/canvas/pixels?${query}`, { method: "POST", body: image });
+  const response = await spaceFetch(`/api/canvas/pixels?${query}`, { method: "POST", body: image });
   if (!response.ok) throw await readError(response, { fallback: "The painted layer couldn't be saved" });
 }
 
@@ -1649,7 +1670,7 @@ export function thumbnailUrl(path: string): string {
 }
 
 export async function fetchThumbnail(path: string): Promise<Response> {
-  return fetch(thumbnailUrl(path));
+  return spaceFetch(thumbnailUrl(path));
 }
 
 /** Facts for a clip the browser couldn't decode, read by the host from its
@@ -1679,7 +1700,7 @@ export async function putThumbnail(
   { image, width, height, duration }: { image: Blob; width: number; height: number; duration?: number },
 ): Promise<void> {
   const facts = `&width=${width}&height=${height}${duration === undefined ? "" : `&duration=${duration}`}`;
-  const response = await fetch(`${thumbnailUrl(path)}&version=${encodeURIComponent(version)}${facts}`, {
+  const response = await spaceFetch(`${thumbnailUrl(path)}&version=${encodeURIComponent(version)}${facts}`, {
     method: "PUT",
     headers: { "content-type": image.type || "application/octet-stream" },
     body: image,
@@ -1699,7 +1720,7 @@ export type HeldWaveform =
   | { state: "absent"; version: string };
 
 export async function fetchWaveform(path: string): Promise<HeldWaveform> {
-  const response = await fetch(waveformUrl(path));
+  const response = await spaceFetch(waveformUrl(path));
   if (response.status === 204) return { state: "none" };
   if (response.ok) {
     // Its entity tag is the version it was made from.
@@ -1715,7 +1736,7 @@ export async function fetchWaveform(path: string): Promise<HeldWaveform> {
  * that none can be made. A 409 means the file changed since. */
 export async function putWaveform(path: string, version: string, bytes: Uint8Array | null): Promise<void> {
   const query = `${waveformUrl(path)}&version=${encodeURIComponent(version)}${bytes ? "" : "&none=1"}`;
-  const response = await fetch(query, {
+  const response = await spaceFetch(query, {
     method: "PUT",
     headers: { "content-type": "application/octet-stream" },
     body: bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : null,
@@ -2358,7 +2379,7 @@ export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSi
  * thread keeps it under. */
 export async function postChatFile(thread: string, file: File): Promise<string> {
   const query = new URLSearchParams({ id: thread, name: file.name });
-  const response = await fetch(`/api/threads/files?${query}`, { method: "POST", body: file });
+  const response = await spaceFetch(`/api/threads/files?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't add "${file.name}"` });
   return ((await response.json()) as ChatFileResponse).name;
 }
@@ -2379,7 +2400,7 @@ export async function fetchAgentPicture(
     "file" in source
       ? chatImageUrl(thread, source.file)
       : `/api/chat/picture?${new URLSearchParams({ thread, scope, agent, path: source.path })}`;
-  const response = await fetch(url, { signal, cache: "no-store", redirect: "error" });
+  const response = await spaceFetch(url, { signal, cache: "no-store", redirect: "error" });
   if (!response.ok) throw await readError(response, { fallback: "Couldn't attach this picture" });
   return response.blob();
 }
@@ -2387,7 +2408,7 @@ export async function fetchAgentPicture(
 /** The size in bytes of an image a thread keeps, from its headers alone;
  * undefined when the host doesn't say. */
 export async function chatImageSize(thread: string, name: string): Promise<number | undefined> {
-  const response = await fetch(chatImageUrl(thread, name), { method: "HEAD" });
+  const response = await spaceFetch(chatImageUrl(thread, name), { method: "HEAD" });
   const length = response.ok ? Number(response.headers.get("content-length")) : Number.NaN;
   return Number.isFinite(length) && length > 0 ? length : undefined;
 }

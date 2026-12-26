@@ -9,6 +9,7 @@
 // Every write names the revision its content was composed from, so a save on
 // a since-replaced copy is refused and held — never retried or dropped —
 // until the user picks a side.
+import type { PublishWriteBack } from "../../src/protocol/api.ts";
 import {
   type PutFileRequestBody,
   type PutFileResponse,
@@ -91,12 +92,12 @@ export interface SaveQueue {
   // own request is about to rewrite the file on the server (a publish), so
   // no save of it can land between the server's read and its write.
   pause(path: string): () => void;
-  // A write this client asked the server for (a publish's write-back)
-  // changed `path` on disk: `revision` is its base from now on, and `patch`
-  // makes the same change to any content still queued or held for it, so
-  // writing that content later keeps the server's change. Waits out a write
-  // already in flight first, since its result would otherwise overtake this.
-  rebase(path: string, revision: string, patch: (content: string) => string): Promise<void>;
+  // Carry published properties into local edits, but never advance past
+  // an unseen edit another writer made while publishing.
+  rebase(
+    change: Pick<PublishWriteBack, "path" | "baseRevision" | "revision">,
+    patch: (content: string) => string,
+  ): Promise<void>;
   // Writes every pending save now (or just `path`'s), and waits for any
   // write already in flight. Resolves false if anything is still unwritten
   // afterwards — a failed write being retried, a held conflict, a paused
@@ -321,14 +322,21 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
         }
       };
     },
-    async rebase(path, revision, patch) {
+    async rebase({ path, baseRevision, revision }, patch) {
       // A loop, not one await: a write chained behind the one in flight
       // starts as soon as it settles, and its result would replace the
       // revision set here.
       while (writing.has(path)) await writing.get(path);
-      const entry = pending.get(path) ?? conflicts.get(path);
+      const queued = pending.get(path);
+      const entry = queued ?? conflicts.get(path);
       if (entry) entry.content = patch(entry.content);
-      revisions.set(path, revision);
+      const known = revisions.get(path);
+      if (known === baseRevision) revisions.set(path, revision);
+      else if (queued && known !== revision) {
+        clearTimeout(queued.timer);
+        pending.delete(path);
+        hold(path, queued);
+      }
     },
     async flush(path) {
       // A failing path is attempted too: its cause may be gone (a session
@@ -382,7 +390,9 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       return result;
     },
     hasPending: (path) =>
-      path === undefined ? pending.size > 0 || conflicts.size > 0 : pending.has(path) || conflicts.has(path),
+      path === undefined
+        ? pending.size > 0 || conflicts.size > 0 || writing.size > 0
+        : pending.has(path) || conflicts.has(path) || writing.has(path),
     pendingContent: (path) => pending.get(path)?.content ?? conflicts.get(path)?.content ?? sending.get(path),
     state: () => emitter.get(),
     subscribe: (listener) => emitter.subscribe(listener),

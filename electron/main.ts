@@ -25,6 +25,7 @@ import { HostStateParseError } from "../src/config/hostStateFile.ts";
 import {
   globalConfigDir,
   loadGlobalConfig,
+  registerSpace,
   relocateSpace,
   rememberSpace,
   resolveOpenableSpace,
@@ -88,7 +89,8 @@ app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
 // latest link asks of the window, until the window takes it.
 const earlyLinks: string[] = [];
 let launched = false;
-let pendingLink: LinkRequest | null = null;
+let pendingLink: { refusal: string } | { space: string; open: { path: string; folder: boolean } } | null = null;
+let pendingSwitch: string | undefined;
 
 // The pages that come from the build, not the server, load over this scheme:
 // the first-run window's, since no server runs before a space exists, and
@@ -164,11 +166,18 @@ let agentEndpoint: AgentEndpoint | undefined;
 const WINDOW_PORT = 24319;
 
 async function openSpace(spacePath: string): Promise<void> {
+  if (served && win) {
+    // Only the editor knows whether every pending change can be saved.
+    // Register a native folder choice so its ordinary switch can proceed.
+    saveGlobalConfig(registerSpace(loadGlobalConfig(), spacePath));
+    pendingSwitch = spacePath;
+    win.webContents.send("pragma:link-waiting");
+    return;
+  }
   saveGlobalConfig(rememberSpace(loadGlobalConfig(), spacePath));
 
   if (served) {
     served.switchTo(spacePath);
-    if (win) await win.webContents.reload();
     return;
   }
 
@@ -349,6 +358,7 @@ function linkIn(argv: readonly string[]): string | undefined {
 // Routes a link and holds what it asks of the window. Answers the folder of
 // the space to show, or undefined when the link opens nothing.
 function holdLink(input: string): string | undefined {
+  pendingSwitch = undefined;
   const route = routePragmaLink(loadGlobalConfig(), input);
   if ("refusal" in route) {
     pendingLink = { refusal: route.refusal };
@@ -358,7 +368,7 @@ function holdLink(input: string): string | undefined {
     pendingLink = { refusal: `No folder at "${route.spacePath}" for the space "${route.link.space}"` };
     return undefined;
   }
-  pendingLink = { open: { path: route.link.path, folder: route.link.folder } };
+  pendingLink = { space: path.resolve(route.spacePath), open: { path: route.link.path, folder: route.link.folder } };
   return route.spacePath;
 }
 
@@ -402,9 +412,15 @@ function bringForward(): void {
 // What the latest link asks of the window, handed over once.
 ipcMain.handle("pragma:take-link", (event): LinkRequest | null => {
   if (!fromOwnWindow(event)) return null;
+  if (pendingSwitch !== undefined) {
+    const switchSpace = pendingSwitch;
+    pendingSwitch = undefined;
+    return { switchSpace };
+  }
   const held = pendingLink;
   pendingLink = null;
-  return held;
+  if (!held || "refusal" in held) return held;
+  return held.space === served?.root() ? { open: held.open } : null;
 });
 
 // ---- Libraries

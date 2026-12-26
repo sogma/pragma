@@ -530,6 +530,26 @@ describe("a zone with a Generate node", () => {
 });
 
 describe("a zone a run can't run", () => {
+  it("stops before a cycle in the zone can send empty text to a writer after the End", async () => {
+    const graph = zone("title", {
+      nodes: [node("a", "joinText"), node("b", "joinText")],
+      edges: [
+        wire("field", "field_1", "a", "text_1"),
+        wire("a", "text", "b", "text_1"),
+        wire("b", "text", "a", "text_2"),
+        wire("b", "text", "end", "value_1"),
+      ],
+    });
+    graph.nodes.push(node("save", "writeNote", { notePath: "out.md" }));
+    graph.edges.push(wire("join", "text", "save", "text"));
+    const run = context(reads(["A", "B"]));
+    const result = await runFlow(graph, run);
+    expect(result.reasons.get("a")).toBe("loop");
+    expect(result.reasons.get("b")).toBe("loop");
+    expect(result.outputs.has("end")).toBe(false);
+    expect(run.access.write).not.toHaveBeenCalled();
+  });
+
   it("fails a For Each whose zone holds another", async () => {
     const graph = zone("title");
     graph.nodes.push(node("inner", "forEach"), node("innerEnd", "forEachEnd", { forEach: "inner" }));

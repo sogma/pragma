@@ -22,12 +22,19 @@ function bridgeHolding(...requests: (LinkRequest | null)[]) {
 
 function setup(...requests: (LinkRequest | null)[]) {
   const { bridge, tellWaiting } = bridgeHolding(...requests);
-  const deps = { tabs: { openSpacePath: vi.fn(async () => undefined) }, notify: vi.fn() };
+  const deps = { tabs: { openSpacePath: vi.fn(async () => undefined) }, switchSpace: vi.fn(), notify: vi.fn() };
   const taking = takeLinkRequests(bridge, deps);
   return { bridge, tellWaiting, deps, taking };
 }
 
 describe("taking what a Pragma link asks of the window", () => {
+  it("sends desktop space changes through the same save guard as the switcher", async () => {
+    const { deps } = setup({ switchSpace: "/spaces/new" });
+    await settle();
+    expect(deps.switchSpace).toHaveBeenCalledWith("/spaces/new");
+    expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
+  });
+
   it("takes a waiting link as the window comes up, opening its file beside the current tab", async () => {
     const { deps } = setup({ open: { path: "projects/a.md", folder: false } });
     await settle();
@@ -67,7 +74,7 @@ describe("taking what a Pragma link asks of the window", () => {
   });
 
   it("does nothing in the browser, or when the take fails", async () => {
-    const deps = { tabs: { openSpacePath: vi.fn(async () => undefined) }, notify: vi.fn() };
+    const deps = { tabs: { openSpacePath: vi.fn(async () => undefined) }, switchSpace: vi.fn(), notify: vi.fn() };
     takeLinkRequests(undefined, deps).dispose();
     const failing = {
       takeLink: vi.fn(async (): Promise<LinkRequest | null> => Promise.reject(new Error("gone"))),

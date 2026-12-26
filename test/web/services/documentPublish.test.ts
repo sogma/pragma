@@ -34,11 +34,18 @@ const PUBLISHED: PublishDocumentResponse = {
   date: "2026-09-30",
   notes: [],
   writeBacks: [
-    { path: PATH, revision: "rev-published", id: "doc_1", pushed: "2026-09-30T17:10:19Z", date: "2026-09-30" },
+    {
+      path: PATH,
+      baseRevision: "rev-read",
+      revision: "rev-published",
+      id: "doc_1",
+      pushed: "2026-09-30T17:10:19Z",
+      date: "2026-09-30",
+    },
   ],
 };
 
-function setup(file: TextFileResponse = post()) {
+function setup(file: TextFileResponse = post(), published = PUBLISHED) {
   const events: string[] = [];
   const putFile = vi.fn(async (path: string, _content: string, _base?: string): Promise<PutFileResponse> => {
     events.push(`put ${path}`);
@@ -52,7 +59,7 @@ function setup(file: TextFileResponse = post()) {
     (path: string) =>
       new Promise<PublishDocumentResponse>((resolve) => {
         events.push(`post ${path}`);
-        answer = () => resolve(PUBLISHED);
+        answer = () => resolve(published);
       }),
   );
   const publish = () => publishDocument(PATH, { queue, documents, post: postFn });
@@ -120,6 +127,40 @@ describe("publishDocument", () => {
     expect(content).toBe(model.content());
     expect(content).toContain("id: doc_1");
     expect(content).toContain("typed while publishing");
+  });
+
+  it("holds edits when the publisher added metadata to another editor's revision", async () => {
+    const { putFile, queue, model, publish, answer } = setup(post(), {
+      ...PUBLISHED,
+      writeBacks: [{ ...PUBLISHED.writeBacks[0], baseRevision: "other-edit" }],
+    });
+    const publishing = publish();
+    await vi.advanceTimersByTimeAsync(0);
+    model.setBody("typed while publishing");
+    answer();
+    await publishing;
+    expect(await queue.flush()).toBe(false);
+    expect(queue.state().conflictPaths).toEqual([PATH]);
+    expect(queue.pendingContent(PATH)).toContain("typed while publishing");
+    expect(queue.pendingContent(PATH)).toContain("id: doc_1");
+    expect(putFile).not.toHaveBeenCalled();
+  });
+
+  it("leaves an unseen external revision detectable when no edit was queued", async () => {
+    const { queue, model, publish, answer, putFile } = setup(post(), {
+      ...PUBLISHED,
+      writeBacks: [{ ...PUBLISHED.writeBacks[0], baseRevision: "other-edit" }],
+    });
+    const publishing = publish();
+    await vi.advanceTimersByTimeAsync(0);
+    answer();
+    await publishing;
+    expect(queue.settledRevision(PATH)).toBe("rev-read");
+    model.setBody("later edit");
+    putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
+    expect(await queue.flush()).toBe(false);
+    expect(putFile.mock.calls[0][2]).toBe("rev-read");
+    expect(queue.state().conflictPaths).toEqual([PATH]);
   });
 
   it("keeps a date the user set during a first publish over the one it seeded", async () => {

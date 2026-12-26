@@ -16,11 +16,13 @@ import { MockVideoModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { GenerateVideoRequestBody } from "../../src/protocol/api.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { VideoCallOptions, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
 import {
   type FlowDocument,
   FlowRequestError,
   performFlowGenerateVideo,
+  performFlowRead,
   readFlowDocument,
   startFlowGenerateVideo,
 } from "../../src/server/flowAccess.ts";
@@ -30,6 +32,7 @@ import type { JobRecord } from "../../src/server/jobs.ts";
 import type { ResolvedVideoModel } from "../../src/server/mediaModels.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 import { memoryJobStore } from "../support/memoryJobStore.ts";
+import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
 
 // The server half of a Generate Video node: the grant, the folder, reuse by
 // input digest and take, and a job recorded as it starts, whose clip the host saves
@@ -563,6 +566,46 @@ describe("video references", () => {
     const elsewhere = { pin: 1, path: "/elsewhere/take.mp4", digest: digestOf(CLIP) };
     expect((await failure(send({ videoReferences: [elsewhere] })))?.status).toBe(400);
     expect(starts).toHaveLength(0);
+  });
+
+  it("rechecks a Table column grant when sending a clip read by Load Video", async () => {
+    const position = { x: 0, y: 0 };
+    doc = await readFlowDocument(space, "flow", "c.flow.html", {
+      nodes: [
+        { id: "rows", type: "loadTableRows", position, config: { tablePath: "shots.table.html" } },
+        { id: "each", type: "forEach", position, config: {} },
+        { id: "field", type: "getField", position, config: { field1Key: "clip" } },
+        loadNode("load", ""),
+        { id: "gen", type: "generateVideo", position, config: { outputFolderPath: "clips" } },
+      ],
+      edges: [
+        { id: "e1", source: "rows", sourcePort: "rows", target: "each", targetPort: "list" },
+        { id: "e2", source: "each", sourcePort: "item", target: "field", targetPort: "object" },
+        { id: "e3", source: "field", sourcePort: "field_1", target: "load", targetPort: "path" },
+        { id: "e4", source: "load", sourcePort: "video", target: "gen", targetPort: "video_1" },
+      ],
+    });
+    const table = (clip: string) =>
+      serializeTableFile({
+        version: "1.0",
+        columns: [{ id: "clip", label: "Clip", type: "media" }],
+        rows: [{ values: { clip } }],
+      });
+    const file = path.join(space, "shots.table.html");
+    const take = "shots/take.mp4";
+    writeFileSync(file, table(take));
+    writeFileSync(path.join(space, take), isoVideo({ tkhd: trackHeader(1920, 1080), movie: [600, 3000] }));
+    await grantCapability(space, doc.subject, "generateVideo:space:clips");
+    await grantCapability(space, doc.subject, "readColumn:space:shots.table.html#clip");
+    const read = await performFlowRead(space, doc, take);
+    if (read.kind !== "video") throw new Error("Expected a clip");
+    const videoReferences = [{ pin: 1, path: `/${take}`, digest: read.digest }];
+    await send({ videoReferences });
+    expect(starts).toHaveLength(1);
+
+    writeFileSync(file, table("shots/copy.mp4"));
+    expect((await failure(send({ videoReferences, take: "new" })))?.status).toBe(403);
+    expect(starts).toHaveLength(1);
   });
 
   it("checks the audio file's grant and digest, and reuses a result only for identical audio", async () => {

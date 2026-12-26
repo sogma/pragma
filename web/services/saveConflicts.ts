@@ -91,6 +91,7 @@ export function createSaveConflicts(deps: SaveConflictsDeps): SaveConflicts {
         return;
       }
       deps.onCopySaved();
+      if (deps.queue.pendingContent(path) !== content) return;
     }
     deps.queue.resolveConflict(path, "discard");
     try {

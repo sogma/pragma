@@ -2198,6 +2198,29 @@ describe("scaling a layer", () => {
     await answer({ images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } }, fonts: {}, luts: {} });
     expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
+
+  it("doesn't relink a copy opened while the replacement image is being measured", async () => {
+    const logo = layer({ name: "Logo", src: "logo.png", width: 30, height: 30, replacementFit: "fill" });
+    const missing = writeNewCanvas({ width: 100, height: 80, layers: [logo, UNDER] }, PATH);
+    const { open, pane, deps, replaceImages } = setup(missing, BOTH);
+    await open();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    const probe = document.createElement("img");
+    Object.defineProperties(probe, { naturalWidth: { value: 60 }, naturalHeight: { value: 20 } });
+    function ImageProbe() {
+      return probe;
+    }
+    vi.stubGlobal("Image", ImageProbe);
+    replaceImages({ ...BOTH, "new.png": { path: "new.png", version: "n1" } });
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("new.png");
+    await vi.waitFor(() => expect(probe.src).toContain("new.png"));
+
+    await openOther(pane, missing);
+    probe.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
 });
 
 describe("scaling a text box", () => {

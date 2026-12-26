@@ -5,7 +5,6 @@ import { isNamed } from "../protocol/entryName.ts";
 import {
   editFrontmatter,
   isPrivate,
-  type ParsedFrontmatter,
   PUBLICATION_DATE_KEY,
   parseFrontmatter,
   publishWriteBackKeys,
@@ -28,7 +27,7 @@ import { resolvePublisherSchemas } from "./publisherSchemas.ts";
 import { namedEntryPath, PathAccessError, resolveRootedPath, resolveWithinSpace } from "./rootedFiles.ts";
 import { rewritePageLinks, slugify } from "./siteLinks.ts";
 import { addPendingEntry, parentIndexPath, removePendingEntry, resolveSiteForPath } from "./sites.ts";
-import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
+import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 
 export type PublishResult =
   // `notes` reports what the publish did to the body that the file on disk
@@ -304,45 +303,59 @@ export async function runPublish(
   // Written over the file as it is now, not as it was read: the service
   // round trip takes seconds, and a save that landed meanwhile must survive.
   const writeBack = { id: result.document.id, pushed: result.document.updatedAt, date: seededDate };
-  const written = await waiting.alone(async () => {
-    const current = readCurrentDocument(filePath, raw);
-    const next = editFrontmatter(current.raw, { ...current.data, ...publishWriteBackKeys(current.data, writeBack) });
-    // Atomic, and deliberately not through the document-change bookkeeping:
-    // this write *is* the result of publishing, and queuing it would re-add
-    // the pending entry cleared just below, leaving the document permanently
-    // dirty. A torn write here is the costly one — `id` is the only link back
-    // to the published copy and cannot be recomputed locally.
-    await writeDocument(spaceRoot, filePath, next, { source: "published" });
+  const sameSite = () => {
+    const current = resolveSiteForPath(spaceRoot, relativeFilePath);
+    return current?.siteDir === target.siteDir && current.site.id === target.site.id;
+  };
+  const written = await withFileLock(filePath, () =>
+    waiting.alone(async () => {
+      const current = readCurrentDocument(spaceRoot, relativeFilePath, filePath);
+      if (!current || current.data.id !== data.id || !sameSite()) return undefined;
+      const next = editFrontmatter(current.raw, { ...current.data, ...publishWriteBackKeys(current.data, writeBack) });
+      await writeDocument(spaceRoot, filePath, next, { source: "published" });
 
-    // Clears whatever _queue.json entry got this document here — by `id`
-    // (an already-published document that was edited again) and by `path`
-    // (its first-ever publish, queued before it had an `id` to be keyed by).
-    // A file that changed during the publish is already ahead of what the
-    // service holds, so it stays pending, under the `id` it now has.
-    await removePendingEntry(spaceRoot, target.siteDir, { id: existingId, path: relativeFilePath });
-    if (current.raw !== raw)
-      await addPendingEntry(spaceRoot, target.siteDir, { op: "publish", id: result.document.id });
-    return next;
-  });
+      // A page changed during the push stays pending under its new id.
+      await removePendingEntry(spaceRoot, target.siteDir, { id: existingId, path: relativeFilePath });
+      if (current.raw !== raw)
+        await addPendingEntry(spaceRoot, target.siteDir, { op: "publish", id: result.document.id });
+      return {
+        path: relativeFilePath,
+        baseRevision: revisionOf(current.raw),
+        revision: revisionOf(next),
+        ...writeBack,
+      };
+    }),
+  );
+  if (!written) {
+    // A first push may have no local record of the remote id. Keep it
+    // pending without guessing where the page went or recreating it.
+    if (!existingId && sameSite()) {
+      // The site folder itself may have moved. Even if its queue cannot
+      // be written, the author must still receive the remote id.
+      await addPendingEntry(spaceRoot, target.siteDir, { op: "publish", id: result.document.id }).catch(() => {});
+    }
+    return {
+      ok: false,
+      status: 400,
+      message: `Published ${relativeFilePath} as ${result.document.id}, but the local file changed or could not be read. Check the file and its id before publishing again.`,
+    };
+  }
 
   return {
     ok: true,
     document: result.document,
     notes: [...describeImageNotes(collected.images, collected.skipped), ...linked.notes],
     date: seededDate,
-    writeBacks: [...(parent.writeBacks ?? []), { path: relativeFilePath, revision: revisionOf(written), ...writeBack }],
+    writeBacks: [...(parent.writeBacks ?? []), written],
   };
 }
 
-// The document as it is on disk now. One that can no longer be read as one
-// — moved or deleted mid-publish, or its frontmatter broken — falls back to
-// the copy that was published: the write-back's `id` is worth more than
-// either, since nothing else links the file to its published page.
-function readCurrentDocument(filePath: string, published: string): ParsedFrontmatter & { raw: string } {
+function readCurrentDocument(spaceRoot: string, relativeFilePath: string, filePath: string) {
   try {
+    if (resolveRootedPath(spaceRoot, relativeFilePath, "write").filePath !== filePath) return undefined;
     const raw = contentFiles.readTextSync(filePath);
     return { ...parseFrontmatter(raw), raw };
   } catch {
-    return { ...parseFrontmatter(published), raw: published };
+    return undefined;
   }
 }
