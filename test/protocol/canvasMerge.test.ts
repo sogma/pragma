@@ -141,6 +141,13 @@ describe("a canvas change merged with the live canvas", () => {
     expect(merged.layers[0]).not.toHaveProperty("shadow");
   });
 
+  it("hides a layer, and a group whose layers aren't locked", () => {
+    const theirs = canvas([title, { ...birds, hidden: true }, { ...light, hidden: true }, sky]);
+    const { canvas: now, kept } = mergeCanvasChange(BASE, theirs, BASE);
+    expect(now.layers).toEqual(theirs.layers);
+    expect(kept).toEqual([]);
+  });
+
   it("takes another look for an adjustment whole", () => {
     const tint = { kind: "adjustment", id: "a", name: "Look", opacity: 1, filter: "sepia", amount: 30 } as CanvasLayer;
     const hue = {
@@ -203,6 +210,14 @@ describe("a canvas change merged with the live canvas", () => {
     const { canvas: merged, kept } = mergeCanvasChange(BASE, canvas([sky, title, birds, light]), live);
     expect(names(merged.layers)).toBe("Title Sky Birds Light[Sun]");
     expect(kept).toEqual([{ kind: "place", layer: sky }]);
+  });
+
+  it("leaves two groups as the user has them when each side moved one into the other", () => {
+    const outer = group("o", "Outer", []);
+    const inner = group("i", "Inner", [sun]);
+    const theirs = canvas([{ ...inner, layers: [sun, outer] }]);
+    const live = canvas([{ ...outer, layers: [inner] }]);
+    expect(names(mergeCanvasChange(canvas([outer, inner]), theirs, live).canvas.layers)).toBe("Outer[Inner[Sun]]");
   });
 
   it("turns a group inside out", () => {

@@ -506,6 +506,17 @@ describe("createJobRunner starting", () => {
     answer({ operation: { job: "x" }, warnings: [], notes: [] });
     expect((await started).job).toMatchObject({ stage: "running", startId: "start-1" });
   });
+
+  it("leaves nothing recorded when the provider refuses the start, and starts afresh the next time", async () => {
+    const { id: _id, stage: _stage, startedAt: _startedAt, ...fields } = job("unused");
+    const refused = async () => {
+      throw new Error("No credits left");
+    };
+    await expect(runner.begin(fields, refused)).rejects.toThrow("No credits left");
+    expect(records.size).toBe(0);
+    const again = await runner.begin(fields, async () => ({ operation: { job: "x" }, warnings: [], notes: [] }));
+    expect(again).toMatchObject({ joined: false, job: { stage: "running" } });
+  });
 });
 
 describe("createJobRunner cancelling", () => {
@@ -514,8 +525,16 @@ describe("createJobRunner cancelling", () => {
   it("tells a run waiting on a cancelled job at once, keeps its record, and never saves its clip", async () => {
     let ready = false;
     status = async () => (ready ? done() : { status: "pending", response });
+    // The next check never comes, so only the cancel can end the wait.
+    const asleep = new Promise<void>((resolve) => {
+      deps.sleep = () => {
+        resolve();
+        return new Promise(() => {});
+      };
+    });
     add(job("given up", { provider: quoted }));
     const waited = runner.collect(job("given up"));
+    await asleep;
     expect(await runner.cancel("given up")).toMatchObject({
       stage: "cancelled",
       endedAt: clock,

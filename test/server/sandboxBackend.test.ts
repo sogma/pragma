@@ -85,6 +85,14 @@ async function race(options: ReturnType<typeof fixture>, first: PendingSet, seco
   return Promise.all(writers.map(({ exited }) => exited));
 }
 
+// An outside edit is recorded unawaited, behind the lock that reading a
+// version's text waits for. Listed without that wait, one is never seen.
+async function settledVersions(spaceRoot: string, spacePath: string) {
+  const [latest] = await historyVersions(spaceRoot, spacePath);
+  await historyVersion(spaceRoot, spacePath, latest.id);
+  return historyVersions(spaceRoot, spacePath);
+}
+
 describe("registered space decisions", () => {
   function registered() {
     isolateConfig();
@@ -140,7 +148,7 @@ describe("registered space decisions", () => {
     noticeRevision(spaceRoot, file, revisionOf("kept"));
     expect(await historyVersions(spaceRoot, "Large.md")).toEqual([]);
     expect(await historyVersions(spaceRoot, "New.md")).toEqual([]);
-    expect(await historyVersions(spaceRoot, "A.md")).toMatchObject([{ source: "assistant" }]);
+    expect(await settledVersions(spaceRoot, "A.md")).toMatchObject([{ source: "assistant" }]);
     const again = area.begin(area.thread("A"));
     await area.stage(call(again), [replace(area.working(), "A.md", "last")], allow);
     saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });
@@ -240,7 +248,7 @@ describe("registered space decisions", () => {
       expect(queue()).toEqual(queued);
       const { spaceRoot } = options;
       noticeRevision(spaceRoot, path.join(spaceRoot, "Site/Page.md"), revisionOf(disk("Page.md")));
-      expect(await historyVersions(spaceRoot, "Site/Page.md")).toMatchObject([{ source: "assistant" }]);
+      expect(await settledVersions(spaceRoot, "Site/Page.md")).toMatchObject([{ source: "assistant" }]);
       expect((await openSandboxBackend(options)).pendingReview("A")).toBeUndefined();
     });
 

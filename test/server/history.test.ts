@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -10,6 +10,7 @@ import {
   noteKnown,
   noticeRevision,
   pruneHistory,
+  recordKeptChange,
   writeDocument,
 } from "../../src/server/history.ts";
 import { historyStore } from "../../src/server/historyStore.ts";
@@ -218,6 +219,21 @@ describe("a change made outside Pragma", () => {
     await vi.waitFor(async () =>
       expect(await kept(root, "note.md")).toEqual([{ text: "last words", source: "outside" }]),
     );
+  });
+});
+
+describe("a kept change", () => {
+  it("is one version however often its Keep is retried, another writer's since included", async () => {
+    const root = await space({ "note.md": "kept" });
+    const file = path.join(root, "note.md");
+    const record = () => recordKeptChange(root, file, "decision-1", Buffer.from("before"), Buffer.from("kept"));
+    await record();
+    await writeDocument(root, file, "the flow's", { source: "flow" });
+    await record();
+    expect(await kept(root, "note.md")).toEqual([
+      { text: "kept", source: "flow" },
+      { text: "before", source: "assistant" },
+    ]);
   });
 });
 
@@ -432,10 +448,14 @@ describe("the history routes", () => {
     ]);
   });
 
-  it("notices a served file changed outside Pragma when a window asks after it", async () => {
+  // The new text is as long as the old one, so only the file's time tells them
+  // apart. It is set by hand: two quick writes can land on the same one.
+  it("notices a served file changed outside Pragma when a window asks after it again", async () => {
     const root = await space({ "note.md": "served" });
+    await utimes(path.join(root, "note.md"), 1, 1);
     await request(root, "/api/file?path=note.md");
-    await writeFile(path.join(root, "note.md"), "changed elsewhere");
+    await request(root, "/api/space/changes?file=note.md");
+    await writeFile(path.join(root, "note.md"), "edited");
     await request(root, "/api/space/changes?file=note.md");
     await vi.waitFor(async () => expect(await kept(root, "note.md")).toEqual([{ text: "served", source: "outside" }]));
   });

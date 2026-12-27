@@ -147,6 +147,7 @@ describe("a canvas and its owned images", () => {
     expect(read(from)).toBe(original);
     expect((await post("delete", { path: copy, trash: false })).status).toBe(200);
     expect(existsSync(path.join(root, "photos/poster 4.canvas"))).toBe(false);
+    expect(existsSync(path.join(root, ".trash"))).toBe(false);
     expect(read("photos/sky.png")).toBe("linked");
     expect(read(from)).toBe(original);
   });
@@ -186,7 +187,7 @@ describe("a canvas and its owned images", () => {
     const a = poster("a", "first");
     const b = poster("b", "second");
     for (const file of [a, b]) {
-      expect((await post("delete", { path: file })).status).toBe(200);
+      expect((await post("delete", { path: file, trash: true })).status).toBe(200);
       expect(existsSync(path.join(root, file))).toBe(false);
     }
     const trash = await api.request("/api/space/trash");

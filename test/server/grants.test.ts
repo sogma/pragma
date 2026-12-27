@@ -197,6 +197,7 @@ describe("pruning", () => {
     const other = tempSpace("pragma-grants-other-");
     touch(other, "a.applet.html");
     await grantCapability(other, applet, "generateText");
+    rmSync(other, { recursive: true, force: true });
 
     await grantCapability(space, applet, "generateText");
     expect(await isCapabilityGranted(other, applet, "generateText")).toBe(true);
@@ -204,6 +205,7 @@ describe("pruning", () => {
 
   it("prunes nothing while the space's own folder is missing", async () => {
     await grantCapability(space, applet, "generateText");
+    rmSync(space, { recursive: true, force: true });
 
     await grantCapability(space, toolkit, "generateText");
     expect(Object.keys(stored()).sort()).toEqual(["a.applet.html", "k.flow.html"]);

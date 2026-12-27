@@ -67,6 +67,15 @@ describe("mergeFlowChange", () => {
     expect(kept).toEqual([]);
   });
 
+  it("takes away a wire whose two nodes stay", () => {
+    const theirs = graph(read.nodes, read.edges.slice(1));
+    const { graph: merged, changes } = mergeFlowChange(read, theirs, read);
+    expect(merged.edges).toEqual(theirs.edges);
+    expect(changes).toEqual([
+      { kind: "wire", node: "toggle-2", port: "value", from: { node: "loadRow-1", port: "selected" } },
+    ]);
+  });
+
   it("changes nothing when the change changes nothing", () => {
     const live = graph([...read.nodes, node("note-9")], read.edges);
     const merged = mergeFlowChange(read, read, live);

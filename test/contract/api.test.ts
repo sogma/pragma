@@ -1035,6 +1035,13 @@ describe("API contract — trash", () => {
     expect((await listTrash()).map((entry) => entry.name)).toEqual(["z-folder", "b-note.md"]);
   });
 
+  it("deletes a folder for good with everything in it", async () => {
+    await mkdir(path.join(trashDir, "old", "inner"), { recursive: true });
+    await writeFile(path.join(trashDir, "old", "inner", "note.md"), "old");
+    expect((await post("/api/space/trash/delete", { name: "old" })).status).toBe(204);
+    expect(existsSync(path.join(trashDir, "old"))).toBe(false);
+  });
+
   it("refuses anything but one listed entry's name", async () => {
     await writeFile(path.join(testServer.spaceRoot, "kept.md"), "kept");
     for (const name of ["../kept.md", "z-folder/inner", ".DS_Store", "..", "", 42]) {
