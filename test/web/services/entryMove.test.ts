@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { SaveConflictError } from "../../../web/core/apiClient.ts";
 import { canvasFills } from "../../../web/services/canvasFills.ts";
+import { createDocuments } from "../../../web/services/documents.ts";
 import { type EntryMoveDeps, moveSpaceEntries, type TakenMove } from "../../../web/services/entryMove.ts";
+import { createSaveQueue } from "../../../web/services/saveQueue.ts";
 
 function deps(overrides: Partial<EntryMoveDeps> = {}): EntryMoveDeps {
   return {
     documents: { move: vi.fn(), reloadPaths: vi.fn(async () => []) },
-    flushPendingSave: vi.fn(async () => undefined),
+    withMove: vi.fn(createSaveQueue({ putFile: vi.fn() }).withMove),
     activePath: () => undefined,
     onActivePathMoved: vi.fn(),
     tabs: { repath: vi.fn(() => false), followMove: vi.fn(async () => {}) },
@@ -19,6 +22,46 @@ function deps(overrides: Partial<EntryMoveDeps> = {}): EntryMoveDeps {
 }
 
 describe("a lone move", () => {
+  it.each([
+    { from: "notes/a.md", to: "notes/b.md", delay: 0, saved: "notes/b.md" },
+    { from: "notes", to: "archive", delay: 1000, saved: "archive/a.md" },
+    { from: "notes", to: "taken", delay: 1000, saved: "notes/a.md" },
+  ])("saves edits made during the move to $to under $saved", async ({ from, to, delay, saved }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const putFile = vi.fn(async () => ({ revision: "r2" }));
+    const queue = createSaveQueue({ putFile });
+    const documents = createDocuments({ queue, fetchFile: vi.fn() });
+    const note = documents.adopt({
+      kind: "text",
+      path: "notes/a.md",
+      revision: "r1",
+      content: "before",
+      documentType: "note",
+      toolkits: [],
+      classLinks: [],
+      fields: [],
+    });
+    const sent = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<Response>();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      sent.resolve();
+      return reply.promise;
+    });
+    onTestFinished(() => fetchSpy.mockRestore());
+    const moveDeps = deps({ documents, withMove: queue.withMove });
+    const moving = moveSpaceEntries([{ from, to }], moveDeps);
+    await sent.promise;
+    note.setBody("typed during move");
+    await vi.advanceTimersByTimeAsync(delay);
+    expect(putFile).not.toHaveBeenCalled();
+    reply.resolve(to === "taken" ? new Response("Already exists", { status: 409 }) : Response.json({ path: to }));
+    await moving;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(note.path).toBe(saved);
+    expect(putFile).toHaveBeenCalledExactlyOnceWith(saved, "typed during move", "r1", undefined);
+  });
+
   it("asks before a canvas rename would leave a Flow or Applet pointing to its old path", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -82,9 +125,9 @@ describe("a lone move", () => {
   // refusal has to say which file — the one moved is usually not it.
   it("refuses while another file holds a save conflict, and names that file", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const moveDeps = deps({
-      flushPendingSave: vi.fn(async () => ({ failedPaths: [], conflictPaths: ["blog/post.md"] })),
-    });
+    const queue = createSaveQueue({ putFile: vi.fn().mockRejectedValue(new SaveConflictError("changed", 409)) });
+    queue.schedule("blog/post.md", "unsaved");
+    const moveDeps = deps({ withMove: queue.withMove });
 
     expect(await moveSpaceEntries([{ from: "logo.svg", to: "logo-light.svg" }], moveDeps)).toEqual([undefined]);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -152,7 +195,10 @@ describe("moveSpaceEntries", () => {
       moveDeps,
     );
     expect(results.map((moved) => moved?.path)).toEqual(["archive/a.md", undefined, "archive/c.md"]);
-    expect(moveDeps.flushPendingSave).toHaveBeenCalledTimes(1);
+    expect(moveDeps.withMove).toHaveBeenCalledExactlyOnceWith(
+      ["notes/a.md", "notes/b.md", "notes/c.md"],
+      expect.any(Function),
+    );
     expect(moveDeps.refreshTree).toHaveBeenCalledTimes(1);
     expect(moveDeps.notify).toHaveBeenCalledTimes(1);
     expect(moveDeps.notify).toHaveBeenCalledWith("Couldn't move everything.\n\nb.md: Already exists");
@@ -312,7 +358,7 @@ describe("moveSpaceEntries", () => {
     const moveDeps = deps();
 
     expect(await moveSpaceEntries([], moveDeps)).toEqual([]);
-    expect(moveDeps.flushPendingSave).not.toHaveBeenCalled();
+    expect(moveDeps.withMove).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });

@@ -27,7 +27,7 @@ import { contentFiles } from "./contentFiles.ts";
 import { holdsPaths, rewriteDocumentPaths } from "./documentPaths.ts";
 import { writeDocument } from "./history.ts";
 import { resolveWithinSpace } from "./rootedFiles.ts";
-import { readRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
+import { readAtRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
 
 // A destination that isn't a path: a web link, `mailto:` and the like, or a
@@ -307,7 +307,7 @@ export async function rewriteMovedReferences(
       // overwritten by a copy that predates it, so the rewrite yields: that
       // document keeps its stale links, and the save keeps its edit.
       return await withFileLock(absolute, async () => {
-        if ((await readRevision(absolute)) !== revisionOf(bytes)) {
+        if (!(await readAtRevision(absolute, revisionOf(bytes)))) {
           warnings.push(`“${docPath}” changed during the move. Check its links.`);
           return undefined;
         }

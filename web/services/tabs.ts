@@ -1356,6 +1356,12 @@ export function createTabs(deps: TabsDeps): Tabs {
           const path = rename(tab.path);
           if (path === undefined) return tab;
           changed = true;
+          // These editors stay mounted. Their next edit and view snapshot
+          // still use this tab, including an Applet's only copy of its code.
+          if (tab.kind === "document" || tab.kind === "applet-source") {
+            tab.path = path;
+            return tab;
+          }
           return { ...tab, path };
         });
       }

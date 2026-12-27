@@ -68,7 +68,7 @@ import {
 import { createSectionAction } from "../../lib/section.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
-import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.ts";
+import type { SaveQueue } from "../../services/saveQueue.ts";
 import type { Setting } from "../../services/settings.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
 import type { Tabs } from "../../services/tabs.ts";
@@ -84,9 +84,7 @@ export interface SkillsSectionDeps {
   /** Whether Delete offers the trash, read as each menu and confirmation
    * opens. */
   moveToTrash: Pick<Setting<boolean>, "get">;
-  /** Writes anything still queued, resolving to the queue's state when
-   * something is still unwritten. */
-  flushPendingSave(): Promise<SaveQueueState | undefined>;
+  withMove: SaveQueue["withMove"];
 }
 
 export interface SkillsSection {
@@ -423,25 +421,25 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     render();
   }
 
-  // Unsaved edits are written first, or one would land at the old address
-  // once the folder has moved. A refused name says why, as the tree's does.
   async function rename(from: string, to: string): Promise<void> {
     stopRenaming();
     if (!to || to === from) return;
     const problem = skillNameProblem(to);
     if (problem) return window.alert(problem);
-    const unsaved = await deps.flushPendingSave();
-    if (unsaved) return window.alert(describeUnsaved(unsaved, "renaming"));
-    try {
-      await postRenameSkill(from, to);
-    } catch (error) {
-      return window.alert(error instanceof Error ? error.message : "Couldn't rename the skill.");
-    }
     const [before, after] = [formatSkillAddress(from), formatSkillAddress(to)];
-    if (open.delete(before)) open.add(after);
-    deps.tabs().repath(before, after);
-    await refresh();
-    await deps.tabs().followMove(after);
+    const refusal = await deps.withMove([before], async (moved) => {
+      try {
+        await postRenameSkill(from, to);
+      } catch (error) {
+        return window.alert(error instanceof Error ? error.message : "Couldn't rename the skill.");
+      }
+      moved(before, after);
+      if (open.delete(before)) open.add(after);
+      deps.tabs().repath(before, after);
+      await refresh();
+      await deps.tabs().followMove(after);
+    });
+    if (refusal) window.alert(refusal);
   }
 
   // The setting as read when the dialog opened, so the action is the one its
@@ -561,29 +559,29 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     return undefined;
   }
 
-  // Unsaved edits are written first, or one would land where the folder has
-  // left. Links into it break, so it asks first when there are any.
   async function adopt(from: string): Promise<void> {
     const folder = from.split("/").at(-1) ?? from;
     const head = await fetchFile(`${from}/${SKILL_FILE}`).catch(() => undefined);
     if (head?.kind !== "text") return window.alert(`“${folder}” holds no ${SKILL_FILE}, so it can't be a skill.`);
-    const unsaved = await deps.flushPendingSave();
-    if (unsaved) return window.alert(describeUnsaved(unsaved, "moving it"));
-    const warning = await linksWarning([from]);
-    if (warning) {
-      const moving = await deps.dialog().confirm({
-        title: `Move "${folder}" folder to Skills`,
-        icon: { glyph: "skill" },
-        message: "It leaves the space's files and becomes a skill, which the tree doesn't show.",
-        warning,
-        confirmLabel: "Move to Skills",
+    const refusal = await deps.withMove([from], async (moved) => {
+      const warning = await linksWarning([from]);
+      if (warning) {
+        const moving = await deps.dialog().confirm({
+          title: `Move "${folder}" folder to Skills`,
+          icon: { glyph: "skill" },
+          message: "It leaves the space's files and becomes a skill, which the tree doesn't show.",
+          warning,
+          confirmLabel: "Move to Skills",
+        });
+        if (!moving) return;
+      }
+      await placeSkill(wantedName(head.content, folder), ADOPT, async (name) => {
+        await postAdoptSkill(from, name);
+        moved(from, formatSkillAddress(name));
+        deps.tabs().dropDeleted(from);
       });
-      if (!moving) return;
-    }
-    await placeSkill(wantedName(head.content, folder), ADOPT, async (name) => {
-      await postAdoptSkill(from, name);
-      deps.tabs().dropDeleted(from);
     });
+    if (refusal) window.alert(refusal);
   }
 
   function render(): void {

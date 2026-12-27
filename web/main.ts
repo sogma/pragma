@@ -226,7 +226,7 @@ async function main(): Promise<void> {
   // services it names are built further down, and a move happens long after.
   const entryMoveDeps = (): Omit<EntryMoveDeps, "refreshTree"> => ({
     documents,
-    flushPendingSave,
+    withMove: saveQueue.withMove,
     activePath: () => tabs.activePath(),
     // Fires before the tab is re-pointed, which announces no focus change, so
     // whatever follows the focused tab's path is moved here, from this argument.
@@ -265,7 +265,7 @@ async function main(): Promise<void> {
         tabs: () => tabs,
         contextMenu,
         moveToTrash: files.moveToTrash,
-        flushPendingSave,
+        withMove: (paths, run) => saveQueue.withMove(paths, run),
       }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),

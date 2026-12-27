@@ -482,7 +482,6 @@ export function createDocuments(deps: DocumentsDeps): DocumentsService {
       await deps.queue.flush(path);
     },
     move(from, to) {
-      deps.queue.move(from, to);
       for (const [path, entry] of [...models]) {
         if (path !== from && !path.startsWith(`${from}/`)) continue;
         const next = to + path.slice(from.length);

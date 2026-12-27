@@ -71,7 +71,7 @@ function setup() {
     noteRevision: vi.fn(),
     settledRevision: () => undefined,
     resolveConflict: vi.fn(),
-    move: vi.fn(),
+    withMove: vi.fn(),
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),

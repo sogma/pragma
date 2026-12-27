@@ -2,7 +2,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { moveFromTrash, readRasterImage, readRasterImageWithin, readSpaceFile } from "../../src/server/spaceFiles.ts";
+import {
+  moveFromTrash,
+  readRasterImage,
+  readRasterImageWithin,
+  readSpaceFile,
+  withFileLock,
+} from "../../src/server/spaceFiles.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
@@ -16,6 +22,24 @@ let space: string;
 
 beforeEach(() => {
   space = tempDir("pragma-space-files-");
+});
+
+it("reserves the whole batch behind earlier saves and ahead of later saves, even across a failure", async () => {
+  const order: string[] = [];
+  const held = Promise.withResolvers<void>();
+  const first = withFileLock("a", async () => {
+    await held.promise;
+    order.push("first");
+  });
+  const batch = withFileLock(["b", "a"], async () => {
+    order.push("batch");
+    throw new Error("refused");
+  });
+  const last = withFileLock("b", async () => order.push("last"));
+  await withFileLock("c", async () => order.push("unrelated"));
+  held.resolve();
+  await Promise.all([first, expect(batch).rejects.toThrow("refused"), last]);
+  expect(order).toEqual(["unrelated", "first", "batch", "last"]);
 });
 
 describe("readSpaceFile", () => {

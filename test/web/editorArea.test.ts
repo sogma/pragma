@@ -150,7 +150,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     noteRevision: vi.fn(),
     settledRevision: () => undefined,
     resolveConflict: vi.fn(),
-    move: vi.fn(),
+    withMove: vi.fn(),
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),
@@ -249,6 +249,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     columns()[column].querySelector<E>(`.editor-statusbar-${part}`);
   return {
     workspace,
+    queue,
     tabs,
     panes,
     area,
@@ -1749,6 +1750,17 @@ describe("editor area", () => {
     expect(bars()[0]?.hidden).toBe(false);
     indicators.renderSave({ failedPaths: [], conflictPaths: [] });
     expect(bars()[0]?.hidden).toBe(true);
+  });
+
+  it("saves an Applet edited in Source mode under its new name after a move", async () => {
+    const { tabs, area, queue } = await setup();
+    await tabs.openAppletCode("tools/hello.applet.html");
+    const editor = area.focusedDocumentPane()?.view;
+    if (!editor) throw new Error("no Source mode editor");
+    tabs.repath("tools", "apps");
+    await tabs.followMove("apps");
+    editor.dispatch({ changes: { from: editor.state.doc.length, insert: "!" } });
+    expect(queue.schedule).toHaveBeenCalledExactlyOnceWith("apps/hello.applet.html", "<html><body>hi</body></html>!");
   });
 
   it("unfolds only the kind of tab named, so turning off one page's markers leaves the other's folds", async () => {

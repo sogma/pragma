@@ -24,6 +24,7 @@ vi.mock("../../../../web/services/spaceChanges.ts", () => ({
 
 vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   ApiError: (await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()).ApiError,
+  SaveConflictError: (await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()).SaveConflictError,
   fetchSkills: vi.fn(async () => {
     if (failing) throw new Error("down");
     return answer;
@@ -43,6 +44,7 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
 
 const {
   ApiError,
+  SaveConflictError,
   fetchFile,
   fetchLinkedFrom,
   fetchSkills,
@@ -61,7 +63,7 @@ type FormOptions = import("../../../../web/services/dialog.ts").FormOptions;
 type ConfirmOptions = import("../../../../web/services/dialog.ts").ConfirmOptions;
 type PromptOptions = import("../../../../web/services/dialog.ts").PromptOptions;
 type MenuItem = import("../../../../web/services/menus.ts").MenuItem;
-type SaveQueueState = import("../../../../web/services/saveQueue.ts").SaveQueueState;
+const { createSaveQueue } = await import("../../../../web/services/saveQueue.ts");
 
 const review: SkillEntry = {
   folder: "review",
@@ -107,7 +109,8 @@ function section() {
     }),
   };
   let trash = true;
-  const flushPendingSave = vi.fn(async (): Promise<SaveQueueState | undefined> => undefined);
+  const putFile = vi.fn(async () => ({ revision: "saved" }));
+  const queue = createSaveQueue({ putFile });
   const setCount = vi.fn();
   const skills = createSkillsSection({
     spaceTrust: () => ({ askForOpenSpace: trustSpace }),
@@ -115,7 +118,7 @@ function section() {
     tabs: () => tabs,
     contextMenu,
     moveToTrash: { get: () => trash },
-    flushPendingSave,
+    withMove: queue.withMove,
   });
   skills.showCountIn(setCount);
   const body = skills.body;
@@ -131,7 +134,8 @@ function section() {
     trustSpace,
     openSkill,
     tabs,
-    flushPendingSave,
+    queue,
+    putFile,
     setCount,
     form: () => form,
     confirm: () => confirm,
@@ -426,8 +430,11 @@ describe("the Skills section", () => {
     );
   });
 
-  it("renames a skill in its row, after unsaved edits are written, and repoints its tabs", async () => {
-    const { rows, menu, tabs, flushPendingSave } = section();
+  it("renames a skill in its row and takes its tabs and edits along", async () => {
+    const { rows, menu, tabs, queue, putFile } = section();
+    const file = ".agents/skills/review/guide.md";
+    queue.noteRevision(file, "before");
+    vi.mocked(postRenameSkill).mockImplementationOnce(async () => queue.schedule(file, "edited"));
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     const items = menu(rows()[0]);
     expect(labelsOf(items)).toEqual(["Rename…", "file.revealInFolder", "Copy path", "Move to trash"]);
@@ -442,7 +449,8 @@ describe("the Skills section", () => {
     input.value = " critique ";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await vi.waitFor(() => expect(tabs.followMove).toHaveBeenCalledWith(".agents/skills/critique"));
-    expect(flushPendingSave).toHaveBeenCalledTimes(1);
+    expect(await queue.flush()).toBe(true);
+    expect(putFile).toHaveBeenCalledExactlyOnceWith(".agents/skills/critique/guide.md", "edited", "before", undefined);
     expect(postRenameSkill).toHaveBeenLastCalledWith("review", "critique");
     expect(tabs.repath).toHaveBeenLastCalledWith(".agents/skills/review", ".agents/skills/critique");
   });
@@ -450,7 +458,7 @@ describe("the Skills section", () => {
   it("renames nothing on Escape, an unchanged name, a refused name, or edits still unsaved", async () => {
     const alert = vi.spyOn(window, "alert").mockImplementation(() => undefined);
     vi.mocked(postRenameSkill).mockClear();
-    const { rows, menu, flushPendingSave } = section();
+    const { rows, menu, queue, putFile } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     const typeName = (value: string, key = "Enter") => {
       run(menu(rows()[0]), "Rename…");
@@ -464,7 +472,8 @@ describe("the Skills section", () => {
     typeName("review");
     typeName("Critique");
     expect(alert).toHaveBeenLastCalledWith("Its name takes only lowercase letters, digits and single hyphens");
-    flushPendingSave.mockResolvedValueOnce({ failedPaths: [], conflictPaths: [".agents/skills/review/SKILL.md"] });
+    putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
+    queue.schedule(".agents/skills/review/SKILL.md", "edited");
     typeName("critique");
     await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
     expect(alert.mock.calls[1][0]).toContain("has a save conflict");
@@ -718,7 +727,12 @@ describe("a folder dropped on the Skills section", () => {
   });
 
   it("moves in from the space tree after unsaved edits are written, closing its tabs", async () => {
-    const { skills, tabs, flushPendingSave, confirm } = section();
+    const { skills, tabs, queue, putFile, confirm } = section();
+    queue.schedule("drafts/review/guide.md", "before");
+    vi.mocked(postAdoptSkill).mockImplementationOnce(async () => {
+      queue.schedule("drafts/review/guide.md", "during");
+      return { address: ".agents/skills/review-notes/SKILL.md" };
+    });
     vi.mocked(fetchFile).mockResolvedValueOnce({
       kind: "text",
       content: "---\nname: review-notes\ndescription: Notes.\n---\n",
@@ -727,7 +741,9 @@ describe("a folder dropped on the Skills section", () => {
     skills.drop(drag([DRAGGED_ENTRY_TYPE], { "text/plain": "drafts/review", [DRAGGED_ENTRY_TYPE]: "directory" }));
     await vi.waitFor(() => expect(postAdoptSkill).toHaveBeenLastCalledWith("drafts/review", "review-notes"));
     expect(fetchFile).toHaveBeenLastCalledWith("drafts/review/SKILL.md");
-    expect(flushPendingSave).toHaveBeenCalled();
+    expect(await queue.flush()).toBe(true);
+    expect(putFile).toHaveBeenNthCalledWith(1, "drafts/review/guide.md", "before", undefined, undefined);
+    expect(putFile).toHaveBeenNthCalledWith(2, ".agents/skills/review-notes/guide.md", "during", "saved", undefined);
     expect(confirm()).toBeUndefined();
     expect(tabs.dropDeleted).toHaveBeenLastCalledWith("drafts/review");
   });

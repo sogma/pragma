@@ -1,11 +1,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { capabilityDigest, parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { changeColumnIdInFlows } from "../../src/server/columnIds.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { grantCapability, grantPath, isCapabilityGranted } from "../../src/server/grants.ts";
+import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
 let space: string;
@@ -53,6 +56,42 @@ const write = (relative: string, graph: FlowGraph) =>
 const graphOf = (relative: string) => parseFlowFile(readFileSync(flowFile(relative), "utf8"))?.graph as FlowGraph;
 
 describe("a column's id changed in the Flows naming it", () => {
+  it("lets a save during the scan win, rewrites the other Flow and refuses a stale save of it", async () => {
+    const app = createSpaceApiRoutes(space, undefined, { ownMachine: true, editorSandbox: true });
+    const first = "shoot/first.flow.html";
+    const second = "shoot/second.flow.html";
+    const graph = logGraph("shots.table.html");
+    write(first, graph);
+    write(second, graph);
+    const baseRevision = revisionOf(readFileSync(flowFile(first)));
+    const content = serializeFlowFile({ version: "1.0", name: "Edited", graph });
+    const save = (file: string) =>
+      app.request(`/api/file?path=${file}`, { method: "PUT", body: JSON.stringify({ content, baseRevision }) });
+
+    // Let the editor save after the scan has read its copy, before the
+    // rewrite tries to lock that file. Neither side may wait on the other.
+    let saving: ReturnType<typeof save> | undefined;
+    const read = contentFiles.readBytes;
+    const spy = vi.spyOn(contentFiles, "readBytes").mockImplementation(async (file) => {
+      const bytes = await read(file);
+      if (file === flowFile(first) && !saving) {
+        saving = save(first);
+        await saving;
+      }
+      return bytes;
+    });
+    onTestFinished(() => spy.mockRestore());
+    const response = await app.request("/api/space/table-column-id", {
+      method: "POST",
+      body: JSON.stringify({ path: "shoot/shots.table.html", from: "take", to: "shot", apply: true }),
+    });
+    expect((await saving)?.status).toBe(200);
+    expect(await response.json()).toEqual({ flows: [second] });
+    expect(readFileSync(flowFile(first), "utf8")).toBe(content);
+    expect((await save(second)).status).toBe(409);
+    expect(graphOf(second).edges[0].targetPort).toBe("shot");
+  });
+
   // A Make Object names the column when it holds that Table, read from its
   // Flow's folder, and has recorded the column.
   it("lists each Flow with a Make Object holding the Table and the column, writing nothing", async () => {

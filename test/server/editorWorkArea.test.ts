@@ -388,6 +388,9 @@ describe("editor listings and previews", () => {
     expect((await post(app, "move", { from: "Elsewhere.md", to: "Notes/Draft.md" })).status).toBe(409);
     expect((await post(app, "move", { from: plan, to: "Renamed.md" })).status).toBe(409);
     expect((await post(app, "duplicate", { path: plan })).status).toBe(409);
+    const column = { path: "Shots.table.html", from: "take", to: "shot" };
+    expect((await post(app, "table-column-id", column)).status).toBe(200);
+    expect((await post(app, "table-column-id", { ...column, apply: true })).status).toBe(409);
     expect((await post(app, "create", { parentPath: "Notes", type: "file", name: "draft.md" })).status).toBe(409);
     expect(
       (await app.request("/api/space/upload?dir=Notes&name=Image.png", { method: "POST", body: new Uint8Array([9]) }))

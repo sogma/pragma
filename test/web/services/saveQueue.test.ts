@@ -405,14 +405,40 @@ describe("createSaveQueue", () => {
       expect(putFile).toHaveBeenLastCalledWith("a.md", "two", "after-one", undefined);
     });
 
-    it("re-keys revisions when a file moves", async () => {
+    it("follows edits from the old pane until it remounts and lets a new file take the old name", async () => {
       const { queue, putFile } = setup();
       queue.noteRevision("dir/a.md", "rev-0");
-      queue.move("dir", "other");
-      queue.schedule("other/a.md", "one");
-      await vi.advanceTimersByTimeAsync(500);
+      const written = vi.fn();
+      await queue.withMove(["dir"], async (moved) => {
+        expect(queue.settledRevision("dir/a.md")).toBeUndefined();
+        queue.schedule("dir/a.md", "one", undefined, { source: "assistant" });
+        queue.schedule("dir2/b.md", "unrelated");
+        expect(await queue.flush()).toBe(false);
+        expect(putFile).toHaveBeenCalledExactlyOnceWith("dir2/b.md", "unrelated", undefined, undefined);
 
-      expect(putFile).toHaveBeenCalledWith("other/a.md", "one", "rev-0", undefined);
+        moved("dir", "other");
+        expect(queue.pendingContent("other/a.md")).toBe("one");
+        queue.schedule("dir/a.md", "two", written);
+      });
+      queue.noteRevision("dir/a.md", "fresh");
+      queue.schedule("dir/a.md", "new");
+      await vi.runAllTimersAsync();
+      expect(putFile).toHaveBeenCalledTimes(3);
+      expect(putFile).toHaveBeenCalledWith("other/a.md", "two", "rev-0", { source: "assistant" });
+      expect(written).toHaveBeenCalledOnce();
+      expect(putFile).toHaveBeenCalledWith("dir/a.md", "new", "fresh", undefined);
+    });
+
+    it("keeps a publish and a move from starting on the same file", async () => {
+      const { queue } = setup();
+      const resume = queue.pause("dir/a.md");
+      expect(await queue.withMove(["dir"], vi.fn())).toContain("publishing");
+      resume();
+      await queue.withMove(["dir"], async () => {
+        expect(await queue.flush("dir/a.md")).toBe(false);
+        expect(await queue.flush("b.md")).toBe(true);
+      });
+      expect(await queue.flush("dir/a.md")).toBe(true);
     });
   });
 

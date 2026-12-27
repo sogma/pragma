@@ -131,7 +131,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     // Older than any fixture's file, so a reload reads disk in.
     settledRevision: () => "rev-0",
     resolveConflict: vi.fn(),
-    move: vi.fn(),
+    withMove: vi.fn(),
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),

@@ -5,7 +5,7 @@
 // the two halves overwrite each other.
 
 import type { RewrittenPath } from "../../src/protocol/api.ts";
-import { basenameOf } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, isWithin } from "../../src/protocol/rootedPath.ts";
 import { isAppletFile, isCanvasFile, isFlowFile } from "../../src/protocol/types.ts";
 import { fetchLinkedFrom, type MoveEntryResponse, NameTakenError, postMoveEntry } from "../core/apiClient.ts";
 import { flattenTreeFilePaths } from "../core/paths.ts";
@@ -16,15 +16,12 @@ import { canvasFills } from "./canvasFills.ts";
 import type { ConfirmOptions } from "./dialog.ts";
 import type { DocumentsService } from "./documents.ts";
 import type { ModelConsole } from "./modelConsole.ts";
-import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
+import type { MoveSaves, SaveQueue } from "./saveQueue.ts";
 import type { Tabs } from "./tabs.ts";
 
 export interface EntryMoveDeps {
   documents: Pick<DocumentsService, "move" | "reloadPaths">;
-  /** Writes anything still queued. Resolves to the queue's state when
-   * something is still unwritten, which is the one condition this refuses
-   * to move under, and undefined when everything reached disk. */
-  flushPendingSave(): Promise<SaveQueueState | undefined>;
+  withMove: SaveQueue["withMove"];
   /** The open document's path, and what to do when the move renamed it —
    * the title and status bar follow it, so the caller owns that. */
   activePath(): string | undefined;
@@ -34,11 +31,6 @@ export interface EntryMoveDeps {
   notify(message: string): void;
   confirm(options: ConfirmOptions): Promise<boolean>;
   modelConsole: Pick<ModelConsole, "logEntry">;
-}
-
-/** Whether `path` is the moved entry or something that was inside it. */
-function movedWith(path: string, from: string): boolean {
-  return path === from || path.startsWith(`${from}/`);
 }
 
 /** The same relative position under the entry's new path. */
@@ -98,19 +90,24 @@ export async function moveSpaceEntries(
   deps: EntryMoveDeps,
   options: MoveOptions = {},
 ): Promise<(MoveEntryResponse | undefined)[]> {
-  const { failed, settleTaken } = options;
-  const results: (MoveEntryResponse | undefined)[] = moves.map(() => undefined);
-  if (moves.every(({ from, to }) => from === to)) return results;
-
-  // Before the move, not after: the server rewrites other documents as part
-  // of it, and an edit still sitting in a buffer would be saved over that
-  // rewrite a moment later. Same order, and the same reason, as a git action's
-  // flush (services/gitActions.ts).
-  const unsaved = await deps.flushPendingSave();
-  if (unsaved) {
-    deps.notify(describeUnsaved(unsaved, "moving"));
-    return results;
+  const paths = moves.filter(({ from, to }) => from !== to).map(({ from }) => from);
+  let results: (MoveEntryResponse | undefined)[] | undefined;
+  if (paths.length) {
+    const refusal = await deps.withMove(paths, async (moveSaves) => {
+      results = await moveEntries(moves, deps, options, moveSaves);
+    });
+    if (refusal) deps.notify(refusal);
   }
+  return results ?? moves.map(() => undefined);
+}
+
+async function moveEntries(
+  moves: readonly EntryMove[],
+  deps: EntryMoveDeps,
+  { failed, settleTaken }: MoveOptions,
+  moveSaves: MoveSaves,
+): Promise<(MoveEntryResponse | undefined)[]> {
+  const results: (MoveEntryResponse | undefined)[] = moves.map(() => undefined);
 
   // A Flow or Applet keeps its configured path across a move. Check before
   // posting even the first entry so cancelling leaves the selection intact.
@@ -166,8 +163,9 @@ export async function moveSpaceEntries(
     unrefreshed = true;
 
     for (const entry of [{ from, to: moved.path }, ...(moved.companion ? [moved.companion] : [])]) {
+      moveSaves(entry.from, entry.to);
       const active = deps.activePath();
-      if (active !== undefined && movedWith(active, entry.from)) {
+      if (active !== undefined && isWithin(entry.from, active)) {
         deps.onActivePathMoved(repath(active, entry.from, entry.to));
       }
       canvasFills().move(entry.from, entry.to);
@@ -175,10 +173,8 @@ export async function moveSpaceEntries(
       deps.documents.move(entry.from, entry.to);
     }
 
-    // After the re-keying above, so these post-move paths name models that are
-    // actually open. Re-reading is safe because the flush left nothing unsaved;
-    // a path that has no model open is skipped, and one that can't be re-read
-    // was just written by the rewrite, so it isn't a case worth unwinding for.
+    // Reload by the new paths. A model edited during the move keeps its
+    // copy and original base, so a rewrite causes a save conflict.
     if (moved.rewritten?.length) {
       await deps.documents.reloadPaths(moved.rewritten);
 

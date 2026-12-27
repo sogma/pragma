@@ -126,7 +126,7 @@ import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import { userSkillsFolder } from "../userSkills.ts";
 import { chatTurns } from "../workArea/chatProgress.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
-import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
+import { editorSelection } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { agentModels, type Incoming, type RouteContext } from "./shared.ts";
 import { skillsShownVersion } from "./skills.ts";
@@ -903,10 +903,7 @@ export function mountSpaceRoutes(
     if (!isSpaceTarget(resolved)) return c.text("path must be a Table in the space", 400);
     const tablePath = formatWithinRoot(resolved, resolved.filePath);
     const { from, to } = body;
-    const flows =
-      body.apply === true
-        ? await writeKeptEntries(editorSandbox, [""], () => changeColumnIdInFlows(spaceRoot, tablePath, from, to, true))
-        : await changeColumnIdInFlows(spaceRoot, tablePath, from, to, false);
+    const flows = await changeColumnIdInFlows(spaceRoot, tablePath, from, to, body.apply === true, editorSandbox);
     return c.json<TableColumnIdResponse>({ flows });
   });
 

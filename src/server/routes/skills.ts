@@ -35,9 +35,8 @@ import {
   skillFilePath,
   skillsVersion,
 } from "../skills.ts";
-import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
-import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
-import { WorkAreaError } from "../workArea/spaceFS.ts";
+import { revisionOf } from "../spaceFiles.ts";
+import { editorSelection, saveEditorFile, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
@@ -188,18 +187,12 @@ export function mountSkillRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     if (typeof content !== "string" || (baseRevision !== undefined && typeof baseRevision !== "string")) {
       return c.text("A save takes the file's content", 400);
     }
-    const kept = async (): Promise<PutFileResponse> => {
-      if (baseRevision !== undefined && (await readRevision(filePath)) !== baseRevision) {
-        throw new WorkAreaError("conflict", "The file changed since this copy of it was read");
-      }
+    const rooted = { root: "space", path: address } as const;
+    const saved = await saveEditorFile(editorSandbox, filePath, rooted, body as PutFileRequestBody, async () => {
       recordWrite(address, filePath);
       await writeDocument(spaceRoot, filePath, content, savedBy(body));
       return { revision: revisionOf(content) };
-    };
-    return c.json<PutFileResponse>(
-      await withFileLock(filePath, () =>
-        editorSandbox ? editorSandbox.save(address, body as PutFileRequestBody, kept) : kept(),
-      ),
-    );
+    });
+    return c.json<PutFileResponse>(saved);
   });
 }

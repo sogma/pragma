@@ -20,8 +20,9 @@ import { WRITE_TABLE_NODE_TYPE } from "../protocol/writeTableNode.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { resolveWithinSpace } from "./rootedFiles.ts";
 import { saveDocument } from "./saveDocument.ts";
-import { readRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
+import { readAtRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
+import { type EditorSandbox, writeKeptEntries } from "./workArea/editorSandbox.ts";
 
 /** How many Flows are read at once, as for a move's rewrite. */
 const READ_CONCURRENCY = 64;
@@ -144,34 +145,46 @@ export async function changeColumnIdInFlows(
   from: string,
   to: string,
   apply: boolean,
+  editorSandbox?: EditorSandbox,
 ): Promise<string[]> {
-  async function changeIn(flowPath: string): Promise<boolean> {
-    const filePath = resolveWithinSpace(spaceRoot, flowPath);
+  // Keep only the revisions across the scan. Rebuild a change from the
+  // bytes checked under the lock so even a large batch fits in memory.
+  const revisions = new Map<string, string>();
+  async function changeIn(flowPath: string, expected?: string): Promise<boolean> {
     try {
-      const bytes = await contentFiles.readBytes(filePath);
+      const filePath = resolveWithinSpace(spaceRoot, flowPath);
+      const bytes =
+        expected === undefined ? await contentFiles.readBytes(filePath) : await readAtRevision(filePath, expected);
+      if (!bytes) return false;
       const file = parseFlowFile(bytes.toString("utf8"));
       if (!file) return false;
       const graph = renamed(file.graph, flowPath, tablePath, from, to);
       if (!graph) return false;
-      if (!apply) return true;
+      if (expected === undefined) {
+        if (apply) revisions.set(flowPath, revisionOf(bytes));
+        return true;
+      }
       const { version, name, metadata } = file;
       const content = serializeFlowFile({ version, name, metadata, graph });
-      return await withFileLock(filePath, async () => {
-        if ((await readRevision(filePath)) !== revisionOf(bytes)) return false;
-        await saveDocument(spaceRoot, { filePath, relativePath: flowPath }, content);
-        return true;
-      });
+      await saveDocument(spaceRoot, { filePath, relativePath: flowPath }, content);
+      return true;
     } catch {
       return false;
     }
   }
 
-  const flows = (await listRootPaths(spaceRoot)).files.filter(isFlowFile);
-  const found: string[] = [];
-  for (let i = 0; i < flows.length; i += READ_CONCURRENCY) {
-    const batch = flows.slice(i, i + READ_CONCURRENCY);
-    const changed = await Promise.all(batch.map(changeIn));
-    found.push(...batch.filter((_, at) => changed[at]));
+  async function scan(flows: string[], checked?: ReadonlyMap<string, string>): Promise<string[]> {
+    const found: string[] = [];
+    for (let i = 0; i < flows.length; i += READ_CONCURRENCY) {
+      const batch = flows.slice(i, i + READ_CONCURRENCY);
+      const changed = await Promise.all(batch.map((flow) => changeIn(flow, checked?.get(flow))));
+      found.push(...batch.filter((_, at) => changed[at]));
+    }
+    return found;
   }
-  return found;
+
+  const found = await scan((await listRootPaths(spaceRoot)).files.filter(isFlowFile));
+  if (!apply) return found;
+  const paths = found.map((flow) => resolveWithinSpace(spaceRoot, flow));
+  return withFileLock(paths, () => writeKeptEntries(editorSandbox, [""], () => scan(found, revisions)));
 }

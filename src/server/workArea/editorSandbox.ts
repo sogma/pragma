@@ -6,12 +6,13 @@ import type { SetupAgent } from "../../protocol/agentSetup.ts";
 import type { PutFileRequestBody, PutFileResponse, ThreadReviewOriginalResponse } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
-import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
+import { dirnameOf, formatRootedPath, isLibraryPath, type RootedPath } from "../../protocol/rootedPath.ts";
 import { fileKindForPath, isCanvasFile } from "../../protocol/types.ts";
 import { companionDir } from "../canvasCompanion.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
+import { readAtRevision, withFileLock } from "../spaceFiles.ts";
 import { isPrivateFile } from "../tree.ts";
 import { byteHash } from "./byteSource.ts";
 import { type ContentView, createContentView, withContentView, withoutContentView } from "./contentView.ts";
@@ -398,6 +399,29 @@ export function createEditorSandbox(spaceRoot: string) {
 }
 
 export type EditorSandbox = NonNullable<ReturnType<typeof createEditorSandbox>>;
+
+/** A pending edit has a review token in place of a disk revision. Check
+ * the disk only if the file is still kept after taking both locks. */
+export function saveEditorFile(
+  sandbox: EditorSandbox | undefined,
+  filePath: string,
+  rooted: RootedPath,
+  body: PutFileRequestBody,
+  write: () => Promise<PutFileResponse>,
+) {
+  const kept = async () => {
+    if (body.baseRevision !== undefined && !(await readAtRevision(filePath, body.baseRevision))) {
+      throw new WorkAreaError("conflict", "The file changed since this copy of it was read");
+    }
+    return write();
+  };
+  return withFileLock(filePath, () => {
+    if (!sandbox) return kept();
+    if (rooted.root === "space") return sandbox.save(rooted.path, body, kept);
+    const address = formatRootedPath(rooted);
+    return sandbox.writeKept(isCanvasFile(filePath) ? [address, companionDir(address)] : [address], kept);
+  });
+}
 
 // A structural edit can replace an entire subtree. Hold the staging lock
 // from the overlap check through the filesystem mutation.

@@ -172,16 +172,24 @@ export function revisionOf(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-/** The revision of what is on disk now. A missing file reads as empty, the
- * way every document reader treats one, so a save based on a file that has
- * since been deleted still conflicts. */
-export async function readRevision(filePath: string): Promise<string> {
+// A missing file reads as empty, as it does when first opened.
+async function readOrEmpty(filePath: string) {
   try {
-    return revisionOf(await contentFiles.readBytes(filePath));
+    return await contentFiles.readBytes(filePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return revisionOf("");
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return Buffer.alloc(0);
     throw error;
   }
+}
+
+export async function readRevision(filePath: string): Promise<string> {
+  return revisionOf(await readOrEmpty(filePath));
+}
+
+/** The bytes checked under the write lock, or undefined on a conflict. */
+export async function readAtRevision(filePath: string, expected: string) {
+  const bytes = await readOrEmpty(filePath);
+  return revisionOf(bytes) === expected ? bytes : undefined;
 }
 
 // The last revision hashed per file, with the stat it was hashed under:
@@ -221,21 +229,22 @@ export async function currentRevision(filePath: string): Promise<string | undefi
 
 const fileLocks = new Map<string, Promise<void>>();
 
-/** Runs `task` with no other locked task on `filePath` running, so a
- * compare-then-write can't have a second compare land between its two
- * steps: two stale saves racing would otherwise both match and the later
- * one would overwrite the earlier. Only writers that compare take it. */
-export async function withFileLock<T>(filePath: string, task: () => Promise<T>): Promise<T> {
-  const run = (fileLocks.get(filePath) ?? Promise.resolve()).then(task);
+/** Reserve every file in one tick before taking the staging lock. A batch
+ * waiting for a file while holding that lock can block the very save it
+ * needs to finish. Keep the revision check and the write together. */
+export async function withFileLock<T>(filePath: string | readonly string[], task: () => Promise<T>): Promise<T> {
+  const paths = typeof filePath === "string" ? [filePath] : filePath;
+  const before = paths.length === 1 ? fileLocks.get(paths[0]) : Promise.all(paths.map((file) => fileLocks.get(file)));
+  const run = (before ?? Promise.resolve()).then(task);
   const settled = run.then(
     () => {},
     () => {},
   );
-  fileLocks.set(filePath, settled);
+  for (const file of paths) fileLocks.set(file, settled);
   try {
     return await run;
   } finally {
-    if (fileLocks.get(filePath) === settled) fileLocks.delete(filePath);
+    for (const file of paths) if (fileLocks.get(file) === settled) fileLocks.delete(file);
   }
 }
 

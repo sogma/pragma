@@ -67,7 +67,6 @@ import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
 import { CanvasReleaseWarning, saveCanvas } from "../canvasAssets.ts";
-import { companionDir } from "../canvasCompanion.ts";
 import { layerFiles } from "../canvasPicture.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { entryDescription } from "../descriptions.ts";
@@ -91,7 +90,7 @@ import { saveDocument } from "../saveDocument.ts";
 import { selfContainedCanvas } from "../selfContainedCanvas.ts";
 import { skillEntryPath } from "../skills.ts";
 import { classesHolding, classLinkedFiles } from "../spaceClasses.ts";
-import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
+import { revisionOf, withFileLock } from "../spaceFiles.ts";
 import { rankSpacePassages } from "../spaceSearch.ts";
 import {
   checkThumbnail,
@@ -107,8 +106,7 @@ import {
 import { type ClipHeader, readClipHeader, UnreadableVideoFormat } from "../videoFormat.ts";
 import type { WaveformFacts } from "../waveformStore.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
-import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
-import { WorkAreaError } from "../workArea/spaceFS.ts";
+import { editorSelection, saveEditorFile } from "../workArea/editorSandbox.ts";
 import type { RouteContext } from "./shared.ts";
 
 const spacePath = z.string().refine((value) => !hasPathScheme(value) && !value.includes("\0"));
@@ -910,11 +908,8 @@ export function mountFileRoutes(
         (!canvas || !inSpace || body.source !== "restored" || typeof body.canvasVersion !== "string")
       )
         return c.text("Expected a canvas version from this space", 400);
-      return await withFileLock(filePath, async () => {
-        const kept = async () => {
-          if (body.baseRevision !== undefined && (await readRevision(filePath)) !== body.baseRevision) {
-            throw new WorkAreaError("conflict", "The file changed since this copy of it was read");
-          }
+      try {
+        const saved = await saveEditorFile(editorSandbox, filePath, rooted, body, async () => {
           const change = savedBy(body);
           // A restore may bring back a deleted file, and the folder it was in.
           if (change.source === "restored") await mkdir(path.dirname(filePath), { recursive: true });
@@ -923,21 +918,13 @@ export function mountFileRoutes(
           if (canvas && (images || change.source === "edit" || change.source === "restored"))
             return saveCanvas(spaceRoot, resolved, body, change);
           return saveDocument(spaceRoot, { filePath, relativePath }, body.content, change);
-        };
-        const saved =
-          inSpace && editorSandbox
-            ? await editorSandbox.save(rooted.path, body, kept)
-            : await writeKeptEntries(
-                editorSandbox,
-                canvas ? [relativePath, formatWithinRoot(resolved, companionDir(filePath))] : [relativePath],
-                kept,
-              );
+        });
         return c.json<PutFileResponse>(saved);
-      }).catch((error) => {
+      } catch (error) {
         if (error instanceof CanvasReleaseWarning)
           return c.json({ message: error.message, files: error.files, canvasRelease: error.canvasRelease }, 409);
         throw error;
-      });
+      }
     }
 
     return c.body(null, 405);

@@ -33,7 +33,7 @@ function fakeQueue(): SaveQueue & { scheduled: Scheduled[] } {
     }),
     settledRevision: (path) => (busy(path) ? undefined : revisions.get(path)),
     resolveConflict: vi.fn(),
-    move: vi.fn(),
+    withMove: vi.fn(),
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),

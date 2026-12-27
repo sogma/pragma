@@ -1793,9 +1793,17 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     snapshot();
     detach();
     linkPreview.close();
-    const path = tab.kind === "skill" ? undefined : tab.path;
-    const key = tab.kind === "skill" ? tab.address : tab.path;
-    current = { tab, path, key, model, unsubscribe: model?.subscribe(onModelChange) };
+    current = {
+      tab,
+      get path() {
+        return tab.kind === "skill" ? undefined : tab.path;
+      },
+      get key() {
+        return tab.kind === "skill" ? tab.address : tab.path;
+      },
+      model,
+      unsubscribe: model?.subscribe(onModelChange),
+    };
     reportFrontmatter();
     view.setState(state);
     // A cached state may predate a frontmatter edit made through another

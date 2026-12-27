@@ -10,6 +10,7 @@
 // a since-replaced copy is refused and held — never retried or dropped —
 // until the user picks a side.
 import type { PublishWriteBack } from "../../src/protocol/api.ts";
+import { isWithin } from "../../src/protocol/rootedPath.ts";
 import {
   type PutFileRequestBody,
   type PutFileResponse,
@@ -59,6 +60,9 @@ export interface SaveQueueState {
   message?: string;
 }
 
+/** Only the server's answer says where an entry landed. */
+export type MoveSaves = (from: string, to: string) => void;
+
 export interface SaveQueue {
   // `onWritten` runs once this exact content has been written (with the
   // dates the server added, if any). It is dropped, not called, if a newer
@@ -84,9 +88,9 @@ export interface SaveQueue {
   // whatever is on disk now; "discard" drops it, and the caller re-reads
   // the file.
   resolveConflict(path: string, resolution: "overwrite" | "discard"): void;
-  // A space rename or move: revisions at or under `from` follow the file.
-  // Only called after a flush, so nothing is pending under the old path.
-  move(from: string, to: string): void;
+  // Flush before the server rewrites links, then hold edits under each
+  // moving entry until its destination is known. A refusal explains why.
+  withMove(paths: readonly string[], run: (moved: MoveSaves) => Promise<void>): Promise<string | undefined>;
   // Stops writing `path` until the returned function is called; edits
   // scheduled meanwhile wait, and are written on resume. For a caller whose
   // own request is about to rewrite the file on the server (a publish), so
@@ -165,6 +169,14 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   // Paths not to write until resumed, counted: two publishes of one file
   // can overlap, and the first to finish must not resume the other's.
   const paused = new Map<string, number>();
+  // A pane can still save under its old name until it reopens after the tree
+  // refresh. Forward just those edits, only for the duration of the move.
+  let moving: Map<string, string | undefined> | undefined;
+  function movingFrom(path: string): string | undefined {
+    if (moving) for (const from of moving.keys()) if (isWithin(from, path)) return from;
+    return undefined;
+  }
+  const stopped = (path: string) => paused.has(path) || movingFrom(path) !== undefined;
   const emitter = new Emitter<SaveQueueState>({ failedPaths: [], conflictPaths: [] });
   let lastMessage: string | undefined;
 
@@ -197,7 +209,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   function write(path: string): Promise<void> {
     const current = writing.get(path);
     if (current) return current.then(() => write(path));
-    if (paused.has(path)) return Promise.resolve();
+    if (stopped(path)) return Promise.resolve();
     const entry = pending.get(path);
     if (!entry) return Promise.resolve();
     pending.delete(path);
@@ -255,8 +267,21 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     return track(path, job);
   }
 
+  // The timer may have fired while this path was held.
+  function resumeWrite(path: string): void {
+    const entry = pending.get(path);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => void write(path), 0);
+  }
+
   const queue: SaveQueue = {
     schedule(path, content, onWritten, source) {
+      const from = movingFrom(path);
+      if (from !== undefined) {
+        const to = moving?.get(from);
+        if (to !== undefined) path = to + path.slice(from.length);
+      }
       // A held conflict stays held: the user keeps working and the newest
       // content is what their eventual choice applies to.
       if (conflicts.has(path)) {
@@ -280,7 +305,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       revisions.set(path, revision);
     },
     settledRevision(path) {
-      if (pending.has(path) || writing.has(path) || conflicts.has(path) || paused.has(path)) return undefined;
+      if (queue.hasPending(path) || stopped(path)) return undefined;
       return revisions.get(path);
     },
     resolveConflict(path, resolution) {
@@ -295,12 +320,37 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       }
       publish();
     },
-    move(from, to) {
-      for (const [path, revision] of [...revisions]) {
-        if (path !== from && !path.startsWith(`${from}/`)) continue;
-        revisions.delete(path);
-        revisions.set(to + path.slice(from.length), revision);
+    async withMove(paths, run) {
+      const flushed = await queue.flush();
+      if (moving) return "Another move is in progress. Try again once it finishes.";
+      if (!flushed || queue.hasPending()) return describeUnsaved(queue.state(), "moving");
+      for (const path of paused.keys())
+        if (paths.some((from) => isWithin(from, path)))
+          return `Wait for ${path} to finish publishing before moving it.`;
+      const entries = new Map<string, string | undefined>(paths.map((path) => [path, undefined]));
+      moving = entries;
+      try {
+        await run((from, to) => {
+          entries.set(from, to);
+          for (const [path, revision] of [...revisions]) {
+            if (!isWithin(from, path)) continue;
+            revisions.delete(path);
+            revisions.set(to + path.slice(from.length), revision);
+          }
+          for (const [path, entry] of [...pending]) {
+            if (!isWithin(from, path)) continue;
+            clearTimeout(entry.timer);
+            pending.delete(path);
+            queue.schedule(to + path.slice(from.length), entry.content, entry.onWritten, entry.source);
+          }
+        });
+      } finally {
+        moving = undefined;
+        for (const path of pending.keys()) {
+          if (paths.some((from) => isWithin(from, path))) resumeWrite(path);
+        }
       }
+      return undefined;
     },
     pause(path) {
       paused.set(path, (paused.get(path) ?? 0) + 1);
@@ -314,12 +364,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
           return;
         }
         paused.delete(path);
-        // Its timer may have fired into the pause and done nothing.
-        const entry = pending.get(path);
-        if (entry) {
-          clearTimeout(entry.timer);
-          entry.timer = setTimeout(() => void write(path), 0);
-        }
+        resumeWrite(path);
       };
     },
     async rebase({ path, baseRevision, revision }, patch) {
@@ -352,7 +397,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       const attempted = new Set<string>();
       for (;;) {
         const paths = (path === undefined ? [...pending.keys()] : pending.has(path) ? [path] : []).filter(
-          (candidate) => !paused.has(candidate) && !(attempted.has(candidate) && failures.has(candidate)),
+          (candidate) => !stopped(candidate) && !(attempted.has(candidate) && failures.has(candidate)),
         );
         for (const candidate of paths) attempted.add(candidate);
         // write() resolves either way (it catches), so this never rejects.
@@ -362,7 +407,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       }
       return path === undefined
         ? pending.size === 0 && conflicts.size === 0
-        : !pending.has(path) && !conflicts.has(path);
+        : !pending.has(path) && !conflicts.has(path) && movingFrom(path) === undefined;
     },
     saveNow(path, content) {
       queue.schedule(path, content);
