@@ -3,7 +3,8 @@ name: CI
 # On every PR and push to main. One job runs lint, the docs check
 # (scripts/check-docs.mjs), typecheck and the unit suite (vitest.config.ts),
 # then packs the npm package and tries it out as release.yml does. Beside it,
-# the e2e suite (playwright.config.ts) runs split over three machines.
+# the e2e suite (playwright.config.ts) runs split over three machines, and the
+# agent checks (test/*Acp.ts) run the agents' own CLIs.
 
 on:
   pull_request:
@@ -69,3 +70,41 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The CLIs npm ci installs, signed in to stand-in accounts, on a network that
+  # reaches nothing outside the check.
+  agents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci
+
+      # The checks and Bubblewrap both isolate with user namespaces, which the
+      # runner refuses to an ordinary user.
+      - name: Install Bubblewrap and allow user namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl --ignore --write kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Put the installed CLIs on the path
+        run: |
+          echo "$PWD/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64" >> "$GITHUB_PATH"
+          echo "$PWD/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin" >> "$GITHUB_PATH"
+
+      - run: npm run test:acp:claude -- .
+
+      # A failure in one agent still reports what the other finds.
+      - run: npm run test:acp:codex -- .
+        if: ${{ !cancelled() }}
+
+      - run: npm run test:acp:codex -- --images
+        if: ${{ !cancelled() }}
+
+      - run: npm run test:acp:codex:account -- .
+        if: ${{ !cancelled() }}

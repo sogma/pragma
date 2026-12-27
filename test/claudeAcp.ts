@@ -13,7 +13,7 @@ import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { agentSnapshots } from "../src/server/workArea/agentImages.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
-import { expectedPragmaTools, file, thread, verifyAcpReview } from "./support/acpReview.ts";
+import { expectedPragmaTools, file, hasTranscript, thread, verifyAcpReview } from "./support/acpReview.ts";
 import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
 import { verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { verifyMultiFileReview } from "./support/multiFileReview.ts";
@@ -73,7 +73,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
   assert(body.includes("@image_1"));
   assert(body.includes(`@local.txt @${outside}`));
   assert(!body.includes(marker), "The CLI expanded file mentions or added local instructions");
-  assert(!readdirSync(profile, { recursive: true, encoding: "utf8" }).some((path) => path.endsWith(".jsonl")));
+  assert(!hasTranscript(profile));
   console.log("Claude received one inline image in one request without tools, local attachments or a transcript.");
 
   const host = createEditorSandbox(root);
@@ -251,7 +251,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
     const { reply } = await response.json();
     assert.equal(reply, start ? "Ready for review." : "Confirmed.");
     const turnId = snapshots[0][0].turn;
-    const progress = { thread, turn: turnId, phase: "working", listed: 0, read: 0, staged: 0 };
+    const progress = { thread, turn: turnId, phase: "working", listed: 0, read: 0, staged: 0, written: 0 };
     const steps = [[progress], [{ ...progress, read: 1 }]];
     if (start) steps.push([{ ...progress, read: 1, staged: 1 }]);
     assert.deepEqual(snapshots, steps);

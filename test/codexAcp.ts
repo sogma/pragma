@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, join } from "node:path";
 import sharp from "sharp";
@@ -10,6 +10,7 @@ import { completeAgentText } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { agentSnapshots } from "../src/server/workArea/agentImages.ts";
 import { isolatedAcpTest } from "./support/acpIsolation.ts";
+import { hasTranscript } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { mockCodex } from "./support/codexModel.ts";
 import { verifyCodexReview } from "./support/codexReview.ts";
@@ -117,7 +118,7 @@ async function generation(cwd: string) {
     assert.notEqual(second.model, request.model);
     const nextBody = JSON.stringify(second.input);
     assert(nextBody.includes("Second prompt") && !nextBody.includes("local.txt") && !nextBody.includes(data));
-    assert(!readdirSync(profile, { recursive: true, encoding: "utf8" }).some((path) => path.endsWith(".jsonl")));
+    assert(!hasTranscript(profile));
     console.log(
       "Codex generated from image and text on separate models with one request each and no tools or transcript.",
     );

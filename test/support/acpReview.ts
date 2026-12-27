@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { ThreadReviewResponse } from "../../src/protocol/api.ts";
 import type { SpaceApp } from "../../src/server/routes.ts";
@@ -13,6 +13,22 @@ export function expectedPragmaTools(writable: boolean) {
   const tools = ["list_space_files", "read_space_file", "search_space_passages", "read_pragma_spec"];
   if (writable) tools.push("propose_create_document", "propose_edits", "propose_edit_file");
   return tools.map((key) => `mcp__pragma__${key}`).sort();
+}
+
+/** Whether a CLI's profile holds a session's transcript. A CLI on its way out
+ * may still be removing its lock folders, so one of those can be gone by the
+ * time it is read. Any other folder that vanishes is an error. */
+export function hasTranscript(dir: string): boolean {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && dir.endsWith(".lock")) return false;
+    throw error;
+  }
+  return entries.some((entry) =>
+    entry.isDirectory() ? hasTranscript(join(dir, entry.name)) : entry.name.endsWith(".jsonl"),
+  );
 }
 
 // Both agents must leave the editor in the same state. The second process
