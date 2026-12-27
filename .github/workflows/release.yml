@@ -3,7 +3,8 @@ name: Release desktop app
 # Builds the macOS, Windows and Linux installers for a v* tag and uploads them,
 # with their electron-updater metadata (latest-mac.yml, latest.yml,
 # latest-linux.yml), to a **draft** GitHub Release, then stops. The npm
-# package's tarball, tried out here first, goes on the draft too. The draft is
+# package's tarball, tried out here first, goes on the draft too. The unit
+# suite runs beside them on macOS and Windows, which CI leaves out. The draft is
 # a staging area: download the installers from it, smoke-test them, check the
 # notes, then run the "Publish release" workflow (publish.yml) from the tag.
 #
@@ -197,6 +198,30 @@ jobs:
             release/latest.yml
           retention-days: 2
 
+  # CI runs the unit suite on Linux alone. The disks here ignore case, and
+  # Windows has its own paths, so these find what CI can't.
+  unit-tests:
+    needs: create-draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci
+
+      - run: npm run test:unit
+
   # One tarball serves every platform: packed, installed and run here, then
   # attached to the draft beside the installers.
   npm-package:
@@ -231,7 +256,7 @@ jobs:
           gh release upload "$TAG" "$tarball" --clobber --repo "$GITHUB_REPOSITORY"
 
   summary:
-    needs: [build, windows, npm-package]
+    needs: [build, windows, unit-tests, npm-package]
     runs-on: ubuntu-latest
     steps:
       - name: Link the draft and the publish step
