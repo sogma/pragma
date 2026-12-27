@@ -25,7 +25,7 @@ import {
 } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { EntryListFileError, type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
-import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { aliasedOnWindows, hiddenBelow, pathOnDisk, spelledBelow } from "./entryOnDisk.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import {
   absent,
@@ -76,16 +76,22 @@ export function findNameCollision(dir: string, name: string, exempt?: string): s
   return undefined;
 }
 
-/** The folders `dir` and those above it need made, outermost first, or the
- * entry in the way of the first: a file where a folder goes, or an entry
- * holding the first missing name in another case, as names fold. */
-export function foldersToMake(dir: string): { make: string[] } | { blocked: string } {
+/** The folders `dir` and those above it need made in `rootDir`, outermost
+ * first, or the entry in the way: a file where a folder goes, or an entry
+ * holding one of the names in another case, as names fold. A disk that
+ * ignores case finds that entry by the name as given, so the names already
+ * there are compared with the disk's own. */
+export function foldersToMake(rootDir: string, dir: string): { make: string[] } | { blocked: string } {
   const make: string[] = [];
   let at = dir;
   for (let up = path.dirname(at); !contentFiles.exists(at) && up !== at; up = path.dirname(at)) {
     make.unshift(at);
     at = up;
   }
+  const given = path.relative(rootDir, at).split(path.sep);
+  const spelled = spelledBelow(rootDir, at).split("/");
+  const differs = spelled.findIndex((name, index) => name !== given[index]);
+  if (differs !== -1) return { blocked: contentFiles.path(rootDir, ...spelled.slice(0, differs + 1)) };
   if (!contentFiles.statSync(at).isDirectory()) return { blocked: at };
   const clash = make.length > 0 ? findNameCollision(at, path.basename(make[0])) : undefined;
   return clash === undefined ? { make } : { blocked: contentFiles.path(at, clash) };

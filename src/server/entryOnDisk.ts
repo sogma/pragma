@@ -35,7 +35,14 @@ export function linkBelow(dir: string, absolutePath: string): string | undefined
  * `GIT~1` opens `.git`. Past the deepest entry that exists, the path is read
  * as spelled, since nothing there has a second name yet. */
 export function hiddenBelow(dir: string, absolutePath: string): boolean {
-  return isHiddenPath(path.relative(pathOnDisk(dir), pathOnDisk(absolutePath)).split(path.sep).join("/"));
+  return isHiddenPath(spelledBelow(dir, absolutePath));
+}
+
+/** `absolutePath` as a `/`-separated path from `dir`, as the disk names it.
+ * A disk that ignores case opens `caps` where `Caps` is, so comparing this
+ * with the path as given tells whether it was spelled another way. */
+export function spelledBelow(dir: string, absolutePath: string): string {
+  return path.relative(pathOnDisk(dir), pathOnDisk(absolutePath)).split(path.sep).join("/");
 }
 
 /** `absolutePath` as the disk names it: the deepest entry that exists by its

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readWrittenPaths, WRITTEN_HEADER } from "../../src/protocol/api.ts";
@@ -76,10 +76,13 @@ describe("API contract — written entries", () => {
 
     // A folder there in another case, or a file, is in the way.
     await mkdir(path.join(testServer.spaceRoot, "Caps"));
-    const clash = await post("/api/space/create", { parentPath: "caps/x", name: "d.md", type: "file" });
-    expect(clash.status).toBe(409);
-    expect(await clash.text()).toBe('"Caps" is already there');
-    expect(existsSync(path.join(testServer.spaceRoot, "caps"))).toBe(false);
+    for (const parentPath of ["caps", "caps/x"]) {
+      const clash = await post("/api/space/create", { parentPath, name: "d.md", type: "file" });
+      expect(clash.status).toBe(409);
+      expect(await clash.text()).toBe('"Caps" is already there');
+    }
+    expect(await readdir(path.join(testServer.spaceRoot, "Caps"))).toEqual([]);
+    expect(await readdir(testServer.spaceRoot)).not.toContain("caps");
   });
 
   it("names the space's top folder as an empty path", async () => {

@@ -15,6 +15,7 @@ import { readSpaceRulesFile } from "../../src/server/spaceFiles.ts";
 import { changeSpaceTag, readSpaceTags } from "../../src/server/spaceTags.ts";
 import { readStructure, writeStructure } from "../../src/server/structure.ts";
 import { buildTree } from "../../src/server/tree.ts";
+import { foldsCase } from "../support/foldingDisk.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -198,11 +199,29 @@ describe("a path spelled in another case", () => {
     expect(resolved.rooted).toEqual({ root: "space", path: "Notes/Plan.md" });
   });
 
+  // A disk that ignores case opens the entry by either spelling, so the
+  // read hits. Stood in for by an entry the disk names another way.
+  it("reads the entry by the disk's own spelling where the disk ignores case", () => {
+    const realpath = realpathSync.native;
+    const disk = vi
+      .spyOn(realpathSync, "native")
+      .mockImplementation(((target: PathLike) =>
+        realpath(String(target)).replace("Notes", "NOTES")) as typeof realpathSync.native);
+    try {
+      expect(resolveRootedPath(space, "Notes/Plan.md", "read").rooted.path).toBe("NOTES/Plan.md");
+      expect(resolveRootedPath(space, "Notes/Plan.md", "write").rooted.path).toBe("Notes/Plan.md");
+      // Nothing is there to name, so the path stays as it was given.
+      expect(resolveRootedPath(space, "Notes/New.md", "read").rooted.path).toBe("Notes/New.md");
+    } finally {
+      disk.mockRestore();
+    }
+  });
+
   it("leaves a write on the path as spelled", () => {
     expect(resolveRootedPath(space, "notes/PLAN.md", "write").filePath).toBe(path.join(space, "notes/PLAN.md"));
   });
 
-  it("reads nothing when two entries fold alike and neither is spelled exactly", () => {
+  it.skipIf(foldsCase)("reads nothing when two entries fold alike and neither is spelled exactly", () => {
     writeFileSync(path.join(space, "Notes/PLAN.md"), "# Twin");
     expect(resolveRootedPath(space, "notes/plan.md", "read").filePath).toBe(path.join(space, "notes/plan.md"));
   });
@@ -214,7 +233,7 @@ describe("a path spelled in another case", () => {
     expect(resolveHeldPath(space, "notes/new.md", "write").filePath).toBe(path.join(space, "Notes/new.md"));
   });
 
-  it("names nothing by a held path two entries match, the exact spelling included", () => {
+  it.skipIf(foldsCase)("names nothing by a held path two entries match, the exact spelling included", () => {
     writeFileSync(path.join(space, "Notes/PLAN.md"), "# Twin");
     expect(status(() => resolveHeldPath(space, "Notes/Plan.md", "read"))).toBe(404);
     expect(status(() => resolveHeldPath(space, "notes/plan.md", "write"))).toBe(404);

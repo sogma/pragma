@@ -129,7 +129,7 @@ describe("editor content views", () => {
         realpath(String(target) === alias ? file : target)) as typeof realpathSync.native);
     vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
     try {
-      expect(resolveRootedPath(root, short, "read").filePath).toBe(alias);
+      expect(resolveRootedPath(root, short, "read").filePath).toBe(file);
       withContentView(createContentView(root, new Map([[name, backing]])), () => {
         const read = resolveRootedPath(root, short, "read");
         expect(read.rooted.path).toBe(name);

@@ -1761,10 +1761,12 @@ export async function runChatOn(
       if (access === "read-write" && (isFlowFile(name) || isAppletFile(name))) {
         return "A library holds no Flows or Applets: make it in the space instead.";
       }
-      const parentPath = input.parentPath === "." ? "" : input.parentPath;
+      // Staged under the folder's own spelling: the create route writes to a
+      // path as spelled, and refuses one that differs only by case.
+      const folder = input.parentPath === "." ? "" : input.parentPath;
+      const parentPath = resolvedAddress(folder) ?? folder;
       const target = path.posix.join(parentPath, name);
-      const lands = path.posix.join(resolvedAddress(parentPath) ?? parentPath, name);
-      const outside = outsideOf(lands);
+      const outside = outsideOf(target);
       const where = await createProblem(parentPath, name, input.type);
       if (where) return `Nothing was ${editing ? "created" : "proposed"}: ${where}`;
       let { content } = input;
@@ -1809,7 +1811,7 @@ export async function runChatOn(
     const parentDir = resolved.filePath;
     const parent = await contentFiles.stat(parentDir).catch(() => undefined);
     if (parent && !parent.isDirectory()) return `\`${parentPath}\` is a file, not a folder.`;
-    const above = parent ? undefined : foldersToMake(parentDir);
+    const above = parent ? undefined : foldersToMake(resolved.rootDir, parentDir);
     if (above && "blocked" in above) {
       const there = formatWithinRoot(resolved, above.blocked);
       return (await contentFiles.stat(above.blocked)).isDirectory()

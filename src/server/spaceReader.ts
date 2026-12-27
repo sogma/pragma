@@ -24,7 +24,7 @@ import { type ContextFile, type ContextMessage, isMarkdownFile } from "../protoc
 import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
-import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk, spelledBelow } from "./entryOnDisk.ts";
 import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
 import { PASSAGE_DESCRIPTION, passageFields, passageInput } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
@@ -254,7 +254,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     if (!options.context && want === "file" && relative) {
       const file = contentFiles.path(spaceRoot, relative);
       const entry = await contentFiles.lstat(file).catch(() => undefined);
-      if (entry?.isFile()) return relative;
+      if (entry?.isFile() && spelledBelow(spaceRoot, file) === relative) return relative;
     }
     const paths = want === "directory" && !index ? pathIndexOnDisk(spaceRoot) : (await indexed()).paths;
     const atRoot = findEntry(paths, relative, want)?.path;

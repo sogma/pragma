@@ -212,7 +212,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     // The one route handed a parent that may not be there: a new entry's
     // folders are made with it, so `notes/2026/a.md` is one gesture. Only
     // an existing parent can hold a name that collides.
-    const above = foldersToMake(parentDir);
+    const above = foldersToMake(parent.rootDir, parentDir);
     if ("blocked" in above) {
       const there = formatWithinRoot(parent, above.blocked);
       return c.text(

@@ -1,10 +1,11 @@
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, type PathLike, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import {
   findNameCollision,
+  foldersToMake,
   moveFromTrash,
   readRasterImage,
   readRasterImageWithin,
@@ -43,6 +44,34 @@ describe("a name another entry holds", () => {
       expect(findNameCollision(space, "Note.md", path.join(space, "Beta.md"))).toBe("note.md");
     } finally {
       numbers.mockRestore();
+    }
+  });
+});
+
+describe("the folders a new entry needs", () => {
+  it("are those missing on the way, outermost first", () => {
+    mkdirSync(path.join(space, "notes"));
+    const at = (name: string) => path.join(space, name);
+    expect(foldersToMake(space, space)).toEqual({ make: [] });
+    expect(foldersToMake(space, at("notes"))).toEqual({ make: [] });
+    expect(foldersToMake(space, at("notes/a/b"))).toEqual({ make: [at("notes/a"), at("notes/a/b")] });
+  });
+
+  // A disk that ignores case finds `Notes` by `notes`. Stood in for by a
+  // folder the disk names another way.
+  it("are none where the disk ignores case and spells one another way", () => {
+    mkdirSync(path.join(space, "notes/deep"), { recursive: true });
+    const realpath = realpathSync.native;
+    const disk = vi
+      .spyOn(realpathSync, "native")
+      .mockImplementation(((target: PathLike) =>
+        realpath(String(target)).replace("notes", "Notes")) as typeof realpathSync.native);
+    try {
+      for (const dir of ["notes", "notes/deep", "notes/deep/new"]) {
+        expect(foldersToMake(space, path.join(space, dir))).toEqual({ blocked: path.join(space, "Notes") });
+      }
+    } finally {
+      disk.mockRestore();
     }
   });
 });

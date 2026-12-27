@@ -3902,12 +3902,19 @@ describe("runChatOn", () => {
         create("kits/a", "x.md"),
         create("note.md", "x.md"),
         create("note.md/sub", "x.md"),
+        create("kits", "y.md"),
         { text: "ok" },
       ]);
 
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheets");
 
-      expect(result.changes).toEqual([{ kind: "create", parentPath: "", name: "Mara.md", type: "file" }]);
+      // A folder there in another case is named as it is, since the create
+      // route refuses any other spelling.
+      expect(result.changes).toEqual([
+        { kind: "create", parentPath: "", name: "Mara.md", type: "file" },
+        { kind: "create", parentPath: "Kits", name: "y.md", type: "file" },
+      ]);
+      expect(toolOutput(model, 7)).toContain("Proposed `Kits/y.md`.");
       expect(toolOutput(model, 2)).toBe(
         "Nothing was proposed: `jon.md` already exists. To change it, use propose_edits or propose_edit_file.",
       );
@@ -3918,7 +3925,10 @@ describe("runChatOn", () => {
         "Nothing was proposed: `Kits` is already there, spelled that way: put the entry in it.",
       );
       expect(toolOutput(model, 5)).toBe("Nothing was proposed: `note.md` is a file, not a folder.");
-      expect(toolOutput(model, 6)).toBe("Nothing was proposed: there's no folder at note.md/sub in the space.");
+      // Windows finds nothing under a file where other systems fail to look.
+      expect(toolOutput(model, 6)).toMatch(
+        /^Nothing was proposed: (there's no folder at note\.md\/sub in the space|`note\.md` is a file, not a folder)\.$/,
+      );
     });
 
     // A Flow, Table or Applet is checked against the turn's other proposals

@@ -13,7 +13,6 @@
 // private documents included; a model's search never shows one. Each search
 // holds its own rule rather than taking it as an option a caller could miss.
 
-import path from "node:path";
 import type {
   PassageResults,
   SpaceSearchFile,
@@ -23,6 +22,7 @@ import type {
 } from "../protocol/api.ts";
 import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
+import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
 import {
@@ -38,7 +38,7 @@ import {
 } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
-import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { spelledBelow } from "./entryOnDisk.ts";
 import { createPassageSearch } from "./passageSearch.ts";
 import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
@@ -305,8 +305,8 @@ function narrowedFolder(spaceRoot: string, dir: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (hiddenBelow(spaceRoot, absolute)) return undefined;
-  return path.relative(pathOnDisk(spaceRoot), pathOnDisk(absolute)).split(path.sep).join("/");
+  const spelled = spelledBelow(spaceRoot, absolute);
+  return isHiddenPath(spelled) ? undefined : spelled;
 }
 
 const walked = (spaceRoot: string, dir: string) =>

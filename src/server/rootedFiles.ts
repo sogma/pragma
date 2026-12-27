@@ -10,6 +10,7 @@ import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import { TRASH_FOLDER } from "../protocol/api.ts";
 import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
 import { type FolderNames, matchEntries, type PathIndex } from "../protocol/pathIndex.ts";
+import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -19,7 +20,7 @@ import {
   type RootedPath,
 } from "../protocol/rootedPath.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { hiddenBelow, linkBelow, namedEntryPath } from "./entryOnDisk.ts";
+import { linkBelow, namedEntryPath, spelledBelow } from "./entryOnDisk.ts";
 import { readLibraries } from "./libraries.ts";
 import { recordWrite } from "./writtenPaths.ts";
 
@@ -246,11 +247,21 @@ function locate(
         : spelledEntry(rootDir, relativePath, resolved, lookup.access);
   }
   refuseLink(rootDir, filePath);
-  // A Windows short name can hide a dot entry such as .git. Refuse the
-  // disk's own spelling even when the supplied path looks visible.
-  if (lookup !== "literal" && hiddenBelow(rootDir, filePath)) {
-    if (lookup.access === "read") throw absent(filePath);
-    throw new PathAccessError(403, `Hidden entries can't be written to: "${lookup.input}"`);
+  if (lookup !== "literal") {
+    const spelled = spelledBelow(rootDir, filePath);
+    // A Windows short name can hide a dot entry such as .git. Refuse the
+    // disk's own spelling even when the supplied path looks visible.
+    if (isHiddenPath(spelled)) {
+      if (lookup.access === "read") throw absent(filePath);
+      throw new PathAccessError(403, `Hidden entries can't be written to: "${lookup.input}"`);
+    }
+    // A disk that ignores case opens an entry by any spelling, and a read
+    // names it by its own on every platform. One that misses stays as
+    // spelled, and so does a write, or a rename's new case would be lost.
+    if (lookup.access === "read" && lookup.spelling === "as-spelled") {
+      const named = path.join(rootDir, spelled);
+      if (named !== filePath && contentFiles.exists(filePath)) filePath = named;
+    }
   }
   return {
     filePath,
