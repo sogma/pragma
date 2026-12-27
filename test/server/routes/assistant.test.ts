@@ -41,6 +41,12 @@ vi.mock("../../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   openModel: async (model: unknown) => model,
 }));
 vi.mock("../../../src/server/chatSuggestion.ts", () => ({ suggestNextPrompt: vi.fn() }));
+// The model names a new thread after the reply is sent, and that call's log
+// line would bring back a config folder its test had already removed.
+vi.mock("../../../src/server/threads.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  titleWith: () => async () => undefined,
+}));
 
 let spaceRoot: string;
 let configDir: string;
@@ -621,10 +627,7 @@ describe("reading earlier chat attachments", () => {
       .mockResolvedValue({ url, title: "Prices", markdown, cut: false });
     onTestFinished(() => download.mockRestore());
     const distill = vi.fn(async () => ({ text: answer, usage: { input: 100, output: 7 } }));
-    resolvedTo.provider = {
-      complete: async ({ content }) =>
-        typeof content === "string" && content.includes(markdown) ? distill() : { text: "Plan prices" },
-    };
+    resolvedTo.provider = { complete: distill };
 
     const readPage = async (message: string) => {
       const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });

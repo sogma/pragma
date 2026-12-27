@@ -139,6 +139,8 @@ describe("editing a cell persists", () => {
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event("change", { bubbles: true }));
     expect(scheduleSave).toHaveBeenCalledTimes(1);
+    const [, content] = scheduleSave.mock.calls[0] as [string, string];
+    expect(parseTableFile(content)?.rows).toMatchObject([{ values: { name: "Widget", done: "true" } }]);
   });
 });
 

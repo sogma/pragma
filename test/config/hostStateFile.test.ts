@@ -56,13 +56,15 @@ describe("writeHostStateFile", () => {
     const target = path.join(dir, "state.json");
     writeHostStateFile(target, { keep: true });
 
-    // A file where the temp file's directory should be makes the write fail
-    // the same way a full disk would, without needing one.
-    const blocked = path.join(dir, "blocked");
-    writeFileSync(blocked, "");
-
-    expect(() => writeHostStateFile(path.join(blocked, "state.json"), { lost: true })).toThrow();
+    // Fails once the file to write is open, as a full disk would.
+    const lost = {
+      toJSON() {
+        throw new Error("disk full");
+      },
+    };
+    expect(() => writeHostStateFile(target, lost)).toThrow("disk full");
     expect(JSON.parse(readFileSync(target, "utf8"))).toEqual({ keep: true });
+    expect(readdirSync(dir)).toEqual(["state.json"]);
   });
 });
 
@@ -95,9 +97,9 @@ describe("withHostStateLock", () => {
   });
 
   // The OS holds the lock, so a file left beside the target says nothing.
-  it("runs at once beside a stray work.lock, however new", async () => {
+  it("runs at once beside a stray lock file, however new", async () => {
     const target = path.join(dir, "work");
-    writeFileSync(`${target}.lock`, "");
+    writeFileSync(path.join(dir, ".work.lock"), "");
 
     expect(await withHostStateLock(target, async () => "ran")).toBe("ran");
   });

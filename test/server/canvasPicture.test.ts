@@ -68,14 +68,27 @@ beforeEach(() => {
 });
 
 describe("a canvas's picture version", () => {
-  it("keeps a rotated layer separate from a picture cached by a reader that omits it", async () => {
+  // No image is there, which every version writes as `\0-`. Without it, the
+  // two would differ whatever the fields.
+  it.each<[string, Partial<CanvasImageLayer>]>([
+    ["rotation", { rotation: 90 }],
+    ["size", { width: 8, height: 4 }],
+    ["adjustments", { adjustments: [{ filter: "sepia", amount: 50 }] }],
+    ["blur", { blur: { radius: 4, edges: "keep", opacity: 0.5 } }],
+  ])("keeps an image's %s separate from a picture cached by a reader that omits it", async (_, fields) => {
+    const file = await canvasAt("poster.canvas.html", [layer("gone.png", fields)]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0-").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+  });
+
+  it("draws a rotated layer turned about its center", async () => {
     await put("bar.png", await solid("#ff0000", 4, 2));
     const name = "poster.canvas.html";
     const file = await canvasAt(name, [layer("bar.png", { y: 1, rotation: 90 })]);
     const found = await findCanvas(root, name, file);
     if (!found) throw new Error("no canvas");
-    const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
-    expect(found.version).not.toBe(omitted);
     const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
     const data = await sharp(await canvasPicture(found, root, file, store))
       .raw()
@@ -701,15 +714,6 @@ describe("a canvas's Film adjustments", () => {
 });
 
 describe("cached pictures of adjustments", () => {
-  it("keeps a blurred layer's picture separate from one cached by a reader that omits it", async () => {
-    const name = "poster.canvas.html";
-    const file = await canvasAt(name, [layer("a.png", { blur: { radius: 4, edges: "keep", opacity: 0.5 } })]);
-    const found = await findCanvas(root, name, file);
-    if (!found) throw new Error("no canvas");
-    const omitted = createHash("sha256").update(readFileSync(file)).update("\0-").digest("hex").slice(0, 32);
-    expect(found.version).not.toBe(omitted);
-  });
-
   it("keeps a layer's own solid color separate from a picture cached by a reader that omits it", async () => {
     const name = "poster.canvas.html";
     const file = await canvasAt(name, [layer("a.png", { adjustments: [{ filter: "solid-color", color: "#3366cc" }] })]);
@@ -837,15 +841,6 @@ describe("a layer's own adjustments", () => {
       expect(data).toEqual([255, 0, 0, 255]);
       expect(canvasLayerReads(root, found)).toHaveLength(1);
     }
-  });
-
-  it("keeps a layer's adjustments separate from a picture cached by a reader that omits them", async () => {
-    const name = "poster.canvas.html";
-    const file = await canvasAt(name, [layer("art.png", { adjustments: [{ filter: "sepia", amount: 50 }] })]);
-    const found = await findCanvas(root, name, file);
-    if (!found) throw new Error("no canvas");
-    const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
-    expect(found.version).not.toBe(omitted);
   });
 });
 

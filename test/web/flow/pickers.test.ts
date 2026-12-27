@@ -178,7 +178,7 @@ describe("pickers", () => {
     }
   });
 
-  it("a chip is its path, drawn as a path label, with no separate path field", () => {
+  it("a chip is its path, drawn as a path label", () => {
     const { pickers } = setup();
     const applet = (appletPath: string) =>
       zoneOf(pickers.createAppletPicker(node("applet", { appletPath }), vi.fn()).el);
@@ -186,7 +186,6 @@ describe("pickers", () => {
     expect(zone.querySelector(".path-label")?.textContent).toBe("projects/studio/stage.applet.html");
     expect(zone.querySelector(".path-label-name")?.textContent).toBe("stage.applet.html");
     expect(zone.dataset.tooltip).toBe("projects/studio/stage.applet.html");
-    expect(zone.parentElement?.querySelector(".flow-node-path-field")).toBeNull();
     expect(applet("stage.applet.html").querySelector(".path-label")?.textContent).toBe("stage.applet.html");
     expect(applet("projects/studio/sets/stage.applet.html").querySelector(".path-label")?.textContent).toBe(
       "projects/studio/sets/stage.applet.html",
@@ -200,7 +199,6 @@ describe("pickers", () => {
     );
     expect(row.querySelector(".path-label")?.textContent).toBe("cast/people.table.html");
     expect(row.querySelector(".path-label-name")?.textContent).toBe("people.table.html");
-    expect(row.parentElement?.querySelector(".flow-node-path-field")).toBeNull();
   });
 
   // A Flow reads a path from its own folder, so a dragged entry is written

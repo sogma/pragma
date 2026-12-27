@@ -49,12 +49,13 @@ describe("writeFileAtomic", () => {
     const target = path.join(dir, "note.md");
     writeFileSync(target, "the good copy");
 
-    // A directory in the temp file's place makes the write fail the same way
-    // a full disk would, without needing one.
-    const blocked = path.join(dir, "blocked");
-    writeFileSync(blocked, "");
-
-    await expect(writeFileAtomic(path.join(blocked, "note.md"), "new")).rejects.toThrow();
+    // Fails with some of the new content written, as a full disk would.
+    async function* chunks() {
+      yield Buffer.from("half of the n");
+      throw new Error("disk full");
+    }
+    await expect(writeFileAtomic(target, chunks())).rejects.toThrow("disk full");
     expect(readFileSync(target, "utf8")).toBe("the good copy");
+    expect(readdirSync(dir)).toEqual(["note.md"]);
   });
 });

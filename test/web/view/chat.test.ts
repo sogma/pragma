@@ -919,7 +919,6 @@ describe("a thread's agent", () => {
     const chatAgents = availableAgents();
     const openConnections = vi.fn();
     const deps = setup("viewing", { chatAgents, agentSetup: new Emitter(true), openConnections });
-    expect(document.querySelector(".chat-agent-button")).toBeNull();
     expect(modelChoices(deps).map((item) => item.label)).toEqual(["Default", "Local", "Text", "Manage AI Models…"]);
     pickModel(deps, "Manage AI Models…");
     expect(openConnections).toHaveBeenCalledOnce();

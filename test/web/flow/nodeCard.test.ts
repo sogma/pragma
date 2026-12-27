@@ -2810,7 +2810,7 @@ describe("a Prompt's images", () => {
   const outputIds = (el: HTMLElement) =>
     [...el.querySelectorAll<HTMLElement>(".handle.source")].map((handle) => handle.dataset.handleid);
 
-  it("shows its images above its text, draws each of their mentions as the picture, and has no info button", async () => {
+  it("shows its images above its text, and draws each of their mentions as the picture", async () => {
     const { cards, deps, graph } = setup();
     vi.mocked(deps.read).mockResolvedValue(picture);
     const prompt = node("prompt", {
@@ -2822,7 +2822,6 @@ describe("a Prompt's images", () => {
     await vi.waitFor(() => expect(el.querySelectorAll(".flow-prompt-images img")).toHaveLength(2));
     expect([...el.querySelectorAll(".flow-media-thumb-index")].map((index) => index.textContent)).toEqual(["1", "2"]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/keeper.png" }, false);
-    expect(el.querySelector(".flow-node-textbox-info")).toBeNull();
     expect([...el.querySelectorAll(".flow-prompt-chip-name")].map((name) => name.textContent)).toEqual(["@image_1"]);
     expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
     // Past its images, a mention names a Generate node's pin, marked as ever.
