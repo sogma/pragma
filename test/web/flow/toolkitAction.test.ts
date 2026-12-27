@@ -7,7 +7,7 @@ import type { FlowFileResponse } from "../../../src/protocol/api.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { requestFlowDependencies } from "../../../web/core/apiClient.ts";
-import { acceptAll, editProposal, pendingChanges } from "../../../web/editProposal.ts";
+import { acceptAll, editProposal, hasProposal } from "../../../web/editProposal.ts";
 import { runToolkitAction, type ToolkitAsk } from "../../../web/flow/toolkitAction.ts";
 import { createDocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { TableAtClick } from "../../../web/services/documentBinding.ts";
@@ -147,7 +147,7 @@ describe("runToolkitAction", () => {
     check.mockResolvedValueOnce([{ nodeId: "btn-a", message: "Grant revoked" }]);
     await expect(run("btn-a")).rejects.toThrow("Grant revoked");
     expect(check.mock.calls[0]?.[1]).toEqual(["btn-a"]);
-    expect(pendingChanges(view.state)).toHaveLength(0);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("runs only the clicked button's part and proposes its result over the selection", async () => {
@@ -157,7 +157,7 @@ describe("runToolkitAction", () => {
 
     expect(rows).toEqual({ lines: ["Join Text · text: A: two"], warnings: [] });
     expect(view.state.doc.toString()).toBe("one two three");
-    expect(pendingChanges(view.state).length).toBeGreaterThan(0);
+    expect(hasProposal(view.state)).toBe(true);
     acceptAll(view);
     expect(view.state.doc.toString()).toBe("one A: two three");
   });
@@ -236,7 +236,7 @@ describe("runToolkitAction", () => {
     );
     expect(permissions.ensure).not.toHaveBeenCalled();
     expect(permissions.mount).not.toHaveBeenCalled();
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("runs a Show Result button in reading view, which proposes nothing", async () => {
@@ -275,7 +275,7 @@ describe("runToolkitAction", () => {
   it("never reads a private document", async () => {
     const { view, run } = setup({ isPrivate: true });
     await expect(run("btn-a")).rejects.toThrow("visibility: private");
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("logs each generation to the Console under the flow, the node and the document", async () => {
@@ -517,7 +517,7 @@ describe("runToolkitAction", () => {
       expect(fetchMock).not.toHaveBeenCalled();
       expect(permissions.ensure).not.toHaveBeenCalled();
       expect(permissions.ensureAll).not.toHaveBeenCalled();
-      expect(pendingChanges(view.state)).toEqual([]);
+      expect(hasProposal(view.state)).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }

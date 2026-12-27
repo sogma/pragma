@@ -302,11 +302,6 @@ export function hasProposal(state: EditorState): boolean {
   return pendingCount(state.field(proposalField, false)) > 0;
 }
 
-/** The changes still waiting on the user, in document order. */
-export function pendingChanges(state: EditorState): readonly TextHunk[] {
-  return state.field(proposalField, false)?.hunks ?? [];
-}
-
 /** The text Changes and Edited count, every pending change made to it: all of
  * it, or the `picked` ranges. None where the page's own text counts: in
  * Original, in reading view, and for a selection in Changes, which can hold

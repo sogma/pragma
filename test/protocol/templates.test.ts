@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ClockReading } from "../../src/protocol/datePlaceholders.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import {
-  countTemplates,
   fillTemplate,
   findTemplate,
   readTemplates,
@@ -53,7 +52,6 @@ describe("reading a templates folder", () => {
         ],
       },
     ]);
-    expect(countTemplates(entries)).toBe(3);
   });
 
   // The scene skeleton is copied with its project, never offered alone.

@@ -82,11 +82,6 @@ function templatesIn(entries: readonly TemplateEntry[]): Template[] {
   return entries.flatMap((entry) => (entry.kind === "group" ? templatesIn(entry.entries) : [entry]));
 }
 
-/** How many file and folder templates `entries` holds, groups' included. */
-export function countTemplates(entries: readonly TemplateEntry[]): number {
-  return entries.reduce((count, entry) => count + (entry.kind === "group" ? countTemplates(entry.entries) : 1), 0);
-}
-
 /** What a copy's placeholders take: `title` the title typed for it, `date`
  * the moment it is made, the user's. A placeholder with no value stays as
  * written. */

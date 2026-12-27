@@ -8,9 +8,9 @@ import {
   acceptAll,
   drawnChanges,
   editProposal,
+  hasProposal,
   type NewProposal,
   type ProposedBy,
-  pendingChanges,
   proposalBy,
   proposeEdit,
   proposeReplacement,
@@ -116,13 +116,13 @@ describe("editProposal", () => {
     proposeEdit(view, proposal("one two three\n", "uno two tres\n", { onSettled }));
 
     view.dispatch({ changes: { from: 0, insert: ">> " } }); // at a change's edge: it stands, shifted
-    expect(pendingChanges(view.state)).toEqual([
+    expect(drawnChanges(view.state)).toEqual([
       { id: 0, from: 3, to: 6, insert: "uno" },
       { id: 1, from: 11, to: 16, insert: "tres" },
     ]);
 
     view.dispatch({ changes: { from: 13, to: 14, insert: "X" } }); // inside "three"
-    expect(pendingChanges(view.state).map((hunk) => hunk.insert)).toEqual(["uno"]);
+    expect(drawnChanges(view.state).map((hunk) => hunk.insert)).toEqual(["uno"]);
 
     acceptAll(view);
     expect(view.state.doc.toString()).toBe(">> uno two thXee\n");
@@ -140,7 +140,7 @@ describe("editProposal", () => {
   it("drops what the user changed since the base, and shows nothing when nothing is left", () => {
     const { view } = setup("one 2 three\n");
     expect(proposeEdit(view, proposal("one two three\n", "one deux three\n"))).toBe(0);
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("settles a pending proposal as replaced when a newer one arrives", () => {
@@ -150,7 +150,7 @@ describe("editProposal", () => {
     proposeEdit(view, proposal("one two three\n", "one two tres\n"));
 
     expect(first).toHaveBeenCalledWith({ accepted: 0, rejected: 0, dropped: 0, replaced: true });
-    expect(pendingChanges(view.state).map((hunk) => hunk.insert)).toEqual(["tres"]);
+    expect(drawnChanges(view.state).map((hunk) => hunk.insert)).toEqual(["tres"]);
   });
 
   it("reports what was left as dropped when its state is thrown away", () => {
@@ -331,14 +331,14 @@ describe("editProposal", () => {
       proposeReplacement(first.view, range, ["swift", "sly"]);
       rejectAll(first.view);
       expect(first.view.state.doc.toString()).toBe("a quick fox\n");
-      expect(pendingChanges(first.view.state)).toEqual([]);
+      expect(hasProposal(first.view.state)).toBe(false);
 
       const second = setup("a quick fox\n");
       proposeReplacement(second.view, range, ["swift", "sly"]);
       second.view.dispatch({ changes: { from: 0, insert: ">> " } }); // outside: carried
       expect(shown(second.view)).toEqual(["swift"]);
       second.view.dispatch({ changes: { from: 7, to: 8, insert: "U" } }); // inside "quick"
-      expect(pendingChanges(second.view.state)).toEqual([]);
+      expect(hasProposal(second.view.state)).toBe(false);
     });
 
     it("treats a single alternative as an ordinary proposal", () => {

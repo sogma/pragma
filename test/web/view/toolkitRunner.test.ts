@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileResponse, FlowFileResponse } from "../../../src/protocol/api.ts";
 import type { FlowGraph } from "../../../src/protocol/types.ts";
-import { editProposal, pendingChanges } from "../../../web/editProposal.ts";
+import { drawnChanges, editProposal, hasProposal } from "../../../web/editProposal.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import { createToolkitRunner } from "../../../web/view/toolkitRunner.ts";
@@ -101,7 +101,7 @@ describe("createToolkitRunner", () => {
     expect(deps.loadFile).toHaveBeenCalledWith("tools/p.flow.html");
     expect(shown).toEqual({ lines: ["Show Text · text: hi hello"], warnings: [] });
     // The proposal is drawn as what changes: "hi " before the selection.
-    expect(pendingChanges(view.state).map((change) => change.insert)).toEqual(["hi "]);
+    expect(drawnChanges(view.state).map((change) => change.insert)).toEqual(["hi "]);
   });
 
   it("shows what a Show Result node shows, ahead of what the flow exposes", async () => {
@@ -123,7 +123,7 @@ describe("createToolkitRunner", () => {
     const shown = await runner.start(invocation, "go").done;
 
     expect(shown).toEqual({ lines: ["hello", "Show Text · text: hello"], warnings: [] });
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("shows a receipt under the button, and proposes nothing", async () => {
@@ -145,7 +145,7 @@ describe("createToolkitRunner", () => {
     const shown = await runner.start(invocation, "go").done;
 
     expect(shown).toEqual({ lines: ["Saved: hello"], warnings: [] });
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   it("a tab switch stops it before anything is proposed", async () => {
@@ -158,7 +158,7 @@ describe("createToolkitRunner", () => {
     load(replacing);
 
     await expect(run.done).rejects.toThrow("The document changed");
-    expect(pendingChanges(view.state)).toEqual([]);
+    expect(hasProposal(view.state)).toBe(false);
   });
 
   // Each run asks through permissions of its own, so a second click neither
