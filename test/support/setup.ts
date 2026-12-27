@@ -1,4 +1,6 @@
 import type { EventEmitter } from "node:events";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { format } from "node:util";
 import { afterAll, afterEach, expect } from "vitest";
 
@@ -7,6 +9,10 @@ if (typeof HTMLMediaElement !== "undefined") {
   HTMLMediaElement.prototype.load = () => {};
   HTMLMediaElement.prototype.pause = () => {};
 }
+
+// Windows can name the temp folder in short form (`C:\Users\RUNNER~1\…`), which
+// matches neither the home folder it is in nor what a child process reports.
+if (process.platform === "win32") process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir());
 
 // The AI SDK also prints every warning a call returns.
 globalThis.AI_SDK_LOG_WARNINGS = false;

@@ -14,6 +14,14 @@ beforeEach(async () => {
   await mkdir(path.join(root, "notes"));
 });
 
+// The version once a quarter second passes without it moving: macOS reports
+// what changed just before a watch began as if it changed after.
+async function settledVersion(feeds: ChangeFeeds): Promise<string> {
+  let version = feeds.version(root);
+  while (await changesFrom(() => feeds.version(root), version, 250)) version = feeds.version(root);
+  return version;
+}
+
 async function changesFrom(read: () => string, from: string, within = 3000): Promise<boolean> {
   const deadline = Date.now() + within;
   while (Date.now() < deadline) {
@@ -29,16 +37,14 @@ describe.each([
 ])("a %s tree", (_name, options) => {
   it("keeps its version while nothing changes", async () => {
     const feeds = createLocalChangeFeeds(options);
-    const first = feeds.version(root);
+    const first = await settledVersion(feeds);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(feeds.version(root)).toBe(first);
   });
 
   it("moves its version when an entry is added in a nested folder", async () => {
     const feeds = createLocalChangeFeeds(options);
-    const first = feeds.version(root);
-    // Let the watch or the first reading settle before the change.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const first = await settledVersion(feeds);
     await writeFile(path.join(root, "notes", "new.md"), "", "utf8");
     expect(await changesFrom(() => feeds.version(root), first)).toBe(true);
   });
@@ -46,8 +52,7 @@ describe.each([
   it("ignores what changes under a dot folder", async () => {
     await mkdir(path.join(root, ".git"));
     const feeds = createLocalChangeFeeds(options);
-    const first = feeds.version(root);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const first = await settledVersion(feeds);
     await writeFile(path.join(root, ".git", "index"), "x", "utf8");
     expect(await changesFrom(() => feeds.version(root), first, 400)).toBe(false);
   });
@@ -61,8 +66,7 @@ describe("a watched tree", () => {
 
   async function watched(options: LocalChangeFeedOptions = {}): Promise<ChangeFeeds> {
     const feeds = createLocalChangeFeeds({ poll: false, ...options });
-    feeds.version(root);
-    await pause(200);
+    await settledVersion(feeds);
     return feeds;
   }
 

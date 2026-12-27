@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { assert, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
 import { findSpaceId, globalSpaceStorageDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
@@ -11,6 +11,10 @@ import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts"
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import type { SandboxTask } from "../support/sandboxWorker.ts";
+
+// Each test runs many git commands and a second process, slow to start on
+// Windows and on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const names = ["Cast.md", "Scene.md"];
 const allow = () => undefined;

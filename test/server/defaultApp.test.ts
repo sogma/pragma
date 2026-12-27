@@ -114,7 +114,8 @@ describe("defaultAppTarget", () => {
     });
   });
 
-  it("refuses a file set to run as a program, whatever its name", async () => {
+  // Windows keeps no such mark on a file.
+  it.skipIf(process.platform === "win32")("refuses a file set to run as a program, whatever its name", async () => {
     file("tool", 0o755);
     file("notes.txt", 0o744);
     for (const name of ["tool", "notes.txt"]) {

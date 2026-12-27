@@ -1,0 +1,4 @@
+# Windows checks text out with CRLF by default. The app reads its own
+# stylesheets and templates as text and ships the templates to users, so
+# every checkout holds the line endings the repo does.
+* text=auto eol=lf

@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
+import { foldsCase } from "../support/foldingDisk.ts";
 import { workAreas } from "../support/workAreaFixtures.ts";
 
 const allow = () => undefined;
@@ -169,12 +170,16 @@ describe.each(workAreas)("$storage staging an operation", ({ create }) => {
     expect(area.review(a).operations).toHaveLength(1);
   });
 
-  it("checks exact and held spelling, empty files, Unicode equivalents, hidden entries and roots", async () => {
-    const area = await create({ "A.md": "one", "a.md": "two", "Café.md": "", "lib:refs/A.md": "three" });
-    const a = area.begin(area.thread("A"));
-    const view = area.working();
+  it.skipIf(foldsCase)("names neither of two entries that differ only by case, except as spelled", async () => {
+    const view = (await create({ "A.md": "one", "a.md": "two" })).working();
     expect(view.stat("A.md", "held")).toBeUndefined();
     expect(view.stat("A.md", "as-spelled")?.path).toBe("A.md");
+  });
+
+  it("checks exact and held spelling, empty files, Unicode equivalents, hidden entries and roots", async () => {
+    const area = await create({ "Café.md": "", "lib:refs/A.md": "three" });
+    const a = area.begin(area.thread("A"));
+    const view = area.working();
     expect(view.stat("cafe\u0301.md", "as-spelled")?.path).toBe("Café.md");
     expect(view.stat("cafe\u0301.md")).toBeUndefined();
     expect(view.stat("lib:refs/a.md", "held")?.path).toBe("lib:refs/A.md");

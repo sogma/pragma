@@ -142,7 +142,9 @@ describe("collecting the images a publish has to upload", () => {
   });
 
   it("reports an embed naming a library the space hasn't got rather than resolving it against the space", async () => {
-    const root = await space({ "blog/post.md": "", "lib:shots/hero.png": PNG });
+    // Windows can't hold the folder a wrong answer would come from.
+    const decoy = process.platform === "win32" ? undefined : { "lib:shots/hero.png": PNG };
+    const root = await space({ "blog/post.md": "", ...decoy });
     const configDir = await space({});
     isolateConfig(configDir);
     const { images, skipped } = await collect(root, "blog/post.md", "blog", "![L](lib:shots/hero.png)");

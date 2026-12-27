@@ -72,7 +72,7 @@ describe("credential ids and endpoints", () => {
 });
 
 describe("plain credential store", () => {
-  it("saves a key owner-only and gives it back for its endpoint", async () => {
+  it.skipIf(process.platform === "win32")("saves a key owner-only and gives it back for its endpoint", async () => {
     const store = plainStore();
     const saved = await store.set(anthropic, { absent: true }, { endpoint, secrets: { key: "sk-ant" } });
     expect(saved.ok).toBe(true);
@@ -185,26 +185,29 @@ describe("plain credential store", () => {
     });
   });
 
-  it("refuses a file or folder others can read, and says how to fix it", async () => {
-    const store = plainStore();
-    await store.set(anthropic, { absent: true }, { endpoint, secrets: { key: "sk" } });
-    const file = recordFile("plain", anthropic);
-    chmodSync(file, 0o644);
-    await expect(store.inspect(anthropic)).resolves.toMatchObject({
-      state: "unreadable",
-      reason: "unsafe-permissions",
-      message: expect.stringContaining("chmod 600"),
-    });
-    chmodSync(file, 0o600);
-    chmodSync(path.dirname(file), 0o755);
-    await expect(store.inspect(anthropic)).resolves.toMatchObject({ reason: "unsafe-permissions" });
-    const save = await store.set(
-      { kind: "provider-keys", id: "openai" },
-      { absent: true },
-      { endpoint, secrets: { key: "x" } },
-    );
-    expect(save).toMatchObject({ ok: false, refused: { reason: "unsafe-permissions" } });
-  });
+  it.skipIf(process.platform === "win32")(
+    "refuses a file or folder others can read, and says how to fix it",
+    async () => {
+      const store = plainStore();
+      await store.set(anthropic, { absent: true }, { endpoint, secrets: { key: "sk" } });
+      const file = recordFile("plain", anthropic);
+      chmodSync(file, 0o644);
+      await expect(store.inspect(anthropic)).resolves.toMatchObject({
+        state: "unreadable",
+        reason: "unsafe-permissions",
+        message: expect.stringContaining("chmod 600"),
+      });
+      chmodSync(file, 0o600);
+      chmodSync(path.dirname(file), 0o755);
+      await expect(store.inspect(anthropic)).resolves.toMatchObject({ reason: "unsafe-permissions" });
+      const save = await store.set(
+        { kind: "provider-keys", id: "openai" },
+        { absent: true },
+        { endpoint, secrets: { key: "x" } },
+      );
+      expect(save).toMatchObject({ ok: false, refused: { reason: "unsafe-permissions" } });
+    },
+  );
 
   it("won't follow a record that is a link", async () => {
     const store = plainStore();

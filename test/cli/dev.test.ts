@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClaudeCodeHost } from "../../src/cli/claudeCode.ts";
@@ -22,6 +22,10 @@ const claudeCode = { available: vi.fn(), run: vi.fn() };
 const codex = { available: vi.fn(), run: vi.fn() };
 const flags = ["--claude-code", "adapter", "--claude-provider", "personal"];
 const codexFlags = ["--codex", "codex-adapter", "--codex-profile", "chatgpt"];
+
+// A login folder is taken only by its real path, and macOS reaches its temp
+// folder through a link.
+const loginFolder = () => realpathSync.native(tempDir());
 
 async function dev(...args: string[]) {
   await createProgram()
@@ -113,8 +117,8 @@ describe("pragma dev", () => {
 
   it("keeps the Codex and Claude login choices independent on a shared sandbox", async () => {
     const space = tempDir();
-    const chatgpt = tempDir();
-    const profile = tempDir();
+    const chatgpt = loginFolder();
+    const profile = loginFolder();
     await dev(
       space,
       "--codex",
@@ -157,7 +161,7 @@ describe("pragma dev", () => {
 
   it("opens neither listener if Codex rejects the selected login", async () => {
     vi.mocked(createCodexHost).mockRejectedValueOnce(new Error("Sign in to Codex"));
-    await dev(tempDir(), ...flags, "--codex", "adapter", "--codex-profile", tempDir());
+    await dev(tempDir(), ...flags, "--codex", "adapter", "--codex-profile", loginFolder());
     expect(process.exitCode).toBe(1);
     expect(console.error).toHaveBeenCalledWith("Sign in to Codex");
     expect(host.openAgentEndpoint).not.toHaveBeenCalled();

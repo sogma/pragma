@@ -205,12 +205,12 @@ describe("the installed fonts", () => {
 
 describe("where a platform keeps its fonts", () => {
   it("includes the user's own folder", () => {
-    expect(platformFontFolders("darwin", "/Users/a")).toContain("/Users/a/Library/Fonts");
+    expect(platformFontFolders("darwin", "/Users/a")).toContain(path.join("/Users/a", "Library/Fonts"));
     expect(platformFontFolders("linux", "/home/a")).toEqual([
       "/usr/share/fonts",
       "/usr/local/share/fonts",
-      "/home/a/.local/share/fonts",
-      "/home/a/.fonts",
+      path.join("/home/a", ".local/share/fonts"),
+      path.join("/home/a", ".fonts"),
     ]);
     expect(platformFontFolders("win32", "C:\\Users\\a").some((each) => each.endsWith("Fonts"))).toBe(true);
   });

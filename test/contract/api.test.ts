@@ -5012,21 +5012,25 @@ describe("API contract — entry names", () => {
 
   // Only the destination's last segment is judged by the name grammar: the
   // folders above it are already on disk, and re-judging them would refuse
-  // a legal rename over a name the user isn't touching. A *hidden* folder
-  // is a different rule — a location nothing pragma writes under — and is
-  // refused on that ground, not on its name.
-  it("judges the new name, not the directories it is moving into", async () => {
+  // a legal rename over a name the user isn't touching. Windows can't make
+  // the folder this needs.
+  it.skipIf(process.platform === "win32")("judges the new name, not the directories it is moving into", async () => {
     await mkdir(path.join(testServer.spaceRoot, "odd|name"), { recursive: true });
     expect((await create("movable.md")).status).toBe(200);
 
     expect((await move("movable.md", "odd|name/movable.md")).status).toBe(200);
     expect(existsSync(path.join(testServer.spaceRoot, "odd|name", "movable.md"))).toBe(true);
+  });
 
+  // A hidden folder is refused as a place nothing Pragma writes under, not
+  // for its name.
+  it("refuses a move into a hidden folder", async () => {
     await mkdir(path.join(testServer.spaceRoot, "..archive"), { recursive: true });
-    const hidden = await move("odd|name/movable.md", "..archive/movable.md");
+    expect((await create("staying.md")).status).toBe(200);
+    const hidden = await move("staying.md", "..archive/staying.md");
     expect(hidden.status).toBe(403);
     expect(await hidden.text()).toContain("Hidden");
-    expect(existsSync(path.join(testServer.spaceRoot, "odd|name", "movable.md"))).toBe(true);
+    expect(existsSync(path.join(testServer.spaceRoot, "staying.md"))).toBe(true);
   });
 
   // macOS and Windows fold two names that differ only by case onto one
