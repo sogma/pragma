@@ -1,8 +1,9 @@
 name: CI
 
-# Lint, docs check (scripts/check-docs.mjs), typecheck, the unit suite, the npm
-# package packed and tried out as release.yml does it, and the e2e suite
-# (vitest.config.ts / playwright.config.ts) on every PR and push to main.
+# On every PR and push to main. One job runs lint, the docs check
+# (scripts/check-docs.mjs), typecheck and the unit suite (vitest.config.ts),
+# then packs the npm package and tries it out as release.yml does. Beside it,
+# the e2e suite (playwright.config.ts) runs split over three machines.
 
 on:
   pull_request:
@@ -41,14 +42,30 @@ jobs:
 
       - run: node scripts/smoke-npm.mjs dist/sogma-pragma-*.tgz
 
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      # A failure in one part still reports what the others find.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci
+
       - run: npx playwright install --with-deps chromium
 
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
