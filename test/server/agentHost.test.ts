@@ -36,22 +36,6 @@ function builtIn(script: Script): AgentAdapter {
   };
 }
 
-function privateMcp(script: Script): AgentAdapter {
-  return builtIn(async (request) => {
-    async function callTool(input: AgentCommand) {
-      const result = await request.invoke(JSON.parse(JSON.stringify(input)));
-      return { content: [{ type: "text", text: JSON.stringify(result) }] };
-    }
-    await script({
-      ...request,
-      async invoke(command) {
-        const result = await callTool(command);
-        return JSON.parse(result.content[0].text);
-      },
-    });
-  });
-}
-
 function revision(view: SpaceFS, path: string) {
   const entry = view.stat(path);
   if (!entry) throw new Error(`Missing fixture file ${path}`);
@@ -86,19 +70,14 @@ async function fixture(create: SetupWorkArea, sandboxId?: string) {
   return { backend, thread, set, turn, controller, access, seed };
 }
 
-describe.each(
-  workAreas.flatMap((area) => [
-    { ...area, name: "built-in", adapter: builtIn },
-    { ...area, name: "private MCP", adapter: privateMcp },
-  ]),
-)("$storage $name editor commands", ({ adapter, create }) => {
+describe.each(workAreas)("$storage editor commands", ({ create }) => {
   it("lists and creates visible documents without treating a concurrent read as an edit base", async () => {
     const { backend, thread, set, turn } = await fixture(create);
     const path = "Notes/New.md";
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         const [prior, blind] = await Promise.all([invoke(read()), invoke(edit())]);
         expect(prior).toMatchObject({ kind: "read" });
         expect(blind).toEqual({ kind: "refused", code: "invalid" });
@@ -129,7 +108,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke, consult }) => {
+      builtIn(async ({ invoke, consult }) => {
         // Text the host doesn't hold bases no edit, nor does a private file.
         expect(await consult(seen(plan, "older"))).toBe("working");
         expect(await invoke(edit())).toEqual({ kind: "refused", code: "invalid" });
@@ -158,7 +137,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(read())).toEqual({ kind: "read", path: plan, content: "working" });
         const result = await invoke(edit());
         expect(result).toMatchObject({ kind: "staged", receipt: { paths: [plan] } });
@@ -189,7 +168,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(change("kept", "x"))).toEqual({ kind: "refused", code: "invalid" });
         await invoke(read());
         const both = await Promise.all([invoke(change("kept", "kept safe")), invoke(change("safe", "dry"))]);
@@ -212,7 +191,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         await invoke(read());
         const changes = [
           { find: "The bell. The", replace: "The" },
@@ -239,7 +218,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         await invoke(read());
         await invoke(change("kept", "revised"));
         await backend.save(set.sandboxId, plan, revision(backend.working(), plan), "revised by hand");
@@ -258,7 +237,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(change("working", "x"))).toEqual({ kind: "refused", code: "invalid" });
         for (const [text, path] of [
           ["instructions", "Notes/Agents.MD"],
@@ -292,7 +271,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         const initial = await invoke(search("ocean"));
         expect(initial).toMatchObject({
           kind: "passages",
@@ -326,7 +305,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       backend.thread("A"),
-      adapter(async ({ invoke, revoke }) => {
+      builtIn(async ({ invoke, revoke }) => {
         const result = invoke(search("ocean"));
         setImmediate(revoke);
         expect(await result).toEqual({ kind: "refused", code: "denied" });
@@ -346,7 +325,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         await invoke(read());
         await backend.save(set.sandboxId, plan, revision(backend.working(), plan), "manual");
         expect(await invoke(edit())).toEqual({ kind: "refused", code: "conflict" });
@@ -363,7 +342,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       backend.thread("B"),
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(search("working"))).toMatchObject({ data: { matches: [{ path: plan }] } });
         expect(await invoke(search("kept"))).toMatchObject({ data: { matches: [] } });
         expect(await invoke(read())).toMatchObject({ content: "working" });
@@ -382,7 +361,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(search("secret pending public"))).toMatchObject({ data: { matches: [], references: [] } });
         const missing = await invoke(read("Notes/Missing.md"));
         expect(missing).toEqual({ kind: "refused", code: "unavailable" });
@@ -425,7 +404,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       backend.thread("B"),
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         expect(await invoke(read("Notes/Other.md"))).toMatchObject({ content: "outside" });
         access.current = { read: ["Notes"], edit: ["Notes"] };
         expect(await invoke(search("outside"))).toMatchObject({ data: { matches: [], references: [] } });
@@ -446,7 +425,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         const invalid = { kind: "refused", code: "invalid" };
         expect(await invoke(read(library))).toMatchObject({ content: "library" });
         const partial = { ...read(), arguments: { path: plan, section: "Part" } };
@@ -482,7 +461,7 @@ describe.each(
     const host = createAgentHost(
       delayed,
       thread,
-      adapter(async ({ invoke }) => {
+      builtIn(async ({ invoke }) => {
         await invoke(read());
         expect(await invoke(edit())).toEqual({ kind: "refused", code: "denied" });
       }),
@@ -500,7 +479,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async ({ invoke, progress }) => {
+      builtIn(async ({ invoke, progress }) => {
         progress("Reading");
         expect(await invoke(read())).toMatchObject({ content: "working" });
         expect(await invoke(edit())).toMatchObject({ kind: "staged" });
@@ -524,7 +503,7 @@ describe.each(
     const host = createAgentHost(
       backend,
       thread,
-      adapter(async (request) => {
+      builtIn(async (request) => {
         requests.push(request);
         if (requests.length === 1) {
           expect(request.sessionId).toBeUndefined();

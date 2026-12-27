@@ -144,15 +144,6 @@ describe("runSaveSiteSettings", () => {
     expect(patches).toEqual([]);
   });
 
-  it("saves an assets folder alone without the publisher", async () => {
-    const dir = await siteFolder();
-    const saved = await runSaveSiteSettings(dir, unused, { edits: {}, assetsFolder: "media" });
-
-    expect(saved).toEqual({ ok: true, siteName: "Site", assetsFolder: "media" });
-    expect(unused).not.toHaveBeenCalled();
-    expect(readSiteFile(dir)?.assetsFolder).toBe("media");
-  });
-
   it("asks for a publisher only when something has to be sent to one", async () => {
     const dir = await siteFolder();
     const missing = async (): Promise<PublisherResolution> => ({

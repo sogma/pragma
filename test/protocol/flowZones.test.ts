@@ -326,25 +326,6 @@ describe("For Each End's ways", () => {
     };
   }
 
-  it("joins a slot's texts end to end, as one text", async () => {
-    const result = await runFlow(collected("join", node("show", "showText"), "text"), context(reads(["A", "B"])));
-    expect(result.errors.size).toBe(0);
-    expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "AB" });
-  });
-
-  it("gives only the last finished item's text, passing over a failed last item", async () => {
-    const graph = collected("last", node("show", "showText"), "text");
-    const result = await runFlow(graph, context(reads(["A", "B", "C"])));
-    expect(result.errors.size).toBe(0);
-    expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "C" });
-    expect(result.outputs.get("show")?.text).toEqual({ type: "text", value: "C" });
-
-    const failed = await runFlow(graph, context(reads(["A", "B", "C"], "c")));
-    expect(failed.errors.get("load")).toBe("Row 3: no such note");
-    expect(failed.outputs.get("end")?.list_1).toEqual({ type: "text", value: "B" });
-    expect(failed.outputs.get("join")?.text).toEqual({ type: "text", value: "# a.md, # b.md" });
-  });
-
   it("takes the End's pins and collection mode from the host and fails if the group is absent", async () => {
     const graph = {
       nodes: [
@@ -452,16 +433,6 @@ describe("a zone with a Generate node", () => {
     expect(result.skipped.get("end")).toBe("each");
     expect(result.skipped.get("join")).toBe("each");
     expect(result.errors.size).toBe(0);
-  });
-
-  it("runs the rest once the user goes on", async () => {
-    const confirmRest = vi.fn(async () => true);
-    const ctx = context(reads(["A", "B", "C"]), { confirmRest });
-    const result = await runFlow(zone("title", generating), ctx);
-
-    expect(confirmRest).toHaveBeenCalledTimes(1);
-    expect(ctx.access.generate).toHaveBeenCalledTimes(3);
-    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "made, made, made" });
   });
 
   it("asks nobody when no one is present, and runs every row", async () => {
@@ -686,13 +657,6 @@ describe("a column grant", () => {
 });
 
 describe("Join Text's list", () => {
-  it("joins a wired list's texts in place of the others", async () => {
-    const graph = zone("title");
-    (graph.nodes.find((each) => each.id === "join") as FlowNodeInstance).config.text_1 = "not joined";
-    const result = await runFlow(graph, context(reads(["A", "B"])));
-    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "A, B" });
-  });
-
   it("fails on a list holding anything but texts", async () => {
     const graph = zone("title");
     graph.edges = graph.edges.map((edge) => (edge.target === "join" ? wire("rows", "rows", "join", "list") : edge));

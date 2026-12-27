@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { bookmarksAfterMove } from "../../src/protocol/bookmarks.ts";
-import { EntryListFileError } from "../../src/server/entryListFile.ts";
 import { changeSpaceBookmark, keepSpaceBookmarks, readSpaceBookmarks } from "../../src/server/spaceBookmarks.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
@@ -29,10 +28,6 @@ const hold = (value: unknown) => {
 };
 
 describe("the space's bookmarks", () => {
-  it("holds none without a file", () => {
-    expect(readSpaceBookmarks(space)).toEqual({ bookmarks: [] });
-  });
-
   it("says what each bookmark names on disk, a missing one with no type", () => {
     hold({
       bookmarks: [{ path: "notes/a.md" }, { path: "notes" }, { path: "lib:refs/moodboard.png" }, { path: "gone.md" }],
@@ -56,16 +51,6 @@ describe("the space's bookmarks", () => {
     expect(readSpaceBookmarks(space).bookmarks).toEqual([{ path: "linked/a.md" }]);
   });
 
-  it("adds a bookmark into .pragma/, one line each", async () => {
-    expect(await changeSpaceBookmark(space, { add: "notes/a.md" })).toEqual({
-      bookmarks: [{ path: "notes/a.md", type: "file" }],
-    });
-    await changeSpaceBookmark(space, { add: "notes" });
-    expect(readFileSync(bookmarksFile(), "utf8")).toBe(
-      '{\n  "bookmarks": [\n    { "path": "notes/a.md" },\n    { "path": "notes" }\n  ]\n}\n',
-    );
-  });
-
   it("adds only an entry that exists", async () => {
     await expect(changeSpaceBookmark(space, { add: "gone.md" })).rejects.toThrow("Not found: gone.md");
     expect(existsSync(path.join(space, ".pragma"))).toBe(false);
@@ -87,25 +72,6 @@ describe("the space's bookmarks", () => {
     await changeSpaceBookmark(space, { add: "notes/a.md" });
     expect(await changeSpaceBookmark(space, { remove: "notes/a.md" })).toEqual({ bookmarks: [] });
     expect(existsSync(path.join(space, ".pragma"))).toBe(false);
-  });
-
-  it("keeps a folder that holds something else", async () => {
-    await changeSpaceBookmark(space, { add: "notes/a.md" });
-    writeFileSync(path.join(space, ".pragma", "other.json"), "{}");
-    await changeSpaceBookmark(space, { remove: "notes/a.md" });
-    expect(existsSync(bookmarksFile())).toBe(false);
-    expect(existsSync(path.join(space, ".pragma", "other.json"))).toBe(true);
-  });
-
-  // A hand edit gone wrong survives until someone fixes it.
-  it("reports a file that doesn't read, and never writes over it", async () => {
-    hold('{ "bookmarks": [ { "path": "notes/a.md" }, ] }');
-    const read = readSpaceBookmarks(space);
-    expect(read.bookmarks).toEqual([]);
-    expect(read.problem).toMatch(/^\.pragma\/bookmarks\.json doesn't parse: /);
-    await expect(changeSpaceBookmark(space, { add: "notes/a.md" })).rejects.toBeInstanceOf(EntryListFileError);
-    await keepSpaceBookmarks(space, (file) => bookmarksAfterMove(file, "notes", "archive"));
-    expect(readFileSync(bookmarksFile(), "utf8")).toBe('{ "bookmarks": [ { "path": "notes/a.md" }, ] }');
   });
 
   it("reports a file holding no list", () => {

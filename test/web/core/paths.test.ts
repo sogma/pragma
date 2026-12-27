@@ -48,21 +48,13 @@ describe("stripExtension", () => {
     expect(stripExtension("note.md")).toBe("note");
   });
 
-  it("strips the compound .table.html extension as one unit", () => {
-    expect(stripExtension("inventory.table.html")).toBe("inventory");
-  });
-
-  it("strips the compound .class.html extension as one unit", () => {
-    expect(stripExtension("shots.class.html")).toBe("shots");
-    expect(extensionOf("shots.class.html")).toBe(".class.html");
-  });
-
-  it("strips the compound .applet.html extension as one unit", () => {
-    expect(stripExtension("model-sheet.applet.html")).toBe("model-sheet");
-  });
-
-  it("strips the compound .flow.html extension as one unit", () => {
-    expect(stripExtension("outline.flow.html")).toBe("outline");
+  it.each([
+    ["inventory.table.html", "inventory"],
+    ["shots.class.html", "shots"],
+    ["model-sheet.applet.html", "model-sheet"],
+    ["outline.flow.html", "outline"],
+  ])("strips %s's compound extension as one unit", (name, stem) => {
+    expect(stripExtension(name)).toBe(stem);
   });
 
   it("leaves a dotfile's leading dot untouched", () => {
@@ -85,6 +77,10 @@ describe("extensionOf", () => {
 
   it("returns the compound .flow.html extension as one unit", () => {
     expect(extensionOf("outline.flow.html")).toBe(".flow.html");
+  });
+
+  it("returns the compound .class.html extension as one unit", () => {
+    expect(extensionOf("shots.class.html")).toBe(".class.html");
   });
 
   it("returns empty string for a dotfile", () => {

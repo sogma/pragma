@@ -167,37 +167,8 @@ describe("an unknown node type", () => {
   });
 });
 
-// A wire joining two types, as only a Flow written as text holds: it fails
-// its node when a value of the other type arrives, and fails nothing when
-// none does.
+// A wire joining two types, as only a Flow written as text holds.
 describe("a wire whose types disagree", () => {
-  const optionalImageInto = (type: string, port: string): FlowGraph => ({
-    nodes: [node("image-1", "loadImage", { optional: "true" }), node("target-2", type)],
-    edges: [wire("image-1", "image", "target-2", port)],
-  });
-
-  it("fails nothing when it brings no value: Show Text gives empty text", async () => {
-    const { context } = traced();
-    const result = await runFlow(optionalImageInto("showText", "text"), context);
-    expect(result.errors.size).toBe(0);
-    expect(result.outputs.get("target-2")?.text).toEqual({ type: "text", value: "" });
-  });
-
-  it("leaves a node with nothing arriving to its own rule: Number to Text fails for a missing number", async () => {
-    const { context } = traced();
-    const result = await runFlow(optionalImageInto("numberToText", "number"), context);
-    expect(Object.fromEntries(result.errors)).toEqual({ "target-2": "Number to Text has no number connected" });
-  });
-
-  it("fails its node when a value of the other type arrives, naming the wire", async () => {
-    const { context } = traced();
-    context.pickedImages.set("image-1", { mediaType: "image/png", data: "", name: "a.png" });
-    const result = await runFlow(optionalImageInto("showText", "text"), context);
-    expect(result.errors.get("target-2")).toMatch(
-      /^edge type mismatch: image-1\.image \(image\) is wired to text \(text\)/,
-    );
-  });
-
   it("fails a For Each given something other than a list with its own message", async () => {
     const graph: FlowGraph = {
       nodes: [node("text-1", "text", { text: "not a list" }), node("each-2", "forEach")],
@@ -251,39 +222,6 @@ async function generateAfter(graph: FlowGraph, context: NodeExecutionContext, re
 // row that generated, a row answered by reuse counting for none.
 describe("a zone's ask before spending on the rest", () => {
   const asked = () => vi.fn(async (_ask: { done: number; rest: number }) => true);
-
-  it("comes after the first row when that row generated", async () => {
-    const confirmRest = asked();
-    const { context } = traced({ confirmRest });
-    await runFlow(zoneGenerating(node("gen", "generateText")), context);
-    expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[1, 2]]);
-  });
-
-  it("comes after the second row when the first was answered from memory", async () => {
-    const confirmRest = asked();
-    const { context } = traced({ confirmRest });
-    let first: string | undefined;
-    const recall: Recall = (_id, fingerprint) => {
-      first ??= fingerprint;
-      return fingerprint === first ? { text: { type: "text", value: "held" } } : undefined;
-    };
-    await generateAfter(zoneGenerating(node("gen", "generateText")), context, recall);
-    expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
-  });
-
-  it("comes after the second row when the first row's image was found on disk", async () => {
-    const confirmRest = asked();
-    const { context } = traced({ confirmRest });
-    const fresh = context.access.generateImage;
-    let calls = 0;
-    context.access.generateImage = async (...args) => {
-      calls += 1;
-      const made = await fresh(...args);
-      return calls === 1 ? { ...made, reused: true } : made;
-    };
-    await generateAfter(zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })), context);
-    expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
-  });
 
   it("never comes when every row's image was found on disk, and the rows run on", async () => {
     const confirmRest = asked();

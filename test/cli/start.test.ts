@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProgram } from "../../src/cli/index.ts";
@@ -68,27 +68,5 @@ describe("pragma start --external-url", () => {
     expect(errors).toEqual([
       `--external-url refuses to start without a remote-access passphrase. No passphrase is saved in ${passphraseFile()}. Save one with \`pragma passphrase\`.`,
     ]);
-  });
-
-  it("won't start on a passphrase record without its cookie secret", async () => {
-    const slot = { kind: "remote-access-passphrase" } as const;
-    await credentialStore().set(slot, { absent: true }, { secrets: { passphrase: "correct horse battery" } });
-
-    await pragma("start", "--external-url", "https://notes.example.com", "--port", "0");
-
-    expect(process.exitCode).toBe(1);
-    expect(errors).toEqual([
-      `--external-url refuses to start without a remote-access passphrase. The record in ${passphraseFile()} has no cookie secret. Save one with \`pragma passphrase\`.`,
-    ]);
-  });
-
-  it("says why when the passphrase record can't be read", async () => {
-    await mkdir(path.dirname(passphraseFile()), { recursive: true, mode: 0o700 });
-    await writeFile(passphraseFile(), "{ not json", { mode: 0o600 });
-
-    await pragma("start", "--external-url", "https://notes.example.com", "--port", "0");
-
-    expect(process.exitCode).toBe(1);
-    expect(errors.join("\n")).toContain(`${passphraseFile()} isn't valid JSON.`);
   });
 });

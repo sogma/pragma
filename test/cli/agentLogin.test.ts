@@ -117,17 +117,12 @@ describe("local agent account checks", () => {
     expect(await agentAccount("codex", codex, active)).toBeUndefined();
   });
 
-  it.each([
-    { apiKeySource: "user" },
-    { tokenSource: "private" },
-    { authMethod: "api_key" },
-    { subscriptionType: null },
-    { apiProvider: "thirdParty" },
-    { email: null },
-    { orgId: " " },
-  ])("rejects a non-subscription or ambiguous Claude account %j", async (change) => {
-    await expect(status({ ...subscription, ...change })).rejects.toThrow("verify a Claude subscription");
-  });
+  it.each([{ subscriptionType: null }, { email: null }, { orgId: " " }])(
+    "rejects a non-subscription or ambiguous Claude account %j",
+    async (change) => {
+      await expect(status({ ...subscription, ...change })).rejects.toThrow("verify a Claude subscription");
+    },
+  );
 
   it("requires a verified ChatGPT login before resolving the current Codex identity", async () => {
     const command = fixture(

@@ -1053,18 +1053,31 @@ describe("editor area", () => {
     await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["b.md"]));
   });
 
-  it("offers a preview's file Open, Open in new tab and Open to the side", async () => {
-    const { tabs, workspace, area, commands, menus } = await setup();
+  it.each([
+    ["a preview's file", PREVIEW_OPEN_MENU],
+    ["a reply's link", CHAT_LINK_MENU],
+    ["a Links popover's file", LINKS_POPOVER_MENU],
+    ["a toolkit's file", TOOLKIT_FILE_MENU],
+  ])(
+    "offers %s Open, Open in new tab and Open to the side, and nothing of the open document's",
+    async (_name, menu) => {
+      const { tabs, workspace, area, menus } = await setup();
+      await tabs.openEntry("a.md");
+      const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
+      const items = menus.resolve(menu, context, { file: "b.md" });
+      expect(items.map((item) => [item.label, item.command])).toEqual([
+        ["Open", "editor.open"],
+        ["Open in new tab", "editor.openInNewTab"],
+        ["Open to the side", "editor.openToSide"],
+      ]);
+    },
+  );
+
+  it("opens a named file in a new tab", async () => {
+    const { tabs, workspace, area, commands } = await setup();
     await tabs.openEntry("a.md");
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    const target = { file: "b.md" };
-    expect(menus.resolve(PREVIEW_OPEN_MENU, context, target).map((item) => item.label)).toEqual([
-      "Open",
-      "Open in new tab",
-      "Open to the side",
-    ]);
-
-    await commands.run("editor.openInNewTab", context, target);
+    await commands.run("editor.openInNewTab", context, { file: "b.md" });
     await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["a.md", "b.md"]));
   });
 
@@ -1268,40 +1281,6 @@ describe("editor area", () => {
       expect(items.map((item) => item.command)).toEqual(folderOpens);
       expect(items.map((item) => item.arg)).toEqual(Array(3).fill({ folder: "notes" }));
     }
-  });
-
-  it("offers a reply's link to a file Open, Open in new tab and Open to the side, and nothing of the open document's", async () => {
-    const { tabs, workspace, area, menus } = await setup();
-    await tabs.openEntry("a.md");
-    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    expect(menus.resolve(CHAT_LINK_MENU, context, { file: "b.md" }).map((item) => item.label)).toEqual([
-      "Open",
-      "Open in new tab",
-      "Open to the side",
-    ]);
-  });
-
-  it("offers a Links popover's file Open, Open in new tab and Open to the side", async () => {
-    const { tabs, workspace, area, menus } = await setup();
-    await tabs.openEntry("a.md");
-    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    expect(menus.resolve(LINKS_POPOVER_MENU, context, { file: "make.flow.html" }).map((item) => item.label)).toEqual([
-      "Open",
-      "Open in new tab",
-      "Open to the side",
-    ]);
-  });
-
-  it("offers a toolkit's Flow or Class, right-clicked in its section's menu, Open, Open in new tab and Open to the side", async () => {
-    const { tabs, workspace, area, menus } = await setup();
-    await tabs.openEntry("a.md");
-    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    const items = menus.resolve(TOOLKIT_FILE_MENU, context, { file: "songs/lyrics.class.html" });
-    expect(items.map((item) => [item.label, item.command])).toEqual([
-      ["Open", "editor.open"],
-      ["Open in new tab", "editor.openInNewTab"],
-      ["Open to the side", "editor.openToSide"],
-    ]);
   });
 
   it("offers a linked Applet Edit on the side, and only an Applet, opening its code in the other group", async () => {

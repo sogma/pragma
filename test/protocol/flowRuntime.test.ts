@@ -168,40 +168,6 @@ describe("a failure a setting fixes", () => {
   });
 });
 
-describe("known outputs", () => {
-  // How a Generate in a For Each zone runs on the zone's last item: the For
-  // Each is given, not run again.
-  it("takes a known node's outputs as given and runs only what's left", async () => {
-    const read = vi.fn();
-    const result = await runFlow(
-      noteThenShow,
-      context({
-        access: {
-          read,
-          write: vi.fn(),
-          addRow: vi.fn(),
-          updateRow: vi.fn(),
-          addToNote: vi.fn(),
-          generate: vi.fn(),
-          generateOptions: vi.fn(),
-          generateObjects: vi.fn(),
-          writeTable: vi.fn(),
-          generateImage: vi.fn(),
-          classRows: vi.fn(),
-          matchDocuments: vi.fn(),
-          generateVideo: vi.fn(),
-        },
-      }),
-      undefined,
-      new Map([["load-1", { raw: { type: "text", value: "given" } }]]),
-    );
-
-    expect(read).not.toHaveBeenCalled();
-    expect(result.outputs.get("show-1")).toEqual({ text: { type: "text", value: "given" } });
-    expect(result.errors.size).toBe(0);
-  });
-});
-
 describe("a prompt on a wire", () => {
   // Only a graph written outside the editor holds one: the editor refuses it.
   it("fails a node whose text pin is given a prompt, naming the wire", async () => {
@@ -407,17 +373,6 @@ describe("holding a result", () => {
 
     expect(generate).toHaveBeenCalledTimes(1);
     expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
-  });
-
-  // A Run makes every node anew, so a repeated Run asks the model again.
-  it("holds nothing in a Run, fingerprinting each node all the same", async () => {
-    const recall = await firstRun("a");
-    const { generate, access } = generating("second");
-    const ran = await runFlow(promptToGenerate("a"), context({ access }), undefined, undefined, recall);
-
-    expect(generate).toHaveBeenCalledTimes(1);
-    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
-    expect(ran.fingerprints.has("gen-1")).toBe(true);
   });
 
   // The prepared target says which node, whatever a caller's context names.

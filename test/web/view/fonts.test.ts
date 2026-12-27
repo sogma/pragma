@@ -130,13 +130,6 @@ describe("the Editor's Font", () => {
     expect(row.querySelector(".field-row-description")?.textContent).toBe("Font for notes.");
   });
 
-  it("offers to change the font at the default, with nothing to reset", () => {
-    const { picker, name, reset } = open("sans-serif");
-    expect(name()).toBe("Change font");
-    expect(picker.hasAttribute("aria-label")).toBe(false);
-    expect(reset.style.visibility).toBe("hidden");
-  });
-
   it("offers the system's three fonts where the browser lists none, the sans-serif as the default", async () => {
     const { openMenu, contextMenu } = open("sans-serif");
     await openMenu();

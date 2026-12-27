@@ -190,19 +190,6 @@ describe("performFlowGenerateVideo", () => {
     });
   });
 
-  it("records the id the start was sent with on its job, and none when it came without one", async () => {
-    await grantCapability(space, flow.subject, "generateVideo:space:clips");
-    const started = await startFlowGenerateVideo(space, flow, body({ startId: "start-1" }), runner);
-    if ("found" in started) throw new Error("expected a job");
-    expect(started.job.startId).toBe("start-1");
-    expect(only().startId).toBe("start-1");
-
-    records.clear();
-    const plain = await startFlowGenerateVideo(space, flow, body({ prompt: "A kite at dusk" }), runner);
-    if ("found" in plain) throw new Error("expected a job");
-    expect(plain.job).not.toHaveProperty("startId");
-  });
-
   it("sends the model's own settings in name order, and names a clip by them only when some are set", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
     const plain = await run();

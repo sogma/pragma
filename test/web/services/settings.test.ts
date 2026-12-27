@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// This module reads localStorage eagerly at load (see the "load-time default"
-// tests below), so each pre-existing localStorage state needs a fresh module
-// instance: vi.resetModules() + a dynamic import, rather than the one static
-// import the plain get/set/subscribe round-trips use.
+// This module reads localStorage eagerly at load, so each pre-existing
+// localStorage state needs a fresh module instance: vi.resetModules() + a
+// dynamic import, rather than the one static import the plain
+// get/set/subscribe round-trips use.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as settings from "../../../web/services/settings.ts";
 
@@ -48,159 +48,58 @@ it("remembers a Table's Tools column separately from document Tools and Format",
   expect(reopened.formatColumnExtra.get()).toBe(2);
 });
 
-describe("boolean settings — load-time default", () => {
-  it("defaults false for an absent show-extensions key", async () => {
+describe("a setting as the module loads", () => {
+  it.each([
+    ["showExtensions", "show-extensions", undefined, false],
+    ["showExtensions", "show-extensions", "true", true],
+    // On unless stored off: only the literal "false" reads as false.
+    ["showFoldMarkers", "show-fold-markers", undefined, true],
+    ["showFoldMarkers", "show-fold-markers", "garbage", true],
+    ["showFoldMarkers", "show-fold-markers", "false", false],
+    ["readableLineLength", "readable-line-length", "false", false],
+    ["theme", "theme", undefined, "system"],
+    ["theme", "theme", "sepia", "system"],
+    ["theme", "theme", "light", "light"],
+    ["theme", "theme", "dark", "dark"],
+    ["theme", "theme", "system", "system"],
+    ["editorFontSize", "editor-font-size", undefined, 16],
+    ["editorFontSize", "editor-font-size", "not-a-number", settings.DEFAULT_EDITOR_FONT_SIZE],
+    ["editorFontSize", "editor-font-size", "999", 24],
+    ["editorFontSize", "editor-font-size", "1", 10],
+    ["editorFontSize", "editor-font-size", "20", 20],
+    ["editorFont", "editor-font", undefined, "sans-serif"],
+    ["editorFont", "editor-font", " ", "sans-serif"],
+    ["editorFont", "editor-font", "Iowan Old Style", "Iowan Old Style"],
+    ["interfaceFont", "interface-font", undefined, "sans-serif"],
+    ["interfaceFont", "interface-font", " ", "sans-serif"],
+    ["interfaceFont", "interface-font", "Inter", "Inter"],
+  ] as const)("%s, with %s stored as %j, is %j", async (name, key, stored, value) => {
+    if (stored !== undefined) localStorage.setItem(`pragma:${key}`, stored);
     vi.resetModules();
     const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.showExtensions.get()).toBe(false);
-  });
-
-  it("reads a stored true value for show-extensions", async () => {
-    localStorage.setItem("pragma:show-extensions", "true");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.showExtensions.get()).toBe(true);
-  });
-
-  it("defaults true for an absent show-fold-markers key (the inverted default)", async () => {
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.showFoldMarkers.get()).toBe(true);
-  });
-
-  it("show-fold-markers is only false for the literal string 'false', not any other value", async () => {
-    localStorage.setItem("pragma:show-fold-markers", "garbage");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.showFoldMarkers.get()).toBe(true);
-
-    localStorage.setItem("pragma:show-fold-markers", "false");
-    vi.resetModules();
-    const fresh2 = await import("../../../web/services/settings.ts");
-    expect(fresh2.showFoldMarkers.get()).toBe(false);
-  });
-
-  it("readable-line-length follows the same inverted-default rule as show-fold-markers", async () => {
-    localStorage.setItem("pragma:readable-line-length", "false");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.readableLineLength.get()).toBe(false);
+    expect(fresh[name].get()).toBe(value);
   });
 });
 
-describe("theme", () => {
-  it("defaults to system when absent", async () => {
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.theme.get()).toBe("system");
-  });
-
-  it("reads a value it doesn't know as system", async () => {
-    localStorage.setItem("pragma:theme", "sepia");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.theme.get()).toBe("system");
-  });
-
-  it.each(["light", "dark", "system"] as const)("reads a stored %s value", async (stored) => {
-    localStorage.setItem("pragma:theme", stored);
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.theme.get()).toBe(stored);
-  });
-
-  it("set() persists and updates get()", () => {
+describe("a setting's own key", () => {
+  it("holds the theme picked", () => {
     settings.theme.set("dark");
     expect(settings.theme.get()).toBe("dark");
     expect(localStorage.getItem("pragma:theme")).toBe("dark");
   });
-});
 
-describe("editorFontSize", () => {
-  it("defaults to DEFAULT_EDITOR_FONT_SIZE when absent", async () => {
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.editorFontSize.get()).toBe(fresh.DEFAULT_EDITOR_FONT_SIZE);
-    expect(fresh.DEFAULT_EDITOR_FONT_SIZE).toBe(16);
-  });
-
-  it("defaults to DEFAULT_EDITOR_FONT_SIZE for a non-numeric stored value", async () => {
-    localStorage.setItem("pragma:editor-font-size", "not-a-number");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.editorFontSize.get()).toBe(fresh.DEFAULT_EDITOR_FONT_SIZE);
-  });
-
-  it("clamps an out-of-range stored value on load", async () => {
-    localStorage.setItem("pragma:editor-font-size", "999");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.editorFontSize.get()).toBe(24);
-
-    localStorage.setItem("pragma:editor-font-size", "1");
-    vi.resetModules();
-    const fresh2 = await import("../../../web/services/settings.ts");
-    expect(fresh2.editorFontSize.get()).toBe(10);
-  });
-
-  it("reads an in-range stored value as-is", async () => {
-    localStorage.setItem("pragma:editor-font-size", "20");
-    vi.resetModules();
-    const fresh = await import("../../../web/services/settings.ts");
-    expect(fresh.editorFontSize.get()).toBe(20);
-  });
-
-  it("set() does not clamp — matches the range input's own min/max instead", () => {
-    settings.editorFontSize.set(999);
-    expect(settings.editorFontSize.get()).toBe(999);
-  });
-});
-
-describe("editorFont", () => {
-  it("reads none, or a blank, as the system sans-serif, and keeps any other value as stored", async () => {
-    vi.resetModules();
-    const absent = await import("../../../web/services/settings.ts");
-    expect(absent.editorFont.get()).toBe("sans-serif");
-
-    localStorage.setItem("pragma:editor-font", " ");
-    vi.resetModules();
-    const blank = await import("../../../web/services/settings.ts");
-    expect(blank.editorFont.get()).toBe("sans-serif");
-
-    localStorage.setItem("pragma:editor-font", "Iowan Old Style");
-    vi.resetModules();
-    const named = await import("../../../web/services/settings.ts");
-    expect(named.editorFont.get()).toBe("Iowan Old Style");
-  });
-
-  it("stores a pick under its own key", () => {
-    settings.editorFont.set("serif");
-    expect(localStorage.getItem("pragma:editor-font")).toBe("serif");
-  });
-});
-
-describe("interfaceFont", () => {
-  it("reads none, or a blank, as the system sans-serif, and keeps any other value as stored", async () => {
-    vi.resetModules();
-    const absent = await import("../../../web/services/settings.ts");
-    expect(absent.interfaceFont.get()).toBe("sans-serif");
-
-    localStorage.setItem("pragma:interface-font", " ");
-    vi.resetModules();
-    const blank = await import("../../../web/services/settings.ts");
-    expect(blank.interfaceFont.get()).toBe("sans-serif");
-
-    localStorage.setItem("pragma:interface-font", "Inter");
-    vi.resetModules();
-    const named = await import("../../../web/services/settings.ts");
-    expect(named.interfaceFont.get()).toBe("Inter");
-  });
-
-  it("stores a pick under its own key, apart from the Editor's Font", () => {
+  it("holds the Editor's Font, apart from the Interface font's", () => {
     settings.interfaceFont.set("serif");
     expect(localStorage.getItem("pragma:interface-font")).toBe("serif");
     expect(localStorage.getItem("pragma:editor-font")).toBeNull();
+    settings.editorFont.set("monospace");
+    expect(localStorage.getItem("pragma:editor-font")).toBe("monospace");
   });
+});
+
+it("doesn't clamp a font size set by hand, which the range input's own min and max bound", () => {
+  settings.editorFontSize.set(999);
+  expect(settings.editorFontSize.get()).toBe(999);
 });
 
 describe("createSetting", () => {

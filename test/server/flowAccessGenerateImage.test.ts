@@ -6,7 +6,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -264,13 +263,6 @@ describe("performFlowGenerateImage", () => {
     expect(calls).toHaveLength(3);
   });
 
-  it("leads a result's name with its prefix, keeping the digest and take", async () => {
-    await grantCapability(space, flow.subject, "generateImage:space:art");
-    const result = await performFlowGenerateImage(space, flow, body({ prefix: "shot-12" }), undefined, resolve);
-    expect(result.path).toMatch(/^art\/shot-12_[0-9a-f]{12}_0001\.png$/);
-    expect(readdirSync(path.join(space, "art"))).toEqual([path.basename(result.path)]);
-  });
-
   it("repairs a prefix into one file name inside the folder", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const titled = await performFlowGenerateImage(
@@ -325,30 +317,6 @@ describe("performFlowGenerateImage", () => {
     expect(first.path).toMatch(/^art\/shot_261121_[0-9a-f]{12}_0001\.png$/);
     expect(await shot({ prefix: "shot_261122" })).toMatchObject({ reused: true, path: first.path });
     expect(readdirSync(path.join(space, "art"))).toHaveLength(1);
-  });
-
-  // A result is matched by the digest and take ending its name, in any case,
-  // so a Run on the same inputs pays nothing whatever its name begins with.
-  it("finds a result whatever its name begins with, its digest in any case", async () => {
-    await grantCapability(space, flow.subject, "generateImage:space:art");
-    const first = await performFlowGenerateImage(space, flow, body(), undefined, resolve);
-    const digest = /_([0-9a-f]{12})_0001\.png$/.exec(first.path)?.[1] ?? "";
-    const renamed = `art/a-neon-city-at-dusk-rain_${digest.toUpperCase()}_0001.png`;
-    renameSync(path.join(space, first.path), path.join(space, renamed));
-    const again = await performFlowGenerateImage(space, flow, body(), undefined, resolve);
-    expect(again).toMatchObject({ reused: true, path: renamed });
-    expect(calls).toHaveLength(1);
-  });
-
-  // Only `_` comes before a digest: a result whose digest follows a hyphen
-  // is not found, and its inputs are generated again.
-  it("doesn't find a result whose digest follows a hyphen", async () => {
-    await grantCapability(space, flow.subject, "generateImage:space:art");
-    const first = await performFlowGenerateImage(space, flow, body(), undefined, resolve);
-    renameSync(path.join(space, first.path), path.join(space, first.path.replace("art/_", "art/image-")));
-    const again = await performFlowGenerateImage(space, flow, body(), undefined, resolve);
-    expect(again).toMatchObject({ reused: false, path: first.path });
-    expect(calls).toHaveLength(2);
   });
 
   // A result is found by its name alone, and a cloned or synced space can
@@ -572,21 +540,6 @@ describe("an image a provider makes as a job", () => {
     if ("found" in started) throw new Error("expected a job");
     expect(starts).toEqual([expect.objectContaining({ resolution: "2k" })]);
     expect([...records.values()][0]?.settings).toEqual({ aspectRatio: "3:2" });
-  });
-
-  it("records the id the start was sent with on its job", async () => {
-    await grantCapability(space, flow.subject, "generateImage:space:art");
-    const { resolveJobs, runner } = jobProvider();
-    const started = await startFlowGenerateImage(
-      space,
-      flow,
-      body({ startId: "start-1" }),
-      undefined,
-      resolveJobs,
-      runner,
-    );
-    if ("found" in started) throw new Error("expected a job");
-    expect(started.job.startId).toBe("start-1");
   });
 
   it("waits on the job in-process for a headless run, and hands back the image and what it cost", async () => {

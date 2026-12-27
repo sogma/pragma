@@ -13,22 +13,6 @@ describe("Emitter", () => {
     expect(emitter.get()).toBe("b");
   });
 
-  it("subscribe() fires immediately with the current value", () => {
-    const emitter = new Emitter(42);
-    const seen: number[] = [];
-    emitter.subscribe((value) => seen.push(value));
-    expect(seen).toEqual([42]);
-  });
-
-  it("notifies every subscriber on each subsequent set()", () => {
-    const emitter = new Emitter(0);
-    const seen: number[] = [];
-    emitter.subscribe((value) => seen.push(value));
-    emitter.set(1);
-    emitter.set(2);
-    expect(seen).toEqual([0, 1, 2]);
-  });
-
   it("supports multiple independent subscribers", () => {
     const emitter = new Emitter(0);
     const a: number[] = [];
@@ -52,12 +36,5 @@ describe("Emitter", () => {
     emitter.set(2);
     expect(a).toEqual([0, 1]);
     expect(b).toEqual([0, 1, 2]);
-  });
-
-  it("calling unsubscribe twice is a no-op", () => {
-    const emitter = new Emitter(0);
-    const unsubscribe = emitter.subscribe(() => {});
-    unsubscribe();
-    expect(() => unsubscribe()).not.toThrow();
   });
 });

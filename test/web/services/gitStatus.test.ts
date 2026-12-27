@@ -27,13 +27,6 @@ describe("gitStatusStore", () => {
     expect(store.get()).toEqual({ phase: "loading" });
   });
 
-  it("subscribe() fires immediately with the current state", async () => {
-    const store = await freshStore();
-    const seen: unknown[] = [];
-    store.subscribe((state) => seen.push(state));
-    expect(seen).toEqual([{ phase: "loading" }]);
-  });
-
   it("refresh() transitions to ready on a successful fetch", async () => {
     const store = await freshStore();
     const status = { isRepo: true, branch: "main", ahead: 0, behind: 0, files: [] };

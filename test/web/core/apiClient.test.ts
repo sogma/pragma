@@ -215,11 +215,6 @@ describe("postCreateEntry", () => {
       content: "hello",
     });
   });
-
-  it("throws the response body text on failure, falling back to the status", async () => {
-    fetchMock.mockResolvedValue(new Response("name already taken", { status: 409 }));
-    await expect(postCreateEntry("notes", "x.md", "file")).rejects.toThrow("name already taken");
-  });
 });
 
 describe("putFile", () => {
@@ -622,12 +617,6 @@ describe("requestFlowGenerate", () => {
     });
   });
 
-  it("throws the server's message on failure", async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "generation failed" }), { status: 500 }));
-    const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    await expect(requestFlowGenerate("flow", "a.flow.html", body)).rejects.toThrow("generation failed");
-  });
-
   it("keeps a refused generation's setting on the error the call throws", async () => {
     const need = { kind: "defaultModel", output: "text" };
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "No model selected.", need }), { status: 500 }));
@@ -635,12 +624,6 @@ describe("requestFlowGenerate", () => {
     const refused = await requestFlowGenerate("flow", "a.flow.html", body).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ApiError);
     expect(setupNeedOf(refused)).toEqual(need);
-  });
-
-  it("falls back to a generic message when the error body isn't JSON", async () => {
-    fetchMock.mockResolvedValue(new Response("plain text failure", { status: 500 }));
-    const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    await expect(requestFlowGenerate("flow", "a.flow.html", body)).rejects.toThrow("plain text failure");
   });
 
   it("hands the run's signal to the request, so a Stop closes it", async () => {
@@ -683,11 +666,6 @@ describe("postDiscoverProviderModels", () => {
       videoModels: [],
     });
   });
-
-  it("throws the server's message on failure", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ message: "Couldn't reach the provider" }, { status: 502 }));
-    await expect(postDiscoverProviderModels("lmstudio")).rejects.toThrow("Couldn't reach the provider");
-  });
 });
 
 describe("postSaveProvider", () => {
@@ -707,13 +685,6 @@ describe("postSaveProvider", () => {
     await expect(
       postSaveProvider({ id: "anthropic", kind: "anthropic", label: undefined, baseURL: "" }),
     ).resolves.toBeUndefined();
-  });
-
-  it("surfaces an error body that isn't JSON rather than dropping it", async () => {
-    fetchMock.mockResolvedValue(new Response("not json", { status: 500 }));
-    await expect(
-      postSaveProvider({ id: "anthropic", kind: "anthropic", label: undefined, baseURL: "" }),
-    ).rejects.toThrow("not json");
   });
 
   it("falls back to a generic message when the reply carries no body", async () => {

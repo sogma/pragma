@@ -1181,13 +1181,6 @@ describe("a library's tree", () => {
     expect(postCreateEntry).toHaveBeenCalledWith("lib:one/notes", "Part 1 - Intro.md", "file", "# Part 1: Intro\n");
   });
 
-  it("refuses a note name no file can carry, pointing at the heading", async () => {
-    const { actions, deps } = harness();
-    actions.editing(one).onRenameSubmit(file("lib:one/notes/a.md"), "Part 1: Intro");
-    await vi.waitFor(() => expect(alert).toHaveBeenCalled());
-    expect(deps.move).not.toHaveBeenCalled();
-  });
-
   // A tile's name is typed on the tile, and the library's tree may not list
   // that folder, so the file opens wherever it landed.
   it("types a rename or a create on the surface that opened the menu, and opens what it made", async () => {

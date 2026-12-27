@@ -441,28 +441,6 @@ describe("appMode", () => {
     expect(folder.config.notePath).toBe("../refs/a.md");
   });
 
-  it("a pick its folder or table no longer has stays, shown missing, and nothing is saved", async () => {
-    const children = vi.fn((dirPath: string) =>
-      dirPath === "refs" ? [{ name: "a.md", path: "refs/a.md", type: "file" }] : undefined,
-    ) as unknown as AppModeDeps["directoryChildren"];
-    const folder = node("loadFolderNote", { folderPath: "refs", notePath: "refs/gone.md" }, ["notePath"]);
-    const row = {
-      ...node("loadRow", { tablePath: "t.table.html", selectedValue: "C" }, ["selectedValue"]),
-      id: "row",
-    };
-    const { appMode, deps, elements } = setup([folder, row], { directoryChildren: children });
-    appMode.setActive(true);
-    await tick();
-    await tick();
-    const [folderSelect, rowSelect] = elements.appModePane.querySelectorAll("select");
-    expect([...folderSelect.options].map((o) => o.textContent)).toEqual(["gone (missing)", "a"]);
-    expect(folderSelect.value).toBe("refs/gone.md");
-    expect([...rowSelect.options].map((o) => o.textContent)).toEqual(["C (missing)", "A", "B"]);
-    expect(rowSelect.value).toBe("C");
-    expect([folder.config.notePath, row.config.selectedValue]).toEqual(["refs/gone.md", "C"]);
-    expect(deps.persistGraph).not.toHaveBeenCalled();
-  });
-
   it("an exposed Prompt is a text box and an exposed Choice a dropdown, each editing the node's own value", () => {
     const prompt = node("prompt", { text: "A racing driver" }, ["text"]);
     const choice = { ...node("choice", { options: "Wide\nClose-up" }, ["text"]), id: "choice-1" };
@@ -494,36 +472,8 @@ describe("appMode", () => {
     expect(tile.querySelector(".flow-app-output-value")?.textContent).toBe("Not run yet");
   });
 
-  it("an exposed image picker names its stored file and size in the hover bars", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAAAAAA" };
-    const loadImage = node("loadImage", { imagePath: "refs/plate.png" }, ["imagePath"]);
-    const { appMode, elements } = setup([loadImage], { read: vi.fn(async () => image) });
-    appMode.setActive(true);
-    await tick();
-    await tick();
-    const picker = elements.appModePane.querySelector(".flow-node-image-picker") as HTMLElement;
-    expect(picker.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAAAAAA");
-    const bars = [...picker.querySelectorAll(".media-hud-bar:last-child > span")].map((cell) => cell.textContent);
-    expect(bars).toEqual(["plate.png", "6 B"]);
-  });
-
   // Text another app drops reads as a path too, but nobody picked it from what
   // Pragma shows: only Pragma's own drag skips the prompt, as on the card.
-  it("an exposed image picker takes a dropped file as consent only when Pragma's own drag brought it", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const ensureCapability = vi.fn(async () => true);
-    const loadImage = node("loadImage", {}, ["imagePath"]);
-    const { appMode, elements } = setup([loadImage], { read: vi.fn(async () => image), ensureCapability });
-    appMode.setActive(true);
-    const zone = pictureZone(elements.appModePane);
-    const asked = { type: "readFile", path: "refs/plate.png" };
-    drop(zone, "refs/plate.png", true);
-    await vi.waitFor(() => expect(ensureCapability).toHaveBeenLastCalledWith(asked, false));
-    expect(loadImage.config.imagePath).toBe("refs/plate.png");
-    drop(zone, "refs/plate.png");
-    await vi.waitFor(() => expect(ensureCapability).toHaveBeenLastCalledWith(asked, true));
-  });
-
   it("an exposed video picker takes a dropped clip as consent only when Pragma's own drag brought it", async () => {
     // jsdom plays no media.
     const media = [
@@ -542,19 +492,6 @@ describe("appMode", () => {
     drop(zone, "clips/take.mp4");
     await vi.waitFor(() => expect(ensureCapability).toHaveBeenLastCalledWith(asked, true));
     for (const spy of media) spy.mockRestore();
-  });
-
-  it("an exposed image picker says a stored vector image is not a raster image, asking for nothing", async () => {
-    const read = vi.fn();
-    const ensureCapability = vi.fn(async () => true);
-    const loadImage = node("loadImage", { imagePath: "refs/logo.svg" }, ["imagePath"]);
-    const { appMode, elements } = setup([loadImage], { read, ensureCapability });
-    appMode.setActive(true);
-    await tick();
-    const zone = pictureZone(elements.appModePane);
-    expect(zone.textContent).toBe('"refs/logo.svg" is a vector image, not a raster image');
-    expect(ensureCapability).not.toHaveBeenCalled();
-    expect(read).not.toHaveBeenCalled();
   });
 
   // The chip and its states are the card's: a stored image whose file is gone

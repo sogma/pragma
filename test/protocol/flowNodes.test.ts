@@ -21,6 +21,7 @@ import {
 import { activeSlots, slotKeys, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
 import type { FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { flowCapabilityKey, flowPortTypesCompatible, mismatchHint } from "../../src/protocol/types.ts";
+import { UPDATE_ROW_NODE_TYPE } from "../../src/protocol/updateRowNode.ts";
 
 function node(overrides: Partial<FlowNodeInstance> & Pick<FlowNodeInstance, "id" | "type">): FlowNodeInstance {
   return { position: { x: 0, y: 0 }, config: {}, ...overrides };
@@ -128,14 +129,6 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     expect(typeOf({ value2Collect: "sum" })).toBe("number");
     expect(typeOf({ value2Collect: "last" })).toBe("text");
     expect(typeOf({ value2Collect: "average", value1Collect: "sum" })).toBe("object");
-  });
-
-  it("gives templateVariables source, an optional object, then ten numbered variable ports", () => {
-    const inputs = FLOW_NODE_REGISTRY.templateVariables?.inputs ?? [];
-    const ids = inputs.map((p) => p.id);
-    expect(ids.slice(0, 2)).toEqual(["source", "object"]);
-    expect(inputs[1]?.required).toBe(false);
-    expect(ids.slice(2)).toEqual(Array.from({ length: 10 }, (_, i) => `var_${i + 1}`));
   });
 
   // One name per pin: what the card shows is what a wire stores.
@@ -380,11 +373,20 @@ describe("computeFlowCapabilities", () => {
     expect(capabilitiesOf(graphOf([]))).toEqual([]);
   });
 
-  it("derives a readFile capability from a loadRow node's configured tablePath", () => {
-    const caps = capabilitiesOf(
-      graphOf([node({ id: "n1", type: "loadRow", config: { tablePath: "writing-prompts.table.html" } })]),
-    );
-    expect(caps).toEqual([{ type: "readFile", path: "space:writing-prompts.table.html" }]);
+  it.each([
+    ["loadRow", "tablePath", "log.table.html", "readFile"],
+    ["loadRandomRow", "tablePath", "log.table.html", "readFile"],
+    ["loadImage", "imagePath", "portrait.png", "readFile"],
+    ["loadVideo", "videoPath", "take.mp4", "readFile"],
+    ["writeNote", "notePath", "log.md", "writeDocument"],
+    ["addToNote", "notePath", "log.md", "writeDocument"],
+    ["addRow", "tablePath", "log.table.html", "writeDocument"],
+    [UPDATE_ROW_NODE_TYPE, "tablePath", "log.table.html", "writeDocument"],
+  ])("asks for the path a %s's %s names, and for nothing without one", (type, key, path, capability) => {
+    expect(capabilitiesOf(graphOf([node({ id: "n1", type, config: { [key]: path } })]))).toEqual([
+      { type: capability, path: `space:${path}` },
+    ]);
+    expect(capabilitiesOf(graphOf([node({ id: "n1", type })]))).toEqual([]);
   });
 
   // The grant a drop gives is checked against the graph on disk, so a
@@ -401,64 +403,6 @@ describe("computeFlowCapabilities", () => {
     ]);
     expect(nodeCapabilities(prompt, new Set(["text"]))).toHaveLength(2);
     expect(nodeCapabilities({ type: "prompt", config: { text: "hello" } })).toEqual([]);
-  });
-
-  it("contributes nothing for a loadRow node with no tablePath configured", () => {
-    const caps = capabilitiesOf(graphOf([node({ id: "n1", type: "loadRow", config: {} })]));
-    expect(caps).toEqual([]);
-  });
-
-  it("derives a readFile capability from a loadRandomRow node's configured tablePath", () => {
-    const caps = capabilitiesOf(
-      graphOf([node({ id: "n1", type: "loadRandomRow", config: { tablePath: "writing-prompts.table.html" } })]),
-    );
-    expect(caps).toEqual([{ type: "readFile", path: "space:writing-prompts.table.html" }]);
-  });
-
-  it("derives a readFile capability from a loadImage node's configured imagePath", () => {
-    const caps = capabilitiesOf(
-      graphOf([node({ id: "n1", type: "loadImage", config: { imagePath: "portrait.png" } })]),
-    );
-    expect(caps).toEqual([{ type: "readFile", path: "space:portrait.png" }]);
-  });
-
-  it("derives a readFile capability from a loadVideo node's configured videoPath, a library's included", () => {
-    const caps = capabilitiesOf(
-      graphOf([
-        node({ id: "n1", type: "loadVideo", config: { videoPath: "shots/take.mp4" } }),
-        node({ id: "n2", type: "loadVideo", config: { videoPath: "lib:footage/take.mov" } }),
-        node({ id: "n3", type: "loadVideo", config: {} }),
-      ]),
-    );
-    expect(caps.map(flowCapabilityKey)).toEqual(["readFile:space:shots/take.mp4", "readFile:lib:footage/take.mov"]);
-  });
-
-  it("derives a writeDocument capability from a writeNote node's configured notePath, and nothing without one", () => {
-    expect(
-      capabilitiesOf(graphOf([node({ id: "n1", type: "writeNote", config: { notePath: "notes/log.md" } })])),
-    ).toEqual([{ type: "writeDocument", path: "space:notes/log.md" }]);
-    expect(capabilitiesOf(graphOf([node({ id: "n1", type: "writeNote", config: {} })]))).toEqual([]);
-  });
-
-  it("derives a writeDocument capability from an addToNote node's configured notePath, and nothing without one", () => {
-    expect(
-      capabilitiesOf(graphOf([node({ id: "n1", type: "addToNote", config: { notePath: "notes/log.md" } })])),
-    ).toEqual([{ type: "writeDocument", path: "space:notes/log.md" }]);
-    expect(capabilitiesOf(graphOf([node({ id: "n1", type: "addToNote", config: {} })]))).toEqual([]);
-  });
-
-  it("derives a writeDocument capability from an addRow node's configured tablePath, and nothing without one", () => {
-    expect(
-      capabilitiesOf(graphOf([node({ id: "n1", type: "addRow", config: { tablePath: "log.table.html" } })])),
-    ).toEqual([{ type: "writeDocument", path: "space:log.table.html" }]);
-    expect(capabilitiesOf(graphOf([node({ id: "n1", type: "addRow", config: {} })]))).toEqual([]);
-  });
-
-  it("derives a readFile of the library's address when a loadImage node's imagePath names a library", () => {
-    const caps = capabilitiesOf(
-      graphOf([node({ id: "n1", type: "loadImage", config: { imagePath: "lib:footage/sunset.jpg" } })]),
-    );
-    expect(caps).toEqual([{ type: "readFile", path: "lib:footage/sunset.jpg" }]);
   });
 
   it("keeps a library read and a space read of the same filename on separate keys", () => {
@@ -491,24 +435,6 @@ describe("computeFlowCapabilities", () => {
       ]),
     );
     expect(caps).toEqual([{ type: "readFile", path: "space:a.table.html" }]);
-  });
-
-  it("keeps distinct capabilities separate across different node types and paths", () => {
-    const caps = capabilitiesOf(
-      graphOf([
-        node({ id: "n1", type: "loadRow", config: { tablePath: "a.table.html" } }),
-        node({ id: "n2", type: "loadRow", config: { tablePath: "b.table.html" } }),
-        node({ id: "n3", type: "generateText", config: {} }),
-      ]),
-    );
-    expect(caps).toHaveLength(3);
-    expect(caps).toEqual(
-      expect.arrayContaining([
-        { type: "readFile", path: "space:a.table.html" },
-        { type: "readFile", path: "space:b.table.html" },
-        { type: "generateText" },
-      ]),
-    );
   });
 
   it("resolves each path from the Flow's folder, so every spelling of one file is one key", () => {
@@ -558,24 +484,10 @@ describe("flowPortTypesCompatible", () => {
     }
   });
 
-  // Not auto-stringified: an object reaches a text input only through an
-  // explicit adapter node — see FlowPortType's doc comment.
-  it("no longer allows object into a text input", () => {
-    expect(flowPortTypesCompatible("object", "text")).toBe(false);
-  });
-
-  it("does not allow the reverse either: text source into an object input", () => {
-    expect(flowPortTypesCompatible("text", "object")).toBe(false);
-  });
-
-  // Text reaches a prompt pin through a Prompt, which places it among the
-  // images; a prompt into a text pin would drop its images.
-  it("lets no text into a prompt pin, and no prompt into a text pin", () => {
-    expect(flowPortTypesCompatible("text", "prompt")).toBe(false);
-    expect(flowPortTypesCompatible("prompt", "text")).toBe(false);
-  });
-
-  it("rejects every other mismatched pairing", () => {
+  // An object reaches a text input only through an adapter node, and text a
+  // prompt pin only through a Prompt, which places it among the images; a
+  // prompt into a text pin would drop its images.
+  it("rejects every mismatched pairing", () => {
     for (const source of types) {
       for (const target of types) {
         if (source === target) continue;

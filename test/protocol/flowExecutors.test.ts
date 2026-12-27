@@ -2492,17 +2492,6 @@ describe("Make Object", () => {
     });
   });
 
-  it("fills the date placeholders in what the card holds, and reads nothing", async () => {
-    const read = vi.fn();
-    const outputs = await NODE_EXECUTORS.makeObject(
-      objectNode({ values: { prompt: "Shot on {{$date:%Y}}", keep: "false" } }),
-      {},
-      context({ access: { ...context().access, read } }),
-    );
-    expect(outputs.object).toEqual({ type: "object", value: { prompt: "Shot on 2026", keep: false } });
-    expect(read).not.toHaveBeenCalled();
-  });
-
   it("fails on a number typed on the card that isn't a whole one", async () => {
     await expect(NODE_EXECUTORS.makeObject(objectNode({ values: { width: "wide" } }), {}, context())).rejects.toThrow(
       '"Width" isn\'t a whole number',
@@ -2844,23 +2833,6 @@ describe("the Generate Image node", () => {
     });
   });
 
-  // The host matches a result already made against the prefix as typed, so
-  // the run sends it filled and as typed.
-  it("sends a typed prefix filled and as typed", async () => {
-    const generateImage = vi.fn(async () => answer);
-    await NODE_EXECUTORS.generateImage(
-      imageNode({ prefix: "shot_{{$date:%y%m%d}}" }),
-      prompt,
-      context({ access: { ...context().access, generateImage } }),
-    );
-    expect(generateImage).toHaveBeenCalledWith(
-      "flow",
-      "picture.flow.html",
-      expect.objectContaining({ prefix: "shot_261109", prefixTyped: "shot_{{$date:%y%m%d}}" }),
-      undefined,
-    );
-  });
-
   // Each item of a For Each counts its own takes, so the node names no
   // number: the host finds the newest for the inputs it is sent.
   it("asks for a new take on a Run and on its own Generate, and for its newest when a Generate holds it", async () => {
@@ -2959,45 +2931,6 @@ describe("the Generate Image node", () => {
       ),
     ).rejects.toThrow("The prompt names @image_3, but no image is connected to image_3");
     expect(ensureCapability).not.toHaveBeenCalled();
-  });
-
-  it("sends a prompt's own images as its first references", async () => {
-    const generateImage = vi.fn(async () => answer);
-    const keeper = { mediaType: "image/png", data: PNG_BASE64 };
-    const tower = { mediaType: "image/jpeg", data: PNG_BASE64 };
-    await NODE_EXECUTORS.generateImage(
-      imageNode(),
-      { prompt: { type: "prompt", text: "@image_1 climbs @image_2", images: [keeper, tower] } },
-      context({
-        access: {
-          read: requestFlowRead,
-          write: vi.fn(),
-          addRow: vi.fn(),
-          updateRow: vi.fn(),
-          addToNote: vi.fn(),
-          generate: vi.fn(),
-          generateOptions: vi.fn(),
-          generateObjects: vi.fn(),
-          writeTable: vi.fn(),
-          generateImage,
-          classRows: vi.fn(),
-          matchDocuments: vi.fn(),
-          generateVideo: vi.fn(),
-        },
-      }),
-    );
-    expect(generateImage).toHaveBeenCalledWith(
-      "flow",
-      "picture.flow.html",
-      expect.objectContaining({
-        prompt: "@image_1 climbs @image_2",
-        references: [
-          { pin: 1, ...keeper },
-          { pin: 2, ...tower },
-        ],
-      }),
-      undefined,
-    );
   });
 
   // A prompt bringing one image names image_2's as @image_3.
@@ -3994,6 +3927,8 @@ describe("dates in typed text", () => {
     });
   });
 
+  // The host matches a result already made against the prefix as typed, so
+  // the run sends it filled and as typed.
   it("fills a Generate node's typed prefix, never a wired one", async () => {
     const generateImage = vi.fn(async (..._args: unknown[]) => ({
       image: { mediaType: "image/png", data: PNG_BASE64 },
@@ -4010,7 +3945,10 @@ describe("dates in typed text", () => {
         context({ access: { ...context().access, generateImage } }),
       );
     await run({});
-    expect(generateImage.mock.lastCall?.[2]).toMatchObject({ prefix: "2026-11-09_hero" });
+    expect(generateImage.mock.lastCall?.[2]).toMatchObject({
+      prefix: "2026-11-09_hero",
+      prefixTyped: "{{$date}}_hero",
+    });
     await run({ prefix: textOf("{{$date}}_wired") });
     expect(generateImage.mock.lastCall?.[2]).toMatchObject({ prefix: "{{$date}}_wired" });
   });
@@ -4026,17 +3964,21 @@ describe("dates in typed text", () => {
     expect(await NODE_EXECUTORS.choice(choice, {}, context())).toEqual({ text: textOf("Shot on Nov 9") });
   });
 
-  it("fills Make Object's typed values, never a wired one", async () => {
+  it("fills Make Object's typed values, never a wired one, and reads nothing", async () => {
     const columns = [
       { id: "day", label: "Day", type: "text" },
       { id: "note", label: "Note", type: "text" },
+      { id: "keep", label: "Keep", type: "checkbox" },
     ];
+    const values = { day: "{{$date}}", note: "typed", keep: "false" };
+    const read = vi.fn();
     const outputs = await NODE_EXECUTORS.makeObject(
-      nodeOf("makeObject", { tablePath: "log.table.html", columns, values: { day: "{{$date}}", note: "typed" } }),
+      nodeOf("makeObject", { tablePath: "log.table.html", columns, values }),
       { note: textOf("{{$date}}") },
-      context(),
+      context({ access: { ...context().access, read } }),
     );
-    expect(outputs.object).toEqual({ type: "object", value: { day: "2026-11-09", note: "{{$date}}" } });
+    expect(outputs.object).toEqual({ type: "object", value: { day: "2026-11-09", note: "{{$date}}", keep: false } });
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

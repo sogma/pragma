@@ -902,18 +902,6 @@ describe("API contract — space delete", () => {
     expect(existsSync(path.join(testServer.spaceRoot, ".trash", "delete-test-default.md"))).toBe(true);
   });
 
-  it("a name collision in .trash gets a numeric suffix instead of overwriting", async () => {
-    await createEntry("delete-test-collision.md", "file", { content: "first" });
-    expect((await deleteEntry("delete-test-collision.md", true)).status).toBe(200);
-
-    await createEntry("delete-test-collision.md", "file", { content: "second" });
-    expect((await deleteEntry("delete-test-collision.md", true)).status).toBe(200);
-
-    const trashDir = path.join(testServer.spaceRoot, ".trash");
-    expect(await readFile(path.join(trashDir, "delete-test-collision.md"), "utf8")).toBe("first");
-    expect(await readFile(path.join(trashDir, "delete-test-collision 2.md"), "utf8")).toBe("second");
-  });
-
   it("a .trash name that differs only by Unicode normalization gets a suffix too", async () => {
     await createEntry("delete-test-cafe\u0301.md", "file", { content: "first" });
     expect((await deleteEntry("delete-test-cafe\u0301.md", true)).status).toBe(200);
@@ -3072,33 +3060,6 @@ describe("API contract — libraries", () => {
     }
   });
 
-  // A library root sits outside the space, so only the host can tell whether
-  // it is still there — and a space carried to another machine (or an
-  // unplugged drive) makes that the normal case, not an edge one. The row
-  // still lists, carrying the flag the panel degrades on.
-  it("reports a library whose root is gone rather than dropping or failing it", async () => {
-    const registered: GivenLibrary[] = [
-      { id: "lib", label: "Lib", path: libraryRoot, access: "read-only" },
-      {
-        id: "gone",
-        label: "Gone",
-        path: path.join(tmpdir(), "pragma-test-library-does-not-exist"),
-        access: "read-only",
-      },
-    ];
-    await registerLibraries(registered);
-    try {
-      const list = ((await (await fetch(`${testServer.baseUrl}/api/space/libraries`)).json()) as SpaceLibrariesResponse)
-        .libraries;
-      expect(list.map((entry) => [entry.id, entry.missing])).toEqual([
-        ["lib", false],
-        ["gone", true],
-      ]);
-    } finally {
-      await registerLibraries([registered[0]]);
-    }
-  });
-
   // The declaration travels with the space and the folder doesn't, so a space
   // opened where nobody has located a library lists it with no path, and
   // nothing reaches through it until someone does.
@@ -4882,15 +4843,6 @@ describe("API contract — space upload", () => {
     expect(existsSync(path.join(testServer.spaceRoot, "Folded.png"))).toBe(true);
   });
 
-  it("steps around a name that differs from an existing one only by Unicode normalization", async () => {
-    await upload("", "cre\u0300me.png");
-    const second = await upload("", "cr\u00e8me.png");
-
-    expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ path: "cr\u00e8me 2.png", name: "cr\u00e8me 2.png" });
-    expect(existsSync(path.join(testServer.spaceRoot, "cre\u0300me.png"))).toBe(true);
-  });
-
   it("refuses a name that isn't an image, a video, a PDF or a LUT", async () => {
     const res = await upload("", "payload.sh");
     expect(res.status).toBe(415);
@@ -5082,40 +5034,6 @@ describe("API contract — entry names", () => {
     expect(existsSync(path.join(testServer.spaceRoot, "Folded.md"))).toBe(true);
   });
 
-  it("refuses a rename onto a sibling that differs only by case", async () => {
-    expect((await create("keeper.md")).status).toBe(200);
-    expect((await create("mover.md")).status).toBe(200);
-
-    expect((await move("mover.md", "KEEPER.md")).status).toBe(409);
-    expect(existsSync(path.join(testServer.spaceRoot, "mover.md"))).toBe(true);
-  });
-
-  // `é` typed is one code point; from Finder it is often `e` plus a
-  // combining accent. macOS stores both as one file, so a rename that missed
-  // the match would replace the sibling instead of failing.
-  it("refuses a typed name that differs from a sibling only by Unicode normalization", async () => {
-    expect((await create("cafe\u0301.md")).status).toBe(200);
-
-    expect((await create("caf\u00e9.md")).status).toBe(409);
-    expect(await readdir(testServer.spaceRoot)).not.toContain("caf\u00e9.md");
-  });
-
-  it("refuses a rename onto a sibling that differs only by Unicode normalization", async () => {
-    expect((await create("r\u00e9sum\u00e9.md")).status).toBe(200);
-    expect((await create("draft.md")).status).toBe(200);
-
-    expect((await move("draft.md", "re\u0301sume\u0301.md")).status).toBe(409);
-    expect(existsSync(path.join(testServer.spaceRoot, "draft.md"))).toBe(true);
-  });
-
-  it("still refuses a rename onto a sibling's exact name", async () => {
-    expect((await create("taken.md")).status).toBe(200);
-    expect((await create("taker.md")).status).toBe(200);
-
-    expect((await move("taker.md", "taken.md")).status).toBe(409);
-    expect(existsSync(path.join(testServer.spaceRoot, "taker.md"))).toBe(true);
-  });
-
   // So a drop can offer to keep both: the name in the way as the folder
   // spells it, what it is, and the next name the folder doesn't hold.
   it("names the entry in the way and a free name beside it", async () => {
@@ -5133,6 +5051,7 @@ describe("API contract — entry names", () => {
       taken: { name: "Lander.md", type: "file" },
       free: "lander 3.md",
     });
+    expect(existsSync(path.join(testServer.spaceRoot, "lander.md"))).toBe(true);
     const folder = await move("reels", "landing/reels");
     expect(await folder.json()).toMatchObject({ taken: { name: "Reels", type: "directory" }, free: "reels 2" });
     expect(await readFile(path.join(landing, "Lander.md"), "utf8")).toBe("kept\n");

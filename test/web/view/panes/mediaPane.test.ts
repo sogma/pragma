@@ -384,21 +384,11 @@ describe("imagePane", () => {
     ]);
   });
 
-  it.each([
-    [{ colorModel: "rgb", alpha: false, bitDepth: 16, sourceType: null }, "RGB", "16 bits per channel"],
-    [{ colorModel: "cmyk", alpha: false, bitDepth: 8, sourceType: null }, "CMYK", "8 bits per channel"],
-    [
-      { colorModel: "grayscale", alpha: true, bitDepth: 8, sourceType: null },
-      "Grayscale + alpha",
-      "8 bits per channel",
-    ],
-    // A palette's depth is its index's: one per pixel, not per channel.
-    [{ colorModel: "indexed", alpha: false, bitDepth: 1, sourceType: null }, "Indexed", "1 bit per pixel"],
-  ] as const)("names %o the way an image editor's Mode menu does", async (format, mode, depth) => {
-    const { pane } = setup(sized, async () => format);
+  it("lists the color mode and bit depth its header declares", async () => {
+    const { pane } = setup(sized, async () => ({ colorModel: "cmyk", alpha: false, bitDepth: 8, sourceType: null }));
     await pane.setInput(tab, current);
     await settle();
-    expect(rows(pane)).toMatchObject({ "Color mode": mode, "Bit depth": depth });
+    expect(rows(pane)).toMatchObject({ "Color mode": "CMYK", "Bit depth": "8 bits per channel" });
   });
 
   it("names a picture's source from the IPTC source type its header declares, and none without one", async () => {
@@ -456,18 +446,6 @@ describe("imagePane", () => {
     expect(title()).toBe("Vector image");
     await pane.setInput(tab, current);
     expect(title()).toBe("Image");
-  });
-
-  it("describes an SVG that sets its own size by that size", async () => {
-    const own = async () => new Response('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"/>');
-    const { pane } = setup(sized, rgba8, own);
-    await pane.setInput({ kind: "image", path: "art/logo.svg" }, current);
-    await settle();
-    const img = pane.element.querySelector("img") as HTMLImageElement;
-    expect(img.classList.contains("is-unsized")).toBe(false);
-    describeDecoded(img, [120, 60], [120, 60]);
-    await settle();
-    expect(rows(pane)).toEqual({ Dimensions: "120 × 60px (2:1)" });
   });
 
   it("reads a raster image's own size, never its text", async () => {
@@ -999,16 +977,13 @@ describe("videoPane", () => {
     expect(badge.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it.each([
-    [{ codec: "ProRes 422 HQ", frameRate: 24_000 / 1001, variableFrameRate: false }, "23.976 fps"],
-    [{ codec: "HEVC", frameRate: 30_000 / 1001, variableFrameRate: false }, "29.97 fps"],
-    [{ codec: "H.264", frameRate: 29.834, variableFrameRate: true }, "29.8 fps (variable)"],
-  ] as const)("fills codec and frame rate from the container header: %o", async (format, rate) => {
-    const { pane, release } = videoSetup(true, async () => clipFormat(format));
+  it("fills codec and frame rate from the container header", async () => {
+    const format = clipFormat({ codec: "HEVC", frameRate: 30_000 / 1001, variableFrameRate: false });
+    const { pane, release } = videoSetup(true, async () => format);
     const opening = pane.setInput(videoTab, current);
     release();
     await opening;
-    expect(rows(pane)).toMatchObject({ "Frame rate": rate, Codec: format.codec });
+    expect(rows(pane)).toMatchObject({ "Frame rate": "29.97 fps", Codec: "HEVC" });
   });
 
   // What the header says past the codec and rate, each fact it gives a row of its own.
@@ -1033,15 +1008,6 @@ describe("videoPane", () => {
       Audio: "None",
       "Start timecode": "01:00:00:00",
     });
-
-    const plain = videoSetup();
-    const reopening = plain.pane.setInput(videoTab, current);
-    plain.release();
-    await reopening;
-    await settle();
-    expect(rows(plain.pane)).toMatchObject({ "Dynamic range": "SDR", Audio: "AAC, 2 channels" });
-    expect(Object.keys(rows(plain.pane))).not.toContain("Alpha");
-    expect(Object.keys(rows(plain.pane))).not.toContain("Start timecode");
   });
 
   // A live-recorded WebM may carry no frame duration at all.

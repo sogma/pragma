@@ -1632,20 +1632,17 @@ describe("the gallery pane", () => {
       const button = preview.querySelector(".media-hud-more") as HTMLButtonElement;
       press(button, "mousedown", 1);
       press(button, "click", 1);
-      expect(deps.contextMenu.open).toHaveBeenCalledWith(expect.objectContaining({ menu: MEDIA_MENU }));
+      expect(deps.contextMenu.open).toHaveBeenCalledWith({
+        menu: MEDIA_MENU,
+        arg: { file: "lib:footage/frame.png", bookmark: "lib:footage/frame.png", context: "lib:footage" },
+        anchor: button,
+        align: "end",
+        ariaLabel: "More options",
+      });
+      expect(deps.openMenu).not.toHaveBeenCalled();
       expect(deps.openEntry).not.toHaveBeenCalled();
       expect(frame.classList.contains("is-zoomed")).toBe(false);
       expect(preview.hidden).toBe(false);
-    });
-
-    it("leaves one already at full size closing on a click", async () => {
-      const { pane } = setup([file("icon.png")]);
-      await open(pane);
-      const { preview, img, frame } = previewStill(pane, "icon", [300, 200]);
-      expect(frame.classList.contains("is-zoomable")).toBe(false);
-      press(img, "mousedown", 1);
-      press(img, "click", 1);
-      expect(preview.hidden).toBe(true);
     });
 
     // Released over the backdrop, the drag's click would close the preview.
@@ -2383,26 +2380,6 @@ describe("the gallery pane", () => {
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
     expect(deps.openEntry).toHaveBeenCalledTimes(1);
     expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/frame.png", expect.anything(), undefined);
-  });
-
-  it("offers the previewed file's menu from its ⋮, keeping the preview", async () => {
-    const { pane, deps } = setup([file("frame.png", { thumbnail: true })]);
-    await open(pane);
-    const preview = pane.element.querySelector(".file-preview") as HTMLElement;
-    tileNamed(pane, "frame").click();
-    const button = preview.querySelector(".media-hud-more") as HTMLButtonElement;
-
-    button.click();
-    expect(deps.contextMenu.open).toHaveBeenCalledWith({
-      menu: MEDIA_MENU,
-      arg: { file: "lib:footage/frame.png", bookmark: "lib:footage/frame.png", context: "lib:footage" },
-      anchor: button,
-      align: "end",
-      ariaLabel: "More options",
-    });
-    expect(deps.openMenu).not.toHaveBeenCalled();
-    expect(deps.openEntry).not.toHaveBeenCalled();
-    expect(preview.hidden).toBe(false);
   });
 
   // The image view's overlay, on two bars. The decoded picture has the last

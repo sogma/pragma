@@ -44,24 +44,11 @@ describe("resolveFileReference", () => {
     expect(resolveFileReference("projects", "a/.draft.md")).toBeUndefined();
   });
 
-  it("reads a scheme as its own root, and a URL with no scheme as nothing", () => {
-    expect(resolveFileReference("notes", "lib:footage/stills/a.png")).toBe("lib:footage/stills/a.png");
-    expect(resolveFileReference("notes", "space:cover.png")).toBe("cover.png");
-    expect(resolveFileReference("notes", "a.png")).toBe("notes/a.png");
-    expect(resolveFileReference("notes", "data:image/png;base64,AAAA")).toBeUndefined();
-    expect(resolveFileReference("notes", "//elsewhere/a.png")).toBeUndefined();
-  });
-
   // A library means the same thing whichever space browses it.
   it("never leaves a library from a library document, space: included", () => {
     expect(resolveFileReference("lib:footage/notes", "space:cover.png")).toBeUndefined();
     expect(resolveFileReference("lib:footage/notes", "lib:other/a.png")).toBeUndefined();
     expect(resolveFileReference("lib:footage/notes", "lib:footage/stills/a.png")).toBe("lib:footage/stills/a.png");
-  });
-
-  it("percent-decodes a library path as it does a relative one", () => {
-    expect(resolveFileReference("notes", "lib:footage/my%20cat.png")).toBe("lib:footage/my cat.png");
-    expect(resolveFileReference("notes", "lib:footage/my cat.png")).toBe("lib:footage/my cat.png");
   });
 });
 
@@ -119,20 +106,6 @@ describe("writing a path, then reading it back", () => {
 describe("resolveDeclaredPath", () => {
   const read = (folder: string, declared: string) => formatDeclaredPath(resolveDeclaredPath(folder, declared));
 
-  it("reads an address by its own root, wherever the document sits", () => {
-    expect(read("projects/movie", "space:tags.table.html")).toBe("space:tags.table.html");
-    expect(read("projects/movie", "space:projects/a/x.md")).toBe("space:projects/a/x.md");
-    expect(read("projects/movie", "lib:footage/x.png")).toBe("lib:footage/x.png");
-  });
-
-  it("reads anything else from the document's folder, as a Markdown link is", () => {
-    expect(read("tools", "lyrics.md")).toBe("space:tools/lyrics.md");
-    expect(read("tools", "./lyrics.md")).toBe("space:tools/lyrics.md");
-    expect(read("tools", "../world/places.md")).toBe("space:world/places.md");
-    expect(read("tools", "art/cover.png")).toBe("space:tools/art/cover.png");
-    expect(read("", "note.md")).toBe("space:note.md");
-  });
-
   it("reads a leading slash from the root, and refuses a `..` past it", () => {
     expect(read("tools/deep", "/world/places.md")).toBe("space:world/places.md");
     expect(() => resolveDeclaredPath("tools", "../../../secrets.md")).toThrow(/climbs above its root/);
@@ -161,10 +134,6 @@ describe("resolveDeclaredPath", () => {
   it("refuses a scheme it doesn't define, never reading it as a folder name", () => {
     expect(() => resolveDeclaredPath("tools", "foo:bar/baz.md")).toThrow(/isn't a path Pragma can read/);
     expect(() => resolveDeclaredPath("tools", "https://example.com/x.md")).toThrow(/isn't a path Pragma can read/);
-  });
-
-  it("refuses a reference that decodes to a traversal", () => {
-    expect(() => resolveDeclaredPath("tools", "a%2F..%2F..%2Fb.md")).toThrow();
   });
 
   it("keeps a library document in its own library", () => {

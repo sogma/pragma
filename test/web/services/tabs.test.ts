@@ -1589,33 +1589,38 @@ describe("listChanged", () => {
   });
 });
 
-describe("reading view", () => {
-  it("restores each group's own, and a group saved without one opens editing", async () => {
+describe.each([
+  { name: "reading view", mode: "readingView", set: "setReadingView" },
+  { name: "Source mode", mode: "sourceMode", set: "setSourceMode" },
+] as const)("$name", ({ mode, set }) => {
+  it("restores each group's own, off for a group saved without one", async () => {
     const { tabs, workspace } = await setup({
       loadLayout: persisted([
-        { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0, readingView: true },
+        { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0, [mode]: true },
         { tabs: [{ kind: "document", path: "b.md" }], activeTabIndex: 0 },
       ]),
     });
     await launch(tabs);
-    expect(workspace.groups().map((group) => group.readingView)).toEqual([true, false]);
+    expect(workspace.groups().map((group) => group[mode])).toEqual([true, false]);
   });
 
   it("saves a change with the group's tabs, and nothing when it holds", async () => {
     const { tabs, workspace, deps } = await setup();
     await launch(tabs);
     vi.mocked(deps.saveGroups).mockClear();
-    tabs.setReadingView(GROUP, true);
-    expect(workspace.focusedGroup().readingView).toBe(true);
+    tabs[set](GROUP, true);
+    expect(workspace.focusedGroup()[mode]).toBe(true);
     expect(deps.saveGroups).toHaveBeenCalledWith(
-      [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView: true, sourceMode: false }],
+      [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView: false, sourceMode: false, [mode]: true }],
       0,
       expect.any(Array),
     );
-    tabs.setReadingView(GROUP, true);
+    tabs[set](GROUP, true);
     expect(deps.saveGroups).toHaveBeenCalledTimes(1);
   });
+});
 
+describe("reading view", () => {
   it("is saved off only once the save turning it on has landed, so on never lands last", async () => {
     const { tabs, deps } = await setup();
     await launch(tabs);
@@ -1639,34 +1644,6 @@ describe("reading view", () => {
     expect(vi.mocked(deps.saveGroups).mock.calls).toEqual([saved(true)]);
     land();
     await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.calls).toEqual([saved(true), saved(false)]));
-  });
-});
-
-describe("Source mode", () => {
-  it("restores each group's own, and a group saved without one opens formatted", async () => {
-    const { tabs, workspace } = await setup({
-      loadLayout: persisted([
-        { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0, sourceMode: true },
-        { tabs: [{ kind: "document", path: "b.md" }], activeTabIndex: 0 },
-      ]),
-    });
-    await launch(tabs);
-    expect(workspace.groups().map((group) => group.sourceMode)).toEqual([true, false]);
-  });
-
-  it("saves a change with the group's tabs, and nothing when it holds", async () => {
-    const { tabs, workspace, deps } = await setup();
-    await launch(tabs);
-    vi.mocked(deps.saveGroups).mockClear();
-    tabs.setSourceMode(GROUP, true);
-    expect(workspace.focusedGroup().sourceMode).toBe(true);
-    expect(deps.saveGroups).toHaveBeenCalledWith(
-      [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView: false, sourceMode: true }],
-      0,
-      expect.any(Array),
-    );
-    tabs.setSourceMode(GROUP, true);
-    expect(deps.saveGroups).toHaveBeenCalledTimes(1);
   });
 });
 

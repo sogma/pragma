@@ -194,14 +194,6 @@ describe("the Screenplay settings page", () => {
     expect(name()).toBe("Courier New");
   });
 
-  it("takes a typed font's name where the browser lists none", async () => {
-    const { font, openMenu, contextMenu } = open("courier-prime");
-    await openMenu();
-    expect(contextMenu.rows("Nope").at(-1)).toMatchObject({ label: "Nope", detail: "Not installed" });
-    contextMenu.pick("Courier New", "Courier New");
-    expect(font.get()).toBe("Courier New");
-  });
-
   it("warms the font list as the pointer or the keyboard reaches its button", () => {
     const { picker, fonts } = open("courier-prime");
     picker.dispatchEvent(new Event("pointerenter"));

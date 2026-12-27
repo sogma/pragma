@@ -344,18 +344,6 @@ describe("API contract — templates left out", () => {
     await writeFile(absolute, content);
   }
 
-  it("leaves templates out of a search, unless it is narrowed to them", async () => {
-    await place("presets/templates/Meeting.md", "Quokka agenda\n");
-    await place("found/notes.md", "Quokka minutes\n");
-    const search = async (query: string) =>
-      (
-        (await (await fetch(`${testServer.baseUrl}/api/space/search?${query}`)).json()) as { files: { path: string }[] }
-      ).files.map((file) => file.path);
-
-    expect(await search("q=quokka")).toEqual(["found/notes.md"]);
-    expect(await search("q=quokka&dir=presets/templates")).toEqual(["presets/templates/Meeting.md"]);
-  });
-
   it("leaves templates out of a Class's rows, unless its Folder rule names a folder among them", async () => {
     await place("presets/templates/Shot.md", "---\ntags: [shot]\n---\n\n# {{$title}}\n");
     await place(

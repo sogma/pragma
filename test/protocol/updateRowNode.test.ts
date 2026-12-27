@@ -37,14 +37,13 @@ describe("an Update Row node's ports", () => {
     expect(updateRowColumns({ columns }).map((column) => column.id)).toEqual(["note"]);
   });
 
-  it("ask to write the Table dragged in, as Add Row's do", () => {
-    const { capabilityFor, configKeys } = FLOW_NODE_REGISTRY[UPDATE_ROW_NODE_TYPE];
-    expect(capabilityFor?.({ tablePath: "shots.table.html" })).toEqual({
-      type: "writeDocument",
-      path: "shots.table.html",
-    });
-    expect(capabilityFor?.({})).toBeUndefined();
-    expect(configKeys).toEqual(["tablePath", "columns", "values", "onlyUnchanged"]);
+  it("come from what its config stores, the Table's columns among it", () => {
+    expect(FLOW_NODE_REGISTRY[UPDATE_ROW_NODE_TYPE].configKeys).toEqual([
+      "tablePath",
+      "columns",
+      "values",
+      "onlyUnchanged",
+    ]);
   });
 });
 

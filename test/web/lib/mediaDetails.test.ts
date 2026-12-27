@@ -114,7 +114,12 @@ describe("pixelFormatRows", () => {
       { label: "Color mode", value: "Grayscale + alpha" },
       { label: "Bit depth", value: "16 bits per channel" },
     ]);
-    expect(pixelFormatRows({ colorModel: "indexed", alpha: false, bitDepth: 1 })[1].value).toBe("1 bit per pixel");
+    const mode = (colorModel: "rgb" | "cmyk" | "indexed") =>
+      pixelFormatRows({ colorModel, alpha: false, bitDepth: 1 }).map((row) => row.value);
+    expect(mode("rgb")[0]).toBe("RGB");
+    expect(mode("cmyk")[0]).toBe("CMYK");
+    // A palette's depth is its index's: one per pixel, not per channel.
+    expect(mode("indexed")).toEqual(["Indexed", "1 bit per pixel"]);
   });
 
   it("says Unknown for both without a pixel format, or the stand-in it is given while one is read", () => {

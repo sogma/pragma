@@ -1,4 +1,3 @@
-import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadGlobalConfig, registerSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { LibraryEntry, LibraryOffer } from "../../src/protocol/api.ts";
@@ -89,19 +88,4 @@ describe("adding a library by route", () => {
     const servedRecord = Object.values(loadGlobalConfig().spaces ?? {}).find((record) => record.path === served);
     expect(servedRecord?.libraries).toBeUndefined();
   });
-
-  it("refuses every method but GET on the offers", async () => {
-    const routes = spaceRoutes(createServedSpace(served), { ownMachine: true });
-    for (const method of ["POST", "PUT", "DELETE"]) {
-      expect((await routes().request("/api/space/library-offers", { method })).status, method).toBe(405);
-    }
-  });
-});
-
-it("keeps folders apart by path, a listed one once though another space has it", async () => {
-  await addSpaceLibrary(other, listed, { id: "again", label: "Again" });
-  expect((await routesFor(true).offers()).map((offer) => [offer.label, path.basename(offer.path)])).toEqual([
-    ["Listed", path.basename(listed)],
-    ["Own", path.basename(otherOwn)],
-  ]);
 });

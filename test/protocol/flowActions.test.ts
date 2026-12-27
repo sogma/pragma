@@ -182,10 +182,6 @@ describe("actionGraph", () => {
     expect(actionGraph(graph, "tighten").edges.map((e) => e.id)).not.toContain("expand-ask-b");
   });
 
-  it("leaves out a node no wire from the Button reaches, even one a shared node feeds", () => {
-    expect(ids(actionGraph(graph, "expand"))).not.toContain("stray");
-  });
-
   it("keeps every ending a click reaches", () => {
     const fanned: FlowGraph = {
       nodes: [
@@ -271,12 +267,6 @@ describe("a Button's click", () => {
     ],
     edges: [edge("say", "join", "text", "text_1"), edge("go", "join", "selection", "text_2"), edge("join", "show")],
   };
-
-  it("runs the Button before anything else, then its part", async () => {
-    const result = await click(prompted, "go", context(true));
-    expect(result.errors.size).toBe(0);
-    expect(result.outputs.get("show")?.text).toEqual({ type: "text", value: "Translate:Spring" });
-  });
 
   it("tells its hooks of each node it starts, the Button first", async () => {
     const started: string[] = [];

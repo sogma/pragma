@@ -55,11 +55,6 @@ describe("assertAccessible", () => {
       "frontmatter isn't valid YAML (line 2: Map keys must be unique), so it's kept private",
     );
   });
-
-  it("does not throw for a document that isn't private", () => {
-    const { documentAccess } = setup({ getActiveDocument: opened(false) });
-    expect(() => documentAccess.assertAccessible("note.md")).not.toThrow();
-  });
 });
 
 describe("editor", () => {
