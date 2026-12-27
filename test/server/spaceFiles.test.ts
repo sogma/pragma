@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import {
+  findNameCollision,
   moveFromTrash,
   readRasterImage,
   readRasterImageWithin,
@@ -22,6 +24,27 @@ let space: string;
 
 beforeEach(() => {
   space = tempDir("pragma-space-files-");
+});
+
+describe("a name another entry holds", () => {
+  it("is free to the entry being renamed, in another case too", () => {
+    writeFileSync(path.join(space, "Beta.md"), "");
+    expect(findNameCollision(space, "beta.md")).toBe("Beta.md");
+    expect(findNameCollision(space, "beta.md", path.join(space, "Beta.md"))).toBeUndefined();
+  });
+
+  // Two Windows file numbers can round to one JavaScript number, and taking
+  // them for one file would let the rename replace the other.
+  it("is taken by a different file whose number reads the same", () => {
+    for (const name of ["Beta.md", "note.md"]) writeFileSync(path.join(space, name), name);
+    const stats = lstatSync(space);
+    const numbers = vi.spyOn(contentFiles, "lstatSync").mockReturnValue(stats);
+    try {
+      expect(findNameCollision(space, "Note.md", path.join(space, "Beta.md"))).toBe("note.md");
+    } finally {
+      numbers.mockRestore();
+    }
+  });
 });
 
 it("reserves the whole batch behind earlier saves and ahead of later saves, even across a failure", async () => {

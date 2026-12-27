@@ -45,12 +45,17 @@ import { walkSpace } from "./spaceWalk.ts";
  * case-sensitive filesystem `Foo.md` and `foo.md` are two real files, and a
  * caller that concluded otherwise would overwrite one of them.
  *
+ * Equal numbers aren't enough: Windows file numbers outgrow a JavaScript
+ * number, so two files can round to one. The disk must also name both paths
+ * the same.
+ *
  * A filesystem reporting no inode number answers "different", so a caller
  * that can't tell refuses rather than overwrites. */
 function isSameEntry(a: string, b: string): boolean {
   const left = contentFiles.lstatSync(a);
   const right = contentFiles.lstatSync(b);
-  return left.ino !== 0 && left.ino === right.ino && left.dev === right.dev;
+  const numbered = left.ino !== 0 && left.ino === right.ino && left.dev === right.dev;
+  return numbered && pathOnDisk(a) === pathOnDisk(b);
 }
 
 /** The entry already in `dir` that stops `name` from being written there, or
