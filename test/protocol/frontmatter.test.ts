@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   composeFrontmatter,
   documentBody,
@@ -252,6 +252,14 @@ describe("readFrontmatter", () => {
   it("reads a block that parses, and a document with none, with no error", () => {
     expect(readFrontmatter("---\nstatus: draft\n---\n\nText")).toEqual({ data: { status: "draft" }, body: "Text" });
     expect(readFrontmatter("Text")).toEqual({ data: {}, body: "Text" });
+  });
+
+  it("reads a template's unfilled title without a warning in the terminal", () => {
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    onTestFinished(() => warned.mockRestore());
+    const { data, error } = readFrontmatter("---\ntitle: {{$title}}\nstatus: draft\n---\n");
+    expect([data.status, error]).toEqual(["draft", undefined]);
+    expect(warned).not.toHaveBeenCalled();
   });
 });
 

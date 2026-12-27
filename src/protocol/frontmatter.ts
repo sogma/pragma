@@ -27,11 +27,17 @@ export function readFrontmatter(content: string): ParsedFrontmatter & { error?: 
   return { ...readFrontmatterYaml(split.yaml), body: split.body };
 }
 
+// The parser also prints warnings about text it can read, an unfilled
+// `title: {{$title}}` among them. An error still throws.
+function readYaml(yaml: string): unknown {
+  return parse(yaml, { logLevel: "error" });
+}
+
 /** The properties a block's YAML holds: its top-level map, or `{}` for a
  * block holding none — empty, comments only, a list or a lone value. Throws
  * when the YAML doesn't parse. */
 export function parseFrontmatterYaml(yaml: string): Record<string, unknown> {
-  const parsed: unknown = parse(yaml);
+  const parsed = readYaml(yaml);
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
 }
 
@@ -45,7 +51,7 @@ export function propertiesYaml(properties: Record<string, unknown>): string {
  * them, a parse error included. */
 export function pastedProperties(text: string): Record<string, unknown> | undefined {
   try {
-    const parsed: unknown = parse(text);
+    const parsed = readYaml(text);
     const isMap = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
     return isMap && Object.keys(parsed).length > 0 ? (parsed as Record<string, unknown>) : undefined;
   } catch {
