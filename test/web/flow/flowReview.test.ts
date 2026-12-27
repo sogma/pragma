@@ -9,6 +9,7 @@ import { createFlowElements } from "../../../web/flow/flowElements.ts";
 import { createFlowReview, linesOf } from "../../../web/flow/flowReview.ts";
 import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -74,6 +75,10 @@ function setup(live: FlowGraph = base) {
     showRuns: vi.fn(),
     spent: vi.fn(),
     documentWritten: vi.fn(),
+    // The cards refresh a moment after an edit. In a slow run that is still
+    // mid-test, and it asks for these.
+    fileWork: fakeFileWork(),
+    flushSave: vi.fn(async () => false),
   } as unknown as Parameters<typeof createFlowView>[1]);
   onTestFinished(() => {
     view.clear();

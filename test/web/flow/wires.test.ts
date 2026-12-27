@@ -7,6 +7,7 @@ import type { FlowFileResponse } from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
 import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -33,6 +34,10 @@ function setup(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[], locked?: Do
     onRendered: vi.fn(),
     onSelectedNodeChange: vi.fn(),
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
+    // The cards refresh a moment after an edit. In a slow run that is still
+    // mid-test, and it asks for these.
+    fileWork: fakeFileWork(),
+    flushSave: vi.fn(async () => false),
   } as unknown as Parameters<typeof createFlowView>[1]);
   const file: FlowFileResponse = {
     kind: "flow",

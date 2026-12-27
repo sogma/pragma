@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { MockVideoModelV4 } from "ai/test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ImageCheck } from "../../src/protocol/imageGeneration.ts";
 import type { VideoJob, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
 import { checkPause, createJobRunner, type JobRunner, type JobRunnerDeps } from "../../src/server/jobRunner.ts";
@@ -418,6 +418,8 @@ describe("createJobRunner for a thread's image", () => {
   });
 
   it("resumes a Flow image at the space root and skips a chat image with the same empty folder", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warning.mockRestore());
     const dir = tempDir("pragma-jobs-");
     store = createFileJobStore(dir);
     const { thread: chat, ...fields } = threadImageJob("fox");
@@ -429,6 +431,7 @@ describe("createJobRunner for a thread's image", () => {
     await runner.resume();
     await vi.waitFor(async () => expect((await store.get("flow"))?.stage).toBe("saved"));
     expect(check).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("cannot resume"));
     expect(keptInThread).toEqual([]);
     expect(readdirSync(space).sort()).toEqual([`_${"c".repeat(12)}_0001.png`, "clips"]);
   });

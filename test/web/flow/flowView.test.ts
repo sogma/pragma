@@ -18,6 +18,7 @@ import { freshNode } from "../../../web/flow/newNodes.ts";
 import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
+import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 import { fakeFileWork } from "../support/fakeFileWork.ts";
 
@@ -54,6 +55,7 @@ vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
 });
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+polyfillRangeRects();
 // jsdom lays nothing out, so there is no resize to observe.
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -670,7 +672,10 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
     onRunsChange: vi.fn(),
     showRuns: vi.fn(),
     modelConsole: { logLlmCall: vi.fn(), logEntry: vi.fn() },
+    // The cards refresh a moment after an edit. In a slow run that is still
+    // mid-test, and it asks for these.
     fileWork: fakeFileWork(),
+    flushSave: vi.fn(async () => false),
     spent: vi.fn(),
     documentWritten: vi.fn(),
   } as unknown as Parameters<typeof createFlowView>[1]);

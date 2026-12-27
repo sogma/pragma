@@ -17,6 +17,7 @@ export default defineConfig({
       "test/web/**/*.test.ts",
     ],
     environment: "node",
+    setupFiles: ["test/support/setup.ts"],
     // Vitest blanks every stylesheet it isn't told to process, a `?raw`
     // import's text included; the PDF frame's page takes this one as text.
     css: { include: [/styles\/scrollbars\.css/] },

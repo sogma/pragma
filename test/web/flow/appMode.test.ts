@@ -200,11 +200,6 @@ describe("appMode", () => {
   });
 
   it("shows a Generate Video node's exposed path as its clip, with Generate for a new take", () => {
-    // jsdom plays no media.
-    const media = [
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {}),
-    ];
     const generated = node("generateVideo", {}, ["path"]);
     const { appMode, elements } = setup([generated]);
     appMode.setActive(true);
@@ -239,7 +234,6 @@ describe("appMode", () => {
     });
     expect(value.querySelector(".inline-error-message")?.textContent).toBe("No video model.");
     expect(value.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
-    for (const spy of media) spy.mockRestore();
   });
 
   // The picture shown is the run's copy; the preview reads the file it was saved as.
@@ -475,11 +469,6 @@ describe("appMode", () => {
   // Text another app drops reads as a path too, but nobody picked it from what
   // Pragma shows: only Pragma's own drag skips the prompt, as on the card.
   it("an exposed video picker takes a dropped clip as consent only when Pragma's own drag brought it", async () => {
-    // jsdom plays no media.
-    const media = [
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {}),
-    ];
     const ensureCapability = vi.fn(async () => true);
     const loadVideo = node("loadVideo", {}, ["videoPath"]);
     const { appMode, elements } = setup([loadVideo], { ensureCapability });
@@ -491,7 +480,6 @@ describe("appMode", () => {
     expect(loadVideo.config.videoPath).toBe("clips/take.mp4");
     drop(zone, "clips/take.mp4");
     await vi.waitFor(() => expect(ensureCapability).toHaveBeenLastCalledWith(asked, true));
-    for (const spy of media) spy.mockRestore();
   });
 
   // The chip and its states are the card's: a stored image whose file is gone
@@ -525,11 +513,6 @@ describe("appMode", () => {
   // A Clear draws the card again; here it draws the picker again, in its
   // place, and the card still remounts on leaving.
   it("an exposed video picker's Clear draws the picker again in its place", () => {
-    // jsdom plays no media.
-    const media = [
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {}),
-    ];
     const loadVideo = node("loadVideo", { videoPath: "clips/take.mp4" }, ["videoPath"]);
     const { appMode, elements, deps } = setup([loadVideo]);
     appMode.setActive(true);
@@ -546,7 +529,6 @@ describe("appMode", () => {
     expect(redrawn.textContent).toBe("Drag a clip from your space here");
     appMode.setActive(false);
     expect(deps.remountNodes).toHaveBeenCalledWith(["loadVideo-1"]);
-    for (const spy of media) spy.mockRestore();
   });
 
   it("shows no card for an unregistered node type or for a node none of whose exposed fields builds", () => {

@@ -1630,11 +1630,6 @@ describe("an Applet node's card", () => {
   });
 
   it("a Generate Video card takes a results folder, picks video models, and plays its last clip", () => {
-    // jsdom plays no media.
-    const media = [
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {}),
-    ];
     const { cards, deps, modelFields, opened } = setup();
     const flowNode = node("generateVideo", { outputFolderPath: "clips" });
     const el = cards.build(flowNode);
@@ -1663,9 +1658,10 @@ describe("an Applet node's card", () => {
     expect(frame.querySelector(".video-guides")).toBeNull();
     expect(el.querySelector(".flow-node-report")?.textContent).toBe("Quoted 2.4 credits.");
     // A click on the picture previews the file, the card's copy paused.
-    media[1].mockClear();
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause");
     frame.querySelector("video")?.click();
-    expect(media[1]).toHaveBeenCalledTimes(1);
+    expect(pause).toHaveBeenCalledTimes(1);
+    pause.mockRestore();
     expect(deps.previewResult).toHaveBeenCalledWith("clips/steam-0123456789ab.mp4");
     // Its ⋮ opens the menu the preview's does, ways to open the file
     // included, less Looks and Guides: the card shows neither.
@@ -1684,7 +1680,6 @@ describe("an Applet node's card", () => {
     expect(frame.hidden).toBe(true);
     expect(frame.querySelector("video")?.hasAttribute("src")).toBe(false);
     expect(frame.querySelector(".video-player")).toBeNull();
-    for (const spy of media) spy.mockRestore();
   });
 });
 
@@ -3560,16 +3555,7 @@ describe("a node's color", () => {
     contextMenuOn(el.querySelector(".flow-node-title") as Element);
     ((deps.menus.openNodeMenu as ReturnType<typeof vi.fn>).mock.calls[0][4] as () => void)();
   };
-  // jsdom plays no media, and a Load Video card holds a player.
-  let media: { mockRestore(): void }[] = [];
-  beforeEach(() => {
-    media = [
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {}),
-    ];
-  });
   afterEach(() => {
-    for (const spy of media) spy.mockRestore();
     document.body.replaceChildren();
   });
 
