@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { networkInterfaces, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 
 const net = readlinkSync("/proc/self/ns/net");
 const [, , prefix, phase, base, parentNet, variant] = process.argv;
@@ -35,6 +35,11 @@ export function checkTrialConsent(cli: "claude" | "codex", prefix: string, profi
 // Isolate the host too. A transport mistake in the real launcher must
 // never give this exercise a route to a provider.
 function exercise(prefix: string, cli: "claude" | "codex", variant: string) {
+  // npm run puts its own command folders first. An agent's command there can
+  // be a wrapper script, which the sandbox has nothing to run with.
+  const path = process.env.PATH?.split(delimiter)
+    .filter((dir) => !dir.endsWith("/node_modules/.bin"))
+    .join(delimiter);
   const base = mkdtempSync(join(tmpdir(), "pragma-acp-"));
   try {
     mkdirSync(join(base, "space"));
@@ -67,7 +72,7 @@ function exercise(prefix: string, cli: "claude" | "codex", variant: string) {
         {
           stdio: "inherit",
           env: {
-            PATH: process.env.PATH,
+            PATH: path,
             HOME: join(base, "home"),
             PRAGMA_CONFIG_DIR: join(base, "config"),
             [cli === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"]: "host-only-test-key",
