@@ -3821,6 +3821,60 @@ test("draws stacked Films and a LUT file as their PNG, whichever copy a picture 
   await expect.poll(async () => far(await seen(), changed)).toEqual([]);
 });
 
+test("draws images with their own Film whole under a LUT file and under a Film, away from the canvas's corner", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const width = 256;
+  const height = 192;
+  const side = { width: 90, height: 70 };
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", side.width, side.height));
+  await put(root, `${folder}/dark.png`, await solid("#303030", width, height));
+  await put(
+    root,
+    `${folder}/swap.cube`,
+    cube(([r, g, b]) => [b, r, g]),
+  );
+  const film = { filter: "film", film: { ...DEFAULT_FILM, grainOff: true } } as const;
+  const own = { src: "warm.png", ...side, opacity: 1, adjustments: [film] };
+  const places = [
+    { x: 20, y: 15 },
+    { x: 150, y: 100 },
+  ];
+  const mask = { src: "warm.png", ...places[1], ...side };
+  const above = { lut: { filter: "lut", lut: "swap.cube" }, film } as const;
+  // Near each image's first corner, and near its last.
+  const points = places.flatMap(({ x, y }) =>
+    [0.15, 0.85].map((at) => [(x + side.width * at) / width, (y + side.height * at) / height] as const),
+  );
+  const far = (colors: readonly Rgb[], png: readonly Rgb[]) =>
+    colors.filter((color, index) => color.some((channel, at) => Math.abs(channel - png[index][at]) > 4));
+  await page.goto("/");
+  await noteTabs(page);
+  for (const [name, look] of Object.entries(above)) {
+    const layers: CanvasLayer[] = [
+      { kind: "adjustment", name: "Above", opacity: 1, ...look },
+      { name: "Masked", ...own, ...places[1], mask },
+      { name: "Plain", ...own, ...places[0] },
+      { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
+    ];
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
+    const png = await asPng(request, canvasPath, points);
+    await openCanvas(page, canvasPath);
+    const box = page.locator(".editor-canvas .canvas-box");
+    await expect
+      .poll(async () => far(await sample(await box.screenshot(), points), png), {
+        message: `under a ${name}`,
+        timeout: 10_000,
+      })
+      .toEqual([]);
+  }
+});
+
 test("shows each emulsion pointed at in turn, on a Film under another and on the one above", async ({
   page,
   request,

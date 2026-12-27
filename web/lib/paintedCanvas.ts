@@ -159,10 +159,10 @@ export function copyPaintings(from: Element, clone: Element): void {
       copy.width = Math.max(1, Math.round(canvas.width * scale));
       copy.height = Math.max(1, Math.round(canvas.height * scale));
       copy.getContext("2d")?.drawImage(canvas, 0, 0, copy.width, copy.height);
-      // A canvas drawn inside another one loses its place in the page unless
-      // it is placed by a transform.
-      if (!copy.style.left && !copy.style.top) return;
-      copy.style.transform = `translate(${copy.style.left}, ${copy.style.top})`;
+      // A canvas drawn inside another one is cropped by its distance from the
+      // corner, its layer's place included, unless it has a transform. So one
+      // at its layer's own corner takes one too.
+      copy.style.transform = `translate(${copy.style.left || 0}, ${copy.style.top || 0})`;
       copy.style.left = copy.style.top = "0";
     });
 }
