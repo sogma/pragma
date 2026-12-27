@@ -1,13 +1,11 @@
 {
-  // Typechecks the vitest suites — vitest itself only strips types, so a
-  // test can name a module or a shape that no longer exists and still pass.
-  // Extends the web config for the jsdom suites (DOM lib) and adds node
-  // types for the server and contract ones. Playwright's e2e folder has its
-  // own setup and stays out.
+  // Typechecks the vitest and Playwright suites: both runners only strip
+  // types, so a test can name a module or a shape that no longer exists and
+  // still pass. Extends the web config for the jsdom suites (DOM lib) and adds
+  // node types for the server, contract and e2e ones.
   "extends": "../web/tsconfig.json",
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["."],
-  "exclude": ["e2e"]
+  "include": ["."]
 }

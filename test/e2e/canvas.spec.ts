@@ -80,7 +80,7 @@ async function made(request: APIRequestContext) {
   await put(root, `${folder}/projects/AGENTS.md`, '---\npragma: ""\n---\n');
   await put(root, `${folder}/art/side.jpg`, await sideways());
   await put(root, `${folder}/art/dot.png`, await solid("#00ff00", 10, 10));
-  const layers: Omit<CanvasLayer, "key">[] = [
+  const layers: CanvasLayer[] = [
     { name: "Dot", src: `/${folder}/art/dot.png`, x: 5, y: 8, opacity: 0.5 },
     { name: "Side", src: `/${folder}/art/side.jpg`, x: 0, y: 0, opacity: 1 },
   ];
@@ -1751,15 +1751,14 @@ test("fills the canvas from + › Solid color, clear parts too, alike in the edi
 test("reads only the selected layer with the Magic wand, whatever lies over it", async ({ page, request }) => {
   const { root, folder } = await made(request);
   const canvasPath = `${folder}/projects/layers.canvas.html`;
-  const shape = { kind: "shape", opacity: 1 } as const;
+  const shape = { kind: "shape", shape: "rectangle", opacity: 1 } as const;
   const layers: CanvasLayer[] = [
     { kind: "adjustment", name: "Grade", filter: "invert", amount: 100, opacity: 1 },
     // Over half of the dot, and faint enough to show it.
-    { ...shape, name: "Shade", shape: "rectangle", x: 200, y: 0, width: 200, height: 300, color: "#2040a0" },
+    { ...shape, name: "Shade", x: 200, y: 0, width: 200, height: 300, color: "#2040a0" },
     {
       ...shape,
       name: "Dot",
-      shape: "rectangle",
       x: 150,
       y: 100,
       width: 100,
@@ -1767,7 +1766,7 @@ test("reads only the selected layer with the Magic wand, whatever lies over it",
       color: "#d02020",
       opacity: 0.3,
     },
-    { ...shape, name: "Paper", shape: "rectangle", x: 0, y: 0, width: 400, height: 300, color: "#f0f0e8" },
+    { ...shape, name: "Paper", x: 0, y: 0, width: 400, height: 300, color: "#f0f0e8" },
   ];
   await put(root, canvasPath, newCanvasHtml({ width: 400, height: 300, layers }, canvasPath));
   await page.goto("/");
@@ -3735,15 +3734,19 @@ test("draws stacked Films and a LUT file as their PNG, whichever copy a picture 
     `${folder}/swap.cube`,
     cube(([r, g, b]) => [b, r, g]),
   );
-  const look = { kind: "adjustment", opacity: 1 } as const;
-  const film = { ...look, filter: "film", film: { ...DEFAULT_FILM, grainOff: true } } as const;
+  const film = {
+    kind: "adjustment",
+    filter: "film",
+    film: { ...DEFAULT_FILM, grainOff: true },
+    opacity: 1,
+  } as const;
   // The mask leaves the second Film its lower half.
   const mask = { src: "half.png", x: 0, y: height / 2, width, height: height / 2 };
   for (const [name, picture] of Object.entries(pictures)) {
     await put(root, `${folder}/${name}.png`, picture);
     const layers: CanvasLayer[] = [
       { ...film, name: "Top" },
-      { ...look, name: "Swap", filter: "lut", lut: "swap.cube" },
+      { kind: "adjustment", name: "Swap", filter: "lut", lut: "swap.cube", opacity: 1 },
       { ...film, name: "Masked", mask },
       { ...film, name: "Low" },
       { name: "Scene", src: `${name}.png`, x: 0, y: 0, opacity: 1 },
