@@ -82,8 +82,8 @@
   --icon-sandbox: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M1 9.94L11.53 15.14L11.53 20.12L1 14.12ZM23 9.94L12.47 15.14L12.47 20.12L23 14.12ZM11.81 6.54L11.81 8.46L4.85 11.16L2.32 9.94ZM12.19 6.54L12.19 8.46L19.15 11.16L21.68 9.94Z'/%3E%3C/svg%3E");
   /* The Space rail button draws this mark inline. */
   --icon-space: url("/styles/space-icon.svg");
-  /* A PDF is drawn as a page of text, the same glyph a Flow's Note node uses. */
-  --icon-pdf: var(--icon-file-text);
+  /* Drawn for Pragma, never the format's familiar logo: that is a trademark. */
+  --icon-pdf: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10V4a2 2 0 0 1 2-2h8l6 6v2'/%3E%3Cpath d='M14 2v6h6'/%3E%3Cpath d='M2.5 21.5V14H5.26A2.1 2.1 0 0 1 5.26 18.2H2.5'/%3E%3Cpath d='M9.8 14V21.5H11.4A3 3.75 0 0 0 11.4 14Z'/%3E%3Cpath d='M17.4 21.5V14H21.6'/%3E%3Cpath d='M17.4 17.75H20.8'/%3E%3C/svg%3E");
 
   --icon-angle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 19H4l11-13'/%3E%3Cpath d='M11 19a7 7 0 0 0-2.48-5.34'/%3E%3C/svg%3E");
   --icon-arrow-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 12H5'/%3E%3Cpath d='m12 19-7-7 7-7'/%3E%3C/svg%3E");
