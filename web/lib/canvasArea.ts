@@ -120,9 +120,8 @@ const CLOSE = 8;
 const STEP = 1.5;
 // A line whose path takes more characters than this moves in steps.
 const LONG_LINE = 100_000;
-// The sign sits inside a large brush ring, otherwise clear of the pointer's cross.
+// The sign sits clear of the pointer's cross.
 const SIGN = { add: "M6 2v8M2 6h8", subtract: "M2 6h8", x: 9, y: 8 };
-const IN_RING = { x: -6, y: -6 };
 
 export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   const element = document.createElementNS(SVG, "svg");
@@ -275,17 +274,16 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
   }
 
   // Beside the pointer, while what is pressed would join or take away. The
-  // wand's own line says it once it is pressed.
+  // wand's own line says it once it is pressed, and the Selection brush's ring
+  // carries its own sign.
   function placeSign(): void {
-    const mode = drawing?.tool === "wand" ? "new" : joins();
+    const mode = drawing?.tool === "wand" || deps.brush() ? "new" : joins();
     for (const sign of signs) sign.style.display = mode === "new" ? "none" : "";
     if (mode === "new") return;
     const { x, y } = deps.toStage(deps.toCanvas(pointer.x, pointer.y));
-    const brush = deps.brush();
-    const offset = brush && brush.size * deps.zoom() >= 20 ? IN_RING : SIGN;
     for (const sign of signs) {
       sign.setAttribute("d", SIGN[mode]);
-      sign.setAttribute("transform", `translate(${x + offset.x} ${y + offset.y})`);
+      sign.setAttribute("transform", `translate(${x + SIGN.x} ${y + SIGN.y})`);
     }
   }
 

@@ -15,19 +15,54 @@
   cursor: none;
 }
 
-/* The brush's size under the pointer. A dark line in a light one, in every
-   theme: the pair shows on any picture. */
+/* The brush's size under the pointer, and the Selection brush's + or −: one
+   line, black over a light part of the picture and white over a dark one.
+
+   The circle and the sign sit side by side in a plain box. Inside an element
+   with a filter, a mask or an opacity, a backdrop filter reads that element
+   and not the picture. */
 .canvas-brush-ring {
   position: absolute;
   inset: 0 auto auto 0;
-  border: 1px solid var(--canvas-mark-ink);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--canvas-mark-shade);
   pointer-events: none;
 }
 
-.canvas-brush-ring[hidden] {
+/* Less contrast leaves the line gray, and lost, over a middle tone. */
+.canvas-brush-ring > * {
+  position: absolute;
+  opacity: 0.7;
+  backdrop-filter: blur(5px) grayscale(1) invert(1) contrast(1000);
+}
+
+.canvas-brush-circle {
+  inset: 0;
+  border-radius: 50%;
+  mask: radial-gradient(
+    circle closest-side,
+    transparent calc(100% - 2px),
+    black calc(100% - 1.5px) calc(100% - 0.5px),
+    transparent
+  );
+}
+
+.canvas-brush-sign {
+  --bar: linear-gradient(black, black);
   display: none;
+  top: 0;
+  left: 0;
+  width: calc(var(--line) + 2 * var(--arm));
+  height: calc(var(--line) + 2 * var(--arm));
+  mask:
+    var(--bar) 0 var(--arm) / 100% var(--line) no-repeat,
+    var(--bar) var(--arm) 0 / var(--line) 100% no-repeat;
+}
+
+.canvas-stage[data-tool="selectionBrush"] .canvas-brush-sign {
+  display: block;
+}
+
+.canvas-stage.is-subtracting .canvas-brush-sign {
+  mask: var(--bar) 0 var(--arm) / 100% var(--line) no-repeat;
 }
 
 /* The brush tools share the section above the layer's settings. */
@@ -85,26 +120,17 @@
   flex-basis: 98px;
 }
 
-.canvas-stage[data-tool="selectionBrush"] > :is(.canvas-brush-ring, .canvas-area),
-.canvas-selection-brush {
-  --canvas-mark-ink: var(--canvas-mask-tint);
-}
-
-.canvas-stage[data-tool="selectionBrush"].is-subtracting > :is(.canvas-brush-ring, .canvas-area),
-.canvas-selection-brush.is-subtracting {
-  --canvas-mark-ink: var(--canvas-selection-subtract);
-}
-
+/* As the selection is painted on the canvas. */
 .canvas-selection-brush .canvas-brush-stroke {
-  color: var(--canvas-mark-ink);
+  color: var(--canvas-mask-tint);
 }
 
 .canvas-selection-add {
-  --segmented-icon: var(--icon-plus);
+  --segmented-icon: var(--icon-brush);
 }
 
 .canvas-selection-subtract {
-  --segmented-icon: var(--icon-minus);
+  --segmented-icon: var(--icon-eraser);
 }
 
 .canvas-brush-pressure,

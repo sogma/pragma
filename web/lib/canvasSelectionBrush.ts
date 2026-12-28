@@ -18,6 +18,8 @@ export function createSelectionBrushPanel(
   mode.setCompact(true);
 
   let tried: SelectionBrushSettings | undefined;
+  // The mode picked, or the one a held key gives.
+  let active = setting.get().mode;
   function attempt(value?: SelectionBrushSettings): void {
     tried = value;
     controls.drawStroke();
@@ -26,7 +28,7 @@ export function createSelectionBrushPanel(
 
   const controls = createBrushControls(
     mode.element,
-    () => tried ?? setting.get(),
+    () => ({ ...(tried ?? setting.get()), cuts: active === "subtract" }),
     (name) => ({
       ...(name === "opacity" && { label: "Overlay opacity" }),
       reset: SELECTION_BRUSH_DEFAULTS[name],
@@ -42,16 +44,15 @@ export function createSelectionBrushPanel(
   const off = setting.subscribe((value) => {
     tried = undefined;
     mode.select(value.mode);
-    controls.element.classList.toggle("is-subtracting", value.mode === "subtract");
+    active = value.mode;
     controls.show();
     preview?.(undefined);
   });
   return {
     element: controls.element,
-    showMode(active: SelectionBrushSettings["mode"]) {
-      const subtract = active === "subtract";
-      if (controls.element.classList.contains("is-subtracting") === subtract) return;
-      controls.element.classList.toggle("is-subtracting", subtract);
+    showMode(next: SelectionBrushSettings["mode"]) {
+      if (next === active) return;
+      active = next;
       controls.drawStroke();
     },
     dispose() {

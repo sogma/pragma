@@ -49,7 +49,10 @@ const fields = {
 };
 
 type BrushField = keyof typeof fields;
-type BrushLook = Pick<BrushSettings, BrushField> & Partial<Pick<BrushSettings, "color" | "pressure">>;
+interface BrushLook extends Pick<BrushSettings, BrushField>, Partial<Pick<BrushSettings, "color" | "pressure">> {
+  /** The stroke clears a filled box instead of painting an empty one. */
+  cuts?: boolean;
+}
 type BrushActions = Pick<NumberBoxOptions, "preview" | "change" | "cancel" | "reset"> & { label?: string };
 
 function createBrushBox(name: BrushField, actions: BrushActions) {
@@ -93,13 +96,13 @@ export function createBrushControls(
     if (!context) return;
     stroke.width = width;
     stroke.height = height;
-    const { size, hardness, opacity, color, pressure } = settings();
+    const { size, hardness, opacity, color, pressure, cuts } = settings();
     const { color: text, backgroundColor } = getComputedStyle(stroke);
     const own = color && hexChannels(color);
     const paint = beginStroke(EMPTY_IMAGE, {
       erase: false,
       color: !own || near(own, channels(backgroundColor)) ? channels(text) : own,
-      opacity: opacity / 100,
+      opacity: cuts ? 1 : opacity / 100,
       hardness: hardness / 100,
       pitch: { x: 1, y: 1 },
       bounds: { left: 0, top: 0, right: width, bottom: height },
@@ -124,6 +127,12 @@ export function createBrushControls(
     const shown = context.createImageData(width, height);
     shown.data.set(new Uint8ClampedArray(readPixels(image, { left: 0, top: 0, right: width, bottom: height }).buffer));
     context.putImageData(shown, 0, 0);
+    if (!cuts) return;
+    // Colors only what the stroke left clear.
+    context.globalCompositeOperation = "source-out";
+    context.globalAlpha = opacity / 100;
+    context.fillStyle = text;
+    context.fillRect(0, 0, width, height);
   }
 
   const resizes = new ResizeObserver(drawStroke);
@@ -227,24 +236,43 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
 
 // Below this many screen pixels across, a ring hides under the pointer.
 const LEAST_RING = 6;
+// A narrower ring has no room for the sign, which sits beside the pointer.
+const SIGN_ROOM = 20;
 
 export interface BrushRing {
   element: HTMLElement;
-  /** Whether a brush this wide, in screen pixels, has a ring. */
-  place(at: { x: number; y: number } | undefined, across: number): boolean;
+  /** Puts it round the pointer on a stage whose frame is given. Says whether
+   * a brush this wide, in screen pixels, has a ring. */
+  place(pointer: { x: number; y: number } | undefined, stage: DOMRect, across: number): boolean;
 }
 
 export function createBrushRing(): BrushRing {
   const element = el("div", "canvas-brush-ring");
+  const circle = el("span", "canvas-brush-circle");
+  const sign = el("span", "canvas-brush-sign");
+  element.append(circle, sign);
   element.hidden = true;
   return {
     element,
-    place(at, across) {
+    place(pointer, stage, across) {
       const shown = across >= LEAST_RING;
-      element.hidden = !shown || !at;
-      if (at && shown) {
-        element.style.width = element.style.height = `${across}px`;
-        element.style.transform = `translate(${at.x - across / 2}px, ${at.y - across / 2}px)`;
+      element.hidden = !across || !pointer;
+      circle.hidden = !shown;
+      if (pointer && across) {
+        // Everything here is whole screen pixels. Between two, the circle's
+        // line pales on one side and the sign's arms come out uneven.
+        const sharp = window.devicePixelRatio || 1;
+        const whole = (value: number) => Math.round(value * sharp) / sharp;
+        const radius = whole(across / 2);
+        const [x, y] = [whole(pointer.x - stage.left) - radius, whole(pointer.y - stage.top) - radius];
+        element.style.width = element.style.height = `${radius * 2}px`;
+        element.style.transform = `translate(${x}px, ${y}px)`;
+        const [line, arm] = [whole(1.5), whole(3.25)];
+        sign.style.setProperty("--line", `${line}px`);
+        sign.style.setProperty("--arm", `${arm}px`);
+        const inside = -whole(line / 2 + arm);
+        const [right, down] = across < SIGN_ROOM ? [whole(11), whole(10)] : [inside, inside];
+        sign.style.transform = `translate(${radius + right}px, ${radius + down}px)`;
       }
       return shown;
     },

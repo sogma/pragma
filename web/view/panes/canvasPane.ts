@@ -3295,9 +3295,7 @@ export function createCanvasPane(
     if (tool === "selectionBrush") size = selectionBrush().size;
     else if (isPaintTool(tool) && canEdit()) size = brushOf(tool).get().size;
     const across = loading.active() ? 0 : size * view.zoom;
-    const frame = stage.getBoundingClientRect();
-    const at = pointer && { x: pointer.x - frame.left, y: pointer.y - frame.top };
-    stage.classList.toggle("has-ring", ring.place(at, across));
+    stage.classList.toggle("has-ring", ring.place(pointer, stage.getBoundingClientRect(), across));
   }
 
   // Whether the brush can change the layer's own image: one the canvas owns,

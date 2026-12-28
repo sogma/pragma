@@ -575,6 +575,11 @@ describe("one selection, joined by keys", () => {
       "Click to take away from the selection",
     ]);
     expect(sign()).toEqual(["M2 6h8", "translate(69 58)"]);
+    // The Selection brush's ring carries its own.
+    waits.tool = "selectionBrush";
+    move(60, 50, ALT);
+    expect(sign()).toBeUndefined();
+    waits.tool = "wand";
     move(60, 50);
     expect(sign()).toBeUndefined();
     expect(area.hint("Alt")).toBeUndefined();

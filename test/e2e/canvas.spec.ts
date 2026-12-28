@@ -2021,7 +2021,6 @@ test("fades a Selection brush stroke in the overlay, the Content-Aware Fill patc
   const hardness = brush.getByRole("textbox", { name: "Hardness" });
   const stroke = brush.locator(".canvas-brush-stroke");
   const pink: Rgb = [255, 42, 85];
-  const cyan: Rgb = [0, 184, 217];
   const ink = () =>
     stroke.evaluate((canvas: HTMLCanvasElement) => {
       const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -2062,26 +2061,44 @@ test("fades a Selection brush stroke in the overlay, the Content-Aware Fill patc
   expectNear(await tint(), tinted, "the selection");
 
   const ring = stage.locator(".canvas-brush-ring");
-  const accent = async (color: Rgb) => {
-    await expect(ring).toHaveCSS("border-color", `rgb(${color.join(", ")})`);
-    expectNear([(await ink()).color], [color], "the brush preview");
+  // How strong the preview's color is in its corner, and where its stroke starts.
+  const preview = () =>
+    stroke.evaluate((canvas: HTMLCanvasElement) => {
+      const alpha = (x: number, y: number) => canvas.getContext("2d")?.getImageData(x, y, 1, 1).data[3] ?? -1;
+      return [alpha(2, canvas.height - 3), alpha(30, canvas.height / 2)].map((value) => Math.round(value / 115));
+    });
+  // The pointer's sign: its middle, its upright bar and a place clear of both.
+  const pointed = [at.x + (3 * at.width) / 4, at.y + at.height / 2].map(Math.round);
+  const clip = { x: pointed[0] - 10, y: pointed[1] - 10, width: 20, height: 20 };
+  const sign = async () =>
+    sample(await page.screenshot({ clip }), [
+      [0.47, 0.47],
+      [0.47, 0.37],
+      [0.7, 0.3],
+    ]);
+  const light: Rgb = [213, 184, 232];
+  const shows = async (mode: "add" | "subtract") => {
+    const adds = mode === "add";
+    await expect.poll(preview).toEqual(adds ? [0, 1] : [1, 0]);
+    expectNear([(await ink()).color], [pink], "the brush preview");
+    expectNear(await sign(), [light, adds ? light : tinted[0], tinted[0]], `the sign to ${mode}`);
   };
   for (const [name, key, saved, held] of [
-    ["Subtract", "Shift", cyan, pink],
-    ["Add", "Alt", pink, cyan],
+    ["Subtract", "Shift", "subtract", "add"],
+    ["Add", "Alt", "add", "subtract"],
   ] as const) {
     const choice = brush.getByRole("button", { name, exact: true });
     await choice.click();
     await stage.focus();
-    await page.mouse.move(at.x + (3 * at.width) / 4, at.y + at.height / 2);
+    await page.mouse.move(pointed[0], pointed[1]);
     await expect(ring).toBeVisible();
-    await accent(saved);
+    await shows(saved);
     await page.keyboard.down(key);
-    await accent(held);
+    await shows(held);
     await expect(choice).toHaveAttribute("aria-pressed", "true");
     expectNear(await tint(), tinted, `the selection while holding ${key}`);
     await page.keyboard.up(key);
-    await accent(saved);
+    await shows(saved);
     expectNear(await tint(), tinted, `the selection with ${name} active`);
   }
 
