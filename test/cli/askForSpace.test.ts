@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { askForSpace, typedPath } from "../../src/cli/askForSpace.ts";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -19,6 +19,9 @@ const CLEAR_LINE = "\x15";
 // the prompt listens is lost, so each answer waits for text the prompt
 // itself draws, never for a line printed before it.
 function terminal(answers: [cue: string, keys: string][]) {
+  // With TERM=dumb, readline inserts Ctrl+U into the path instead of clearing it.
+  vi.stubEnv("TERM", "xterm-256color");
+  onTestFinished(() => void vi.unstubAllEnvs());
   const input = new PassThrough();
   let screen = "";
   let answeredAt = 0;

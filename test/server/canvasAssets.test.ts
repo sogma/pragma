@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { CanvasImportResponse, PutFileRequestBody } from "../../src/protocol/api.ts";
 import { newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import { MAX_IMPORT_BYTES } from "../../src/server/canvasAssets.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { historyVersions } from "../../src/server/history.ts";
 import { createLocalHistoryStore } from "../../src/server/historyStore.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
@@ -417,21 +419,39 @@ describe("painted images", () => {
   });
 
   it("brings the photo a stroke replaced back with Undo, after many strokes", async () => {
+    saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });
     const photo = await drop();
     const id = parseCanvasFile(photo)?.layers[0].id;
     const over = (src: string) => photo.replaceAll(asset, src);
-    // Together more than Undo's room for the images that aren't painted.
-    const large = Buffer.concat([await png("#ff0000"), Buffer.alloc(44 * 1024 * 1024)]);
-    for (const digit of ["a", "b", "c"]) {
-      await send(nameOf(digit), large);
-      expect((await save(over(painted(nameOf(digit))), { canvasPixels: [nameOf(digit)] })).status).toBe(200);
+    const stroke = async (name: string, image: Buffer) => {
+      expect((await send(name, image)).status).toBe(204);
+      expect((await save(over(painted(name)), { canvasPixels: [name] })).status).toBe(200);
+    };
+    const red = await png("#ff0000");
+    const strokes = [first, second, nameOf("c")];
+    // Only a replaced stroke enters Undo. Share one padded PNG for those
+    // reads so the test fills the cache without moving 128 MiB through HTTP.
+    const padded = Buffer.alloc(Math.ceil((2 * MAX_IMPORT_BYTES) / strokes.length));
+    red.copy(padded);
+    const saved = new Set<string>();
+    const read = contentFiles.readBytes;
+    const spy = vi
+      .spyOn(contentFiles, "readBytes")
+      .mockImplementation(async (file) => (saved.has(file) ? padded : read(file)));
+    onTestFinished(() => spy.mockRestore());
+    for (const name of strokes) {
+      await stroke(name, red);
+      saved.add(place(painted(name)));
     }
+    const last = nameOf("d");
+    const green = await png("#00ff00");
+    await stroke(last, green);
     expect((await save(photo)).status).toBe(200);
     expect(bytes(asset)).toEqual(data);
     expect(parseCanvasFile(bytes(owner).toString())?.layers[0].id).toBe(id);
     // The latest of them, which a reloaded window can't send again.
-    expect((await save(over(painted(nameOf("c"))))).status).toBe(200);
-    expect(bytes(painted(nameOf("c"))).equals(large)).toBe(true);
+    expect((await save(over(painted(last)))).status).toBe(200);
+    expect(bytes(painted(last))).toEqual(green);
   });
 
   it("keeps a version every few minutes of strokes, and always one of a photo or a painted layer that goes", async () => {

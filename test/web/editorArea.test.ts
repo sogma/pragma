@@ -241,6 +241,14 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     showExtensions: { get: () => false },
     moveToTrash: { get: () => true },
   });
+  onTestFinished(async () => {
+    // A group's hidden editors keep their timers until the group closes.
+    // Leave a spare empty group so even the last original one can close.
+    for (const group of workspace.groups().toReversed()) {
+      if (workspace.groups().length === 1) workspace.addGroup();
+      await tabs.closeAll(group.id);
+    }
+  });
   const columns = () => [...root.querySelectorAll<HTMLElement>(".editor-group")];
   const strips = () => [...stripHost.querySelectorAll<HTMLElement>(".editor-group-tabs")];
   // Each column's status bar, and a part of it by its class's suffix.
