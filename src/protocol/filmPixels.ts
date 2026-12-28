@@ -1,6 +1,7 @@
 import { FILM_SCALE, type LayerFilm } from "./canvasFilm.ts";
+import type { Drawn } from "./recolor.ts";
 
-type Bytes = Uint8Array | Uint8ClampedArray;
+type Values = Uint8Array | Uint8ClampedArray | Float32Array;
 
 /** The crop's origin in the unturned layer, its full dimensions, and
  * bitmap pixels per layer pixel. Texture follows the layer through a crop. */
@@ -129,7 +130,7 @@ interface Scatter {
 /** Fills rows `from` to `to` of the light grid with the average light of the
  * pixels under each sample. */
 export function gatherLight(
-  data: Bytes,
+  data: Values,
   width: number,
   height: number,
   grid: LightGrid,
@@ -223,12 +224,12 @@ export function filmParameters(
   const left = ((x % step) + step) % step,
     top = ((y % step) + step) % step;
   const grid = { step, left, top, width: Math.ceil((left + width) / step), height: Math.ceil((top + height) / step) };
-  const soft = filmBoxes(Math.min(MAX_SOFTNESS, Math.max(1, edge / 1024)) * scale);
+  const softness = film.softnessOff ? 0 : film.softness / 100;
+  const soft = softness ? filmBoxes(Math.min(MAX_SOFTNESS, Math.max(1, edge / 1024)) * scale) : [];
   const pitch = FILM_SCALE[film.format];
   const amp = film.grainOff ? 0 : film.grain * 0.17 * pitch ** 0.28;
   const red = film.halationOff ? 0 : film.halation / 100;
   const strength = film.bloomOff ? 0 : film.bloom * 2.2;
-  const softness = film.softnessOff ? 0 : film.softness / 100;
   const tint = Number.parseInt(film.tint.slice(1), 16);
   const radius = film.radius * pitch * scale,
     bloomRadius = film.bloomRadius * pitch * scale;
@@ -239,6 +240,8 @@ export function filmParameters(
     y,
     grid,
     soft,
+    /** How far past a pixel its softness reads. */
+    margin: soft.reduce((sum, radius) => sum + radius, 0),
     amp,
     softness,
     strength,
@@ -255,7 +258,7 @@ export function filmParameters(
 // Only the seed changes the texture. Keep this cache on the picture being
 // edited so a drag changes uniforms without rebuilding or uploading maps.
 export function createFilmSource(
-  pixels: Bytes,
+  pixels: Values,
   width: number,
   height: number,
   frame: FilmFrame = { x: 0, y: 0, width, height },
@@ -293,28 +296,42 @@ function complete(work: Generator<void>): void {
   while (!work.next().done);
 }
 
-export type FilmPass = ReturnType<ReturnType<typeof createFilmSource>>;
+export interface FilmPass extends ReturnType<ReturnType<typeof createFilmSource>> {
+  /** The row of the picture that `pixels` begin at. Absent, the first. */
+  first?: number;
+}
+
+const held = (value: number) => Math.min(255, Math.max(0, value));
+
+const cleared = (length: number) => new Float32Array(length);
 
 // Allow all three passes to read into the next tile before trimming it.
 // Blur straight RGB weighted by coverage so clear pixels cannot stain edges.
-export function filmDiffusion(pass: FilmPass, x = 0, y = 0, w = pass.width, h = pass.height): Uint8ClampedArray {
-  const { pixels, width, height, soft } = pass;
-  const margin = soft[0] + soft[1] + soft[2];
+export function filmDiffusion(
+  pass: FilmPass,
+  x = 0,
+  y = 0,
+  w = pass.width,
+  h = pass.height,
+  zeros: (length: number) => Float32Array = cleared,
+): Float32Array {
+  const { pixels, width, height, soft, margin, first = 0 } = pass;
   const left = Math.max(0, x - margin),
     top = Math.max(0, y - margin);
   const across = Math.min(width, x + w + margin) - left,
     down = Math.min(height, y + h + margin) - top;
   // A tile with no clear pixel needs no plane for its coverage.
   let n = 3;
+  const start = ((top - first) * width + left) * 4;
   for (let row = 0; row < down && n === 3; row++) {
-    for (let i = ((top + row) * width + left) * 4 + 3, end = i + across * 4; i < end && n === 3; i += 4) {
+    for (let i = start + row * width * 4 + 3, end = i + across * 4; i < end && n === 3; i += 4) {
       if (pixels[i] !== 255) n = 4;
     }
   }
-  const planes = new Float32Array(across * down * n),
-    spare = new Float32Array(planes.length);
+  const planes = zeros(across * down * n),
+    spare = zeros(planes.length);
   for (let row = 0, p = 0; row < down; row++) {
-    for (let i = ((top + row) * width + left) * 4, end = i + across * 4; i < end; i += 4, p += n) {
+    for (let i = start + row * width * 4, end = i + across * 4; i < end; i += 4, p += n) {
       const cover = pixels[i + 3];
       planes[p] = pixels[i] * cover;
       planes[p + 1] = pixels[i + 1] * cover;
@@ -323,14 +340,15 @@ export function filmDiffusion(pass: FilmPass, x = 0, y = 0, w = pass.width, h = 
     }
   }
   complete(blur(planes, spare, across, down, soft, n));
-  const blurred = new Uint8ClampedArray(w * h * 4);
+  const blurred = zeros(w * h * 4);
   for (let row = 0, i = 0; row < h; row++) {
     for (let column = 0, j = ((row + y - top) * across + x - left) * n; column < w; column++, j += n, i += 4) {
       const cover = n === 4 ? planes[j + 3] : 255;
       if (!(cover > 0)) continue;
-      blurred[i] = planes[j] / cover;
-      blurred[i + 1] = planes[j + 1] / cover;
-      blurred[i + 2] = planes[j + 2] / cover;
+      // Where next to nothing is covered, what the sums leave over decides.
+      blurred[i] = held(planes[j] / cover);
+      blurred[i + 1] = held(planes[j + 1] / cover);
+      blurred[i + 2] = held(planes[j + 2] / cover);
     }
   }
   return blurred;
@@ -375,23 +393,6 @@ function mapReader(map: Float32Array, count: number, place: (column: number) => 
   };
 }
 
-// A pixel's brightness and channels are whole numbers out of 255, so what
-// depends on one of them alone is worked out once for each.
-function toneCurves(amp: number, strength: number) {
-  const highlight = new Float64Array(256),
-    bloom = new Float64Array(256),
-    response = new Float64Array(256),
-    room = new Float64Array(256);
-  for (let i = 0; i < 256; i++) {
-    const luma = i / 255;
-    highlight[i] = 1 - smooth((luma - 0.68) * 3.125);
-    bloom[i] = highlight[i] * strength;
-    response[i] = amp * (0.08 + 0.92 * Math.sqrt(4 * luma * (1 - luma)));
-    room[i] = 1 - luma;
-  }
-  return { highlight, bloom, response, room };
-}
-
 // Fine grain stays fixed to individual pixels. Addressing it by position
 // keeps a cropped or tiled picture from restarting its random sequence.
 function fine(x: number, y: number, seed: number): number {
@@ -400,20 +401,20 @@ function fine(x: number, y: number, seed: number): number {
   return ((n ^ (n >>> 13)) & 0x7fffff) / 4194304 - 1;
 }
 
-/** Draws one tile of the picture. `target` holds the picture's rows from
- * `first` on, whose clear pixels it leaves as they are. */
+/** Draws one tile of the picture into `target`, which holds that tile alone.
+ * A clear pixel is copied as it is. A Film with softness needs the tile
+ * `blurred`. */
 export function drawTile(
   pass: FilmPass,
-  target: Uint8ClampedArray,
+  target: Drawn,
   x: number,
   y: number,
   w: number,
   h: number,
-  first = 0,
-  blurred = pass.softness ? filmDiffusion(pass, x, y, w, h) : undefined,
+  blurred?: Float32Array,
 ) {
-  const { pixels, width, grid, amp, noise, halo, glow, softness, roughness, chroma, size, strength, tint } = pass;
-  const curves = toneCurves(amp, strength);
+  const { pixels, first = 0, width, grid, amp, noise, halo, glow, softness, roughness, chroma } = pass;
+  const { size, strength, tint } = pass;
   const none = new Float64Array(w);
   const reader = (map: Float32Array | undefined, place: (column: number) => number, on?: LightGrid) =>
     map ? mapReader(map, w, place, on) : () => none;
@@ -432,13 +433,19 @@ export function drawTile(
       grain = grains(v),
       lump = lumps(v * 0.439 + 319),
       [reds, greens, blues] = tints.map((read, c) => read(v + CHROMA_Y[c]));
-    let to = ((row - first) * width + x) * 4;
-    for (let col = 0, i = (row * width + x) * 4; col < w; col++, i += 4, j += 4, to += 4) {
-      if (!pixels[i + 3]) continue;
+    for (let col = 0, i = ((row - first) * width + x) * 4; col < w; col++, i += 4, j += 4) {
       const r = pixels[i],
         g = pixels[i + 1],
-        b = pixels[i + 2];
-      const luma = Math.floor((24 * r + 66 * g + 10 * b) / 100);
+        b = pixels[i + 2],
+        cover = pixels[i + 3];
+      target[j + 3] = cover;
+      if (!cover) {
+        target[j] = r;
+        target[j + 1] = g;
+        target[j + 2] = b;
+        continue;
+      }
+      const luma = (24 * r + 66 * g + 10 * b) / 25500;
       let red = r,
         green = g,
         blue = b;
@@ -450,21 +457,22 @@ export function drawTile(
       if (noise) {
         const pixel = fine(x + col + pass.x, row + pass.y, noise.seed);
         const mono = (grain[col] + roughness * lump[col] + pixel * 0.58) * (1 - chroma * 0.34);
-        const response = curves.response[luma];
+        const response = amp * (0.08 + 0.92 * Math.sqrt(Math.max(0, 4 * luma * (1 - luma))));
         red += response * (mono + chroma * reds[col]);
         green += response * (mono + chroma * greens[col]);
         blue += response * (mono + chroma * blues[col]);
       }
       if (halo || glow) {
-        const spread = curves.highlight[luma] * halation[col],
-          bloom = curves.bloom[luma] * haze[col];
-        red += (spread * tint[0] + bloom) * curves.room[r];
-        green += (spread * tint[1] + bloom) * curves.room[g];
-        blue += (spread * tint[2] + bloom) * curves.room[b];
+        const highlight = 1 - smooth((luma - 0.68) * 3.125);
+        const spread = highlight * halation[col],
+          bloom = highlight * strength * haze[col];
+        red += (spread * tint[0] + bloom) * (1 - r / 255);
+        green += (spread * tint[1] + bloom) * (1 - g / 255);
+        blue += (spread * tint[2] + bloom) * (1 - b / 255);
       }
-      target[to] = red;
-      target[to + 1] = green;
-      target[to + 2] = blue;
+      target[j] = held(red);
+      target[j + 1] = held(green);
+      target[j + 2] = held(blue);
     }
   }
 }
@@ -472,15 +480,16 @@ export function drawTile(
 export const CHROMA_X = [107, 205, 306];
 export const CHROMA_Y = [102, 24, 187];
 
-export function drawFilmPixels(pass: FilmPass, target: Uint8ClampedArray, blurred?: Uint8ClampedArray): void {
-  target.set(pass.pixels);
-  drawTile(pass, target, 0, 0, pass.width, pass.height, 0, blurred);
+export function drawFilmPixels(
+  pass: FilmPass,
+  target: Drawn,
+  blurred = pass.softness ? filmDiffusion(pass) : undefined,
+): void {
+  drawTile(pass, target, 0, 0, pass.width, pass.height, blurred);
 }
 
 /** Straight RGBA at full strength. The layer's compositor mixes the result
  * with the input at its own opacity and mode. */
-export function applyFilm(data: Bytes, width: number, height: number, film: LayerFilm, frame?: FilmFrame): void {
-  if (!drawsFilm(film)) return;
-  const target = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
-  drawFilmPixels(createFilmSource(data, width, height, frame)(film), target);
+export function applyFilm(data: Drawn, width: number, height: number, film: LayerFilm, frame?: FilmFrame): void {
+  if (drawsFilm(film)) drawFilmPixels(createFilmSource(data, width, height, frame)(film), data);
 }

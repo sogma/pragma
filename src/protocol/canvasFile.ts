@@ -47,10 +47,20 @@ import {
   shapeFrame,
 } from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
-import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
+import {
+  type Curves,
+  type CurveTables,
+  channelCurves,
+  curveSamples,
+  curveTables,
+  formatCurves,
+  IDENTITY_CURVE,
+  isIdentityTables,
+  parseCurves,
+} from "./curves.ts";
 import { filmId, filmSteps } from "./filmFilter.ts";
 import { drawsFilm, filmReach } from "./filmPixels.ts";
-import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
+import { DEFAULT_LEVELS, formatLevels, type Levels, levelSamples, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import type { ColorChange } from "./pictureStack.ts";
 import { formatRelativePath, readWrittenPath } from "./relativeReference.ts";
@@ -2366,9 +2376,7 @@ const hueSaturationKey = (look: HueSaturationLook) => hueSaturationValue(look).r
 // One table a channel. A browser holds brightness's result to [0, 1]
 // before contrast reads it, so one matrix for the pair would draw apart
 // wherever brightness passes white.
-export function brightnessContrastTables(
-  look: Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">,
-): CurveTables {
+function brightnessContrastTables(look: Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">): CurveTables {
   const brightness = look.brightness / 100;
   const contrast = look.contrast / 100;
   const table = Uint8Array.from({ length: 256 }, (_, byte) => {
@@ -2440,11 +2448,13 @@ export function ownFilters(layer: LayerAdjustments, frame?: VignetteFrame): stri
 export function adjustmentChange(look: AdjustmentLook, blend?: BlendMode): ColorChange | undefined {
   if (look.filter === "film") return drawsFilm(look.film) ? { film: look.film } : undefined;
   if (look.filter === "curves" || look.filter === "levels") {
-    const curves = adjustmentTables(look, blend);
-    return curves && { curves };
+    // Judged by the bytes the file's filter holds, or the file and a renderer
+    // would skip different ones.
+    if (!adjustmentTables(look, blend)) return undefined;
+    if (look.filter === "curves") return { curves: channelCurves(look.curves, IDENTITY_CURVE, curveSamples) };
+    return { curves: channelCurves(look.levels, DEFAULT_LEVELS, levelSamples) };
   }
   if (look.filter === "vignette") return drawsVignette(look, blend) ? { vignette: look.vignette } : undefined;
-  if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
   const matrices = adjustmentMatrices(look);
   return matrices && { matrices };
 }
@@ -2453,6 +2463,10 @@ export function adjustmentChange(look: AdjustmentLook, blend?: BlendMode): Color
  * [0, 1] before the next reads it. */
 export function adjustmentMatrices(layer: AdjustmentLook): number[][][] | undefined {
   if ("amount" in layer) return [filterMatrix(layer.filter, layer.amount)];
+  if (layer.filter === "brightness-contrast") {
+    const contrast = layer.contrast / 100;
+    return [lineMatrix(layer.brightness / 100, 0), lineMatrix(contrast, (1 - contrast) / 2)];
+  }
   if (layer.filter === "hue-saturation") return hueSaturationMatrices(layer);
   if (layer.filter === "solid-color") return [rgbOf(layer.color).map((byte) => [0, 0, 0, byte / 255])];
   return layer.filter === "lut" && isBuiltInLook(layer.lut) ? [lookMatrix(layer.lut)] : undefined;

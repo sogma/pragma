@@ -35,12 +35,10 @@ import {
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasTextLayer,
-  everyLayer,
   isIsolated,
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
-  takesEffects,
 } from "../protocol/canvasFile.ts";
 import type { LayerMask } from "../protocol/canvasMask.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
@@ -214,38 +212,10 @@ export async function findCanvasInText(
   }
   const luts = sources.luts.map((each) => ({ ...each, file: findLut(spaceRoot, each.lut, canvasPath) }));
   const masks = sources.masks.map((each) => ({ ...each, image: findImage(spaceRoot, each.mask.src, canvasPath) }));
-  const all = everyLayer(canvas.layers);
-  const digest = createHash("sha256").update(text);
-  // Readers that omit a layer must never share a cached picture with a
-  // reader that draws it, even when the layer needs no extra files.
-  if (layers.some(({ layer }) => layer.rotation) || texts.some(({ layer }) => layer.rotation)) {
-    digest.update("\0rotation:1");
-  }
-  if (layers.some(({ layer }) => layer.width !== undefined)) digest.update("\0canvas-scaling:1");
-  // Where a line wider than its box starts.
-  if (texts.some(({ layer }) => layer.width !== undefined && layer.align !== "left")) digest.update("\0text-overrun:1");
-  if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
-    digest.update("\0curves:1");
-  }
-  if (all.some((layer) => layer.kind === "shape")) digest.update("\0shape:1");
-  if (all.some((layer) => layer.kind === "shape" && layer.shape === "line")) digest.update("\0line:1");
-  if (all.some((layer) => layer.kind === "shape" && layer.shape === "path")) digest.update("\0path:1");
-  // Where a stroke wider than its shape has no hole.
-  if (all.some((layer) => layer.kind === "shape" && layer.stroke)) digest.update("\0shape-stroke:1");
-  if (all.some((layer) => (layer.kind === "shape" || layer.kind === "gradient") && layer.gradient)) {
-    digest.update("\0gradient:1");
-  }
-  if (all.some((layer) => layer.kind === "solid")) digest.update("\0solid:1");
-  if (all.some((layer) => takesEffects(layer) && layer.adjustments)) digest.update("\0adjust:1");
-  if (all.some((layer) => takesEffects(layer) && layer.blur)) digest.update("\0blur:1");
-  if (masks.length) digest.update("\0mask:1");
-  for (const filter of ["levels", "solid-color", "vignette", "film"]) {
-    const used = all.some((layer) => {
-      if (layer.kind === "adjustment") return layer.filter === filter;
-      return takesEffects(layer) && layer.adjustments?.some((look) => look.filter === filter);
-    });
-    if (used) digest.update(`\0${filter}:1`);
-  }
+  // Its picture is kept under this. The word stands for how every canvas is
+  // drawn. One for a setting that older versions leave out goes beside it, on
+  // the canvases that have it, or two versions share one wrong picture.
+  const digest = createHash("sha256").update(text).update("\0floats:1");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;

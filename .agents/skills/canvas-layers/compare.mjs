@@ -91,6 +91,18 @@ function cases() {
     over(`layer ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
     over(`layer ${name} multiply`, { kind: "adjustment", name, opacity: 0.6, blend: "multiply", ...look });
   }
+  // One over another, where a browser rounds after each and the flattened image
+  // doesn't.
+  const graded = [LOOKS.levels, LOOKS["hue-saturation"], LOOKS.curves];
+  const layered = graded.map((look) => ({ kind: "adjustment", name: look.filter, opacity: 1, ...look }));
+  own("own looks stacked", { adjustments: graded });
+  const looks = { kind: "group", name: "Looks", opacity: 1, isolation: "pass-through" };
+  over("layer looks stacked", { ...looks, layers: layered });
+  const [top, ...rest] = layered;
+  over("layer looks stacked multiply", {
+    ...looks,
+    layers: [{ ...top, opacity: 0.6, blend: "multiply" }, ...rest],
+  });
   const oval = (amount, size, softness) => ({ filter: "vignette", vignette: { amount, size, softness } });
   const ovals = {
     lighter: oval(70, 60, 40),

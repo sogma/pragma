@@ -57,18 +57,17 @@ function adjust(
   const context = canvas.getContext("2d");
   if (!context || !looks.length) return;
   const pixels = context.getImageData(0, 0, width, height);
-  const bytes = new Uint8Array(pixels.data.buffer);
   for (const [index, look] of looks.entries()) {
     if (look.hidden) continue;
     const lut = cubes[index];
     const change = lut ? { lut } : format.adjustmentChange(look);
     if (!change) continue;
     if ("film" in change) {
-      applyFilm(bytes, width, height, change.film, frame);
+      applyFilm(pixels.data, width, height, change.film, frame);
       continue;
     }
     const recolor = recolorFor(change, box, box);
-    for (let y = 0; y < height; y++) recolor(bytes, y * width * 4, y);
+    for (let y = 0; y < height; y++) recolor(pixels.data, y * width * 4, y);
   }
   context.putImageData(pixels, 0, 0);
 }

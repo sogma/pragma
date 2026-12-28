@@ -156,7 +156,7 @@ export function createSharpImageProcessor(): ImageProcessor {
     { box, content, turn, native }: Source,
     within: Rect,
     later: ReadLater,
-  ): (Placed & { turned?: Turned }) | undefined => {
+  ): (Placed<Uint8Array> & { turned?: Turned }) | undefined => {
     const area = clip(turn ? turnedBounds(box, turn) : box, within);
     if (!area) return undefined;
     const { width, height } = sizeOf(box);
@@ -367,14 +367,14 @@ export function createSharpImageProcessor(): ImageProcessor {
       };
       const { width, height } = stack;
       const layers = await layOutAll(stack.layers, { left: 0, top: 0, right: width, bottom: height });
-      const cost = drawingCost(width, height, layers);
-      const place = await drawingTurns.enter(cost, asked);
+      const place = await drawingTurns.enter(drawingCost(width, height, layers), asked);
+      const { threads } = place;
       try {
         for (const { pixels, read } of reads) {
           const { data } = await read();
-          pixels.data = cost.threads > 1 ? await sharedPixels(data) : data;
+          pixels.data = threads ? await sharedPixels(data) : data;
         }
-        const data = await place.draw(() => composite(width, height, layers, { threads: cost.threads }));
+        const data = await place.draw(() => composite(width, height, layers, { threads }));
         // Encoding takes memory of its own, so the layers go first.
         layers.length = 0;
         reads.length = 0;

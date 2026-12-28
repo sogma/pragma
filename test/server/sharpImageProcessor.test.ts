@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { describe, expect, it, vi } from "vitest";
-import { filterMatrix } from "../../src/protocol/canvasFile.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { adjustmentMatrices, filterMatrix } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
 import { drawingTurns } from "../../src/server/drawingTurns.ts";
@@ -35,6 +35,10 @@ const pixelsOf = async (data: Uint8Array) => {
 const near = (got: number[], want: number[]) => {
   for (const [at, value] of got.entries()) expect(Math.abs(value - want[at])).toBeLessThanOrEqual(2);
 };
+
+const contrast = (percent: number) => ({
+  matrices: adjustmentMatrices({ filter: "brightness-contrast", brightness: 100, contrast: percent }) ?? [],
+});
 
 describe("scaling an image to the canvas", () => {
   const red = [255, 0, 0, 255];
@@ -419,10 +423,19 @@ describe("ratchet: image library", () => {
     expect(importers).toEqual([path.join("src", "server", "sharpImageProcessor.ts")]);
   });
 
+  const MB = 1024 ** 2;
+  // Canvases may use half of a computer this small.
+  const computerOf = (memory: number) => {
+    const mocked = vi.spyOn(process, "constrainedMemory").mockReturnValue(memory);
+    onTestFinished(() => mocked.mockRestore());
+  };
+  // Its header is whole, and its pixels are cut short.
+  const broken = async () => ({ mediaType: "image/png" as const, data: (await still("png")).subarray(0, 400) });
+
   it("waits for its memory before it reads an image", async () => {
-    // Its header is whole, and its pixels are cut short.
-    const picture = { mediaType: "image/png" as const, data: (await still("png")).subarray(0, 400) };
-    const place = await drawingTurns.enter({ threads: 1, bytes: Number.MAX_SAFE_INTEGER });
+    const picture = await broken();
+    computerOf(200 * MB);
+    const place = await drawingTurns.enter({ threads: 0, bytes: 100 * MB, threadBytes: 0 });
     const failed = vi.fn();
     const drawn = processor
       .flatten({ width: 8, height: 8, layers: [{ picture, x: 0, y: 0, opacity: 1 }] })
@@ -432,6 +445,14 @@ describe("ratchet: image library", () => {
     place.leave();
     await drawn;
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a canvas there is too little memory for before it reads an image", async () => {
+    const layers = [{ picture: await broken(), x: 0, y: 0, opacity: 1 }];
+    computerOf(20 * MB);
+    await expect(processor.flatten({ width: 1600, height: 900, layers })).rejects.toThrow(
+      /^It takes about \d+ MB of memory to draw, and only 10 MB can be used on this computer\.$/,
+    );
   });
 
   it("flattens a stack top first, each layer over what lies beneath at its opacity, cropped to the stack", async () => {
@@ -647,6 +668,31 @@ describe("ratchet: image library", () => {
     for (let y = 18; y < 46; y += 2) {
       for (let x = 18; x < 46; x += 2) near(at(x, y), [128, 128, 128, 255]);
     }
+  });
+
+  it("holds what a turn samples to black and white, and passes on what lies between two steps of 255", async () => {
+    // Two grays side by side, drawn larger, turned and changed.
+    const turned = async (grays: [number, number], matrices: number[][][]) => {
+      const data = await sharp(Buffer.from(grays), { raw: { width: 2, height: 1, channels: 1 } })
+        .resize(16, 16, { kernel: "nearest" })
+        .png()
+        .toBuffer();
+      const picture = { mediaType: "image/png" as const, data };
+      const flat = await processor.flatten({
+        width: 64,
+        height: 64,
+        layers: [
+          { kind: "adjustment", change: { matrices }, opacity: 1 },
+          { picture, x: 0, y: 0, width: 64, height: 64, rotation: 30, opacity: 1 },
+        ],
+      });
+      const at = await pixelsOf(flat.data);
+      return Array.from({ length: 28 * 28 }, (_, i) => at(18 + (i % 28), 18 + Math.floor(i / 28))[0]);
+    };
+    // One matrix alone, which reads the samples as they come.
+    const edge = await turned([0, 255], [filterMatrix("invert", 25)]);
+    expect([Math.min(...edge), Math.max(...edge)]).toEqual([64, 191]);
+    expect(new Set(await turned([127, 128], contrast(3000).matrices)).size).toBeGreaterThan(6);
   });
 
   it("samples the same photograph pixels when clipped during a turn at half and double size", async () => {

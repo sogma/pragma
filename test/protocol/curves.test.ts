@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   type CurvePoint,
+  channelCurves,
+  curveAt,
   curveSamples,
   curveTables,
   formatCurves,
@@ -104,6 +106,27 @@ describe("8-bit sRGB curves", () => {
         expect(samples[x]).toBeLessThanOrEqual(Math.max(a, b));
       }
     }
+  });
+
+  it("runs straight between two whole inputs, and ends at the last", () => {
+    const samples = Float64Array.from({ length: 256 }, (_, input) => input / 2);
+    expect([7, 7.25, 254.5, 255].map((input) => curveAt(samples, input))).toEqual([3.5, 3.625, 127.25, 127.5]);
+  });
+
+  it("goes through the channels' own curves and then the shared one, unrounded, leaving out what isn't set", () => {
+    const halved = [
+      [0, 0],
+      [255, 127],
+    ] as const;
+    const at100 = (curves: Parameters<typeof curveTables>[0]) =>
+      channelCurves(curves, IDENTITY_CURVE, curveSamples).map((turn) => turn.map((samples) => samples[100]));
+    const half = (100 * 127) / 255;
+    expect(at100({})).toEqual([]);
+    expect(at100({ rgb: halved })).toEqual([[half, half, half]]);
+    expect(at100({ rgb: IDENTITY_CURVE, g: halved })).toEqual([
+      [100, half, 100],
+      [100, 100, 100],
+    ]);
   });
 
   it("passes each byte through its channel and then RGB, detecting neutral combinations", () => {

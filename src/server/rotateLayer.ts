@@ -1,5 +1,5 @@
 import { rotatedBox, rotatePoint, rotationAxes, rotationOffset } from "../protocol/canvasTransform.ts";
-import { clip, even, grow, handBack, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
+import { blank, clip, even, grow, handBack, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
 
 interface Point {
   x: number;
@@ -98,12 +98,13 @@ export async function rotatePixels(
   source: Placed,
   { turn, scaleX, scaleY, area }: Turned,
   within: Rect,
-): Promise<Placed | undefined> {
+): Promise<Placed<Float32Array> | undefined> {
   const part = clip(area, within);
   if (!part) return undefined;
   const { width: w, height: h, data: input } = source.pixels;
   const { width, height } = sizeOf(part);
-  const data = new Uint8ClampedArray(width * height * 4);
+  const drawn = blank(part);
+  const { data } = drawn.pixels;
   const { center, offset, angle } = turn;
   const { cos, sin } = rotationAxes(angle);
   const wide = Math.max(Math.abs(cos), Math.abs(sin));
@@ -169,11 +170,14 @@ export async function rotatePixels(
         }
       }
       if (a <= 0) continue;
-      data[to] = r / a;
-      data[to + 1] = g / a;
-      data[to + 2] = b / a;
+      // Some weights are below 0, so a sum can lie outside what it sums.
+      data[to] = held(r / a);
+      data[to + 1] = held(g / a);
+      data[to + 2] = held(b / a);
       data[to + 3] = coverage * Math.min(255, a);
     }
   }
-  return { pixels: { width, height, data: new Uint8Array(data.buffer) }, x: part.left, y: part.top };
+  return drawn;
 }
+
+const held = (value: number) => Math.min(255, Math.max(0, value));

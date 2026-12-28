@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   type AdjustmentFilter,
+  adjustmentMatrices,
   type BlendMode,
-  brightnessContrastTables,
   filterMatrix,
   hueSaturationMatrices,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import type { ChannelCurves } from "../../src/protocol/curves.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
+  drawnLayer,
   effectNeeds,
   effectReach,
   maskCoverage,
@@ -17,9 +19,8 @@ import {
   type PixelGroup,
   type PixelLayer,
   type PixelMask,
-  withEffects,
 } from "../../src/server/compositing.ts";
-import { clip, grow, type Pixels } from "../../src/server/pixels.ts";
+import { type Channels, clip, grow, type Pixels } from "../../src/server/pixels.ts";
 import { composite } from "../../src/server/stackDrawing.ts";
 
 // Channel values as shares of 255 that land between whole steps, so a
@@ -49,6 +50,11 @@ describe("compositing a canvas", () => {
     ]);
     expect(await pixel([image([255, 0, 0, 255], { opacity: 0.5 })])).toEqual([255, 0, 0, 128]);
     expect(await pixel([image([0, 0, 255, 255], { blend: "multiply" })])).toEqual([0, 0, 255, 255]);
+  });
+
+  it("leaves no color in a pixel too faint to show", async () => {
+    expect(await pixel([image([200, 100, 50, 255], { opacity: 0.002 })])).toEqual([200, 100, 50, 1]);
+    expect(await pixel([image([200, 100, 50, 255], { opacity: 0.001 })])).toEqual([0, 0, 0, 0]);
   });
 
   it("blends with each separable mode's W3C function", async () => {
@@ -142,7 +148,7 @@ describe("an adjustment", () => {
   const adjusted = (filter: AdjustmentFilter, amount: number) => pixel([adjustment(filter, amount), image(BASE)]);
   const paired = (brightness: number, contrast: number, fields: Partial<PixelAdjustment> = {}): PixelAdjustment => ({
     kind: "adjustment",
-    change: { curves: brightnessContrastTables({ brightness, contrast }) },
+    change: { matrices: adjustmentMatrices({ filter: "brightness-contrast", brightness, contrast }) ?? [] },
     opacity: 1,
     ...fields,
   });
@@ -219,7 +225,7 @@ describe("an adjustment", () => {
 
   it("draws over what lies beneath it as a layer of those pixels would, in its mode at its opacity", async () => {
     const contrast = { blend: "luminosity" } as const;
-    expect(await pixel([paired(100, 200, contrast), image(BASE)])).toEqual([137, 57, 25, 255]);
+    expect(await pixel([paired(100, 200, contrast), image(BASE)])).toEqual([136, 56, 24, 255]);
     expect(await pixel([paired(100, 200, { ...contrast, opacity: 0.5 }), image(BASE)])).toEqual([148, 68, 36, 255]);
     expect(await pixel([adjustment("invert", 100, { opacity: 0.5 }), image([255, 0, 0, 255])])).toEqual([
       128, 128, 128, 255,
@@ -234,15 +240,59 @@ describe("an adjustment", () => {
     ]);
   });
 
-  it("looks up each sRGB byte in its own curve before applying opacity and coverage", async () => {
-    const red = Uint8Array.from({ length: 256 }, (_, i) => 255 - i);
-    const green = Uint8Array.from({ length: 256 }, (_, i) => i);
-    const blue = new Uint8Array(256).fill(102);
-    const curves: PixelAdjustment = { kind: "adjustment", change: { curves: [red, green, blue] }, opacity: 1 };
+  it("maps each channel by its own curve before applying opacity and coverage", async () => {
+    const red = Float64Array.from({ length: 256 }, (_, i) => 255 - i);
+    const green = Float64Array.from({ length: 256 }, (_, i) => i);
+    const blue = new Float64Array(256).fill(102);
+    const curves: PixelAdjustment = { kind: "adjustment", change: { curves: [[red, green, blue]] }, opacity: 1 };
     expect(await pixel([curves, image(BASE)])).toEqual([95, 80, 102, 255]);
     expect(await pixel([{ ...curves, opacity: 0.25 }, image(BASE)])).toEqual([144, 80, 62, 255]);
     expect(await pixel([curves, image([255, 80, 0, 128])])).toEqual([85, 80, 68, 192]);
     expect(await pixel([curves])).toEqual([0, 0, 0, 0]);
+  });
+
+  it("goes through each set of curves in turn, straight between two whole inputs", async () => {
+    const curve = (output: (input: number) => number): ChannelCurves => {
+      const samples = Float64Array.from({ length: 256 }, (_, i) => output(i));
+      return [samples, samples, samples];
+    };
+    const halved = curve((input) => input / 2);
+    const above80 = curve((input) => (input > 80 ? 200 : 0));
+    const over = (curves: ChannelCurves[]) =>
+      pixel([{ kind: "adjustment", change: { curves }, opacity: 1 }, image([160, 161, 162, 255])]);
+    // 161 comes out of the first halfway between 80 and 81.
+    expect(await over([halved, above80])).toEqual([0, 100, 200, 255]);
+    expect(await over([above80, halved])).toEqual([100, 100, 100, 255]);
+  });
+
+  it("passes on what each kind of step leaves between two whole values", async () => {
+    const black = image([], { pixels: solid([0, 0, 0, 255], 256) });
+    const ramp = image([], { pixels: solid([0, 0, 0, 255], 256) });
+    for (let x = 0; x < 256; x++) ramp.pixels.data.fill(x, x * 4, x * 4 + 3);
+    const changed = (change: PixelAdjustment["change"]) => [{ kind: "adjustment" as const, change, opacity: 1 }, ramp];
+    const tenth = Float64Array.from({ length: 256 }, (_, i) => i / 10);
+    // The dark corner of a far larger layer.
+    const frame = { left: -2000, top: -2000, right: 256, bottom: 1 };
+    const vignette = { amount: -90, size: 0, softness: 1 };
+    const innerGlow = { size: 4, spread: 100, color: "#000000", opacity: 0.9 };
+    // Each leaves a tenth of every gray. Rounded, only 26 of the 256 would be
+    // there to brighten again.
+    const tenths: Record<string, Parameters<typeof composite>[2]> = {
+      opacity: [{ ...ramp, opacity: 0.1 }, black],
+      blend: [{ ...ramp, opacity: 0.1, blend: "screen" }, black],
+      matrix: [paired(10, 100), ramp],
+      curve: changed({ curves: [[tenth, tenth, tenth]] }),
+      lut: changed({ lut: cube(2, (r, g, b) => [r / 10, g / 10, b / 10]) }),
+      vignette: [{ ...ramp, frame, changes: [{ vignette }] }],
+      effect: [{ ...ramp, effects: { innerGlow } }],
+    };
+    for (const [step, layers] of Object.entries(tenths)) {
+      expect(await composite(256, 1, [paired(1000, 100), ...layers]), step).toEqual(ramp.pixels.data);
+    }
+    const blur = { radius: 8, edges: "keep" } as const;
+    const edge = image([], { pixels: solid([10, 10, 10, 255], 64), effects: { blur } });
+    for (let x = 32; x < 64; x++) edge.pixels.data.fill(11, x * 4, x * 4 + 3);
+    expect(new Set(await composite(64, 1, [paired(1000, 100), edge])).size).toBeGreaterThan(6);
   });
 
   it("reaches beneath a group that passes through, and stops at one that is isolated", async () => {
@@ -277,7 +327,7 @@ describe("a Film adjustment", () => {
     const inverted = drawn.map((v, i) => (i % 4 === 3 ? v : 255 - v));
     expect(await composite(24, 16, [reversed])).toEqual(inverted);
     const twice = { ...plain, changes: [change, invert, change] };
-    const again = { ...graded, pixels: { ...pixels, data: inverted } };
+    const again: PixelGroup = { ...group, layers: [{ ...group, changes: [change, invert] }] };
     expect(await composite(24, 16, [twice])).toEqual(await composite(24, 16, [again]));
     expect(pixels.data).toEqual(solid([112, 88, 63, 128], 24, 16).data);
   });
@@ -505,7 +555,7 @@ describe("a layer's effects", () => {
   });
 
   // A picture's pixel at x, y.
-  const at = (data: Uint8Array, width: number, x: number, y: number) => [
+  const at = (data: Channels, width: number, x: number, y: number) => [
     ...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
   ];
   const twoTone = (size: number): PixelLayer["pixels"] => {
@@ -625,9 +675,9 @@ describe("a layer's effects", () => {
       { radius: 3, edges: "soft", opacity: 0.6, blend: "screen" },
       { radius: 3, edges: "keep", opacity: 0.6, blend: "screen" },
     ] as const) {
-      const layer = { pixels: twoTone(24), x: 40, y: 40 };
+      const layer = { pixels: twoTone(24), x: 40, y: 40, opacity: 1 };
       const all = { ...effects, blur };
-      const whole = await withEffects(layer, all, { left: 0, top: 0, right: 110, bottom: 110 });
+      const whole = await drawnLayer(layer, all, { left: 0, top: 0, right: 110, bottom: 110 });
       const reach = effectReach(all);
       expect([whole?.x, whole?.y]).toEqual([40 - reach.left, 40 - reach.top]);
       const within = { left: 36, top: 44, right: 52, bottom: 60 };
@@ -639,8 +689,8 @@ describe("a layer's effects", () => {
       for (let y = read.top; y < read.bottom; y++)
         for (let x = read.left; x < read.right; x++)
           data.set(at(layer.pixels.data, 24, x - 40, y - 40), ((y - read.top) * width + x - read.left) * 4);
-      const cut = { pixels: { width, height: read.bottom - read.top, data }, x: read.left, y: read.top };
-      const part = await withEffects(cut, all, within);
+      const cut = { pixels: { width, height: read.bottom - read.top, data }, x: read.left, y: read.top, opacity: 1 };
+      const part = await drawnLayer(cut, all, within);
       for (let y = within.top; y < within.bottom; y++)
         for (let x = within.left; x < within.right; x++)
           expect(at(part?.pixels.data ?? data, 16, x - within.left, y - within.top)).toEqual(
@@ -685,7 +735,7 @@ describe("a layer's mask", () => {
   const AREA = { left: 0, top: 0, right: 6, bottom: 2 };
   const row = async (picture: Pixels | undefined, mask: PixelMask, area = AREA) => {
     const values = await maskCoverage({ ...mask, picture }, area);
-    return [...values.subarray(0, area.right - area.left)];
+    return [...values.subarray(0, area.right - area.left)].map((value) => Math.round(value * 100) / 100);
   };
   // White on the left half, black on the right.
   const half: Pixels = {
@@ -696,7 +746,8 @@ describe("a layer's mask", () => {
 
   it("shows a layer by the picture's brightness and alpha, its edge run on past it", async () => {
     expect(await row(half, { x: 1, y: 0, blur: 0, opacity: 1 })).toEqual([255, 255, 255, 0, 0, 0]);
-    expect(await row(solid([255, 0, 0, 255], 2, 2), { x: 0, y: 0, blur: 0, opacity: 1 })).toEqual(Array(6).fill(54));
+    const red = await row(solid([255, 0, 0, 255], 2, 2), { x: 0, y: 0, blur: 0, opacity: 1 });
+    expect(red).toEqual(Array(6).fill(54.21));
     expect(await row(solid([255, 255, 255, 51], 2, 2), { x: 0, y: 0, blur: 0, opacity: 1 })).toEqual(Array(6).fill(51));
   });
 
@@ -714,6 +765,19 @@ describe("a layer's mask", () => {
     expect(await row(solid([255, 255, 255, 255], 2, 2), { x: 0, y: 0, blur: 4, opacity: 1 })).toEqual(
       Array(6).fill(255),
     );
+  });
+
+  it("leaves nothing of what a wide blur's sums don't quite take off again", async () => {
+    // A soft edge, then black far past it.
+    const picture: Pixels = { width: 400, height: 20, data: new Uint8Array(400 * 20 * 4) };
+    for (let i = 0; i < 400 * 20; i++) {
+      const gray = i % 400 < 40 ? 250 - (i % 97) : 0;
+      picture.data.set([gray, gray, gray, 255], i * 4);
+    }
+    const area = { left: 0, top: 0, right: 400, bottom: 20 };
+    const shown = await maskCoverage({ picture, x: 0, y: 0, blur: 90, opacity: 1 }, area);
+    expect(shown[0]).toBeGreaterThan(50);
+    expect(shown.filter((value) => value !== 0 && value < 0.001)).toHaveLength(0);
   });
 
   it("reads a turned picture where the turn puts it", async () => {

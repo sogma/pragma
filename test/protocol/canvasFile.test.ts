@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  type AdjustmentLook,
+  adjustmentChange,
   type CanvasAdjustmentLayer,
   type CanvasGroup,
   type CanvasImageLayer,
@@ -1965,6 +1968,38 @@ describe("an adjustment layer", () => {
     for (const other of ['data-filter="invert(1)"', 'data-lut=""', `data-curves="${POINTS}"`]) {
       expect(read(`data-levels="rgb(0 1 255 0 255)" ${other}`)?.readOnly).toContain('Layer "A" sets more than one');
     }
+  });
+
+  // A gamma of 5 undone by one of 0.2: exact, it changes nothing, and in the
+  // file's bytes it does.
+  const undone = (gamma: number) => ({ black: 0, gamma, white: 255, outBlack: 0, outWhite: 255 });
+  const invert = [
+    [0, 255],
+    [255, 0],
+  ] as const;
+  it.each<[string, AdjustmentLook, boolean]>([
+    ["no curve", { filter: "curves", curves: {} }, false],
+    ["curves that cancel out", { filter: "curves", curves: { rgb: invert, r: invert, g: invert, b: invert } }, false],
+    ["no level", { filter: "levels", levels: { rgb: undone(1) } }, false],
+    [
+      "levels that nearly cancel out",
+      { filter: "levels", levels: { r: undone(5), g: undone(5), b: undone(5), rgb: undone(0.2) } },
+      true,
+    ],
+  ])("draws %s in the flattened image where the file does", (_, look, drawn) => {
+    const layer: CanvasAdjustmentLayer = { kind: "adjustment", name: "Look", opacity: 1, ...look } as never;
+    expect(made([layer, BEACH]).html.includes("backdrop-filter")).toBe(drawn);
+    expect(made([{ ...BEACH, adjustments: [look] }]).html.includes("<filter")).toBe(drawn);
+    expect(adjustmentChange(look) !== undefined).toBe(drawn);
+  });
+
+  // The flattened image takes these with their decimals. The file has to keep
+  // its bytes, or opening a canvas and saving it would change it.
+  it("writes curves, levels, and brightness with contrast into its filters as whole numbers", () => {
+    const bright = { kind: "adjustment", name: "Bright", opacity: 1, filter: "brightness-contrast" } as const;
+    const { html } = made([CURVES, LEVELS, { ...bright, brightness: 130, contrast: 72.5 }, BEACH]);
+    const filters = html.slice(html.indexOf("<svg"), html.indexOf("</svg>"));
+    expect(createHash("sha256").update(filters).digest("hex").slice(0, 16)).toBe("15e89b2b0072ec43");
   });
 
   it("patches only data-filter and style for a new amount, and its style alone for a new size", () => {

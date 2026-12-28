@@ -4,13 +4,16 @@
 //
 // What a band can't draw by itself is drawn whole first: all that lies beneath
 // a Film, whose light comes from everywhere in it, a turned layer's own look,
-// and effects that read further past a band than it is high.
+// and effects that read further past a band than it is high. It is kept in
+// floats, and a Film over it is drawn into the same memory.
 import { availableParallelism } from "node:os";
+import { mixesBlur } from "../protocol/canvasFile.ts";
 import type { LayerFilm } from "../protocol/canvasFilm.ts";
 import {
   drawTile,
   FILM_TILE,
   type FilmPass,
+  filmDiffusion,
   filmNoise,
   filmParameters,
   filmReach,
@@ -26,8 +29,11 @@ import {
   boundsOf,
   drawnLayer,
   effectNeeds,
-  layOver,
+  effectReach,
+  effectRoom,
+  hide,
   lookBox,
+  maskCoverage,
   maskReads,
   type PartNode,
   type PixelAdjustment,
@@ -38,10 +44,28 @@ import {
   placedSurface,
   readByLayer,
   recolor,
+  rowLayer,
+  type Surface,
 } from "./compositing.ts";
 import type { DrawingCost } from "./drawingTurns.ts";
-import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, rectOf, sizeOf, union } from "./pixels.ts";
+import {
+  type Channels,
+  clip,
+  even,
+  grow,
+  handBack,
+  type Pixels,
+  type Placed,
+  pixelsIn,
+  type Rect,
+  rectOf,
+  roundPixels,
+  SLICE,
+  sizeOf,
+  union,
+} from "./pixels.ts";
 import { type Crew, startCrew } from "./workerJob.ts";
+import { borrowed, zeros } from "./workingArrays.ts";
 
 // The rows in a band, as many as in a square of Film. Never set by the
 // computer: what a model was paid to make is found by the bytes it was sent,
@@ -74,22 +98,32 @@ interface Bands {
   /** The whole box that anchors a vignette. */
   frame: Rect;
   rows: number;
-  /** What is drawn so far, clear without it, with a Film over it. Where `over`
-   * doesn't say how, the filmed picture takes its place. */
-  beneath?: Uint8Array;
-  film?: FilmPass;
+  /** What is drawn so far, clear without it. It is `out` itself where the new
+   * picture takes its place. */
+  beneath?: Channels;
+  /** A Film over that. Where `over` doesn't say how, the filmed picture takes
+   * its place. */
+  film?: BandFilm;
   over?: Omit<PixelAdjustment, "kind" | "change">;
   changes?: readonly Recoloring[];
   layers: readonly PartNode[];
-  out: Uint8Array;
+  /** Floats, or the bytes of the finished picture. */
+  out: Channels;
+}
+
+interface BandFilm extends Omit<FilmPass, "pixels" | "first"> {
+  /** Where the bands draw over what they read: the rows its softness reaches
+   * past each line between two of them, on both sides, as they were. */
+  edges?: Float32Array;
 }
 
 /** A layer's look, drawn whole in `box` by one thread. */
 interface WholeLook {
   kind: "look";
   layer: PixelLayer<Recoloring>;
+  effects: Effects;
   box: Rect;
-  out: Uint8Array;
+  out: Float32Array;
 }
 
 interface Scatter {
@@ -102,7 +136,7 @@ interface Scatter {
 /** A Film's light: gathered from the picture, spread narrow and broad for each
  * scatter, and the two joined. */
 type Light =
-  | { kind: "gather"; pixels: Pixels; grid: LightGrid; light: Float32Array }
+  | { kind: "gather"; pixels: Pixels<Channels>; grid: LightGrid; light: Float32Array }
   | { kind: "spread"; grid: LightGrid; light: Float32Array; scatters: readonly Scatter[] }
   | { kind: "join"; light: Float32Array; scatters: readonly Scatter[] };
 
@@ -116,43 +150,93 @@ export interface Share {
 /** One thread's share of a job: it takes pieces until none is left. */
 export async function drawShare({ job, pieces, taken }: Share): Promise<void> {
   for (let piece = Atomics.add(taken, 0, 1); piece < pieces; piece = Atomics.add(taken, 0, 1)) {
-    if (job.kind === "bands") await drawBand(job, piece);
-    else if (job.kind === "look") await drawLook(job);
-    else await drawLight(job, piece);
+    await borrowed(async () => {
+      if (job.kind === "bands") await drawBand(job, piece);
+      else if (job.kind === "look") await drawLook(job);
+      else await drawLight(job, piece);
+    });
     await handBack();
   }
 }
 
 async function drawBand(job: Bands, piece: number): Promise<void> {
-  const { rect, frame, rows, beneath, film, over, changes, layers, out } = job;
+  const { rect, frame, rows, beneath, film, changes, layers, out } = job;
   const { width, height } = sizeOf(rect);
   const first = piece * rows;
   const end = Math.min(height, first + rows);
   const [from, to] = [first * width * 4, end * width * 4];
-  const band = { width, height: end - first, left: rect.left, top: rect.top + first, data: out.subarray(from, to) };
-  // The memory can hold an earlier picture.
-  if (beneath) band.data.set(beneath.subarray(from, to));
-  else band.data.fill(0);
-  if (film) {
-    const filmed = over ? { ...band, data: new Uint8Array(band.data) } : band;
-    const { buffer, byteOffset, length } = filmed.data;
-    const target = new Uint8ClampedArray(buffer, byteOffset, length);
-    // The squares keep their places on the picture, wherever a band begins.
-    for (let square = first - (first % FILM_TILE); square < end; square += FILM_TILE) {
-      const y = Math.max(first, square);
-      for (let x = 0; x < width; x += FILM_TILE) {
-        await handBack();
-        drawTile(film, target, x, y, Math.min(FILM_TILE, width - x), Math.min(end, square + FILM_TILE) - y, first);
-      }
-    }
-    if (over) await layOver(band, placedSurface(filmed), over);
+  const finished = out instanceof Float32Array ? undefined : out.subarray(from, to);
+  const data = out instanceof Float32Array ? out.subarray(from, to) : zeros(to - from);
+  const band = { width, height: end - first, left: rect.left, top: rect.top + first, data };
+  // Read before the band is drawn over it.
+  const under = beneath && film && underFilm(job, beneath, film, piece);
+  if (beneath !== out) {
+    if (beneath) data.set(beneath.subarray(from, to));
+    // The memory can hold an earlier picture.
+    else data.fill(0);
   }
+  if (under) await drawFilm(band, under, first, job.over);
   if (changes) await recolor(placedSurface(band), changes, frame);
   await paint(band, layers, frame);
+  if (!finished) return;
+  for (let at = 0; at < data.length; at += 4 * SLICE) {
+    if (at > 0) await handBack();
+    roundPixels(data.subarray(at, at + 4 * SLICE), finished.subarray(at, at + 4 * SLICE));
+  }
 }
 
-async function drawLook({ layer, box, out }: WholeLook): Promise<void> {
-  const drawn = await drawnLayer(layer, box);
+// A Film with the rows a band of it reads. The bands around this one may have
+// drawn over theirs, so where they do those come from `edges`.
+function underFilm({ rect, rows }: Bands, beneath: Channels, { edges, ...film }: BandFilm, piece: number): FilmPass {
+  const { width, height } = sizeOf(rect);
+  const { margin } = film;
+  const start = piece * rows;
+  const end = Math.min(height, start + rows);
+  const first = Math.max(0, start - margin);
+  const last = Math.min(height, end + margin);
+  const pixels = zeros((last - first) * width * 4);
+  const copy = (from: Channels, top: number, bottom: number, to: number) =>
+    pixels.set(from.subarray(top * width * 4, bottom * width * 4), (to - first) * width * 4);
+  if (edges) {
+    const above = (2 * piece - 1) * margin;
+    const below = (2 * piece + 1) * margin;
+    copy(edges, above - (start - first), above, first);
+    copy(beneath, start, end, start);
+    copy(edges, below, below + (last - end), end);
+  } else copy(beneath, first, last, first);
+  return { ...film, pixels, first };
+}
+
+// A Film over a band, which begins at the picture's row `first`. Its squares
+// keep their places on the picture, wherever a band begins.
+async function drawFilm(band: Surface, film: FilmPass, first: number, over: Bands["over"]): Promise<void> {
+  const { width, height, data } = band;
+  const tile = zeros(FILM_TILE * FILM_TILE * 4);
+  const shown = over?.mask && (await maskCoverage(over.mask, rectOf(placedSurface(band))));
+  const lay = over && rowLayer(over.opacity, over.blend);
+  for (let square = first - (first % FILM_TILE); square < first + height; square += FILM_TILE) {
+    const top = Math.max(first, square);
+    const bottom = Math.min(first + height, square + FILM_TILE);
+    for (let x = 0; x < width; x += FILM_TILE) {
+      await handBack();
+      const across = Math.min(FILM_TILE, width - x);
+      await borrowed(async () => {
+        const blurred = film.softness ? filmDiffusion(film, x, top, across, bottom - top, zeros) : undefined;
+        drawTile(film, tile, x, top, across, bottom - top, blurred);
+      });
+      for (let row = top; row < bottom; row++) {
+        const from = (row - top) * across * 4;
+        const pixel = (row - first) * width + x;
+        if (shown) hide(tile, from, shown, pixel, across);
+        if (lay) lay(data, pixel * 4, tile, from, across);
+        else data.set(tile.subarray(from, from + across * 4), pixel * 4);
+      }
+    }
+  }
+}
+
+async function drawLook({ layer, effects, box, out }: WholeLook): Promise<void> {
+  const drawn = await drawnLayer(layer, effects, box);
   if (drawn) out.set(drawn.pixels.data);
   else out.fill(0);
 }
@@ -178,8 +262,9 @@ async function drawLight(job: Light, piece: number): Promise<void> {
 
 // ---- What is drawn whole first ----
 
-/** The layers, top first, drawn over transparency at `width` × `height`. With
- * threads, give it pixels in shared memory: any others are copied to each. */
+/** The layers, top first, drawn over transparency at `width` × `height` by
+ * `threads` threads, or by this one without any. With threads, give it pixels
+ * in shared memory: any others are copied to each. */
 export async function composite(
   width: number,
   height: number,
@@ -187,13 +272,19 @@ export async function composite(
   { threads = drawingCost(width, height, layers).threads, rows = ROWS }: { threads?: number; rows?: number } = {},
 ): Promise<Uint8Array> {
   const canvas = { left: 0, top: 0, right: width, bottom: height };
-  const crew = threads > 1 ? startCrew(WORKER_URL, threads, "canvas thread") : undefined;
+  const crew = threads ? startCrew(WORKER_URL, threads, "canvas thread") : undefined;
+  // Memory of its own, so nothing else the drawing took is held with it.
+  const out = new Uint8Array(memory(crew, width * height * 4));
   try {
-    return (await stackDrawing(crew, canvas, rows).picture(canvas, layers)).pixels.data;
+    await stackDrawing(crew, canvas, rows).picture(canvas, layers, out);
+    return out;
   } finally {
     await crew?.stop();
   }
 }
+
+const memory = (crew: Crew | undefined, bytes: number): ArrayBufferLike =>
+  crew ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes);
 
 const passesThrough = (group: PixelGroup) => !group.isolated && !group.effects && !group.changes && !group.mask;
 
@@ -217,6 +308,8 @@ interface BandSetting extends Pick<Bands, "over" | "changes" | "layers"> {
   film?: LayerFilm;
   /** Absent, the canvas. */
   frame?: Rect;
+  /** The finished picture's bytes. Absent, floats are drawn. */
+  out?: Uint8Array;
 }
 
 function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
@@ -227,10 +320,11 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   function take(bytes: number): ArrayBufferLike {
     spare.sort((a, b) => a.byteLength - b.byteLength);
     const at = spare.findIndex(({ byteLength }) => byteLength >= bytes);
-    const [memory = crew ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes)] = at < 0 ? [] : spare.splice(at, 1);
-    lent.add(memory);
-    return memory;
+    const [taken = memory(crew, bytes)] = at < 0 ? [] : spare.splice(at, 1);
+    lent.add(taken);
+    return taken;
   }
+  const floats = (count: number) => new Float32Array(take(count * 4), 0, count);
   // Leaves alone what wasn't taken here, such as a layer's own pixels.
   function giveBack(...done: (ArrayBufferView | undefined)[]): void {
     for (const each of done) if (each && lent.delete(each.buffer)) spare.push(each.buffer);
@@ -248,12 +342,11 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   };
 
   // A Film over a picture, its light worked out from all of it.
-  async function filmOver({ pixels, x, y }: Placed, film: LayerFilm, frame: Rect): Promise<FilmPass> {
+  async function filmOver({ pixels, x, y }: Placed, film: LayerFilm, frame: Rect): Promise<BandFilm> {
     const at = { x: x - frame.left, y: y - frame.top, ...sizeOf(frame) };
     const pass = filmParameters(film, pixels.width, pixels.height, at);
     const { grid } = pass;
-    const samples = grid.width * grid.height;
-    const map = () => new Float32Array(take(samples * 4), 0, samples);
+    const map = () => floats(grid.width * grid.height);
     const scatter = (radius: number, threshold: number) => ({ radius, threshold, narrow: map(), broad: map() });
     const halo = pass.red ? scatter(pass.radius, film.threshold) : undefined;
     const glow = pass.strength ? scatter(pass.bloomRadius, film.bloomThreshold) : undefined;
@@ -266,35 +359,55 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
       giveBack(light, halo?.broad, glow?.broad);
     }
     const noise = pass.amp ? filmNoise(film.seed) : undefined;
-    return { ...pass, pixels: pixels.data, noise, halo: halo?.narrow, glow: glow?.narrow };
+    return { ...pass, noise, halo: halo?.narrow, glow: glow?.narrow };
   }
 
-  const pictureIn = (rect: Rect): Placed => {
+  // A picture's rows within `margin` of each line between two bands.
+  async function edgesOf({ width, height, data }: Pixels<Channels>, margin: number): Promise<Float32Array | undefined> {
+    const lines = Math.ceil(height / rows) - 1;
+    if (!margin || !lines) return undefined;
+    const edges = floats(lines * 2 * margin * width * 4);
+    for (let line = 0; line < lines; line++) {
+      const top = (line + 1) * rows - margin;
+      const first = Math.max(0, top);
+      const read = data.subarray(first * width * 4, (top + 2 * margin) * width * 4);
+      edges.set(read, (line * 2 * margin + first - top) * width * 4);
+      await handBack();
+    }
+    return edges;
+  }
+
+  const pictureIn = (rect: Rect): Placed<Float32Array> => {
     const { width, height } = sizeOf(rect);
-    const bytes = width * height * 4;
-    return { pixels: { width, height, data: new Uint8Array(take(bytes), 0, bytes) }, x: rect.left, y: rect.top };
+    return { pixels: { width, height, data: floats(width * height * 4) }, x: rect.left, y: rect.top };
   };
 
-  // Layers over what is drawn so far in `rect`, with a Film over that first.
-  // The memory of both is free again afterwards.
+  // Layers over what is drawn so far in `rect`, with a Film over that first. A
+  // picture drawn here is drawn over in place, and its memory is free again
+  // once the finished one is drawn from it, as that of the layers is.
   async function drawBands(
     rect: Rect,
     beneath: Placed | undefined,
-    { film, frame = canvas, layers, ...rest }: BandSetting,
+    { film, frame = canvas, out, layers, ...rest }: BandSetting,
   ): Promise<Placed> {
+    const { width, height } = sizeOf(rect);
     const pass = beneath && film ? await filmOver(beneath, film, frame) : undefined;
-    const drawn = pictureIn(rect);
+    const replaces = !out && beneath !== undefined && lent.has(beneath.pixels.data.buffer);
+    if (replaces && pass) pass.edges = await edgesOf(beneath.pixels, pass.margin);
+    const finished = out && { pixels: { width, height, data: out }, x: rect.left, y: rect.top };
+    const drawn: Placed = finished ?? (replaces ? beneath : pictureIn(rect));
     const pictures = { beneath: beneath?.pixels.data, out: drawn.pixels.data };
     const job: Bands = { kind: "bands", rect, frame, rows, ...pictures, film: pass, layers, ...rest };
-    await run(job, Math.ceil(drawn.pixels.height / rows));
-    giveBack(pictures.beneath, pass?.halo, pass?.glow);
+    await run(job, Math.ceil(height / rows));
+    if (!replaces) giveBack(pictures.beneath);
+    giveBack(pass?.halo, pass?.glow, pass?.edges);
     giveBackLayers(layers);
     return drawn;
   }
 
   // Layers drawn over transparency in `rect`. A Film stops the bands until all
   // that lies beneath it is drawn.
-  async function picture(rect: Rect, nodes: readonly PixelNode[]): Promise<Placed> {
+  async function picture(rect: Rect, nodes: readonly PixelNode[], out?: Uint8Array): Promise<Placed> {
     let beneath: Placed | undefined;
     let film: { film?: LayerFilm; over?: Bands["over"] } = {};
     let layers: PartNode[] = [];
@@ -310,7 +423,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
         if (part) layers = [part, ...layers];
       }
     }
-    return drawBands(rect, beneath, { ...film, layers });
+    return drawBands(rect, beneath, { ...film, layers, out });
   }
 
   // A node as a band can draw it, where `within` shows it.
@@ -352,11 +465,12 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   // A layer with its look, in the part of it that `box` holds.
   async function looked(layer: PixelLayer, box: Rect): Promise<Placed> {
     const own = await filmed(layer);
-    if (!readsFar(own.effects)) {
+    const { effects } = own;
+    if (!effects || !readsFar(effects)) {
       return drawBands(box, undefined, { layers: [{ ...own, opacity: 1, blend: undefined }] });
     }
     const drawn = pictureIn(box);
-    await run({ kind: "look", layer: own, box, out: drawn.pixels.data }, 1);
+    await run({ kind: "look", layer: own, effects, box, out: drawn.pixels.data }, 1);
     giveBack(own.pixels.data);
     return drawn;
   }
@@ -388,95 +502,122 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
 
 // ---- What a drawing takes ----
 
-// Bytes measured at the most a drawing took: a thread before it has any work,
-// and what the arrays of a step come to for each pixel it reads.
+// A pixel in floats.
+const PIXEL = 16;
+// The most planes of single values that an effect works in.
+const PLANES = 4 * 4;
+// A Film's light, a halo and a bloom spread narrow and broad, and an array to
+// blur each of those four in.
+const LIGHT = 9 * 4;
+// Measured: a thread before it has any work, and a square of Film with what its
+// softness works in.
 const THREAD_BYTES = 55 * 1024 ** 2;
-const LOOK_BYTES = 28;
-const MASK_BYTES = 10;
-// The light, a halo and a bloom spread narrow and broad, and an array to blur
-// each of those four in.
-const LIGHT_BYTES = 9 * 4;
+const SQUARE_BYTES = 13 * 1024 ** 2;
 
-const pixelsIn = (rect: Rect | undefined) => (rect ? sizeOf(rect).width * sizeOf(rect).height : 0);
-
-/** The threads a drawing is worth, and about how much memory it takes. The
+/** The most threads a drawing is worth, and about how much memory it takes. The
  * layers' pixels needn't be loaded. */
 export function drawingCost(width: number, height: number, layers: readonly PixelNode[]): DrawingCost {
-  const whole = width * height;
-  const band = { left: 0, top: 0, right: width, bottom: Math.min(height, ROWS) };
-  // In pixels: those each step goes over, those kept to the end, the largest
-  // picture loaded and the largest beneath a Film.
+  const canvas = { left: 0, top: 0, right: width, bottom: height };
+  // The pixels each step goes over.
   let steps = 0;
-  let kept = whole;
+  // In bytes: what is kept to the end, the largest image, which is there twice
+  // while it is copied for the threads, and the most that a Film's light, the
+  // rows it keeps and a far effect take.
+  let kept = pixelsIn(canvas) * 4;
   let loaded = 0;
-  let beneath = 0;
-  // In bytes: what each thread works in, a Film's light and a far effect.
-  let worked = 0;
   let light = 0;
+  let edges = 0;
   let far = 0;
+  // The band through the middle of a box, which shows the most of it.
+  const bandOf = (box: Rect): Rect => {
+    const { height: down } = sizeOf(box);
+    const top = box.top + Math.max(0, Math.floor((down - ROWS) / 2));
+    return { ...box, top, bottom: Math.min(box.bottom, top + ROWS) };
+  };
 
-  const load = (pixels: Pixels | undefined) => {
-    const size = pixels ? pixels.width * pixels.height : 0;
+  const load = (pixels: Pixels<Channels> | undefined) => {
+    if (!pixels) return;
+    const size = pixels.width * pixels.height * 4;
     kept += size;
     loaded = Math.max(loaded, size);
-    return size;
   };
-  const film = ({ film }: FilmChange, area: number) => {
-    const { grid, softness, amp, red, strength } = filmParameters(film, width, height);
+  // Each of these returns what a thread works in, in bytes.
+  const film = ({ film }: FilmChange, box: Rect): number => {
+    const { grid, margin, softness, amp, red, strength } = filmParameters(film, width, height);
+    const area = pixelsIn(box);
     steps += area * [softness, amp, red, strength].filter(Boolean).length;
-    if (red || strength) light = grid.width * grid.height * LIGHT_BYTES;
-    worked = Math.max(worked, pixelsIn(band) * LOOK_BYTES);
+    if (red || strength) light = Math.max(light, grid.width * grid.height * LIGHT);
+    edges = Math.max(edges, ((area * 2 * margin) / ROWS) * PIXEL);
+    return pixelsIn(grow(bandOf(box), even(margin))) * PIXEL + SQUARE_BYTES;
   };
-  const look = ({ changes = [], mask, effects }: Pick<PixelLayer, "changes" | "mask" | "effects">, area: number) => {
-    steps += area;
-    for (const change of changes) {
-      if (!isFilm(change)) steps += area;
-      else {
-        film(change, area);
-        kept += area;
-      }
-    }
+  const look = (
+    { changes = [], mask, effects }: Pick<PixelLayer, "changes" | "mask" | "effects">,
+    box: Rect,
+    within: Rect,
+  ): number => {
+    const area = pixelsIn(box);
+    const shown = clip(effects ? grow(box, effectReach(effects)) : box, within);
+    if (!shown) return 0;
+    let worked = 0;
+    steps += area * (1 + changes.length + (mask ? 1 : 0) + (effects ? 4 : 0));
+    const films = changes.filter(isFilm);
+    for (const each of films) worked = Math.max(worked, film(each, box));
+    if (films.length) kept += area * PIXEL;
     if (mask) {
-      steps += area;
       load(mask.picture);
-      worked = Math.max(worked, pixelsIn(maskReads({ blur: mask.blur }, band)) * MASK_BYTES);
+      worked += pixelsIn(maskReads({ blur: mask.blur }, bandOf(shown))) * 4;
     }
-    if (!effects) return;
-    steps += 4 * area;
-    if (readsFar(effects)) {
-      kept += area;
-      far = Math.max(far, area * LOOK_BYTES);
-    } else worked = Math.max(worked, pixelsIn(readByLayer(band, effects)) * LOOK_BYTES);
+    if (!effects) return worked;
+    const arrays = (part: Rect) => {
+      const reads = readByLayer(part, effects);
+      const own = pixelsIn(clip(box, reads));
+      const room = effectRoom(box, effects, part);
+      const turns = own < room && Object.keys(effects).length > 1 ? 2 : 1;
+      const mixes = effects.blur && mixesBlur(effects.blur) ? 1 : 0;
+      return (own + room * (turns + mixes)) * PIXEL + pixelsIn(reads) * PLANES;
+    };
+    if (!readsFar(effects)) return worked + arrays(bandOf(shown));
+    kept += pixelsIn(shown) * PIXEL;
+    far = Math.max(far, arrays(shown));
+    return worked;
   };
-  const add = (nodes: readonly PixelNode[], area: number): void => {
+  const add = (nodes: readonly PixelNode[], within: Rect): number => {
+    let worked = 0;
+    let filmed = false;
     for (const node of shownLayers(nodes)) {
+      let own = 0;
       if (node.kind === "adjustment") {
+        own = look({ mask: node.mask }, within, within);
         if (isFilm(node.change)) {
-          beneath = Math.max(beneath, area);
-          film(node.change, area);
+          own = Math.max(own, film(node.change, within));
+          filmed = true;
         }
-        look({ mask: node.mask }, area);
       } else if (node.kind === "turned") {
-        add([node.layer], area);
+        own = add([node.layer], node.box);
         steps += 4 * pixelsIn(node.turned.area);
-        kept += pixelsIn(node.box);
+        kept += pixelsIn(node.box) * PIXEL;
       } else if (node.kind === "group") {
-        const own = Math.min(area, pixelsIn(boundsOf(node.layers)));
-        add(node.layers, own);
-        look(node, own);
-        kept += own;
+        const bounds = clip(boundsOf(node.layers), readByLayer(within, node.effects, node.changes));
+        if (!bounds) continue;
+        if (filmsOver(node).length || readsFar(node.effects)) kept += pixelsIn(bounds) * PIXEL;
+        own = pixelsIn(bandOf(bounds)) * PIXEL + add(node.layers, bounds) + look(node, bounds, within);
       } else {
-        const own = load(node.pixels);
-        look(node, own);
-        if (node.turned) steps += 4 * own;
+        load(node.pixels);
+        const area = rectOf(node);
+        if (node.turned) steps += 4 * pixelsIn(area);
+        own = look(node, area, within) + (node.turned ? pixelsIn(bandOf(node.turned.area)) * PIXEL : 0);
       }
+      worked = Math.max(worked, own);
     }
+    // All that lies beneath a Film.
+    if (filmed && within === canvas) kept += pixelsIn(canvas) * PIXEL;
+    return worked;
   };
-  add(layers, whole);
+  const worked = add(layers, canvas) + pixelsIn(bandOf(canvas)) * PIXEL;
 
-  const threads = Math.min(MOST_THREADS, availableParallelism(), Math.ceil(steps / WORTH));
-  const pictures = 4 * (kept + beneath);
-  if (threads < 2) return { threads, bytes: pictures + light + far + worked };
-  // Each image is copied for the threads, so one is there twice as it loads.
-  return { threads, bytes: pictures + 4 * loaded + light + far + threads * (worked + THREAD_BYTES) };
+  const worth = Math.ceil(steps / WORTH);
+  const bytes = kept + light + edges + far;
+  if (worth < 2) return { threads: 0, bytes: bytes + worked, threadBytes: 0 };
+  const threads = Math.max(1, Math.min(MOST_THREADS, availableParallelism(), worth));
+  return { threads, bytes: bytes + loaded, threadBytes: worked + THREAD_BYTES };
 }

@@ -1,4 +1,11 @@
-import { CURVE_CHANNELS, type CurveChannel, type CurveTables, channelTables, parseChannels } from "./curves.ts";
+import {
+  CURVE_CHANNELS,
+  type CurveChannel,
+  type CurveTables,
+  channelTables,
+  parseChannels,
+  roundSamples,
+} from "./curves.ts";
 
 export interface LevelSettings {
   black: number;
@@ -39,18 +46,17 @@ export function formatLevels(levels: Levels): string {
   return parts.join(" ") || "rgb(0 1 255 0 255)";
 }
 
-function sampleLevels({ black, gamma, white, outBlack, outWhite }: LevelSettings): Uint8Array {
-  const table = new Uint8Array(256);
-  table.fill(outBlack, 0, black);
+/** The output at each whole input. */
+export function levelSamples({ black, gamma, white, outBlack, outWhite }: LevelSettings): Float64Array {
+  const samples = new Float64Array(256);
+  samples.fill(outBlack, 0, black);
   for (let x = black; x < white; x++) {
     const t = (x - black) / (white - black);
-    const output = outBlack + (outWhite - outBlack) * t ** (1 / gamma);
-    // A fractional input can land just below an exact half step.
-    table[x] = Math.round(output + 1e-12);
+    samples[x] = outBlack + (outWhite - outBlack) * t ** (1 / gamma);
   }
-  return table.fill(outWhite, white);
+  return samples.fill(outWhite, white);
 }
 
 export function levelTables(levels: Levels): CurveTables {
-  return channelTables(levels, DEFAULT_LEVELS, sampleLevels);
+  return channelTables(levels, DEFAULT_LEVELS, (settings) => roundSamples(levelSamples(settings)));
 }

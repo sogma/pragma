@@ -43,11 +43,11 @@ void main() {
   vec4 src = texelFetch(source, q, 0);
   if (src.a == 0.0) { pixel = vec4(0.0); return; }
   vec3 rgb = round(src.rgb * (255.0 / src.a));
-  float luma = floor(dot(rgb, vec3(24.0, 66.0, 10.0)) / 100.0 + 0.0001) / 255.0;
+  float luma = dot(rgb, vec3(24.0, 66.0, 10.0)) / 25500.0;
   vec3 color = rgb;
   if (softness > 0.0) {
     vec4 blurred = texelFetch(diffusion, q, 0);
-    if (blurred.a > 0.0) color = mix(color, round(blurred.rgb * (255.0 / blurred.a)), softness);
+    if (blurred.a > 0.0) color = mix(color, blurred.rgb * (255.0 / blurred.a), softness);
   }
   vec2 light = (vec2(q) + lightGrid.xy) / lightGrid.zw;
   vec3 scatter = vec3(0.0);
@@ -372,7 +372,7 @@ export function createFilmRenderer(): FilmRenderer {
   let key = "";
   let prepare: ReturnType<typeof createFilmSource> | undefined;
   let painted: CanvasRenderingContext2D | null | undefined;
-  let blurred: Uint8ClampedArray | undefined;
+  let blurred: Float32Array | undefined;
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
     gpu = held = undefined;

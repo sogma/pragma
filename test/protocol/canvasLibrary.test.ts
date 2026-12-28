@@ -124,7 +124,7 @@ describe("a host preparing a canvas", () => {
             opacity: 0.8,
             width: undefined,
             height: undefined,
-            changes: [{ lut }, { curves: expect.any(Array) }],
+            changes: [{ lut }, { matrices: expect.any(Array) }],
             effects: { shadow: { x: 0, y: 4, blur: 1 } },
           },
         ],

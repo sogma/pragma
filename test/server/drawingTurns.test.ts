@@ -11,15 +11,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const GB = 1024 ** 3;
 const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 // Drawings that each wait for the test at every step. `done` lists what a
 // drawing has got to, and `held` is the memory they have between them.
 function desk(memory?: number) {
-  const turns = createDrawingTurns(memory === undefined ? undefined : () => memory);
   const done: string[] = [];
   const steps = new Map<string, () => void>();
-  const desk = { done, held: 0, most: 0, drawing: 0 };
+  const desk = { done, memory: memory ?? 0, held: 0, most: 0, drawing: 0 };
+  const turns = createDrawingTurns(memory === undefined ? undefined : () => desk.memory);
   const step = (name: string) =>
     new Promise<void>((resolve) => {
       done.push(name);
@@ -27,19 +28,20 @@ function desk(memory?: number) {
     });
   const ask = async (name: string, cost: DrawingCost, asked?: Asked) => {
     const place = await turns.enter(cost, asked);
-    desk.held += cost.bytes;
+    const bytes = cost.bytes + place.threads * cost.threadBytes;
+    desk.held += bytes;
     desk.most = Math.max(desk.most, desk.held);
     try {
       await step(`${name} loads`);
       await place.draw(async () => {
-        desk.drawing += cost.threads > 1 ? 1 : 0;
+        desk.drawing += place.threads ? 1 : 0;
         expect(desk.drawing).toBeLessThanOrEqual(1);
         await step(`${name} draws`);
-        desk.drawing -= cost.threads > 1 ? 1 : 0;
+        desk.drawing -= place.threads ? 1 : 0;
       });
       done.push(`${name} is drawn`);
     } finally {
-      desk.held -= cost.bytes;
+      desk.held -= bytes;
       place.leave();
     }
   };
@@ -55,8 +57,9 @@ function desk(memory?: number) {
   };
   return { ...desk, desk, ask, end, waiting: () => [...steps.keys()] };
 }
-const large = { threads: 4, bytes: 30 };
-const small = { threads: 1, bytes: 1 };
+// 30 in all.
+const large = { threads: 4, bytes: 10, threadBytes: 5 };
+const small = { threads: 0, bytes: 1, threadBytes: 0 };
 
 describe("the turns canvases are drawn in", () => {
   it("draws one at a time on threads, loading only the next meanwhile, and small ones beside it", async () => {
@@ -104,7 +107,7 @@ describe("the turns canvases are drawn in", () => {
   });
 
   it("goes on to the next when one can't load its images or can't be drawn", async () => {
-    const turns = createDrawingTurns(() => large.bytes);
+    const turns = createDrawingTurns(() => 30);
     const asked = (work: (draw: <T>(work: () => Promise<T>) => Promise<T>) => Promise<string>) =>
       turns.enter(large).then((place) => work(place.draw).finally(place.leave));
     const drawn = Promise.allSettled([
@@ -126,7 +129,8 @@ describe("the memory canvases share", () => {
     const { ask, end, desk: seen, done, waiting } = desk(100);
     const names = Array.from({ length: 40 }, (_, i) => `canvas ${i}`);
     const all = names.map((name, i) => {
-      const cost = i % 3 ? { threads: 4, bytes: 15 + ((i * 7) % 40) } : { threads: 1, bytes: 5 + (i % 20) };
+      const cost =
+        i % 3 ? { ...large, bytes: 3 + ((i * 7) % 40), threadBytes: 3 + (i % 20) } : { ...small, bytes: 5 + (i % 20) };
       return ask(name, cost, { onScreen: i % 5 === 0 });
     });
     await settled();
@@ -139,21 +143,43 @@ describe("the memory canvases share", () => {
     expect(seen.held).toBe(0);
   });
 
-  it("goes to one that needs more than all of it once that is alone, and those after it wait", async () => {
+  it("goes to one that has to wait before those after it, however small they are", async () => {
     const { ask, end, done } = desk(100);
     void ask("a", large);
-    void ask("huge", { threads: 4, bytes: 250 });
+    void ask("huge", { ...large, bytes: 70 });
     await settled();
     await end("a loads");
     void ask("dot", small);
     await settled();
     expect(done).toEqual(["a loads", "a draws"]);
-    expect(await end("a draws")).toEqual(["a is drawn", "huge loads"]);
-    expect(await end("huge loads")).toEqual(["huge draws"]);
-    expect(await end("huge draws")).toEqual(["dot loads", "huge is drawn"]);
+    expect(await end("a draws")).toEqual(["a is drawn", "dot loads", "huge loads"]);
   });
 
-  const GB = 1024 ** 3;
+  it("goes to one that is alone though it shrank while that waited", async () => {
+    const { desk: shared, ask, end } = desk(100);
+    void ask("a", large);
+    void ask("huge", { ...large, bytes: 70 });
+    await settled();
+    await end("a loads");
+    shared.memory = 50;
+    expect(await end("a draws")).toEqual(["a is drawn", "huge loads"]);
+  });
+
+  it("gives a drawing as many of its threads as it is enough for", async () => {
+    const cost = { threads: 4, bytes: 60, threadBytes: 10 };
+    const given = async (memory: number) => (await createDrawingTurns(() => memory).enter(cost)).threads;
+    expect([await given(500), await given(100), await given(99), await given(70)]).toEqual([4, 4, 3, 1]);
+  });
+
+  it("refuses a drawing that it isn't enough for on one thread, or on none", async () => {
+    const { enter } = createDrawingTurns(() => 2.06 * GB);
+    await expect(enter({ threads: 4, bytes: 3 * GB, threadBytes: GB / 4 })).rejects.toThrow(
+      "It takes about 3.3 GB of memory to draw, and only 2 GB can be used on this computer.",
+    );
+    await expect(enter({ threads: 0, bytes: 3 * GB, threadBytes: 0 })).rejects.toThrow("about 3 GB of memory");
+    await expect(createDrawingTurns(() => 1).enter(small)).resolves.toBeDefined();
+  });
+
   it.each([
     ["leaves 2 GB of the computer's", 8 * GB, 0, 6],
     ["is half of a small computer's", 3 * GB, 0, 1],
@@ -163,7 +189,7 @@ describe("the memory canvases share", () => {
     vi.mocked(totalmem).mockReturnValue(computer);
     vi.spyOn(process, "constrainedMemory").mockReturnValue(container);
     const { ask, waiting } = desk();
-    for (let i = 0; i < 10; i++) void ask(`${i}`, { threads: 1, bytes: GB });
+    for (let i = 0; i < 10; i++) void ask(`${i}`, { ...small, bytes: GB });
     await settled();
     expect(waiting()).toHaveLength(fits);
   });

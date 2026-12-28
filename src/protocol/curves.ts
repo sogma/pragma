@@ -2,7 +2,10 @@ export type CurvePoint = readonly [input: number, output: number];
 export const CURVE_CHANNELS = ["rgb", "r", "g", "b"] as const;
 export type CurveChannel = (typeof CURVE_CHANNELS)[number];
 export type Curves = Partial<Record<CurveChannel, readonly CurvePoint[]>>;
+/** What each byte becomes, a table a channel. */
 export type CurveTables = readonly [Uint8Array, Uint8Array, Uint8Array];
+/** What each channel becomes at each whole input, unrounded. */
+export type ChannelCurves = readonly [Float64Array, Float64Array, Float64Array];
 
 export const MAX_CURVE_POINTS = 16;
 export const IDENTITY_CURVE: readonly CurvePoint[] = [
@@ -93,7 +96,7 @@ function tangents(points: readonly CurvePoint[]): number[] {
   return result;
 }
 
-/** The curve at each 8-bit input, extended flat past either endpoint. */
+/** The curve at each whole input, extended flat past either endpoint. */
 export function curveSamples(points: readonly CurvePoint[]): Float64Array {
   const table = new Float64Array(256);
   const slopes = tangents(points);
@@ -114,9 +117,22 @@ export function curveSamples(points: readonly CurvePoint[]): Float64Array {
   return table.fill(y, x);
 }
 
+/** The curve at `input`, which may lie between two whole ones: on the straight
+ * line that joins them. */
+export function curveAt(samples: Float64Array, input: number): number {
+  const below = Math.floor(input);
+  if (below >= 255) return samples[255];
+  return samples[below] + (samples[below + 1] - samples[below]) * (input - below);
+}
+
+/** Samples as bytes, halves up. Working one out can put an exact half a few
+ * ulps below the tie. */
+export function roundSamples(samples: Float64Array): Uint8Array {
+  return Uint8Array.from(samples, (value) => Math.round(value + 1e-12));
+}
+
 export function sampleCurve(points: readonly CurvePoint[]): Uint8Array {
-  // Cubic evaluation can put an exact half a few ulps below the tie.
-  return Uint8Array.from(curveSamples(points), (value) => Math.round(value + 1e-12));
+  return roundSamples(curveSamples(points));
 }
 
 /** Each channel feeds the shared RGB mapping, with both steps in 8-bit sRGB. */
@@ -132,6 +148,23 @@ export function channelTables<T>(
 
 export function curveTables(curves: Curves): CurveTables {
   return channelTables(curves, IDENTITY_CURVE, sampleCurve);
+}
+
+/** What the channels go through in turn, unrounded: a curve of their own, then
+ * the shared one. They can't be joined into one, which would run straight
+ * where the second bends between two of the first's outputs. */
+export function channelCurves<T>(
+  { rgb, r, g, b }: Partial<Record<CurveChannel, T>>,
+  identity: T,
+  sample: (settings: T) => Float64Array,
+): ChannelCurves[] {
+  const turns: ChannelCurves[] = [];
+  if (r || g || b) turns.push([sample(r ?? identity), sample(g ?? identity), sample(b ?? identity)]);
+  if (rgb) {
+    const shared = sample(rgb);
+    turns.push([shared, shared, shared]);
+  }
+  return turns;
 }
 
 export function isIdentityTables(tables: CurveTables): boolean {

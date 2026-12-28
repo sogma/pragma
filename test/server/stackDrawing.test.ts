@@ -2,14 +2,10 @@ import { availableParallelism } from "node:os";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { Worker } from "node:worker_threads";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  BLEND_MODES,
-  brightnessContrastTables,
-  filterMatrix,
-  hueSaturationMatrices,
-} from "../../src/protocol/canvasFile.ts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { BLEND_MODES, filterMatrix, hueSaturationMatrices } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import { channelCurves, curveSamples, IDENTITY_CURVE } from "../../src/protocol/curves.ts";
 import type { Effects, StackAdjustment, StackImage } from "../../src/protocol/pictureStack.ts";
 import {
   lookBox,
@@ -47,6 +43,21 @@ vi.mock("node:worker_threads", async (load) => {
 });
 vi.mock("node:os", async (load) => {
   return { ...(await load<typeof import("node:os")>()), availableParallelism: vi.fn(() => 16) };
+});
+
+// Whether every value of the pictures this thread finished lay from 0 to 255,
+// before it was rounded into bytes, which can't tell.
+const finished = vi.hoisted(() => ({ pictures: 0, inRange: true }));
+vi.mock("../../src/server/pixels.ts", async (load) => {
+  const real = await load<typeof import("../../src/server/pixels.ts")>();
+  return {
+    ...real,
+    roundPixels: (from: Float32Array, to: Uint8Array) => {
+      finished.pictures++;
+      finished.inRange &&= from.every((value) => value >= 0 && value <= 255);
+      real.roundPixels(from, to);
+    },
+  };
 });
 
 // Each thread starts cold, so on a busy computer this takes a while.
@@ -93,7 +104,19 @@ function stackOf(seed: number): PixelNode[] {
   const mask = () => ({ picture: noise(70, 300), x: between(0, 20), y: between(0, 90), blur: 8, opacity: 0.9 });
   const film = () => ({ film: { ...DEFAULT_FILM, seed: between(1, 99) } });
   const vignette = { vignette: { amount: -70, size: 40, softness: 60 } };
-  const curves = { curves: brightnessContrastTables({ brightness: 120, contrast: 80 }) };
+  const points = {
+    rgb: [
+      [0, 20],
+      [90, 140],
+      [255, 240],
+    ],
+    r: [
+      [0, 0],
+      [90, 120],
+      [255, 255],
+    ],
+  } as const;
+  const curves = { curves: channelCurves(points, IDENTITY_CURVE, curveSamples) };
   const toned = { matrices: hueSaturationMatrices({ hue: 40, saturation: 20, lightness: -10 }) };
   const color = "#336699";
   const glow = { size: 5, spread: 30, color, opacity: 0.8 };
@@ -151,6 +174,7 @@ function stackOf(seed: number): PixelNode[] {
 
 beforeEach(() => {
   Object.assign(threads, { started: 0, running: new Set(), most: 0, stopNext: false });
+  Object.assign(finished, { pictures: 0, inRange: true });
 });
 
 describe("a canvas drawn in bands", () => {
@@ -158,12 +182,32 @@ describe("a canvas drawn in bands", () => {
   // computer may draw a canvas another way.
   it.each([1, 2, 3])("has the same bytes in any bands and on any number of threads, stack %i", async (seed) => {
     const layers = stackOf(seed);
-    const whole = await composite(WIDTH, HEIGHT, layers, { threads: 1, rows: HEIGHT });
+    const whole = await composite(WIDTH, HEIGHT, layers, { threads: 0, rows: HEIGHT });
     const alike = async (rows: number, count: number) =>
       same(await composite(WIDTH, HEIGHT, layers, { threads: count, rows }), whole);
     expect(threads.started).toBe(0);
+    expect(finished).toEqual({ pictures: 1, inRange: true });
     expect(await Promise.all([alike(37, 3), alike(384, 8)])).toEqual([true, true]);
     expect(threads.started).toBe(11);
+  });
+
+  // Each Film draws over the picture it reads. In a layer 16,384 pixels wide,
+  // whose shown part this is, softness reads 47 rows past a pixel: past three
+  // bands of 16.
+  it.each([2, 5])("draws %i Films in a row the same in any bands and on any number of threads", async (count) => {
+    const width = 40;
+    const data = Uint8Array.from({ length: width * HEIGHT * 4 }, (_, i) => (i * 7919) >> 5);
+    const film = (seed: number) => ({ film: { ...DEFAULT_FILM, seed, softness: 100 } });
+    const films = Array.from({ length: count }, (_, i) => film(i));
+    const frame = { left: 0, top: 0, right: 16384, bottom: HEIGHT };
+    const image = { pixels: { width, height: HEIGHT, data }, x: 0, y: 0, opacity: 1, frame, changes: films };
+    const over = films.map(
+      (change): PixelAdjustment => ({ kind: "adjustment", change, opacity: 0.8, blend: "screen" }),
+    );
+    const drawn = (rows: number, threads: number) => composite(width, HEIGHT, [...over, image], { threads, rows });
+    const whole = await drawn(HEIGHT, 0);
+    const parts = await Promise.all([drawn(16, 8), drawn(16, 0), drawn(37, 3), drawn(100, 1), drawn(384, 2)]);
+    expect(parts.map((part) => same(part, whole))).toEqual([true, true, true, true, true]);
   });
 
   const matrices = [filterMatrix("invert", 100)];
@@ -175,11 +219,11 @@ describe("a canvas drawn in bands", () => {
     opacity: 1,
   });
 
-  it("is worth a thread for every few steps over its pixels, and four at most", () => {
+  it("is worth a thread for every few steps over its pixels, none for one and four at most", () => {
     const film: PixelAdjustment = { kind: "adjustment", change: { film: DEFAULT_FILM }, opacity: 1 };
     const worth = (width: number, height: number, ...over: PixelNode[]) =>
       drawingCost(width, height, [...over, blank(width, height)]).threads;
-    expect([worth(2000, 2000), worth(2500, 2500)]).toEqual([1, 2]);
+    expect([worth(2000, 2000), worth(2500, 2500)]).toEqual([0, 2]);
     expect(worth(2000, 2000, invert)).toBe(2);
     expect(worth(8000, 6000)).toBe(4);
     // What the check of the npm package draws (scripts/smoke-npm.mjs). Drawn
@@ -198,23 +242,30 @@ describe("a canvas drawn in bands", () => {
     };
     // Both take the same memory, and neither may show in the other.
     const [left, right] = [drawnWhole(100, 0), drawnWhole(350, 20)];
-    const drawn = (layers: PixelNode[]) => composite(500, 420, layers, { threads: 1 });
+    const drawn = (layers: PixelNode[]) => composite(500, 420, layers, { threads: 0 });
     const [both, alone] = [await drawn([right, left]), await drawn([right])];
     const half = (picture: Uint8Array, row: number) => picture.subarray((row * 500 + 250) * 4, (row + 1) * 500 * 4);
     for (let row = 0; row < 420; row++) expect(same(half(both, row), half(alone, row))).toBe(true);
   });
 
   it("takes memory for every image, for what is drawn whole and for each thread", () => {
-    const bytes = (...layers: PixelNode[]) => drawingCost(4000, 3000, layers).bytes;
+    const takes = (...layers: PixelNode[]) => {
+      const { threads, bytes, threadBytes } = drawingCost(4000, 3000, layers);
+      return bytes + threads * threadBytes;
+    };
     const picture = 4000 * 3000 * 4;
     const image = blank(4000, 3000);
     const film: PixelAdjustment = { kind: "adjustment", change: { film: DEFAULT_FILM }, opacity: 1 };
     const far = { ...image, effects: { shadow: { x: 0, y: 0, blur: 200, color: "#000000", opacity: 1 } } };
-    expect(bytes(image)).toBeGreaterThan(3 * picture);
-    expect(bytes(image, image) - bytes(image)).toBeGreaterThanOrEqual(picture);
-    expect(bytes(film, image) - bytes(image)).toBeGreaterThan(picture);
-    expect(bytes(far) - bytes(image)).toBeGreaterThan(6 * picture);
-    expect(drawingCost(100, 100, [blank(100, 100)]).bytes).toBeLessThan(200_000);
+    // The finished picture, the image, and its copy for the threads.
+    expect(takes(image)).toBeGreaterThan(3 * picture);
+    expect(takes(image, image) - takes(image)).toBeGreaterThanOrEqual(picture);
+    // Floats take four times as much as bytes.
+    expect(takes(film, image) - takes(image)).toBeGreaterThan(4 * picture);
+    expect(takes(far) - takes(image)).toBeGreaterThan(3 * 4 * picture);
+    const small = drawingCost(100, 100, [blank(100, 100)]);
+    expect(small).toMatchObject({ threads: 0, threadBytes: 0 });
+    expect(small.bytes).toBeLessThan(300_000);
   });
 
   const white = new Uint8Array(WIDTH * HEIGHT * 4).fill(255);
@@ -239,20 +290,39 @@ describe("a canvas drawn in bands", () => {
     expect(threads.running.size).toBe(0);
   });
 
-  it("has the threads to itself however many are asked for at once, and its images as they are without any", async () => {
+  // Enough steps for two threads.
+  const asked = async () => {
     const { flatten, writePng } = createSharpImageProcessor();
     const data = Uint8Array.from({ length: 200 * 200 * 4 }, (_, i) => (i * 7919) >> 5);
     const picture = await writePng({ width: 200, height: 200, data });
     const change = { matrices };
-    // Enough of them for two threads.
     const over = Array.from({ length: 14 }, (): StackAdjustment => ({ kind: "adjustment", change, opacity: 0.9 }));
     const image: StackImage = { picture, x: 0, y: 0, width: 600, height: 600, opacity: 1 };
-    const drawn = () => flatten({ width: 600, height: 600, layers: [...over, image] });
+    return async () => (await flatten({ width: 600, height: 600, layers: [...over, image] })).data;
+  };
+
+  it("has the threads to itself however many are asked for at once, one on a computer with one", async () => {
+    const drawn = await asked();
     vi.mocked(availableParallelism).mockReturnValueOnce(1);
     const alone = await drawn();
-    expect(threads.started).toBe(0);
-    for (const each of await Promise.all([drawn(), drawn(), drawn()])) expect(same(each.data, alone.data)).toBe(true);
-    expect([threads.started, threads.most]).toEqual([6, 2]);
+    expect(threads.started).toBe(1);
+    for (const each of await Promise.all([drawn(), drawn(), drawn()])) expect(same(each, alone)).toBe(true);
+    expect([threads.started, threads.most]).toEqual([7, 2]);
+  });
+
+  it("starts fewer threads where there is less memory, for the same bytes, and none where it is refused", async () => {
+    const drawn = await asked();
+    const all = await drawn();
+    expect(threads.started).toBe(2);
+    const memory = vi.spyOn(process, "constrainedMemory");
+    onTestFinished(() => memory.mockRestore());
+    // Canvases may use half of a computer this small.
+    memory.mockReturnValue(200 * 1024 ** 2);
+    expect(same(await drawn(), all)).toBe(true);
+    expect(threads.started).toBe(3);
+    memory.mockReturnValue(100 * 1024 ** 2);
+    await expect(drawn()).rejects.toThrow("only 50 MB can be used");
+    expect(threads.started).toBe(3);
   });
 
   it("keeps no picture once it is handed over", async () => {

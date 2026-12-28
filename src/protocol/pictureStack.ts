@@ -2,7 +2,7 @@ import type { BlendMode, BlurEdges, StrokePosition, TextAlign } from "./canvasFi
 import type { LayerFilm } from "./canvasFilm.ts";
 import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
-import type { CurveTables } from "./curves.ts";
+import type { ChannelCurves } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type { RasterImageMediaType, VectorImageMediaType } from "./types.ts";
 import type { Vignette } from "./vignette.ts";
@@ -34,14 +34,15 @@ export interface Effects {
   shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
-/** Matrices add their last column, clamp to [0, 1] after each and round
- * to bytes after the last. LUTs interpolate and curves index channel bytes.
+/** Each holds its result to [0, 1] and rounds nothing. Matrices apply in turn,
+ * held after each, and add their last column. LUTs interpolate. Curves map
+ * the channels through each set in turn, straight between two whole inputs.
  * Film and vignette use the unturned layer box, or the whole stack for a
  * group or adjustment layer. Film also reads neighboring pixels. */
 export type ColorChange =
   | { matrices: readonly (readonly (readonly number[])[])[] }
   | { lut: Lut }
-  | { curves: CurveTables }
+  | { curves: readonly ChannelCurves[] }
   | { vignette: Vignette }
   | { film: LayerFilm };
 
@@ -185,8 +186,9 @@ export interface PictureStack {
 }
 
 export interface CanvasRenderer {
-  /** Draw the stack over transparency in 8-bit sRGB, clipped to its size.
-   * Apply orientation and resample the first frame of each image. Draw
-   * SVGs without loading anything they name and text as glyph outlines. */
+  /** Draw the stack over transparency in sRGB, clipped to its size, and round
+   * the finished picture alone, to 8 bits a channel, halves up. Apply
+   * orientation and resample the first frame of each image. Draw SVGs without
+   * loading anything they name and text as glyph outlines. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }

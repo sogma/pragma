@@ -81,7 +81,7 @@ All in `src/protocol/canvasFile.ts`:
 | --- | --- |
 | Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `shapeStyle`, `fillStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
 | Flattened image: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`. `src/server/compositing.ts` draws them a band of rows at a time, which `src/server/stackDrawing.ts` shares out among threads. |
-| Cached flattened image | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
+| Cached flattened image | The digest in `src/server/canvasPicture.ts`. Add a word for a setting older versions leave out, or change the one every canvas has when all are drawn differently. Otherwise two versions share one wrong picture. |
 
 - A shape's outline, gradient and stroke come from
   `src/protocol/canvasShape.ts`, one SVG for both drawings, so a shape needs
@@ -93,15 +93,21 @@ All in `src/protocol/canvasFile.ts`:
   (`web/lib/canvasMasks.ts`), since one still loading hides its layer.
 - An SVG filter's id holds every value that changes its result, because
   layers with equal settings share one filter.
+- The flattened image is rounded once, when it is finished. A step passes its
+  decimals on and holds its own result to 0 to 255.
 - Browsers keep premultiplied 8-bit pixels. Where a blurred alpha rounds to
   0 its color is gone, so decide what shows there and do the same in both.
 - An adjustment layer blends inside its SVG filter, never through
   `mix-blend-mode`. Its backdrop ends at a `filter`, not at a stacking
   context.
-- An effect that reads or draws past the layer's edge needs its distance in
-  `effectNeeds` and `effectReach`, or the flattened image cuts it off at the
-  edge and between two bands. What depends on where a pixel lies, such as a
-  vignette, is measured in the canvas, never in the band.
+- A step that reads the pixels around its own, or draws past the layer's edge,
+  needs its distance in `effectNeeds` and `effectReach`. Otherwise the
+  flattened image cuts it off at the edge and shows a seam between two bands.
+  What depends on where a pixel lies, such as a vignette, is measured in the
+  canvas, never in the band.
+- A canvas is refused when there is too little memory for it, which is worked
+  out before anything loads. Count what a new step holds in `drawingCost`
+  (`src/server/stackDrawing.ts`), or a large canvas can stop the server.
 
 ## Fit the settings
 

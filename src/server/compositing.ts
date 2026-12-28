@@ -1,11 +1,12 @@
 // A canvas's compositing math (docs/protocol.md's "Canvas layers"): W3C
 // Compositing and Blending Level 1 and Filter Effects Level 1's filter
-// functions on 8-bit sRGB pixels, as a browser draws the canvas file. It
-// imports no image library, so an image processor only decodes the layers
-// and encodes the result around it.
+// functions on sRGB pixels. It imports no image library, so an image processor
+// only decodes the layers and encodes the result around it.
 //
-// Each step is rounded back to 8 bits, as a browser's compositor stores what
-// it has drawn so far, so the two agree to a step or two of a channel.
+// A step passes its decimals on: rounded between two of them, a smooth sky
+// comes out in stripes. Only the finished picture is rounded
+// (stackDrawing.ts). So each step holds its own result to 0 to 255, or the
+// next one works with a color that can't be.
 //
 // A canvas is drawn in parts (stackDrawing.ts), so a step that reads the
 // pixels around its own says how far in `effectNeeds`, or a seam shows where
@@ -16,6 +17,7 @@ import { filmReach } from "../protocol/filmPixels.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 import { type Recoloring, recolorFor } from "../protocol/recolor.ts";
 import {
+  blank,
   clip,
   cut,
   even,
@@ -24,6 +26,7 @@ import {
   type Margins,
   type Pixels,
   type Placed,
+  pixelsIn,
   type Rect,
   rectOf,
   SLICE,
@@ -31,6 +34,7 @@ import {
   union,
 } from "./pixels.ts";
 import { rotatePixels, type Turn, type Turned } from "./rotateLayer.ts";
+import { borrowed, zeros } from "./workingArrays.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -96,78 +100,73 @@ export interface PartGroup extends Look<Recoloring> {
   layers: readonly PartNode[];
 }
 
-export interface Surface extends Pixels {
+export interface Surface extends Pixels<Float32Array> {
   /** Where its top left corner sits in the canvas. */
   left: number;
   top: number;
 }
 
-export const placedSurface = (surface: Surface): Placed => ({ pixels: surface, x: surface.left, y: surface.top });
+export const placedSurface = (surface: Surface): Placed<Float32Array> => ({
+  pixels: surface,
+  x: surface.left,
+  y: surface.top,
+});
 
 /** The layers, top first, drawn over what the surface holds. `canvas` frames
  * what an adjustment and a group change. */
 export async function paint(surface: Surface, layers: readonly PartNode[], canvas: Rect): Promise<void> {
+  for (const node of layers.toReversed()) await borrowed(() => paintNode(surface, node, canvas));
+}
+
+async function paintNode(surface: Surface, node: PartNode, canvas: Rect): Promise<void> {
   const within = rectOf(placedSurface(surface));
-  for (const node of layers.toReversed()) {
-    if (node.kind === "adjustment") {
-      const { change, ...look } = node;
-      await layOver(surface, placedSurface(surface), { ...look, changes: [change] }, canvas);
-    } else if (node.kind === "group") {
-      const { kind: _, layers: inner, ...look } = node;
-      const box = clip(boundsOf(inner), readByLayer(within, look.effects));
-      if (!box) continue;
-      const { width, height } = sizeOf(box);
-      const own = { width, height, left: box.left, top: box.top, data: new Uint8Array(width * height * 4) };
-      await paint(own, inner, canvas);
-      await drawOver(surface, { ...placedSurface(own), ...look, frame: canvas });
-    } else await drawOver(surface, node);
-  }
+  if (node.kind === "adjustment") {
+    const { change, ...look } = node;
+    await layOver(surface, placedSurface(surface), { ...look, changes: [change] }, canvas);
+  } else if (node.kind === "group") {
+    const { kind: _, layers, ...look } = node;
+    const box = clip(boundsOf(layers), readByLayer(within, look.effects));
+    if (!box) return;
+    const own = { ...blank(box).pixels, left: box.left, top: box.top };
+    await paint(own, layers, canvas);
+    await drawOver(surface, { ...placedSurface(own), ...look, frame: canvas });
+  } else await drawOver(surface, node);
 }
 
 // Effects need arrays of their own. The rest of a look is worked out a row at
 // a time on the way to the surface.
 async function drawOver(surface: Surface, layer: PixelLayer<Recoloring>): Promise<void> {
   const within = rectOf(placedSurface(surface));
-  const { opacity, blend, mask, changes, effects, frame } = layer;
-  const placed = effects ? await drawnLayer(layer, within) : await turnedLayer(layer, within);
-  if (placed) await layOver(surface, placed, effects ? { opacity, blend } : { opacity, blend, mask, changes }, frame);
+  const { opacity, blend, mask, changes, effects, frame, turned } = layer;
+  if (effects) {
+    const drawn = await drawnLayer(layer, effects, within);
+    if (drawn) await layOver(surface, drawn, { opacity, blend });
+    return;
+  }
+  const placed = turned ? await rotatePixels(layer, turned, within) : layer;
+  if (placed) await layOver(surface, placed, { opacity, blend, mask, changes }, frame);
 }
 
-const turnedLayer = async (layer: PixelLayer<Recoloring>, within: Rect): Promise<Placed | undefined> =>
-  layer.turned ? rotatePixels(layer, layer.turned, within) : layer;
-
-/** The part of a layer in `within` with its changes, mask and effects, which
+/** The part of a layer in `within` with its changes, mask and `effects`, which
  * its opacity and blending come after. */
-export async function drawnLayer(layer: PixelLayer<Recoloring>, within: Rect): Promise<Placed | undefined> {
-  const { changes, mask, effects } = layer;
+export async function drawnLayer(
+  layer: PixelLayer<Recoloring>,
+  effects: Effects,
+  within: Rect,
+): Promise<Placed<Float32Array> | undefined> {
+  if (!lookBox({ ...layer, effects }, within)) return undefined;
+  const { changes, mask, turned } = layer;
   const reads = readByLayer(within, effects);
-  const placed = await turnedLayer(layer, reads);
-  const part = placed && (changes || mask) ? cut(placed, reads) : placed;
+  const part = turned ? await rotatePixels(layer, turned, reads) : cut(layer, reads);
   if (!part) return undefined;
   if (changes) await recolor(part, changes, layer.frame ?? rectOf(layer));
-  if (!mask) return effects ? await withEffects(part, effects, within) : part;
-  const { blur, ...outer } = effects ?? {};
-  const around = Object.keys(outer).length > 0;
-  const read = around ? grow(within, effectNeeds(outer)) : within;
-  const blurred = blur ? await withEffects(part, { blur }, read) : part;
-  if (!blurred) return undefined;
-  const { width, height, data } = blurred.pixels;
-  const shown = await maskCoverage(mask, rectOf(blurred));
-  for (let row = 0; row < height; row++) hide(data, row * width * 4, shown, row * width, width);
-  return around ? await withEffects(blurred, outer, within) : blurred;
+  return withEffects(part, effects, within, mask);
 }
 
-/** The box a layer is drawn in with its mask and effects, where `within` shows
- * it. */
-export function lookBox({ mask, effects, ...layer }: PixelLayer, within: Rect): Rect | undefined {
+/** The box a layer is drawn in with its effects, where `within` shows it. */
+export function lookBox({ effects, ...layer }: PixelLayer, within: Rect): Rect | undefined {
   const own = ownBox(layer);
-  if (!effects) return own;
-  if (!mask) return clip(grow(own, effectReach(effects)), within);
-  const { blur, ...outer } = effects;
-  const around = Object.keys(outer).length > 0;
-  const read = around ? grow(within, effectNeeds(outer)) : within;
-  const blurred = blur ? clip(grow(own, effectReach({ blur })), read) : own;
-  return around && blurred ? clip(grow(blurred, effectReach(outer)), within) : blurred;
+  return effects ? clip(grow(own, effectReach(effects)), within) : own;
 }
 
 /** The box the layers draw in. */
@@ -209,36 +208,6 @@ const SEPARABLE: Partial<Record<BlendMode, Separable>> = {
 
 function hardLight(b: number, s: number): number {
   return s <= 0.5 ? b * 2 * s : b + (2 * s - 1) - b * (2 * s - 1);
-}
-
-// Each separable mode's value for every pair of 8-bit channels, the
-// backdrop's in the high byte; and, for an opaque source over an opaque
-// backdrop, that value as the byte it is stored as.
-interface Table {
-  mixed: Float64Array;
-  opaque: Uint8Array;
-}
-const tables = new Map<BlendMode, Table>();
-const UNIT = Float64Array.from({ length: 256 }, (_, i) => i / 255);
-
-function tableOf(blend: BlendMode): Table | undefined {
-  const mix = SEPARABLE[blend];
-  if (!mix) return undefined;
-  let table = tables.get(blend);
-  if (!table) {
-    const mixed = new Float64Array(65536);
-    const opaque = new Uint8Array(65536);
-    for (let b = 0; b < 256; b++) {
-      for (let s = 0; s < 256; s++) {
-        const value = mix(UNIT[b], UNIT[s]);
-        mixed[(b << 8) | s] = value;
-        opaque[(b << 8) | s] = Math.round(Math.min(1, Math.max(0, value)) * 255);
-      }
-    }
-    table = { mixed, opaque };
-    tables.set(blend, table);
-  }
-  return table;
 }
 
 // The non-separable modes, written into `out` from plain numbers: they run
@@ -308,30 +277,26 @@ function setLum(r: number, g: number, b: number, l: number, out: Float64Array): 
   out[2] = cb;
 }
 
-/** Lays `count` pixels of `src`, from the byte `from`, over those of `dst` at
- * the byte `to`. */
-type LayRow = (dst: Uint8Array, to: number, src: Uint8Array, from: number, count: number) => void;
+/** Lays `count` pixels of `src`, from the value `from`, over those of `dst` at
+ * the value `to`. */
+type LayRow = (dst: Float32Array, to: number, src: Float32Array, from: number, count: number) => void;
 
 // Each pixel blended with what is beneath it, as much as the backdrop shows,
 // then laid source-over it at `opacity`. `plus-lighter` adds instead.
-function rowLayer(opacity: number, blend: BlendMode): LayRow {
-  const table = tableOf(blend);
-  const mixedOf = table?.mixed;
-  const opaqueOf = table?.opaque;
+export function rowLayer(opacity: number, blend: BlendMode = "normal"): LayRow {
+  const mix = SEPARABLE[blend];
   const add = blend === "plus-lighter";
   const normal = blend === "normal";
   const whole = new Float64Array(3);
   return (dst, start, src, first, count) => {
     for (let to = start, from = first; to < start + count * 4; to += 4, from += 4) {
-      const as = UNIT[src[from + 3]] * opacity;
+      const as = (src[from + 3] / 255) * opacity;
       if (as === 0) continue;
-      const ab = UNIT[dst[to + 3]];
+      const ab = dst[to + 3] / 255;
       if (add) {
         const ao = Math.min(1, as + ab);
-        for (let c = 0; c < 3; c++) {
-          dst[to + c] = Math.round((Math.min(1, as * UNIT[src[from + c]] + ab * UNIT[dst[to + c]]) / ao) * 255);
-        }
-        dst[to + 3] = Math.round(ao * 255);
+        for (let c = 0; c < 3; c++) dst[to + c] = Math.min(255, as * src[from + c] + ab * dst[to + c]) / ao;
+        dst[to + 3] = ao * 255;
         continue;
       }
       // Over nothing, every mode shows the source alone.
@@ -339,39 +304,38 @@ function rowLayer(opacity: number, blend: BlendMode): LayRow {
         dst[to] = src[from];
         dst[to + 1] = src[from + 1];
         dst[to + 2] = src[from + 2];
-        dst[to + 3] = Math.round(as * 255);
+        dst[to + 3] = as * 255;
         continue;
       }
-      if (as === 1 && ab === 1 && opaqueOf) {
-        dst[to] = opaqueOf[(dst[to] << 8) | src[from]];
-        dst[to + 1] = opaqueOf[(dst[to + 1] << 8) | src[from + 1]];
-        dst[to + 2] = opaqueOf[(dst[to + 2] << 8) | src[from + 2]];
+      const ao = as + ab * (1 - as);
+      dst[to + 3] = ao * 255;
+      if (normal) {
+        const share = as / ao;
+        dst[to] += (src[from] - dst[to]) * share;
+        dst[to + 1] += (src[from + 1] - dst[to + 1]) * share;
+        dst[to + 2] += (src[from + 2] - dst[to + 2]) * share;
         continue;
       }
-      if (!mixedOf) {
-        const b = dst;
-        const s = src;
+      if (!mix) {
         nonSeparable(
           blend,
-          UNIT[b[to]],
-          UNIT[b[to + 1]],
-          UNIT[b[to + 2]],
-          UNIT[s[from]],
-          UNIT[s[from + 1]],
-          UNIT[s[from + 2]],
+          dst[to] / 255,
+          dst[to + 1] / 255,
+          dst[to + 2] / 255,
+          src[from] / 255,
+          src[from + 1] / 255,
+          src[from + 2] / 255,
           whole,
         );
       }
-      const ao = as + ab * (1 - as);
       for (let c = 0; c < 3; c++) {
-        const backdrop = UNIT[dst[to + c]];
-        const source = UNIT[src[from + c]];
-        const mixed = mixedOf ? mixedOf[(dst[to + c] << 8) | src[from + c]] : whole[c];
+        const backdrop = dst[to + c] / 255;
+        const source = src[from + c] / 255;
+        const mixed = mix ? mix(backdrop, source) : whole[c];
         const shown = (1 - ab) * source + ab * mixed;
         const premultiplied = as * shown + ab * backdrop * (1 - as);
-        dst[to + c] = Math.round(Math.min(1, Math.max(0, premultiplied / ao)) * 255);
+        dst[to + c] = Math.min(1, Math.max(0, premultiplied / ao)) * 255;
       }
-      dst[to + 3] = Math.round(ao * 255);
     }
   };
 }
@@ -382,7 +346,7 @@ function rowLayer(opacity: number, blend: BlendMode): LayRow {
 export async function layOver(
   surface: Surface,
   picture: Placed,
-  { opacity, blend = "normal", changes = [], mask }: Look<Recoloring>,
+  { opacity, blend, changes = [], mask }: Look<Recoloring>,
   frame: Rect = rectOf(picture),
 ): Promise<void> {
   const reach = clip(rectOf(picture), rectOf(placedSurface(surface)));
@@ -392,26 +356,25 @@ export async function layOver(
   const recolors = changes.map((change) => recolorFor(change, reach, frame));
   const shown = mask && (await maskCoverage(mask, reach));
   const lay = rowLayer(opacity, blend);
-  const line = recolors.length || shown ? new Uint8Array(width * 4) : undefined;
+  const line = zeros(width * 4);
   const rows = Math.max(1, Math.floor(SLICE / width));
   for (let row = reach.top; row < reach.bottom; row++) {
     const down = row - reach.top;
     if (down > 0 && down % rows === 0) await handBack();
     const from = ((row - y) * pixels.width + (reach.left - x)) * 4;
-    const to = ((row - surface.top) * surface.width + (reach.left - surface.left)) * 4;
-    if (!line) {
-      lay(surface.data, to, pixels.data, from, width);
-      continue;
-    }
     line.set(pixels.data.subarray(from, from + width * 4));
     for (const recolor of recolors) recolor(line, 0, down);
     if (shown) hide(line, 0, shown, down * width, width);
-    lay(surface.data, to, line, 0, width);
+    lay(surface.data, ((row - surface.top) * surface.width + (reach.left - surface.left)) * 4, line, 0, width);
   }
 }
 
 /** Changes a picture's colors in place. */
-export async function recolor(picture: Placed, changes: readonly Recoloring[], frame: Rect): Promise<void> {
+export async function recolor(
+  picture: Placed<Float32Array>,
+  changes: readonly Recoloring[],
+  frame: Rect,
+): Promise<void> {
   const { width, height, data } = picture.pixels;
   const recolors = changes.map((change) => recolorFor(change, rectOf(picture), frame));
   for (let row = 0; row < height; row++) {
@@ -481,29 +444,32 @@ export function maskReads({ blur, place }: Pick<PixelMask, "blur" | "place">, ar
 
 /** How much of each pixel of `area` a mask shows, row by row: 255 all of it,
  * 0 none. */
-export async function maskCoverage({ picture, x, y, blur, opacity, place }: PixelMask, area: Rect) {
+export async function maskCoverage(
+  { picture, x, y, blur, opacity, place }: PixelMask,
+  area: Rect,
+): Promise<Float32Array> {
   const { width, height } = sizeOf(area);
-  const rest = 1 - opacity;
-  if (!picture) return new Uint8Array(width * height).fill(byte(rest));
+  const rest = 255 * (1 - opacity);
+  if (!picture) return zeros(width * height).fill(rest);
   const spread = blurReach(blur);
   const read = grow(area, even(spread));
   const across = read.right - read.left;
-  const plane = new Float32Array(across * (read.bottom - read.top));
+  const plane = zeros(across * (read.bottom - read.top));
   const { width: stride, data } = picture;
   const last = { x: stride - 1, y: picture.height - 1 };
-  const held = (value: number, end: number) => Math.min(end, Math.max(0, value));
+  const inside = (value: number, end: number) => Math.min(end, Math.max(0, value));
   const point = place && pointIn(place);
   for (let row = read.top, at = 0; row < read.bottom; row++) {
     if (row > read.top && at % SLICE < across) await handBack();
-    const line = held(row - y, last.y) * stride;
+    const line = inside(row - y, last.y) * stride;
     for (let column = read.left; column < read.right; column++, at++) {
       if (!point) {
-        plane[at] = luminance(data, line + held(column - x, last.x));
+        plane[at] = luminance(data, line + inside(column - x, last.x));
         continue;
       }
       const lies = point(column + 0.5, row + 0.5);
-      const u = held(lies.x - x - 0.5, last.x);
-      const v = held(lies.y - y - 0.5, last.y);
+      const u = inside(lies.x - x - 0.5, last.x);
+      const v = inside(lies.y - y - 0.5, last.y);
       const [left, top] = [Math.floor(u), Math.floor(v)];
       const [right, upper, lower] = [Math.min(last.x, left + 1), top * stride, Math.min(last.y, top + 1) * stride];
       const above = lerp(luminance(data, upper + left), luminance(data, upper + right), u - left);
@@ -512,32 +478,28 @@ export async function maskCoverage({ picture, x, y, blur, opacity, place }: Pixe
     }
   }
   if (blur > 0) await soften(plane, across, read.bottom - read.top, blur);
-  const values = new Uint8Array(width * height);
+  // In place: each value moves toward the start, past those already read.
   for (let row = 0, to = 0; row < height; row++) {
     let from = (row + spread) * across + spread;
-    for (let column = 0; column < width; column++) {
-      values[to++] = byte((Math.round(plane[from++]) / 255) * opacity + rest);
-    }
+    for (let column = 0; column < width; column++) plane[to++] = held(plane[from++] * opacity + rest);
   }
-  return values;
+  return plane.subarray(0, width * height);
 }
 
 // A pixel's luminance in sRGB as SVG weighs it, times its alpha.
 function luminance(data: Uint8Array, pixel: number): number {
   const at = pixel * 4;
   const level = 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
-  return Math.round((level * data[at + 3]) / 255);
+  return (level * data[at + 3]) / 255;
 }
 
-// Holds the alpha of `count` pixels from the byte `at` to what a mask shows.
-function hide(data: Uint8Array, at: number, shown: Uint8Array, from: number, count: number): void {
-  for (let i = 0; i < count; i++) {
-    const alpha = at + i * 4 + 3;
-    data[alpha] = Math.round((data[alpha] * shown[from + i]) / 255);
-  }
+/** Holds the alpha of `count` pixels, from the value `at`, to what a mask
+ * shows. */
+export function hide(data: Float32Array, at: number, shown: Float32Array, from: number, count: number): void {
+  for (let i = 0; i < count; i++) data[at + i * 4 + 3] *= shown[from + i] / 255;
 }
 
-const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
+const held = (value: number) => Math.min(255, Math.max(0, value));
 const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
 
 // ---- Effects, as a browser draws the filters the file derives ----
@@ -640,14 +602,13 @@ export function readByLayer(within: Rect, effects?: Effects, changes?: readonly 
   return margin ? grow(base, even(margin)) : base;
 }
 
-// The layer with each effect in turn: the part in `within`. Each step is
-// drawn over what the steps after it read, worked back from the shadow,
-// which reads under its moved area.
-export async function withEffects(layer: Placed, effects: Effects, within: Rect): Promise<Placed | undefined> {
-  const own = rectOf(layer);
-  const area = clip(grow(own, effectReach(effects)), within);
-  if (!area) return undefined;
+// Where each effect draws a layer to show the part in `within`: over what the
+// ones after it read, worked back from the shadow, which reads under its moved
+// area.
+function effectSpans(own: Rect, effects: Effects, within: Rect): { [Name in keyof Effects]?: Rect } {
   const { blur, innerGlow, stroke, outerGlow, shadow } = effects;
+  const area = clip(grow(own, effectReach(effects)), within);
+  if (!area) return {};
   const shadowReads = shadow
     ? union(area, grow(shift(area, -shadow.x, -shadow.y), even(blurReach(shadow.blur))))
     : area;
@@ -655,32 +616,68 @@ export async function withEffects(layer: Placed, effects: Effects, within: Rect)
   const strokeReadsFrom = grow(glowReads, even(strokeReads(stroke)));
   // What the blurred layer covers, which the effects after it draw around.
   const base = grow(own, even(blurOut(blur)));
-  let drawn = layer;
-  const step = async (span: Rect | undefined, draw: (from: Placed, span: Rect) => Promise<Placed>) => {
-    if (span) drawn = await draw(drawn, span);
+  const stroked = strokeOut(stroke);
+  return {
+    blur: blur && clip(grow(strokeReadsFrom, even(glowExtent(innerGlow))), base),
+    innerGlow: innerGlow && clip(strokeReadsFrom, base),
+    stroke: stroke && clip(glowReads, grow(base, even(stroked))),
+    outerGlow: outerGlow && clip(shadowReads, grow(base, even(stroked + glowExtent(outerGlow)))),
+    shadow: shadow && area,
   };
-  if (blur) {
-    const read = grow(strokeReadsFrom, even(glowExtent(innerGlow)));
-    await step(clip(read, base), (from, span) => withBlur(from, blur, span));
+}
+
+/** The pixels in the largest picture that a layer's effects draw of it. */
+export const effectRoom = (own: Rect, effects: Effects, within: Rect): number =>
+  Math.max(0, ...Object.values(effectSpans(own, effects, within)).map(pixelsIn));
+
+// The layer with each effect in turn, and its mask after the blur: the part in
+// `within`. They take turns with two pictures that both have room for the
+// largest step, the layer's own where it does.
+async function withEffects(
+  layer: Placed<Float32Array>,
+  effects: Effects,
+  within: Rect,
+  mask: PixelMask | undefined,
+): Promise<Placed<Float32Array>> {
+  const { blur, innerGlow, stroke, outerGlow, shadow } = effects;
+  const spans = effectSpans(rectOf(layer), effects, within);
+  const room = effectRoom(rectOf(layer), effects, within) * 4;
+  let drawn = layer;
+  let holds = layer.pixels.data;
+  let spare: Float32Array | undefined;
+  const step = async (
+    span: Rect | undefined,
+    draw: (from: Placed<Float32Array>, to: Placed<Float32Array>) => Promise<void>,
+  ) => {
+    if (!span) return;
+    const into = spare ?? zeros(room);
+    const to = blank(span, into);
+    await borrowed(() => draw(drawn, to));
+    spare = holds.length < room ? undefined : holds;
+    [holds, drawn] = [into, to];
+  };
+  if (blur) await step(spans.blur, (from, to) => withBlur(from, blur, to));
+  if (mask) {
+    const { width, height, data } = drawn.pixels;
+    await borrowed(async () => {
+      const shown = await maskCoverage(mask, rectOf(drawn));
+      for (let row = 0; row < height; row++) hide(data, row * width * 4, shown, row * width, width);
+    });
   }
-  if (innerGlow) await step(clip(strokeReadsFrom, base), (from, span) => withInnerGlow(from, innerGlow, span));
-  if (stroke) {
-    await step(clip(glowReads, grow(base, even(strokeOut(stroke)))), (from, span) => withStroke(from, stroke, span));
-  }
-  if (outerGlow) {
-    const out = strokeOut(stroke) + glowExtent(outerGlow);
-    await step(clip(shadowReads, grow(base, even(out))), (from, span) => withOuterGlow(from, outerGlow, span));
-  }
-  return shadow ? await withShadow(drawn, shadow, area) : drawn;
+  if (innerGlow) await step(spans.innerGlow, (from, to) => withInnerGlow(from, innerGlow, to));
+  if (stroke) await step(spans.stroke, (from, to) => withStroke(from, stroke, to));
+  if (outerGlow) await step(spans.outerGlow, (from, to) => withOuterGlow(from, outerGlow, to));
+  if (shadow) await step(spans.shadow, (from, to) => withShadow(from, shadow, to));
+  return drawn;
 }
 
 // The layer's alpha over `field`, clear where the layer isn't.
-const coverage = (layer: Placed, field: Rect) => channelOver(layer, field, 3);
+const coverage = (layer: Placed<Float32Array>, field: Rect) => channelOver(layer, field, 3);
 
 // One of the layer's channels over `field`, 0 where the layer isn't.
-function channelOver(layer: Placed, field: Rect, channel: number): Uint8Array {
-  const width = field.right - field.left;
-  const values = new Uint8Array(width * (field.bottom - field.top));
+function channelOver(layer: Placed<Float32Array>, field: Rect, channel: number): Float32Array {
+  const { width, height } = sizeOf(field);
+  const values = zeros(width * height);
   const reach = clip(rectOf(layer), field);
   if (!reach) return values;
   const { data, width: stride } = layer.pixels;
@@ -693,7 +690,7 @@ function channelOver(layer: Placed, field: Rect, channel: number): Uint8Array {
 }
 
 // The layer's pixel at canvas `x`, `y` into `out`, clear outside it.
-function pixelAt(layer: Placed, x: number, y: number, out: Uint8Array): void {
+function pixelAt(layer: Placed<Float32Array>, x: number, y: number, out: Float32Array): void {
   const { width, height, data } = layer.pixels;
   const column = x - layer.x;
   const row = y - layer.y;
@@ -709,8 +706,8 @@ function pixelAt(layer: Placed, x: number, y: number, out: Uint8Array): void {
 }
 
 // `top` over `bottom`, both unpremultiplied, written into `to` at `at`.
-function over(top: Uint8Array, bottom: Uint8Array, to: Uint8Array, at: number): void {
-  const at1 = UNIT[top[3]];
+function over(top: Float32Array, bottom: Float32Array, to: Float32Array, at: number): void {
+  const at1 = top[3] / 255;
   if (at1 === 1 || bottom[3] === 0) {
     to.set(top, at);
     return;
@@ -719,77 +716,91 @@ function over(top: Uint8Array, bottom: Uint8Array, to: Uint8Array, at: number): 
     to.set(bottom, at);
     return;
   }
-  const ab = UNIT[bottom[3]] * (1 - at1);
+  const ab = (bottom[3] / 255) * (1 - at1);
   const ao = at1 + ab;
-  for (let c = 0; c < 3; c++) to[at + c] = Math.round((top[c] * at1 + bottom[c] * ab) / ao);
-  to[at + 3] = Math.round(ao * 255);
+  for (let c = 0; c < 3; c++) to[at + c] = (top[c] * at1 + bottom[c] * ab) / ao;
+  to[at + 3] = ao * 255;
 }
 
-// The layer's premultiplied pixels blurred, drawn over `span`: its own
-// coverage kept or not. One channel is blurred at a time, so a large canvas
-// holds two planes of floats at once and not four.
+// Each effect draws the layer with it over the box that `to` covers.
+
+// The least blurred alpha that holds a color: half of one step in 255. Under
+// it, the color would be one leftover of the sums divided by another.
+const FAINT = 0.5;
+
+// The layer's premultiplied pixels blurred, its own coverage kept or not. One
+// channel is blurred at a time, so a large canvas holds two planes of them at
+// once and not four.
 //
 // A kept blur to be mixed leaves at full coverage instead, or none where it
 // holds no color, which tells the mix which pixels to leave alone.
-async function withBlur(layer: Placed, blur: NonNullable<Effects["blur"]>, span: Rect): Promise<Placed> {
+async function withBlur(
+  layer: Placed<Float32Array>,
+  blur: NonNullable<Effects["blur"]>,
+  to: Placed<Float32Array>,
+): Promise<void> {
+  const span = rectOf(to);
   const reach = even(blurReach(blur.radius));
   const field = clip(grow(span, reach), grow(rectOf(layer), reach)) ?? span;
-  const width = field.right - field.left;
-  const height = field.bottom - field.top;
+  const { width, height } = sizeOf(field);
   const own = coverage(layer, field);
-  const alpha = await gaussian(own, width, height, blur.radius);
-  const spanWidth = span.right - span.left;
-  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
+  const alpha = coverage(layer, field);
+  await soften(alpha, width, height, blur.radius);
+  const { width: across, data } = to.pixels;
   const keep = blur.edges === "keep";
   const mixes = mixesBlur(blur);
   for (let channel = 0; channel < 3; channel++) {
-    const plain = channelOver(layer, field, channel);
-    const plane = new Float32Array(plain.length);
-    for (let i = 0; i < plane.length; i++) plane[i] = (plain[i] * own[i]) / 255;
-    await soften(plane, width, height, blur.radius);
-    let to = channel;
-    for (let y = span.top; y < span.bottom; y++) {
-      if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
-      let at = (y - field.top) * width + (span.left - field.left);
-      for (let x = span.left; x < span.right; x++, at++, to += 4) {
-        // A browser stores the blurred alpha as a byte, and one of 0 holds
-        // no color.
-        if (alpha[at] >= 0.5) data[to] = byte(plane[at] / alpha[at]);
-        else if (keep) data[to] = plain[at];
+    await borrowed(async () => {
+      const plain = channelOver(layer, field, channel);
+      const plane = zeros(plain.length);
+      for (let i = 0; i < plane.length; i++) plane[i] = (plain[i] * own[i]) / 255;
+      await soften(plane, width, height, blur.radius);
+      let next = channel;
+      for (let y = span.top; y < span.bottom; y++) {
+        if (y > span.top && next % (SLICE * 4) < across * 4) await handBack();
+        let at = (y - field.top) * width + (span.left - field.left);
+        for (let x = span.left; x < span.right; x++, at++, next += 4) {
+          if (alpha[at] >= FAINT) data[next] = held((plane[at] / alpha[at]) * 255);
+          else if (keep) data[next] = plain[at];
+        }
       }
-    }
+    });
   }
-  for (let y = span.top, to = 3; y < span.bottom; y++) {
+  for (let y = span.top, next = 3; y < span.bottom; y++) {
     let at = (y - field.top) * width + (span.left - field.left);
-    for (let x = span.left; x < span.right; x++, at++, to += 4) {
-      if (!keep) data[to] = byte(alpha[at] / 255);
-      else if (mixes) data[to] = alpha[at] >= 0.5 ? 255 : 0;
-      else data[to] = own[at];
+    for (let x = span.left; x < span.right; x++, at++, next += 4) {
+      if (keep && !mixes) data[next] = own[at];
+      else if (alpha[at] >= FAINT) data[next] = keep ? 255 : alpha[at];
     }
   }
-  const pixels = { width: spanWidth, height: span.bottom - span.top, data };
-  if (mixes) await mixInto(pixels, layer, blur, span);
-  return { pixels, x: span.left, y: span.top };
+  if (mixes) await mixInto(to, layer, blur);
 }
 
-// The blur in `pixels` mixed with the layer it blurred, written back into
-// them. A soft one in normal blending is a share of each picture; any other
-// is drawn over the layer in its mode. A kept one changes the layer's colors
-// alone, so both are opaque while they blend.
-async function mixInto(pixels: Pixels, layer: Placed, blur: NonNullable<Effects["blur"]>, span: Rect): Promise<void> {
+// The blur in `to` mixed with the layer it blurred, written back into it. A
+// soft one in normal blending is a share of each picture; any other is drawn
+// over the layer in its mode. A kept one changes the layer's colors alone, so
+// both are opaque while they blend.
+async function mixInto(
+  to: Placed<Float32Array>,
+  layer: Placed<Float32Array>,
+  blur: NonNullable<Effects["blur"]>,
+): Promise<void> {
   const { edges, opacity = 1, blend = "normal" } = blur;
-  const { width, height, data } = pixels;
+  const { width, height, data } = to.pixels;
+  const span = rectOf(to);
   const own = coverage(layer, span);
-  const under = new Uint8Array(data.length);
+  const under = zeros(data.length);
   for (let channel = 0; channel < 3; channel++) {
-    const plain = channelOver(layer, span, channel);
-    for (let i = 0; i < plain.length; i++) under[i * 4 + channel] = plain[i];
+    await borrowed(async () => {
+      const plain = channelOver(layer, span, channel);
+      for (let i = 0; i < plain.length; i++) under[i * 4 + channel] = plain[i];
+    });
   }
   const keep = edges === "keep";
   for (let i = 0; i < own.length; i++) under[i * 4 + 3] = keep && own[i] ? 255 : own[i];
   if (keep || blend !== "normal") {
     const surface = { width, height, left: span.left, top: span.top, data: under };
-    await layOver(surface, { pixels, x: span.left, y: span.top }, { opacity, blend });
+    await layOver(surface, to, { opacity, blend });
     data.set(under);
     if (keep) for (let i = 0; i < own.length; i++) data[i * 4 + 3] = own[i];
     return;
@@ -797,21 +808,25 @@ async function mixInto(pixels: Pixels, layer: Placed, blur: NonNullable<Effects[
   for (let i = 0; i < own.length; i++) {
     if (i > 0 && i % SLICE === 0) await handBack();
     const at = i * 4;
-    const top = UNIT[data[at + 3]] * opacity;
-    const rest = UNIT[own[i]] * (1 - opacity);
+    const top = data[at + 3] * opacity;
+    const rest = own[i] * (1 - opacity);
     const whole = top + rest;
-    data[at + 3] = Math.round(whole * 255);
+    data[at + 3] = whole;
     if (whole === 0) continue;
-    for (let c = 0; c < 3; c++) data[at + c] = Math.round((data[at + c] * top + under[at + c] * rest) / whole);
+    for (let c = 0; c < 3; c++) data[at + c] = (data[at + c] * top + under[at + c] * rest) / whole;
   }
 }
 
 // The stroke's band of coverage in its color, beneath the layer outside its
-// edge and over it otherwise, drawn over `span`.
-async function withStroke(layer: Placed, stroke: NonNullable<Effects["stroke"]>, span: Rect): Promise<Placed> {
+// edge and over it otherwise.
+async function withStroke(
+  layer: Placed<Float32Array>,
+  stroke: NonNullable<Effects["stroke"]>,
+  to: Placed<Float32Array>,
+): Promise<void> {
+  const span = rectOf(to);
   const field = grow(span, even(strokeReads(stroke)));
-  const width = field.right - field.left;
-  const height = field.bottom - field.top;
+  const { width, height } = sizeOf(field);
   const alpha = coverage(layer, field);
   const inner = Math.floor(stroke.width / 2);
   const band =
@@ -824,133 +839,128 @@ async function withStroke(layer: Placed, stroke: NonNullable<Effects["stroke"]>,
             inner ? await morph(alpha, width, height, inner, false) : alpha,
           );
   const [r, g, b] = rgbOf(stroke.color);
-  const ink = Uint8Array.of(r, g, b, 0);
-  const own = new Uint8Array(4);
-  const spanWidth = span.right - span.left;
-  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
+  const ink = Float32Array.of(r, g, b, 0);
+  const own = new Float32Array(4);
+  const { width: across, data } = to.pixels;
   const under = stroke.position === "outside";
-  let to = 0;
+  let next = 0;
   for (let y = span.top; y < span.bottom; y++) {
-    if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
-    for (let x = span.left; x < span.right; x++, to += 4) {
+    if (y > span.top && next % (SLICE * 4) < across * 4) await handBack();
+    for (let x = span.left; x < span.right; x++, next += 4) {
       ink[3] = band[(y - field.top) * width + (x - field.left)];
       pixelAt(layer, x, y, own);
-      if (under) over(own, ink, data, to);
-      else over(ink, own, data, to);
+      if (under) over(own, ink, data, next);
+      else over(ink, own, data, next);
     }
   }
-  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
 }
 
 // A coverage `from`, clear where `by` covers: SVG's `out` on two alphas.
-function without(from: Uint8Array, by: Uint8Array): Uint8Array {
-  const out = new Uint8Array(from.length);
-  for (let i = 0; i < from.length; i++) out[i] = Math.round((from[i] * (255 - by[i])) / 255);
+function without(from: Float32Array, by: Float32Array): Float32Array {
+  const out = zeros(from.length);
+  for (let i = 0; i < from.length; i++) out[i] = (from[i] * (255 - by[i])) / 255;
   return out;
 }
 
-// The layer over its outer glow, drawn over `span`: its coverage grown and
-// blurred, in the glow's color at its opacity.
-async function withOuterGlow(layer: Placed, glow: Glow, span: Rect): Promise<Placed> {
-  const field = grow(span, even(glowExtent(glow)));
-  const width = field.right - field.left;
+// The layer over its outer glow: its coverage grown and blurred, in the glow's
+// color at its opacity.
+async function withOuterGlow(layer: Placed<Float32Array>, glow: Glow, to: Placed<Float32Array>): Promise<void> {
+  const field = grow(rectOf(to), even(glowExtent(glow)));
+  const { width, height } = sizeOf(field);
   const { grow: spread, blur } = glowParts(glow);
-  let alpha = coverage(layer, field);
-  if (spread) alpha = await morph(alpha, width, field.bottom - field.top, spread, true);
-  const soft = await gaussian(alpha, width, field.bottom - field.top, blur);
-  return await withLight(layer, glow, span, (x, y) => soft[(y - field.top) * width + (x - field.left)], false);
+  let soft = coverage(layer, field);
+  if (spread) soft = await morph(soft, width, height, spread, true);
+  await soften(soft, width, height, blur);
+  await withLight(layer, glow, to, (x, y) => soft[(y - field.top) * width + (x - field.left)], false);
 }
 
-// An inner glow over the layer, drawn over `span`: the clear around its
-// coverage grown and blurred, kept to that coverage, in the glow's color at
-// its opacity. Past the field the clear is taken as none, which no pixel
-// in `span` reads.
-async function withInnerGlow(layer: Placed, glow: Glow, span: Rect): Promise<Placed> {
-  const field = grow(span, even(glowExtent(glow)));
-  const width = field.right - field.left;
+// An inner glow over the layer: the clear around its coverage grown and
+// blurred, kept to that coverage, in the glow's color at its opacity. Past the
+// field the clear is taken as none, which no pixel in the box reads.
+async function withInnerGlow(layer: Placed<Float32Array>, glow: Glow, to: Placed<Float32Array>): Promise<void> {
+  const field = grow(rectOf(to), even(glowExtent(glow)));
+  const { width, height } = sizeOf(field);
   const { grow: spread, blur } = glowParts(glow);
   const alpha = coverage(layer, field);
-  let clear = alpha.map((value) => 255 - value);
-  if (spread) clear = await morph(clear, width, field.bottom - field.top, spread, true);
-  const soft = await gaussian(clear, width, field.bottom - field.top, blur);
-  return await withLight(
-    layer,
-    glow,
-    span,
-    (x, y) => {
-      const at = (y - field.top) * width + (x - field.left);
-      return Math.round((soft[at] * alpha[at]) / 255);
-    },
-    true,
-  );
+  let soft = zeros(alpha.length);
+  for (let i = 0; i < alpha.length; i++) soft[i] = 255 - alpha[i];
+  if (spread) soft = await morph(soft, width, height, spread, true);
+  await soften(soft, width, height, blur);
+  const light = (x: number, y: number) => {
+    const at = (y - field.top) * width + (x - field.left);
+    return (soft[at] * alpha[at]) / 255;
+  };
+  await withLight(layer, glow, to, light, true);
 }
 
 // The layer and a light whose coverage `light` gives, from 0 to 255, in the
 // glow's color at its opacity: over the layer, or beneath it.
 async function withLight(
-  layer: Placed,
+  layer: Placed<Float32Array>,
   glow: Glow,
-  span: Rect,
+  to: Placed<Float32Array>,
   light: (x: number, y: number) => number,
   above: boolean,
-): Promise<Placed> {
+): Promise<void> {
   const [r, g, b] = rgbOf(glow.color);
-  const ink = Uint8Array.of(r, g, b, 0);
-  const own = new Uint8Array(4);
-  const spanWidth = span.right - span.left;
-  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
-  let to = 0;
+  const ink = Float32Array.of(r, g, b, 0);
+  const own = new Float32Array(4);
+  const span = rectOf(to);
+  const { width: across, data } = to.pixels;
+  let next = 0;
   for (let y = span.top; y < span.bottom; y++) {
-    if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
-    for (let x = span.left; x < span.right; x++, to += 4) {
-      ink[3] = Math.round(light(x, y) * glow.opacity);
+    if (y > span.top && next % (SLICE * 4) < across * 4) await handBack();
+    for (let x = span.left; x < span.right; x++, next += 4) {
+      ink[3] = light(x, y) * glow.opacity;
       pixelAt(layer, x, y, own);
-      if (above) over(ink, own, data, to);
-      else over(own, ink, data, to);
+      if (above) over(ink, own, data, next);
+      else over(own, ink, data, next);
     }
   }
-  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
 }
 
-// The layer over its shadow, drawn over `area`: its coverage blurred, moved
-// and in the shadow's color at its opacity.
-async function withShadow(layer: Placed, shadow: NonNullable<Effects["shadow"]>, area: Rect): Promise<Placed> {
+// The layer over its shadow: its coverage blurred, moved and in the shadow's
+// color at its opacity.
+async function withShadow(
+  layer: Placed<Float32Array>,
+  shadow: NonNullable<Effects["shadow"]>,
+  to: Placed<Float32Array>,
+): Promise<void> {
+  const area = rectOf(to);
   const reach = blurReach(shadow.blur);
   const field = clip(grow(shift(area, -shadow.x, -shadow.y), even(reach)), grow(rectOf(layer), even(reach)));
-  const width = field ? field.right - field.left : 0;
-  const height = field ? field.bottom - field.top : 0;
-  const blurred = field ? await gaussian(coverage(layer, field), width, height, shadow.blur) : new Float32Array();
+  const { width, height } = field ? sizeOf(field) : { width: 0, height: 0 };
+  const blurred = field ? coverage(layer, field) : zeros(0);
+  await soften(blurred, width, height, shadow.blur);
   const [r, g, b] = rgbOf(shadow.color);
-  const ink = Uint8Array.of(r, g, b, 0);
-  const own = new Uint8Array(4);
-  const areaWidth = area.right - area.left;
-  const data = new Uint8Array(areaWidth * (area.bottom - area.top) * 4);
-  let to = 0;
+  const ink = Float32Array.of(r, g, b, 0);
+  const own = new Float32Array(4);
+  const { width: across, data } = to.pixels;
+  let next = 0;
   for (let y = area.top; y < area.bottom; y++) {
-    if (y > area.top && to % (SLICE * 4) < areaWidth * 4) await handBack();
+    if (y > area.top && next % (SLICE * 4) < across * 4) await handBack();
     const row = y - shadow.y - (field?.top ?? 0);
-    for (let x = area.left; x < area.right; x++, to += 4) {
+    for (let x = area.left; x < area.right; x++, next += 4) {
       const column = x - shadow.x - (field?.left ?? 0);
       const inside = field && row >= 0 && row < height && column >= 0 && column < width;
-      ink[3] = inside ? Math.round(blurred[row * width + column] * shadow.opacity) : 0;
+      ink[3] = inside ? blurred[row * width + column] * shadow.opacity : 0;
       pixelAt(layer, x, y, own);
-      over(own, ink, data, to);
+      over(own, ink, data, next);
     }
   }
-  return { pixels: { width: areaWidth, height: area.bottom - area.top, data }, x: area.left, y: area.top };
 }
 
 // A coverage grown, or shrunk, by the largest, or smallest, value within
 // `radius` pixels each way: a square, as SVG's feMorphology takes it, clear
 // past the edges. Each line runs in time apart from the radius (van Herk and
 // Gil-Werman).
-async function morph(alpha: Uint8Array, width: number, height: number, radius: number, grows: boolean) {
-  const out = new Uint8Array(alpha.length);
+async function morph(alpha: Float32Array, width: number, height: number, radius: number, grows: boolean) {
+  const out = zeros(alpha.length);
   const longest = Math.max(width, height);
-  const line = new Uint8Array(longest);
-  const result = new Uint8Array(longest);
-  const ahead = new Uint8Array(longest + 2 * radius);
-  const behind = new Uint8Array(longest + 2 * radius);
+  const line = new Float32Array(longest);
+  const result = new Float32Array(longest);
+  const ahead = new Float32Array(longest + 2 * radius);
+  const behind = new Float32Array(longest + 2 * radius);
   const pass = (n: number) => slide(line, n, radius, grows, result, ahead, behind);
   for (let y = 0; y < height; y++) {
     if (y > 0 && (y * width) % SLICE < width) await handBack();
@@ -972,13 +982,13 @@ async function morph(alpha: Uint8Array, width: number, height: number, radius: n
 // blocks a window wide: a window's value is one block's run from its start
 // to the window's and the next block's run from the window's end back.
 function slide(
-  line: Uint8Array,
+  line: Float32Array,
   n: number,
   radius: number,
   grows: boolean,
-  out: Uint8Array,
-  ahead: Uint8Array,
-  behind: Uint8Array,
+  out: Float32Array,
+  ahead: Float32Array,
+  behind: Float32Array,
 ): void {
   const window = 2 * radius + 1;
   const length = n + 2 * radius;
@@ -991,21 +1001,18 @@ function slide(
   for (let i = 0; i < n; i++) out[i] = pick(behind[i], ahead[i + window - 1]);
 }
 
-// A coverage blurred, as values from 0 to 255.
-async function gaussian(alpha: Uint8Array, width: number, height: number, blur: number): Promise<Float32Array> {
-  const plane = Float32Array.from(alpha);
-  await soften(plane, width, height, blur);
-  return plane;
-}
-
 // Columns blurred side by side: a cache line of them, so each read is used
 // whole.
 const STRIP = 16;
+const TRACE = 0.002;
 
 // A plane blurred in place along each row, then each column, by the three
 // box blurs, clear past its edges. The lines are copied out with that clear
 // on both ends, as far as a box reads, so the blur itself never checks for
 // an end.
+//
+// Taking values off a sum leaves a trace of them, on either side of 0. Where
+// nothing is left it would count as coverage, or as less than none.
 async function soften(plane: Float32Array, width: number, height: number, blur: number): Promise<void> {
   if (blur <= 0) return;
   const passes = boxes(blur);
@@ -1035,7 +1042,7 @@ async function soften(plane: Float32Array, width: number, height: number, blur: 
     }
     const to = run(columns, height, across);
     for (let y = 0, at = pad * across; y < height; y++) {
-      for (let c = y * width + x, end = c + across; c < end; c++) plane[c] = to[at++];
+      for (let c = y * width + x, end = c + across; c < end; c++, at++) plane[c] = to[at] < TRACE ? 0 : to[at];
     }
   }
 }

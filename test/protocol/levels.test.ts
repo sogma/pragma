@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isIdentityTables } from "../../src/protocol/curves.ts";
-import { DEFAULT_LEVELS, formatLevels, levelTables, parseLevels } from "../../src/protocol/levels.ts";
+import { DEFAULT_LEVELS, formatLevels, levelSamples, levelTables, parseLevels } from "../../src/protocol/levels.ts";
 
 describe("levels settings", () => {
   it("writes RGB first, omits default channels and keeps the extremes of gamma", () => {
@@ -49,6 +49,11 @@ describe("8-bit sRGB levels", () => {
     expect([0, 20, 70, 220, 255].map((x) => red[x])).toEqual([10, 10, 110, 210, 210]);
     expect([0, 20, 120, 220, 255].map((x) => green[x])).toEqual([210, 210, 160, 10, 10]);
     expect(blue.every((value) => value === 42)).toBe(true);
+  });
+
+  it("keeps the decimals of each output", () => {
+    const samples = levelSamples({ ...DEFAULT_LEVELS, white: 10, outWhite: 45 });
+    expect([0, 1, 7, 10, 255].map((x) => samples[x])).toEqual([0, 4.5, 31.499999999999996, 45, 45]);
   });
 
   it("rounds each channel half up before RGB and detects cancelling mappings", () => {

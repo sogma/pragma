@@ -1,16 +1,21 @@
 // Pixels and the boxes they lie in, for everything that draws or measures a
 // canvas.
+import { zeros } from "./workingArrays.ts";
 
-/** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
-export interface Pixels {
+/** What pixels wait in: bytes, or floats from 0 to 255 while they are worked
+ * on, so a byte and its float are the same number. */
+export type Channels = Uint8Array | Float32Array;
+
+/** Pixels as RGBA, not premultiplied, row by row. */
+export interface Pixels<Data extends Channels = Uint8Array> {
   width: number;
   height: number;
-  data: Uint8Array;
+  data: Data;
 }
 
 /** Pixels with their top left corner at `x`, `y`. */
-export interface Placed {
-  pixels: Pixels;
+export interface Placed<Data extends Channels = Channels> {
+  pixels: Pixels<Data>;
   x: number;
   y: number;
 }
@@ -34,6 +39,8 @@ export interface Margins {
 export const even = (n: number): Margins => ({ left: n, top: n, right: n, bottom: n });
 
 export const sizeOf = (rect: Rect) => ({ width: rect.right - rect.left, height: rect.bottom - rect.top });
+
+export const pixelsIn = (rect: Rect | undefined) => (rect ? sizeOf(rect).width * sizeOf(rect).height : 0);
 
 export function rectOf({ pixels, x, y }: Placed): Rect {
   return { left: x, top: y, right: x + pixels.width, bottom: y + pixels.height };
@@ -67,18 +74,38 @@ export function union(a: Rect | undefined, b: Rect): Rect {
   };
 }
 
+/** Clear pixels that cover `rect`, at the start of `memory` where it is given. */
+export function blank(rect: Rect, memory?: Float32Array): Placed<Float32Array> {
+  const { width, height } = sizeOf(rect);
+  const values = width * height * 4;
+  const data = memory ? memory.subarray(0, values).fill(0) : zeros(values);
+  return { pixels: { width, height, data }, x: rect.left, y: rect.top };
+}
+
 /** The part of a picture in `within`, as pixels of its own. */
-export function cut(placed: Placed, within: Rect): Placed | undefined {
+export function cut(placed: Placed, within: Rect): Placed<Float32Array> | undefined {
   const area = clip(rectOf(placed), within);
   if (!area) return undefined;
-  const { width, height } = sizeOf(area);
+  const part = blank(area);
+  const { width, height, data } = part.pixels;
   const { width: stride, data: from } = placed.pixels;
-  const data = new Uint8Array(width * height * 4);
   for (let row = 0; row < height; row++) {
     const at = ((area.top - placed.y + row) * stride + (area.left - placed.x)) * 4;
     data.set(from.subarray(at, at + width * 4), row * width * 4);
   }
-  return { pixels: { width, height, data }, x: area.left, y: area.top };
+  return part;
+}
+
+/** Writes pixels as the bytes of a finished picture, halves up. One that comes
+ * out clear holds no color. */
+export function roundPixels(from: Float32Array, to: Uint8Array): void {
+  for (let at = 0; at < from.length; at += 4) {
+    const alpha = Math.floor(from[at + 3] + 0.5);
+    to[at] = alpha && Math.floor(from[at] + 0.5);
+    to[at + 1] = alpha && Math.floor(from[at + 1] + 0.5);
+    to[at + 2] = alpha && Math.floor(from[at + 2] + 0.5);
+    to[at + 3] = alpha;
+  }
 }
 
 /** About how many pixels are worked on before the thread is handed back, so
