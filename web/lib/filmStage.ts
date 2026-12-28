@@ -1,5 +1,6 @@
-import type { CanvasImageLayer, LayerAdjustment } from "../../src/protocol/canvasFile.ts";
+import type { CanvasImageLayer, CanvasLayer, LayerAdjustment } from "../../src/protocol/canvasFile.ts";
 import { filmValue, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
+import { shownMask } from "../../src/protocol/canvasMask.ts";
 import { applyFilm, drawsFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
@@ -43,6 +44,41 @@ function through(looks: readonly LayerAdjustment[], format: Format) {
 export function afterFilm(layer: CanvasImageLayer, format: Format): CanvasImageLayer {
   const looks = layer.adjustments ?? [];
   return { ...layer, adjustments: looks.slice(through(looks, format) + 1) };
+}
+
+/** How much of what the canvas shows a Film has turned into pixels. Anything
+ * else, such as text above the Film, is sharp at any zoom only while the
+ * stage draws it. */
+export function filmCover(layers: readonly CanvasLayer[], format: Format): "all" | "part" | "none" {
+  let film = false;
+  let bare = false;
+  let covered = false;
+  // Top first.
+  const walk = (list: readonly CanvasLayer[], isolated: boolean): void => {
+    for (const layer of list) {
+      if (layer.hidden) continue;
+      if (layer.kind === "group") {
+        const alone = isolated || format.isIsolated(layer);
+        film ||= filmIndex(layer.adjustments ?? []) >= 0;
+        bare ||= alone && !covered;
+        walk(layer.layers, alone);
+      } else if (layer.kind === "adjustment") {
+        const drawn = layer.filter === "film" && drawsFilm(layer.film);
+        film ||= drawn;
+        if (isolated) continue;
+        const mask = shownMask(layer);
+        bare ||= !!mask && !covered;
+        covered ||= drawn && !mask && (layer.blend ?? "normal") === "normal" && layer.opacity === 1;
+      } else {
+        const own = "adjustments" in layer && filmIndex(layer.adjustments ?? []) >= 0;
+        film ||= own;
+        const pixels = own && format.isImageLayer(layer) && !shownMask(layer) && !format.drawsEffects(layer);
+        bare ||= !pixels && !covered;
+      }
+    }
+  };
+  walk(layers, false);
+  return !film ? "none" : bare ? "part" : "all";
 }
 
 function adjust(

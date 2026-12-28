@@ -227,6 +227,11 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   function mount(canvas: PaintedCanvas, root: HTMLElement): void {
     root.setAttribute("drawable", "");
     root.inert = true;
+    // The browser moves and sizes images to whole screen pixels, which at a
+    // display scale such as 150% are parts of a canvas pixel: layers would sit
+    // beside where the flattened image has them. At one screen pixel to a
+    // canvas pixel there is nothing to round.
+    root.style.setProperty("zoom", String(1 / (window.devicePixelRatio || 1)));
     ownIds(root);
     canvas.replaceChildren(root);
     canvas.requestPaint();

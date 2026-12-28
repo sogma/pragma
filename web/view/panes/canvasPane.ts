@@ -239,7 +239,7 @@ import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import type { ImageDrag } from "../../lib/entryDrag.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
-import { afterFilm, createFilmStage } from "../../lib/filmStage.ts";
+import { afterFilm, createFilmStage, filmCover } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
@@ -1364,6 +1364,8 @@ export function createCanvasPane(
   let split = false;
   let pixelView = false;
   let proofHeld = false;
+  // What the last update found, for a zoom to tell whether it changed.
+  let savedFilm = false;
   const proof = createCanvasProof(box, deps, () => {
     if (!pixelView || split) return;
     setPixelView(false);
@@ -1476,6 +1478,7 @@ export function createCanvasPane(
           for (const painting of side.paintings) painting.view.fit(view.zoom);
           side.lut.rescale();
         }
+        if (showsSavedFilm() !== savedFilm) updateProof("view");
       }, 150);
     }
     // At 1:1, centering can land the entire viewport half a device pixel
@@ -1982,10 +1985,21 @@ export function createCanvasPane(
         : "Turn on pixel view";
   }
 
+  // A browser rounds between layers, so the saved pixels are closer to an
+  // export than its own drawing under a Film. They hold no curves: what no
+  // Film covers stays live once a canvas pixel spans more than a screen's.
+  // A comparison draws both sides live, or they differ by more than the layer.
+  function showsSavedFilm(): boolean {
+    if (!format || split) return false;
+    const cover = filmCover(layers, format);
+    return cover === "all" || (cover === "part" && view.zoom * (window.devicePixelRatio || 1) <= 1);
+  }
+
   function updateProof(change: "view" | "artwork" = "artwork"): void {
-    // Use the saved pixels where Film had to shrink the artwork. The proof
-    // stays inside the edited side, so a comparison still clips it.
-    const needed = (pixelView && !split) || (filmStage.reduced() && !parsed?.readOnly);
+    savedFilm = showsSavedFilm();
+    // Artwork that Film had to shrink needs the saved pixels in a comparison
+    // too: the proof stays inside the edited side, which clips it.
+    const needed = (pixelView && !split) || ((filmStage.reduced() || savedFilm) && !parsed?.readOnly);
     if (!needed || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
       proof.clear();
       return;

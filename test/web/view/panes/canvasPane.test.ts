@@ -1101,10 +1101,10 @@ describe("Pixel view", () => {
     pane.dispose();
   });
 
-  it("uses the saved pixels only while Film reduces the picture, keeping them through view changes", async () => {
+  it("keeps the saved pixels through view changes where Film reduces the picture", async () => {
     await inDrawingBrowser(async () => {
-      const canvas = (width: number) => newCanvasHtml({ width, height: 64, layers: [film, OVER] }, PATH);
-      const { open, pane, deps } = setup(canvas(8193), BOTH);
+      const canvas = newCanvasHtml({ width: 8193, height: 64, layers: [film, OVER] }, PATH);
+      const { open, pane, deps } = setup(canvas, BOTH);
       const proof = () => pane.element.querySelector(".canvas-proof");
       await open();
       await vi.runAllTimersAsync();
@@ -1121,10 +1121,63 @@ describe("Pixel view", () => {
       pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-eye")?.click();
       expect(proof()).toBeNull();
       await vi.runAllTimersAsync();
-      await openOther(pane, canvas(8192));
+      expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+      pane.dispose();
+    });
+  });
+
+  const zoomTo = async (pane: CanvasPane, percent: number) => {
+    const zoom = pane.element.querySelector('input[aria-label="Zoom"]') as HTMLInputElement;
+    zoom.value = String(percent);
+    zoom.dispatchEvent(new Event("input", { bubbles: true }));
+    zoom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.runAllTimersAsync();
+    const viewport = pane.element.querySelector<HTMLElement>(".canvas-viewport");
+    expect(viewport?.style.getPropertyValue("--canvas-zoom")).toBe(String(percent / 100));
+  };
+
+  it("shows the saved pixels of any canvas with Film at rest, at every zoom, but both sides live in a comparison", async () => {
+    await inDrawingBrowser(async () => {
+      const canvas = newCanvasHtml({ width: 100, height: 80, layers: [film, OVER] }, PATH);
+      const { open, pane, deps } = setup(canvas, BOTH);
+      const proof = () => pane.element.querySelector(".canvas-proof");
+      await open();
+      await vi.runAllTimersAsync();
+      const shown = proof();
+      expect(shown).not.toBeNull();
+      expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+      await zoomTo(pane, 50);
+      await zoomTo(pane, 800);
+      expect(proof()).toBe(shown);
+      const compare = document.querySelector(".canvas-layers-compare") as HTMLButtonElement;
+      compare.click();
       await vi.runAllTimersAsync();
       expect(proof()).toBeNull();
-      expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+      compare.click();
+      await vi.runAllTimersAsync();
+      expect(proof()).not.toBeNull();
+      expect(deps.scheduleSave).not.toHaveBeenCalled();
+      pane.dispose();
+    });
+  });
+
+  it("keeps a layer above the Film live once a canvas pixel spans more than a screen's", async () => {
+    await inDrawingBrowser(async () => {
+      const canvas = newCanvasHtml({ width: 100, height: 80, layers: [TOP, film, OVER] }, PATH);
+      const { open, pane } = setup(canvas, BOTH);
+      const shown = () => pane.element.querySelector(".canvas-proof") !== null;
+      await open();
+      await zoomTo(pane, 99);
+      expect(shown()).toBe(true);
+      await zoomTo(pane, 101);
+      expect(shown()).toBe(false);
+      await zoomTo(pane, 60);
+      expect(shown()).toBe(true);
+      vi.stubGlobal("devicePixelRatio", 2);
+      await zoomTo(pane, 51);
+      expect(shown()).toBe(false);
+      await zoomTo(pane, 50);
+      expect(shown()).toBe(true);
       pane.dispose();
     });
   });

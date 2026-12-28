@@ -138,6 +138,15 @@ async function inEditor(page: Page, canvasPath: string, points = POINTS, layers 
   return sample(await box.screenshot(), points);
 }
 
+// The saved picture covers a canvas with Film at rest. Held back, the stage
+// still shows its own drawing, for a test to compare.
+const keepLive = (page: Page) =>
+  page.route(
+    ({ pathname, searchParams: asked }) =>
+      pathname === "/api/canvas/picture" && asked.has("revision") && !asked.has("copy"),
+    () => {},
+  );
+
 async function desktopDrop(page: Page, name: string, bytes?: Buffer): Promise<void> {
   const files = bytes
     ? { name, mimeType: imageMediaTypeForPath(name) ?? "application/octet-stream", buffer: bytes }
@@ -2766,6 +2775,7 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   const layers: CanvasLayer[] = [{ name: "Light", src: "light.png", x: 0, y: 0, opacity: 1 }];
   await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
   const text = fileText(root, canvasPath);
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath, POINTS, 1);
@@ -2883,6 +2893,7 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   ];
   await put(root, canvasPath, newCanvasHtml({ width, height, layers }, canvasPath));
   const text = fileText(root, canvasPath);
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   const points = [40, 118, 176].map((x) => [(x + 0.5) / width, 0.5] as const);
@@ -3029,14 +3040,17 @@ test("shows the saved picture over the stage and takes it away without drawing F
   left = { folder };
   const canvasPath = `${folder}/covered.canvas.html`;
   await put(root, `${folder}/dark.png`, await solid("#505050", 256, 192));
+  // The layer above the Film keeps the stage's own drawing while zoomed in,
+  // as a canvas this small is once fitted.
   const layers: CanvasLayer[] = [
+    { name: "Above", src: "dark.png", x: 200, y: 0, opacity: 1 },
     { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },
     { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
   ];
   await put(root, canvasPath, newCanvasHtml({ width: 256, height: 192, layers }, canvasPath));
   await page.goto("/");
   await noteTabs(page);
-  await inEditor(page, canvasPath);
+  await inEditor(page, canvasPath, POINTS, layers.length);
   const calls = await countDraws(page);
   // Two frames without a draw: what a change made due has been drawn.
   const settled = () =>
@@ -3057,6 +3071,56 @@ test("shows the saved picture over the stage and takes it away without drawing F
   await toggle.click();
   await expect(proof).toHaveCount(0);
   expect(await settled()).toBe(before);
+  const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+  for (const [percent, count] of [
+    [50, 1],
+    [150, 0],
+  ]) {
+    await field.fill(String(percent));
+    await field.press("Enter");
+    await expect(proof).toHaveCount(count);
+    expect(await settled()).toBe(before);
+  }
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+});
+
+test("draws the layers under a Film where the canvas has them at 150% display scaling", async ({
+  playwright,
+  request,
+  baseURL,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/scaled.canvas.html`;
+  const side = 32;
+  // Every other column and row, so half a screen pixel's shift grays them.
+  const dots = Buffer.from(Array.from({ length: side * side }, (_, k) => (((k % side) + (k >> 5)) % 2 ? 32 : 192)));
+  const png = sharp(dots, { raw: { width: side, height: side, channels: 1 } }).png();
+  await put(root, `${folder}/stripes.png`, await png.toBuffer());
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Film", filter: "film", film: STRIPED_FILM, opacity: 1 },
+    { ...STRIPES, x: 1, y: 3 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers }, canvasPath));
+  // A context's `deviceScaleFactor` reports the scale and lays the page out as
+  // at 100%, where nothing shifts.
+  const scaled = await playwright.chromium.launch({ args: ["--force-device-scale-factor=1.5"] });
+  try {
+    const page = await scaled.newPage({ baseURL, viewport: null });
+    await page.goto("/");
+    await noteTabs(page);
+    await inEditor(page, canvasPath, POINTS, layers.length);
+    const film = page.locator(".editor-canvas .canvas-film-layer[data-backdrop]");
+    const seen = () =>
+      film.evaluate((canvas: HTMLCanvasElement) => {
+        const data = canvas.getContext("2d")?.getImageData(1, 3, 32, 32).data ?? [];
+        return [...new Set(Array.from(data).filter((_, k) => k % 4 === 0))].sort((a, b) => a - b);
+      });
+    await expect.poll(seen).toEqual([32, 192]);
+  } finally {
+    await scaled.close();
+  }
 });
 
 test("zoom reuses Film and the Navigator picture, then an edit draws Film once for both", async ({ page, request }) => {
@@ -3168,6 +3232,7 @@ test("a gradient and a path's outside stroke show in the Navigator, and under Fi
       newCanvasHtml({ width, height, layers }, `${folder}/${name}.canvas.html`),
     );
   }
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   for (const [name, layers] of Object.entries(balls)) {
@@ -3760,6 +3825,7 @@ test("draws stacked Films and a LUT file as their PNG, whichever copy a picture 
     right: await asPng(request, `${folder}/right.canvas.html`, points),
     left: await asPng(request, `${folder}/left.canvas.html`, points),
   };
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   const box = page.locator(".editor-canvas .canvas-box");
@@ -3855,6 +3921,7 @@ test("draws images with their own Film whole under a LUT file and under a Film, 
   );
   const far = (colors: readonly Rgb[], png: readonly Rgb[]) =>
     colors.filter((color, index) => color.some((channel, at) => Math.abs(channel - png[index][at]) > 4));
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   for (const [name, look] of Object.entries(above)) {
@@ -3907,6 +3974,7 @@ test("shows each emulsion pointed at in turn, on a Film under another and on the
     colors.filter((color, index) => color.some((channel, at) => Math.abs(channel - png[index][at]) > 4));
   const canvasPath = await make("saved");
   const saved = await asPng(request, canvasPath, points);
+  await keepLive(page);
   await page.goto("/");
   await noteTabs(page);
   await openCanvas(page, canvasPath);

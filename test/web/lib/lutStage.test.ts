@@ -88,6 +88,22 @@ it("on zoom redraws from the first resized LUT, or from the bottom for a pending
   stage.dispose();
 });
 
+it("lays a copy out at one screen pixel to a canvas pixel at any display scale", async () => {
+  undo = drawingBrowser(true);
+  const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+  const box = document.createElement("ol");
+  const stage = createLutStage(box, () => 1);
+  for (const ratio of [1.5, 2]) {
+    vi.stubGlobal("devicePixelRatio", ratio);
+    const item = box.appendChild(document.createElement("li"));
+    const root = document.createElement("ol");
+    const film = { width: 100, height: 80, beneath: () => root, scale: () => 1, paint: vi.fn() };
+    stage.draw([{ key: `at ${ratio}`, item, ...film }]);
+    expect(Number(root.style.getPropertyValue("zoom")) * ratio).toBeCloseTo(1, 5);
+  }
+  stage.dispose();
+});
+
 // A browser that draws HTML in a canvas, each canvas told in words: a picture
 // by its name, an adjustment by its name around all it read. A write to a
 // canvas in another's copy has the browser ask for that one again.
