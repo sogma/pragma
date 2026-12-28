@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { filterMatrix } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
+import { drawingTurns } from "../../src/server/drawingTurns.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -416,6 +417,21 @@ describe("ratchet: image library", () => {
         .filter((file) => /from "sharp"|import\("sharp"\)/.test(readFileSync(path.join(root, file), "utf8"))),
     );
     expect(importers).toEqual([path.join("src", "server", "sharpImageProcessor.ts")]);
+  });
+
+  it("waits for its memory before it reads an image", async () => {
+    // Its header is whole, and its pixels are cut short.
+    const picture = { mediaType: "image/png" as const, data: (await still("png")).subarray(0, 400) };
+    const place = await drawingTurns.enter({ threads: 1, bytes: Number.MAX_SAFE_INTEGER });
+    const failed = vi.fn();
+    const drawn = processor
+      .flatten({ width: 8, height: 8, layers: [{ picture, x: 0, y: 0, opacity: 1 }] })
+      .catch(failed);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(failed).not.toHaveBeenCalled();
+    place.leave();
+    await drawn;
+    expect(failed).toHaveBeenCalledTimes(1);
   });
 
   it("flattens a stack top first, each layer over what lies beneath at its opacity, cropped to the stack", async () => {

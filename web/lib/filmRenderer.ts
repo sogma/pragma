@@ -11,7 +11,6 @@ import {
   filmNoise,
   filmParameters,
   LIGHT_SPREADS,
-  prepareFilm,
 } from "../../src/protocol/filmPixels.ts";
 
 const VERTEX = `#version 300 es
@@ -401,7 +400,7 @@ export function createFilmRenderer(): FilmRenderer {
       if (!raw) return;
       prepare = createFilmSource(raw.data, width, height, frame);
     }
-    const pass = prepareFilm(prepare, film);
+    const pass = prepare(film);
     painted ??= scratch(pass.width, pass.height);
     if (!painted) return;
     const image = painted.createImageData(pass.width, pass.height);

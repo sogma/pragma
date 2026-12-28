@@ -267,7 +267,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
         const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);
         return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
       }
-      const data = await canvasExport(asked, found, resolved.rootDir, resolved.filePath, canvasPictures);
+      // An export always names its type, so without one the editor shows it.
+      const onScreen = c.req.query("as") === undefined;
+      const { rootDir, filePath } = resolved;
+      const data = await canvasExport(asked, found, rootDir, filePath, canvasPictures, { onScreen });
       return c.body(Buffer.from(data), 200, { ...headers, "content-type": `image/${asked.type}` });
     } catch (error) {
       if (error instanceof UndrawableCanvas) return c.text(error.message, 422);

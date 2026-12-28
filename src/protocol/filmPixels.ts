@@ -189,12 +189,11 @@ export function joinLight(light: Float32Array, narrow: Float32Array, broad: Floa
   }
 }
 
-function* scatter(light: Float32Array, grid: LightGrid, radius: number, threshold: number): Generator<void, Scatter> {
+function scatter(light: Float32Array, grid: LightGrid, radius: number, threshold: number): Scatter {
   const narrow = new Float32Array(light.length),
     broad = new Float32Array(light.length);
-  yield* spreadLight(light, broad, grid, radius * LIGHT_SPREADS.broad, threshold);
-  if (light.length >= SLICE) yield;
-  yield* spreadLight(light, narrow, grid, radius * LIGHT_SPREADS.narrow, threshold);
+  complete(spreadLight(light, broad, grid, radius * LIGHT_SPREADS.broad, threshold));
+  complete(spreadLight(light, narrow, grid, radius * LIGHT_SPREADS.narrow, threshold));
   joinLight(light, narrow, broad, threshold);
   return { radius, threshold, map: narrow };
 }
@@ -265,24 +264,19 @@ export function createFilmSource(
   let light: Float32Array | undefined;
   let halo: Scatter | undefined;
   let glow: Scatter | undefined;
-  return function* prepare(film: LayerFilm) {
+  return function prepare(film: LayerFilm) {
     const params = filmParameters(film, width, height, frame);
     const { amp, grid, red, strength, radius, bloomRadius } = params;
     if (amp && noise?.seed !== film.seed) noise = filmNoise(film.seed);
     if ((red || strength) && !light) {
-      const gathered = new Float32Array(grid.width * grid.height);
-      const rows = Math.ceil(SLICE / (width * grid.step));
-      for (let from = 0; from < grid.height; from += rows) {
-        if (from) yield;
-        gatherLight(pixels, width, height, grid, gathered, from, Math.min(grid.height, from + rows));
-      }
-      light = gathered;
+      light = new Float32Array(grid.width * grid.height);
+      gatherLight(pixels, width, height, grid, light, 0, grid.height);
     }
     if (light && red && (halo?.radius !== radius || halo.threshold !== film.threshold)) {
-      halo = yield* scatter(light, grid, radius, film.threshold);
+      halo = scatter(light, grid, radius, film.threshold);
     }
     if (light && strength && (glow?.radius !== bloomRadius || glow.threshold !== film.bloomThreshold)) {
-      glow = yield* scatter(light, grid, bloomRadius, film.bloomThreshold);
+      glow = scatter(light, grid, bloomRadius, film.bloomThreshold);
     }
     return {
       ...params,
@@ -294,20 +288,12 @@ export function createFilmSource(
   };
 }
 
-/** Runs work that can pause to its end. */
-export function complete<T>(work: Generator<void, T>): T {
-  for (;;) {
-    const next = work.next();
-    if (next.done) return next.value;
-  }
+// Runs work that can pause to its end.
+function complete(work: Generator<void>): void {
+  while (!work.next().done);
 }
 
-/** On the stage, the source is already limited to the preview size. */
-export function prepareFilm(source: ReturnType<typeof createFilmSource>, film: LayerFilm) {
-  return complete(source(film));
-}
-
-export type FilmPass = ReturnType<typeof prepareFilm>;
+export type FilmPass = ReturnType<ReturnType<typeof createFilmSource>>;
 
 // Allow all three passes to read into the next tile before trimming it.
 // Blur straight RGB weighted by coverage so clear pixels cannot stain edges.
@@ -414,7 +400,8 @@ function fine(x: number, y: number, seed: number): number {
   return ((n ^ (n >>> 13)) & 0x7fffff) / 4194304 - 1;
 }
 
-/** Draws the tile at `x`, `y` of the picture into the same place of `target`. */
+/** Draws one tile of the picture. `target` holds the picture's rows from
+ * `first` on, whose clear pixels it leaves as they are. */
 export function drawTile(
   pass: FilmPass,
   target: Uint8ClampedArray,
@@ -422,6 +409,7 @@ export function drawTile(
   y: number,
   w: number,
   h: number,
+  first = 0,
   blurred = pass.softness ? filmDiffusion(pass, x, y, w, h) : undefined,
 ) {
   const { pixels, width, grid, amp, noise, halo, glow, softness, roughness, chroma, size, strength, tint } = pass;
@@ -444,7 +432,8 @@ export function drawTile(
       grain = grains(v),
       lump = lumps(v * 0.439 + 319),
       [reds, greens, blues] = tints.map((read, c) => read(v + CHROMA_Y[c]));
-    for (let col = 0, i = (row * width + x) * 4; col < w; col++, i += 4, j += 4) {
+    let to = ((row - first) * width + x) * 4;
+    for (let col = 0, i = (row * width + x) * 4; col < w; col++, i += 4, j += 4, to += 4) {
       if (!pixels[i + 3]) continue;
       const r = pixels[i],
         g = pixels[i + 1],
@@ -473,9 +462,9 @@ export function drawTile(
         green += (spread * tint[1] + bloom) * curves.room[g];
         blue += (spread * tint[2] + bloom) * curves.room[b];
       }
-      target[i] = red;
-      target[i + 1] = green;
-      target[i + 2] = blue;
+      target[to] = red;
+      target[to + 1] = green;
+      target[to + 2] = blue;
     }
   }
 }
@@ -485,7 +474,7 @@ export const CHROMA_Y = [102, 24, 187];
 
 export function drawFilmPixels(pass: FilmPass, target: Uint8ClampedArray, blurred?: Uint8ClampedArray): void {
   target.set(pass.pixels);
-  drawTile(pass, target, 0, 0, pass.width, pass.height, blurred);
+  drawTile(pass, target, 0, 0, pass.width, pass.height, 0, blurred);
 }
 
 /** Straight RGBA at full strength. The layer's compositor mixes the result
@@ -493,34 +482,5 @@ export function drawFilmPixels(pass: FilmPass, target: Uint8ClampedArray, blurre
 export function applyFilm(data: Bytes, width: number, height: number, film: LayerFilm, frame?: FilmFrame): void {
   if (!drawsFilm(film)) return;
   const target = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
-  const pass = prepareFilm(createFilmSource(data, width, height, frame), film);
-  drawFilmPixels(pass, target);
-}
-
-/** A separate destination keeps every tile's original neighbors available
- * until the last one has drawn. */
-export async function applyFilmTiles(
-  data: Bytes,
-  width: number,
-  height: number,
-  film: LayerFilm,
-  frame: FilmFrame | undefined,
-  handBack: () => Promise<void>,
-  output: Bytes,
-): Promise<void> {
-  output.set(data);
-  if (!drawsFilm(film)) return;
-  const target = new Uint8ClampedArray(output.buffer, output.byteOffset, output.length);
-  const work = createFilmSource(data, width, height, frame)(film);
-  let next = work.next();
-  while (!next.done) {
-    await handBack();
-    next = work.next();
-  }
-  for (let y = 0; y < height; y += FILM_TILE) {
-    for (let x = 0; x < width; x += FILM_TILE) {
-      if (x || y) await handBack();
-      drawTile(next.value, target, x, y, Math.min(FILM_TILE, width - x), Math.min(FILM_TILE, height - y));
-    }
-  }
+  drawFilmPixels(createFilmSource(data, width, height, frame)(film), target);
 }

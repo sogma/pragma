@@ -68,9 +68,7 @@ function adjust(
       continue;
     }
     const recolor = recolorFor(change, box, box);
-    for (let at = 0; at < bytes.length; at += 4) {
-      if (bytes[at + 3]) recolor(bytes, bytes, at);
-    }
+    for (let y = 0; y < height; y++) recolor(bytes, y * width * 4, y);
   }
   context.putImageData(pixels, 0, 0);
 }

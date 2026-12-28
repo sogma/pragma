@@ -133,8 +133,8 @@ try {
   check(templates.ok, `GET /api/templates answered ${templates.status}.`);
   check((await templates.json()).templates.length > 0, "GET /api/templates listed none of Pragma's own templates.");
 
-  // Large enough for Film to be drawn on threads, whose code is a file of its
-  // own in the package. Without that file the picture fails.
+  // Large enough to be drawn on threads, whose code is a file of its own in the
+  // package. Without that file the picture fails.
   const canvas = "film.canvas.html";
   const layers = [
     { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },

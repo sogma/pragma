@@ -3,8 +3,8 @@
 // around them. A model redraws all of the area, and nowhere quite as it was,
 // so a change is what differs by more than the same picture does where the
 // model was to leave it alone.
-import type { Pixels } from "./compositing.ts";
 import { alphaBounds } from "./fillArea.ts";
+import type { Pixels } from "./pixels.ts";
 
 /** What a fill sent and got back, and where its layer shows it. */
 export interface FilledPicture {

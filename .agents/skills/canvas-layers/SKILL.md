@@ -80,7 +80,7 @@ All in `src/protocol/canvasFile.ts`:
 | Drawing | Where |
 | --- | --- |
 | Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `shapeStyle`, `fillStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
-| Flattened image: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
+| Flattened image: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`. `src/server/compositing.ts` draws them a band of rows at a time, which `src/server/stackDrawing.ts` shares out among threads. |
 | Cached flattened image | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
 
 - A shape's outline, gradient and stroke come from
@@ -99,7 +99,9 @@ All in `src/protocol/canvasFile.ts`:
   `mix-blend-mode`. Its backdrop ends at a `filter`, not at a stacking
   context.
 - An effect that reads or draws past the layer's edge needs its distance in
-  `effectNeeds` and `effectReach`, or the flattened image cuts it off.
+  `effectNeeds` and `effectReach`, or the flattened image cuts it off at the
+  edge and between two bands. What depends on where a pixel lies, such as a
+  vignette, is measured in the canvas, never in the band.
 
 ## Fit the settings
 

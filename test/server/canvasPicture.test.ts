@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   type CanvasCurvesLayer,
   type CanvasImageLayer,
@@ -15,13 +15,17 @@ import {
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import {
+  canvasCopy,
+  canvasExport,
   canvasLayerReads,
   canvasPicture,
   findCanvas,
   pictureOfLayer,
   UndrawableCanvas,
 } from "../../src/server/canvasPicture.ts";
-import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import { type Asked, installImageProcessor } from "../../src/server/imageProcessor.ts";
+import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
@@ -309,6 +313,37 @@ describe("a canvas's picture", () => {
     ]);
     expect(Buffer.from(first).equals(Buffer.from(second))).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes ahead for what is on screen, also when an export already waits for it", async () => {
+    const processor = createSharpImageProcessor();
+    const asks: Asked[] = [];
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    installImageProcessor({
+      ...processor,
+      async flatten(stack, asked = {}) {
+        asks.push(asked);
+        await held;
+        return processor.flatten(stack);
+      },
+    });
+    onTestFinished(() => installImageProcessor(processor));
+    const file = await canvasAt("poster.canvas.html", []);
+    const pictures = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const copies = createDiskCanvasCopyStores(tempDir("pragma-canvas-copies-"));
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const exported = canvasExport({ type: "png" }, found, root, file, pictures);
+    await vi.waitFor(() => expect(asks).toHaveLength(1));
+    expect(asks[0].onScreen).toBeFalsy();
+    const tile = canvasCopy("tile", found, root, file, { pictures, copies });
+    await vi.waitFor(() => expect(asks[0].onScreen).toBe(true));
+    finish();
+    await Promise.all([exported, tile]);
+    expect(asks).toHaveLength(1);
   });
 
   it("leaves a hidden layer out, its image never read", async () => {

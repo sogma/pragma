@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Pixels } from "../../src/server/compositing.ts";
 import { layerAlpha } from "../../src/server/fillArea.ts";
 import { changedPixels } from "../../src/server/fillMask.ts";
+import type { Pixels } from "../../src/server/pixels.ts";
 
 // What a model adds is told from what it redrew: every picture here comes
 // back with the noise of one, rougher inside the area, as real ones do.

@@ -9,21 +9,15 @@ import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
 import {
-  type Coverage,
-  clip,
-  composite,
   type Effects,
   effectNeeds,
-  grow,
-  maskCoverage,
+  lookBox,
   maskReads,
+  type PixelMask,
   type PixelNode,
-  type Placed,
-  type Rect,
   readByLayer,
-  withChanges,
-  withMaskAndEffects,
 } from "./compositing.ts";
+import { drawingTurns } from "./drawingTurns.ts";
 import type {
   EncodeOptions,
   ImageProcessor,
@@ -35,7 +29,9 @@ import type {
   StackTextSetting,
   VectorPicture,
 } from "./imageProcessor.ts";
-import { layerTurn, rotatePixels, sourceBounds, type Turn, turnedBounds } from "./rotateLayer.ts";
+import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
+import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
+import { composite, drawingCost } from "./stackDrawing.ts";
 import { type TextOutlines, textOutlines } from "./textOutlines.ts";
 
 type Sharp = typeof import("sharp").default;
@@ -54,6 +50,9 @@ interface Source {
   turn?: Turn;
   native?: { width: number; height: number };
 }
+
+/** Takes pixels whose size is known now and that `read` gets later. */
+type ReadLater = (size: { width: number; height: number }, read: () => Promise<Pixels>) => Pixels;
 
 function outline(layer: StackTextSetting, preview = false) {
   const stroke = layer.effects?.stroke;
@@ -132,7 +131,7 @@ export function createSharpImageProcessor(): ImageProcessor {
       const filled = shapeFrame(layer);
       const [left, top] = [x + filled.x, y + filled.y];
       const frame = { left, top, right: left + filled.width, bottom: top + filled.height };
-      const box = grow(frame, { left: by, top: by, right: by, bottom: by });
+      const box = grow(frame, even(by));
       const content = { mediaType: "image/svg+xml" as const, data: Buffer.from(shapeSvg(layer, effects?.stroke)) };
       const turn = rotation ? layerTurn(layer, width, height, rotation, true) : undefined;
       // With a native size only the part inside the picture is rasterized.
@@ -151,11 +150,16 @@ export function createSharpImageProcessor(): ImageProcessor {
     return { box, frame: box, content, turn, native: layer.frame && "mediaType" in content ? native : undefined };
   };
 
-  const draw = async ({ box, content, turn, native }: Source, within: Rect): Promise<Placed | undefined> => {
+  // The part of a source in `within`. The library draws text and vector
+  // pictures already turned; an image comes with the turn it still needs.
+  const draw = (
+    { box, content, turn, native }: Source,
+    within: Rect,
+    later: ReadLater,
+  ): (Placed & { turned?: Turned }) | undefined => {
     const area = clip(turn ? turnedBounds(box, turn) : box, within);
     if (!area) return undefined;
-    const width = box.right - box.left;
-    const height = box.bottom - box.top;
+    const { width, height } = sizeOf(box);
     if ("image" in content) {
       // Bound the sampling footprint for large reductions, leaving up
       // to two source samples per axis for the combined scale and turn.
@@ -175,64 +179,68 @@ export function createSharpImageProcessor(): ImageProcessor {
       const right = Math.min(w, Math.ceil((read.right - box.left) * sx) + extra);
       const bottom = Math.min(h, Math.ceil((read.bottom - box.top) * sy) + extra);
       if (right <= left || bottom <= top) return undefined;
-      const pixels = await extract(image, { left, top, width: right - left, height: bottom - top });
-      const source = { pixels, x: box.left + left / sx, y: box.top + top / sy };
-      return turn ? rotatePixels(source, turn, area, sx, sy) : source;
+      const window = { left, top, width: right - left, height: bottom - top };
+      const [x, y] = [box.left + left / sx, box.top + top / sy];
+      const placed = { x, y, pixels: later(window, () => extract(image, window)) };
+      if (!turn) return placed;
+      const drawn = { left: x, top: y, right: x + window.width / sx, bottom: y + window.height / sy };
+      const shown = clip(turnedBounds(drawn, turn), area);
+      return shown && { ...placed, turned: { turn, scaleX: sx, scaleY: sy, area: shown } };
     }
-    const window = { width: area.right - area.left, height: area.bottom - area.top };
-    const left = area.left - box.left;
-    const top = area.top - box.top;
-    let svg: string;
-    if (turn || native) {
-      const rotation = turn
-        ? `translate(${turn.offset.x} ${turn.offset.y}) rotate(${turn.angle} ${turn.center.x} ${turn.center.y}) `
-        : "";
-      const scale = native ? ` scale(${width / native.width} ${height / native.height})` : "";
-      const transform = `${rotation}translate(${box.left} ${box.top})${scale}`;
-      svg = transformedVector(content, native ?? { width, height }, transform, area);
-    } else if ("mediaType" in content) {
-      const { image } = await openVector(content, { width, height });
-      return { x: area.left, y: area.top, pixels: await extract(image, { left, top, ...window }) };
-    } else {
-      svg = content.svg({ left: content.left + left, top: content.top + top, ...window });
-    }
-    const { image } = await openVector({ mediaType: "image/svg+xml", data: Buffer.from(svg) }, window);
-    return { x: area.left, y: area.top, pixels: await extract(image, { left: 0, top: 0, ...window }) };
+    const window = sizeOf(area);
+    const read = async () => {
+      const left = area.left - box.left;
+      const top = area.top - box.top;
+      let svg: string;
+      if (turn || native) {
+        const rotation = turn
+          ? `translate(${turn.offset.x} ${turn.offset.y}) rotate(${turn.angle} ${turn.center.x} ${turn.center.y}) `
+          : "";
+        const scale = native ? ` scale(${width / native.width} ${height / native.height})` : "";
+        const transform = `${rotation}translate(${box.left} ${box.top})${scale}`;
+        svg = transformedVector(content, native ?? { width, height }, transform, area);
+      } else if ("mediaType" in content) {
+        const { image } = await openVector(content, { width, height });
+        return extract(image, { left, top, ...window });
+      } else {
+        svg = content.svg({ left: content.left + left, top: content.top + top, ...window });
+      }
+      const { image } = await openVector({ mediaType: "image/svg+xml", data: Buffer.from(svg) }, window);
+      return extract(image, { left: 0, top: 0, ...window });
+    };
+    return { x: area.left, y: area.top, pixels: later(window, read) };
   };
 
-  // What a layer's mask shows over `area`: of a turned layer, in the pixels it
+  // A layer's mask where it covers `area`: of a turned layer, in the pixels it
   // has before its turn. A picture is drawn at its box's own size, so a turned
   // box is read between its pixels, as is one drawn smaller: a mask grows with
   // its layer well past what the canvas shows of it.
-  const covering = async (mask: StackMask | undefined, area: Rect, turn?: Turn): Promise<Coverage | undefined> => {
+  const covering = async (
+    mask: StackMask | undefined,
+    area: Rect,
+    later: ReadLater,
+    turn?: Turn,
+  ): Promise<PixelMask | undefined> => {
     if (!mask) return undefined;
-    const { picture, x, y, width, height, rotation = 0 } = mask;
+    const { picture, x, y, width, height, rotation = 0, blur, opacity } = mask;
     const held = Math.sqrt(MASK_PIXELS / (width * height));
     const within = (side: number) => Math.max(1, Math.round(side * Math.min(1, held, MASK_SIDE / side)));
-    const size = { width: within(width), height: within(height) };
-    const box = { left: x, top: y, right: x + size.width, bottom: y + size.height };
+    const drawn = { width: within(width), height: within(height) };
+    const box = { left: x, top: y, right: x + drawn.width, bottom: y + drawn.height };
     const content = picture && (picture.mediaType === "image/svg+xml" ? picture : await open(picture));
-    const native = content && "mediaType" in content ? size : undefined;
-    const center = { x: x + width / 2, y: y + height / 2 };
-    const whole = size.width === width && size.height === height;
-    const straight = !rotation && !turn && whole;
-    const turned = (px: number, py: number) => {
-      const placed = turn ? rotatePoint({ x: px, y: py }, turn.center, turn.angle) : { x: px, y: py };
-      const { x: dx, y: dy } = turn?.offset ?? { x: 0, y: 0 };
-      const point = rotatePoint({ x: placed.x + dx, y: placed.y + dy }, center, -rotation);
-      return { x: x + ((point.x - x) * size.width) / width, y: y + ((point.y - y) * size.height) / height };
-    };
-    const placed = { ...mask, turned: straight ? undefined : turned };
+    const native = content && "mediaType" in content ? drawn : undefined;
+    const straight = !rotation && !turn && drawn.width === width && drawn.height === height;
+    const place = straight ? undefined : { x, y, width, height, rotation, drawn, turn };
     // Only the part `area` reads, or the edge nearest to it, which runs on.
-    const reads = maskReads(placed, area);
+    const reads = maskReads({ blur, place }, area);
     const window = {
       left: Math.max(box.left, Math.min(box.right - 1, reads.left)),
       top: Math.max(box.top, Math.min(box.bottom - 1, reads.top)),
       right: Math.min(box.right, Math.max(box.left + 1, reads.right)),
       bottom: Math.min(box.bottom, Math.max(box.top + 1, reads.bottom)),
     };
-    const drawn = content && (await draw({ box, frame: box, content, native }, window));
-    return maskCoverage(drawn?.pixels, { ...placed, x: window.left, y: window.top }, area);
+    const shown = content && draw({ box, frame: box, content, native }, window, later);
+    return { picture: shown?.pixels, x: window.left, y: window.top, blur, opacity, place };
   };
 
   return {
@@ -302,22 +310,25 @@ export function createSharpImageProcessor(): ImageProcessor {
     // and then cut to the part inside the stack, or as far past it as the
     // effects on it and its groups read, and encodes the result. An extract
     // after a resize cuts the resized picture.
-    async flatten(stack) {
+    async flatten(stack, asked) {
       const sharp = await load();
-      const decode = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
+      // Every size is known before any image is read, so a canvas waits for its
+      // memory and its turn with nothing loaded.
+      const reads: { pixels: Pixels; read: () => Promise<Pixels> }[] = [];
+      const later: ReadLater = ({ width, height }, read) => {
+        const pixels = { width, height, data: new Uint8Array() };
+        reads.push({ pixels, read });
+        return pixels;
+      };
+      const layOut = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
           const { isolated, opacity, blend, changes, effects } = layer;
-          const mask = await covering(layer.mask, readByEffects(within, effects));
-          const reads = readByLayer(within, effects, changes);
-          const layers: PixelNode[] = [];
-          for (const each of layer.layers) {
-            const decoded = await decode(each, reads);
-            if (decoded) layers.push(decoded);
-          }
+          const mask = await covering(layer.mask, readByEffects(within, effects), later);
+          const layers = await layOutAll(layer.layers, readByLayer(within, effects, changes));
           return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
         }
-        if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within) };
+        if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within, later) };
         const source = await sourceOf(layer);
         if (!source) return undefined;
         const { turn, frame } = source;
@@ -327,32 +338,70 @@ export function createSharpImageProcessor(): ImageProcessor {
         // colors change before the turn.
         if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
           const local = sourceBounds(within, turn);
-          const base = await draw({ ...source, turn: undefined }, readByLayer(local, effects, changes));
-          const changed = base && changes ? await withChanges(base, changes, frame) : base;
-          const mask = await covering(layer.mask, readByEffects(local, effects), turn);
-          const drawn = changed && (await withMaskAndEffects(changed, { mask, effects }, local));
-          const placed = drawn && (await rotatePixels(drawn, turn, within));
-          return placed && { ...placed, opacity, blend };
+          const base = draw({ ...source, turn: undefined }, readByLayer(local, effects, changes), later);
+          if (!base) return undefined;
+          const mask = await covering(layer.mask, readByEffects(local, effects), later, turn);
+          const own = { ...base, opacity: 1, changes, frame, mask, effects };
+          const box = lookBox(own, local);
+          const area = box && clip(turnedBounds(box, turn), within);
+          return (
+            area && { kind: "turned", layer: own, box, turned: { turn, scaleX: 1, scaleY: 1, area }, opacity, blend }
+          );
         }
         if (turn && effects?.shadow) {
           const { x, y } = rotatePoint(effects.shadow, { x: 0, y: 0 }, turn.angle);
           effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
         }
-        const placed = await draw(source, readByLayer(within, effects, changes));
-        const mask = placed && (await covering(layer.mask, readByEffects(within, effects)));
-        return placed && { ...placed, opacity, blend, changes, frame, mask, effects };
+        const placed = draw(source, readByLayer(within, effects, changes), later);
+        if (!placed) return undefined;
+        const mask = await covering(layer.mask, readByEffects(within, effects), later);
+        return { ...placed, opacity, blend, changes, frame, mask, effects };
       };
-      const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
-      const layers: PixelNode[] = [];
-      for (const layer of stack.layers) {
-        const decoded = await decode(layer, canvas);
-        if (decoded) layers.push(decoded);
+      const layOutAll = async (layers: readonly StackLayer[], within: Rect): Promise<PixelNode[]> => {
+        const nodes: PixelNode[] = [];
+        for (const layer of layers) {
+          const node = await layOut(layer, within);
+          if (node) nodes.push(node);
+        }
+        return nodes;
+      };
+      const { width, height } = stack;
+      const layers = await layOutAll(stack.layers, { left: 0, top: 0, right: width, bottom: height });
+      const cost = drawingCost(width, height, layers);
+      const place = await drawingTurns.enter(cost, asked);
+      try {
+        for (const { pixels, read } of reads) {
+          const { data } = await read();
+          pixels.data = cost.threads > 1 ? await sharedPixels(data) : data;
+        }
+        const data = await place.draw(() => composite(width, height, layers, { threads: cost.threads }));
+        // Encoding takes memory of its own, so the layers go first.
+        layers.length = 0;
+        reads.length = 0;
+        return {
+          mediaType: "image/png",
+          data: await sharp(data, { raw: { width, height, channels: 4 } })
+            .png()
+            .toBuffer(),
+        };
+      } finally {
+        place.leave();
       }
-      const data = await composite(stack.width, stack.height, layers);
-      const raw = { width: stack.width, height: stack.height, channels: 4 as const };
-      return { mediaType: "image/png", data: await sharp(data, { raw }).png().toBuffer() };
     },
   };
+}
+
+// Pixels moved to memory that threads share, where any other is copied to each
+// of them. The library's memory is freed at once: a collector that runs late
+// would hold every image twice.
+async function sharedPixels(data: Uint8Array): Promise<Uint8Array> {
+  const shared = new Uint8Array(new SharedArrayBuffer(data.length));
+  for (let at = 0; at < data.length; at += 4 * SLICE) {
+    if (at > 0) await handBack();
+    shared.set(data.subarray(at, at + 4 * SLICE), at);
+  }
+  if (data.buffer instanceof ArrayBuffer && data.buffer.byteLength === data.length) data.buffer.transfer(0);
+  return shared;
 }
 
 async function extract(image: Raster["image"], window: { left: number; top: number; width: number; height: number }) {

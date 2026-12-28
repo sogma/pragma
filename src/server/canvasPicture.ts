@@ -59,7 +59,7 @@ import {
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { imageProcessor, type StackText } from "./imageProcessor.ts";
+import { type Asked, imageProcessor, type StackText } from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -467,16 +467,22 @@ function ownSizeOf(filePath: string): SvgSize {
   return vectorSize(contentFiles.readHeadSync(filePath, SVG_HEAD));
 }
 
+const ON_SCREEN: Asked = { onScreen: true };
+
 // The pictures being drawn and the copies being made, by canvas and version:
 // a flatten can take seconds, so a second ask for the same one waits on the
-// first.
-const drawing = new Map<string, Promise<Uint8Array>>();
+// first. When the second is on screen, both are.
+const drawing = new Map<string, { drawn: Promise<Uint8Array>; asked: Asked }>();
 
-function drawnOnce(id: string, draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+function drawnOnce(id: string, { onScreen }: Asked, draw: (asked: Asked) => Promise<Uint8Array>): Promise<Uint8Array> {
   const pending = drawing.get(id);
-  if (pending) return pending;
-  const drawn = draw().finally(() => drawing.delete(id));
-  drawing.set(id, drawn);
+  if (pending) {
+    pending.asked.onScreen ||= onScreen;
+    return pending.drawn;
+  }
+  const asked: Asked = { onScreen };
+  const drawn = draw(asked).finally(() => drawing.delete(id));
+  drawing.set(id, { drawn, asked });
   return drawn;
 }
 
@@ -488,16 +494,18 @@ export async function canvasPicture(
   root: string,
   file: string,
   store: CanvasPictureStore,
+  asked: Asked = {},
 ): Promise<Uint8Array> {
-  if (found.replaced.size) return flattenFound(found);
+  if (found.replaced.size) return flattenFound(found, asked);
   const key = { root, file, version: found.version };
   const held = await store.read(key);
   if (held) return held;
-  return drawnOnce(`${file}\0${found.version}`, () => drawPicture(found, key, store));
+  return drawnOnce(`${file}\0${found.version}`, asked, (asked) => drawPicture(found, key, store, asked));
 }
 
 /** A smaller copy of the found canvas's flattened image as a WebP, kept as
- * the picture is, in a store of its own. `root` and `file` are as above. */
+ * the picture is, in a store of its own, and always asked for by something on
+ * screen. `root` and `file` are as above. */
 export async function canvasCopy(
   copy: CanvasCopy,
   found: FoundCanvas,
@@ -508,8 +516,8 @@ export async function canvasCopy(
   const key = { root, file, version: found.version };
   const held = await copies[copy].read(key);
   if (held) return held;
-  return drawnOnce(`${file}\0${found.version}\0${copy}`, async () => {
-    const data = await canvasPicture(found, root, file, pictures);
+  return drawnOnce(`${file}\0${found.version}\0${copy}`, ON_SCREEN, async (asked) => {
+    const data = await canvasPicture(found, root, file, pictures, asked);
     const { width, height } = found.canvas;
     const size = canvasCopySize(copy, { width, height });
     const longest = Math.max(size.width, size.height);
@@ -528,8 +536,9 @@ export async function canvasExport(
   root: string,
   file: string,
   store: CanvasPictureStore,
+  asked?: Asked,
 ): Promise<Uint8Array> {
-  const data = await canvasPicture(found, root, file, store);
+  const data = await canvasPicture(found, root, file, store, asked);
   if (type === "png" && !opaque) return data;
   return (await imageProcessor().convert({ mediaType: "image/png", data }, `image/${type}`, { quality, opaque })).data;
 }
@@ -540,7 +549,7 @@ export async function canvasExport(
  * layer too. Undefined for a path the canvas doesn't have. */
 export async function pictureBeneath(found: FoundCanvas, above: readonly number[]): Promise<Uint8Array | undefined> {
   const layers = layersBeneath(found.canvas.layers, above);
-  return layers && flattenFound({ ...found, canvas: { ...found.canvas, layers } });
+  return layers && flattenFound({ ...found, canvas: { ...found.canvas, layers } }, ON_SCREEN);
 }
 
 function layersBeneath(layers: readonly CanvasLayer[], [index, ...rest]: readonly number[]): CanvasLayer[] | undefined {
@@ -565,12 +574,8 @@ export async function pictureOfLayer(found: FoundCanvas, at: readonly number[]):
   const own = <Each extends { layer: CanvasLayer }>(each: Each): Each =>
     each.layer === only.was ? { ...each, layer: only.now } : each;
   const { canvas, layers, texts } = found;
-  return flattenFound({
-    ...found,
-    canvas: { ...canvas, layers: [only.tree] },
-    layers: layers.map(own),
-    texts: texts.map(own),
-  });
+  const alone = { canvas: { ...canvas, layers: [only.tree] }, layers: layers.map(own), texts: texts.map(own) };
+  return flattenFound({ ...found, ...alone }, ON_SCREEN);
 }
 
 function onlyLayer(
@@ -589,15 +594,16 @@ async function drawPicture(
   found: FoundCanvas,
   key: Parameters<CanvasPictureStore["write"]>[0],
   store: CanvasPictureStore,
+  asked: Asked,
 ): Promise<Uint8Array> {
-  const data = await flattenFound(found);
+  const data = await flattenFound(found, asked);
   await store.write(key, data, { width: found.canvas.width, height: found.canvas.height });
   return data;
 }
 
 // Cache font bytes and parsed lookup tables by resolved file for one draw.
 // Two different paths in a canvas can name the same file.
-async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
+async function flattenFound(found: FoundCanvas, asked: Asked): Promise<Uint8Array> {
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
   const masks = new Map(found.masks.flatMap(({ mask, image }) => (image ? [[mask, image] as const] : [])));
@@ -634,7 +640,7 @@ async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
         return held;
       },
     },
-    imageProcessor(),
+    { flatten: (stack) => imageProcessor().flatten(stack, asked) },
   );
   return picture.data;
 }

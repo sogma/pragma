@@ -4,11 +4,17 @@
 // host with other image work installs its own before any is done.
 import type { CanvasTextOutlinesResponse } from "../protocol/api.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
-import type { CanvasRenderer, Picture, StackTextSetting, VectorPicture } from "../protocol/pictureStack.ts";
+import type {
+  CanvasRenderer,
+  Picture,
+  PictureStack,
+  StackTextSetting,
+  VectorPicture,
+} from "../protocol/pictureStack.ts";
 import { type InlineImageMediaType, isInlineImageMediaType } from "../protocol/types.ts";
-import type { Pixels } from "./compositing.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
+import type { Pixels } from "./pixels.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
 
 export type {
@@ -49,10 +55,18 @@ export interface PixelWindow {
   height: number;
 }
 
+/** Who waits for a flattened image. What is on screen is drawn ahead of
+ * exports, publishing and Flow runs. */
+export interface Asked {
+  onScreen?: boolean;
+}
+
 /** Each call rejects when the picture can't be read or the work can't be
  * done, as when no image library loads; a caller falls back on the picture
  * as it is. */
 export interface ImageProcessor extends CanvasRenderer {
+  /** `asked` may change while the stack waits for its turn. */
+  flatten(stack: PictureStack, asked?: Asked): Promise<Picture<"image/png">>;
   /** Validate the pixels before a desktop import and measure them as displayed. */
   inspectImage?(picture: Picture | VectorPicture): Promise<{ width: number; height: number }>;
   /** The part of the picture in `box`, at full resolution, its orientation

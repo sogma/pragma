@@ -1,5 +1,5 @@
 import { rotatedBox, rotatePoint, rotationAxes, rotationOffset } from "../protocol/canvasTransform.ts";
-import { clip, grow, type Pixels, type Placed, type Rect } from "./compositing.ts";
+import { clip, even, grow, handBack, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
 
 interface Point {
   x: number;
@@ -10,6 +10,15 @@ export interface Turn {
   angle: number;
   center: Point;
   offset: Point;
+}
+
+/** How pixels turn onto the canvas: how many of them lie along a canvas pixel
+ * each way, and the box the turned picture is drawn in. */
+export interface Turned {
+  turn: Turn;
+  scaleX: number;
+  scaleY: number;
+  area: Rect;
 }
 
 export function layerTurn(at: Point, width: number, height: number, angle: number, snap: boolean): Turn {
@@ -34,7 +43,7 @@ export function sourceBounds(within: Rect, { angle, center, offset }: Turn): Rec
     center: { x: center.x + offset.x, y: center.y + offset.y },
     offset: { x: -offset.x, y: -offset.y },
   });
-  return angle % 90 === 0 ? box : grow(box, { left: 3, top: 3, right: 3, bottom: 3 });
+  return angle % 90 === 0 ? box : grow(box, even(3));
 }
 
 function cubic(x: number): number {
@@ -81,21 +90,19 @@ function edgeCoverage(distance: number, wide: number, narrow: number): number {
   return distance < 0 ? tip : 1 - tip;
 }
 
-/** Map output pixel centers directly to the source, in one step for both axes
- * and the turn. The source window can be smaller than the full layer. */
+/** The part of a turned picture in `within`. Output pixel centers map
+ * directly to the source, in one step for both axes and the turn, and are
+ * counted from the corner of the whole turned area: from any other corner, a
+ * center on the edge of a sample could round to the other side. */
 export async function rotatePixels(
   source: Placed,
-  turn: Turn,
+  { turn, scaleX, scaleY, area }: Turned,
   within: Rect,
-  scaleX = 1,
-  scaleY = 1,
 ): Promise<Placed | undefined> {
+  const part = clip(area, within);
+  if (!part) return undefined;
   const { width: w, height: h, data: input } = source.pixels;
-  const box = { left: source.x, top: source.y, right: source.x + w / scaleX, bottom: source.y + h / scaleY };
-  const area = clip(turnedBounds(box, turn), within);
-  if (!area) return undefined;
-  const width = area.right - area.left;
-  const height = area.bottom - area.top;
+  const { width, height } = sizeOf(part);
   const data = new Uint8ClampedArray(width * height * 4);
   const { center, offset, angle } = turn;
   const { cos, sin } = rotationAxes(angle);
@@ -111,15 +118,16 @@ export async function rotatePixels(
   const exact = !narrow && scaleX === 1 && scaleY === 1 && Number.isInteger(x0 - 0.5) && Number.isInteger(y0 - 0.5);
   // A large reduction may read 144 samples per output pixel. Yield
   // between slices so other requests can run while the picture draws.
-  const slice = exact ? 1 << 20 : Math.floor((1 << 20) / (across.taps * down.taps));
+  const slice = exact ? SLICE : Math.floor(SLICE / (across.taps * down.taps));
   let remaining = slice;
   let to = 0;
-  for (let row = 0; row < height; row++) {
+  const [left, top] = [part.left - area.left, part.top - area.top];
+  for (let row = top; row < top + height; row++) {
     const x = x0 + sin * row;
     const y = y0 + cos * row;
-    for (let col = 0; col < width; col++, to += 4) {
+    for (let col = left; col < left + width; col++, to += 4) {
       if (--remaining === 0) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await handBack();
         remaining = slice;
       }
       const u = x + cos * col;
@@ -167,6 +175,5 @@ export async function rotatePixels(
       data[to + 3] = coverage * Math.min(255, a);
     }
   }
-  const pixels: Pixels = { width, height, data: new Uint8Array(data.buffer) };
-  return { pixels, x: area.left, y: area.top };
+  return { pixels: { width, height, data: new Uint8Array(data.buffer) }, x: part.left, y: part.top };
 }

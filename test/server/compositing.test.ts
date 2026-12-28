@@ -10,18 +10,17 @@ import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
-  clip,
-  composite,
   effectNeeds,
   effectReach,
-  grow,
   maskCoverage,
   type PixelAdjustment,
   type PixelGroup,
   type PixelLayer,
-  type Pixels,
+  type PixelMask,
   withEffects,
 } from "../../src/server/compositing.ts";
+import { clip, grow, type Pixels } from "../../src/server/pixels.ts";
+import { composite } from "../../src/server/stackDrawing.ts";
 
 // Channel values as shares of 255 that land between whole steps, so a
 // rounding at the half never decides a test: 51 is 0.2, 102 is 0.4.
@@ -271,7 +270,7 @@ describe("a Film adjustment", () => {
     expect(drawn.every((v, i) => i % 4 !== 3 || v === 128)).toBe(true);
     const group: PixelGroup = { kind: "group", layers: [plain], isolated: false, opacity: 1, changes: [change] };
     expect(await composite(24, 16, [group])).toEqual(drawn);
-    const mask = { x: 0, y: 0, width: 24, height: 16, values: new Uint8Array(24 * 16).fill(128) };
+    const mask = { picture: solid([128, 128, 128, 255], 24, 16), x: 0, y: 0, blur: 0, opacity: 1 };
     const masked = await composite(24, 16, [{ ...graded, mask }]);
     expect(masked.every((v, i) => (i % 4 === 3 ? v === 64 : v === drawn[i]))).toBe(true);
     const reversed = image([], { pixels: solid([143, 167, 192, 128], 24, 16), changes: [invert, change, invert] });
@@ -295,7 +294,9 @@ describe("a Film adjustment", () => {
     const group: PixelGroup = { kind: "group", isolated: true, opacity: 1, layers: [over, light] };
     expect((await composite(24, 16, [group, dark]))[edge]).toBe(40);
     expect(await composite(24, 16, [{ ...group, isolated: false }, dark])).toEqual(scene);
-    const mask = { x: 12, y: 8, width: 1, height: 1, values: Uint8Array.of(255) };
+    const picture = solid([0, 0, 0, 255], 24, 16);
+    picture.data.fill(255, edge, edge + 4);
+    const mask = { picture, x: 0, y: 0, blur: 0, opacity: 1 };
     const part = await composite(24, 16, [{ ...over, mask }, light, dark]);
     expect(part[edge]).toBe(scene[edge]);
     expect(part[edge + 4]).toBe(40);
@@ -682,10 +683,9 @@ describe("a layer's effects", () => {
 
 describe("a layer's mask", () => {
   const AREA = { left: 0, top: 0, right: 6, bottom: 2 };
-  type Mask = Parameters<typeof maskCoverage>[1];
-  const row = async (picture: Pixels | undefined, mask: Mask, area = AREA) => {
-    const { values, width } = await maskCoverage(picture, mask, area);
-    return [...values.subarray(0, width)];
+  const row = async (picture: Pixels | undefined, mask: PixelMask, area = AREA) => {
+    const values = await maskCoverage({ ...mask, picture }, area);
+    return [...values.subarray(0, area.right - area.left)];
   };
   // White on the left half, black on the right.
   const half: Pixels = {
@@ -717,8 +717,7 @@ describe("a layer's mask", () => {
   });
 
   it("reads a turned picture where the turn puts it", async () => {
-    // A half turn about the picture's middle, at 2, 1.
-    const turned = (x: number, y: number) => ({ x: 4 - x, y: 2 - y });
-    expect(await row(half, { x: 0, y: 0, blur: 0, opacity: 1, turned })).toEqual([0, 0, 255, 255, 255, 255]);
+    const place = { x: 0, y: 0, width: 4, height: 2, rotation: 180, drawn: { width: 4, height: 2 } };
+    expect(await row(half, { x: 0, y: 0, blur: 0, opacity: 1, place })).toEqual([0, 0, 255, 255, 255, 255]);
   });
 });

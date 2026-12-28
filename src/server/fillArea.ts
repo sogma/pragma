@@ -3,8 +3,8 @@
 // Pragma gives what comes back. A model's masked edit answers with a whole
 // opaque picture, so the layer's transparency is made here, from the area.
 import { type AreaBox, type AreaShape, areaBox, coveredRows } from "../protocol/canvasArea.ts";
-import type { Pixels, Rect } from "./compositing.ts";
 import type { FillLimits } from "./modelSupport.ts";
+import type { Pixels, Rect } from "./pixels.ts";
 
 /** The part of the canvas a fill sends, in canvas pixels, and the size it is
  * sent at. It can reach past the canvas, where there is nothing to draw. */

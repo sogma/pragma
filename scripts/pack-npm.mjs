@@ -49,15 +49,15 @@ const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"
 rmSync(out, { recursive: true, force: true });
 
 await build({
-  // The page converter's, the PDF reader's and Film's workers are loaded by
-  // URL, which esbuild doesn't follow, so each is an entry point of its own
-  // beside the command line (pageConverter.ts, pdfText.ts and filmThreads.ts
+  // The page converter's, the PDF reader's and the canvas's workers are loaded
+  // by URL, which esbuild doesn't follow, so each is an entry point of its own
+  // beside the command line (pageConverter.ts, pdfText.ts and stackDrawing.ts
   // name the files they expect).
   entryPoints: {
     pragma: path.join(root, "bin", "pragma.ts"),
     pageConverterWorker: path.join(root, "src", "server", "pageConverterWorker.ts"),
     pdfTextWorker: path.join(root, "src", "server", "pdfTextWorker.ts"),
-    filmWorker: path.join(root, "src", "server", "filmWorker.ts"),
+    stackWorker: path.join(root, "src", "server", "stackWorker.ts"),
   },
   outdir: path.join(out, "dist", "cli"),
   outExtension: { ".js": ".mjs" },

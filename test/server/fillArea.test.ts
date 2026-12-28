@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { type AreaBox, type AreaShape, areaBox } from "../../src/protocol/canvasArea.ts";
-import type { Pixels } from "../../src/server/compositing.ts";
 import {
   areaCoverage,
   cutLayer,
@@ -13,6 +12,7 @@ import {
   sentPixels,
 } from "../../src/server/fillArea.ts";
 import { modelSupport } from "../../src/server/modelSupport.ts";
+import type { Pixels } from "../../src/server/pixels.ts";
 
 // A filling model's own limits, from the shipped file.
 const limits = modelSupport("gemini-nano-banana-3").fill ?? { shortest: 0, pixels: 0, ratio: 0 };

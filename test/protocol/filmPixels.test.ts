@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_FILM, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import {
   applyFilm,
-  applyFilmTiles,
   createFilmSource,
   drawFilmPixels,
   drawsFilm,
+  drawTile,
+  FILM_TILE,
   type FilmFrame,
   filmReach,
-  prepareFilm,
 } from "../../src/protocol/filmPixels.ts";
 
 const allOff: LayerFilm = {
@@ -85,7 +85,7 @@ describe("Film pixels", () => {
     it("down to the last bit of each value before it is rounded", () => {
       const { width, height } = whole;
       const values = [picture, opaque].map((draw) => {
-        const pass = prepareFilm(createFilmSource(draw(width, height), width, height), { ...DEFAULT_FILM, format: 35 });
+        const pass = createFilmSource(draw(width, height), width, height)({ ...DEFAULT_FILM, format: 35 });
         const target = new Float64Array(width * height * 4);
         drawFilmPixels(pass, target as unknown as Uint8ClampedArray);
         return digest(target);
@@ -117,20 +117,20 @@ describe("Film pixels", () => {
 
   it("keeps the grain and both light maps through a size drag, and replaces only the map that changed", () => {
     const source = createFilmSource(picture(66, 73), 66, 73);
-    const initial = prepareFilm(source, DEFAULT_FILM);
-    const dragged = prepareFilm(source, { ...DEFAULT_FILM, size: 2.3, roughness: 52, chroma: 11, grain: 60 });
+    const initial = source(DEFAULT_FILM);
+    const dragged = source({ ...DEFAULT_FILM, size: 2.3, roughness: 52, chroma: 11, grain: 60 });
     expect(dragged.noise).toBe(initial.noise);
     expect(dragged.halo).toBe(initial.halo);
     expect(dragged.glow).toBe(initial.glow);
-    const next = prepareFilm(source, { ...DEFAULT_FILM, seed: 0 });
+    const next = source({ ...DEFAULT_FILM, seed: 0 });
     expect(next.noise).not.toBe(initial.noise);
     expect(next.halo).toBe(initial.halo);
     expect(next.glow).toBe(initial.glow);
-    const changed = prepareFilm(source, { ...DEFAULT_FILM, seed: 0, threshold: 90 });
+    const changed = source({ ...DEFAULT_FILM, seed: 0, threshold: 90 });
     expect(changed.noise).toBe(next.noise);
     expect(changed.halo).not.toBe(next.halo);
     expect(changed.glow).toBe(next.glow);
-    const small = prepareFilm(source, { ...DEFAULT_FILM, format: 8 });
+    const small = source({ ...DEFAULT_FILM, format: 8 });
     expect(small.size).toBeCloseTo(initial.size * 3.5);
     expect(small.amp).toBeGreaterThan(initial.amp);
   });
@@ -176,28 +176,24 @@ describe("Film pixels", () => {
     expect(dark.every((v, i) => v === bright[i])).toBe(true);
   });
 
-  it("matches a full pass at tile boundaries, with light and diffusion reading past the edges", async () => {
+  it("matches a full pass at tile boundaries, with light and diffusion reading past the edges", () => {
     const width = 509,
       height = 421;
     const input = picture(width, height);
-    const out = new Uint8Array(input.length);
+    const out = input.slice();
     const film = { ...DEFAULT_FILM, format: 16 as const };
     const frame = { x: 137, y: 201, width: 4536, height: 4213 };
-    let yielded = 0;
-    await applyFilmTiles(
-      input,
-      width,
-      height,
-      film,
-      frame,
-      async () => {
-        ++yielded;
-      },
-      out,
-    );
+    const pass = createFilmSource(input, width, height, frame)(film);
+    // Each target holds a few of the picture's rows, as a band's does.
+    for (let first = 0; first < height; first += 100) {
+      const rows = Math.min(100, height - first);
+      const target = new Uint8ClampedArray(out.buffer, first * width * 4, rows * width * 4);
+      for (let x = 0; x < width; x += FILM_TILE) {
+        drawTile(pass, target, x, first, Math.min(FILM_TILE, width - x), rows, first);
+      }
+    }
     const expected = input.slice();
     applyFilm(expected, width, height, film, frame);
-    expect(yielded).toBeGreaterThan(0);
     expect(out.every((v, i) => v === expected[i])).toBe(true);
     const at = { x: 271, y: 95, width: 98, height: 198 };
     const pad = filmReach({ ...film, radius: 5, bloomRadius: 8 });

@@ -6,213 +6,185 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
+//
+// A canvas is drawn in parts (stackDrawing.ts), so a step that reads the
+// pixels around its own says how far in `effectNeeds`, or a seam shows where
+// two parts meet.
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
+import { rotatePoint } from "../protocol/canvasTransform.ts";
 import { filmReach } from "../protocol/filmPixels.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
-import { recolorFor } from "../protocol/recolor.ts";
-import { drawFilm } from "./filmThreads.ts";
+import { type Recoloring, recolorFor } from "../protocol/recolor.ts";
+import {
+  clip,
+  cut,
+  even,
+  grow,
+  handBack,
+  type Margins,
+  type Pixels,
+  type Placed,
+  type Rect,
+  rectOf,
+  SLICE,
+  sizeOf,
+  union,
+} from "./pixels.ts";
+import { rotatePixels, type Turn, type Turned } from "./rotateLayer.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
-/** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
-export interface Pixels {
-  width: number;
-  height: number;
-  data: Uint8Array;
-}
-
-/** Pixels drawn with their top left corner at `x`, `y`, changed by each of
- * `changes` in turn before their effects. */
-export interface PixelLayer {
-  kind?: "image";
-  pixels: Pixels;
-  x: number;
-  y: number;
+/** How a picture is drawn over what lies beneath it. `changes` apply in turn,
+ * then the mask hides part of the result, then the effects are drawn, except
+ * for a blur, which comes before the mask. */
+interface Look<Change> {
   opacity: number;
   blend?: BlendMode;
-  changes?: readonly ColorChange[];
-  /** The whole box for Film and vignette: the pixels may be cut
-   * to the part a canvas shows. Absent, the pixels are all of it. */
-  frame?: Rect;
-  mask?: Coverage;
+  changes?: readonly Change[];
+  mask?: PixelMask;
   effects?: Effects;
 }
 
-/** How much of a layer its mask shows over the box at `x`, `y`: 255 all of
- * it, 0 none. Past the box it shows none. */
-export interface Coverage {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  values: Uint8Array;
+/** Pixels drawn with their top left corner at `x`, `y`. With `turned` they are
+ * turned first, and their mask and effects follow the turned picture; one with
+ * changes of its own is a `TurnedLayer`. */
+export interface PixelLayer<Change = ColorChange> extends Placed, Look<Change> {
+  kind?: "image";
+  turned?: Turned;
+  /** The whole box for Film and vignette: the pixels may be cut
+   * to the part a canvas shows. Absent, the pixels are all of it. */
+  frame?: Rect;
+}
+
+/** A layer turned with its look, which is drawn first in `box`, unturned. */
+export interface TurnedLayer {
+  kind: "turned";
+  layer: PixelLayer;
+  box: Rect;
+  turned: Turned;
+  opacity: number;
+  blend?: BlendMode;
 }
 
 /** Layers drawn as one picture first when `isolated`, which a group with
  * changes, a mask or effects always is; otherwise each over what lies beneath the
  * group. */
-export interface PixelGroup {
+export interface PixelGroup extends Look<ColorChange> {
   kind: "group";
   isolated: boolean;
-  opacity: number;
-  blend?: BlendMode;
-  changes?: readonly ColorChange[];
-  mask?: Coverage;
-  effects?: Effects;
   layers: readonly PixelNode[];
 }
 
 /** What lies beneath it, up to its nearest isolated group, changed, then
  * drawn over it as a layer of those pixels would be. */
-export interface PixelAdjustment {
+export interface PixelAdjustment<Change = ColorChange> {
   kind: "adjustment";
-  change: ColorChange;
+  change: Change;
   opacity: number;
   blend?: BlendMode;
-  mask?: Coverage;
+  mask?: PixelMask;
 }
 
-export type PixelNode = PixelLayer | PixelGroup | PixelAdjustment;
+export type PixelNode = PixelLayer | TurnedLayer | PixelGroup | PixelAdjustment;
 
-interface Surface extends Pixels {
+/** What a part of a canvas is drawn from. A Film needs the light of all that
+ * lies beneath it, and a turned look its whole layer, so neither is here. Each
+ * group is isolated. */
+export type PartNode = PixelLayer<Recoloring> | PartGroup | PixelAdjustment<Recoloring>;
+export interface PartGroup extends Look<Recoloring> {
+  kind: "group";
+  layers: readonly PartNode[];
+}
+
+export interface Surface extends Pixels {
   /** Where its top left corner sits in the canvas. */
   left: number;
   top: number;
 }
 
-/** A box in canvas pixels, its right and bottom edges excluded. */
-export interface Rect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
+export const placedSurface = (surface: Surface): Placed => ({ pixels: surface, x: surface.left, y: surface.top });
 
-/** The layers, top first, drawn over transparency at `width` × `height`. */
-export async function composite(width: number, height: number, layers: readonly PixelNode[]): Promise<Uint8Array> {
-  const surface = { width, height, left: 0, top: 0, data: new Uint8Array(width * height * 4) };
-  await paint(surface, layers, surfaceRect(surface));
-  return surface.data;
-}
-
-// The math runs on the server's one thread, so a large canvas hands it back
-// between slices of about this many pixels, and every other request still
-// answers while it draws.
-const SLICE = 1 << 20;
-const handBack = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-const passesThrough = (group: PixelGroup) => !group.isolated && !group.effects && !group.changes && !group.mask;
-
-// Film clamps light at a photo's edge. Preserve the clear area around
-// cropped group content so a white edge inside the canvas doesn't act
-// like a full strip of light. Pass-through adjustments read this surface too.
-function backdropMargin(group: PixelGroup): number {
-  let margin = 0;
-  for (const change of group.changes ?? []) if ("film" in change) margin = Math.max(margin, filmReach(change.film));
-  for (const node of group.layers) {
-    if (node.kind === "adjustment" && "film" in node.change) margin = Math.max(margin, filmReach(node.change.film));
-    if (node.kind === "group" && passesThrough(node)) margin = Math.max(margin, backdropMargin(node));
-  }
-  return margin;
-}
-
-async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rect): Promise<void> {
+/** The layers, top first, drawn over what the surface holds. `canvas` frames
+ * what an adjustment and a group change. */
+export async function paint(surface: Surface, layers: readonly PartNode[], canvas: Rect): Promise<void> {
+  const within = rectOf(placedSurface(surface));
   for (const node of layers.toReversed()) {
-    if (node.opacity <= 0) continue;
     if (node.kind === "adjustment") {
-      await adjust(surface, node, canvas);
-      continue;
-    }
-    if (node.kind !== "group") {
-      const changed = node.changes ? await withChanges(node, node.changes, node.frame ?? rectOf(node)) : node;
-      const drawn = await withMaskAndEffects(changed, node, surfaceRect(surface));
-      if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
-      continue;
-    }
-    if (passesThrough(node)) {
-      await paint(surface, node.layers, canvas);
-      continue;
-    }
-    const within = readByLayer(surfaceRect(surface), node.effects, node.changes);
-    const bounds = clip(boundsOf(node.layers), within);
-    if (!bounds) continue;
-    const margin = backdropMargin(node);
-    const reach = margin ? union(clip(grow(bounds, even(margin)), canvas), bounds) : bounds;
-    const width = reach.right - reach.left;
-    const height = reach.bottom - reach.top;
-    const own = { width, height, left: reach.left, top: reach.top, data: new Uint8Array(width * height * 4) };
-    await paint(own, node.layers, canvas);
-    const painted = { pixels: own, x: own.left, y: own.top };
-    const placed = node.changes ? await withChanges(painted, node.changes, canvas) : painted;
-    const drawn = await withMaskAndEffects(placed, node, surfaceRect(surface));
-    if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
+      const { change, ...look } = node;
+      await layOver(surface, placedSurface(surface), { ...look, changes: [change] }, canvas);
+    } else if (node.kind === "group") {
+      const { kind: _, layers: inner, ...look } = node;
+      const box = clip(boundsOf(inner), readByLayer(within, look.effects));
+      if (!box) continue;
+      const { width, height } = sizeOf(box);
+      const own = { width, height, left: box.left, top: box.top, data: new Uint8Array(width * height * 4) };
+      await paint(own, inner, canvas);
+      await drawOver(surface, { ...placedSurface(own), ...look, frame: canvas });
+    } else await drawOver(surface, node);
   }
 }
 
-function surfaceRect(surface: Surface): Rect {
-  return {
-    left: surface.left,
-    top: surface.top,
-    right: surface.left + surface.width,
-    bottom: surface.top + surface.height,
-  };
+// Effects need arrays of their own. The rest of a look is worked out a row at
+// a time on the way to the surface.
+async function drawOver(surface: Surface, layer: PixelLayer<Recoloring>): Promise<void> {
+  const within = rectOf(placedSurface(surface));
+  const { opacity, blend, mask, changes, effects, frame } = layer;
+  const placed = effects ? await drawnLayer(layer, within) : await turnedLayer(layer, within);
+  if (placed) await layOver(surface, placed, effects ? { opacity, blend } : { opacity, blend, mask, changes }, frame);
 }
 
-function boundsOf(layers: readonly PixelNode[]): Rect | undefined {
+const turnedLayer = async (layer: PixelLayer<Recoloring>, within: Rect): Promise<Placed | undefined> =>
+  layer.turned ? rotatePixels(layer, layer.turned, within) : layer;
+
+/** The part of a layer in `within` with its changes, mask and effects, which
+ * its opacity and blending come after. */
+export async function drawnLayer(layer: PixelLayer<Recoloring>, within: Rect): Promise<Placed | undefined> {
+  const { changes, mask, effects } = layer;
+  const reads = readByLayer(within, effects);
+  const placed = await turnedLayer(layer, reads);
+  const part = placed && (changes || mask) ? cut(placed, reads) : placed;
+  if (!part) return undefined;
+  if (changes) await recolor(part, changes, layer.frame ?? rectOf(layer));
+  if (!mask) return effects ? await withEffects(part, effects, within) : part;
+  const { blur, ...outer } = effects ?? {};
+  const around = Object.keys(outer).length > 0;
+  const read = around ? grow(within, effectNeeds(outer)) : within;
+  const blurred = blur ? await withEffects(part, { blur }, read) : part;
+  if (!blurred) return undefined;
+  const { width, height, data } = blurred.pixels;
+  const shown = await maskCoverage(mask, rectOf(blurred));
+  for (let row = 0; row < height; row++) hide(data, row * width * 4, shown, row * width, width);
+  return around ? await withEffects(blurred, outer, within) : blurred;
+}
+
+/** The box a layer is drawn in with its mask and effects, where `within` shows
+ * it. */
+export function lookBox({ mask, effects, ...layer }: PixelLayer, within: Rect): Rect | undefined {
+  const own = ownBox(layer);
+  if (!effects) return own;
+  if (!mask) return clip(grow(own, effectReach(effects)), within);
+  const { blur, ...outer } = effects;
+  const around = Object.keys(outer).length > 0;
+  const read = around ? grow(within, effectNeeds(outer)) : within;
+  const blurred = blur ? clip(grow(own, effectReach({ blur })), read) : own;
+  return around && blurred ? clip(grow(blurred, effectReach(outer)), within) : blurred;
+}
+
+/** The box the layers draw in. */
+export function boundsOf(layers: readonly (PixelNode | PartNode)[]): Rect | undefined {
   let bounds: Rect | undefined;
   for (const node of layers) {
     if (node.kind === "adjustment") continue;
-    const own = node.kind === "group" ? boundsOf(node.layers) : rectOf(node);
-    const rect = own && node.effects ? grow(own, effectReach(node.effects)) : own;
+    const own = node.kind === "group" ? boundsOf(node.layers) : ownBox(node);
+    const rect = own && "effects" in node && node.effects ? grow(own, effectReach(node.effects)) : own;
     if (rect) bounds = union(bounds, rect);
   }
   return bounds;
 }
 
-function rectOf(placed: Placed): Rect {
-  return {
-    left: placed.x,
-    top: placed.y,
-    right: placed.x + placed.pixels.width,
-    bottom: placed.y + placed.pixels.height,
-  };
-}
-
-function union(a: Rect | undefined, b: Rect): Rect {
-  if (!a) return b;
-  return {
-    left: Math.min(a.left, b.left),
-    top: Math.min(a.top, b.top),
-    right: Math.max(a.right, b.right),
-    bottom: Math.max(a.bottom, b.bottom),
-  };
-}
-
-/** How far past a box each way. */
-export interface Margins {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-export function grow(rect: Rect, by: Margins): Rect {
-  return {
-    left: rect.left - by.left,
-    top: rect.top - by.top,
-    right: rect.right + by.right,
-    bottom: rect.bottom + by.bottom,
-  };
-}
-
-export function clip(rect: Rect | undefined, within: Rect): Rect | undefined {
-  if (!rect) return undefined;
-  const left = Math.max(rect.left, within.left);
-  const top = Math.max(rect.top, within.top);
-  const right = Math.min(rect.right, within.right);
-  const bottom = Math.min(rect.bottom, within.bottom);
-  return right > left && bottom > top ? { left, top, right, bottom } : undefined;
-}
+// The box a layer's pixels are drawn in, its effects aside.
+const ownBox = (layer: PixelLayer<unknown> | TurnedLayer): Rect =>
+  layer.kind === "turned" ? layer.turned.area : (layer.turned?.area ?? rectOf(layer));
 
 type Separable = (backdrop: number, source: number) => number;
 
@@ -336,33 +308,21 @@ function setLum(r: number, g: number, b: number, l: number, out: Float64Array): 
   out[2] = cb;
 }
 
-// `pixels`, its top left corner at canvas `x`, `y`, over the surface: each
-// pixel blended with what is beneath it, as much as the backdrop shows,
+/** Lays `count` pixels of `src`, from the byte `from`, over those of `dst` at
+ * the byte `to`. */
+type LayRow = (dst: Uint8Array, to: number, src: Uint8Array, from: number, count: number) => void;
+
+// Each pixel blended with what is beneath it, as much as the backdrop shows,
 // then laid source-over it at `opacity`. `plus-lighter` adds instead.
-async function blendOnto(
-  surface: Surface,
-  pixels: Pixels,
-  x: number,
-  y: number,
-  opacity: number,
-  blend: BlendMode,
-): Promise<void> {
-  const reach = clip({ left: x, top: y, right: x + pixels.width, bottom: y + pixels.height }, surfaceRect(surface));
-  if (!reach) return;
+function rowLayer(opacity: number, blend: BlendMode): LayRow {
   const table = tableOf(blend);
   const mixedOf = table?.mixed;
   const opaqueOf = table?.opaque;
   const add = blend === "plus-lighter";
   const normal = blend === "normal";
-  const dst = surface.data;
-  const src = pixels.data;
   const whole = new Float64Array(3);
-  const rows = Math.max(1, Math.floor(SLICE / (reach.right - reach.left)));
-  for (let row = reach.top; row < reach.bottom; row++) {
-    if (row > reach.top && (row - reach.top) % rows === 0) await handBack();
-    let from = ((row - y) * pixels.width + (reach.left - x)) * 4;
-    let to = ((row - surface.top) * surface.width + (reach.left - surface.left)) * 4;
-    for (let column = reach.left; column < reach.right; column++, from += 4, to += 4) {
+  return (dst, start, src, first, count) => {
+    for (let to = start, from = first; to < start + count * 4; to += 4, from += 4) {
       const as = UNIT[src[from + 3]] * opacity;
       if (as === 0) continue;
       const ab = UNIT[dst[to + 3]];
@@ -374,11 +334,12 @@ async function blendOnto(
         dst[to + 3] = Math.round(ao * 255);
         continue;
       }
-      if (as === 1 && normal) {
+      // Over nothing, every mode shows the source alone.
+      if (ab === 0 || (as === 1 && normal)) {
         dst[to] = src[from];
         dst[to + 1] = src[from + 1];
         dst[to + 2] = src[from + 2];
-        dst[to + 3] = 255;
+        dst[to + 3] = Math.round(as * 255);
         continue;
       }
       if (as === 1 && ab === 1 && opaqueOf) {
@@ -412,64 +373,102 @@ async function blendOnto(
       }
       dst[to + 3] = Math.round(ao * 255);
     }
-  }
+  };
 }
 
-// The surface's pixels changed, their coverage kept, drawn over it in the
-// adjustment's mode at its opacity: what lies beneath a part the surface
-// leaves clear stays clear.
-async function adjust(surface: Surface, node: PixelAdjustment, canvas: Rect): Promise<void> {
-  const below = { pixels: surface, x: surface.left, y: surface.top };
-  const changed = await withChanges(below, [node.change], canvas);
-  const { pixels, x, y } = node.mask ? withMask(changed, node.mask) : changed;
-  await blendOnto(surface, pixels, x, y, node.opacity, node.blend ?? "normal");
-}
-
-/** A layer's pixels blurred, then its mask, then its other effects, which
- * follow what the mask leaves: the part in `within`. */
-export async function withMaskAndEffects(
-  layer: Placed,
-  { mask, effects }: { mask?: Coverage; effects?: Effects },
-  within: Rect,
-): Promise<Placed | undefined> {
-  if (!mask) return effects ? await withEffects(layer, effects, within) : layer;
-  const { blur, ...outer } = effects ?? {};
-  const around = Object.keys(outer).length > 0;
-  const read = around ? grow(within, effectNeeds(outer)) : within;
-  const blurred = blur ? await withEffects(layer, { blur }, read) : layer;
-  if (!blurred) return undefined;
-  const masked = withMask(blurred, mask);
-  return around ? await withEffects(masked, outer, within) : masked;
-}
-
-function withMask(layer: Placed, mask: Coverage): Placed {
-  const { width, height, data: from } = layer.pixels;
-  const data = new Uint8Array(from.length);
-  const { x: left, y: top } = mask;
-  const reach = clip(rectOf(layer), { left, top, right: left + mask.width, bottom: top + mask.height });
-  if (!reach) return { ...layer, pixels: { width, height, data } };
-  for (let y = reach.top; y < reach.bottom; y++) {
-    let at = ((y - layer.y) * width + (reach.left - layer.x)) * 4;
-    let shown = (y - top) * mask.width + (reach.left - left);
-    for (let x = reach.left; x < reach.right; x++, at += 4, shown++) {
-      const alpha = Math.round((from[at + 3] * mask.values[shown]) / 255);
-      if (alpha === 0) continue;
-      data[at] = from[at];
-      data[at + 1] = from[at + 1];
-      data[at + 2] = from[at + 2];
-      data[at + 3] = alpha;
+/** A picture laid over the surface a row at a time, each row changed and
+ * masked on the way. The picture can be the surface itself: what lies beneath
+ * a part it leaves clear then stays clear. */
+export async function layOver(
+  surface: Surface,
+  picture: Placed,
+  { opacity, blend = "normal", changes = [], mask }: Look<Recoloring>,
+  frame: Rect = rectOf(picture),
+): Promise<void> {
+  const reach = clip(rectOf(picture), rectOf(placedSurface(surface)));
+  if (!reach) return;
+  const { pixels, x, y } = picture;
+  const { width } = sizeOf(reach);
+  const recolors = changes.map((change) => recolorFor(change, reach, frame));
+  const shown = mask && (await maskCoverage(mask, reach));
+  const lay = rowLayer(opacity, blend);
+  const line = recolors.length || shown ? new Uint8Array(width * 4) : undefined;
+  const rows = Math.max(1, Math.floor(SLICE / width));
+  for (let row = reach.top; row < reach.bottom; row++) {
+    const down = row - reach.top;
+    if (down > 0 && down % rows === 0) await handBack();
+    const from = ((row - y) * pixels.width + (reach.left - x)) * 4;
+    const to = ((row - surface.top) * surface.width + (reach.left - surface.left)) * 4;
+    if (!line) {
+      lay(surface.data, to, pixels.data, from, width);
+      continue;
     }
+    line.set(pixels.data.subarray(from, from + width * 4));
+    for (const recolor of recolors) recolor(line, 0, down);
+    if (shown) hide(line, 0, shown, down * width, width);
+    lay(surface.data, to, line, 0, width);
   }
-  return { ...layer, pixels: { width, height, data } };
+}
+
+/** Changes a picture's colors in place. */
+export async function recolor(picture: Placed, changes: readonly Recoloring[], frame: Rect): Promise<void> {
+  const { width, height, data } = picture.pixels;
+  const recolors = changes.map((change) => recolorFor(change, rectOf(picture), frame));
+  for (let row = 0; row < height; row++) {
+    if (row > 0 && (row * width) % SLICE < width) await handBack();
+    for (const recolor of recolors) recolor(data, row * width * 4, row);
+  }
+}
+
+// ---- Masks ----
+
+/** What hides part of a layer: the luminance of a picture with its corner at
+ * `x`, `y`, running on past its edges. Without a picture it is all black. */
+export interface PixelMask {
+  picture?: Pixels;
+  x: number;
+  y: number;
+  blur: number;
+  opacity: number;
+  /** Absent, each pixel of the picture covers the canvas pixel it lies on. */
+  place?: MaskPlace;
+}
+
+/** A mask's box on the canvas, whose picture is drawn at the size `drawn`
+ * there. With `turn` the mask covers a layer as it is before that turn. */
+export interface MaskPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  drawn: { width: number; height: number };
+  turn?: Turn;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+// Where in the picture a point of the area the mask covers lies.
+function pointIn({ x, y, width, height, rotation, drawn, turn }: MaskPlace): (px: number, py: number) => Point {
+  const center = { x: x + width / 2, y: y + height / 2 };
+  const { x: dx, y: dy } = turn?.offset ?? { x: 0, y: 0 };
+  return (px, py) => {
+    const placed = turn ? rotatePoint({ x: px, y: py }, turn.center, turn.angle) : { x: px, y: py };
+    const point = rotatePoint({ x: placed.x + dx, y: placed.y + dy }, center, -rotation);
+    return { x: x + ((point.x - x) * drawn.width) / width, y: y + ((point.y - y) * drawn.height) / height };
+  };
 }
 
 /** Where a mask is read to cover `area`: in the unturned box, past its edges
  * too. */
-export function maskReads(mask: { blur: number; turned?: (x: number, y: number) => Point }, area: Rect): Rect {
-  const read = grow(area, even(blurReach(mask.blur)));
-  if (!mask.turned) return read;
-  const { turned } = mask;
-  const corners = [read.left, read.right].flatMap((x) => [read.top, read.bottom].map((y) => turned(x, y)));
+export function maskReads({ blur, place }: Pick<PixelMask, "blur" | "place">, area: Rect): Rect {
+  const read = grow(area, even(blurReach(blur)));
+  if (!place) return read;
+  const point = pointIn(place);
+  const corners = [read.left, read.right].flatMap((x) => [read.top, read.bottom].map((y) => point(x, y)));
   const [xs, ys] = [corners.map(({ x }) => x), corners.map(({ y }) => y)];
   // A pixel is read between its middle and those of the ones around it.
   return {
@@ -480,102 +479,62 @@ export function maskReads(mask: { blur: number; turned?: (x: number, y: number) 
   };
 }
 
-/** What a mask of `picture`, drawn at its box's size with its corner at `x`,
- * `y`, shows over `area`. `turned` gives where in the unturned box a point of
- * the canvas lies. */
-export async function maskCoverage(
-  picture: Pixels | undefined,
-  mask: { x: number; y: number; blur: number; opacity: number; turned?: (x: number, y: number) => Point },
-  area: Rect,
-): Promise<Coverage> {
-  const width = area.right - area.left;
-  const height = area.bottom - area.top;
-  const place = { x: area.left, y: area.top, width, height };
-  const rest = 1 - mask.opacity;
-  if (!picture) return { ...place, values: new Uint8Array(width * height).fill(byte(rest)) };
-  const spread = blurReach(mask.blur);
+/** How much of each pixel of `area` a mask shows, row by row: 255 all of it,
+ * 0 none. */
+export async function maskCoverage({ picture, x, y, blur, opacity, place }: PixelMask, area: Rect) {
+  const { width, height } = sizeOf(area);
+  const rest = 1 - opacity;
+  if (!picture) return new Uint8Array(width * height).fill(byte(rest));
+  const spread = blurReach(blur);
   const read = grow(area, even(spread));
   const across = read.right - read.left;
   const plane = new Float32Array(across * (read.bottom - read.top));
-  const light = luminance(picture);
-  const last = { x: picture.width - 1, y: picture.height - 1 };
+  const { width: stride, data } = picture;
+  const last = { x: stride - 1, y: picture.height - 1 };
   const held = (value: number, end: number) => Math.min(end, Math.max(0, value));
-  let at = 0;
-  for (let y = read.top; y < read.bottom; y++) {
-    if (y > read.top && at % SLICE < across) await handBack();
-    const row = held(y - mask.y, last.y) * picture.width;
-    for (let x = read.left; x < read.right; x++, at++) {
-      if (!mask.turned) {
-        plane[at] = light[row + held(x - mask.x, last.x)];
+  const point = place && pointIn(place);
+  for (let row = read.top, at = 0; row < read.bottom; row++) {
+    if (row > read.top && at % SLICE < across) await handBack();
+    const line = held(row - y, last.y) * stride;
+    for (let column = read.left; column < read.right; column++, at++) {
+      if (!point) {
+        plane[at] = luminance(data, line + held(column - x, last.x));
         continue;
       }
-      const point = mask.turned(x + 0.5, y + 0.5);
-      const u = held(point.x - mask.x - 0.5, last.x);
-      const v = held(point.y - mask.y - 0.5, last.y);
+      const lies = point(column + 0.5, row + 0.5);
+      const u = held(lies.x - x - 0.5, last.x);
+      const v = held(lies.y - y - 0.5, last.y);
       const [left, top] = [Math.floor(u), Math.floor(v)];
-      const [right, bottom] = [Math.min(last.x, left + 1), Math.min(last.y, top + 1) * picture.width];
-      const above = lerp(light[top * picture.width + left], light[top * picture.width + right], u - left);
-      plane[at] = lerp(above, lerp(light[bottom + left], light[bottom + right], u - left), v - top);
+      const [right, upper, lower] = [Math.min(last.x, left + 1), top * stride, Math.min(last.y, top + 1) * stride];
+      const above = lerp(luminance(data, upper + left), luminance(data, upper + right), u - left);
+      const below = lerp(luminance(data, lower + left), luminance(data, lower + right), u - left);
+      plane[at] = lerp(above, below, v - top);
     }
   }
-  if (mask.blur > 0) await soften(plane, across, read.bottom - read.top, mask.blur);
+  if (blur > 0) await soften(plane, across, read.bottom - read.top, blur);
   const values = new Uint8Array(width * height);
-  for (let y = 0, to = 0; y < height; y++) {
-    let from = (y + spread) * across + spread;
-    for (let x = 0; x < width; x++) values[to++] = byte((Math.round(plane[from++]) / 255) * mask.opacity + rest);
-  }
-  return { ...place, values };
-}
-
-interface Point {
-  x: number;
-  y: number;
-}
-
-// Each pixel's luminance in sRGB as SVG weighs it, times its alpha.
-function luminance({ data }: Pixels): Uint8Array {
-  const light = new Uint8Array(data.length / 4);
-  for (let i = 0, at = 0; i < light.length; i++, at += 4) {
-    const level = 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
-    light[i] = Math.round((level * data[at + 3]) / 255);
-  }
-  return light;
-}
-
-/** Process adjacent color mappings together. Film needs its neighbors'
- * completed colors at its place in the sequence, and a separate target
- * so each tile sees the same inputs. The frame anchors grain through crops. */
-export async function withChanges(layer: Placed, changes: readonly ColorChange[], frame: Rect): Promise<Placed> {
-  const { width, height } = layer.pixels;
-  const rect = rectOf(layer);
-  let data = layer.pixels.data;
-  for (let i = 0; i < changes.length; ) {
-    const change = changes[i++];
-    if ("film" in change) {
-      const crop = {
-        x: layer.x - frame.left,
-        y: layer.y - frame.top,
-        width: frame.right - frame.left,
-        height: frame.bottom - frame.top,
-      };
-      data = await drawFilm(data, width, height, change.film, crop, handBack);
-      continue;
-    }
-    const recolors = [recolorFor(change, rect, frame)];
-    while (i < changes.length) {
-      const next = changes[i];
-      if ("film" in next) break;
-      recolors.push(recolorFor(next, rect, frame));
-      i++;
-    }
-    if (data === layer.pixels.data) data = new Uint8Array(data);
-    for (let at = 0; at < data.length; at += 4) {
-      if (at > 0 && at % (SLICE * 4) === 0) await handBack();
-      if (data[at + 3] === 0) continue;
-      for (const recolor of recolors) recolor(data, data, at);
+  for (let row = 0, to = 0; row < height; row++) {
+    let from = (row + spread) * across + spread;
+    for (let column = 0; column < width; column++) {
+      values[to++] = byte((Math.round(plane[from++]) / 255) * opacity + rest);
     }
   }
-  return { ...layer, pixels: { width, height, data } };
+  return values;
+}
+
+// A pixel's luminance in sRGB as SVG weighs it, times its alpha.
+function luminance(data: Uint8Array, pixel: number): number {
+  const at = pixel * 4;
+  const level = 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
+  return Math.round((level * data[at + 3]) / 255);
+}
+
+// Holds the alpha of `count` pixels from the byte `at` to what a mask shows.
+function hide(data: Uint8Array, at: number, shown: Uint8Array, from: number, count: number): void {
+  for (let i = 0; i < count; i++) {
+    const alpha = at + i * 4 + 3;
+    data[alpha] = Math.round((data[alpha] * shown[from + i]) / 255);
+  }
 }
 
 const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
@@ -583,14 +542,6 @@ const lerp = (from: number, to: number, share: number) => from + (to - from) * s
 
 // ---- Effects, as a browser draws the filters the file derives ----
 
-/** Pixels with their top left corner at `x`, `y`. */
-export interface Placed {
-  pixels: Pixels;
-  x: number;
-  y: number;
-}
-
-const even = (n: number): Margins => ({ left: n, top: n, right: n, bottom: n });
 const shift = (rect: Rect, x: number, y: number): Rect => ({
   left: rect.left + x,
   top: rect.top + y,
@@ -838,7 +789,7 @@ async function mixInto(pixels: Pixels, layer: Placed, blur: NonNullable<Effects[
   for (let i = 0; i < own.length; i++) under[i * 4 + 3] = keep && own[i] ? 255 : own[i];
   if (keep || blend !== "normal") {
     const surface = { width, height, left: span.left, top: span.top, data: under };
-    await blendOnto(surface, pixels, span.left, span.top, opacity, blend);
+    await layOver(surface, { pixels, x: span.left, y: span.top }, { opacity, blend });
     data.set(under);
     if (keep) for (let i = 0; i < own.length; i++) data[i * 4 + 3] = own[i];
     return;

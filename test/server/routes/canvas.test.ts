@@ -1,7 +1,7 @@
 import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CanvasFileResponse,
   CanvasImagesResponse,
@@ -16,7 +16,9 @@ import type {
 } from "../../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
+import { installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
+import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
 import { revisionOf } from "../../../src/server/spaceFiles.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
 import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts";
@@ -352,6 +354,22 @@ describe("a canvas's flattened image", () => {
     }
     await put(file, content.replace('data-width="4"', 'data-width="5"'));
     expect((await app.request(`${url}&layer=1`)).status).toBe(409);
+  });
+
+  it("is drawn ahead of others for the editor and a gallery, and in its turn for an export", async () => {
+    const processor = createSharpImageProcessor();
+    const flatten = vi.fn(processor.flatten);
+    installImageProcessor({ ...processor, flatten });
+    onTestFinished(() => installImageProcessor(processor));
+    const queries = { "": true, "&copy=tile": true, "&layer=0": true, "&as=png": false, "&as=jpeg&quality=80": false };
+    for (const [i, [query, onScreen]] of Object.entries(queries).entries()) {
+      const file = `poster-${i}.canvas.html`;
+      const layers = [{ kind: "solid", name: "Sky", color: "#8090a0", opacity: 1 } as const];
+      await put(file, newCanvasHtml({ width: 4, height: 4, layers }, file));
+      expect((await app.request(`/api/canvas/picture?path=${file}${query}`)).status, query).toBe(200);
+      expect(flatten.mock.lastCall?.[1], query).toEqual({ onScreen });
+    }
+    expect(flatten).toHaveBeenCalledTimes(5);
   });
 
   it("refuses what isn't a canvas, and says why one can't be drawn", async () => {
