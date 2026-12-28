@@ -237,6 +237,7 @@ import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { downloadFile } from "../../lib/download.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
+import { drawsHtml } from "../../lib/elementCanvas.ts";
 import type { ImageDrag } from "../../lib/entryDrag.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { afterFilm, createFilmStage, filmCover } from "../../lib/filmStage.ts";
@@ -247,7 +248,9 @@ import { bindFrameStats, type StatsSwitch } from "../../lib/frameStats.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { isRestyled, keepsLook, lastText, lookAt, lookFrom, readLast } from "../../lib/lastLook.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../lib/linkMenus.ts";
-import { type BackdropDraw, createLutStage, drawsHtml, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
+import { adjustedDrawing, elementDrawing, type LayerDrawing, pictureDrawing } from "../../lib/liveDrawing.ts";
+import { copyLiveMask, isLiveMask, type LiveMask, type LiveTint, startLiveMask } from "../../lib/liveMask.ts";
+import { type BackdropDraw, createLutStage, drawsLutFiles, samplePixels } from "../../lib/lutStage.ts";
 import { followBox } from "../../lib/maskFollow.ts";
 import {
   flatMask,
@@ -1136,6 +1139,9 @@ export function createCanvasPane(
   const sizes = new Map<string, Size>();
   // The image a stroke is changing, and the file name it goes by meanwhile.
   let stroking: { src: string; image: PaintedImage } | undefined;
+  // The mask a stroke is painting, drawn live over its layer; from the stroke's
+  // end till the layer's own drawing has the mask it made, named by `src`.
+  let liveMask: { live: LiveMask; at: LayerPath; src?: string } | undefined;
   let repairPreview:
     | {
         base: readonly CanvasLayer[];
@@ -1503,6 +1509,7 @@ export function createCanvasPane(
     fill.moved();
     changeSaid.redraw();
     reading.moved();
+    liveMask?.live.moved();
     window.clearTimeout(settling);
     compareLine.place();
   }
@@ -1814,6 +1821,89 @@ export function createCanvasPane(
     content.setAttribute("style", styles.inner);
     const frame = frames.get(item);
     if (frame) frameVignettes(item, layer, frame, side);
+  }
+
+  // The layer at `at` with its mask drawn live; undefined for one that only
+  // the mask's pictures can draw here.
+  function liveMaskOf(at: LayerPath, layer: CanvasLayer, pixels: PlacedMask): LiveMask | undefined {
+    const item = stageItems.get(pathKey(at));
+    const { mask } = layer;
+    const drawing = item && mask && liveDrawingOf(at, layer, item);
+    if (!drawing) return undefined;
+    const reach = readPast(at);
+    const failed = () => {
+      if (liveMask?.live === live) dropLiveMask();
+    };
+    const live = startLiveMask({ item, box, stage, mask, placed: pixels, drawing, reach, tint: liveTint(), failed });
+    return live;
+  }
+
+  function liveDrawingOf(at: LayerPath, layer: CanvasLayer, item: HTMLElement): LayerDrawing | undefined {
+    const canvas = canvasSize();
+    const adjusted = item.querySelector<HTMLCanvasElement>(":scope > canvas[data-backdrop]");
+    if (adjusted) return adjustedDrawing(adjusted, canvas);
+    const size = isImage(layer) && sizeOf(layer);
+    if (size) {
+      const { x, y } = placed(layer);
+      const { rotation = 0 } = layer;
+      const box = { x, y, ...size, rotation, offset: offsetOf(layer, size) };
+      const picture = pictureDrawing(contentOf(item), box);
+      if (picture) return picture;
+    }
+    if (!drawsHtml()) return undefined;
+    const root = layer.kind === "adjustment" ? adjustedBeneath(at, layer, item) : unmaskedCopy(item);
+    return root && elementDrawing(root, canvas, viewport);
+  }
+
+  // How far past a pixel the effects of the layer at `at`, and those of the
+  // groups it is in, read what its mask lets through.
+  function readPast(at: LayerPath): number {
+    const read = at.map((_, depth) => {
+      const layer = layerAtPath(layers, at.slice(0, depth + 1));
+      if (!format || !layer || !takesEffects(layer)) return 0;
+      return format.effectsRead(depth === at.length - 1 ? { ...layer, blur: undefined } : layer);
+    });
+    return read.reduce((sum, each) => sum + each, 0);
+  }
+
+  // What a layer's mask hides part of, by itself on a copy of the stage.
+  function unmaskedCopy(item: HTMLElement): HTMLElement {
+    const { width, height } = canvasSize();
+    const copy = copyDrawn(item, copyAsDrawn);
+    const content = contentOf(copy);
+    if (content !== copy) content.parentElement?.style.setProperty("mask", "none");
+    for (const name of ["filter", "opacity", "mix-blend-mode", "mask"]) copy.style.removeProperty(name);
+    return stageCopy([copy], width, height);
+  }
+
+  // What an adjustment makes of all it lies on. The filter is on an element
+  // that ends where the canvas does, as what it filters on the stage does.
+  function adjustedBeneath(at: LayerPath, layer: CanvasLayer, item: HTMLElement): HTMLElement | undefined {
+    const { backdropFilter } = item.style;
+    if (!format || !backdropFilter) return undefined;
+    const { width, height } = canvasSize();
+    const stacks = format.stackPositions(layers);
+    const root = el("div");
+    const filtered = el("div");
+    for (const { style } of [root, filtered]) Object.assign(style, { width: `${width}px`, height: `${height}px` });
+    Object.assign(filtered.style, { position: "relative", overflow: "hidden", filter: backdropFilter });
+    filtered.append(copyBeneath(scopeOf(at), stacks, stacks.get(layer) ?? 1, width, height, edited, copyAsDrawn));
+    root.append(filtered);
+    return root;
+  }
+
+  function dropLiveMask(): void {
+    liveMask?.live.remove();
+    liveMask = undefined;
+  }
+
+  // The stage's new element for its layer, which goes on showing the stroke.
+  function followLiveMask(tree: readonly CanvasLayer[]): void {
+    if (!liveMask) return;
+    const { live, at, src } = liveMask;
+    const item = stageItems.get(pathKey(at));
+    if (item && (src === undefined || layerAtPath(tree, at)?.mask?.src === src)) live.follow(item);
+    else dropLiveMask();
   }
 
   // The masks of an edit shown in place, the layer at `at` as `preview` has
@@ -2174,6 +2264,7 @@ export function createCanvasPane(
     const drawing = items(tree, []);
     maskStage(tree, side);
     side.box.replaceChildren(...drawing);
+    if (side === edited) followLiveMask(tree);
     side.text.prune(side.items);
     side.lut.draw(drawsHtml() ? backdropDraws(tree, stacks, width, height, side) : []);
     side.film.finish();
@@ -2613,8 +2704,30 @@ export function createCanvasPane(
   // window is open and in no file.
   let tinting = false;
 
+  // What it tints, in canvas pixels, while it shows.
+  let tinted: (TurnedBox & { rotation: number }) | undefined;
+
+  function liveTint(): LiveTint | undefined {
+    if (!tinted) return undefined;
+    const { x, y, width, height, rotation } = tinted;
+    return {
+      element: tint.element,
+      color: getComputedStyle(tint.element).getPropertyValue("--canvas-mask-tint"),
+      fill(context) {
+        const { width: across, height: down } = canvasSize();
+        context.beginPath();
+        context.rect(0, 0, across, down);
+        context.clip();
+        context.translate(x + width / 2, y + height / 2);
+        context.rotate((rotation * Math.PI) / 180);
+        context.fillRect(-width / 2, -height / 2, width, height);
+      },
+    };
+  }
+
   // `rect` is where the layer is drawn, before its turn.
   function showTint(layer: CanvasLayer | undefined, rect: DOMRect | undefined): void {
+    tinted = undefined;
     const mask = tinting && layer ? shownMask(layer) : undefined;
     const area = reach ?? { x: 0, y: 0, ...canvasSize() };
     const box = layer && takesEffects(layer) ? rect : area;
@@ -2626,11 +2739,8 @@ export function createCanvasPane(
     const drawn = drawMask(mask, maskPicture(mask), area, 0);
     holdMasks("tint", [{ owner: "tint", mask: drawn }]);
     const { x, y, width, height } = box;
-    tint.show({
-      id: drawn.id,
-      area,
-      box: { x, y, width, height, rotation: isPlaced(layer) ? (layer.rotation ?? 0) : 0 },
-    });
+    tinted = { x, y, width, height, rotation: isPlaced(layer) ? (layer.rotation ?? 0) : 0 };
+    tint.show({ id: drawn.id, area, box: tinted });
   }
 
   // The box whose percents a gradient's line is kept in: the canvas, or a
@@ -3539,15 +3649,22 @@ export function createCanvasPane(
     return { ...mask, src, x, y, width, height, rotation };
   };
 
-  // Gives the layer at `at` a mask with these pixels, made from `before`.
-  function setMask(at: LayerPath, layer: CanvasLayer, made: PlacedMask, before?: PaintedImage): void {
+  // Gives the layer at `at` a mask with these pixels, made from `before`. One
+  // drawn live as `live` stays till the layer's own drawing has it.
+  function setMask(at: LayerPath, layer: CanvasLayer, made: PlacedMask, before?: PaintedImage, live?: LiveMask): void {
     const folder = ownFolder();
     if (folder === undefined) return;
     const src = `${folder}/${deps.painted.add(made.image, before)}`;
+    if (live) liveMask = { live, at, src };
     const was = layer.mask?.src;
     commit(replaceAt(layers, at, { ...layer, mask: maskWith(layer.mask, made, src) }));
     // Its file goes with this save: one that comes back is a new one.
     if (was !== undefined && deps.painted.of(was)) delete images[was];
+    if (!live) return;
+    void Promise.all(masks.arrivals()).then(() => {
+      // Not while the next stroke goes on in it.
+      if (liveMask?.live === live && liveMask.src === src) dropLiveMask();
+    });
   }
 
   // Redraws the picked mask by `edit`, once its picture is read. `done` hears
@@ -3643,6 +3760,7 @@ export function createCanvasPane(
     let base: PlacedMask | undefined;
     let place = NEW_PAINT;
     let drawn = false;
+    let shown: LiveMask | undefined;
 
     const begin = (from: PlacedMask): BrushStroke => {
       base = from;
@@ -3667,23 +3785,51 @@ export function createCanvasPane(
       move: (stroke, { radius, ...point }) => stroke.move({ ...place.toBrush(point), radius }),
       drawn(stroke, box) {
         if (path !== opened || !base) return;
-        stroking = { src: live, image: stroke.live };
-        if (drawn) masks.repaint(stroke.live, box);
-        else startDrawing(replaceAt(layers, at, { ...layer, mask: maskWith(mask, base, live) }), at);
-        drawn = true;
+        const { live: image } = stroke;
+        if (!drawn) {
+          drawn = true;
+          // The stroke before may still wait for its mask's pictures: its
+          // drawing goes on, and nothing older shows between the two.
+          const before = liveMask;
+          if (before && before.src === mask.src && samePath(before.at, at)) shown = before.live;
+          else {
+            dropLiveMask();
+            shown = liveMaskOf(at, layer, { image, box: base.box });
+          }
+          if (shown) {
+            liveMask = { live: shown, at };
+            startDrawing(staged, at);
+          }
+        }
+        if (shown && liveMask?.live === shown) {
+          shown.paint(image, box);
+          return;
+        }
+        shown = undefined;
+        if (stroking) {
+          masks.repaint(image, box);
+          return;
+        }
+        stroking = { src: live, image };
+        startDrawing(replaceAt(layers, at, { ...layer, mask: maskWith(mask, base, live) }), at);
       },
       end(stroke, keep) {
         dropDrawn = undefined;
         const made = keep ? stroke?.end() : undefined;
         const current = dragging ? endDrag(opened) : opened === path;
         stroking = undefined;
-        if (!current) return;
-        const now = layerAtPath(layers, at);
-        if (made && base && now && canEditLayer(at) && sameLayer(now, layer)) {
-          setMask(at, now, { image: made, box: base.box }, base.image);
+        if (!current) {
+          dropLiveMask();
           return;
         }
-        if (drawn) drawStage();
+        const now = layerAtPath(layers, at);
+        if (made && base && now && canEditLayer(at) && sameLayer(now, layer)) {
+          // One that failed since the last step is gone from the stage.
+          setMask(at, now, { image: made, box: base.box }, base.image, liveMask?.live === shown ? shown : undefined);
+          return;
+        }
+        dropLiveMask();
+        if (drawn && !shown) drawStage();
         if (!stroke && keep) group.announce(unread);
       },
     });
@@ -6912,6 +7058,15 @@ export function createCanvasPane(
     path: LayerPath;
   }
 
+  function scopeOf(at: LayerPath): Scope {
+    for (let depth = at.length - 1; depth > 0; depth--) {
+      const path = at.slice(0, depth);
+      const group = layerAtPath(layers, path);
+      if (group?.kind === "group" && format?.isIsolated(group)) return { layers: group.layers, path };
+    }
+    return { layers, path: [] };
+  }
+
   // The histogram samples the input, excluding Levels itself. A layer's
   // own input includes earlier looks but precedes its effects and blend.
   function levelsInput({ at, index }: LookTarget, width: number, height: number): HTMLElement | undefined {
@@ -6919,15 +7074,7 @@ export function createCanvasPane(
     if (!format || !layer) return;
     if (layer.kind === "adjustment") {
       const stacks = format.stackPositions(layers);
-      let scope: Scope = { layers, path: [] };
-      for (let depth = at.length - 1; depth > 0; depth--) {
-        const path = at.slice(0, depth);
-        const group = layerAtPath(layers, path);
-        if (group?.kind !== "group" || !format.isIsolated(group)) continue;
-        scope = { layers: group.layers, path };
-        break;
-      }
-      return copyBeneath(scope, stacks, stacks.get(layer) ?? 1, width, height);
+      return copyBeneath(scopeOf(at), stacks, stacks.get(layer) ?? 1, width, height);
     }
     const item = stageItems.get(pathKey(at));
     if (!item || !takesEffects(layer)) return;
@@ -7079,6 +7226,7 @@ export function createCanvasPane(
     width: number,
     height: number,
     side = edited,
+    picture: (canvas: HTMLCanvasElement) => HTMLElement = copyToFill,
   ): HTMLElement {
     const copies = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
       list.flatMap((layer, index) => {
@@ -7093,7 +7241,10 @@ export function createCanvasPane(
           group.firstElementChild?.append(...inner);
           return [group];
         }
-        return (stacks.get(layer) ?? 1) < below ? [copyDrawn(item, copyToFill)] : [];
+        if ((stacks.get(layer) ?? 1) >= below) return [];
+        // One whose mask a stroke paints is drawn in the element after its own.
+        const live = item.nextElementSibling;
+        return (live && isLiveMask(live) ? [item, live] : [item]).map((each) => copyDrawn(each, picture));
       });
     return stageCopy(copies(scope.layers, scope.path), width, height, side);
   }
@@ -7104,6 +7255,15 @@ export function createCanvasPane(
     const copy = el("canvas", canvas.className);
     copy.dataset.copyOf = canvas.dataset.backdrop;
     return copy;
+  }
+
+  // The same, holding what the one on the stage does.
+  function copyAsDrawn(canvas: HTMLCanvasElement): HTMLCanvasElement {
+    const bitmap = el("canvas", canvas.className);
+    bitmap.width = canvas.width;
+    bitmap.height = canvas.height;
+    if (canvas.width && canvas.height) bitmap.getContext("2d")?.drawImage(canvas, 0, 0);
+    return bitmap;
   }
 
   // An element of the stage copied, with `picture` in place of each canvas an
@@ -7126,23 +7286,18 @@ export function createCanvasPane(
     const { width, height } = canvasSize();
     if (!format || !width || !height) return;
     // The navigator and the scopes sample what is on the stage.
-    const drawn = (canvas: HTMLCanvasElement) => {
-      const bitmap = el("canvas", canvas.className);
-      bitmap.width = canvas.width;
-      bitmap.height = canvas.height;
-      if (canvas.width && canvas.height) bitmap.getContext("2d")?.drawImage(canvas, 0, 0);
-      return bitmap;
-    };
-    const items = Array.from(box.children, (item) => copyDrawn(item, drawn));
-    const root = stageCopy(items, width, height);
+    const items = Array.from(box.children, (item) => copyDrawn(item, copyAsDrawn));
+    const root = stageCopy(items, width, height, edited, true);
     return { root, area: reach ?? { x: 0, y: 0, width, height } };
   }
 
-  function stageCopy(items: HTMLElement[], width: number, height: number, side = edited): HTMLElement {
+  // `small` says it is read no larger than a navigator.
+  function stageCopy(items: HTMLElement[], width: number, height: number, side = edited, small = false): HTMLElement {
     const root = el("ol");
     root.dataset.role = "layers";
     root.setAttribute("style", `width: ${width}px; height: ${height}px; filter: opacity(1)`);
     root.append(...items);
+    copyLiveMask(root, small);
     const svg = side.filters.firstElementChild;
     if (svg) root.append(svg.cloneNode(true));
     const masked = masks.copyFor(root);
@@ -8827,6 +8982,7 @@ export function createCanvasPane(
       selected = maskPicked = undefined;
       renaming = undefined;
       dropOriginal();
+      dropLiveMask();
       edited.pictures.clear();
       edited.paintings = [];
       basis = undefined;

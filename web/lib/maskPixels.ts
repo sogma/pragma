@@ -41,7 +41,7 @@ const BLACK = flat(0);
 const shared = (tile: Uint32Array): Uint32Array => {
   const [first] = tile;
   const same = first === WHITE[0] ? WHITE : first === BLACK[0] ? BLACK : undefined;
-  return same && tile.every((pixel) => pixel === first) ? same : tile;
+  return same && isFlat(tile) ? same : tile;
 };
 // Tiles of greys that are neither, known so from an earlier look: a stroke
 // starts from all of its mask's, and changes few.
@@ -63,8 +63,20 @@ export function shownBy(pixel: number): number {
   return Math.round((bright * (pixel >>> 24)) / 255);
 }
 
-const isGrey = (pixel: number) =>
-  pixel >>> 24 === 255 && (pixel & 255) === ((pixel >>> 8) & 255) && (pixel & 255) === ((pixel >>> 16) & 255);
+const isGrey = (pixel: number) => pixel === grey(pixel & 255);
+
+// Loops, not `every`: a photo's worth of pixels goes through at each first
+// press on a mask, which a call for each of them would hold up.
+function allGrey(tile: Uint32Array): boolean {
+  for (let i = 0; i < TILE_PIXELS; i++) if (!isGrey(tile[i])) return false;
+  return true;
+}
+
+function isFlat(tile: Uint32Array): boolean {
+  const [first] = tile;
+  for (let i = 1; i < TILE_PIXELS; i++) if (tile[i] !== first) return false;
+  return true;
+}
 
 /** `image` as a mask's: each pixel the grey of what it shows. */
 export function maskPixels({ frame, tiles }: PaintedImage): PaintedImage {
@@ -77,7 +89,7 @@ export function maskPixels({ frame, tiles }: PaintedImage): PaintedImage {
       next.set(key, held);
       return;
     }
-    if (held && whole && held.every(isGrey)) {
+    if (held && whole && allGrey(held)) {
       const tile = shared(held);
       greys.add(tile);
       next.set(key, tile);

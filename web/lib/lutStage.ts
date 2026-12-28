@@ -4,29 +4,15 @@
 // on another reads that one's pixels instead.
 
 import type { Lut } from "../../src/protocol/lutFile.ts";
+import { drawsHtml, type ElementDrawing, elementCanvas, holdElement, type PaintedCanvas } from "./elementCanvas.ts";
+import { hasLiveMask, inLiveMask } from "./liveMask.ts";
 import { createLutRenderer, type LutRenderer } from "./videoLut.ts";
 
 // Each paint reads the bitmap back to the GPU, so one past this many pixels
 // is drawn coarser instead.
 const MAX_PIXELS = 3840 * 2160;
 
-interface ElementDrawing extends CanvasRenderingContext2D {
-  drawElementImage(element: Element, x: number, y: number, width: number, height: number): void;
-}
-
-interface PaintedCanvas extends HTMLCanvasElement {
-  requestPaint(): void;
-}
-
 let gpu: boolean | undefined;
-
-export function drawsHtml(): boolean {
-  return (
-    typeof CanvasRenderingContext2D === "function" &&
-    "drawElementImage" in CanvasRenderingContext2D.prototype &&
-    "requestPaint" in HTMLCanvasElement.prototype
-  );
-}
 
 /** Whether this browser draws HTML in a canvas and a LUT on the GPU, which
  * a LUT file's look on the stage needs. */
@@ -94,33 +80,6 @@ export interface LutStage {
 }
 
 let serial = 0;
-
-// A copy draws only the SVG masks and gradients and, behind a backdrop filter,
-// the filters inside it, and an id the page holds twice names the first: each
-// copy's take ids of their own, and what names them follows. A style set
-// through the DOM is written back by the browser in double quotes, so either
-// quote, or none, names one.
-function ownIds(root: Element): void {
-  const renamed = new Map<string, string>();
-  for (const each of root.querySelectorAll("filter[id], mask[id], linearGradient[id], radialGradient[id]")) {
-    const id = `${each.id}-${++serial}`;
-    renamed.set(each.id, id);
-    each.id = id;
-  }
-  if (!renamed.size) return;
-  for (const name of ["style", "filter", "fill", "mask"]) {
-    for (const element of root.querySelectorAll(`[${name}*='url(']`)) {
-      const value = element.getAttribute(name) ?? "";
-      element.setAttribute(
-        name,
-        value.replace(/url\((['"]?)#([^'")]+)\1\)/g, (whole, _quote: string, id: string) => {
-          const next = renamed.get(id);
-          return next ? `url('#${next}')` : whole;
-        }),
-      );
-    }
-  }
-}
 
 /** LUT looks on the stage `box`, drawn at `scale()` bitmap pixels to a
  * canvas pixel. */
@@ -225,16 +184,12 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   }
 
   function mount(canvas: PaintedCanvas, root: HTMLElement): void {
-    root.setAttribute("drawable", "");
-    root.inert = true;
     // The browser moves and sizes images to whole screen pixels, which at a
     // display scale such as 150% are parts of a canvas pixel: layers would sit
     // beside where the flattened image has them. At one screen pixel to a
     // canvas pixel there is nothing to round.
     root.style.setProperty("zoom", String(1 / (window.devicePixelRatio || 1)));
-    ownIds(root);
-    canvas.replaceChildren(root);
-    canvas.requestPaint();
+    holdElement(canvas, root);
   }
 
   function fill(canvas: PaintedCanvas, draw: BackdropDraw): void {
@@ -252,17 +207,8 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
     mount(canvas, root);
   }
 
-  function drawable(): PaintedCanvas {
-    const canvas = document.createElement("canvas") as PaintedCanvas;
-    canvas.setAttribute("aria-hidden", "true");
-    // The attribute that lets a canvas draw its HTML has had each name.
-    canvas.setAttribute("content", "drawable");
-    canvas.setAttribute("layoutsubtree", "");
-    return canvas;
-  }
-
   function made(draw: BackdropDraw): PaintedCanvas {
-    const canvas = drawable();
+    const canvas = elementCanvas();
     canvas.className = "lut" in draw ? "canvas-lut" : "canvas-film-layer";
     canvas.dataset.backdrop = draw.key;
     canvas.addEventListener("paint", () => asked(draw.key));
@@ -285,7 +231,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
 
   function sampler(onSample: OnSample): StageSampler | undefined {
     if (!drawsHtml()) return;
-    const element = drawable();
+    const element = elementCanvas();
     const contextOf = () => element.getContext("2d") as ElementDrawing | null;
     let full = { width: 0, height: 0 };
     element.addEventListener("paint", () => {
@@ -341,6 +287,7 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   function fillAll(resize: boolean): void {
     let redraw = !resize || !!frame || changed(observer.takeRecords());
     cancelFrame();
+    all = false;
     for (const draw of draws) {
       const canvas = canvases.get(draw.key);
       if (!canvas) continue;
@@ -352,15 +299,28 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
 
   // A layer dragged, scaled or typed in changes its element in place, so
   // every copy is made again on the next frame. Changes to the copies
-  // themselves are this stage's own.
+  // themselves are this stage's own. A step of a stroke on a mask changes only
+  // the copies that hold the drawing of it, those above its layer.
+  let all = false;
   const observer = new MutationObserver((records) => {
-    if (frame || !changed(records)) return;
+    all ||= changed(records);
+    if (frame || !(all || records.some(({ target }) => isStep(target)))) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      fillAll(false);
+      if (all) fillAll(false);
+      else fillSteps();
     });
   });
-  const changed = (records: MutationRecord[]) => records.some((record) => !insideCopy(record.target));
+  function fillSteps(): void {
+    for (const draw of draws) {
+      const canvas = canvases.get(draw.key);
+      if (canvas && hasLiveMask(canvas)) fill(canvas, draw);
+    }
+    observer.takeRecords();
+  }
+  const isStep = (node: Node) => inLiveMask(node) && !insideCopy(node);
+  const changed = (records: MutationRecord[]) =>
+    records.some(({ target }) => !insideCopy(target) && !inLiveMask(target));
   const insideCopy = (node: Node) =>
     (node instanceof Element ? node : node.parentElement)?.closest("canvas[data-backdrop]") !== null;
 

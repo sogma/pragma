@@ -2003,9 +2003,9 @@ function boxCorner(layer: CanvasLayer, canvas: Size): { x: number; y: number } |
   return { x, y };
 }
 
-// At most how far past a pixel a layer's shown effects read what it draws: a
-// browser's blur reaches just under three deviations.
-function effectsRead(layer: LayerEffects): number {
+/** At most how far past a pixel a layer's shown effects read what it draws: a
+ * browser's blur reaches just under three deviations. */
+export function effectsRead(layer: LayerEffects): number {
   const { blur, innerGlow, stroke, outerGlow, shadow } = shownEffects(layer) ?? {};
   const blurred = (blur?.radius ?? 0) + (innerGlow?.size ?? 0) + (outerGlow?.size ?? 0) + (shadow?.blur ?? 0);
   return 3 * blurred + (stroke?.width ?? 0) + (shadow?.distance ?? 0);

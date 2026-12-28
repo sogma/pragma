@@ -12,6 +12,7 @@ import {
 import type { LayerMask } from "../../../../src/protocol/canvasMask.ts";
 import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
+import type { LiveMask, LiveMaskOptions } from "../../../../web/lib/liveMask.ts";
 import type { PaintedImage } from "../../../../web/lib/paint.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
@@ -34,6 +35,13 @@ vi.mock("../../../../web/lib/panZoom.ts", () => ({
     destroy: vi.fn(),
   }),
 }));
+
+// jsdom has no 2D context to draw a mask live with: a test says what one does.
+const liveMasks = vi.hoisted(() => ({ start: undefined as ((options: LiveMaskOptions) => LiveMask) | undefined }));
+vi.mock("../../../../web/lib/liveMask.ts", async (original) => {
+  const actual = await original<typeof import("../../../../web/lib/liveMask.ts")>();
+  return { ...actual, startLiveMask: (options: LiveMaskOptions) => liveMasks.start?.(options) };
+});
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -441,5 +449,118 @@ describe("a mask's controls", () => {
     pane.pickTool("eraser");
     drag([50, 50]);
     expect(announce).toHaveBeenLastCalledWith("The mask of “sky” couldn't be read.");
+  });
+});
+
+describe("a mask drawn live", () => {
+  const point = (type: string, [clientX, clientY]: readonly [number, number]) =>
+    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX, clientY });
+
+  async function live() {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(SIZE.width);
+    const started: (LiveMask & { options: LiveMaskOptions })[] = [];
+    liveMasks.start = (options) => {
+      started.push({ options, paint: vi.fn(), follow: vi.fn(), moved: vi.fn(), remove: vi.fn() });
+      return started[started.length - 1];
+    };
+    onTestFinished(() => {
+      liveMasks.start = undefined;
+    });
+    const all = await setup([image("sky")]);
+    all.menuOf(all.row("sky"));
+    all.contextMenu.pick("Add Mask");
+    // The pictures of the masks held now, there at last.
+    async function arrive() {
+      for (const picture of all.pane.element.querySelectorAll("image")) picture.dispatchEvent(new Event("load"));
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    }
+    await arrive();
+    const press = (at: [number, number]) => all.stage.dispatchEvent(point("pointerdown", at));
+    // A stroke draws once a frame.
+    async function move(at: [number, number]) {
+      window.dispatchEvent(point("pointermove", at));
+      await new Promise(requestAnimationFrame);
+    }
+    const release = (at: [number, number]) => window.dispatchEvent(point("pointerup", at));
+    return { ...all, started, arrive, press, move, release };
+  }
+
+  it("shows each step of a stroke, and stays till the layer's own drawing has the mask it made", async () => {
+    const { started, press, move, release, arrive, item, shows } = await live();
+    press([50, 50]);
+    await move([80, 50]);
+    expect(started).toHaveLength(1);
+    const [{ options, paint, remove, follow }] = started;
+    expect(options.item).toBe(item());
+    expect(vi.mocked(paint).mock.calls.length).toBeGreaterThan(1);
+    release([80, 50]);
+    expect(shows(80, 50)).toBe(0);
+    expect(follow).toHaveBeenLastCalledWith(item());
+    expect(remove).not.toHaveBeenCalled();
+    await arrive();
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("goes on with a stroke that starts before then, and gives way to the last one's mask alone", async () => {
+    const { started, press, move, release, arrive, drag, shows } = await live();
+    drag([50, 50], [80, 50]);
+    press([50, 90]);
+    await move([80, 90]);
+    expect(started).toHaveLength(1);
+    const [{ remove, paint }] = started;
+    const painted = vi.mocked(paint).mock.calls.length;
+    await arrive();
+    expect(remove).not.toHaveBeenCalled();
+    await move([100, 90]);
+    expect(vi.mocked(paint).mock.calls.length).toBeGreaterThan(painted);
+    release([100, 90]);
+    expect(remove).not.toHaveBeenCalled();
+    await arrive();
+    expect(remove).toHaveBeenCalledOnce();
+    expect([shows(80, 50), shows(100, 90)]).toEqual([0, 0]);
+  });
+
+  it("goes with an Undo, and with a stroke that Escape ends", async () => {
+    const { started, press, move, drag, edit, pane, shows } = await live();
+    drag([50, 50], [80, 50]);
+    edit("undo");
+    expect(started[0].remove).toHaveBeenCalledOnce();
+    press([50, 50]);
+    await move([80, 50]);
+    pane.dismissTransient?.();
+    expect(started).toHaveLength(2);
+    expect(started[1].remove).toHaveBeenCalledOnce();
+    expect(shows(50, 50)).toBe(255);
+  });
+
+  it("stays gone when it fails after a stroke's last step", async () => {
+    const { started, press, release, shows, deps } = await live();
+    // One press covers all there is, so the release draws no step of its own.
+    const { eraser } = deps.brushes;
+    eraser.set({ ...eraser.get(), size: 2000 });
+    press([50, 50]);
+    const [{ options, follow, remove }] = started;
+    options.failed();
+    const followed = vi.mocked(follow).mock.calls.length;
+    release([50, 50]);
+    expect(vi.mocked(follow).mock.calls).toHaveLength(followed);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(shows(50, 50)).toBe(0);
+  });
+
+  it("leaves the stroke to the mask's own pictures where it can't be drawn after all", async () => {
+    const { started, press, move, release, shows } = await live();
+    press([50, 50]);
+    await move([60, 50]);
+    const [{ options, paint, remove }] = started;
+    options.failed();
+    expect(remove).toHaveBeenCalledOnce();
+    const painted = vi.mocked(paint).mock.calls.length;
+    await move([80, 50]);
+    release([80, 50]);
+    expect(vi.mocked(paint).mock.calls).toHaveLength(painted);
+    expect(started).toHaveLength(1);
+    expect([shows(50, 50), shows(80, 50)]).toEqual([0, 0]);
   });
 });

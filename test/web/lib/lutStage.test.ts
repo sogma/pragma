@@ -104,6 +104,46 @@ it("lays a copy out at one screen pixel to a canvas pixel at any display scale",
   stage.dispose();
 });
 
+it("at a step of a stroke on a mask redraws what lies over its layer alone, and all at any other change", async () => {
+  undo = drawingBrowser(true);
+  const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+  const box = document.body.appendChild(document.createElement("ol"));
+  const stage = createLutStage(box, () => 1);
+  const live = document.createElement("li");
+  live.className = "canvas-live-mask-box";
+  const drawing = live.appendChild(document.createElement("canvas"));
+  const copied: string[] = [];
+  const roots: HTMLElement[] = [];
+  const film = (key: string, holds: boolean) => ({
+    ...{ key, width: 100, height: 80, scale: () => 1, paint: vi.fn() },
+    item: box.appendChild(document.createElement("li")),
+    beneath() {
+      copied.push(key);
+      const root = document.createElement("ol");
+      if (holds) root.append(live.cloneNode(true));
+      roots.push(root);
+      return root;
+    },
+  });
+  stage.draw([film("under", false), film("over", true)]);
+  box.append(live);
+  const settled = async () => {
+    await new Promise<number>(requestAnimationFrame);
+    await new Promise<number>(requestAnimationFrame);
+    return copied.splice(0);
+  };
+  await settled();
+  drawing.dataset.drawn = "1";
+  expect(await settled()).toEqual(["over"]);
+  drawing.dataset.drawn = "2";
+  box.dataset.masks = "1";
+  expect(await settled()).toEqual(["under", "over"]);
+  // Its own item may be hidden while the stroke is drawn beside it.
+  expect(roots.map(({ style }) => style.visibility)).toEqual(roots.map(() => "visible"));
+  stage.dispose();
+  box.remove();
+});
+
 // A browser that draws HTML in a canvas, each canvas told in words: a picture
 // by its name, an adjustment by its name around all it read. A write to a
 // canvas in another's copy has the browser ask for that one again.

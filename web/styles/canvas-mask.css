@@ -41,6 +41,42 @@
   fill: var(--canvas-mask-tint);
 }
 
+/* A mask as a stroke paints it (web/lib/liveMask.ts), over the layer's own
+   drawing and over the tint. */
+.canvas-live-mask,
+.canvas-live-mask-box {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.canvas-live-mask {
+  max-width: none;
+  transform-origin: 0 0;
+}
+
+.canvas-live-mask-box {
+  width: 100%;
+  height: 100%;
+}
+
+/* A copy of a layer for the browser to draw in a <canvas>, which it does for
+   none that takes no part in the page. */
+.canvas-live-element {
+  position: absolute;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.canvas-live-tint {
+  opacity: 0.5;
+}
+
+.canvas-mask-tint:has(+ .canvas-live-tint) {
+  visibility: hidden;
+}
+
 /* A mask moved apart from its layer is dragged by its own box, clear or not.
    The outline around it takes the press. */
 .canvas-selection.moves-mask {

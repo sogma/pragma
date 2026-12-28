@@ -2480,6 +2480,162 @@ test("draws masks alike in the editor, from disk and as its PNG, on every kind o
   expect(far(await fromDisk(page, file, points), cells.length - 2), "the file from disk").toEqual([]);
 });
 
+test("shows a stroke on a mask as it is painted, on every kind of layer, and the same once it ends", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  await page.addInitScript(() => {
+    const hard = { size: 16, hardness: 100, opacity: 100, pressure: true };
+    localStorage.setItem("pragma:canvas-eraser", JSON.stringify(hard));
+  });
+  const canvasPath = `${folder}/strokes.canvas.html`;
+  // Taller than wide, or the strip of tools lies over the last cells.
+  const [side, columns, lines] = [40, 3, 4];
+  const corner = (cell: number) => ({ x: (cell % columns) * side, y: Math.floor(cell / columns) * side });
+  await put(root, `${folder}/white.png`, await solid("#ffffff", side, side));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", side, side));
+  await put(
+    root,
+    `${folder}/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  const [GREEN, CYAN]: Rgb[] = [
+    [0, 255, 0],
+    [0, 255, 255],
+  ];
+  const masked = (cell: number, fields: object = {}) => ({
+    ...{ name: `Masked ${cell}`, ...corner(cell), opacity: 1 },
+    mask: { src: "white.png", ...corner(cell), width: side, height: side, ...fields },
+  });
+  const red = (cell: number, fields: object = {}) =>
+    ({ name: `Red ${cell}`, src: "red.png", ...corner(cell), opacity: 1, ...fields }) as CanvasLayer;
+  const square = (cell: number, fields: object = {}) =>
+    ({
+      ...{ kind: "shape", shape: "rectangle", name: "Square", ...corner(cell) },
+      ...{ width: side, height: side, color: "#ff0000", opacity: 1, ...fields },
+    }) as CanvasLayer;
+  const group = (layers: CanvasLayer[], fields: object = {}) =>
+    ({ kind: "group", name: "Group", opacity: 1, isolation: "isolate", layers, ...fields }) as CanvasLayer;
+  const look = (fields: object) => ({ kind: "adjustment", name: "Look", opacity: 1, ...fields }) as CanvasLayer;
+  // What each shows, and what it does where the stroke went.
+  const cells: [name: string, layer: CanvasLayer, shown: Rgb, hidden: Rgb][] = [
+    ["an image", red(0, masked(0)), RED, GREEN],
+    ["a turned image", red(1, { ...masked(1), rotation: 90 }), RED, GREEN],
+    ["an image that multiplies", red(2, { ...masked(2), blend: "multiply" }), [0, 0, 0], GREEN],
+    ["a half-open mask", red(3, masked(3, { opacity: 0.5 })), RED, [128, 128, 0]],
+    ["a shape", square(4, masked(4)), RED, GREEN],
+    ["a group", group([red(5)], masked(5)), RED, GREEN],
+    ["a passed-through group", group([red(6)], { ...masked(6), isolation: "pass-through" }), RED, GREEN],
+    ["an adjustment", group([look({ filter: "invert", amount: 100, ...masked(7) }), red(7)]), CYAN, RED],
+    ["a look", group([look({ filter: "lut", lut: "invert.cube", ...masked(8) }), red(8)]), CYAN, RED],
+    ["an image under a look", group([look({ filter: "lut", lut: "invert.cube" }), red(9, masked(9))]), CYAN, GREEN],
+  ];
+  const size = { width: side * columns, height: side * lines };
+  const layers = [...cells.map(([, layer]) => layer), square(0, { name: "Ground", ...size, color: "#00ff00" })];
+  await put(root, canvasPath, newCanvasHtml({ ...size, layers }, canvasPath));
+  // A place in a cell, as parts of the canvas.
+  const point = (cell: number, across: number, down: number) => {
+    const { x, y } = corner(cell);
+    return [(x + across * side) / size.width, (y + down * side) / size.height] as const;
+  };
+  const points = cells.flatMap((_, cell) => [point(cell, 0.25, 0.5), point(cell, 0.75, 0.5)]);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, points, layers.length);
+  const rows = await canvasPanels(page);
+  const box = page.locator(".editor-canvas .canvas-box");
+  // A look over the layer holds a copy of it.
+  const drawnLive = box.locator(".canvas-live-mask-box:not(canvas *)");
+  let painted = 0;
+  const onStage = async () => sample(await box.screenshot(), points);
+  const far = (seen: readonly Rgb[]) =>
+    cells.flatMap(([name, , shown, hidden], cell) =>
+      [shown, cell < painted ? hidden : shown].flatMap((color, at) => {
+        const drawn = seen[cell * 2 + at];
+        return color.some((channel, n) => Math.abs(channel - drawn[n]) > 3)
+          ? [`${name}, ${at ? "right" : "left"}: ${drawn.join()} for ${color.join()}`]
+          : [];
+      }),
+    );
+  await expect.poll(async () => far(await onStage()), { timeout: 10_000 }).toEqual([]);
+  for (const [cell, [name]] of cells.entries()) {
+    await rows
+      .filter({ hasText: `Masked ${cell}` })
+      .locator(".canvas-layer-mask")
+      .click();
+    await page.locator(".editor-canvas .canvas-stage").focus();
+    await page.keyboard.press("e");
+    const at = await box.boundingBox();
+    if (!at) throw new Error("no canvas box");
+    const [[x, top], [, bottom]] = [point(cell, 0.75, 0.2), point(cell, 0.75, 0.8)];
+    await page.mouse.move(at.x + x * at.width, at.y + top * at.height);
+    await page.mouse.down();
+    await page.mouse.move(at.x + x * at.width, at.y + bottom * at.height, { steps: 6 });
+    painted = cell + 1;
+    await expect(drawnLive, name).toHaveCount(1);
+    await expect.poll(async () => far(await onStage()), `${name}, the button held`).toEqual([]);
+    await page.mouse.up();
+    await expect(drawnLive, name).toHaveCount(0);
+    expect(far(await onStage()), `${name}, the stroke done`).toEqual([]);
+  }
+  await expect.poll(async () => far(await asPng(request, canvasPath, points)), "the PNG").toEqual([]);
+});
+
+test("keeps a layer's stroke off the canvas's edge while its mask is painted, where the layer runs on past it", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  await page.addInitScript(() => {
+    const hard = { size: 16, hardness: 100, opacity: 100, pressure: true };
+    localStorage.setItem("pragma:canvas-eraser", JSON.stringify(hard));
+  });
+  const canvasPath = `${folder}/edge.canvas.html`;
+  await put(root, `${folder}/white.png`, await solid("#ffffff", 40, 40));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 80, 80));
+  const layers: CanvasLayer[] = [
+    {
+      ...{ name: "Sky", src: "red.png", x: -20, y: -20, opacity: 1 },
+      mask: { src: "white.png", x: 0, y: 0, width: 40, height: 40 },
+      stroke: { width: 6, color: "#0000ff", position: "inside" },
+    },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers }, canvasPath));
+  // Each edge of the canvas, then beside the hole the stroke on the mask makes.
+  const points = [
+    [0.05, 0.5],
+    [0.95, 0.5],
+    [0.5, 0.05],
+    [0.5, 0.95],
+    [0.73, 0.5],
+  ] as const;
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, 1), [RED, RED, RED, RED, RED], "the canvas as it opened");
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-mask").click();
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("e");
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const drawn = async () => sample(await box.screenshot(), points);
+  const wanted: Rgb[] = [RED, RED, RED, RED, BLUE];
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.45);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height * 0.55, { steps: 4 });
+  await expect(box.locator(".canvas-live-mask-box")).toHaveCount(1);
+  expectNear(await drawn(), wanted, "the button held");
+  await page.mouse.up();
+  await expect(box.locator(".canvas-live-mask-box")).toHaveCount(0);
+  expectNear(await drawn(), wanted, "the stroke done");
+});
+
 test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({
   page,
   request,

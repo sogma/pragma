@@ -92,7 +92,10 @@ All in `src/protocol/canvasFile.ts`:
 - CSS masks an element after its `filter`. A masked layer's adjustments and
   blur therefore draw in a box inside it, and its other effects on the `<li>`.
   The editor draws the same boxes, with mask pictures of its own
-  (`web/lib/canvasMasks.ts`), since one still loading hides its layer.
+  (`web/lib/canvasMasks.ts`), since one still loading hides its layer. While a
+  stroke paints the mask, `web/lib/liveMask.ts` draws what the mask is on, and
+  must match what the boxes draw. An effect after the mask needs its distance
+  in `effectsRead`, or it shows along the edge of the screen.
 - An SVG filter's id holds every value that changes its result, because
   layers with equal settings share one filter.
 - The flattened image is rounded once, when it is finished. A step passes its
