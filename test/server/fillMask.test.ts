@@ -42,10 +42,10 @@ const AREA = { left: 70, top: 60, right: 290, bottom: 240 };
 const inArea = (x: number, y: number) => x >= AREA.left && x < AREA.right && y >= AREA.top && y < AREA.bottom;
 
 /** The mask for `made` drawn where `sent` was, and how much shows at a place. */
-function maskOf(made: Draw, sent: Draw = ground) {
+function maskOf(made: Draw, sent: Draw = ground, outside: Draw = sent) {
   const covered = new Float32Array(WIDTH * HEIGHT);
   for (let i = 0; i < covered.length; i++) covered[i] = inArea(i % WIDTH, Math.floor(i / WIDTH)) ? 1 : 0;
-  const answer = picture((x, y) => (inArea(x, y) ? made(x, y) : sent(x, y)));
+  const answer = picture((x, y) => (inArea(x, y) ? made(x, y) : outside(x, y)));
   const random = noise(7);
   for (let i = 0; i < covered.length; i++) {
     const rough = covered[i] ? 6 : 3;
@@ -79,6 +79,55 @@ describe("what a fill changed", () => {
     expect(at(AREA.left - 10, 150)).toBe(0);
     const shown = [...(mask ?? [])].reduce((sum, each) => sum + each / 255, 0);
     expect(shown / (Math.PI * 40 ** 2)).toBeCloseTo(1, 1);
+  });
+
+  it("keeps an object across the selection edge but drops a separate change outside", () => {
+    const made = over(ground, disc(75, 150, 16, BLUE), disc(180, 150, 16, BLUE), disc(50, 90, 10, BLUE));
+    const { at } = maskOf(made, ground, made);
+    expect([at(65, 150), at(75, 150), at(180, 150)]).toEqual([255, 255, 255]);
+    expect(at(50, 90)).toBe(0);
+  });
+
+  it("still hides a change outside when none or all of the selection changed", () => {
+    const outside = over(ground, disc(50, 90, 10, BLUE));
+    expect(maskOf(ground, ground, outside).mask?.some((opacity) => opacity > 0)).toBe(false);
+    const { at } = maskOf(() => BLUE, ground, outside);
+    expect([at(50, 90), at(180, 150)]).toEqual([0, 255]);
+  });
+
+  it("keeps a one-pixel line sharp", () => {
+    const line: Draw = (x, y) => (y === 150 && x >= 110 && x < 250 ? BLUE : undefined);
+    const { at } = maskOf(over(ground, line));
+    expect([at(180, 149), at(180, 150), at(180, 151)]).toEqual([0, 255, 0]);
+  });
+
+  it("ignores strands of hair redrawn a pixel over beside an object and its shadow", () => {
+    const hair =
+      (offset: number): Draw =>
+      (x, y) => {
+        if (x < 100 || x >= 150 || y < 90 || y >= 210) return;
+        return (x + offset) % 2 ? [110, 90, 70] : [40, 20, 0];
+      };
+    const shadow: Draw = (x, y) => {
+      if (x < 160 || x >= 230 || y < 165 || y >= 215) return;
+      const [r, g, b] = ground(x, y) as Rgb;
+      return [r - 10, g - 10, b - 10];
+    };
+    const arm: Draw = (x, y) => (y === 150 && x >= 110 && x < 160 ? BLUE : undefined);
+    const made = over(ground, hair(1), shadow, disc(180, 150, 30, BLUE), arm);
+    const { at } = maskOf(made, over(ground, hair(0)));
+    expect([at(180, 150), at(195, 190), at(120, 150)]).toEqual([255, 255, 255]);
+    expect([at(120, 149), at(121, 149)]).toEqual([0, 0]);
+  });
+
+  it("keeps texture added to a plain surface or removed from it even when the mean color stays the same", () => {
+    const plain: Draw = () => [120, 120, 120];
+    const stripes: Draw = (x, y) =>
+      x >= 125 && x < 235 && y >= 90 && y < 210 ? (x % 2 ? [190, 190, 190] : [50, 50, 50]) : undefined;
+    const patterned = over(plain, stripes);
+    for (const { at } of [maskOf(patterned, plain), maskOf(plain, patterned)]) {
+      expect([at(180, 150), at(181, 150), at(100, 150)]).toEqual([255, 255, 0]);
+    }
   });
 
   it("shows a shadow too faint to tell from grain pixel by pixel, but no ripples", () => {

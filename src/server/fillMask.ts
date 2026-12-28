@@ -30,6 +30,14 @@ const AROUND = 48;
 // a far one that finds a shadow too faint to tell from grain.
 const NEAR = 2;
 const FAR = 14;
+// Texture can shift by a few pixels without changing a patch's color.
+const SHIFT = 3;
+const TEXTURE = 12;
+// Require a net shift six times the variation left after discounting
+// noise. A strong shift stands on its own even on very busy ground.
+const CONSISTENCY = 6;
+const STRONG = 48;
+const TRANSITION = 8;
 // The least a difference has to be, in levels of 255, on a picture that came
 // back as it was sent.
 const LEAST = { near: 5, close: 7, far: 3 };
@@ -55,8 +63,8 @@ const SEEN = 0.2;
 const SAMPLES = 400_000;
 const FEW = 500;
 
-/** How much of each pixel shows, 0 to 255; undefined when the whole area
- * changed, or none of it, and the layer needs no mask. */
+/** How much of each pixel shows, 0 to 255. A whole-area or unchanged
+ * answer needs no mask unless it also changed something outside. */
 export function changedPixels(picture: FilledPicture): Uint8Array | undefined {
   const { width, height } = picture.sent;
   const box = boxAround(picture.alpha, width, height);
@@ -71,12 +79,15 @@ export function changedPixels(picture: FilledPicture): Uint8Array | undefined {
     }
   });
   const change = changeIn(picture, box, inside, share);
-  const kept = keptParts(change.wide, inside, box);
-  if (!kept) return undefined;
-  const shown = shownParts(change, kept, box);
-
-  if (allChanged(shown, share, box)) return undefined;
+  const kept = keptParts(change, inside, share, box);
+  const shown = kept && shownParts(change, kept, box);
+  if (!shown || allChanged(shown, share, box)) {
+    // Omitting the mask would also show any stray edits in the fade.
+    const stray = change.wide.some((value, i) => value === 1 && inside[i] && !share[i] && !kept?.[i]);
+    if (!stray) return undefined;
+  }
   const mask = new Uint8Array(width * height);
+  if (!shown) return mask;
   eachRow(box, width, (from, at) => {
     for (let x = 0; x < box.width; x++) mask[from + x] = Math.round(shown[at + x] * 255);
   });
@@ -116,8 +127,7 @@ function eachRow({ left, top, width, height }: Box, across: number, row: (from: 
   for (let y = 0; y < height; y++) row((top + y) * across + left, y * width);
 }
 
-// Each pixel's difference in times what the model's own noise comes to, as
-// far as the averages reach and at the pixel itself.
+// Confidence from 0 to 1 across the neighborhood and at the pixel itself.
 interface Change {
   wide: Float32Array;
   close: Float32Array;
@@ -129,32 +139,30 @@ function changeIn({ sent, made }: FilledPicture, box: Box, inside: Uint8Array, s
   const shift = [0, 1, 2].map(() => new Float32Array(size));
   eachRow(box, sent.width, (from, at) => {
     for (let x = 0; x < box.width; x++) {
+      const pixel = (from + x) * 4;
       let most = 0;
       for (let c = 0; c < 3; c++) {
-        const by = made.data[(from + x) * 4 + c] - sent.data[(from + x) * 4 + c];
+        const by = made.data[pixel + c] - sent.data[pixel + c];
         shift[c][at + x] = by;
         most = Math.max(most, Math.abs(by));
       }
       energy[at + x] = most * most;
     }
   });
-  const inNoise = (difference: Float32Array, least: number, most: number) => {
-    const noise = Math.min(most, noiseOf(difference, inside, share, least));
-    return difference.map((each) => each / noise);
-  };
-  const wide = inNoise(blurred(energy, box, NEAR).map(Math.sqrt), LEAST.near, MOST.near);
+  const wide = blurred(energy, box, NEAR).map(Math.sqrt);
+  const noise = Math.min(MOST.near, noiseOf(wide, inside, share, LEAST.near));
   // A pixel beside a large change is no part of it unless it changed too.
-  const close = inNoise(
-    blurred(energy, box, 1, 1).map((each, i) => Math.min(Math.sqrt(each), 2 * Math.sqrt(energy[i]))),
-    LEAST.close,
-    MOST.close,
-  );
+  const close = blurred(energy, box, 1, 1).map((each, i) => Math.min(Math.sqrt(each), 2 * Math.sqrt(energy[i])));
+  const closeNoise = Math.min(MOST.close, noiseOf(close, inside, share, LEAST.close));
   // The far average leaves out what is a change by itself, which would tint
   // the ground beside it.
-  const plain = wide.map((each) => (each > SURE ? 0 : 1));
+  const plain = wide.map((each) => (each > SURE * noise ? 0 : 1));
   const weight = blurred(plain, box, FAR);
   const far = new Float32Array(size);
+  const drift = new Float32Array(size);
   for (const channel of shift) {
+    const local = blurred(channel, box, TEXTURE, 1);
+    for (let i = 0; i < size; i++) drift[i] = Math.max(drift[i], Math.abs(local[i]));
     const mean = blurred(
       channel.map((each, i) => each * plain[i]),
       box,
@@ -162,12 +170,52 @@ function changeIn({ sent, made }: FilledPicture, box: Box, inside: Uint8Array, s
     );
     for (let i = 0; i < size; i++) if (weight[i] > 0.05) far[i] = Math.max(far[i], Math.abs(mean[i] / weight[i]));
   }
-  const faint = inNoise(far, LEAST.far, MOST.far);
+  const farNoise = Math.min(MOST.far, noiseOf(far, inside, share, LEAST.far));
+  const magnitude = blurred(energy.map(Math.sqrt), box, TEXTURE, 1);
   for (let i = 0; i < size; i++) {
-    wide[i] = Math.max(sureness(wide[i], ROUGH), sureness(faint[i], 1));
-    close[i] = Math.max(sureness(close[i], ROUGH), sureness(faint[i], 1));
+    const faint = sureness(far[i] / farNoise, 1);
+    wide[i] = Math.max(sureness(wide[i] / noise, ROUGH), faint);
+    close[i] = Math.max(sureness(close[i] / closeNoise, ROUGH), faint);
+    // A shifted texture gets lighter and darker in equal measure. A shadow
+    // changes color mostly one way, even where the texture shows through.
+    const mixed = magnitude[i] - drift[i];
+    const threshold = Math.min(STRONG, CONSISTENCY * (mixed - noise));
+    if (drift[i] >= threshold || !inside[i] || !wide[i]) continue;
+    // A color must stand out from both the model noise and the local
+    // texture, or individual strands show through as sharp streaks.
+    const tolerance = Math.max(SURE * closeNoise, threshold);
+    if (energy[i] > tolerance ** 2) {
+      const x = box.left + (i % box.width);
+      const y = box.top + Math.floor(i / box.width);
+      if (!nearby(sent, made, x, y, tolerance) || !nearby(made, sent, x, y, tolerance)) continue;
+    }
+    const strength = Math.max(0, 1 + (drift[i] - threshold) / TRANSITION);
+    wide[i] *= strength;
+    close[i] *= strength;
   }
   return { wide, close };
+}
+
+// Check both ways. A narrow line through texture may add a new color,
+// and erasing the line can take one away without shifting the average.
+function nearby(from: Pixels, to: Pixels, x: number, y: number, tolerance: number): boolean {
+  const { width, height, data } = to;
+  const at = (y * width + x) * 4;
+  const left = Math.max(0, x - SHIFT);
+  const right = Math.min(width - 1, x + SHIFT);
+  for (let row = Math.max(0, y - SHIFT); row <= Math.min(height - 1, y + SHIFT); row++) {
+    for (let column = left; column <= right; column++) {
+      const pixel = (row * width + column) * 4;
+      if (
+        Math.abs(data[pixel] - from.data[at]) <= tolerance &&
+        Math.abs(data[pixel + 1] - from.data[at + 1]) <= tolerance &&
+        Math.abs(data[pixel + 2] - from.data[at + 2]) <= tolerance
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // From 0 at `least` times the noise to 1 for a sure change.
@@ -220,13 +268,13 @@ function boxRow(from: Float32Array, to: Float32Array, start: number, step: numbe
   }
 }
 
-// The changes worth showing: each part that is a change for sure somewhere,
-// as far as it is likely one, without the specks beside the largest.
-function keptParts(change: Float32Array, inside: Uint8Array, box: Box): Uint8Array | undefined {
+// Let a change continue past the selection, but only the part within it
+// can establish that the change belongs or set the size of a speck.
+function keptParts({ wide, close }: Change, inside: Uint8Array, share: Float32Array, box: Box): Uint8Array | undefined {
   const { labels, parts } = partsOf(
-    (i) => inside[i] === 1 && change[i] > 0,
+    (i) => inside[i] === 1 && wide[i] > 0,
     box,
-    (i) => change[i],
+    (i) => (share[i] > 0 && close[i] > 0 ? wide[i] : 0),
   );
   const sure = parts.map(({ most, sum }) => (most === 1 ? sum : 0));
   const largest = sure.reduce((max, sum) => Math.max(max, sum), 0);
@@ -296,5 +344,9 @@ function shownParts({ wide, close }: Change, kept: Uint8Array, box: Box): Float3
   );
   const filled = parts.map(({ open, size, sum }) => !open && (size < sure * GAP || sum > size * SEEN));
   for (let i = 0; i < shown.length; i++) if (labels[i] > 0 && filled[labels[i] - 1]) shown[i] = 1;
-  return blurred(shown, box, 1, 1);
+  // Soften uncertain pixels only. Averaging across a hard edge would
+  // dim a thin stroke and pull its old background into the layer.
+  const soft = blurred(shown, box, 1, 1);
+  for (let i = 0; i < shown.length; i++) if (shown[i] > 0 && shown[i] < 1) shown[i] = soft[i];
+  return shown;
 }
