@@ -1,0 +1,67 @@
+.canvas-view-toggle::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-pixel-circle) center / contain no-repeat;
+}
+
+.canvas-proof {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Lay out native bitmaps at one screen pixel per document pixel. Scaling
+   back about the document origin keeps odd offsets and sizes intact on
+   fractional displays. Backdrop copies set their own scale. */
+.canvas-viewport .canvas-pixel-grid:not(canvas *) {
+  zoom: calc(1 / var(--canvas-display-scale));
+  scale: var(--canvas-display-scale);
+}
+
+/* Magnify only finished pixels. The copies inside a backdrop canvas are
+   inputs to its filter, even when it is magnified on the stage. */
+.canvas-viewport-pixels .canvas-proof,
+.canvas-viewport-pixels .canvas-raster :is(img, .canvas-painting > canvas):not(canvas *),
+.canvas-viewport-pixels :is(.canvas-film-layer, .canvas-film-render, .canvas-resampled):not(canvas *) {
+  image-rendering: pixelated;
+}
+
+.canvas-resampled {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+
+.canvas-viewport-pixels .canvas-resampled:not(canvas *) {
+  display: block;
+}
+
+.canvas-viewport-pixels :has(+ .canvas-resampled):not(canvas *) {
+  opacity: 0;
+}
+
+.canvas-film-layer > [drawable] {
+  image-rendering: auto;
+}
+
+/* Without `will-change`, hiding the stage or showing it again makes the
+   browser paint every adjustment once more. Only while it is hidden: on a
+   stage in sight, it softens an image drawn smaller. */
+.canvas-box:not(.canvas-box-infinite):has(+ .canvas-proof) {
+  opacity: 0;
+  will-change: opacity;
+}
+
+/* On an infinite canvas, shadows and overflowing ink can extend past
+   the picture. Keep the live drawing outside its edges. */
+.canvas-box-infinite:has(+ .canvas-proof) {
+  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
+  mask-clip: no-clip, border-box;
+  mask-composite: exclude;
+}

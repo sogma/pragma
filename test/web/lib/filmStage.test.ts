@@ -4,14 +4,24 @@ import type {
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
-  CanvasSolidLayer,
+  CanvasShapeLayer,
 } from "../../../src/protocol/canvasFile.ts";
 import * as format from "../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../src/protocol/canvasFilm.ts";
-import { filmCover } from "../../../web/lib/filmStage.ts";
+import { stagePixels } from "../../../web/lib/filmStage.ts";
 
 const photo: CanvasImageLayer = { name: "Photo", src: "photo.png", x: 0, y: 0, opacity: 1 };
-const solid: CanvasSolidLayer = { kind: "solid", name: "Color", color: "#ff0000", opacity: 1 };
+const shape: CanvasShapeLayer = {
+  kind: "shape",
+  shape: "ellipse",
+  x: 0,
+  y: 0,
+  width: 4,
+  height: 4,
+  name: "Spot",
+  color: "#ff0000",
+  opacity: 1,
+};
 const film: CanvasAdjustmentLayer = {
   ...{ kind: "adjustment", name: "Film", opacity: 1 },
   ...{ filter: "film", film: DEFAULT_FILM },
@@ -25,24 +35,38 @@ const group = (isolation: CanvasGroup["isolation"], ...layers: CanvasLayer[]): C
 });
 const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 
-it.each<[string, ReturnType<typeof filmCover>, CanvasLayer[]]>([
-  ["no Film", "none", [warm, photo]],
-  ["a hidden Film", "none", [{ ...film, hidden: true }, photo]],
-  ["a Film in a hidden group", "none", [{ ...group("pass-through", film), hidden: true }, photo]],
-  ["a Film on top", "all", [film, solid, photo]],
-  ["a Film under a hidden layer", "all", [{ ...solid, hidden: true }, film, photo]],
-  ["a Film under another adjustment", "all", [warm, film, photo]],
-  ["a Film in a group passed through", "all", [group("pass-through", film, solid), photo]],
-  ["images with a Film of their own", "all", [filmed, warm, filmed]],
-  ["a layer above the Film", "part", [solid, film, photo]],
-  ["a masked adjustment above the Film", "part", [{ ...warm, mask }, film, photo]],
-  ["a Film with an opacity", "part", [{ ...film, opacity: 0.5 }, photo]],
-  ["a Film with a blend", "part", [{ ...film, blend: "screen" }, photo]],
-  ["a Film with a mask", "part", [{ ...film, mask }, photo]],
-  ["a Film in a group of its own", "part", [group("isolate", film, photo), photo]],
-  ["an image beside one with a Film", "part", [filmed, photo]],
-  ["an effect around an image with a Film", "part", [{ ...filmed, shadow }]],
-  ["a Film over a layer faded Film covers", "all", [film, { ...film, opacity: 0.5 }, photo]],
-])("tells how much of a canvas is drawn by %s: %s", (_, cover, layers) => {
-  expect(filmCover(layers, format)).toBe(cover);
+const svg = { ...photo, src: "art.svg" };
+it.each<[string, boolean, boolean, CanvasLayer[]]>([
+  ["no Film", false, false, [warm, photo]],
+  ["a hidden Film", false, true, [{ ...film, hidden: true }, shape]],
+  ["a Film in a hidden group", false, false, [{ ...group("pass-through", film), hidden: true }, photo]],
+  ["a Film on top", true, false, [film, shape, photo]],
+  ["a Film under a hidden layer", true, false, [{ ...shape, hidden: true }, film, photo]],
+  ["a Film under a transparent layer", true, false, [{ ...shape, opacity: 0 }, film, photo]],
+  ["a Film under another adjustment", true, false, [warm, film, svg]],
+  ["a Film in a group passed through", true, false, [group("pass-through", film, shape), svg]],
+  ["images with a Film of their own", true, false, [filmed, warm, { ...filmed, src: svg.src }]],
+  ["a shape above the Film", true, true, [shape, film, photo]],
+  ["a photo above the Film", true, false, [photo, film, shape]],
+  ["a masked adjustment above the Film", true, false, [{ ...warm, mask }, film, photo]],
+  ["an SVG mask above the Film", true, true, [{ ...warm, mask: { ...mask, src: svg.src } }, film, photo]],
+  ["a Film with an opacity", true, true, [{ ...film, opacity: 0.5 }, shape]],
+  ["a Film with a blend", true, true, [{ ...film, blend: "screen" }, shape]],
+  ["a Film with a mask", true, true, [{ ...film, mask }, shape]],
+  ["a Film in a group of its own", true, true, [group("isolate", film, shape), svg]],
+  ["a Film covering an isolated group's only shape", true, false, [group("isolate", film, shape), photo]],
+  ["an image beside one with a Film", true, false, [filmed, photo]],
+  ["an effect around an image with a Film", true, false, [{ ...filmed, shadow }]],
+  ["a Film over a layer faded Film covers", true, false, [film, { ...film, opacity: 0.5 }, shape]],
+])("identifies Film and visible vector edges with %s", (_, film, vector, layers) => {
+  expect(stagePixels(layers, format, () => true)).toMatchObject({ film, vector });
+});
+
+it.each<[string, CanvasLayer[]]>([
+  ["a mask", [{ ...photo, mask }]],
+  ["a shadow", [{ ...photo, shadow }]],
+  ["a LUT", [{ kind: "adjustment", name: "Look", opacity: 1, filter: "lut", lut: "look.cube" }, photo]],
+  ["a color adjustment", [warm, photo]],
+])("recognizes a picture with %s as processed pixels", (_, layers) => {
+  expect(stagePixels(layers, format, () => true)).toEqual({ film: false, vector: false, sampled: true });
 });

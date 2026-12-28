@@ -4,6 +4,7 @@ import { shownMask } from "../../src/protocol/canvasMask.ts";
 import { applyFilm, drawsFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
+import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { el } from "./dom.ts";
 import { createFilmRenderer, type FilmRenderer } from "./filmRenderer.ts";
 
@@ -46,39 +47,48 @@ export function afterFilm(layer: CanvasImageLayer, format: Format): CanvasImageL
   return { ...layer, adjustments: looks.slice(through(looks, format) + 1) };
 }
 
-/** How much of what the canvas shows a Film has turned into pixels. Anything
- * else, such as text above the Film, is sharp at any zoom only while the
- * stage draws it. */
-export function filmCover(layers: readonly CanvasLayer[], format: Format): "all" | "part" | "none" {
+/** A Film covers the layers below it in the same stacking context. Only
+ * vectors still visible outside that coverage need a choice of preview. */
+export function stagePixels(
+  layers: readonly CanvasLayer[],
+  format: Format,
+  nativePixels: (image: CanvasImageLayer) => boolean,
+) {
   let film = false;
-  let bare = false;
-  let covered = false;
-  // Top first.
-  const walk = (list: readonly CanvasLayer[], isolated: boolean): void => {
+  let vector = false;
+  let sampled = false;
+  const walk = (list: readonly CanvasLayer[]): boolean => {
     for (const layer of list) {
-      if (layer.hidden) continue;
-      if (layer.kind === "group") {
-        const alone = isolated || format.isIsolated(layer);
-        film ||= filmIndex(layer.adjustments ?? []) >= 0;
-        bare ||= alone && !covered;
-        walk(layer.layers, alone);
-      } else if (layer.kind === "adjustment") {
-        const drawn = layer.filter === "film" && drawsFilm(layer.film);
-        film ||= drawn;
-        if (isolated) continue;
-        const mask = shownMask(layer);
-        bare ||= !!mask && !covered;
-        covered ||= drawn && !mask && (layer.blend ?? "normal") === "normal" && layer.opacity === 1;
-      } else {
-        const own = "adjustments" in layer && filmIndex(layer.adjustments ?? []) >= 0;
-        film ||= own;
-        const pixels = own && format.isImageLayer(layer) && !shownMask(layer) && !format.drawsEffects(layer);
-        bare ||= !pixels && !covered;
+      if (layer.hidden || !layer.opacity) continue;
+      const mask = shownMask(layer);
+      if (mask) {
+        vector ||= imageMediaTypeForPath(mask.src) === "image/svg+xml";
+        sampled = true;
       }
+      if (layer.kind === "adjustment") {
+        if (layer.filter === "film" && drawsFilm(layer.film)) {
+          film = true;
+          if (!mask && (layer.blend ?? "normal") === "normal" && layer.opacity === 1) return true;
+        } else if (layer.filter !== "film") sampled = true;
+        continue;
+      }
+      const looks = format.takesEffects(layer) ? (layer.adjustments ?? []) : [];
+      const own = filmIndex(looks) >= 0;
+      film ||= own;
+      sampled ||=
+        looks.some((look) => !look.hidden && look.filter !== "film") ||
+        (format.takesEffects(layer) && format.drawsEffects(layer));
+      if (layer.kind === "group") {
+        if (walk(layer.layers) && !format.isIsolated(layer)) return true;
+      } else if (format.isImageLayer(layer)) {
+        if (imageMediaTypeForPath(layer.src) === "image/svg+xml") vector ||= !own;
+        else sampled ||= !!layer.rotation || !nativePixels(layer);
+      } else if (layer.kind !== "solid") vector = true;
     }
+    return false;
   };
-  walk(layers, false);
-  return !film ? "none" : bare ? "part" : "all";
+  walk(layers);
+  return { film, vector, sampled };
 }
 
 function adjust(

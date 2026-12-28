@@ -101,44 +101,6 @@
   outline: none;
 }
 
-.canvas-view-toggle::before {
-  content: "";
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  mask: var(--icon-pixel-circle) center / contain no-repeat;
-}
-
-/* Magnify the output pixels. Pixelating individual sources changes how
-   a rotated or scaled image samples them. */
-.canvas-proof {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.canvas-viewport-pixels .canvas-proof {
-  image-rendering: pixelated;
-}
-
-/* Without `will-change`, hiding the stage or showing it again makes the
-   browser paint every adjustment once more. Only while it is hidden: on a
-   stage in sight, it softens an image drawn smaller. */
-.canvas-box:not(.canvas-box-infinite):has(+ .canvas-proof) {
-  opacity: 0;
-  will-change: opacity;
-}
-
-/* On an infinite canvas, shadows and overflowing ink can extend past
-   the picture. Keep the live drawing outside its edges. */
-.canvas-box-infinite:has(+ .canvas-proof) {
-  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
-  mask-clip: no-clip, border-box;
-  mask-composite: exclude;
-}
-
 /* Where the Canvas view's color was read, once the pointer has left. White
    between dark rings, to show over any picture. */
 .canvas-probe {

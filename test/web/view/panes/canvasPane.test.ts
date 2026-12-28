@@ -1040,8 +1040,20 @@ async function inDrawingBrowser(run: () => Promise<void>): Promise<void> {
   }
 }
 
+const MARK: CanvasLayer = {
+  kind: "shape",
+  shape: "rectangle",
+  name: "Mark",
+  color: "#123456",
+  x: 0,
+  y: 0,
+  width: 10,
+  height: 10,
+  opacity: 1,
+};
+
 describe("Pixel view", () => {
-  const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH);
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [MARK, TOP] }, PATH);
   const film: CanvasAdjustmentLayer = {
     kind: "adjustment",
     name: "Film",
@@ -1081,7 +1093,7 @@ describe("Pixel view", () => {
     pane.dispose();
   });
 
-  it("shows the saved pixels of an untransformed canvas on demand without editing it", async () => {
+  it("shows the saved pixels of a shape over an image on demand without editing it", async () => {
     const { open, pane, deps } = setup(content, BOTH);
     await open();
     const button = toggle(pane);
@@ -1136,6 +1148,23 @@ describe("Pixel view", () => {
     expect(viewport?.style.getPropertyValue("--canvas-zoom")).toBe(String(percent / 100));
   };
 
+  it("leaves native images live in either view, ignoring hidden vectors", async () => {
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    const canvas = newCanvasHtml({ width: 100, height: 80, layers: [{ ...MARK, hidden: true }, TOP] }, PATH);
+    const { open, pane, deps } = setup(canvas, BOTH);
+    await open();
+    for (const percent of [100, 101, 400, 50]) {
+      await zoomTo(pane, percent);
+      expect(!!pane.element.querySelector(".canvas-viewport-pixels")).toBe(percent > 100);
+      toggle(pane).click();
+      await vi.runAllTimersAsync();
+      expect(!!pane.element.querySelector(".canvas-viewport-pixels")).toBe(percent > 100);
+    }
+    expect(deps.fetchPicture).not.toHaveBeenCalled();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    pane.dispose();
+  });
+
   it("shows the saved pixels of any canvas with Film at rest, at every zoom, but both sides live in a comparison", async () => {
     await inDrawingBrowser(async () => {
       const canvas = newCanvasHtml({ width: 100, height: 80, layers: [film, OVER] }, PATH);
@@ -1163,7 +1192,7 @@ describe("Pixel view", () => {
 
   it("keeps a layer above the Film live once a canvas pixel spans more than a screen's", async () => {
     await inDrawingBrowser(async () => {
-      const canvas = newCanvasHtml({ width: 100, height: 80, layers: [TOP, film, OVER] }, PATH);
+      const canvas = newCanvasHtml({ width: 100, height: 80, layers: [MARK, film, OVER] }, PATH);
       const { open, pane } = setup(canvas, BOTH);
       const shown = () => pane.element.querySelector(".canvas-proof") !== null;
       await open();
@@ -1390,7 +1419,7 @@ describe("Compare", () => {
     vi.stubGlobal("URL", { createObjectURL: () => "blob:picture", revokeObjectURL: vi.fn() });
     HTMLImageElement.prototype.decode = vi.fn(async () => {});
     onTestFinished(() => void Reflect.deleteProperty(HTMLImageElement.prototype, "decode"));
-    const { button, pane } = await compared(page(WARM, UNDER));
+    const { button, pane } = await compared(page(MARK, UNDER));
     const pixels = pane.element.querySelector('button[aria-label="Pixel view"]') as HTMLButtonElement;
     const proof = () => pane.element.querySelector(".canvas-proof");
     pixels.click();

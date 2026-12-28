@@ -3216,7 +3216,17 @@ test("shows the saved picture over the stage and takes it away without drawing F
   // The layer above the Film keeps the stage's own drawing while zoomed in,
   // as a canvas this small is once fitted.
   const layers: CanvasLayer[] = [
-    { name: "Above", src: "dark.png", x: 200, y: 0, opacity: 1 },
+    {
+      kind: "shape",
+      shape: "rectangle",
+      name: "Above",
+      color: "#505050",
+      x: 200,
+      y: 0,
+      width: 56,
+      height: 192,
+      opacity: 1,
+    },
     { kind: "adjustment", name: "Film", filter: "film", film: DEFAULT_FILM, opacity: 1 },
     { name: "Dark", src: "dark.png", x: 0, y: 0, opacity: 1 },
   ];
@@ -5296,6 +5306,133 @@ test("adds an SVG from Add layer at its own size, and the editor, the file from 
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
   await expect(page.locator(".editor-canvas .canvas-proof")).toBeHidden();
+});
+
+async function stripedCanvas(request: APIRequestContext, above: CanvasLayer[] = []) {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/zoom.canvas.html`;
+  const width = 38;
+  const height = 35;
+  const png = sharp(Buffer.alloc(width * height, Buffer.from([192, 32])), { raw: { width, height, channels: 1 } });
+  await put(root, `${folder}/stripes.png`, await png.png().toBuffer());
+  const layers = [...above, { ...STRIPES, x: 1, y: 3 }];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers }, canvasPath));
+  return { root, folder, canvasPath };
+}
+
+const spot: CanvasShapeLayer = {
+  kind: "shape",
+  shape: "ellipse",
+  name: "Dot",
+  color: "#ffffff",
+  x: 25,
+  y: 4,
+  width: 8,
+  height: 8,
+  opacity: 1,
+};
+
+for (const mixed of [false, true]) {
+  test(`Pixel view leaves a native PNG ${mixed ? "under a shape" : "on its own"} unchanged at 150% display scaling`, async ({
+    playwright,
+    request,
+    baseURL,
+  }) => {
+    const { canvasPath } = await stripedCanvas(request, mixed ? [spot] : []);
+    const scaled = await playwright.chromium.launch({
+      args: ["--force-device-scale-factor=1.5", "--window-size=1500,940"],
+    });
+    try {
+      const page = await scaled.newPage({ baseURL, viewport: null });
+      await page.clock.install();
+      const pictures: string[] = [];
+      page.on("request", (req) => {
+        if (req.url().includes(pictureUrl(canvasPath)) && !new URL(req.url()).searchParams.has("copy"))
+          pictures.push(req.url());
+      });
+      await page.goto("/");
+      await noteTabs(page);
+      await inEditor(page, canvasPath, POINTS, mixed ? 2 : 1);
+      const box = page.locator(".editor-canvas .canvas-box");
+      const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+      const toggle = page.getByRole("button", { name: "Pixel view" });
+      const points = Array.from({ length: 120 }, (_, i) => [0.25 + i / 240, 0.5] as const);
+      const row = async () => (await sample(await box.screenshot(), points)).map(([red]) => red);
+      for (const percent of [100, 150, 400]) {
+        await field.fill(String(percent));
+        await field.press("Enter");
+        await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", String(percent / 100));
+        const before = await row();
+        if (percent === 100) expect(new Set(before).size).toBeGreaterThan(2);
+        else expect(new Set(before)).toEqual(new Set([32, 192]));
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        await page.clock.runFor(400);
+        if (mixed) await expect(page.locator(".editor-canvas .canvas-proof")).toBeVisible();
+        else expect(pictures).toEqual([]);
+        expect(await row()).toEqual(before);
+        await toggle.click();
+      }
+    } finally {
+      await scaled.close();
+    }
+  });
+}
+
+test("Pixel view rasterizes an SVG edge while the PNG beneath stays sharp in both views", async ({ page, request }) => {
+  const { root, folder, canvasPath } = await stripedCanvas(request, [
+    { name: "Mark", src: "mark.svg", x: 20, y: 0, width: 20, height: 40, opacity: 1 },
+  ]);
+  // At 800% the two halves of one canvas pixel fall either side of the
+  // live edge. In the saved picture the whole pixel is gray.
+  await put(
+    root,
+    `${folder}/mark.svg`,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="40"><rect width="20" height="40"/><rect width="10.5" height="40" fill="white"/></svg>',
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+  await field.fill("800");
+  await field.press("Enter");
+  await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", "8");
+  const points = [5.25, 5.75, 6.25, 6.75, 30.25, 30.75].map((x) => [x / 40, 0.5] as const);
+  const row = async () => (await sample(await box.screenshot(), points)).map(([red]) => red);
+  expect(await row()).toEqual([192, 192, 32, 32, 255, 0]);
+  await page.getByRole("button", { name: "Pixel view" }).click();
+  await expect(page.locator(".editor-canvas .canvas-proof")).toBeVisible();
+  const seen = await row();
+  expect(seen.slice(0, 4)).toEqual([192, 192, 32, 32]);
+  expect(seen[4]).toBe(seen[5]);
+  expect(Math.abs(seen[4] - 128)).toBeLessThan(3);
+});
+
+test("magnifies the resized PNG's pixels beside native stripes and a live shape", async ({ page, request }) => {
+  const { canvasPath } = await stripedCanvas(request, [
+    spot,
+    { ...STRIPES, name: "Half width", x: 1, y: 3, width: 19, height: 35 },
+  ]);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 3);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+  await field.fill("800");
+  await field.press("Enter");
+  await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", "8");
+  // The first pair covers a single pixel made from two stripes. Magnifying
+  // the source instead would reveal both stripes inside it.
+  const points = [10.25, 10.75, 23.25, 23.75, 24.25, 24.75].map((x) => [x / 40, 0.5] as const);
+  const row = async () => (await sample(await box.screenshot(), points)).map(([red]) => red);
+  const wanted = [112, 112, 192, 192, 32, 32];
+  await expect.poll(row).toEqual(wanted);
+  await page.getByRole("button", { name: "Pixel view" }).click();
+  await expect(page.locator(".editor-canvas .canvas-proof")).toBeVisible();
+  expect(await row()).toEqual(wanted);
 });
 
 test("keeps an SVG's colors in the canvas, Layers and Pixel view when the editor theme changes", async ({

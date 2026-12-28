@@ -113,7 +113,7 @@ export function pictureDrawing(content: HTMLElement, box: PictureBox): LayerDraw
         roundsOnScreen() && !rotation ? Math.round(corner + n * scale) - corner : n * scale;
       const [first, last] = [edge(start, x), edge(end, x)];
       const [high, low] = [edge(upper, y), edge(lower, y)];
-      context.imageSmoothingEnabled = true;
+      context.imageSmoothingEnabled = styles.imageRendering !== "pixelated" || scale < 1;
       context.imageSmoothingQuality = "medium";
       const drawn = shrunk?.at(Math.round(last - first), Math.round(low - high)) ?? picture;
       context.drawImage(drawn, first, high, last - first, low - high);
@@ -176,6 +176,7 @@ export function adjustedDrawing(canvas: HTMLCanvasElement, { width, height }: Si
     },
     end: () => watch?.disconnect(),
     draw(context, { scale, x, y }) {
+      context.imageSmoothingEnabled = getComputedStyle(canvas).imageRendering !== "pixelated" || scale < 1;
       context.imageSmoothingQuality = "medium";
       context.drawImage(held.canvas, x, y, width * scale, height * scale);
     },

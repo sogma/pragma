@@ -214,6 +214,7 @@ import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
 import { areaIn, boxAround, isOnPath, isPath, lineOf, type PathLayer } from "../../lib/canvasPath.ts";
 import { createPathFields } from "../../lib/canvasPathFields.ts";
 import { createCanvasPen, type PenShown } from "../../lib/canvasPen.ts";
+import { magnifyBitmap } from "../../lib/canvasPixels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
 import type { RepairTarget } from "../../lib/canvasRepair.ts";
@@ -240,7 +241,7 @@ import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { drawsHtml } from "../../lib/elementCanvas.ts";
 import type { ImageDrag } from "../../lib/entryDrag.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
-import { afterFilm, createFilmStage, filmCover } from "../../lib/filmStage.ts";
+import { afterFilm, createFilmStage, stagePixels } from "../../lib/filmStage.ts";
 import { flash } from "../../lib/flash.ts";
 import { followStroke } from "../../lib/followStroke.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
@@ -1067,6 +1068,8 @@ interface StageSide {
   /** Each painted layer's element, kept across draws, by its layer: one shows
    * only what differs from the version it showed before. */
   paintings: { key: string; view: PaintView }[];
+  /** Layers whose transformed pixels need drawing before magnification. */
+  resample: Map<string, () => void>;
   text: ReturnType<typeof createCanvasTextInk>;
   film: ReturnType<typeof createFilmStage>;
   lut: ReturnType<typeof createLutStage>;
@@ -1178,6 +1181,7 @@ export function createCanvasPane(
   // background is part of what an adjustment filters.
   const checker = el("div", "canvas-checker");
   const edited = createSide("stage", textMeasured);
+  let original: StageSide | undefined;
   const { box, filters, items: stageItems, text: textInk, film: filmStage, lut: lutStage } = edited;
   // A mask's picture is no part of the box, so a LUT over a masked layer
   // hears of a new one by this attribute.
@@ -1371,7 +1375,7 @@ export function createCanvasPane(
   let pixelView = false;
   let proofHeld = false;
   // What the last update found, for a zoom to tell whether it changed.
-  let savedFilm = false;
+  let needsProof = false;
   const proof = createCanvasProof(box, deps, () => {
     if (!pixelView || split) return;
     setPixelView(false);
@@ -1464,6 +1468,7 @@ export function createCanvasPane(
   });
 
   let view = { x: 0, y: 0, zoom: 1 };
+  let displayScale = 1;
   // A LUT file's look and a painted image are drawn again at a new zoom once
   // it settles, not at each step of a gesture.
   let rescaling = 0;
@@ -1482,25 +1487,36 @@ export function createCanvasPane(
         masks.fit(view.zoom);
         for (const side of sides()) {
           for (const painting of side.paintings) painting.view.fit(view.zoom);
+          if (!dragging && view.zoom > 1) for (const draw of side.resample.values()) draw();
           side.lut.rescale();
         }
-        if (showsSavedFilm() !== savedFilm) updateProof("view");
+        if (useProof() !== needsProof) updateProof("view");
       }, 150);
     }
-    // At 1:1, centering can land the entire viewport half a device pixel
-    // off the grid. The compositor then averages each pair of columns or
-    // rows, even when the picture itself is drawn without interpolation.
+    // At fractional display scales a live image and the flattened preview
+    // can round opposite ways. Snap the origin and break ties where a
+    // magnified pixel edge lands exactly through a screen pixel's center.
     const ratio = window.devicePixelRatio || 1;
-    if (next.zoom * ratio === 1) {
-      const snap = (n: number) => Math.round(n * ratio) / ratio;
+    const fractional = !Number.isInteger(ratio);
+    const scale = next.zoom * ratio;
+    if (scale === 1 || (fractional && next.zoom >= 1)) {
+      const bias = Number.isInteger(scale) ? 0 : 1 / 64;
+      const snap = (n: number) => (Math.round(n * ratio) + bias) / ratio;
       next = { ...next, x: snap(next.x), y: snap(next.y) };
+    }
+    if (ratio !== displayScale) {
+      displayScale = ratio;
+      viewport.style.setProperty("--canvas-display-scale", fractional ? String(ratio) : "");
+      for (const side of sides()) {
+        for (const item of side.items.values()) if (item.classList.contains("canvas-pixel-grid")) alignBitmap(item);
+      }
     }
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
     showSelectionName();
     moveDotGrid(element, next);
-    showPixelScale();
+    viewport.classList.toggle("canvas-viewport-pixels", view.zoom > 1);
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
@@ -1704,12 +1720,14 @@ export function createCanvasPane(
     }
     if (layer.kind !== "text") {
       const drawing = imageDrawing(layer);
+      if (dragging) content.querySelector(".canvas-resampled")?.remove();
       const canvas = content.querySelector<HTMLCanvasElement>("canvas.canvas-film-render");
       if (canvas && drawing.width && drawing.height) {
         canvas.style.width = `${drawing.width}px`;
         canvas.style.height = `${drawing.height}px`;
       }
       item.setAttribute("style", format.layerStyle(canvas ? afterFilm(drawing, format) : drawing, stack));
+      if (rasterImageMediaTypeForPath(layer.src)) placeBitmap(item, drawing);
       return;
     }
     const typed = item === editing?.item;
@@ -1935,7 +1953,11 @@ export function createCanvasPane(
       if (!image) return false;
       const url = stillOf(image);
       if (!landed.has(url)) return false;
-      if (layer.adjustments?.some((look) => look.filter === "film" && !look.hidden)) return true;
+      if (
+        (rasterImageMediaTypeForPath(image.path) && !nativePixels(imageDrawing(layer))) ||
+        layer.adjustments?.some((look) => look.filter === "film" && !look.hidden)
+      )
+        return true;
       const size = sizes.get(url);
       return (
         landed.get(url) &&
@@ -2061,12 +2083,7 @@ export function createCanvasPane(
     showViewToggle();
   }
 
-  function showPixelScale(): void {
-    viewport.classList.toggle("canvas-viewport-pixels", pixelView && !split && view.zoom >= 2);
-  }
-
   function showViewToggle(): void {
-    showPixelScale();
     viewToggle.disabled = !parsed || !!parsed.readOnly || standIn !== undefined || split;
     viewToggle.dataset.tooltip = split
       ? "Pixel view is off while you compare"
@@ -2075,22 +2092,43 @@ export function createCanvasPane(
         : "Turn on pixel view";
   }
 
-  // A browser rounds between layers, so the saved pixels are closer to an
-  // export than its own drawing under a Film. They hold no curves: what no
-  // Film covers stays live once a canvas pixel spans more than a screen's.
-  // A comparison draws both sides live, or they differ by more than the layer.
-  function showsSavedFilm(): boolean {
-    if (!format || split) return false;
-    const cover = filmCover(layers, format);
-    return cover === "all" || (cover === "part" && view.zoom * (window.devicePixelRatio || 1) <= 1);
+  // A native bitmap already has its final pixels. Swapping in a picture of
+  // the whole canvas can shift them on a display with fractional scaling.
+  // For a transformed image magnify the result of resampling it.
+  function useProof(): boolean {
+    if (!format || parsed?.readOnly) return false;
+    if (filmStage.reduced()) return true;
+    if (split) return false;
+    const { film, vector, sampled } = stagePixels(layers, format, (layer) => nativePixels(imageDrawing(layer)));
+    if (film && (!vector || view.zoom * (window.devicePixelRatio || 1) <= 1)) return true;
+    return vector ? pixelView : sampled && view.zoom > 1;
+  }
+
+  function nativePixels(drawing: CanvasImageLayer): boolean {
+    if ((drawing.rotation ?? 0) % 90) return false;
+    const native = ownSize(drawing);
+    return (
+      !native || drawing.width === undefined || (drawing.width === native.width && drawing.height === native.height)
+    );
+  }
+
+  function alignBitmap({ style }: HTMLElement): void {
+    if (Number.isInteger(displayScale)) style.removeProperty("transform-origin");
+    else style.transformOrigin = `${-Number.parseFloat(style.left)}px ${-Number.parseFloat(style.top)}px`;
+  }
+
+  function placeBitmap(item: HTMLElement, drawing: CanvasImageLayer): boolean {
+    const native = nativePixels(drawing);
+    item.classList.toggle("canvas-raster", native);
+    const align = native && !drawing.rotation && !shownMask(drawing);
+    item.classList.toggle("canvas-pixel-grid", align);
+    if (align) alignBitmap(item);
+    return native;
   }
 
   function updateProof(change: "view" | "artwork" = "artwork"): void {
-    savedFilm = showsSavedFilm();
-    // Artwork that Film had to shrink needs the saved pixels in a comparison
-    // too: the proof stays inside the edited side, which clips it.
-    const needed = (pixelView && !split) || ((filmStage.reduced() || savedFilm) && !parsed?.readOnly);
-    if (!needed || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
+    needsProof = useProof();
+    if (!needsProof || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
@@ -2127,6 +2165,7 @@ export function createCanvasPane(
       items: new Map(),
       pictures: new Map(),
       paintings: [],
+      resample: new Map(),
       text: createCanvasTextInk(deps.fetchTextOutlines, textLoaded),
       film: createFilmStage(
         (look) => {
@@ -2191,6 +2230,7 @@ export function createCanvasPane(
     const paintings: StageSide["paintings"] = [];
     const sampling = lookOf(selectedLayer(), currentAdjust())?.filter === "levels";
     side.items.clear();
+    side.resample.clear();
     const items = (list: readonly CanvasLayer[], parent: LayerPath, shown = true): HTMLElement[] =>
       list.map((layer, index) => {
         const at = [...parent, index];
@@ -2259,10 +2299,18 @@ export function createCanvasPane(
           item.append(canvas ?? img);
         }
         item.setAttribute("style", drawn.layerStyle(placed, stacks.get(layer) ?? 1));
+        if (needed && image && rasterImageMediaTypeForPath(image.path) && !placeBitmap(item, placed)) {
+          const size = sizeOf(layer);
+          if (size)
+            side.resample.set(pathKey(at), () =>
+              magnifyBitmap(contentOf(item), size.width, size.height, layer.rotation),
+            );
+        }
         return item;
       });
     const drawing = items(tree, []);
     maskStage(tree, side);
+    if (view.zoom > 1) for (const draw of side.resample.values()) draw();
     side.box.replaceChildren(...drawing);
     if (side === edited) followLiveMask(tree);
     side.text.prune(side.items);
@@ -2631,7 +2679,6 @@ export function createCanvasPane(
   // Asked for with the Compare button, held while the window is open and in no
   // file, as the tint is.
   let comparing = false;
-  let original: StageSide | undefined;
   // What the original side draws, as text: a drag on the selected layer's
   // sliders changes nothing there, so it is left alone.
   let originalDrawn: string | undefined;
@@ -6914,6 +6961,7 @@ export function createCanvasPane(
         if ("film" in change && filmStage.preview(key, index, change.film)) {
           loading.dropTile();
           staged = next;
+          if (view.zoom > 1) edited.resample.get(key)?.();
           lutStage.redrawAbove(key);
           updateProof();
         } else drawStage(next);
@@ -8985,6 +9033,7 @@ export function createCanvasPane(
       dropLiveMask();
       edited.pictures.clear();
       edited.paintings = [];
+      edited.resample.clear();
       basis = undefined;
       stageItems.clear();
       staged = [];

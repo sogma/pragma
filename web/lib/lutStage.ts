@@ -320,7 +320,13 @@ export function createLutStage(box: HTMLElement, scale: () => number): LutStage 
   }
   const isStep = (node: Node) => inLiveMask(node) && !insideCopy(node);
   const changed = (records: MutationRecord[]) =>
-    records.some(({ target }) => !insideCopy(target) && !inLiveMask(target));
+    records.some(({ target, addedNodes }) => {
+      // Magnification adds a bitmap beside its source. The copy reads the
+      // source at document scale, so a zoom changes none of its inputs.
+      if (addedNodes.length === 1 && isMagnified(addedNodes[0])) return false;
+      return !isMagnified(target) && !insideCopy(target) && !inLiveMask(target);
+    });
+  const isMagnified = (node: Node) => node instanceof HTMLCanvasElement && node.classList.contains("canvas-resampled");
   const insideCopy = (node: Node) =>
     (node instanceof Element ? node : node.parentElement)?.closest("canvas[data-backdrop]") !== null;
 
