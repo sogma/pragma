@@ -15,6 +15,7 @@
 
 import { formatSkillAddress, isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { SkillEntry, SkillsResponse, TrashEntry } from "../../../src/protocol/api.ts";
+import { bytesToBase64 } from "../../../src/protocol/base64.ts";
 import { readFrontmatter } from "../../../src/protocol/frontmatter.ts";
 import { isLibraryRoot } from "../../../src/protocol/rootedPath.ts";
 import {
@@ -51,7 +52,6 @@ import {
   SELECTION_DRAG_TYPE,
 } from "../../core/paths.ts";
 import { onWritten } from "../../core/written.ts";
-import { bytesToBase64 } from "../../lib/base64.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
 import { actionable, el, pendingDot, renderTreeIcon } from "../../lib/dom.ts";
 import { type DroppedFolder, droppedFolders } from "../../lib/droppedFolders.ts";

@@ -1525,8 +1525,10 @@ export async function putFile(
 }
 
 // The raw-bytes route: an `<img>` src, or a fetch of the bytes themselves.
-export function rawFileUrl(path: string): string {
-  return `/api/file/raw?path=${encodeURIComponent(path)}`;
+// `version` makes a new address when its bytes change.
+export function rawFileUrl(path: string, version?: string): string {
+  const v = version === undefined ? "" : `&v=${encodeURIComponent(version)}`;
+  return `/api/file/raw?path=${encodeURIComponent(path)}${v}`;
 }
 
 // Any file's bytes, for a drop outside the window to save.

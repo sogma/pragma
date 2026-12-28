@@ -4,8 +4,8 @@
 // 5 MB once in base64, which a generated still's PNG passes. Only the copy
 // sent shrinks: what a node hands on keeps the original.
 import type { GenerateRequestBody, PickedImagePayload } from "../../src/protocol/api.ts";
+import { base64ToBytes, bytesToBase64 } from "../../src/protocol/base64.ts";
 import { isInlineImageMediaType } from "../../src/protocol/types.ts";
-import { base64ToBytes, bytesToBase64 } from "../lib/base64.ts";
 import { fitWithin } from "../services/thumbnails.ts";
 
 /** The longest side, in pixels, of an image a text model is sent. */

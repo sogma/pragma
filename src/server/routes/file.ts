@@ -65,7 +65,7 @@ import {
 } from "../../protocol/types.ts";
 import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
-import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
+import { audioFormatOf, readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
 import { CanvasReleaseWarning, saveCanvas } from "../canvasAssets.ts";
 import { layerFiles } from "../canvasPicture.ts";
 import { contentFiles } from "../contentFiles.ts";
@@ -252,26 +252,6 @@ export async function answerVideoFormat(c: Context, filePath: string): Promise<R
     if (error instanceof UnreadableVideoFormat) return c.text(error.message, 422);
     throw error;
   }
-}
-
-// What a header gives none of, for a file whose header won't read: its
-// waveform is still kept, and it plays if the browser decodes it.
-const NO_AUDIO_FORMAT: AudioFormatResponse = {
-  codec: null,
-  duration: null,
-  sampleRate: null,
-  bitDepth: null,
-  channels: null,
-  bitrate: null,
-};
-
-/** An audio file's header facts, or none of them where it won't read. */
-export async function audioFormatOf(filePath: string): Promise<AudioFormatResponse> {
-  const mediaType = audioMediaTypeForPath(filePath);
-  if (!mediaType) return NO_AUDIO_FORMAT;
-  return withHeaderReader(filePath, (read, size) => readAudioHeader(mediaType, read, size)).catch(
-    () => NO_AUDIO_FORMAT,
-  );
 }
 
 export function mountFileRoutes(

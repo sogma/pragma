@@ -2,8 +2,8 @@
 // `pragma` client, the standard style when the manifest asks for it, and an
 // import map for its packages.
 import type { AppletImportSource } from "../../src/protocol/api.ts";
+import { bytesToBase64 } from "../../src/protocol/base64.ts";
 import type { AppletManifest } from "../../src/protocol/types.ts";
-import { bytesToBase64 } from "../lib/base64.ts";
 
 // Report our content height so the host grows the iframe to fit and
 // scrolls it with the editor title bar, rather than the iframe scrolling

@@ -46,7 +46,6 @@ import type {
   ParsedCanvas,
   ReplacementAlign,
   ReplacementFit,
-  SolidColorLook,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { GRADIENT_STOPS, type GradientType, type LayerGradient } from "../../../src/protocol/canvasGradient.ts";
@@ -76,6 +75,7 @@ import {
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
 import { copyName, entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
+import { newLook, SOLID_COLOR } from "../../../src/protocol/newLook.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
 import {
@@ -85,7 +85,7 @@ import {
   type MetadataEntry,
   rasterImageMediaTypeForPath,
 } from "../../../src/protocol/types.ts";
-import { plainVignette, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
+import type { VignetteFrame } from "../../../src/protocol/vignette.ts";
 import { type CanvasFillDeps, createCanvasFill, type FillLanding } from "../../canvasFill.ts";
 import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
 import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
@@ -136,6 +136,12 @@ import { carriesDesktopFiles, desktopFiles, isReadOnlyTab, linkDropEffect, strip
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import {
+  type AdjustmentFields,
+  createAdjustmentFields,
+  canvasField as field,
+  type LookChange,
+} from "../../lib/adjustmentFields.ts";
 import { movedSelection, onePart, type SelectedArea } from "../../lib/areaParts.ts";
 import { feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
 import { type AreaTool, createCanvasArea } from "../../lib/canvasArea.ts";
@@ -151,7 +157,6 @@ import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMar
 import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
 import { createCanvasChangeSaid } from "../../lib/canvasChangeSaid.ts";
 import { createCompareLine, layersWithout } from "../../lib/canvasCompare.ts";
-import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
   createEffectFields,
@@ -164,7 +169,6 @@ import {
   joinNames,
   NEW_STROKE,
 } from "../../lib/canvasEffects.ts";
-import { createFilmFields } from "../../lib/canvasFilmFields.ts";
 import { addStop, createGradientEditor, type GradientEditor, gradientAs, moveStop } from "../../lib/canvasGradient.ts";
 import {
   alongLine,
@@ -177,20 +181,14 @@ import {
   type TurnedBox,
 } from "../../lib/canvasGradientLine.ts";
 import {
-  adjustmentOf,
   isNumberSetting,
   LAYER_LOOKS,
   type LayerLookKind,
   LOOKS,
   type LookKind,
   lookItem,
-  newLook,
   SHAPE_FIELDS,
-  SLIDERS,
-  SOLID_COLOR,
-  VIGNETTE,
 } from "../../lib/canvasLayerFields.ts";
-import { createLevelsEditor } from "../../lib/canvasLevels.ts";
 import {
   endAt,
   endsOf,
@@ -302,7 +300,6 @@ import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
-import { lookLabel } from "../../lib/videoLut.ts";
 import { createWandReader } from "../../lib/wandReader.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts";
@@ -313,19 +310,11 @@ import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
+import { createLutPicker } from "../../services/lutPicker.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
 import type { ModelLists } from "../../services/modelLists.ts";
 import { type PaintedImages, paintedImages } from "../../services/paintedImages.ts";
-import {
-  MANAGE_PRESETS,
-  managePresetsItem,
-  PRAGMA_LOOK_ROWS,
-  type PresetRow,
-  pragmaSizeRows,
-  presetMenuItems,
-  presetSearch,
-  presetSources,
-} from "../../services/presetMenu.ts";
+import { MANAGE_PRESETS, type PresetRow, pragmaSizeRows, presetSources } from "../../services/presetMenu.ts";
 import { namesIn, pictureLibraries, writableLibraryRows } from "../../services/saveFrame.ts";
 import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import {
@@ -508,18 +497,8 @@ function resizeFrom({ layer, from }: HandleTarget<PlacedLayer>, corner: { x: num
   };
 }
 
-// What a look's settings change, and where: an adjustment layer's own, or
-// the one at `index` in a layer's list.
-type LookChange =
-  | Pick<CanvasFilterLayer, "amount">
-  | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
-  | Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">>
-  | Pick<SolidColorLook, "color">
-  | Pick<CanvasFilmLayer, "film">
-  | Pick<CanvasVignetteLayer, "vignette">
-  | Pick<CanvasLevelsLayer, "levels">
-  | Pick<CanvasCurvesLayer, "curves">
-  | Pick<CanvasLutLayer, "lut">;
+// The look a panel's settings change: an adjustment layer's own, or the one
+// at `index` in a layer's list.
 interface LookTarget {
   at: LayerPath;
   index?: number;
@@ -1690,7 +1669,7 @@ export function createCanvasPane(
   function stageFamily(layer: CanvasTextLayer): string {
     const font = fontOf(layer);
     const family = !font && layer.fontFamily && isInstalled(layer.fontFamily) ? layer.fontFamily : undefined;
-    return stageFontFamily(font && `${rawFileUrl(font.path)}&v=${encodeURIComponent(font.version)}`, family);
+    return stageFontFamily(font && rawFileUrl(font.path, font.version), family);
   }
 
   // A layer's derived style, as the file writes it but for a text layer's
@@ -6470,12 +6449,6 @@ export function createCanvasPane(
 
   // ---- The selected layer's settings ----
 
-  function field(label: string, control: HTMLElement): HTMLElement {
-    const row = el("div", "canvas-field");
-    row.append(el("span", "canvas-field-label", label), control);
-    return row;
-  }
-
   function percentages(x: number, y: number) {
     const percent = (n: number) => {
       const rounded = Math.max(0.001, Number(n.toFixed(3)));
@@ -6935,11 +6908,9 @@ export function createCanvasPane(
     return [];
   }
 
-  interface AdjustmentPanel extends LookTarget {
+  interface AdjustmentPanel extends LookTarget, Pick<AdjustmentFields, "element" | "dispose"> {
     filter: Exclude<LookKind, "lut">;
-    element: HTMLElement;
     show(look: AdjustmentLook): void;
-    dispose?(): void;
   }
   // Keep the selected panel mounted so a redraw preserves focus and typing.
   let adjustmentPanel: AdjustmentPanel | undefined;
@@ -6978,123 +6949,30 @@ export function createCanvasPane(
   }
 
   function adjustmentSettings(target: LookTarget, filter: AdjustmentPanel["filter"]): AdjustmentPanel {
-    const edits = lookEdits(target, filter);
-    function panel(element: HTMLElement, show: AdjustmentPanel["show"], dispose?: () => void): AdjustmentPanel {
-      return { ...target, filter, element, show, dispose };
-    }
-    if (filter === "film") {
-      const fields = createFilmFields({
-        contextMenu: deps.contextMenu,
-        detail: filmStage.detail,
-        preview: (film) => edits.preview({ film }),
-        change: (film) => edits.change({ film }),
-        cancel: () => drawStage(),
-      });
-      return panel(fields.element, (look) => {
-        if (look.filter === "film") fields.show(look.film, canEditLayer(target.at));
-      });
-    }
-    if (filter === "solid-color") {
-      const swatch = createCanvasSwatch({
-        label: "Solid color",
-        fallback: SOLID_COLOR,
-        preview: (color) => edits.preview({ color }),
-        change: (color) => edits.change({ color }),
-        cancel: () => drawStage(),
-      });
-      return panel(field("Solid color", swatch.element), (look) => {
-        if (look.filter === "solid-color") swatch.show(look.color, canEditLayer(target.at));
-      });
-    }
-    if (filter === "levels") {
-      const editor = createLevelsEditor({
-        preview: (levels) => edits.preview({ levels }),
-        change: (levels) => edits.change({ levels }),
-        cancel: () => drawStage(),
-      });
-      const sampler = lutStage.sampler((image) => editor.sample(samplePixels(image)));
-      if (sampler) {
-        sampler.element.className = "canvas-levels-sample";
-        editor.element.append(sampler.element);
-      }
-      return panel(
-        editor.element,
-        (look) => {
-          if (look.filter === "levels") editor.show(look.levels, canEditLayer(target.at));
-          if (!sampler) return;
-          const { width, height } = canvasSize();
-          const input = levelsInput(target, width, height);
-          if (input) sampler.draw(input, width, height);
-        },
-        editor.dispose,
-      );
-    }
-    if (filter === "curves") {
-      const editor = createCurvesEditor({
-        preview: (curves) => edits.preview({ curves }),
-        change: (curves) => edits.change({ curves }),
-        cancel: () => drawStage(),
-      });
-      return panel(
-        editor.element,
-        (look) => {
-          if (look.filter === "curves") editor.show(look.curves, canEditLayer(target.at));
-        },
-        editor.dispose,
-      );
-    }
-    if (filter === "brightness-contrast" || filter === "hue-saturation" || filter === "vignette") {
-      const element = el("div", "canvas-sliders");
-      let shown: Vignette = VIGNETTE;
-      const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit, track }) => {
-        const set = (value: number) =>
-          (filter === "vignette"
-            ? { vignette: plainVignette({ ...shown, [key]: value }) }
-            : { [key]: value }) as LookChange;
-        const row = createSliderRow({
-          label,
-          min,
-          max,
-          reset: neutral,
-          unit,
-          track,
-          preview: (value) => edits.preview(set(value)),
-          change: (value) => edits.change(set(value)),
-          cancel: () => drawStage(),
-        });
-        element.append(row.element);
-        return { key, row };
-      });
-      return panel(element, (look) => {
-        if (look.filter !== filter) return;
-        if (look.filter === "vignette") shown = look.vignette;
-        const values = look.filter === "vignette" ? look.vignette : look;
-        for (const { key, row } of rows) {
-          row.show((values as unknown as Record<string, number | undefined>)[key] ?? 0);
-          row.setDisabled(!canEditLayer(target.at));
-        }
-      });
-    }
-    const kind = adjustmentOf(filter);
-    const amount = createNumberBox({
-      label: kind.label,
-      mark: { glyph: kind.glyph },
-      min: kind.min,
-      max: kind.max,
-      step: 1,
-      unit: "%",
-      presets: { values: kind.presets, menus: deps.contextMenu },
-      preview: (value) => edits.preview({ amount: value }),
-      change(value) {
-        if (value !== undefined) edits.change({ amount: value });
-      },
+    const { element, show, sample, dispose } = createAdjustmentFields(filter, {
+      ...lookEdits(target, filter),
+      contextMenu: deps.contextMenu,
+      filmDetail: filmStage.detail,
       cancel: () => drawStage(),
     });
-    return panel(field(kind.label, amount.element), (look) => {
-      if (!("amount" in look)) return;
-      amount.show(look.amount);
-      amount.setDisabled(!canEditLayer(target.at));
-    });
+    const sampler = sample && lutStage.sampler((image) => sample(samplePixels(image)));
+    if (sampler) {
+      sampler.element.className = "canvas-levels-sample";
+      element.append(sampler.element);
+    }
+    return {
+      ...target,
+      filter,
+      element,
+      dispose,
+      show(look) {
+        show(look, canEditLayer(target.at));
+        if (!sampler) return;
+        const { width, height } = canvasSize();
+        const input = levelsInput(target, width, height);
+        if (input) sampler.draw(input, width, height);
+      },
+    };
   }
 
   // ---- LUT layers ----
@@ -7150,11 +7028,6 @@ export function createCanvasPane(
 
   function isLutMissing(look: Pick<CanvasLutLayer, "lut">): boolean {
     return isLutFile(look.lut) && !lutFileOf(look);
-  }
-
-  // The look as the Looks list names it, or None.
-  function lutName(layer: Pick<CanvasLutLayer, "lut">): string {
-    return layer.lut === "" ? "None" : lookLabel(layer.lut);
   }
 
   // Whether the stage draws a LUT file's look as it is edited.
@@ -7412,68 +7285,27 @@ export function createCanvasPane(
   }
 
   // Pointing at a row draws its look; a pick keeps it.
-  function lutItems(target: LookTarget, look: Pick<CanvasLutLayer, "lut">, query: string): MenuItem[] {
-    const sources = presetSources("luts", [...PRAGMA_LOOK_ROWS]);
-    const edits = lookEdits(target, "lut");
-    const asked = layerAtPath(layers, target.at);
-    const tryLook = (lut: string | undefined) => {
-      if (lut !== undefined) edits.preview({ lut });
-    };
-    const leaf = (row: PresetRow): MenuItem => ({
-      label: row.label,
-      checked: () => writtenLook(row) === look.lut,
-      run: () => {
-        if (row.pragma) edits.change({ lut: row.path });
-        else
-          void linkLut(row.path).then((lut) => {
-            if (lut !== undefined && asked) edits.later(asked, { lut });
-          });
-      },
-      preview: { show: () => tryLook(writtenLook(row)), end: () => drawStage() },
-      ...(row.pragma ? {} : { tooltip: row.path }),
-    });
-    if (query.trim()) return presetSearch(sources, "Search LUTs", leaf).filter(query);
-    const none: MenuItem = {
-      label: "None",
-      icon: true,
-      className: "preset-menu-none",
-      group: "none",
-      checked: () => look.lut === "",
-      run: () => edits.change({ lut: "" }),
-      preview: { show: () => tryLook(""), end: () => drawStage() },
-    };
-    const missing: MenuItem[] = isLutMissing(look)
-      ? [
-          {
-            label: lutName(look),
-            icon: true,
-            entryIcon: { glyph: "lut" },
-            detail: "Missing",
-            group: "missing",
-            className: "is-missing",
-          },
-        ]
-      : [];
-    return [none, ...missing, ...presetMenuItems(sources, leaf), managePresetsItem("luts")];
-  }
-
   function lutField(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement {
-    const button = createPickerButton("form-input settings-select canvas-lut-picker");
-    setPickerName(button, lutName(look));
-    button.disabled = !canEditLayer(target.at);
-    button.addEventListener("click", () => {
-      if (deps.contextMenu.isOpen(button)) {
-        deps.contextMenu.close();
-        return;
-      }
-      void findListedLuts();
-      openPickerMenu(deps.contextMenu, button, {
-        items: (query) => lutItems(target, look, query),
-        search: "Search LUTs",
-        ariaLabel: "LUT",
-      });
+    const edits = lookEdits(target, "lut");
+    const { element } = createLutPicker(deps.contextMenu, {
+      lut: look.lut,
+      get missing() {
+        return isLutMissing(look);
+      },
+      written: writtenLook,
+      opening: () => void findListedLuts(),
+      preview: (lut) => edits.preview({ lut }),
+      cancel: () => drawStage(),
+      pick(row) {
+        if (!row || row.pragma) return edits.change({ lut: row?.path ?? "" });
+        const asked = layerAtPath(layers, target.at);
+        void linkLut(row.path).then((lut) => {
+          if (lut !== undefined && asked) edits.later(asked, { lut });
+        });
+      },
     });
-    return field("LUT", button);
+    element.disabled = !canEditLayer(target.at);
+    return field("LUT", element);
   }
 
   function lutSettings(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement[] {

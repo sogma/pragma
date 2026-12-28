@@ -6,8 +6,8 @@
 // jumps over everything else: a recording can run to gigabytes, a cover
 // picture to megabytes, and an M4A may keep its index at the end.
 import type { AudioFormatResponse } from "../protocol/api.ts";
-import type { SpaceAudioMediaType } from "../protocol/types.ts";
-import type { ByteReader } from "./headerReader.ts";
+import { audioMediaTypeForPath, type SpaceAudioMediaType } from "../protocol/types.ts";
+import { type ByteReader, withHeaderReader } from "./headerReader.ts";
 import { type Box, boxAt, boxesIn, boxPath, childBox, ISO_AUDIO_CODECS, UnreadableVideoFormat } from "./videoFormat.ts";
 
 export class UnreadableAudioFormat extends Error {
@@ -646,4 +646,24 @@ export async function readAudioHeader(
     default:
       throw new UnreadableAudioFormat(mediaType, "not a format this reads");
   }
+}
+
+// What a header gives none of, for a file whose header won't read: its
+// waveform is still kept, and it plays if the browser decodes it.
+const NO_AUDIO_FORMAT: AudioFormatResponse = {
+  codec: null,
+  duration: null,
+  sampleRate: null,
+  bitDepth: null,
+  channels: null,
+  bitrate: null,
+};
+
+/** An audio file's header facts, or none of them where it won't read. */
+export async function audioFormatOf(filePath: string): Promise<AudioFormatResponse> {
+  const mediaType = audioMediaTypeForPath(filePath);
+  if (!mediaType) return NO_AUDIO_FORMAT;
+  return withHeaderReader(filePath, (read, size) => readAudioHeader(mediaType, read, size)).catch(
+    () => NO_AUDIO_FORMAT,
+  );
 }

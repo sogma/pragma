@@ -37,6 +37,7 @@ import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
 import { pdfOf } from "../support/pdf.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 import { isoVideo, visualEntry } from "../support/videoFixtures.ts";
+import { wavBytes } from "../support/wavFile.ts";
 
 // Never parsed by anything under test: the server types a PDF by its
 // extension and passes the bytes through.
@@ -55,25 +56,6 @@ function webpHeader(width: number, height: number): Buffer {
   bytes.writeUInt32LE(10, 16);
   bytes.writeUIntLE(width - 1, 24, 3);
   bytes.writeUIntLE(height - 1, 27, 3);
-  return bytes;
-}
-
-// A 16-bit PCM WAV of silence, read by the host for its header alone.
-function wavBytes(rate: number, channels: number, frames: number): Buffer {
-  const data = frames * channels * 2;
-  const bytes = Buffer.alloc(44 + data);
-  bytes.write("RIFF", 0, "ascii");
-  bytes.writeUInt32LE(36 + data, 4);
-  bytes.write("WAVEfmt ", 8, "ascii");
-  bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20);
-  bytes.writeUInt16LE(channels, 22);
-  bytes.writeUInt32LE(rate, 24);
-  bytes.writeUInt32LE(rate * channels * 2, 28);
-  bytes.writeUInt16LE(channels * 2, 32);
-  bytes.writeUInt16LE(16, 34);
-  bytes.write("data", 36, "ascii");
-  bytes.writeUInt32LE(data, 40);
   return bytes;
 }
 

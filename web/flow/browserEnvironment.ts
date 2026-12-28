@@ -10,6 +10,7 @@ import type {
   GenerateVideoResponse,
   JobView,
 } from "../../src/protocol/api.ts";
+import { bytesToBase64 } from "../../src/protocol/base64.ts";
 import { readClock } from "../../src/protocol/datePlaceholders.ts";
 import {
   describeContextSent,
@@ -47,7 +48,6 @@ import {
   requestFlowWriteTable,
 } from "../core/apiClient.ts";
 import { scopesOf } from "../core/spaceTree.ts";
-import { bytesToBase64 } from "../lib/base64.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";

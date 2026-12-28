@@ -1427,16 +1427,22 @@ export function drawsEffects(layer: LayerEffects): boolean {
   return shownEffects(layer) !== undefined;
 }
 
-// A layer's own adjustments as written, or why the host can't draw them:
-// looks apart by `;`, each as an adjustment layer's attribute gives it.
+// A layer's own adjustments as written, or why the host can't draw them.
 function readAdjustments(tag: StartTag, label: string): LayerAdjustments | { problem: string } {
   const written = value(tag, "data-adjust");
   if (written === undefined) return {};
-  const adjustments = written.split(";").map(readLook);
-  if (adjustments.some((each) => each === undefined)) {
+  const adjustments = parseAdjustments(written);
+  if (!adjustments) {
     return { problem: `${label} sets data-adjust to "${written}", which this version of Pragma can't draw.` };
   }
-  return { adjustments: adjustments as LayerAdjustment[] };
+  return { adjustments };
+}
+
+/** Looks apart by `;`, each as an adjustment layer's attribute gives it, or
+ * undefined where the host can't draw one of them. */
+export function parseAdjustments(written: string): LayerAdjustment[] | undefined {
+  const looks = written.split(";").map(readLook);
+  return looks.every((look) => look !== undefined) ? looks : undefined;
 }
 
 // A last word `hidden` switches one off. A look ends at its closing

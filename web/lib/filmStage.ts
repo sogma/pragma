@@ -7,6 +7,7 @@ import { recolorFor } from "../../src/protocol/recolor.ts";
 import { imageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { el } from "./dom.ts";
 import { createFilmRenderer, type FilmRenderer } from "./filmRenderer.ts";
+import { DRAFT_PIXELS, previewScale } from "./previewScale.ts";
 
 type Format = typeof import("../../src/protocol/canvasFile.ts");
 type Look = Extract<LayerAdjustment, { filter: "lut" }>;
@@ -20,14 +21,6 @@ interface Picture {
   index?: number;
   finish?: (canvas: HTMLCanvasElement) => void;
   backdrop?: { film: LayerFilm };
-}
-
-// The stage keeps a bounded preview. The full layer still determines the
-// pitch, and the server works through the original pixels in tiles.
-const MAX_PIXELS = 2048 * 2048;
-const DRAG_PIXELS = 512 * 512;
-function previewScale(width: number, height: number, limit = MAX_PIXELS) {
-  return Math.min(1, 8192 / Math.max(width, height), Math.sqrt(limit / (width * height)));
 }
 
 function filmIndex(looks: readonly LayerAdjustment[]) {
@@ -192,6 +185,8 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
     if (picture.backdrop) picture.output.dataset.drawn = String(++drawn);
   }
 
+  // The full layer still determines Film's pitch, and the server works through
+  // the original pixels in tiles.
   function draw(key: string, layer: CanvasImageLayer, img: HTMLImageElement, format: Format) {
     const looks = layer.adjustments;
     if (!looks || !img.complete || !img.naturalWidth || !img.naturalHeight || layer.hidden) return;
@@ -243,7 +238,7 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
   function backdrop(key: string, width: number, height: number, film: LayerFilm) {
     const full = previewScale(width, height);
     used.set(key, full);
-    const draft = previewScale(width, height, DRAG_PIXELS);
+    const draft = previewScale(width, height, DRAFT_PIXELS);
     const backdrop = { film };
     // A menu ends one preview and starts the next before the stage has
     // painted. The next one lands on the picture drawn last, so that picture
