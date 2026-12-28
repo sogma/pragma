@@ -475,6 +475,19 @@ Each image or text layer with a unique `data-id` gets a pin, top first, includin
 
 Lists its folder's raster images non-recursively and reads the currently selected one, giving [`loadImage`](#loadimage)'s outputs. Its capability is the **folder**, so one grant covers every child, present or future, matched by address however either path is written. The child is stored as a drop of it would be.
 
+### `saveImage`
+
+**Save Image**: an image, saved as a file in a folder.
+
+- **Inputs:** `folder: text` (optional), `image: image`, `name: text` (text widget, `"image"` in a new node)
+- **Outputs:** `path: text`
+- **Config:** `folderPath`, `format` (`png`, the default, `jpeg` or `webp`), `quality`, `ifNameTaken` (`increment`, the default, `overwrite`, `skip` or `error`)
+- **Capability:** writeDocument(`folderPath`)
+
+Saves its image at full size as the file `name` names in the folder `folderPath` or a wire names. The name, a missing folder and the grant follow [`writeFolderNote`](#writefoldernote)'s rules, and the extension is the `format`'s: `.png`, `.jpg` or `.webp`. `quality`, a whole number from 1 to 100 and 90 unless given, counts for the last two. Transparent areas turn white in a `jpeg`. `path` is the file, from the root. An image input that brings nothing saves nothing, which is reported.
+
+`ifNameTaken` says what happens where the folder has that name. `increment` writes beside it, `image_001` after `image`: one past the highest number, of at most five digits, that an image of that name ends with there, whatever its type, so no gap is filled. `overwrite` replaces the file, which a host with a Trash moves there first, and fails the node where the picture was made from that file. `skip` keeps the file and gives its `path`. `error` fails the node, and a typed name is checked [before any node starts](protocol.md#run-order-and-failure). In a [For Each zone](protocol.md#for-each-zones) items save in their order, so the numbers follow the list. An editor's Save on the node is under [Run result reuse](protocol.md#run-result-reuse).
+
 ## Video
 
 ### `loadVideo`
@@ -487,6 +500,113 @@ Lists its folder's raster images non-recursively and reads the currently selecte
 - **Capability:** readFile(`videoPath`)
 
 It reads a clip, an MP4, M4V, MOV or WebM file, in the space or a library, stored or wired; a path naming anything else fails the node before anything is asked. It hands the clip on as a `video` value, by reference and never its bytes (see [Ports and types](protocol.md#ports-and-types)). `name` is the filename without extension; `width`, `height`, `duration`, in seconds, and `fps`, a variable rate's average, come from the clip's header, each left out when the header doesn't give it, and `aspect_ratio` is written as [`loadImage`](#loadimage)'s. Only a tree drag stores `videoPath`, and nothing is picked from the computer: a clip goes on as a file the host can read. `optional` works as on [`loadImage`](#loadimage).
+
+## Adjustments
+
+Each node here gives the image it takes with one change: the [canvas](protocol.md#canvas-layers) adjustment of its name, made as an image layer's own is, at the image's full size, so the same settings look alike in both. `adjust` holds them as `data-adjust` writes one adjustment, and blank they are a new node's. Settings a host can't read, another adjustment's or ones switched off fail the node.
+
+Adjustments in a row are rounded once, as a canvas's are, when their picture is saved or leaves the run. One that leaves is a JPEG if its original is, a WebP if that is a WebP or an AVIF, and otherwise a PNG. An image nothing changed goes on as it is, and an input that brings nothing gives nothing. In a generated result's name an adjusted image counts by its original and its adjustments, never by its pixels, so a result already paid for is found again.
+
+### `brightnessContrast`
+
+**Brightness/Contrast**: an image with its brightness and contrast changed.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`brightness(100%) contrast(100%)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `hueSaturation`
+
+**Hue/Saturation**: an image with its hue, saturation and lightness changed.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`hue-saturation(0 0 0)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `grayscale`
+
+**Grayscale**: an image in shades of gray.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`grayscale(100%)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `sepia`
+
+**Sepia**: an image in sepia tones.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`sepia(100%)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `invert`
+
+**Invert**: an image with its colors inverted.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`invert(100%)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `levels`
+
+**Levels**: an image with its black, gray and white points moved.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`levels(rgb(0 1 255 0 255))` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `curves`
+
+**Curves**: an image with its tones moved along curves.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`curves(rgb(0 0, 255 255))` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `lut`
+
+**LUT**: an image through a LUT file, or one of Pragma's own looks.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`lut()` in a new node), `lutPath`
+- **Capability:** readFile(`lutPath`)
+
+Works as [Adjustments](#adjustments) says. `lutPath` names a [LUT](protocol.md#luts) file in the space or a library and takes the place of `adjust`, which names a built-in look, as in `lut(panchromatic)`, or none. A file the host can't apply fails the node.
+
+### `vignette`
+
+**Vignette**: an image with its edges darkened or lightened.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`vignette(-50 75 50)` in a new node)
+
+Works as [Adjustments](#adjustments) says.
+
+### `film`
+
+**Film**: an image with film's softness, grain, halation and bloom.
+
+- **Inputs:** `media: image`
+- **Outputs:** `media: image`
+- **Config:** `adjust` (`film(unbacked 35 softness(22) grain(42 1.1 38 22 47) halation(68 18 65 #ff4821) bloom(23 40 73))` in a new node)
+
+Works as [Adjustments](#adjustments) says.
 
 ## Editor
 

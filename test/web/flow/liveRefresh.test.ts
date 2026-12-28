@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PortValue, promptOf } from "../../../src/protocol/flowExecutors.ts";
 import { nodePorts } from "../../../src/protocol/flowNodes.ts";
+import { adjustMedia } from "../../../src/protocol/mediaSteps.ts";
+import { fileMedia, inlineMedia } from "../../../src/protocol/mediaValue.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   type FlowFileResponse,
@@ -13,6 +15,7 @@ import {
   requestFlowGenerateOptions,
   requestFlowGenerateVideo,
   requestFlowRead,
+  requestFlowSaveImage,
   requestFlowWrite,
 } from "../../../web/core/apiClient.ts";
 import { LIVE_LIMIT_MS, TOO_SLOW_TO_FOLLOW } from "../../../web/flow/appletCalls.ts";
@@ -33,6 +36,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   requestFlowGenerateOptions: vi.fn(),
   requestFlowGenerateVideo: vi.fn(),
   requestFlowWrite: vi.fn(),
+  requestFlowSaveImage: vi.fn(),
   requestFlowRead: vi.fn(),
   fetchKeptFile: vi.fn(),
   requestFlowCanvasPicture: vi.fn(),
@@ -79,11 +83,13 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
   const prompts = new Map<string, string | undefined>();
   const cards = {
     refreshes: (id: string) => REFRESHED.has(typeOf(id)) || (typeOf(id) === "applet" && takesInputs(id)),
-    showsPrompt: (id: string) => sections.has(id),
-    showPrompt: vi.fn((id: string, outputs: ReadonlyMap<string, Record<string, PortValue | undefined>> | undefined) => {
-      const edge = state.graph.edges.find((each) => each.target === id && each.targetPort === "prompt");
-      prompts.set(id, outputs && edge && promptOf(outputs.get(edge.source)?.[edge.sourcePort]).text);
-    }),
+    showsBrought: (id: string) => sections.has(id),
+    showBrought: vi.fn(
+      (id: string, outputs: ReadonlyMap<string, Record<string, PortValue | undefined>> | undefined) => {
+        const edge = state.graph.edges.find((each) => each.target === id && each.targetPort === "prompt");
+        prompts.set(id, outputs && edge && promptOf(outputs.get(edge.source)?.[edge.sourcePort]).text);
+      },
+    ),
     clearRunState: vi.fn((only?: readonly string[]) => {
       for (const id of only ?? [...values.keys()]) {
         if (typeOf(id) !== "loadCanvas") values.delete(id);
@@ -398,19 +404,19 @@ describe("a refresh", () => {
     await edit((graph) => textOf(graph, "two"));
     await edit((graph) => textOf(graph, "three"));
     expect(drawn).toHaveLength(1);
-    drawn[0]("first");
+    drawn[0]("AAAA");
     await settle();
-    expect(values.get("canvas-2")).toMatchObject({ data: "first" });
+    expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "AAAA"));
     expect(vi.mocked(requestFlowCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
     // One spinner over both, an edit waiting out its pause included.
     textOf(state.graph, "four");
     refresh.changed();
-    drawn[1]("last");
+    drawn[1]("BBBB");
     await vi.advanceTimersByTimeAsync(0);
-    expect(values.get("canvas-2")).toMatchObject({ data: "last" });
+    expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "BBBB"));
     expect(fileWork.going).toEqual([`Updating ${PATH} on ${PATH}`]);
     await settle();
-    drawn[2]("after");
+    drawn[2]("CCCC");
     await settle();
     expect(fileWork.start).toHaveBeenCalledOnce();
     expect(fileWork.going).toEqual([]);
@@ -581,13 +587,20 @@ describe("an open Prompt section", () => {
   // A Prompt reads its images only for a wired `prompt`, and the Generate it
   // is wired to is left out of the refresh.
   it("brings the images a Prompt holds, which a run would send with it", async () => {
-    vi.mocked(requestFlowRead).mockResolvedValue({ kind: "image", mediaType: "image/png", data: "AAAA" } as never);
+    vi.mocked(requestFlowRead).mockResolvedValue({
+      kind: "image",
+      mediaType: "image/png",
+      digest: "a".repeat(64),
+      size: 3,
+      width: 40,
+      height: 30,
+    });
     const graph = promptTo("generateVideo");
     graph.nodes[1].config.imagePaths = ["a.png"];
     const { cards, open, sections } = setUp(graph, ALLOWED);
     sections.add("gen-3");
     await open();
-    const outputs = cards.showPrompt.mock.calls.at(-1)?.[1];
+    const outputs = cards.showBrought.mock.calls.at(-1)?.[1];
     expect(promptOf(outputs?.get("prompt-2")?.prompt).images.map((image) => image.path)).toEqual(["/flows/a.png"]);
   });
 
@@ -606,12 +619,12 @@ describe("an open Prompt section", () => {
     const { cards, edit, open, sections } = setUp(promptTo("generateVideo"), ALLOWED);
     sections.add("gen-3");
     await open();
-    cards.showPrompt.mockClear();
+    cards.showBrought.mockClear();
     await edit((graph) => {
       graph.nodes[2].config.duration = "5";
       graph.nodes[2].position = { x: 90, y: 40 };
     });
-    expect(cards.showPrompt).not.toHaveBeenCalled();
+    expect(cards.showBrought).not.toHaveBeenCalled();
   });
 
   it("waits for a model's text with no result yet, then shows the last one, still calling nothing", async () => {
@@ -651,7 +664,7 @@ describe("an open Prompt section", () => {
     sections.add("gen-3");
     await open();
     await edit(() => {});
-    expect(cards.showPrompt).not.toHaveBeenCalled();
+    expect(cards.showBrought).not.toHaveBeenCalled();
   });
 
   it("gives way to a run, and works it out again if the run stops short", async () => {
@@ -664,5 +677,64 @@ describe("an open Prompt section", () => {
     hold.ended();
     await settle();
     expect(prompts.get("gen-3")).toBe("a boat");
+  });
+});
+
+describe("a Save Image's picture", () => {
+  const PHOTO = fileMedia("space:flows/a.png", "a".repeat(64), "image/png", { width: 40, height: 30 });
+  const inverted = (amount: number) => adjustMedia(PHOTO, { filter: "invert", amount }).id;
+  const saved = (): FlowGraph => ({
+    nodes: [
+      node("load-1", "loadImage", { imagePath: "a.png" }),
+      node("invert-2", "invert"),
+      node("save-3", "saveImage", { folderPath: "shots", name: "kite" }),
+    ],
+    edges: [wire("load-1", "image", "invert-2", "media"), wire("invert-2", "media", "save-3", "image")],
+  });
+  function opened() {
+    vi.mocked(requestFlowRead).mockResolvedValue({
+      kind: "image",
+      mediaType: "image/png",
+      digest: PHOTO.id,
+      size: 3,
+      width: 40,
+      height: 30,
+    });
+    const made = setUp(saved(), ["readFile:space:flows/a.png", "writeDocument:space:shots"]);
+    made.sections.add("save-3");
+    // The picture its card was last given, by its id.
+    const shows = () => {
+      const [id, outputs] = made.cards.showBrought.mock.calls.at(-1) ?? [];
+      const media = outputs?.get("invert-2")?.media;
+      return id === "save-3" && media?.type === "image" ? media.id : undefined;
+    };
+    return { ...made, shows };
+  }
+
+  it("follows what feeds it, and a refresh never saves it", async () => {
+    const { cards, edit, open, shows } = opened();
+    await open();
+    expect(shows()).toBe(inverted(100));
+
+    // Its name, folder and format say where the picture goes, not what it is.
+    cards.showBrought.mockClear();
+    await edit((graph) => {
+      graph.nodes[2].config = { folderPath: "other", name: "boat", format: "jpeg" };
+    });
+    expect(cards.showBrought).not.toHaveBeenCalled();
+    await edit((graph) => {
+      graph.nodes[1].config.adjust = "invert(40%)";
+    });
+    expect(shows()).toBe(inverted(40));
+    expect(requestFlowSaveImage).not.toHaveBeenCalled();
+  });
+
+  it("goes with its wire", async () => {
+    const { cards, edit, open } = opened();
+    await open();
+    await edit((graph) => {
+      graph.edges = graph.edges.slice(0, 1);
+    });
+    expect(cards.showBrought).toHaveBeenLastCalledWith("save-3", undefined);
   });
 });

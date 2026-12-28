@@ -9,6 +9,7 @@
 
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { pictureSource } from "../../src/protocol/adjustmentNodes.ts";
 import { DATE_OFFERS, fillDates, readClock } from "../../src/protocol/datePlaceholders.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
@@ -145,15 +146,16 @@ export function broughtImages(
   return { images, complete: given.complete && !context };
 }
 
-// The images on a Generate Text's pins, in pin order, by the file a Load
-// Image wired into each names, else by the pin.
+// The images on a Generate Text's pins, in pin order, by the file of the Load
+// Image each comes from, adjusted or not, else by the pin.
 function pinImages(graph: FlowGraph, nodeId: string, from: string): BroughtImage[] {
   const images: BroughtImage[] = [];
   for (const pin of slotNumbers(IMAGE_REFERENCE_SLOTS)) {
     const port = IMAGE_REFERENCE_SLOTS.portId(pin);
     const edge = graph.edges.find((each) => each.target === nodeId && each.targetPort === port);
     if (!edge) continue;
-    const source = graph.nodes.find((node) => node.id === edge.source);
+    const origin = pictureSource(graph, edge.source);
+    const source = graph.nodes.find((node) => node.id === origin);
     const path = source?.type === "loadImage" ? source.config.imagePath : undefined;
     images.push({ name: typeof path === "string" && path ? promptImageName(path) : port, from });
   }

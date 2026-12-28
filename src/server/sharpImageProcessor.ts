@@ -7,7 +7,7 @@ import { shapeFrame, shapeReach, shapeSvg } from "../protocol/canvasShape.ts";
 import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
-import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
+import type { InlineImageMediaType } from "../protocol/types.ts";
 import {
   type Effects,
   effectNeeds,
@@ -29,6 +29,7 @@ import type {
   StackTextSetting,
   VectorPicture,
 } from "./imageProcessor.ts";
+import { keptType } from "./keptType.ts";
 import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
 import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
 import { composite, drawingCost } from "./stackDrawing.ts";
@@ -289,6 +290,10 @@ export function createSharpImageProcessor(): ImageProcessor {
       await image.resize(1, 1).raw().toBuffer();
       return { width, height };
     },
+    async measure(picture) {
+      const { width, height } = await open(picture);
+      return { width, height };
+    },
     async crop(picture, box) {
       const { image, width, height } = await open(picture);
       const area = pixels(box, width, height);
@@ -510,14 +515,6 @@ function pixels(box: RegionBox, width: number, height: number) {
     width: Math.max(1, Math.min(width - left, Math.round(box[2] * width))),
     height: Math.max(1, Math.min(height - top, Math.round(box[3] * height))),
   };
-}
-
-// What a crop or a marked copy is encoded as: a photo stays a JPEG, a WebP
-// or an AVIF becomes a WebP, a type a model takes; anything else becomes a
-// PNG, which keeps clear parts clear, a GIF's included.
-function keptType(from: RasterImageMediaType): InlineImageMediaType {
-  if (from === "image/jpeg") return "image/jpeg";
-  return from === "image/webp" || from === "image/avif" ? "image/webp" : "image/png";
 }
 
 // A JPEG has no transparency, and the library turns clear parts black unless

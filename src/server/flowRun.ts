@@ -22,6 +22,7 @@ import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts
 import { defaultTextModel } from "../protocol/modelProvider.ts";
 import { formatUsage, sumUsage, type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
+import { type WholeValue, wholeValue } from "../protocol/wholeValue.ts";
 import { recordActivity } from "./activityLog.ts";
 import { contentFiles } from "./contentFiles.ts";
 import {
@@ -34,9 +35,11 @@ import {
   performFlowGenerateObjects,
   performFlowGenerateOptions,
   performFlowGenerateVideo,
+  performFlowImage,
   performFlowMatchDocuments,
   performFlowRead,
   performFlowReferenceNotes,
+  performFlowSaveImage,
   performFlowUpdateRow,
   performFlowWrite,
   performFlowWriteTable,
@@ -52,15 +55,16 @@ import { rootScopesOnDisk } from "./tree.ts";
 
 export interface FlowRunOutcome {
   usage?: TokenUsage;
-  /** Every node that produced a value, in graph order. */
-  outputs: { nodeId: string; nodeType: string; values: Record<string, PortValue> }[];
+  /** Every node that produced a value, in graph order, when the caller asked
+   * for them (`everyNode`), else none. */
+  outputs: { nodeId: string; nodeType: string; values: Record<string, WholeValue> }[];
   /** Nodes whose run failed, by id. Empty on a clean run. */
   errors: { nodeId: string; message: string }[];
   /** What the flow produced: the output ports a human marked with right-click
    * → Expose, in App mode's own order. **Empty when the flow exposes none** —
    * a flow that declares no outputs produces none, rather than having some
    * guessed for it from the graph's shape. */
-  results: { nodeId: string; nodeType: string; port: string; value: PortValue }[];
+  results: { nodeId: string; nodeType: string; port: string; value: WholeValue }[];
 }
 
 /** How long a headless run may take before it is stopped. Nobody is watching
@@ -76,6 +80,9 @@ export interface FlowRunOptions {
    * API. Such a run needs the flow's unattended grant on top of its
    * capability grants, and is refused before any node runs without it. */
   unattended?: boolean;
+  /** Reports every node's values beside the results, for a debug view. Each
+   * image among them is read again, so only a caller that shows them asks. */
+  everyNode?: boolean;
   /** The caller's own lifetime. When it aborts — the client disconnected or
    * gave up — the run stops as it would at the time limit, rather than
    * spending on a result nobody will receive. */
@@ -171,15 +178,17 @@ export async function runFlowHeadless(
     flowPath: relativePath,
     headless: true,
     defaultTextModel: defaultTextModel() ?? "",
-    checkDependencies: (checks) => checkFlowDependencies(spaceRoot, doc, checks, stop.signal, graph),
+    checkDependencies: (checks, clock) => checkFlowDependencies(spaceRoot, doc, checks, clock, stop.signal, graph),
     access: {
       read: (_kind, _path, targetPath) => performFlowRead(spaceRoot, doc, targetPath, run),
+      image: (_kind, _path, image) => performFlowImage(spaceRoot, doc, image, run),
       canvasPicture: (_kind, _path, targetPath, replacements) =>
         performFlowCanvasPicture(spaceRoot, doc, targetPath, replacements, run),
       classRows: (_kind, _path, targetPath, query) => performFlowClassRows(spaceRoot, doc, targetPath, query, run),
       matchDocuments: (_kind, _path, targetPath, text) => performFlowMatchDocuments(spaceRoot, doc, targetPath, text),
       referenceNotes: (_kind, _path, node, query) => performFlowReferenceNotes(spaceRoot, doc, node, query, run),
       write: (_kind, _path, targetPath, content) => performFlowWrite(spaceRoot, doc, targetPath, content),
+      saveImage: (_kind, _path, request) => performFlowSaveImage(spaceRoot, doc, { ...request, run }),
       addRow: (_kind, _path, targetPath, values) => performFlowAddRow(spaceRoot, doc, targetPath, values),
       updateRow: (_kind, _path, targetPath, request) => performFlowUpdateRow(spaceRoot, doc, targetPath, request),
       writeTable: (_kind, _path, targetPath, shape, rows) =>
@@ -216,20 +225,21 @@ export async function runFlowHeadless(
 
   const started = options.unattended ? "agent" : "cli";
   await recordRun(spaceId, { flow: doc.path, run, event: "start", started });
-  let result: RunResult;
-  let ran: RunResult | undefined;
+  let nodes = 0;
+  let outcome: FlowRunOutcome | undefined;
   try {
-    result = await runFlow(graph, context);
-    ran = result;
+    const result = await runFlow(graph, context);
+    nodes = result.outputs.size;
+    outcome = await summarize(graph, result, context, options.everyNode === true);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", callerGone);
     if (options.unattended) unattendedRuns.delete(runKey);
-    const errors = [...(ran ? runFailures(ran) : [])].map(([node, message]) => ({ node, message }));
-    const ended = errors.length > 0 || !(ran || stop.signal.aborted) ? "failed" : ran ? "finished" : "cancelled";
+    const errors = (outcome?.errors ?? []).map(({ nodeId, message }) => ({ node: nodeId, message }));
+    const ended =
+      errors.length > 0 || !(outcome || stop.signal.aborted) ? "failed" : outcome ? "finished" : "cancelled";
     await recordRun(spaceId, { flow: doc.path, run, event: "end", outcome: ended, errors });
   }
-  const outcome = summarize(graph, result);
   const usage = sumUsage(calls);
   if (usage) outcome.usage = usage;
   // Nothing watches a headless run: there is no graph lighting up nodes and
@@ -242,7 +252,7 @@ export async function runFlowHeadless(
     [
       outcome.errors.length > 0
         ? outcome.errors.map((error) => `${error.nodeId}: ${error.message}`).join("\n")
-        : `${outcome.outputs.length} node(s) produced a value`,
+        : `${nodes} node(s) produced a value`,
       ...describeSpends(spends),
       ...(usage ? [formatUsage(usage)] : []),
     ].join("\n"),
@@ -283,32 +293,52 @@ export function describeSpends(spends: GenerationSpend[]): string[] {
   });
 }
 
-function summarize(graph: FlowGraph, result: RunResult): FlowRunOutcome {
-  const outputs = graph.nodes
-    .filter((node) => result.outputs.has(node.id))
-    .map((node) => ({ nodeId: node.id, nodeType: node.type, values: result.outputs.get(node.id) ?? {} }));
+async function summarize(
+  graph: FlowGraph,
+  result: RunResult,
+  context: NodeExecutionContext,
+  everyNode: boolean,
+): Promise<FlowRunOutcome> {
+  const errors = [...runFailures(result)].map(([nodeId, message]) => ({ nodeId, message }));
+  // An image leaves the run as its bytes. One whose file changed since the
+  // run read it has none to give, so its node failed, as one after it would.
+  const leaving = async (nodeId: string, value: PortValue): Promise<WholeValue | undefined> => {
+    try {
+      return await wholeValue(context, value);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!errors.some((each) => each.nodeId === nodeId)) errors.push({ nodeId, message });
+      return undefined;
+    }
+  };
 
   // What a flow returns is what a human marked with Expose — the same
   // declaration App mode renders its published view from, rather than a
   // second notion of "the output" that could disagree with it.
   const types = new Map(graph.nodes.map((node) => [node.id, node.type]));
-  const results = flowRunOutputs(graph)
-    .map(({ nodeId, port }) => ({
-      nodeId,
-      nodeType: types.get(nodeId) ?? "",
-      port,
-      value: result.outputs.get(nodeId)?.[port],
-    }))
-    .filter((entry): entry is FlowRunOutcome["results"][number] => entry.value !== undefined);
+  const results: FlowRunOutcome["results"] = [];
+  for (const { nodeId, port } of flowRunOutputs(graph)) {
+    const value = result.outputs.get(nodeId)?.[port];
+    const whole = value && (await leaving(nodeId, value));
+    if (whole) results.push({ nodeId, nodeType: types.get(nodeId) ?? "", port, value: whole });
+  }
+
+  const outputs: FlowRunOutcome["outputs"] = [];
+  for (const { id, type } of everyNode ? graph.nodes : []) {
+    const given = result.outputs.get(id);
+    if (!given) continue;
+    const values: Record<string, WholeValue> = {};
+    for (const [port, value] of Object.entries(given)) {
+      const whole = await leaving(id, value);
+      if (whole) values[port] = whole;
+    }
+    outputs.push({ nodeId: id, nodeType: type, values });
+  }
 
   // No fallback when nothing is exposed. Inferring results from the graph's
   // shape — everything nothing consumes — promotes the graph's debris to an
   // answer, and a caller can't tell the guess from the real thing. Say so
   // rather than invent, as architecture.md's Compatibility section rules.
   // `--all` is how you see every node's value.
-  return { outputs, errors: errorList(result), results };
-}
-
-function errorList(result: RunResult): { nodeId: string; message: string }[] {
-  return [...runFailures(result)].map(([nodeId, message]) => ({ nodeId, message }));
+  return { outputs, errors, results };
 }

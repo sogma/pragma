@@ -10,11 +10,15 @@ import { createVideoPlayer, type VideoPlayer } from "../lib/videoPlayer.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { videoLoop, videoVolume } from "../services/settings.ts";
 import { moreOptionsMenu } from "../services/videoMenu.ts";
+import { lendPlayback, type PlaybackPart } from "./playback.ts";
 
 export interface ResultClip {
   el: HTMLDivElement;
   /** The clip at a tree path, or none. */
   show(path: string | undefined): void;
+  /** Plays the clip shown in step with the cards of what nodes make of it. They
+   * know it by its file's digest. */
+  share(digest: string): void;
   /** Lays the clip's dimensions and the scale it is shown at along its top
    * on hover, as a gallery tile does, or takes them away. Its foot is its
    * player's, so nothing lies along the bottom. */
@@ -46,41 +50,62 @@ export function createResultClip(
   // A press on the controls plays the clip; in the graph it would drag the node.
   frame.classList.add("nodrag");
   frame.hidden = true;
+  let shown: string | undefined;
+  let part: PlaybackPart | undefined;
   let player: VideoPlayer | undefined;
 
-  // Dropping the source is what releases the decoder and the connection.
-  function stop(): void {
+  function endPlayer(): void {
     player?.dispose();
     player?.element.remove();
     player = undefined;
+  }
+
+  // Dropping the source is what releases the decoder and the connection.
+  function stop(): void {
+    endPlayer();
+    part?.leave();
+    part = undefined;
     video.pause();
     video.removeAttribute("src");
     video.load();
+  }
+
+  function play(path: string): void {
+    endPlayer();
+    // Paused first, so the preview's copy is the only one playing.
+    const pictureClick = () => {
+      video.pause();
+      preview(path);
+    };
+    // No look or guides, and neither row in its ⋮: the clip shows the file
+    // plain, as a run hands it on, with no LOOK badge to say a look is on.
+    // The preview it opens shows both.
+    player = createVideoPlayer(video, {
+      layout: "pill",
+      loop: videoLoop,
+      volume: videoVolume,
+      turn: part?.turn,
+      pictureClick,
+      moreOptions: moreOptionsMenu(contextMenu, path, { looks: false, guides: false, context }),
+    });
+    frame.append(player.element);
   }
 
   return {
     el: frame,
     show(path) {
       stop();
+      shown = path;
       frame.hidden = path === undefined;
       if (path === undefined) return;
       video.src = rawFileUrl(path);
-      // Paused first, so the preview's copy is the only one playing.
-      const pictureClick = () => {
-        video.pause();
-        preview(path);
-      };
-      // No look or guides, and neither row in its ⋮: the clip shows the file
-      // plain, as a run hands it on, with no LOOK badge to say a look is on.
-      // The preview it opens shows both.
-      player = createVideoPlayer(video, {
-        layout: "pill",
-        loop: videoLoop,
-        volume: videoVolume,
-        pictureClick,
-        moreOptions: moreOptionsMenu(contextMenu, path, { looks: false, guides: false, context }),
-      });
-      frame.append(player.element);
+      play(path);
+    },
+    share(digest) {
+      if (shown === undefined) return;
+      part?.leave();
+      part = lendPlayback(digest, video);
+      play(shown);
     },
     showFacts(facts) {
       if (!facts) {

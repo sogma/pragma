@@ -1,0 +1,95 @@
+/* What a card shows of its media (web/flow/cardMedia.ts): over the settings
+   of a node that changes it, which are a canvas layer's own panel, under a
+   Load Audio's chip, and in a box above what a Save Image saves by. */
+.flow-adjustment,
+.flow-picture-box {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 4px 10px 8px;
+}
+
+.flow-card-media {
+  flex: none;
+  border-radius: var(--control-radius);
+}
+
+.flow-card-picture {
+  width: 100%;
+  border-radius: inherit;
+}
+
+.flow-card-picture:has(~ .video-player) {
+  cursor: pointer;
+}
+
+/* A sound's waveform over its player's bar. */
+.flow-card-sound {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flow-card-sound > .audio-track {
+  height: 64px;
+}
+
+.flow-card-sound > .video-player > .video-player-bar.video-player-bar {
+  width: min(620px, 100%);
+  margin: 0;
+}
+
+/* White in the light theme, whose own fill for it is the card's. */
+html[data-theme="light"] .flow-node .flow-card-sound {
+  --media-hud-bg: var(--bg-primary);
+}
+
+/* On a sized card, and in App mode's tile, media takes the height the rest
+   leaves, a picture or a clip whole within it. On a card that is never less
+   than a text box's, the floor every sized card's picture has. */
+.flow-node.is-sized .flow-card-media,
+.flow-app-node .flow-card-media {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.flow-node.is-sized .flow-card-media {
+  min-height: 80px;
+}
+
+/* A Load Audio's, whose chip and waveform share a block. */
+.flow-node.is-sized .flow-node-config:has(> .flow-card-media) {
+  flex: 1 1 auto;
+}
+
+.flow-node.is-sized .flow-card-picture,
+.flow-app-node .flow-card-picture {
+  height: 100%;
+  object-fit: contain;
+}
+
+.flow-node.is-sized .flow-card-sound > .audio-track,
+.flow-app-node .flow-card-sound > .audio-track {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.flow-card-media.drag-over {
+  outline: 1px dashed var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* The panel spaces its rows itself. */
+.flow-adjustment .flow-dropzone {
+  margin: 0;
+}
+
+/* Drawn at the size it is shown at, so it needs the panel's to hold enough
+   pixels to count. */
+.flow-adjustment .canvas-levels-sample {
+  width: 100%;
+  height: 100%;
+}

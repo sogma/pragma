@@ -100,6 +100,59 @@
   --node-glyph: var(--icon-video);
 }
 
+[data-node-type="loadAudio"] {
+  --node-glyph: var(--icon-audio);
+}
+
+[data-node-type="volume"] {
+  --node-glyph: var(--icon-volume-2);
+}
+
+[data-node-type="saveImage"] {
+  --node-glyph: var(--icon-save);
+}
+
+/* Each adjustment under the icon a canvas lists it with. */
+[data-node-type="brightnessContrast"] {
+  --node-glyph: var(--icon-brightness);
+}
+
+[data-node-type="hueSaturation"] {
+  --node-glyph: var(--icon-hue);
+}
+
+[data-node-type="grayscale"] {
+  --node-glyph: var(--icon-grayscale);
+}
+
+[data-node-type="sepia"] {
+  --node-glyph: var(--icon-sepia);
+}
+
+[data-node-type="invert"] {
+  --node-glyph: var(--icon-invert);
+}
+
+[data-node-type="levels"] {
+  --node-glyph: var(--icon-levels);
+}
+
+[data-node-type="curves"] {
+  --node-glyph: var(--icon-curves);
+}
+
+[data-node-type="lut"] {
+  --node-glyph: var(--icon-cube);
+}
+
+[data-node-type="vignette"] {
+  --node-glyph: var(--icon-vignette);
+}
+
+[data-node-type="film"] {
+  --node-glyph: var(--icon-film);
+}
+
 [data-node-type="generateText"] {
   --node-glyph: var(--icon-sparkles);
 }

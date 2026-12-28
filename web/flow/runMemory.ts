@@ -4,6 +4,7 @@
 // the nodes a Generate holds.
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import type { Recall, RunResult } from "../../src/protocol/flowRuntime.ts";
+import { type RowPlace, rowPlace } from "../../src/protocol/rowPlaces.ts";
 
 type Outputs = Record<string, PortValue>;
 
@@ -26,6 +27,13 @@ export interface FlowRunMemory {
   recall: Recall;
   // Keeps what the run produced. A node the run was given keeps its entry.
   record(ran: RunResult, given?: ReadonlyMap<string, Outputs>): void;
+}
+
+/** Where in its Table the row a Load Random Row gave last is, for a pass that
+ * keeps its pick. */
+export function rowGiven(outputs: Outputs | undefined): RowPlace | undefined {
+  const row = outputs?.row;
+  return row?.type === "object" ? rowPlace(row.value) : undefined;
 }
 
 // Keyed by Flow path, then node id: one view shows every Flow its group

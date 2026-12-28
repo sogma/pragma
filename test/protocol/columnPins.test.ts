@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { columnPinsConfig, recordColumns, typedFieldValue, wiredFieldValue } from "../../src/protocol/columnPins.ts";
+import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import { fieldPortType, type TableColumn } from "../../src/protocol/types.ts";
 
 const COLUMNS: TableColumn[] = [
@@ -78,7 +79,7 @@ describe("a field's value", () => {
 
   it("refuses a wired value no field holds", () => {
     expect(() => wiredFieldValue(prompt, { type: "object", value: {} })).toThrow('"Prompt" can\'t hold an object');
-    expect(() => wiredFieldValue(prompt, { type: "image", mediaType: "image/png", data: "" })).toThrow(
+    expect(() => wiredFieldValue(prompt, { type: "image", ...inlineMedia("image/png", "") })).toThrow(
       '"Prompt" can\'t hold an image',
     );
   });

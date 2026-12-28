@@ -1,0 +1,427 @@
+import type { APIRequestContext, Page } from "@playwright/test";
+import sharp from "sharp";
+import type { AdjustmentLayerLook } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_FILM, FILM_EMULSIONS } from "../../src/protocol/canvasFilm.ts";
+import { parseCurves } from "../../src/protocol/curves.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { parseLevels } from "../../src/protocol/levels.ts";
+import { readLutFile } from "../../src/protocol/lutFile.ts";
+import { adjustMedia, throughLutFile } from "../../src/protocol/mediaSteps.ts";
+import { fileMedia, inlineMedia, type Media } from "../../src/protocol/mediaValue.ts";
+import type { FlowGraph } from "../../src/protocol/types.ts";
+import { mediaPicture } from "../../src/server/mediaPicture.ts";
+import type { createMediaRenderer } from "../../web/lib/mediaRenderer.ts";
+import { playableWebm } from "../support/videoFixtures.ts";
+import { wavBytes } from "../support/wavFile.ts";
+import { expect, test } from "./fixtures.ts";
+import { treeRow } from "./tree.ts";
+
+const LOOKS: Record<AdjustmentLayerLook["filter"], AdjustmentLayerLook> = {
+  "brightness-contrast": { filter: "brightness-contrast", brightness: 130, contrast: 120 },
+  "hue-saturation": { filter: "hue-saturation", hue: 40, saturation: 30, lightness: -10 },
+  grayscale: { filter: "grayscale", amount: 80 },
+  sepia: { filter: "sepia", amount: 80 },
+  invert: { filter: "invert", amount: 100 },
+  levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") ?? {} },
+  curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") ?? {} },
+  lut: { filter: "lut", lut: "panchromatic" },
+  vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40, roundness: 50 } },
+  film: { filter: "film", film: DEFAULT_FILM },
+};
+const GENTLE: AdjustmentLayerLook[] = [
+  { filter: "levels", levels: parseLevels("rgb(6 1.05 248 0 255)") ?? {} },
+  { filter: "brightness-contrast", brightness: 104, contrast: 96 },
+  { filter: "hue-saturation", hue: 6, saturation: 8, lightness: 0 },
+  { filter: "curves", curves: parseCurves("rgb(0 0, 64 60, 192 198, 255 255)") ?? {} },
+  { filter: "grayscale", amount: 12 },
+  { filter: "sepia", amount: 10 },
+  { filter: "hue-saturation", hue: -8, saturation: -6, lightness: 3 },
+  { filter: "vignette", vignette: { amount: -25, size: 60, softness: 40 } },
+  { filter: "film", film: { emulsion: "fine", format: 35, seed: 47, ...FILM_EMULSIONS.fine.params } },
+  { filter: "brightness-contrast", brightness: 98, contrast: 103 },
+];
+
+// A cube of 5 points a side that swaps two channels and bends the third.
+const CUBE = [
+  "LUT_3D_SIZE 5",
+  ...Array.from({ length: 125 }, (_, i) => {
+    const [r, g, b] = [i % 5, Math.floor(i / 5) % 5, Math.floor(i / 25)].map((at) => at / 4);
+    return [g, r * 0.8 + 0.1, b ** 1.6].map((value) => value.toFixed(6)).join(" ");
+  }),
+].join("\n");
+
+// A noisy ramp with bright bars, where rounding and a wrong blur both show.
+async function photo(width: number, height: number): Promise<Media> {
+  const raw = Buffer.alloc(width * height * 3);
+  let seed = 7;
+  const noise = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return ((seed >> 16) % 256) * 0.2;
+  };
+  for (let at = 0; at < raw.length; at++) {
+    const x = Math.floor(at / 3) % width;
+    const y = Math.floor(at / 3 / width);
+    const ramp = [x / width, y / height, (x + y) / (width + height)][at % 3] * 204;
+    raw[at] = Math.min(255, ramp + noise() + (y % 97 < 9 ? 120 : 0));
+  }
+  const png = await sharp(raw, { raw: { width, height, channels: 3 } })
+    .png()
+    .toBuffer();
+  return inlineMedia("image/png", png.toString("base64"), { width, height });
+}
+
+// One definition of each step is drawn twice, by the page and by the server.
+test("a live picture is the one the server draws, to 2 of 255", async ({ page }) => {
+  const base = await photo(480, 360);
+  const chains: Record<string, Media> = { "ten in a row": GENTLE.reduce(adjustMedia, base) };
+  for (const [name, look] of Object.entries(LOOKS)) chains[name] = adjustMedia(base, look);
+  chains["a LUT file"] = throughLutFile(base, fileMedia("space:swap.cube", "c".repeat(64), "text/plain"));
+  const read = readLutFile(CUBE);
+  if ("problem" in read) throw new Error(read.problem);
+  const lut = { ...read.lut, table: [...read.lut.table] };
+  const jobs = await Promise.all(
+    Object.entries(chains).map(async ([name, media]) => {
+      const drawn = await mediaPicture(media, async () => Buffer.from(CUBE));
+      return { name, media, png: Buffer.from((await drawn.whole()).data).toString("base64") };
+    }),
+  );
+
+  await page.goto("/");
+  const apart = await page.evaluate(
+    async ({ jobs, lut }) => {
+      const load = async (url: string) => {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        return image;
+      };
+      const pixels = (source: CanvasImageSource) => {
+        const context = Object.assign(document.createElement("canvas"), { width: 480, height: 360 }).getContext("2d");
+        context?.drawImage(source, 0, 0);
+        return context?.getImageData(0, 0, 480, 360).data ?? [];
+      };
+      // Vite serves the page's own modules by their paths under web/.
+      const path = "/lib/mediaRenderer.ts";
+      const { createMediaRenderer: create }: { createMediaRenderer: typeof createMediaRenderer } = await import(path);
+      const files = {
+        picture: async ({ parts }: Media, id: string) => {
+          const part = parts[id] as { mediaType: string; data: string };
+          return { image: await load(`data:${part.mediaType};base64,${part.data}`), width: 480, height: 360 };
+        },
+        lut: async () => ({ ...lut, table: new Float32Array(lut.table) }),
+      };
+      const drawers = { gpu: create(files), processor: create(files, () => undefined) };
+      const apart: Record<string, number> = {};
+      for (const { name, media, png } of jobs) {
+        const wanted = pixels(await load(`data:image/png;base64,${png}`));
+        for (const [drawer, renderer] of Object.entries(drawers)) {
+          let settle: (problem?: string) => void = () => {};
+          const settled = new Promise<string | undefined>((resolve) => {
+            settle = resolve;
+          });
+          const picture = renderer.livePicture((problem) => settle(problem));
+          Object.assign(picture.el.style, { position: "fixed", inset: "0", width: "480px", height: "360px" });
+          document.body.append(picture.el);
+          picture.show(media);
+          const problem = await settled;
+          if (problem) throw new Error(`${name}: ${problem}`);
+          if (picture.el.width !== 480) throw new Error(`${name} was drawn ${picture.el.width} pixels wide`);
+          const drawn = pixels(picture.el);
+          let most = 0;
+          for (let at = 0; at < wanted.length; at++) most = Math.max(most, Math.abs(wanted[at] - drawn[at]));
+          apart[`${name}, ${drawer}`] = most;
+          picture.el.remove();
+        }
+      }
+      return apart;
+    },
+    { jobs, lut },
+  );
+  expect(Object.keys(apart)).toHaveLength(24);
+  expect(Object.entries(apart).filter(([, most]) => most > 2)).toEqual([]);
+});
+
+const cardOf = (page: Page, id: string) => page.locator(`.flow-node[data-node-id="${id}"]:visible`);
+
+// Opens a Flow over a file it reads, and allows the read it asks for.
+async function openOver(page: Page, request: APIRequestContext, name: string, bytes: Buffer, graph: FlowGraph) {
+  const flow = `${name}.flow.html`;
+  expect((await request.post(`/api/space/upload?dir=&name=${name}`, { data: bytes })).ok()).toBe(true);
+  const content = serializeFlowFile({ version: "1.0", name, graph });
+  const data = { parentPath: "", name: flow, type: "file", content };
+  expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  await page.goto("/");
+  await (await treeRow(page, flow)).click();
+  await page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" }).click();
+}
+
+// Every card of a chain is one clip: played, paused and sought anywhere, all
+// of them show its frame, each through the steps before it.
+test("a clip's cards show one frame, each through its own steps", async ({ page, request }) => {
+  const [width, height] = [96, 54];
+  const [red, blue] = await Promise.all(
+    [
+      { r: 200, g: 40, b: 40 },
+      { r: 40, g: 60, b: 200 },
+    ].map((background) =>
+      sharp({ create: { width, height, channels: 3, background } })
+        .webp({ quality: 95 })
+        .toBuffer(),
+    ),
+  );
+  const clip = playableWebm([...Array(10).fill(red), ...Array(100).fill(blue)], { width, height });
+  const name = `clip-${Date.now()}.webm`;
+  await openOver(page, request, name, clip, {
+    nodes: [
+      { id: "load", type: "loadVideo", position: { x: 0, y: 0 }, config: { videoPath: name } },
+      { id: "invert", type: "invert", position: { x: 270, y: 0 }, config: { mediaKind: "video" } },
+      { id: "volume", type: "volume", position: { x: 540, y: 0 }, config: { mediaKind: "video" } },
+      { id: "gray", type: "grayscale", position: { x: 810, y: 0 }, config: { mediaKind: "video" } },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "video", target: "invert", targetPort: "media" },
+      { id: "e2", source: "invert", sourcePort: "media", target: "volume", targetPort: "media" },
+      { id: "e3", source: "load", sourcePort: "video", target: "gray", targetPort: "media" },
+    ],
+    // Every card in view: one out of it isn't drawn.
+    viewport: { x: 60, y: 90, zoom: 0.6 },
+  });
+
+  // The middle of each card's picture, in tens.
+  const shown = () =>
+    page.evaluate(
+      (ids) =>
+        ids.map((id) => {
+          const canvas = document.querySelector<HTMLCanvasElement>(`[data-node-id="${id}"] .flow-card-picture`);
+          if (!canvas?.width) return undefined;
+          const middle = canvas.getContext("2d")?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data ?? [];
+          return [...middle].slice(0, 3).map((value) => Math.round(value / 10));
+        }),
+      ["invert", "volume", "gray"],
+    );
+  const ofRed = [
+    [6, 22, 22],
+    [6, 22, 22],
+    [7, 7, 7],
+  ];
+  const ofBlue = [
+    [22, 20, 6],
+    [22, 20, 6],
+    [7, 7, 7],
+  ];
+  await expect.poll(shown).toEqual(ofRed);
+
+  const clipOf = page.locator(".flow-node video");
+  await expect(clipOf).toHaveCount(1);
+  const play = (id: string) => cardOf(page, id).locator(".video-player-play");
+  await cardOf(page, "gray").hover();
+  await play("gray").click();
+  await expect(play("gray")).toHaveAccessibleName("Pause");
+  await expect.poll(shown).toEqual(ofBlue);
+  await play("gray").click();
+  await expect(play("gray")).toHaveAccessibleName("Play");
+  expect(await clipOf.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+
+  await cardOf(page, "volume")
+    .getByRole("slider", { name: "Seek" })
+    .click({ position: { x: 1, y: 2 } });
+  await expect.poll(shown).toEqual(ofRed);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
+// The graph the page plays through is measured where it reaches the speakers.
+test("a sound is heard as the card last played gives it", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const connect = AudioNode.prototype.connect as (this: AudioNode, ...to: unknown[]) => AudioNode;
+    const meters: AnalyserNode[] = [];
+    Object.assign(window, {
+      heard: () =>
+        Math.max(
+          0,
+          ...meters.map((meter) => {
+            const samples = new Float32Array(meter.fftSize);
+            meter.getFloatTimeDomainData(samples);
+            return Math.max(...samples);
+          }),
+        ),
+    });
+    AudioNode.prototype.connect = function (this: AudioNode, ...to: unknown[]) {
+      if (to[0] instanceof AudioDestinationNode) {
+        const meter = this.context.createAnalyser();
+        connect.call(this, meter);
+        meters.push(meter);
+      }
+      return connect.apply(this, to);
+    } as typeof AudioNode.prototype.connect;
+  });
+  const name = `tone-${Date.now()}.wav`;
+  const tone = wavBytes(8000, 1, 8000 * 20, (time) => 0.8 * Math.sin(2 * Math.PI * 440 * time));
+  await openOver(page, request, name, tone, {
+    nodes: [
+      { id: "load", type: "loadAudio", position: { x: 0, y: 0 }, config: { audioPath: name } },
+      { id: "soft", type: "volume", position: { x: 270, y: 0 }, config: { gain: "-6" } },
+      { id: "softer", type: "volume", position: { x: 540, y: 0 }, config: { gain: "-6" } },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "audio", target: "soft", targetPort: "media" },
+      { id: "e2", source: "soft", sourcePort: "media", target: "softer", targetPort: "media" },
+    ],
+    viewport: { x: 60, y: 90, zoom: 1 },
+  });
+  const play = (id: string) => cardOf(page, id).locator(".video-player-play");
+  const heard = () => page.evaluate(() => (window as unknown as { heard(): number }).heard());
+  const hears = (level: number) =>
+    expect.poll(async () => Math.abs((await heard()) - level), { message: `a level of ${level}` }).toBeLessThan(0.02);
+
+  await play("softer").click();
+  await hears(0.8 * 0.251);
+  await play("soft").click();
+  await hears(0.8 * 0.501);
+  await expect(play("soft")).toHaveAccessibleName("Pause");
+  await expect(play("softer")).toHaveAccessibleName("Play");
+  // The file itself, and a gain changed under a sound that plays on.
+  await play("load").click();
+  await hears(0.8);
+  await play("softer").click();
+  const gain = cardOf(page, "soft").getByRole("textbox", { name: "Gain" });
+  await gain.fill("0");
+  await gain.press("Enter");
+  await hears(0.8 * 0.501);
+  await play("softer").click();
+  await expect(play("softer")).toHaveAccessibleName("Play");
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
+// Its row comes from the server's listing, and the pick is all the Flow needs
+// to read it.
+test("a LUT picked from a preset folder is drawn live and saved, with no question asked", async ({ page, request }) => {
+  const stamp = Date.now();
+  const [looks, folder, flow] = [`looks-${stamp}`, `graded-${stamp}`, `lut-${stamp}.flow.html`];
+  const photo = "projects/getting-started/images/sky.jpg";
+  const graph = {
+    nodes: [
+      { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: photo } },
+      { id: "lut", type: "lut", position: { x: 270, y: 0 }, config: {} },
+      { id: "save", type: "saveImage", position: { x: 540, y: 0 }, config: { folderPath: folder, name: "sky" } },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "image", target: "lut", targetPort: "media" },
+      { id: "e2", source: "lut", sourcePort: "media", target: "save", targetPort: "image" },
+    ],
+    viewport: { x: 60, y: 90, zoom: 1 },
+  };
+  for (const data of [
+    { parentPath: "", name: looks, type: "directory" },
+    { parentPath: "", name: folder, type: "directory" },
+    { parentPath: "", name: flow, type: "file", content: serializeFlowFile({ version: "1.0", name: "LUT", graph }) },
+  ]) {
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  }
+  const upload = `/api/space/upload?dir=${looks}&name=swap.cube`;
+  expect((await request.post(upload, { data: Buffer.from(CUBE) })).ok()).toBe(true);
+  expect((await request.post("/api/space/presets", { data: { add: "luts", folder: looks } })).ok()).toBe(true);
+  await page.goto("/");
+  await (await treeRow(page, flow)).click();
+  const [lut, save] = [cardOf(page, "lut"), cardOf(page, "save")];
+  const permissions = page.getByRole("dialog", { name: "Flow permissions" });
+  await permissions.getByRole("button", { name: "Allow" }).click();
+  await expect(save.locator(".flow-card-picture")).toBeVisible();
+  // The colors a card's picture has in all, which the cube swaps two of.
+  const colors = (card: typeof lut) =>
+    card.locator(".flow-card-picture").evaluate((el: HTMLCanvasElement) => {
+      const { data } = el.getContext("2d")?.getImageData(0, 0, el.width, el.height) ?? { data: [] };
+      const sums = [0, 0, 0, 0];
+      for (const [at, value] of data.entries()) sums[at % 4] += value;
+      return sums.map((sum) => Math.round((sum * 4) / data.length));
+    });
+  await expect.poll(async () => (await colors(save))[3]).toBe(255);
+  const [red, green] = await colors(save);
+  expect(Math.abs(red - green)).toBeGreaterThan(8);
+
+  await lut.locator(".canvas-lut-picker").click();
+  const row = page.getByRole("menuitemradio", { name: "swap" });
+  await row.hover();
+  await expect.poll(async () => Math.abs((await colors(save))[0] - green)).toBeLessThanOrEqual(2);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => Math.abs((await colors(save))[0] - red)).toBeLessThanOrEqual(2);
+  await lut.locator(".canvas-lut-picker").click();
+  await row.click();
+  await expect(lut.locator(".flow-space-drop")).toContainText("swap.cube");
+  await expect.poll(async () => Math.abs((await colors(save))[0] - green)).toBeLessThanOrEqual(2);
+
+  await save.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(permissions).toContainText(folder);
+  await expect(permissions).not.toContainText("swap.cube");
+  await permissions.getByRole("button", { name: "Allow" }).click();
+  await expect(save).toContainText("Saved as sky.png.");
+  const file = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/sky.png`)}`);
+  const { channels } = await sharp(await file.body()).stats();
+  expect(Math.abs(channels[0].mean - green)).toBeLessThanOrEqual(2);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
+// The one card whose picture ends up on disk, drawn there from the original.
+test("Save writes the picture its card shows, in full, under the next free name", async ({ page, request }) => {
+  const [flow, folder] = [`save-${Date.now()}.flow.html`, `saved-${Date.now()}`];
+  const photo = "projects/getting-started/images/sky.jpg";
+  const graph = {
+    nodes: [
+      { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: photo } },
+      { id: "invert", type: "invert", position: { x: 270, y: 0 }, config: {} },
+      { id: "save", type: "saveImage", position: { x: 540, y: 0 }, config: { folderPath: folder, name: "sky" } },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "image", target: "invert", targetPort: "media" },
+      { id: "e2", source: "invert", sourcePort: "media", target: "save", targetPort: "image" },
+    ],
+    viewport: { x: 60, y: 90, zoom: 1 },
+  };
+  for (const data of [
+    { parentPath: "", name: folder, type: "directory" },
+    { parentPath: "", name: flow, type: "file", content: serializeFlowFile({ version: "1.0", name: "Save", graph }) },
+  ]) {
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  }
+  await page.goto("/");
+  await (await treeRow(page, flow)).click();
+  const card = cardOf(page, "save");
+  const permissions = page.getByRole("dialog", { name: "Flow permissions" });
+  const allow = () => permissions.getByRole("button", { name: "Allow" }).click();
+  // Load Image asks for the photo as the Flow opens, and Save for its folder.
+  await allow();
+  await expect(card.locator(".flow-card-picture")).toBeVisible();
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(permissions).toContainText(folder);
+  await allow();
+  await expect(card).toContainText("Saved as sky.png.");
+  const read = async (path: string) => {
+    const file = await request.get(`/api/file/raw?path=${encodeURIComponent(path)}`);
+    expect(file.ok()).toBe(true);
+    return sharp(await file.body())
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+  };
+  const source = await read(photo);
+  // How far the file is from the photo, `inverted` or not, at its worst pixel.
+  const apart = async (name: string, inverted: boolean) => {
+    const { data, info } = await read(`${folder}/${name}`);
+    expect([info.width, info.height]).toEqual([source.info.width, source.info.height]);
+    let most = 0;
+    for (const [at, value] of source.data.entries()) {
+      most = Math.max(most, Math.abs(data[at] - (inverted ? 255 - value : value)));
+    }
+    return most;
+  };
+  expect(await apart("sky.png", true)).toBeLessThanOrEqual(1);
+
+  // A setting reaches the card after it at once, and the next file.
+  const invert = cardOf(page, "invert").getByRole("textbox", { name: "Invert" });
+  await invert.fill("0");
+  await invert.press("Enter");
+  await expect(card).not.toContainText("Saved as");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card).toContainText("Saved as sky_001.png.");
+  expect(await apart("sky_001.png", false)).toBeLessThanOrEqual(1);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});

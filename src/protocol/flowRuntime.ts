@@ -9,6 +9,7 @@ import {
   forEachItems,
   generationModel,
   isHeld,
+  isMediaValue,
   NeedsUserError,
   type NodeExecutionContext,
   type NodeExecutor,
@@ -175,7 +176,18 @@ const ITEMS_AT_ONCE = 4;
 // the values on its inputs. Never config alone, since an edited note
 // upstream changes an input with no config touched.
 export function fingerprintOf(node: FlowNodeInstance, inputs: Record<string, PortValue>): string {
-  return shortDigest({ type: node.type, config: node.config, inputs });
+  return shortDigest({ type: node.type, config: node.config, inputs: comparedValues(inputs) });
+}
+
+/** Values as they are compared: an image, a clip or a sound by its id, which
+ * names what it is wherever it was read from. */
+export function comparedValues(values: Record<string, PortValue>): Record<string, unknown> {
+  const compared = (value: PortValue): unknown => {
+    if (isMediaValue(value)) return { type: value.type, id: value.id };
+    if (value.type !== "prompt") return value;
+    return { ...value, images: value.images.map(({ id, path, pin, note }) => ({ id, path, pin, note })) };
+  };
+  return Object.fromEntries(Object.entries(values).map(([port, value]) => [port, compared(value)]));
 }
 
 // A stored type may name no executor, or a key every object inherits.
@@ -287,8 +299,8 @@ export async function runPrepared(
   hooks?: RunHooks,
   recall?: Recall,
 ): Promise<RunResult> {
-  const { regenerating, refreshing } = prepared;
-  const context: NodeExecutionContext = { ...caller, regenerating, refreshing };
+  const { regenerating, refreshing, saving } = prepared;
+  const context: NodeExecutionContext = { ...caller, regenerating, refreshing, saving };
   const { graph, registry, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
   const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();
@@ -373,7 +385,7 @@ export async function runPrepared(
     }
     if (checks.length && !errors.size) {
       try {
-        for (const { nodeId, message } of await context.checkDependencies(checks)) {
+        for (const { nodeId, message } of await context.checkDependencies(checks, context.clock)) {
           if (!errors.has(nodeId)) fail(nodeId, { reason: "node", message });
         }
       } catch (error) {
@@ -394,9 +406,10 @@ export async function runPrepared(
 
   const contextFor = (id: string): NodeExecutionContext => {
     const grant = pathGrants.get(id);
+    const wiredInputs = new Set(incoming.get(id)?.map((edge) => edge.targetPort));
     return grant?.type === "readColumn" || grant?.type === "writeColumn" || grant?.type === "readClass"
-      ? { ...context, pathGrant: grant }
-      : context;
+      ? { ...context, wiredInputs, pathGrant: grant }
+      : { ...context, wiredInputs };
   };
 
   // Each node the zone owns, settled with what stopped the zone, a zone held
@@ -500,9 +513,40 @@ export async function runPrepared(
         edge.sourcePort
       ];
 
+    // Nodes that go in list order: an item waits at one until every earlier
+    // item is past it. Items start in that order, so none waits for an item
+    // that hasn't started.
+    const inOrder = order.filter((id) => definitionOf(nodesById.get(id)?.type ?? "", registry)?.inOrder);
+    const past = new Map<string, Promise<unknown>>();
+    function takeTurns(): Map<string, { comes: Promise<unknown>; pass: () => void }> {
+      return new Map(
+        inOrder.map((id) => {
+          const comes = past.get(id) ?? Promise.resolve();
+          let pass = () => {};
+          const passed = new Promise<void>((resolve) => {
+            pass = resolve;
+          });
+          past.set(
+            id,
+            comes.then(() => passed),
+          );
+          return [id, { comes, pass }];
+        }),
+      );
+    }
+
     // One item through the zone's nodes. True when a Generate node ran for
     // it rather than being answered from memory.
     async function runItem(index: number): Promise<boolean> {
+      const turns = takeTurns();
+      try {
+        return await runNodes(index, turns);
+      } finally {
+        for (const { pass } of turns.values()) pass();
+      }
+    }
+
+    async function runNodes(index: number, turns: ReturnType<typeof takeTurns>): Promise<boolean> {
       const item: ItemRun = {
         outputs: new Map(),
         errors: new Map(),
@@ -527,6 +571,8 @@ export async function runPrepared(
       let generated = false;
       for (const id of order) {
         const node = nodesById.get(id) as FlowNodeInstance;
+        const turn = turns.get(id);
+        if (turn && !failedFirst) await turn.comes;
         if (context.signal?.aborted) {
           failed(id, stopped(context.signal), false);
           continue;
@@ -593,6 +639,7 @@ export async function runPrepared(
             if (need && !needs.has(id)) needs.set(id, need);
           }
         } finally {
+          turn?.pass();
           hooks?.onNodeFinish?.(id, progress(), index);
         }
       }

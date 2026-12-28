@@ -213,12 +213,13 @@
   background: none;
 }
 
-.flow-app-output-value:has(> img) {
+.flow-app-output-value:has(> img, > canvas) {
   padding: 0;
   background: var(--bg-inset);
 }
 
-.flow-app-output-value > img {
+.flow-app-output-value > img,
+.flow-app-output-value > canvas {
   display: block;
   width: 100%;
   height: 100%;
@@ -252,6 +253,12 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+/* A sound's waveform has a frame of its own. */
+.flow-app-output-value.has-clip:has(> .flow-card-sound) {
+  border: none;
+  background: none;
 }
 
 .flow-app-output > .btn {

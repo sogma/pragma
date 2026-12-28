@@ -2,6 +2,7 @@
 // node's config keeps of the Table, the pins, and the value a field takes.
 import type { PortValue } from "./flowExecutors.ts";
 import {
+  aValueOf,
   FIELD_TYPES,
   type FlowPort,
   fieldPortType,
@@ -97,7 +98,7 @@ export function wiredFieldValue(column: TableColumn, value: PortValue): string |
     case "boolean":
       return value.value;
     default:
-      throw new Error(`"${column.label}" can't hold ${value.type === "video" ? "a" : "an"} ${value.type}`);
+      throw new Error(`"${column.label}" can't hold ${aValueOf(value.type)}`);
   }
 }
 

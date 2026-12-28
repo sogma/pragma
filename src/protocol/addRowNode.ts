@@ -2,7 +2,7 @@
 // which of its values a column takes.
 import { columnInputs, columnPinsConfig } from "./columnPins.ts";
 import type { PortValue } from "./flowExecutors.ts";
-import type { FlowPort, TableColumn } from "./types.ts";
+import { aValueOf, type FlowPort, type TableColumn } from "./types.ts";
 
 export const ADD_ROW_NODE_TYPE = "addRow";
 
@@ -56,7 +56,7 @@ export function cellText(value: PortValue): string {
     case "number":
       return String(value.value);
     default:
-      throw new Error(`A Table cell can't hold ${value.type === "video" ? "a" : "an"} ${value.type}`);
+      throw new Error(`A Table cell can't hold ${aValueOf(value.type)}`);
   }
 }
 

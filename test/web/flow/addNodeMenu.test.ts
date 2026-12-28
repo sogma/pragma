@@ -17,18 +17,27 @@ function openMenu(): MenuOpenOptions {
 }
 
 describe("addNodeMenu", () => {
-  it("lists the categories in their declared order", () => {
-    expect(openMenu().items?.map((item) => item.label)).toEqual([...FLOW_NODE_CATEGORIES]);
+  const offered = Object.values(FLOW_NODE_REGISTRY).filter((definition) => !definition.unlisted);
+
+  it("lists the categories that hold a type it offers, in their declared order", () => {
+    const holding = FLOW_NODE_CATEGORIES.filter((category) => offered.some((each) => each.category === category));
+    expect(openMenu().items?.map((item) => item.label)).toEqual(holding);
   });
 
-  it("files every type once, under its own category", () => {
+  it("leaves out a type that works in a Flow but that nothing offers, also from a search", () => {
+    expect(FLOW_NODE_REGISTRY.loadAudio.unlisted).toBe(true);
+    const found = openMenu().search?.filter("audio") ?? [];
+    expect(found.map((leaf) => leaf.data?.nodeType)).not.toContain("loadAudio");
+  });
+
+  it("files every type it offers once, under its own category", () => {
     const filed = (openMenu().items ?? []).flatMap((category) =>
       (Array.isArray(category.submenu) ? category.submenu : []).map((leaf) => ({
         type: leaf.data?.nodeType ?? "",
         category: category.label,
       })),
     );
-    expect(filed.map(({ type }) => type).sort()).toEqual(Object.keys(FLOW_NODE_REGISTRY).sort());
+    expect(filed.map(({ type }) => type).sort()).toEqual(offered.map(({ type }) => type).sort());
     for (const { type, category } of filed) expect(category).toBe(FLOW_NODE_REGISTRY[type].category);
   });
 

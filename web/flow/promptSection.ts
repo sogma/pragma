@@ -6,10 +6,10 @@
 // carries.
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import { previewPrompt } from "../../src/protocol/flowExecutors.ts";
-import { nodePorts } from "../../src/protocol/flowNodes.ts";
-import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { el } from "../lib/dom.ts";
 import { openPromptSections } from "../services/settings.ts";
+import { broughtWires } from "./broughtWires.ts";
 import { createFoldLine } from "./foldLine.ts";
 import { type PromptImagesDeps, receivedThumbs } from "./promptImages.ts";
 import { createReceivedPrompt, type ReceivedPrompt } from "./receivedPrompt.ts";
@@ -17,15 +17,6 @@ import { createReceivedPrompt, type ReceivedPrompt } from "./receivedPrompt.ts";
 type NodeOutputs = ReadonlyMap<string, Readonly<Record<string, PortValue | undefined>>>;
 
 const WAITING = "Waiting for a node before this one";
-
-const SENT_TYPES = new Set(["prompt", "image", "video"]);
-
-/** The wires that bring a Generate node its prompt and the files sent with
- * it. A wire into a setting, such as the model, is none of them. */
-export function promptWires(graph: FlowGraph, node: FlowNodeInstance): FlowEdgeInstance[] {
-  const sent = new Set(nodePorts(node).inputs.flatMap(({ id, type }) => (SENT_TYPES.has(type) ? [id] : [])));
-  return graph.edges.filter((edge) => edge.target === node.id && sent.has(edge.targetPort));
-}
 
 export interface PromptSectionDeps extends Pick<PromptImagesDeps, "openChipMenu"> {
   graph(): FlowGraph;
@@ -110,7 +101,7 @@ export function createPromptSection(node: FlowNodeInstance, deps: PromptSectionD
       if (wired && open) deps.opened();
     },
     show(outputs) {
-      const wires = promptWires(deps.graph(), node);
+      const wires = broughtWires(deps.graph(), node);
       const inputs: Record<string, PortValue> = {};
       for (const { source, sourcePort, targetPort } of wires) {
         const value = outputs?.get(source)?.[sourcePort];

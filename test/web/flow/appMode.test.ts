@@ -1,13 +1,26 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
+import { adjustMedia } from "../../../src/protocol/mediaSteps.ts";
+import { fileMedia, inlineMedia, type Media } from "../../../src/protocol/mediaValue.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
+import { changeVolume } from "../../../src/protocol/volume.ts";
 import { ApiError, type FlowReadResult } from "../../../web/core/apiClient.ts";
 import { type AppModeDeps, createAppMode, placeExposedNode } from "../../../web/flow/appMode.ts";
 import { chipClearOf } from "../../../web/lib/fileChip.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 import { drop } from "../support/drag.ts";
 import { fakeModelFields } from "../support/fakeModelFields.ts";
+import { shownOn } from "../support/livePictures.ts";
+import { fakePlayers } from "../support/players.ts";
+
+vi.mock("../../../web/flow/livePictures.ts", async () =>
+  (await import("../support/livePictures.ts")).fakeLivePictures(),
+);
+vi.mock("../../../web/services/waveforms.ts", () => ({
+  audioWaveforms: () => ({ peek: () => undefined, load: async () => undefined }),
+}));
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // A Load Image field's picture zone, beside its chip, which is a drop
@@ -61,6 +74,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
       throw new Error("no files in this test");
     }),
     injectAppletRuntime: vi.fn(() => ""),
+    wholeInputs: vi.fn(async () => ({})),
     previewResult: vi.fn(),
     viewContext: () => "projects/film",
     ...overrides,
@@ -191,7 +205,7 @@ describe("appMode", () => {
     // The form's Run makes the first, so it waits for one.
     expect(generate[0].hidden).toBe(true);
     appMode.showResults({
-      outputs: new Map([["generateImage-1", { image: { type: "image", mediaType: "image/png", data: "AAAA" } }]]),
+      outputs: new Map([["generateImage-1", { image: { type: "image", ...inlineMedia("image/png", "AAAA") } }]]),
       errors: new Map(),
     });
     expect(generate[0].hidden).toBe(false);
@@ -236,6 +250,41 @@ describe("appMode", () => {
     expect(value.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
   });
 
+  it("plays a clip or a sound a node changed as its card does, and a file's own clip as a result", () => {
+    fakePlayers();
+    const clip = fileMedia("space:clips/a.mp4", "a".repeat(64), "video/mp4", { width: 1280, height: 720 });
+    const song = fileMedia("space:song.wav", "b".repeat(64), "audio/wav", { duration: 12 });
+    const { appMode, elements } = setup([
+      node("sepia", { mediaKind: "video" }, ["media"]),
+      node("volume", { gain: "-6" }, ["media"]),
+    ]);
+    appMode.setActive(true);
+    const tile = (type: string) => elements.appModePane.querySelector(`[data-node-id="${type}-1"]`) as HTMLElement;
+    expect(["sepia", "volume"].map((type) => tile(type).querySelector(".empty")?.textContent)).toEqual([
+      "Not run yet",
+      "Not run yet",
+    ]);
+    const show = (video: Media, audio: Media) =>
+      appMode.showResults({
+        outputs: new Map<string, Record<string, PortValue>>([
+          ["sepia-1", { media: { type: "video", ...video } }],
+          ["volume-1", { media: { type: "audio", ...audio } }],
+        ]),
+        errors: new Map(),
+      });
+    const brown = adjustMedia(clip, { filter: "sepia", amount: 100 });
+    show(brown, changeVolume(song, { gain: -6, fadeIn: 0, fadeOut: 0 }));
+    expect(shownOn(tile("sepia"))).toBe(brown.id);
+    expect(tile("sepia").querySelector(".video-player")).not.toBeNull();
+    expect(tile("volume").querySelector(".flow-card-sound > .audio-track")).not.toBeNull();
+
+    show(clip, song);
+    expect(shownOn(tile("sepia"))).toBeUndefined();
+    expect(tile("sepia").querySelector("video")?.getAttribute("src")).toBe("/api/file/raw?path=clips%2Fa.mp4");
+    appMode.setActive(false);
+    vi.restoreAllMocks();
+  });
+
   // The picture shown is the run's copy; the preview reads the file it was saved as.
   it("previews a Generate node's file from a click on its picture or its clip, and no loaded picture", () => {
     const media = [
@@ -250,7 +299,7 @@ describe("appMode", () => {
     ];
     const { appMode, deps, elements } = setup(nodes);
     appMode.setActive(true);
-    const picture = { type: "image", mediaType: "image/png", data: "AAAA" } as const;
+    const picture = { type: "image", ...inlineMedia("image/png", "AAAA") } as const;
     appMode.showResults({
       outputs: new Map([
         ["generateImage-1", { image: picture, path: { type: "text", value: "/art/a-0123456789ab.png" } }],
@@ -288,7 +337,7 @@ describe("appMode", () => {
     appMode.setActive(true);
     const picture = () => elements.appModePane.querySelector<HTMLImageElement>(".flow-app-output-value img");
     const show = (data: string) => {
-      const image = { type: "image", mediaType: "image/png", data } as const;
+      const image = { type: "image", ...inlineMedia("image/png", data) } as const;
       const path = { type: "text", value: "/art/poster 1.canvas.html" } as const;
       appMode.showResults({ outputs: new Map([["loadCanvas-1", { image, path }]]), errors: new Map() });
     };
@@ -497,7 +546,8 @@ describe("appMode", () => {
   // Expose is the graph's, and every field here is exposed already, so a
   // right-click offers only the picture's own actions.
   it("an exposed image picker's right-click offers Choose image and Clear, and no Expose", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const facts = { digest: "a".repeat(64), size: 3, width: 40, height: 30 };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", ...facts };
     const loadImage = node("loadImage", { imagePath: "refs/plate.png" }, ["imagePath"]);
     const { appMode, elements, opened } = setup([loadImage], { read: vi.fn(async () => image) });
     appMode.setActive(true);

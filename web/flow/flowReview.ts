@@ -93,14 +93,21 @@ function valueName(node: FlowNodeInstance, value: NodeValue): string {
   );
 }
 
+// A setting as its card shows it: a dropdown's choice by its label, a blank
+// one as the first.
+function settingText(type: string, key: string, value: unknown): string {
+  const field = FLOW_NODE_REGISTRY[type]?.configFields.find((each) => each.key === key);
+  return field?.optionLabels?.[String(value || field.options?.[0])]?.label ?? shortValue(value);
+}
+
 // What a change does to one value, old to new.
 function valueChange(before: FlowNodeInstance, after: FlowNodeInstance | undefined, value: NodeValue): string {
   if ("field" in value && value.field === "position") return "moved";
   const read = (node: FlowNodeInstance | undefined) =>
     "config" in value
-      ? node?.config[value.config]
-      : (node as unknown as Record<string, unknown> | undefined)?.[value.field];
-  return `${shortValue(read(before))} → ${shortValue(read(after))}`;
+      ? settingText(before.type, value.config, node?.config[value.config])
+      : shortValue((node as unknown as Record<string, unknown> | undefined)?.[value.field]);
+  return `${read(before)} → ${read(after)}`;
 }
 
 function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
@@ -274,7 +281,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       shown?.classList.add("flow-review-field-changed");
       // A line through words would read as the words taken away.
       const look = inWords(old) ? "removed-words" : "removed";
-      if (shown) card.append(hoverOver(card, shown, shortValue(old), look));
+      if (shown) card.append(hoverOver(card, shown, settingText(card.dataset.nodeType ?? "", key, old), look));
     }
     // "Yours kept" moves from the card to the field that keeps it, unless
     // some kept edit has no field to show it.

@@ -80,18 +80,25 @@ import type {
   FlowContextScopesRequestBody,
   FlowDependenciesRequestBody,
   FlowDependenciesResponse,
+  FlowFindImageResponse,
+  FlowFindVideoResponse,
   FlowGenerateImageRequestBody,
   FlowGenerateObjectsRequestBody,
   FlowGenerateOptionsRequestBody,
   FlowGenerateRequestBody,
   FlowGenerateVideoRequestBody,
   FlowGrantRequestBody,
+  FlowImageRequestBody,
+  FlowImageResponse,
   FlowMatchDocumentsRequestBody,
   FlowMatchDocumentsResponse,
   FlowReadRequestBody,
   FlowReadResult,
   FlowReferenceNotesRequestBody,
   FlowReferenceNotesResponse,
+  FlowRequestBody,
+  FlowSaveImageRequestBody,
+  FlowSaveImageResponse,
   FlowTileResponse,
   FlowUnattendedRequestBody,
   FlowUpdateRowRequestBody,
@@ -274,6 +281,7 @@ import type { ClassRow } from "../../src/protocol/class.ts";
 import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
+import type { MediaGraph } from "../../src/protocol/mediaValue.ts";
 import type { ReferenceQuery } from "../../src/protocol/resolveReferencesNode.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
@@ -1827,11 +1835,25 @@ export async function requestFlowRead(
   });
 }
 
+/** The bytes of an image a run passes by reference, its steps drawn. */
+export async function requestFlowImage(
+  kind: AccessKind,
+  path: string,
+  image: MediaGraph,
+  run?: string,
+): Promise<FlowImageResponse> {
+  return request<FlowImageResponse>("/api/flow/image", {
+    method: "POST",
+    body: { kind, path, image, ...(run !== undefined ? { run } : {}) } satisfies FlowImageRequestBody,
+    fallback: "Couldn't read the image",
+  });
+}
+
 export async function requestFlowCanvasPicture(
   kind: AccessKind,
   path: string,
   targetPath: string,
-  replacements: readonly CanvasReplacement[],
+  replacements: readonly CanvasReplacement<MediaGraph>[],
   run?: string,
 ): Promise<FlowReadResult> {
   return request<FlowReadResult>("/api/flow/canvas-picture", {
@@ -1851,11 +1873,12 @@ export async function requestFlowDependencies(
   path: string,
   nodeIds: string[],
   picked: string[],
+  now: string,
   signal?: AbortSignal,
 ): Promise<FlowDependenciesResponse> {
   return request<FlowDependenciesResponse>("/api/flow/dependencies", {
     method: "POST",
-    body: { kind: "flow", path, nodeIds, picked } satisfies FlowDependenciesRequestBody,
+    body: { kind: "flow", path, nodeIds, picked, now } satisfies FlowDependenciesRequestBody,
     signal,
     fallback: "Couldn't check the Flow's dependencies",
   });
@@ -1950,6 +1973,18 @@ export async function requestFlowWriteTable(
     method: "POST",
     body: { kind, path, targetPath, shape, rows } satisfies FlowWriteTableRequestBody,
     fallback: "Writing the Table failed",
+  });
+}
+
+export async function requestFlowSaveImage(
+  kind: AccessKind,
+  path: string,
+  saving: Omit<FlowSaveImageRequestBody, keyof FlowRequestBody>,
+): Promise<FlowSaveImageResponse> {
+  return request<FlowSaveImageResponse>("/api/flow/save-image", {
+    method: "POST",
+    body: { kind, path, ...saving } satisfies FlowSaveImageRequestBody,
+    fallback: "Saving the image failed",
   });
 }
 
@@ -2083,6 +2118,20 @@ export async function requestFlowGenerateImage(
   });
 }
 
+/** The newest image made of these inputs, or null with none. Unlike the
+ * request above, it never makes one. */
+export async function requestFlowFindImage(
+  kind: AccessKind,
+  path: string,
+  body: GenerateImageRequestBody,
+): Promise<FlowFindImageResponse> {
+  return request<FlowFindImageResponse>("/api/flow/find-image", {
+    method: "POST",
+    body: { kind, path, ...body } satisfies FlowGenerateImageRequestBody,
+    fallback: "Couldn't look for the image",
+  });
+}
+
 /** The clip already there for these inputs, or the job making it, which the
  * caller then waits on through /api/jobs. */
 export async function requestFlowGenerateVideo(
@@ -2096,6 +2145,18 @@ export async function requestFlowGenerateVideo(
     body: { kind, path, ...body } satisfies FlowGenerateVideoRequestBody,
     fallback: "Video generation failed",
     signal,
+  });
+}
+
+export async function requestFlowFindVideo(
+  kind: AccessKind,
+  path: string,
+  body: GenerateVideoRequestBody,
+): Promise<FlowFindVideoResponse> {
+  return request<FlowFindVideoResponse>("/api/flow/find-video", {
+    method: "POST",
+    body: { kind, path, ...body } satisfies FlowGenerateVideoRequestBody,
+    fallback: "Couldn't look for the clip",
   });
 }
 

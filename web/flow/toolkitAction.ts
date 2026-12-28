@@ -7,6 +7,7 @@ import type { FileResponse } from "../../src/protocol/api.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import {
   buttonStop,
+  clipFile,
   type DocumentPort,
   type PortValue,
   promptMediaSummary,
@@ -185,7 +186,7 @@ function rootFailure(graph: FlowGraph, result: RunResult): Error | undefined {
 function display(value: PortValue): string {
   if (value.type === "text") return value.value;
   if (value.type === "image") return "(image)";
-  if (value.type === "video") return value.path;
+  if (value.type === "video" || value.type === "audio") return clipFile(value)?.path ?? `(${value.type})`;
   if (value.type === "prompt") {
     const summary = promptMediaSummary(value);
     return summary ? `${value.text}\n(${summary})` : value.text;

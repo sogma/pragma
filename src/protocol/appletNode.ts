@@ -1,20 +1,28 @@
 // An Applet as a Flow node: what its config holds, whether a run calls it,
 // and how what it reports or returns becomes the values a run hands on.
-import type { PortValue } from "./flowExecutors.ts";
 import {
   type AppletPorts,
   type FlowGraph,
   type FlowNodeInstance,
   type FlowPort,
+  type FlowPortType,
   isBase64,
   isInlineImageMediaType,
 } from "./types.ts";
+import type { WholeValue } from "./wholeValue.ts";
 
 export const APPLET_NODE_TYPE = "applet";
 
 // What one node may keep of what its frame reports, as JSON characters. A
 // frame grab is the large case: a 768×432 JPEG is about 100 KB.
 const MAX_SAVED_LENGTH = 2_000_000;
+
+/** A value an Applet reports or returns. Its image is bytes, in the node's
+ * config too. */
+export type AppletValue = Exclude<WholeValue, { type: "video" | "audio" | "prompt" }>;
+
+export const isAppletPortType = (type: FlowPortType): type is AppletValue["type"] =>
+  type !== "video" && type !== "audio" && type !== "prompt";
 
 /** An Applet node's config, all of it written by the host. `appletHash` and
  * `ports` are what the editor last read from the file, kept so a run and the
@@ -25,7 +33,7 @@ export interface AppletNodeConfig {
   appletHash?: string;
   ports?: AppletPorts;
   state?: unknown;
-  outputs?: Record<string, PortValue>;
+  outputs?: Record<string, AppletValue>;
 }
 
 /** One call of the function an Applet with inputs and outputs names, for a
@@ -35,7 +43,7 @@ export interface AppletCall {
   nodeId: string;
   appletPath: string;
   appletHash?: string;
-  inputs: Record<string, PortValue>;
+  inputs: Record<string, WholeValue>;
   state: unknown;
 }
 
@@ -86,13 +94,13 @@ export function appletNodeConfig(config: Record<string, unknown>): AppletNodeCon
     appletHash: text("appletHash"),
     ports: readSavedPorts(config.ports),
     state: config.state,
-    outputs: isRecord(config.outputs) ? (config.outputs as Record<string, PortValue>) : undefined,
+    outputs: isRecord(config.outputs) ? (config.outputs as Record<string, AppletValue>) : undefined,
   };
 }
 
 const DATA_URL = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/;
 
-function portValue(port: FlowPort, raw: unknown): PortValue | string {
+function portValue(port: FlowPort, raw: unknown): AppletValue | string {
   switch (port.type) {
     case "text":
       return typeof raw === "string" ? { type: "text", value: raw } : `"${port.id}" takes text`;
@@ -106,6 +114,8 @@ function portValue(port: FlowPort, raw: unknown): PortValue | string {
       return raw === undefined ? `"${port.id}" takes a value` : { type: "object", value: raw };
     case "video":
       return `"${port.id}" can't carry a clip: an Applet port is never a video`;
+    case "audio":
+      return `"${port.id}" can't carry a sound: an Applet port is never audio`;
     case "prompt":
       return `"${port.id}" can't carry a prompt: an Applet port is never a prompt`;
     case "image": {
@@ -125,11 +135,11 @@ function portValue(port: FlowPort, raw: unknown): PortValue | string {
   }
 }
 
-type AppletOutputs = { outputs: Record<string, PortValue> } | { error: string };
+type AppletOutputs = { outputs: Record<string, AppletValue> } | { error: string };
 
 function portValues(ports: AppletPorts, raw: unknown): AppletOutputs {
   if (!isRecord(raw)) return { error: "Outputs must be an object keyed by output port" };
-  const outputs: Record<string, PortValue> = {};
+  const outputs: Record<string, AppletValue> = {};
   for (const [id, value] of Object.entries(raw)) {
     const port = ports.outputs.find((candidate) => candidate.id === id);
     if (!port) {

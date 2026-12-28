@@ -221,6 +221,7 @@ describe("what a box offers", () => {
     const graph: FlowGraph = {
       nodes: [
         nodeOf("pic", "loadImage", { imagePath: "art/tower.jpg" }),
+        nodeOf("gray", "grayscale"),
         nodeOf("gen", "generateText"),
         nodeOf("button", "button"),
         nodeOf("text-1", "text"),
@@ -228,7 +229,8 @@ describe("what a box offers", () => {
       ],
       edges: [
         wire("text-1", "text", "prompt-1", "text"),
-        wire("pic", "image", "gen", "image_1"),
+        wire("pic", "image", "gray", "media"),
+        wire("gray", "media", "gen", "image_1"),
         wire("button", "path", "gen", "context"),
         wire("gen", "prompt", "prompt-1", "prompt"),
       ],

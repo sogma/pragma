@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasReplacement } from "../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { adjustMedia } from "../../src/protocol/mediaSteps.ts";
+import { inlineMedia, type MediaGraph } from "../../src/protocol/mediaValue.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import {
@@ -77,6 +79,12 @@ async function refusal(promise: Promise<unknown>): Promise<{ status?: number; me
   throw new Error("The read was allowed");
 }
 
+// A canvas's read, which carries the image drawn rather than a reference.
+function drawn(read: Awaited<ReturnType<typeof performFlowRead>>) {
+  if (read.kind !== "image" || !("data" in read)) throw new Error(`read as ${read.kind}`);
+  return read;
+}
+
 const LOAD_POSTER = node("load", "loadImage", { imagePath: "space:art/poster.canvas.html" });
 const CANVAS = "readFile:space:art/poster.canvas.html";
 
@@ -113,9 +121,8 @@ describe("a Flow's read of a canvas", () => {
     const metadata = [{ key: "description", values: ["Sky"] }];
     await put(space, canvasPath, poster([SKY], metadata));
     const store = pictures();
-    const picture = await read(flow, store);
+    const picture = drawn(await read(flow, store));
     expect(reads()).toBe(2);
-    if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
     expect(picture.metadata).toEqual(metadata);
     const pixels = await sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
     expect([...pixels.subarray(0, 3)]).toEqual([0, 0, 255]);
@@ -137,8 +144,7 @@ describe("a Flow's read of a canvas", () => {
     expect((await refusal(read(flow))).message).toContain('"readLayers:space:" for layer "Sky"');
 
     await grant(flow, ["readLayers:space:"]);
-    const picture = await read(flow);
-    if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
+    const picture = drawn(await read(flow));
     expect(picture.mediaType).toBe("image/png");
     const { info } = await sharp(Buffer.from(picture.data, "base64")).raw().toBuffer({ resolveWithObject: true });
     expect([info.width, info.height]).toEqual([4, 4]);
@@ -258,10 +264,10 @@ describe("a canvas layers grant", () => {
 describe("a Load Canvas's picture with layers replaced", () => {
   const pictures = () => createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-"));
   const POSTER = "space:art/poster.canvas.html";
-  const pixels = async (picture: Awaited<ReturnType<typeof performFlowRead>>) => {
-    if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
-    return sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
-  };
+  const pixels = async (picture: Awaited<ReturnType<typeof performFlowRead>>) =>
+    sharp(Buffer.from(drawn(picture).data, "base64"))
+      .raw()
+      .toBuffer();
   const idsOf = async (relative: string) => {
     const read = parseCanvasFile(await readFile(path.join(space, ...relative.split("/")), "utf8"));
     return Object.fromEntries((read?.layers ?? []).map((layer) => [layer.name, layer.id as string]));
@@ -317,7 +323,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
       await put(space, "art/poster.canvas.html", html);
       const flow = await granted([CANVAS]);
       const { Sun } = await idsOf("art/poster.canvas.html");
-      const image = { mediaType: "image/png", data: (await solid("#00ff00", 8, 4)).toString("base64") };
+      const image = inlineMedia("image/png", (await solid("#00ff00", 8, 4)).toString("base64"));
       const result = await performFlowCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
       const raw = await pixels(result);
       for (let y = 0; y < 6; y++) {
@@ -337,7 +343,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
     const before = await readFile(path.join(space, "art/poster.canvas.html"), "utf8");
     const flow = await granted([...ALL, "readFile:space:art/green.png"]);
     const store = tempDir("pragma-canvas-pictures-");
-    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
+    const image = inlineMedia("image/png", (await green()).toString("base64"));
     const { Sun } = await idsOf("art/poster.canvas.html");
 
     const replaced = await performFlowCanvasPicture(
@@ -352,6 +358,21 @@ describe("a Load Canvas's picture with layers replaced", () => {
     expect(await pixels(replaced)).toEqual(await pixels(copy));
     expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(before);
     expect(await readdir(store)).toEqual([]);
+  });
+
+  // Sent to a model it would go as a JPEG, and be encoded a second time here.
+  it("draws a photo its steps changed without loss", async () => {
+    const noise = Buffer.from(Array.from({ length: 4 * 4 * 3 }, (_, at) => (at * 89) % 256));
+    const photo = await sharp(noise, { raw: { width: 4, height: 4, channels: 3 } })
+      .jpeg({ quality: 100, chromaSubsampling: "4:4:4" })
+      .toBuffer();
+    const stored = await sharp(photo).ensureAlpha().raw().toBuffer();
+    const image = adjustMedia(inlineMedia("image/jpeg", photo.toString("base64")), { filter: "invert", amount: 100 });
+    await put(space, "art/poster.canvas.html", poster([SUN]));
+    const flow = await granted([CANVAS]);
+    const { Sun } = await idsOf("art/poster.canvas.html");
+    const result = await performFlowCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
+    expect(await pixels(result)).toEqual(Buffer.from(stored.map((value, at) => (at % 4 === 3 ? value : 255 - value))));
   });
 
   it("draws a wired text with every other text setting the layer has", async () => {
@@ -388,7 +409,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
   it("needs no grant of a replaced image layer's scope, whose image it never reads", async () => {
     const flow = await granted([CANVAS, "readLayers:space:"]);
     const { Sun } = await idsOf("art/poster.canvas.html");
-    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
+    const image = inlineMedia("image/png", (await green()).toString("base64"));
     expect((await performFlowCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }])).kind).toBe("image");
     expect((await refusal(performFlowCanvasPicture(space, flow, POSTER, []))).message).toContain(
       '"readLayers:space:art" for layer "Sun"',
@@ -398,8 +419,8 @@ describe("a Load Canvas's picture with layers replaced", () => {
   it("refuses an id that names no layer, one two layers share, and a layer of the other kind, by the pin's name", async () => {
     const flow = await granted(ALL);
     const { Sun } = await idsOf("art/poster.canvas.html");
-    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
-    const refused = async (replacement: CanvasReplacement) =>
+    const image = inlineMedia("image/png", (await green()).toString("base64"));
+    const refused = async (replacement: CanvasReplacement<MediaGraph>) =>
       refusal(performFlowCanvasPicture(space, flow, POSTER, [replacement]));
 
     expect(await refused({ id: "l_00000000", name: "Gone", image })).toEqual({

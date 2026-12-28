@@ -16,14 +16,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { GenerateImageRequestBody } from "../../src/protocol/api.ts";
 import type { ImageCallOptions, ProviderImageJobs } from "../../src/protocol/imageGeneration.ts";
+import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import {
   type FlowDocument,
   FlowRequestError,
+  performFlowFindImage,
   performFlowGenerateImage,
   readFlowDocument,
   startFlowGenerateImage,
 } from "../../src/server/flowAccess.ts";
-import { grantCapability } from "../../src/server/grants.ts";
+import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
 import { createJobRunner } from "../../src/server/jobRunner.ts";
 import type { JobRecord } from "../../src/server/jobs.ts";
 import type { ResolvedImageModel } from "../../src/server/mediaModels.ts";
@@ -353,7 +355,7 @@ describe("performFlowGenerateImage", () => {
     expect(calls).toHaveLength(2);
   });
 
-  const reference = (pin: number) => ({ pin, mediaType: "image/png", data: Buffer.from(PNG).toString("base64") });
+  const reference = (pin: number) => ({ pin, image: inlineMedia("image/png", Buffer.from(PNG).toString("base64")) });
   const resolveAs = (modelId: string) => (): ResolvedImageModel => ({ ...resolve(), modelId });
 
   it("sends each mention as its image's place, in the model's own words, else the default ones", async () => {
@@ -410,6 +412,51 @@ describe("performFlowGenerateImage", () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     rmSync(path.join(space, "art"), { recursive: true });
     expect(await statusOf(performFlowGenerateImage(space, flow, body(), undefined, resolve))).toBe(400);
+  });
+});
+
+// A node's own Save asks for a result it has no memory of. It must never cost
+// anything, whatever it finds.
+describe("performFlowFindImage", () => {
+  const find = (fields: Partial<GenerateImageRequestBody> = {}) =>
+    performFlowFindImage(space, flow, body(fields), resolve);
+
+  it("answers the newest image made of the same inputs, whatever take is asked for, and calls no model", async () => {
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    const first = await performFlowGenerateImage(space, flow, body({ prefix: "city" }), undefined, resolve);
+    const second = await performFlowGenerateImage(space, flow, body({ take: "new" }), undefined, resolve);
+    expect(calls).toHaveLength(2);
+    const listed = readdirSync(path.join(space, "art"));
+
+    const found = { image: second.image, path: second.path, model: "test/m", take: 2, reused: true, warnings: [] };
+    expect(await find()).toEqual(found);
+    // Asked for under another prefix or as a new take: still found, and never copied or made.
+    expect(await find({ prefix: "town", take: "new" })).toEqual(found);
+    rmSync(path.join(space, second.path));
+    expect(await find()).toMatchObject({ path: first.path, take: 1 });
+    expect(readdirSync(path.join(space, "art"))).toEqual(listed.filter((name) => name !== path.basename(second.path)));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("answers null for inputs nothing was made of, or a folder that is gone", async () => {
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    await performFlowGenerateImage(space, flow, body(), undefined, resolve);
+    expect(await find({ prompt: "Another city" })).toBeNull();
+    expect(await find({ seed: "4" })).toBeNull();
+    rmSync(path.join(space, "art"), { recursive: true });
+    expect(await find()).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("looks only where the Flow may generate, without asking or resolving a model", async () => {
+    expect(await find()).toBeNull();
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    await performFlowGenerateImage(space, flow, body(), undefined, resolve);
+    await revokeCapability(space, flow.subject, "generateImage:space:art");
+    const model = vi.fn(resolve);
+    expect(await performFlowFindImage(space, flow, body(), model)).toBeNull();
+    expect(model).not.toHaveBeenCalled();
+    await expect(find({ folder: "elsewhere" })).rejects.toThrow("doesn't declare image generation");
   });
 });
 

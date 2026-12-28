@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { analyzeFlow, planRefresh, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { analyzeFlow, planRefresh, planSave, prepareRun } from "../../src/protocol/flowCompile.ts";
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
 const node = (id: string, type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
@@ -295,5 +296,122 @@ describe("preparing a refresh", () => {
     expect([plan.ready, [...plan.given]]).toEqual([["canvas"], [["image", {}]]]);
     // The same object each time: an editor compares what a card was given.
     expect(planRefresh(analysis, ["canvas"], none).given.get("image")).toBe(plan.given.get("image"));
+  });
+});
+
+// A Save costs nothing, so what it would have to generate is found or missing.
+describe("preparing a node's own Save", () => {
+  const picture: Record<string, PortValue> = {
+    image: { type: "image", ...inlineMedia("image/png", "AAAA") },
+  };
+  const none = () => undefined;
+  // A prompt, one half of it written by a model, into an image, graded, saved.
+  const graded: FlowGraph = {
+    nodes: [
+      node("ask", "generateText"),
+      node("prompt", "prompt"),
+      node("image", "generateImage", { outputFolderPath: "renders" }),
+      node("sepia", "sepia"),
+      node("save", "saveImage", { folderPath: "out", name: "image" }),
+      node("aside", "generateImage", { outputFolderPath: "renders" }),
+    ],
+    edges: [
+      wire("ask", "text", "prompt", "text"),
+      wire("prompt", "prompt", "image", "prompt"),
+      wire("image", "image", "sepia", "media"),
+      wire("sepia", "media", "save", "image"),
+    ],
+  };
+  const save = (graph: FlowGraph, last: (id: string) => Record<string, PortValue> | undefined, nodeId = "save") =>
+    prepareRun(analyzeFlow(graph), { flowPath: "f.flow.html", target: { kind: "save", nodeId, last } });
+
+  it("runs what computes or reads on the last image generated, and asks for nothing it doesn't use", () => {
+    const run = save(graded, (id) => (id === "image" ? picture : undefined));
+    expect(run && ids(run.graph)).toEqual(["image", "save", "sepia"]);
+    expect([...(run?.given ?? [])]).toEqual([["image", picture]]);
+    expect([run?.saving, run?.refreshing, run?.regenerating]).toEqual([true, false, undefined]);
+    expect(run?.needs.map(({ capability }) => capability)).toEqual([{ type: "writeDocument", path: "space:out" }]);
+    expect(run?.dependencies.checks.map(({ node }) => node.id)).toEqual(["save"]);
+  });
+
+  it("looks for an image it has no last result of, never asking to generate", () => {
+    const run = save(graded, (id) => (id === "ask" ? { text: { type: "text", value: "a kite" } } : undefined));
+    expect(run && ids(run.graph)).toEqual(["ask", "image", "prompt", "save", "sepia"]);
+    expect([...(run?.given.keys() ?? [])]).toEqual(["ask"]);
+    expect(run?.needs.map(({ nodeId }) => nodeId)).toEqual(["save"]);
+    expect(run?.dependencies.checks.map(({ node }) => node.id)).toEqual(["save"]);
+  });
+
+  it("saves nothing where text it would have to generate is missing, and names what gave none", () => {
+    const analysis = analyzeFlow(graded);
+    expect(planSave(analysis, "save", none).missing).toEqual(["ask"]);
+    expect(save(graded, none)).toBeUndefined();
+    // Something else that gave nothing isn't in its way.
+    expect(planSave(analysis, "save", (id) => (id === "image" ? picture : undefined)).missing).toEqual([]);
+
+    // The nearest first: its Generate makes the one before it too.
+    const drafted: FlowGraph = {
+      nodes: [node("draft", "generateText"), node("idea", "prompt"), ...graded.nodes],
+      edges: [wire("draft", "text", "idea", "text"), wire("idea", "prompt", "ask", "prompt"), ...graded.edges],
+    };
+    expect(planSave(analyzeFlow(drafted), "save", none).missing).toEqual(["ask", "draft"]);
+  });
+
+  it("never takes a file another node would write", () => {
+    const chained: FlowGraph = {
+      nodes: [
+        node("load", "loadImage", { imagePath: "photo.png" }),
+        node("first", "saveImage", { folderPath: "out", name: "one" }),
+        node("again", "loadImage"),
+        node("save", "saveImage", { folderPath: "out", name: "two" }),
+      ],
+      edges: [
+        wire("load", "image", "first", "image"),
+        wire("first", "path", "again", "path"),
+        wire("again", "image", "save", "image"),
+      ],
+    };
+    expect(planSave(analyzeFlow(chained), "save", none).missing).toEqual(["first"]);
+    const saved: Record<string, PortValue> = { path: { type: "text", value: "/out/one.png" } };
+    expect(ids(save(chained, (id) => (id === "first" ? saved : undefined))?.graph ?? { nodes: [], edges: [] })).toEqual(
+      ["again", "first", "save"],
+    );
+  });
+
+  it("declines a node that is gone or disabled, or behind one that is", () => {
+    const off = (id: string) => ({
+      ...graded,
+      nodes: graded.nodes.map((each) => (each.id === id ? disabled(each) : each)),
+    });
+    const last = () => picture;
+    expect(save(graded, last, "ghost")).toBeUndefined();
+    expect(save(off("save"), last)).toBeUndefined();
+    expect(save(off("sepia"), last)).toBeUndefined();
+  });
+
+  it("runs once in a zone, on the item its cards show", () => {
+    const looped: FlowGraph = {
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+        node("each", "forEach"),
+        node("field", "getField", { field1Key: "title" }),
+        node("image", "generateImage", { outputFolderPath: "renders" }),
+        node("save", "saveImage", { folderPath: "out" }),
+        node("end", "forEachEnd", { forEach: "each" }),
+      ],
+      edges: [
+        wire("rows", "rows", "each", "list"),
+        wire("each", "item", "field", "object"),
+        wire("field", "field_1", "save", "name"),
+        wire("image", "image", "save", "image"),
+        wire("save", "path", "end", "value_1"),
+      ],
+    };
+    const shown = (id: string) => ({ each: item, image: picture })[id];
+    const run = save(looped, shown);
+    expect(run && ids(run.graph)).toEqual(["each", "field", "image", "save"]);
+    expect([run?.loops.size, run?.given.get("each")]).toEqual([0, item]);
+    // With no item shown there is none to save.
+    expect(planSave(analyzeFlow(looped), "save", none).missing).toEqual(["each"]);
   });
 });

@@ -11,6 +11,7 @@ import {
   pinlessLayers,
   readCanvasPinId,
   recordCanvasLayers,
+  replacedImageLayers,
   wiredImageLayers,
 } from "../../src/protocol/loadCanvasNode.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
@@ -211,6 +212,26 @@ describe("a Load Canvas's pins", () => {
       ["missingInput", 'a wire goes into "l_5c0e8a13.color", a pin it doesn\'t have.'],
     ]);
     expect(wiredImageLayers(graph.edges, "canvas")).toEqual(new Set(["l_e284c7d9"]));
+  });
+
+  // What a run reads: a layer nothing replaces is drawn from its own file.
+  it("are replaced by an image through an adjustment, unless the image is an empty optional pick", () => {
+    const graph = (config: Record<string, unknown>): FlowGraph => ({
+      nodes: [
+        { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config },
+        { id: "gray", type: "grayscale", position: { x: 0, y: 0 }, config: {} },
+        { id: "film", type: "film", position: { x: 0, y: 0 }, config: {} },
+        loadCanvas(RECORDED),
+      ],
+      edges: [
+        { id: "e1", source: "load", sourcePort: "image", target: "gray", targetPort: "media" },
+        { id: "e2", source: "gray", sourcePort: "media", target: "film", targetPort: "media" },
+        { id: "e3", source: "film", sourcePort: "media", target: "canvas", targetPort: "l_e284c7d9.image" },
+      ],
+    });
+    const replaced = (config: Record<string, unknown>) => [...replacedImageLayers(graph(config), "canvas")];
+    expect(replaced({ imagePath: "sky.png", optional: "true" })).toEqual(["l_e284c7d9"]);
+    expect(replaced({ optional: "true" })).toEqual([]);
   });
 
   it("read back a hand-edited config no further than it holds up", () => {

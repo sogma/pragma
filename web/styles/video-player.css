@@ -381,11 +381,12 @@
   box-shadow: none;
 }
 
-.media-frame:fullscreen > video {
+.media-frame:fullscreen > :is(video, canvas) {
   width: 100%;
   height: 100%;
   max-width: none;
   max-height: none;
+  object-fit: contain;
 }
 
 /* The controls hold the screen's foot, where the bottom bar would lie

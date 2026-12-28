@@ -42,7 +42,8 @@ export function analyzeFlow(graph: FlowGraph, registry: FlowNodeRegistry = BUILT
 /** What a run is for. Every node, its outputs taken as given for a node in
  * `given`; a node's Generate, a zone holding it running on the item
  * `remembered` gives for its For Each; a Button's click, the Button first;
- * or an editor's refresh of the nodes it shows (see `planRefresh`).
+ * an editor's refresh of the nodes it shows (see `planRefresh`); or a node's
+ * own Save (see `planSave`).
  *
  * `shown` are wires into nodes the refresh leaves out, whose values the editor
  * shows. Their outputs count as wired: a Prompt reads its images only for a
@@ -51,7 +52,8 @@ export type RunTarget =
   | { kind: "all"; given?: ReadonlyMap<string, Outputs> }
   | { kind: "node"; nodeId: string; remembered?: (forEach: string) => Outputs | undefined }
   | { kind: "button"; buttonId: string }
-  | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs; shown?: readonly FlowEdgeInstance[] };
+  | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs; shown?: readonly FlowEdgeInstance[] }
+  | { kind: "save"; nodeId: string; last: LastOutputs };
 
 /** What a node gave in the last run that reached it, from the host's memory. */
 export type LastOutputs = (nodeId: string) => Outputs | undefined;
@@ -82,6 +84,9 @@ export interface PreparedRun {
   regenerating?: string;
   // Whether it is an editor's refresh, which keeps a random pick.
   refreshing: boolean;
+  // Whether it is a node's own Save, in which a Generate node only finds what
+  // it made before.
+  saving: boolean;
   // Every zone the part holds, and those that loop: a zone whose For Each
   // is given runs once, on the item it was given.
   zones: ReadonlyMap<string, FlowZone>;
@@ -186,6 +191,41 @@ export function planRefresh(analysis: FlowAnalysis, nodeIds: readonly string[], 
   return { ready: shown.filter((id) => !waits.has(id)), waiting: shown.filter((id) => waits.has(id)), given };
 }
 
+/** What a node's own Save may run. */
+export interface SavePlan {
+  // What stands in for each node that isn't run again.
+  given: ReadonlyMap<string, Outputs>;
+  // The nodes it needs that have given nothing and that a Save can't run. With
+  // any, it saves nothing. One no other of them waits on comes first: its own
+  // Generate makes what it waits on too.
+  missing: readonly string[];
+}
+
+/** Plans the Save on a node that writes a file: it saves what the node's card
+ * shows and never asks a model (docs/protocol.md, Execution). What only
+ * computes or reads runs again, and any other node's last result stands in.
+ * With none, a Generate node looks for the result it has in its folder; for
+ * any other there is nothing to save.
+ *
+ * `last` answers for a node of a For Each zone as the item its card shows,
+ * so a Save there works on that item. */
+export function planSave(analysis: FlowAnalysis, nodeId: string, last: LastOutputs): SavePlan {
+  const { graph, registry, leftOut } = analysis;
+  const given = new Map<string, Outputs>();
+  const waits = (node: FlowNodeInstance) => node.id !== nodeId && !definitionOf(node.type, registry)?.live;
+  for (const node of graph.nodes) {
+    const outputs = waits(node) && !leftOut.has(node.id) ? last(node.id) : undefined;
+    if (outputs) given.set(node.id, outputs);
+  }
+  const part = upstreamGraph(graph, nodeId, new Set(given.keys()));
+  const finds = (node: FlowNodeInstance) => definitionOf(node.type, registry)?.reuse === "found";
+  const missing = part.nodes.flatMap((node) => (waits(node) && !given.has(node.id) && !finds(node) ? [node.id] : []));
+  const feeds = new Set(
+    missing.flatMap((id) => upstreamGraph(graph, id).nodes.flatMap((node) => (node.id === id ? [] : [node.id]))),
+  );
+  return { given, missing: missing.sort((a, b) => Number(feeds.has(a)) - Number(feeds.has(b))) };
+}
+
 // The part a target runs and what it is given, or undefined for a target
 // that runs nothing. A Generate is judged on the whole document: cut first,
 // at a remembered For Each, it would no longer see a disabled node that
@@ -208,6 +248,12 @@ function selected(
     const { ready, given } = planRefresh(analysis, target.nodeIds, target.last);
     return ready.length > 0 ? { part: withUpstream(analysis.graph, ready, new Set(given.keys())), given } : undefined;
   }
+  if (target.kind === "save") {
+    if (!analysis.nodesById.has(target.nodeId) || analysis.leftOut.has(target.nodeId)) return undefined;
+    const { given, missing } = planSave(analysis, target.nodeId, target.last);
+    if (missing.length > 0) return undefined;
+    return { part: upstreamGraph(analysis.graph, target.nodeId, new Set(given.keys())), given };
+  }
   const button = analysis.nodesById.get(target.buttonId);
   if (!button || !definitionOf(button.type, analysis.registry)?.action || analysis.leftOut.has(button.id)) {
     return undefined;
@@ -216,8 +262,8 @@ function selected(
 }
 
 /** Prepares one run of an analyzed document. Undefined when the target runs
- * nothing: a node or Button that is gone or that the run leaves out, or a
- * refresh with nothing ready. */
+ * nothing: a node or Button that is gone or that the run leaves out, a
+ * refresh with nothing ready, or a Save with something missing. */
 export function prepareRun(
   analysis: FlowAnalysis,
   invocation: RunInvocation & { target: { kind: "all" } },
@@ -270,7 +316,9 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     waitsOn.set(zone.forEach, outside);
   }
 
-  const requirements = runRequirements(part, invocation.flowPath, given, invocation.rowsTable, registry);
+  const saving = invocation.target.kind === "save";
+  const required = runRequirements(part, invocation.flowPath, given, invocation.rowsTable, registry);
+  const requirements = saving ? withoutGeneration(required) : required;
   const shown = invocation.target.kind === "refresh" ? (invocation.target.shown ?? []) : [];
   const pathGrants = new Map<string, FlowCapabilityDeclaration>();
   for (const { nodeId, capability, indirect } of requirements.requests) {
@@ -290,6 +338,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     feedsLead,
     ...(invocation.target.kind === "node" ? { regenerating: invocation.target.nodeId } : {}),
     refreshing: invocation.target.kind === "refresh",
+    saving,
     zones,
     loops,
     zoneProblems: zoneProblems(part, loops),
@@ -300,4 +349,12 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     dependencies: compileFlowDependencies({ registry, nodesById, incoming, given }, invocation.flowPath, requirements),
     userNeeds: runUserNeeds(part, given, registry),
   };
+}
+
+// A Save finds what a Generate node made under the permission the Flow has,
+// and never asks for one: it generates nothing.
+function withoutGeneration(required: ReturnType<typeof runRequirements>): ReturnType<typeof runRequirements> {
+  const kept = ({ capability }: { capability: FlowCapabilityDeclaration }) =>
+    capability.type !== "generateImage" && capability.type !== "generateVideo";
+  return { ...required, needs: required.needs.filter(kept), requests: required.requests.filter(kept) };
 }

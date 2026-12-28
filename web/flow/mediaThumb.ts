@@ -1,12 +1,14 @@
 // A media file's thumbnail on a Flow card: the whole picture in a frame of
 // one size, or its kind's icon where there is no picture to show, with its
 // number in the corner. Each kind is numbered from 1, as mentions are.
+import type { Media } from "../../src/protocol/mediaValue.ts";
 import { el } from "../lib/dom.ts";
+import { pictureElement } from "./livePictures.ts";
 
 export interface MediaThumb {
   kind: "image" | "video" | "audio";
   index: number;
-  src?: string;
+  picture?: string | Media;
   missing?: boolean;
   // What a screen reader says after the mention.
   name?: string;
@@ -14,7 +16,7 @@ export interface MediaThumb {
   open?(): void;
 }
 
-export function createMediaThumb({ kind, index, src, missing, name, open }: MediaThumb): HTMLElement {
+export function createMediaThumb({ kind, index, picture, missing, name, open }: MediaThumb): HTMLElement {
   const frame = el(open ? "button" : "span", "flow-media-thumb");
   frame.classList.toggle("missing", missing === true);
   const label = [`@${kind}_${index}`, name].filter(Boolean).join(" · ");
@@ -26,15 +28,14 @@ export function createMediaThumb({ kind, index, src, missing, name, open }: Medi
     frame.setAttribute("role", "img");
     frame.setAttribute("aria-label", label);
   }
-  if (src) {
-    const picture = el("img");
-    picture.alt = "";
-    picture.src = src;
-    picture.draggable = false;
-    frame.append(picture);
+  const icon = el("span", "flow-media-thumb-icon");
+  icon.dataset.kind = kind;
+  if (picture) {
+    // Its file may be gone since the run that read it.
+    const shown = pictureElement(picture, () => shown.replaceWith(icon));
+    shown.draggable = false;
+    frame.append(shown);
   } else {
-    const icon = el("span", "flow-media-thumb-icon");
-    icon.dataset.kind = kind;
     frame.append(icon);
   }
   frame.append(el("span", "flow-media-thumb-index", String(index)));

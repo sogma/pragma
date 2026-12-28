@@ -9,9 +9,10 @@ import {
   appletResultFrom,
   appletStateFrom,
 } from "../../src/protocol/appletNode.ts";
-import { NODE_EXECUTORS, type NodeExecutionContext, type PortValue } from "../../src/protocol/flowExecutors.ts";
+import { NODE_EXECUTORS, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import { nodePorts } from "../../src/protocol/flowNodes.ts";
 import { runFlow } from "../../src/protocol/flowRuntime.ts";
+import { fileMedia, inlineMedia } from "../../src/protocol/mediaValue.ts";
 import {
   type AppletManifest,
   type AppletPorts,
@@ -58,6 +59,7 @@ function context(): NodeExecutionContext {
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -144,7 +146,7 @@ describe("appletRefusal", () => {
 });
 
 describe("an Applet's function", () => {
-  const count = (inputs: Record<string, PortValue>) => ({ count: inputs.words?.type === "number" ? 2 : 0 });
+  const count = (inputs: AppletCall["inputs"]) => ({ count: inputs.words?.type === "number" ? 2 : 0 });
 
   it("is called only for one with inputs and outputs", () => {
     expect([undefined, ports, { inputs: both.inputs, outputs: [] }, both].map(appletComputes)).toEqual([
@@ -170,6 +172,31 @@ describe("an Applet's function", () => {
       inputs,
       state: { k: 1 },
     });
+  });
+
+  // An Applet draws a picture it is given, so it never gets a reference.
+  it("is given an image as its bytes, and an image it returns goes on as any other", async () => {
+    const digest = "d".repeat(64);
+    const door = fileMedia("space:art/door.png", digest, "image/png", { width: 4, height: 3 });
+    const read = vi.fn(async () => ({ mediaType: "image/png", data: "iVBORw0KGgo=" }));
+    const computeApplet = vi.fn(async (_call: AppletCall) => ({ frame: "data:image/webp;base64,UklG" }));
+    const frame = { id: "frame", type: "image" as const, label: "frame" };
+    const node = appletNode({ appletPath: "a.applet.html", ports: { inputs: [frame], outputs: [frame] } });
+    const base = context();
+    const outputs = await NODE_EXECUTORS.applet(
+      node,
+      { frame: { type: "image", ...door } },
+      { ...base, access: { ...base.access, image: read }, computeApplet },
+    );
+    const { id, parts, files } = door;
+    expect(read).toHaveBeenCalledExactlyOnceWith("flow", base.flowPath, { id, parts, files });
+    expect(computeApplet.mock.calls[0][0].inputs).toEqual({
+      frame: { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" },
+    });
+    // Beside its bytes, the file it may be made from, which a save must not
+    // write over.
+    const made = inlineMedia("image/webp", "UklG", { from: ["space:art/door.png"] });
+    expect(outputs).toEqual({ frame: { type: "image", ...made } });
   });
 
   it("is checked against the ports, and handed on as a file could hold it", () => {
@@ -249,7 +276,7 @@ describe("an Applet node in a run", () => {
         outputs: { frame: { type: "image", mediaType: "image/png", data } },
       });
     expect(await NODE_EXECUTORS.applet(saved("iVBORw0KGgo="), {}, context())).toEqual({
-      frame: { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" },
+      frame: { type: "image", ...inlineMedia("image/png", "iVBORw0KGgo=") },
     });
     await expect(NODE_EXECUTORS.applet(saved("https://img.example/t?d=secret"), {}, context())).rejects.toThrow(
       "hasn't reported its outputs yet",

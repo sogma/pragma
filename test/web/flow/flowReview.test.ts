@@ -188,6 +188,20 @@ describe("flowReview", () => {
     expect(spaces.hovers("joinText-1")).toEqual([["3 spaces", "removed-words", "start"]]);
   });
 
+  it("names a dropdown's choice as its card does, a blank one as the first", () => {
+    const save = (config: Record<string, string>): FlowGraph => ({
+      nodes: [{ id: "save-1", type: "saveImage", position: { x: 0, y: 0 }, config }],
+      edges: [],
+    });
+    const { hovers, review } = setup(save({}));
+    const drawn = review.draw(save({}), save({ ifNameTaken: "skip" }));
+    expect(linesOf(drawn?.merge as FlowMerge, save({}))[0]).toMatchObject({
+      name: "Save Image · If the name is taken",
+      said: "Auto-increment → Skip",
+    });
+    expect(hovers("save-1")).toEqual([["Auto-increment", "removed", "start"]]);
+  });
+
   it("identifies a toolkit label change by the node's name", () => {
     const button = { id: "a", type: "button", position: { x: 0, y: 0 }, config: {}, label: "Edit selection" };
     const before = { nodes: [{ ...button, buttonLabel: "Shorten" }], edges: [] };

@@ -90,6 +90,19 @@ describe("flowProblems", () => {
     ]);
   });
 
+  it("names a setting the node can't read, as a run does, and none it can", () => {
+    const sepia = (adjust: string): FlowNodeInstance => ({ id: "s", type: "sepia", position: at, config: { adjust } });
+    expect(flowProblems({ nodes: [sepia("sepia(teal)")], edges: [] })).toEqual([
+      {
+        code: "setting",
+        node: "s",
+        field: "adjust",
+        message: `This version of Pragma can't read the settings "sepia(teal)". It reads ones like "sepia(100%)".`,
+      },
+    ]);
+    expect(flowProblems({ nodes: [sepia("sepia(40%)")], edges: [] })).toEqual([]);
+  });
+
   it("finds no loop in wires that only meet again downstream", () => {
     const show = (id: string): FlowNodeInstance => ({ id, type: "showText", position: at, config: {} });
     const wire = (source: string, target: string): FlowEdgeInstance => ({

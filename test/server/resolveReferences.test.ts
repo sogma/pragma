@@ -3,9 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, it } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
-import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
+import type { WholeValue } from "../../src/protocol/wholeValue.ts";
 import {
   declaresCapability,
   performFlowRead,
@@ -55,7 +55,7 @@ function flow(config: Record<string, unknown>, template?: string) {
 }
 
 const refsIn = (run: Awaited<ReturnType<typeof runFlowHeadless>>) =>
-  run.outputs.find(({ nodeId }) => nodeId === "refs")?.values as Record<string, PortValue>;
+  run.outputs.find(({ nodeId }) => nodeId === "refs")?.values as Record<string, WholeValue>;
 
 beforeEach(() => {
   const configDir = isolateConfig();
@@ -216,7 +216,7 @@ it("takes the media in an entity's folder as variants, each read under its own g
   expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("world/Lina/coat.png");
   expect(declaresCapability(doc, "readFile:space:world/Lina/coat.png")).toBe(true);
   await grantCapability(space, doc.subject, "readFile:space:world/Lina/coat.png");
-  const result = await runFlowHeadless(space, flowPath);
+  const result = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(result.errors).toEqual([]);
   const { notes, prompt } = refsIn(result);
   expect(notes).toMatchObject({
@@ -279,7 +279,7 @@ it("takes an exposed Int into a filter through a Number to Text, and applies a b
   const doc = await readFlowDocument(space, "flow", flowPath);
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   const run = async (scene: number) => {
-    const outcome = await runFlowHeadless(space, flowPath, { inputs: { "scene.value": scene } });
+    const outcome = await runFlowHeadless(space, flowPath, { everyNode: true, inputs: { "scene.value": scene } });
     expect(outcome.errors).toEqual([]);
     return outcome.outputs.find(({ nodeId }) => nodeId === "refs")?.values.notes;
   };
@@ -323,7 +323,7 @@ it("reads media in main and selected child order with separate file grants and p
   }
   expect(declaresCapability(doc, "readFile:space:world/.private/walk.mp4")).toBe(false);
   expect(declaresCapability(doc, "readFile:space:world/copy.pdf")).toBe(false);
-  const result = await runFlowHeadless(space, flowPath);
+  const result = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(result.errors).toEqual([]);
   const { media, prompt } = refsIn(result);
   expect(media).toMatchObject({
@@ -364,7 +364,7 @@ it("runs unwatched on a folder and a library allowed whole, pictures added later
 
   write("world/Lina/look.md", "---\nscene: 150\n---\n![Scarf](new/scarf.png)");
   write("world/Lina/new/scarf.png", "scarf");
-  const { errors, outputs } = await runFlowHeadless(space, flowPath);
+  const { errors, outputs } = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(errors).toEqual([]);
   const { prompt } = outputs[0].values;
   if (prompt.type !== "prompt") throw new Error("Expected a prompt");
@@ -383,7 +383,7 @@ it("checks each image separately and passes the ledger and pictures on in the sa
     expect(declaresCapability(doc, key)).toBe(true);
     await grantCapability(space, doc.subject, key);
   }
-  const result = await runFlowHeadless(space, flowPath);
+  const result = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(result.errors).toEqual([]);
   const { media, prompt } = refsIn(result);
   expect(media).toMatchObject({
@@ -419,7 +419,7 @@ it("attaches a library file its text names under that file's own grant, with no 
     await grantCapability(space, doc.subject, `readFile:${address}`);
   }
   expect(declaresCapability(doc, "readFile:space:world/Lina.md")).toBe(false);
-  const result = await runFlowHeadless(space, flowPath);
+  const result = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(result.errors).toEqual([]);
   const { prompt } = result.outputs[0].values;
   if (prompt.type !== "prompt") throw new Error("Expected a prompt");
@@ -434,7 +434,7 @@ it("matches no name inside a path, and fails naming a file that isn't there", as
   await grantCapability(space, doc.subject, "readFile:space:world/Rory/gone.png");
   expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("world/Rory/gone.png");
   write("world/Rory/gone.png", "found");
-  const result = await runFlowHeadless(space, flowPath);
+  const result = await runFlowHeadless(space, flowPath, { everyNode: true });
   expect(result.errors).toEqual([]);
   expect(result.outputs[0].values.notes).toMatchObject({ value: [{ name: "Kai" }] });
 });

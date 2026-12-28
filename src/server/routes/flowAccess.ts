@@ -10,15 +10,21 @@ import type {
   FlowClassRowsResponse,
   FlowDependenciesRequestBody,
   FlowDependenciesResponse,
+  FlowFindImageResponse,
+  FlowFindVideoResponse,
   FlowGenerateImageRequestBody,
   FlowGenerateObjectsRequestBody,
   FlowGenerateOptionsRequestBody,
   FlowGenerateVideoRequestBody,
   FlowGrantRequestBody,
+  FlowImageRequestBody,
+  FlowImageResponse,
   FlowMatchDocumentsResponse,
   FlowReadResult,
   FlowReferenceNotesRequestBody,
   FlowReferenceNotesResponse,
+  FlowSaveImageRequestBody,
+  FlowSaveImageResponse,
   FlowUnattendedRequestBody,
   FlowUpdateRowRequestBody,
   FlowWriteRequestBody,
@@ -39,10 +45,14 @@ import type {
   VideoReferencePayload,
   WriteTableResponse,
 } from "../../protocol/api.ts";
+import { CANVAS_EXPORTS, EXPORT_QUALITY, isCanvasExport, takesQuality } from "../../protocol/canvasExports.ts";
+import { parseClock } from "../../protocol/datePlaceholders.ts";
 import { modelSettingValues } from "../../protocol/flowNodes.ts";
 import { type ClassQuery, readClassQuery } from "../../protocol/loadClassNode.ts";
 import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
+import type { MediaGraph } from "../../protocol/mediaValue.ts";
 import { REFERENCE_LIMITS } from "../../protocol/referenceMentions.ts";
+import { IF_NAME_TAKEN, isIfNameTaken } from "../../protocol/savedMedia.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
 import {
@@ -55,12 +65,16 @@ import {
   performFlowCanvasPicture,
   performFlowClassRows,
   performFlowContextScopes,
+  performFlowFindImage,
+  performFlowFindVideo,
   performFlowGenerate,
   performFlowGenerateObjects,
   performFlowGenerateOptions,
+  performFlowImage,
   performFlowMatchDocuments,
   performFlowRead,
   performFlowReferenceNotes,
+  performFlowSaveImage,
   performFlowUpdateRow,
   performFlowWrite,
   performFlowWriteTable,
@@ -72,6 +86,7 @@ import { checkSavedDependencies } from "../flowDependencies.ts";
 import { traceOf } from "../generationLog.ts";
 import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended } from "../grants.ts";
 import { jobRunner } from "../jobRunner.ts";
+import { receivedMedia } from "../mediaPicture.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import {
   acpHost,
@@ -93,6 +108,8 @@ type IncomingFlowBody = Incoming<
     FlowClassRowsRequestBody &
     FlowDependenciesRequestBody &
     FlowCanvasPictureRequestBody &
+    FlowImageRequestBody &
+    FlowSaveImageRequestBody &
     FlowReferenceNotesRequestBody &
     FlowGrantRequestBody &
     FlowGenerateOptionsRequestBody &
@@ -170,18 +187,21 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     return typeof value === "string" && /^[\w-]{1,64}$/.test(value) ? value : undefined;
   }
 
+  // An image as a run passes it, or the request refused.
+  function requireImage(value: unknown, name: string): MediaGraph {
+    const image = receivedMedia(value);
+    if (!image) throw new FlowRequestError(400, `${name} isn't an image a run passes on`);
+    return image;
+  }
+
   // A Generate node's references, each with the pin it came in on; one sent
   // without a pin takes its place in the list as one.
   function readReferences(value: unknown): ReferenceImagePayload[] {
     return (Array.isArray(value) ? value : []).map((reference, index) => {
-      const fields = (reference ?? {}) as { pin?: unknown; mediaType?: unknown; data?: unknown };
+      const fields = (reference ?? {}) as { pin?: unknown; image?: unknown };
       const pin =
         typeof fields.pin === "number" && Number.isInteger(fields.pin) && fields.pin > 0 ? fields.pin : index + 1;
-      return {
-        pin,
-        mediaType: requireString(fields.mediaType, "reference mediaType"),
-        data: requireString(fields.data, "reference data"),
-      };
+      return { pin, image: requireImage(fields.image, `image_${pin}`) };
     });
   }
 
@@ -231,8 +251,11 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     ) {
       throw new FlowRequestError(400, "Expected a list of picked image node ids");
     }
+    const clock = typeof body.now === "string" ? parseClock(body.now) : undefined;
+    if (body.now !== undefined && !clock) throw new FlowRequestError(400, "Expected a local time with its offset");
+    const { nodeIds, picked } = body;
     return c.json<FlowDependenciesResponse>(
-      await checkSavedDependencies(spaceRoot, doc, body.nodeIds, c.req.raw.signal, body.picked),
+      await checkSavedDependencies(spaceRoot, doc, nodeIds, c.req.raw.signal, { picked, clock }),
     );
   });
 
@@ -243,23 +266,24 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
 
   // Each replacement whole, or the request refused: a layer half given would
   // draw as the file has it while the run thinks it replaced it.
-  function requireReplacements(value: unknown): CanvasReplacement[] {
+  function requireReplacements(value: unknown): CanvasReplacement<MediaGraph>[] {
     if (!Array.isArray(value)) throw new FlowRequestError(400, "Missing replacements");
     return value.map((raw: unknown) => {
       const each = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
       const id = requireString(each.id, "a replacement's id");
       const name = typeof each.name === "string" ? each.name : id;
       if (typeof each.text === "string") return { id, name, text: each.text };
-      const image = (typeof each.image === "object" && each.image !== null ? each.image : {}) as Record<
-        string,
-        unknown
-      >;
-      if (typeof image.mediaType !== "string" || typeof image.data !== "string") {
+      if (each.image === undefined) {
         throw new FlowRequestError(400, `The replacement of "${name}" holds no image or text`);
       }
-      return { id, name, image: { mediaType: image.mediaType, data: image.data } };
+      return { id, name, image: requireImage(each.image, `The replacement of "${name}"`) };
     });
   }
+
+  flowRoute("image", async (c, body, doc) => {
+    const image = requireImage(body.image, "This");
+    return c.json<FlowImageResponse>(await performFlowImage(spaceRoot, doc, image, traceOf(body).run));
+  });
 
   flowRoute("canvas-picture", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
@@ -298,6 +322,29 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     const content = typeof body.content === "string" ? body.content : "";
     await performFlowWrite(spaceRoot, doc, targetPath, content);
     return c.body(null, 204);
+  });
+
+  flowRoute("save-image", async (c, body, doc) => {
+    const { type, quality, ifNameTaken } = body as Incoming<FlowSaveImageRequestBody>;
+    if (!isCanvasExport(type)) throw new FlowRequestError(400, `type must be one of ${CANVAS_EXPORTS.join(", ")}`);
+    const { min, max } = EXPORT_QUALITY;
+    if (quality !== undefined) {
+      const fits = takesQuality(type) && Number.isInteger(quality) && Number(quality) >= min && Number(quality) <= max;
+      if (!fits) throw new FlowRequestError(400, `quality is a whole number from ${min} to ${max}, not for a PNG`);
+    }
+    if (!isIfNameTaken(ifNameTaken)) {
+      throw new FlowRequestError(400, `ifNameTaken must be one of ${IF_NAME_TAKEN.join(", ")}`);
+    }
+    return c.json<FlowSaveImageResponse>(
+      await performFlowSaveImage(spaceRoot, doc, {
+        targetPath: requireString(body.targetPath, "targetPath"),
+        image: requireImage(body.image, "This"),
+        type,
+        ...(quality === undefined ? {} : { quality: Number(quality) }),
+        ifNameTaken,
+        run: traceOf(body).run,
+      }),
+    );
   });
 
   flowRoute("add-row", async (c, body, doc) => {
@@ -406,51 +453,32 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     sendDispatchError,
   );
 
-  // An image made within the request comes back in it, and a request's own
-  // abort stops that call. An image a provider makes as a job is answered
-  // once the job is recorded, as a clip is.
-  flowRoute("generate-image", async (c, body, doc) => {
+  // What a Generate Image asks for, to make it or to find it made. `take`
+  // means nothing to a find, which answers the newest.
+  function readImageRequest(body: IncomingFlowBody): GenerateImageRequestBody {
     const request = body as Incoming<FlowGenerateImageRequestBody>;
-    const started = await startFlowGenerateImage(
-      spaceRoot,
-      doc,
-      {
-        folder: requireString(request.folder, "folder"),
-        prompt: requireString(request.prompt, "prompt"),
-        references: readReferences(request.references),
-        model: typeof request.model === "string" ? request.model : undefined,
-        aspectRatio: typeof request.aspectRatio === "string" ? request.aspectRatio : undefined,
-        resolution: typeof request.resolution === "string" ? request.resolution : undefined,
-        seed: typeof request.seed === "string" ? request.seed : undefined,
-        take: requireTake(request.take),
-        prefix: typeof request.prefix === "string" ? request.prefix : undefined,
-        prefixTyped: typeof request.prefixTyped === "string" ? request.prefixTyped : undefined,
-        startId: readStartId(request.startId),
-        run: traceOf(request).run,
-        node: traceOf(request).node,
-      } satisfies EveryField<GenerateImageRequestBody>,
-      c.req.raw.signal,
-    );
-    if ("found" in started) return c.json<GenerateImageRouteResponse>(started.found);
-    await jobRunner().watched([started.job.id]);
-    return c.json<GenerateImageRouteResponse>({ job: started.job.id, take: started.take, resumed: started.resumed });
-  });
+    return {
+      folder: requireString(request.folder, "folder"),
+      prompt: requireString(request.prompt, "prompt"),
+      references: readReferences(request.references),
+      model: typeof request.model === "string" ? request.model : undefined,
+      aspectRatio: typeof request.aspectRatio === "string" ? request.aspectRatio : undefined,
+      resolution: typeof request.resolution === "string" ? request.resolution : undefined,
+      seed: typeof request.seed === "string" ? request.seed : undefined,
+      take: requireTake(request.take),
+      prefix: typeof request.prefix === "string" ? request.prefix : undefined,
+      prefixTyped: typeof request.prefixTyped === "string" ? request.prefixTyped : undefined,
+      startId: readStartId(request.startId),
+      run: traceOf(request).run,
+      node: traceOf(request).node,
+    } satisfies EveryField<GenerateImageRequestBody>;
+  }
 
-  // Answers once the job is recorded, so no request holds a connection for a
-  // clip's minutes: the run waits on the job through /api/jobs, and the host
-  // saves the clip whether or not it still waits.
-  flowRoute("generate-video", async (c, body, doc) => {
+  function readVideoRequest(body: IncomingFlowBody): GenerateVideoRequestBody {
     const request = body as Incoming<FlowGenerateVideoRequestBody>;
     const optional = (value: unknown) => (typeof value === "string" ? value : undefined);
-    const frame = (value: unknown, name: string) => {
-      if (value == null) return undefined;
-      const fields = value as { mediaType?: unknown; data?: unknown };
-      return {
-        mediaType: requireString(fields.mediaType, `${name} mediaType`),
-        data: requireString(fields.data, `${name} data`),
-      };
-    };
-    const started = await startFlowGenerateVideo(spaceRoot, doc, {
+    const frame = (value: unknown, name: string) => (value == null ? undefined : requireImage(value, name));
+    return {
       folder: requireString(request.folder, "folder"),
       prompt: requireString(request.prompt, "prompt"),
       startFrame: frame(request.startFrame, "startFrame"),
@@ -469,11 +497,36 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
       startId: readStartId(request.startId),
       run: traceOf(request).run,
       node: traceOf(request).node,
-    } satisfies EveryField<GenerateVideoRequestBody>);
+    } satisfies EveryField<GenerateVideoRequestBody>;
+  }
+
+  // An image made within the request comes back in it, and a request's own
+  // abort stops that call. An image a provider makes as a job is answered
+  // once the job is recorded, as a clip is.
+  flowRoute("generate-image", async (c, body, doc) => {
+    const started = await startFlowGenerateImage(spaceRoot, doc, readImageRequest(body), c.req.raw.signal);
+    if ("found" in started) return c.json<GenerateImageRouteResponse>(started.found);
+    await jobRunner().watched([started.job.id]);
+    return c.json<GenerateImageRouteResponse>({ job: started.job.id, take: started.take, resumed: started.resumed });
+  });
+
+  // Answers once the job is recorded, so no request holds a connection for a
+  // clip's minutes: the run waits on the job through /api/jobs, and the host
+  // saves the clip whether or not it still waits.
+  flowRoute("generate-video", async (c, body, doc) => {
+    const started = await startFlowGenerateVideo(spaceRoot, doc, readVideoRequest(body));
     if ("found" in started) return c.json<GenerateVideoRouteResponse>(started.found);
     await jobRunner().watched([started.job.id]);
     return c.json<GenerateVideoRouteResponse>({ job: started.job.id, take: started.take, resumed: started.resumed });
   });
+
+  flowRoute("find-image", async (c, body, doc) =>
+    c.json<FlowFindImageResponse>(await performFlowFindImage(spaceRoot, doc, readImageRequest(body))),
+  );
+
+  flowRoute("find-video", async (c, body, doc) =>
+    c.json<FlowFindVideoResponse>(await performFlowFindVideo(spaceRoot, doc, readVideoRequest(body))),
+  );
 
   flowRoute("context-scopes", async (c, body, doc) =>
     c.json<ContextScopesResponse>(await performFlowContextScopes(spaceRoot, doc, body.context)),

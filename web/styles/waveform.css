@@ -84,11 +84,12 @@
     / var(--ruler-width) minmax(0, 1fr) auto;
 }
 
-/* The light theme's tab and preview: a white track in a grey frame, and the
-   overlay's tokens turned dark for the whole of either, so its facts,
-   playhead, hover line and player take dark ink on light fills. The
-   preview's frame is its own mat, so the fill goes on it, not below it. */
-html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
+/* The light theme's tab, preview and Flow card: a white track, in a grey
+   frame in the first two, and the overlay's tokens turned dark for the whole
+   of each, so its facts, playhead, hover line and player take dark ink on
+   light fills. The preview's frame is its own mat, so the fill goes on it,
+   not below it. */
+html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame, .flow-card-sound) {
   --media-hud-bg: var(--bg-secondary);
   --media-hud-fg: var(--text-primary);
   --media-hud-accent: var(--color-accent);

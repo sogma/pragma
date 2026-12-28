@@ -58,6 +58,7 @@ function traced(overrides: Partial<NodeExecutionContext> = {}) {
     generateOptions: call("generateOptions", async () => undefined) as never,
     generateObjects: call("generateObjects", async () => undefined) as never,
     writeTable: call("writeTable", async () => undefined) as never,
+    saveImage: call("saveImage", async () => undefined) as never,
     generateImage: call("generateImage", async (_kind: string, _flow: string, body: GenerateImageRequestBody) => {
       images += 1;
       return {

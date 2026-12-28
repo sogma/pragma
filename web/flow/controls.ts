@@ -8,6 +8,7 @@ import {
   stepInt,
 } from "../../src/protocol/flowNodes.ts";
 import type { ForEachEndCollect } from "../../src/protocol/flowSlots.ts";
+import { SAVE_IMAGE_NODE_TYPE } from "../../src/protocol/savedMedia.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { readableTextColor } from "../lib/color.ts";
 import { buildCopyButton, el, iconButton } from "../lib/dom.ts";
@@ -179,19 +180,21 @@ export function skippedText(graph: FlowGraph, disabledId: string): string {
 // A Generate node's Generate, on its card and beside its result in App mode.
 // Its tooltip names what it makes: a take, for a type that finds its results
 // by its inputs and take, or a result.
-/** A node's Generate, or a Button's Run, which tries the Button's branch on
- * the document beside the Flow. */
+/** A node's Generate, a Button's Run, which tries the Button's branch on the
+ * document beside the Flow, or a Save Image's Save. */
 export function createGenerateButton(type: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  const look = FLOW_NODE_REGISTRY[type]?.action ? "flow-node-run" : "generate";
+  const saves = type === SAVE_IMAGE_NODE_TYPE;
+  const look = FLOW_NODE_REGISTRY[type]?.action ? "flow-node-run" : saves ? "flow-node-save" : "generate";
   button.className = `btn ${look} flow-generate nodrag`;
   button.addEventListener("click", onClick);
   setGenerating(button, type, false);
   return button;
 }
 
-/** Turns a Generate or a Run into the Stop of the run it started, and back. */
+/** Turns a Generate, a Run or a Save into the Stop of what it started, and
+ * back. */
 export function setGenerating(button: HTMLButtonElement, type: string, going: boolean): void {
   const definition = FLOW_NODE_REGISTRY[type];
   button.classList.toggle("going", going);
@@ -200,6 +203,11 @@ export function setGenerating(button: HTMLButtonElement, type: string, going: bo
     button.dataset.tooltip = going
       ? "Stop this run"
       : "Runs this Button's branch on the document open beside the Flow, as its button in the Tools tab would.";
+    return;
+  }
+  if (type === SAVE_IMAGE_NODE_TYPE) {
+    button.textContent = going ? "Stop" : "Save";
+    button.dataset.tooltip = going ? "Stop this save" : "Saves this image at full size. Nothing is generated.";
     return;
   }
   const key = definition?.reuse === "found" ? "take" : "result";
@@ -216,7 +224,7 @@ export function setGenerating(button: HTMLButtonElement, type: string, going: bo
 //
 // A widget's blank is an option of its own, "Default". A field's blank is
 // its first option, as its node reads it. `detail` names a muted reason
-// beside an option in the menu.
+// beside an option in the menu, in place of the field's own.
 export function createSelectPicker(
   contextMenu: ContextMenuService,
   select: FlowNodeInputWidget | FlowNodeConfigField,
@@ -228,9 +236,14 @@ export function createSelectPicker(
   const widget = "portId" in select;
   const shown = widget || stored ? stored : (options[0] ?? "");
   const values = options.includes(shown) ? options : [...options, shown];
+  const named = widget ? undefined : select.optionLabels;
   const button = document.createElement("button");
   button.className = "form-input flow-picker";
-  const choices = values.map((value) => ({ value, label: value || "Default", detail: detail?.(value) }));
+  const choices = values.map((value) => ({
+    value,
+    label: named?.[value]?.label ?? (value || "Default"),
+    detail: detail?.(value) ?? named?.[value]?.detail,
+  }));
   const role = widget ? formLabel(select.portId) : select.label;
   wireChoicePicker(button, choices, { role, contextMenu, pick: onPick }).show(shown);
   return button;
@@ -261,10 +274,11 @@ export function createCollectPicker(
 }
 
 /** A whole number written as text, as its field keeps it once a user is
- * done typing: digits past the largest a run reads are held to it, and a
- * box left blank or holding only "-" is 0. */
-function wholeNumberText(typed: string): string {
-  return /^-?\d+$/.test(typed) ? String(stepInt(Number(typed), 0)) : "0";
+ * done typing: held to the field's range, or to the largest a run reads. A
+ * box left blank or holding only "-" is what a blank reads as. */
+function wholeNumberText(typed: string, range: FlowNodeConfigField["range"]): string {
+  const value = /^-?\d+$/.test(typed) ? stepInt(Number(typed), 0) : (range?.blank ?? 0);
+  return String(range ? Math.min(range.max, Math.max(range.min, value)) : value);
 }
 
 export interface IntStepper {
@@ -274,21 +288,28 @@ export interface IntStepper {
 }
 
 /** An integer field's control: the number between arrows that step it by
- * one, as ↑ and ↓ do. Typing keeps digits and a leading minus; leaving the
- * box writes what it holds as a whole number. A stored value that isn't
- * one is shown as it is, and a step goes on from 0. */
+ * one, as ↑ and ↓ do. Typing keeps digits, and a leading minus where the
+ * field takes one; leaving the box writes what it holds as a whole number. A
+ * stored value that isn't one is shown as it is, and a step goes on from what
+ * a blank reads as. */
 export function createIntStepper(
   field: FlowNodeConfigField,
   stored: () => string,
   onChange: (value: string) => void,
 ): IntStepper {
+  const { range } = field;
+  const signed = !range || range.min < 0;
   const stepper = el("div", "flow-int-stepper nodrag");
   const input = el("input", "form-input");
   input.type = "text";
   input.inputMode = "numeric";
-  input.maxLength = String(Number.MIN_SAFE_INTEGER).length;
+  input.maxLength = String(range?.max ?? Number.MIN_SAFE_INTEGER).length;
   input.setAttribute("role", "spinbutton");
   input.setAttribute("aria-label", field.label);
+  if (range) {
+    input.setAttribute("aria-valuemin", String(range.min));
+    input.setAttribute("aria-valuemax", String(range.max));
+  }
 
   function describe(text: string): void {
     const value = intValue(text);
@@ -297,8 +318,8 @@ export function createIntStepper(
   }
 
   function show(text: string): void {
-    input.value = text || "0";
-    describe(text);
+    input.value = text || String(range?.blank ?? 0);
+    describe(input.value);
   }
 
   function save(text: string): void {
@@ -307,7 +328,7 @@ export function createIntStepper(
   }
 
   function step(by: number): void {
-    save(String(stepInt(Number(wholeNumberText(input.value)), by)));
+    save(wholeNumberText(String(stepInt(Number(wholeNumberText(input.value, range)), by)), range));
   }
 
   // Off the tab order, as a number box's own arrows are: ↑ and ↓ step it.
@@ -320,19 +341,22 @@ export function createIntStepper(
   }
 
   // Saved as typed, a lone "-" too, so a run never reads a value the box no
-  // longer shows; leaving the box makes it a whole number.
+  // longer shows; leaving the box makes it a whole number. A field with a
+  // range saves what leaving the box would: typing "85" passes through an 8,
+  // and a value its node refuses would fail a run started meanwhile.
   input.addEventListener("input", () => {
     const typed = input.value;
-    const kept = (typed.startsWith("-") ? "-" : "") + typed.replace(/\D/g, "");
+    const kept = (signed && typed.startsWith("-") ? "-" : "") + typed.replace(/\D/g, "");
     if (kept !== typed) {
       const caret = Math.max(0, (input.selectionStart ?? kept.length) - (typed.length - kept.length));
       input.value = kept;
       input.setSelectionRange(caret, caret);
     }
     describe(kept);
-    if (kept !== stored()) onChange(kept);
+    const saved = range ? wholeNumberText(kept, range) : kept;
+    if (saved !== stored()) onChange(saved);
   });
-  input.addEventListener("change", () => save(wholeNumberText(input.value)));
+  input.addEventListener("change", () => save(wholeNumberText(input.value, range)));
   input.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();

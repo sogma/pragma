@@ -2,8 +2,9 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
-import { type PortValue, promptMediaSummary } from "../../protocol/flowExecutors.ts";
+import { promptMediaSummary } from "../../protocol/flowExecutors.ts";
 import { isFlowFile } from "../../protocol/types.ts";
+import type { WholeValue } from "../../protocol/wholeValue.ts";
 import { DEFAULT_RUN_TIMEOUT_MS, type FlowRunOutcome, runFlowHeadless } from "../../server/flowRun.ts";
 import { escapesRoot } from "../../server/rootedFiles.ts";
 import { moveLibraries } from "../hostSpace.ts";
@@ -15,10 +16,10 @@ interface RunOptions {
   timeout?: string;
 }
 
-// A PortValue rendered for a terminal. Images, a prompt's included, and
+// A value rendered for a terminal. Images, a prompt's included, and
 // object values are described rather than dumped: a base64 payload on stdout
 // helps nobody, and a reader who wants the real value has --json.
-function formatValue(value: PortValue): string {
+function formatValue(value: WholeValue): string {
   switch (value.type) {
     case "text":
       return value.value;
@@ -29,6 +30,7 @@ function formatValue(value: PortValue): string {
     case "image":
       return `<${value.mediaType}, ${Math.ceil((value.data.length * 3) / 4)} bytes>`;
     case "video":
+    case "audio":
       return value.path;
     case "prompt": {
       const summary = promptMediaSummary(value);
@@ -110,7 +112,10 @@ export function registerRunCommand(program: Command): void {
       await moveLibraries();
       let outcome: FlowRunOutcome;
       try {
-        outcome = await runFlowHeadless(spaceRoot, flowPath, { timeoutMs: timeoutSeconds * 1000 });
+        outcome = await runFlowHeadless(spaceRoot, flowPath, {
+          timeoutMs: timeoutSeconds * 1000,
+          everyNode: options.all === true || options.json === true,
+        });
       } catch (error) {
         // A whole-run failure: an unreadable or malformed flow, or a path
         // that escaped the space. Per-node failures are reported below

@@ -22,10 +22,11 @@
   mask: var(--icon-dice-d20) center / contain no-repeat;
 }
 
-/* A Button card's Run, in a Generate's place and as wide: a check the
-   toolkit's author runs on the document beside, so it keeps the quieter
-   ink, with Run's play glyph before its word. */
-.flow-node-generate > .btn.flow-node-run {
+/* A Button card's Run, a check the toolkit's author runs on the document
+   beside, and a Save Image's Save: in a Generate's place and as wide, but
+   neither generates, so each keeps the quieter ink and a glyph of its own
+   before its word. */
+.flow-node-generate > .btn:is(.flow-node-run, .flow-node-save) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -34,15 +35,21 @@
   color: var(--text-secondary);
 }
 
-.btn.flow-node-run:hover:not(:disabled) {
+.btn:is(.flow-node-run, .flow-node-save):hover:not(:disabled) {
   color: var(--text-primary);
 }
 
-.btn.flow-node-run:not(.going)::before {
+.btn:is(.flow-node-run, .flow-node-save):not(.going)::before {
   content: "";
   flex: none;
   width: 9px;
   height: 9px;
   background-color: currentColor;
   mask: var(--icon-play) center / contain no-repeat;
+}
+
+.btn.flow-node-save:not(.going)::before {
+  width: 12px;
+  height: 12px;
+  mask-image: var(--icon-save);
 }

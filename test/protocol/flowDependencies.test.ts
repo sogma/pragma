@@ -104,10 +104,11 @@ describe("a prepared run's dependencies", () => {
     expect(run.dependencies.checks[0].file?.kind).toBe("note");
     const onNodeStart = vi.fn();
     const checkDependencies = vi.fn(async () => [{ nodeId: "input", message: "No scene" }]);
-    const result = await runPrepared(run, { flowPath, checkDependencies } as unknown as NodeExecutionContext, {
+    const clock = { year: 2026, month: 12, day: 28, hour: 9, minute: 5, second: 0, offset: 0 };
+    const result = await runPrepared(run, { flowPath, clock, checkDependencies } as unknown as NodeExecutionContext, {
       onNodeStart,
     });
-    expect(checkDependencies).toHaveBeenCalledWith(run.dependencies.checks);
+    expect(checkDependencies).toHaveBeenCalledWith(run.dependencies.checks, clock);
     expect(onNodeStart).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect(result.refused).toBe(true);

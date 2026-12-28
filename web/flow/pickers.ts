@@ -8,22 +8,27 @@
 // executor makes at Run time), and to wire a field's Expose toggle;
 // everything else is its own DOM.
 
-import type { ClipFacts } from "../../src/protocol/api.ts";
+import { ADJUST_KEY, LUT_PATH_KEY, lutPathOf } from "../../src/protocol/adjustmentNodes.ts";
+import type { ClipFacts, PickedImagePayload } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { type FieldSlots, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
+import { fileMedia, type Media, ownBytes, sizeAndLength } from "../../src/protocol/mediaValue.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
 import {
   basenameOf,
   dirnameOf,
+  formatDeclaredPath,
   formatRootedPath,
   isLibraryRoot,
+  parseRootedPath,
   type RootedPath,
 } from "../../src/protocol/rootedPath.ts";
 import {
+  audioMediaTypeForPath,
   CHART_TYPES,
   type ChartType,
   chartSpecFrom,
@@ -35,10 +40,13 @@ import {
   isAppletFile,
   isCanvasFile,
   isClassFile,
+  isLutFile,
   isMarkdownFile,
   isPictureFile,
   isTableFile,
+  notALut,
   notARasterImage,
+  notAudio,
   notAVideo,
   RASTER_IMAGE_MEDIA_TYPES,
   rasterImageMediaTypeForPath,
@@ -61,6 +69,8 @@ import { createPathLabel } from "../lib/pathLabel.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
+import { moreOptionsMenu } from "../services/videoMenu.ts";
+import { createCardMedia } from "./cardMedia.ts";
 import {
   appendSelectOptions,
   createConfigRow,
@@ -70,6 +80,7 @@ import {
 } from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
+import { dataUrlOf, imageUrl, readUrl } from "./imageUrl.ts";
 import { inlineImageFile } from "./modelImages.ts";
 import { createPickedPicture, type PickedFile, storedFile } from "./pickerHud.ts";
 import { createResultClip } from "./resultClip.ts";
@@ -79,9 +90,10 @@ export interface PickerDeps {
   // A checked, immediate save — needed before a read whose grant the
   // server checks against the graph as it is on disk.
   saveGraphNow(): Promise<boolean>;
-  // `consented` skips the prompt for a path the user just dragged in — the
-  // drag is the consent (docs/protocol.md, Permission model). Never pass it
-  // for a path that came from the saved file rather than a live gesture.
+  // `consented` skips the prompt for a path the user just dragged in or picked
+  // from a menu of the space's presets — the act is the consent
+  // (docs/protocol.md, Permission model). Never pass it for a path that came
+  // from the saved file rather than a live gesture.
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
   // Several grants asked for in one prompt, as a run asks for its own.
   ensureCapabilities(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk>;
@@ -199,6 +211,10 @@ export interface Pickers {
   // A Load Canvas's canvas; `chosen` runs once a drag changed it.
   createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker;
   createVideoPicker(node: FlowNodeInstance): ClipPicker;
+  createAudioPicker(node: FlowNodeInstance): ClipPicker;
+  // A LUT node's file. `found` hears the file once it has been read, and
+  // nothing for one just dropped, which is still to be read.
+  createLutFilePicker(node: FlowNodeInstance, found: (file: Media | undefined) => void): LutFilePicker;
   createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): LoadRowPicker;
   createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
   createLoadNotePicker(node: FlowNodeInstance): PathPicker;
@@ -235,10 +251,67 @@ export interface GenerationView extends PathPicker {
   dispose(): void;
 }
 
-/** A Load Video node's clip: the file it names, and the player it plays in,
- * which `dispose` lets go of when the card goes. */
+/** A Load Video's clip or a Load Audio's sound: the file it names, and the
+ * player it plays in, which `dispose` lets go of when the card goes. */
 export interface ClipPicker extends PathPicker {
   dispose(): void;
+}
+
+/** What such a node takes, and where it keeps it. */
+interface PlayedFile {
+  key: string;
+  portType: FlowPortType;
+  noun: string;
+  hint: string;
+  takes(path: string): unknown;
+  refused(path: string): string;
+}
+
+const CLIP_FILE: PlayedFile = {
+  key: "videoPath",
+  portType: "video",
+  noun: "clip",
+  hint: "Drag a clip from your space here",
+  takes: videoMediaTypeForPath,
+  refused: notAVideo,
+};
+const SOUND_FILE: PlayedFile = {
+  key: "audioPath",
+  portType: "audio",
+  noun: "audio file",
+  hint: "Drag an audio file from your space here",
+  takes: audioMediaTypeForPath,
+  refused: notAudio,
+};
+
+/** What plays the file under its chip. */
+interface PlayedView {
+  /** What plays it, then what stands beside that. */
+  elements: [HTMLElement, ...HTMLElement[]];
+  /** The file at a stored path, still to be read, or none. */
+  show(path: string): void;
+  /** The file once read. Answers what the node's dots show of it. */
+  read(result: FlowReadResult, path: string): Record<string, string | undefined> | undefined;
+  dispose(): void;
+}
+
+/** A LUT node's file: its chip, and the card's own ways to give it one and to
+ * take it off. */
+export interface LutFilePicker {
+  chip: HTMLElement;
+  /** Where the file is, or nothing where the node names none. */
+  file(): RootedPath | undefined;
+  /** Whether nothing was there when it was last read. */
+  missing(): boolean;
+  /** Reads the file again, as when a permission may have come since. */
+  check(): void;
+  addDropArea(area: HTMLElement): void;
+  /** The file at a rooted path a menu lists, for this page to draw while its
+   * row is pointed at. */
+  pointed(path: string): Media;
+  /** Takes that file, as a drag of it would. */
+  pick(path: string): void;
+  clear(): void;
 }
 
 /** The file a node names: the wrapper to mount, and the element showing the
@@ -481,7 +554,7 @@ function createSpaceDropTarget(
       el.dataset.tooltip = "Picked from this computer, not stored in the space";
       el.replaceChildren(pathEl, unstoredNote);
     } else {
-      el.removeAttribute("title");
+      delete el.dataset.tooltip;
       el.replaceChildren(emptyText);
     }
     relayout();
@@ -789,8 +862,8 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     // A picture from the computer has no file to preview, so it says so to
     // the pointer (widgets.css). The output dots take its size once decoded.
-    function showPreview(dataUrl: string, file: PickedFile, pins: { name: string; path: string }, stored = true): void {
-      const { el, img } = createPickedPicture(dataUrl, file);
+    function showPreview(src: string, file: PickedFile, pins: { name: string; path: string }, stored = true): void {
+      const { el, img } = createPickedPicture(src, file);
       el.classList.toggle("unstored", !stored);
       zone.replaceChildren(el, input);
       deps.showPinValues(node, {});
@@ -866,7 +939,8 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (result?.kind !== "image") return;
         deps.pickedImages.delete(node.id);
         const pins = { name: stripExtension(basenameOf(storedPath)), path: rootPathOf(deps.flowPath(), storedPath) };
-        showPreview(`data:${result.mediaType};base64,${result.data}`, storedFile(shown(storedPath), result.data), pins);
+        const path = shown(storedPath);
+        showPreview(readUrl(path, result), storedFile(path, result), pins);
       } catch (error) {
         if (isMissingFile(error)) {
           // An earlier picture would stand for a file Run can't read.
@@ -979,11 +1053,11 @@ export function createPickers(deps: PickerDeps): Pickers {
     }
 
     const result = createCanvasPreview();
-    function paint(path: string, picture: { mediaType: string; data: string }, rendered: boolean): void {
+    function paint(path: string, picture: PickedImagePayload, rendered: boolean): void {
       const file = shown(path);
-      const url = `data:${picture.mediaType};base64,${picture.data}`;
+      const url = dataUrlOf(picture);
       const preview = rendered ? canvasResult(file, url) : undefined;
-      const { el, img } = createPickedPicture(url, storedFile(preview?.name ?? file, picture.data));
+      const { el, img } = createPickedPicture(url, storedFile(preview?.name ?? file, picture));
       el.addEventListener("click", () => deps.previewResult(preview ?? file));
       const pins = () => {
         const { naturalWidth: width, naturalHeight: height } = img;
@@ -1004,9 +1078,10 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     function show(outputs: Record<string, PortValue | undefined> | undefined): void {
       const path = storedPath();
-      if (!path || outputs?.image?.type !== "image") return;
-      if (outputs.path?.type === "text" && rootPathOf(deps.flowPath(), path) !== outputs.path.value) return;
-      paint(path, outputs.image, true);
+      const drawn = outputs?.image?.type === "image" ? ownBytes(outputs.image) : undefined;
+      if (!path || !drawn) return;
+      if (outputs?.path?.type === "text" && rootPathOf(deps.flowPath(), path) !== outputs.path.value) return;
+      paint(path, drawn, true);
     }
 
     // The picture as Load Image reads a canvas, behind the same grants: the
@@ -1020,7 +1095,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       } else if (!(await deps.ensureCapabilities([read, ...scopes])).allowed) return;
       try {
         const saved = await deps.read(path);
-        if (saved?.kind !== "image" || storedPath() !== path || result.shown) return;
+        if (saved?.kind !== "image" || !("data" in saved) || storedPath() !== path || result.shown) return;
         paint(path, saved, false);
       } catch (error) {
         if (storedPath() !== path || result.shown) return;
@@ -1072,59 +1147,58 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: chip, setDetail: location.setDetail, show };
   }
 
-  // loadVideo's card: a drag from the tree, the space's or a library's,
-  // stores `config.videoPath`, and the clip plays under it. Nothing from the
-  // computer: a run hands a clip on by reference, so it has to be a file the
-  // host can read.
-  function createVideoPicker(node: FlowNodeInstance): ClipPicker {
-    const target = loaderTarget(node, "file", "Drag a clip from your space here");
-    const clip = createResultClip("flow-node-video-result", deps.previewResult, deps.contextMenu, deps.viewContext);
-    const stored = () => (typeof node.config.videoPath === "string" ? node.config.videoPath : "");
+  // The card of a loader whose file plays on it: a drag from the tree, the
+  // space's or a library's, stores the file, and `view` plays it under the
+  // chip. Nothing from the computer: a run hands a clip or a sound on by
+  // reference, so it has to be a file the host can read.
+  function createPlayedPicker(node: FlowNodeInstance, file: PlayedFile, view: PlayedView): ClipPicker {
+    const target = loaderTarget(node, "file", file.hint);
+    const stored = () => {
+      const path = node.config[file.key];
+      return typeof path === "string" ? path : "";
+    };
     target.setPath(stored());
-    clearsTo(node, target, () => delete node.config.videoPath);
+    clearsTo(node, target, () => delete node.config[file.key]);
 
-    // Reads the clip's facts only to describe it, or to say it's gone, under
+    // Reads the file's facts only to describe it, or to say it's gone, under
     // the capability the run checks. A drag from the tree is its own consent,
-    // so only a clip named by the saved file, or one whose grant was revoked,
+    // so only a file named by the saved Flow, or one whose grant was revoked,
     // prompts.
     async function refresh(consented = false): Promise<void> {
       const path = stored();
-      clip.show(path ? shown(path) : undefined);
-      clip.showFacts(undefined);
+      view.show(path);
       deps.showPinValues(node, {});
       if (!path || pathWired(node)) return;
       if (!(await deps.ensureCapability({ type: "readFile", path }, consented))) return;
       try {
         const result = await deps.read(path);
-        if (result?.kind !== "video") return;
-        clip.showFacts(result);
-        const name = stripExtension(basenameOf(path));
-        deps.showPinValues(node, clipPinValues(result, name, rootPathOf(deps.flowPath(), path)));
+        const values = result && stored() === path && view.read(result, path);
+        if (values) deps.showPinValues(node, values);
       } catch (error) {
         if (!isMissingFile(error)) {
-          target.showMessage(error instanceof Error ? error.message : "Couldn't read that clip.");
+          target.showMessage(error instanceof Error ? error.message : `Couldn't read that ${file.noun}.`);
           return;
         }
-        clip.show(undefined);
+        view.show("");
         target.setMissing(error.message);
       }
     }
 
     target.onDrop((event) => {
       if (desktopFiles(event).length > 0) {
-        target.showMessage("Add the clip to your space first, then drag it from the tree");
+        target.showMessage(`Add the ${file.noun} to your space first, then drag it from the tree`);
         return;
       }
-      // The whole rooted string, so a library's clip keeps naming its library.
+      // The whole rooted string, so a library's file keeps naming its library.
       const dragged = readDraggedPath(event);
       if (!dragged) return;
-      if (!videoMediaTypeForPath(dragged.path)) {
-        target.showMessage(notAVideo(formatRootedPath(dragged)));
+      if (!file.takes(dragged.path)) {
+        target.showMessage(file.refused(formatRootedPath(dragged)));
         return;
       }
       const consented = isEntryDrop(event);
       const path = dropPath(dragged);
-      node.config.videoPath = path;
+      node.config[file.key] = path;
       target.setPath(path);
       deps.persistGraph();
       void (async () => {
@@ -1133,16 +1207,141 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (await deps.saveGraphNow()) await refresh(consented);
       })();
     });
-    // The clip is most of the card, so it takes the chip's drops too. Here and
-    // not in the shared player: a Generate Video result plays in that player,
-    // and a result is never a pick.
-    target.addDropArea(clip.el);
-    deps.bindExposeToggle(node, "videoPath", "video", target.elements[0], target.elements[0]);
-    void refresh();
-
-    // The clip's facts are on its hover bar, so the chip takes no stat line.
+    // What plays is most of the card, so it takes the chip's drops too. Here
+    // and not in the shared player: a Generate Video result plays in that
+    // player, and a result is never a pick.
+    target.addDropArea(view.elements[0]);
     const [chip] = target.elements;
-    return { el: createNodeConfig(chip, clip.el), target: chip, dispose: clip.dispose };
+    deps.bindExposeToggle(node, file.key, file.portType, chip, chip);
+    void refresh();
+    return { el: createNodeConfig(chip, ...view.elements), target: chip, dispose: view.dispose };
+  }
+
+  // The clip's facts are on its hover bar, so the chip takes no stat line.
+  function createVideoPicker(node: FlowNodeInstance): ClipPicker {
+    const clip = createResultClip("flow-node-video-result", deps.previewResult, deps.contextMenu, deps.viewContext);
+    return createPlayedPicker(node, CLIP_FILE, {
+      elements: [clip.el],
+      show(path) {
+        clip.show(path ? shown(path) : undefined);
+        clip.showFacts(undefined);
+      },
+      read(result, path) {
+        if (result.kind !== "video") return undefined;
+        clip.showFacts(result);
+        clip.share(result.digest);
+        return clipPinValues(result, stripExtension(basenameOf(path)), rootPathOf(deps.flowPath(), path));
+      },
+      dispose: clip.dispose,
+    });
+  }
+
+  function createAudioPicker(node: FlowNodeInstance): ClipPicker {
+    const sound = createCardMedia((path) =>
+      moreOptionsMenu(deps.contextMenu, path, { looks: false, guides: false, context: deps.viewContext }),
+    );
+    return createPlayedPicker(node, SOUND_FILE, {
+      elements: [sound.el, sound.problem],
+      show: () => sound.show(undefined),
+      read(result, path) {
+        const at = locate(path);
+        if (result.kind !== "audio" || !at) return undefined;
+        const { digest, mediaType, duration } = result;
+        sound.show(fileMedia(formatDeclaredPath(at), digest, mediaType, sizeAndLength({ duration })));
+        return {
+          name: stripExtension(basenameOf(path)),
+          duration: measure(duration, "s"),
+          path: rootPathOf(deps.flowPath(), path),
+        };
+      },
+      dispose: sound.dispose,
+    });
+  }
+
+  // A LUT node's file, the space's or a library's: a drag from the tree, or a
+  // pick from a menu of the preset folders.
+  function createLutFilePicker(node: FlowNodeInstance, found: (file: Media | undefined) => void): LutFilePicker {
+    const target = loaderTarget(node, "file", "Drag a LUT file here");
+    const [chip] = target.elements;
+    const stored = () => lutPathOf("lut", node.config);
+    const forget = () => delete node.config[LUT_PATH_KEY];
+    let missing = false;
+    target.setPath(stored());
+    clearsTo(node, target, forget);
+
+    const file = () => (stored() ? locate(stored()) : undefined);
+
+    // A drag from the tree or a pick is its own consent, so only a file named
+    // by the saved Flow, or one whose grant was revoked, prompts: once, as the
+    // card is built. Refused, each refresh reads again without asking.
+    async function ask(path: string, consented: boolean): Promise<void> {
+      if (locate(path) && (await deps.ensureCapability({ type: "readFile", path }, consented))) await refresh();
+    }
+
+    async function refresh(): Promise<void> {
+      const path = stored();
+      const at = file();
+      if (!at) return;
+      try {
+        const read = await deps.read(path);
+        if (read?.kind !== "lut" || stored() !== path) return;
+        missing = false;
+        found(fileMedia(formatDeclaredPath(at), read.digest, "text/plain"));
+      } catch (error) {
+        if (stored() !== path || (error instanceof ApiError && error.status === 403)) return;
+        missing = isMissingFile(error);
+        target.setMissing(error instanceof Error ? error.message : "Couldn't read that LUT.");
+      }
+    }
+
+    // `drawn` stands in for the file until it has been read.
+    function take(named: RootedPath, consented: boolean, drawn?: Media): void {
+      const path = dropPath(named);
+      node.config[LUT_PATH_KEY] = path;
+      delete node.config[ADJUST_KEY];
+      missing = false;
+      target.setPath(path);
+      deps.persistGraph();
+      found(drawn);
+      void (async () => {
+        // The grant is checked against the graph on disk, so this edit has to
+        // land there first.
+        if (await deps.saveGraphNow()) await ask(path, consented);
+      })();
+    }
+
+    // The Flow may not be allowed to read a file that is only pointed at, so
+    // its path stands in for the digest a read gives.
+    const pointed = (path: string): Media => fileMedia(formatDeclaredPath(parseRootedPath(path)), path, "text/plain");
+
+    target.onDrop((event) => {
+      if (desktopFiles(event).length > 0) {
+        target.showMessage("Add the LUT to your space first, then drag it from the tree");
+        return;
+      }
+      const dragged = readDraggedPath(event);
+      if (!dragged) return;
+      if (!isLutFile(dragged.path)) {
+        target.showMessage(notALut(formatRootedPath(dragged)));
+        return;
+      }
+      take(dragged, isEntryDrop(event));
+    });
+    if (stored()) void ask(stored(), false);
+    return {
+      chip,
+      file,
+      missing: () => missing,
+      check: () => void refresh(),
+      addDropArea: target.addDropArea,
+      pointed,
+      pick: (path) => take(parseRootedPath(path), true, pointed(path)),
+      clear() {
+        missing = false;
+        forget();
+        target.setPath("");
+      },
+    };
   }
 
   function loaderSelect(node: FlowNodeInstance, key: string, title: string) {
@@ -1968,12 +2167,12 @@ export function createPickers(deps: PickerDeps): Pickers {
       el: wrap,
       target: target.elements[0],
       show(outputs, lines) {
-        const image = outputs?.image?.type === "image" ? outputs.image : undefined;
+        const image = outputs?.image?.type === "image" ? imageUrl(outputs.image) : undefined;
         const path = outputs?.path?.type === "text" && outputs.path.value ? outputs.path.value : undefined;
         file = path && flowTreePath(deps.flowPath(), path);
         if (clip) clip.show(file);
         picture.hidden = !image;
-        if (image) picture.src = `data:${image.mediaType};base64,${image.data}`;
+        if (image) picture.src = image;
         else picture.removeAttribute("src");
         report.hidden = lines.length === 0;
         report.textContent = lines.join("\n");
@@ -1986,6 +2185,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     createDropzone,
     createLoadCanvasPicker,
     createVideoPicker,
+    createAudioPicker,
+    createLutFilePicker,
     createLoadTablePicker,
     createLoadRandomRowPicker,
     createLoadNotePicker,

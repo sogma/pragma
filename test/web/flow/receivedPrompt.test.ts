@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { inlineMedia } from "../../../src/protocol/mediaValue.ts";
 import { createFlowFocus } from "../../../web/flow/flowFocus.ts";
 import { createReceivedPrompt } from "../../../web/flow/receivedPrompt.ts";
 
@@ -8,7 +9,7 @@ import { createReceivedPrompt } from "../../../web/flow/receivedPrompt.ts";
 
 const PROMPT = {
   text: "@image_1 walks\n\nthen stops",
-  images: [{ mediaType: "image/png", data: "AAAA", path: "/cast/lina.png" }],
+  images: [{ ...inlineMedia("image/png", "AAAA"), path: "/cast/lina.png" }],
 };
 
 function build() {

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
+import { adjustMedia } from "../../../src/protocol/mediaSteps.ts";
+import { fileMedia, inlineMedia, type Media } from "../../../src/protocol/mediaValue.ts";
 import type { TokenUsage } from "../../../src/protocol/tokenUsage.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
@@ -8,9 +10,12 @@ import {
   type FlowFileResponse,
   logRun,
   requestFlowDependencies,
+  requestFlowFindImage,
   requestFlowGenerate,
+  requestFlowGenerateImage,
   requestFlowGenerateVideo,
   requestFlowRead,
+  requestFlowSaveImage,
 } from "../../../web/core/apiClient.ts";
 import type { AppModeAsk } from "../../../web/flow/appMode.ts";
 import { createFlowProblemReport } from "../../../web/flow/flowProblemReport.ts";
@@ -31,7 +36,10 @@ import { fakeFileWork } from "../support/fakeFileWork.ts";
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   requestFlowGenerate: vi.fn(),
+  requestFlowGenerateImage: vi.fn(),
   requestFlowGenerateVideo: vi.fn(),
+  requestFlowFindImage: vi.fn(),
+  requestFlowSaveImage: vi.fn(),
   requestFlowRead: vi.fn(),
   requestFlowDependencies: vi.fn(async () => []),
   cancelJob: vi.fn(async () => undefined),
@@ -140,8 +148,9 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
       showRunResult: vi.fn(),
       showGenerating: vi.fn(),
       refreshes: vi.fn(() => false),
-      showsPrompt: vi.fn(() => false),
-      showPrompt: vi.fn(),
+      showsBrought: vi.fn(() => false),
+      showBrought: vi.fn(),
+      handOn: vi.fn(),
       followInputs: vi.fn(),
       emptyResults: vi.fn(),
       showNote: vi.fn(),
@@ -227,7 +236,7 @@ describe("flowRun side by side", () => {
     const { flowRun, deps } = setUp(promptToText("a kite"));
     const run = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
-    const [id, outputs] = deps.cards.showPrompt.mock.calls.at(-1) ?? [];
+    const [id, outputs] = deps.cards.showBrought.mock.calls.at(-1) ?? [];
     expect(id).toBe("generate-2");
     expect([...outputs.values()].map((each) => each.prompt?.text)).toEqual(["a kite"]);
     replies[0]("done");
@@ -841,6 +850,8 @@ describe("flowRun permissions", () => {
       "flows/a.flow.html",
       ["generate-2", "shots"],
       [],
+      // The run's own clock, which a dated name is filled with.
+      expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/),
       expect.any(AbortSignal),
     );
     expect(deps.ensureCapabilities.mock.invocationCallOrder[0]).toBeLessThan(check.mock.invocationCallOrder[0]);
@@ -1138,5 +1149,323 @@ describe("flowRun For Each zones", () => {
     replies[2]("three");
     await running;
     expect(removed).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a Save Image's own Save", () => {
+  const wire = (from: string, to: string) => {
+    const [source, sourcePort] = from.split(".");
+    const [target, targetPort] = to.split(".");
+    return { id: `${from}>${to}`, source, sourcePort, target, targetPort };
+  };
+  const inverted = (media: Media) => adjustMedia(media, { filter: "invert", amount: 100 });
+  const photo = (name: string) =>
+    fileMedia(`space:flows/${name}`, name.charCodeAt(0).toString(16).repeat(32), "image/png", {
+      width: 40,
+      height: 30,
+    });
+  // A generated picture, told from any other by its bytes.
+  const take = (says: string) => ({
+    image: { mediaType: "image/png", data: btoa(`picture ${says}`) },
+    path: `renders/${says}.png`,
+    model: "test/image",
+    take: 1,
+    reused: false,
+    warnings: [],
+  });
+  const madeOf = (says: string) => inverted(inlineMedia("image/png", btoa(`picture ${says}`))).id;
+
+  const loaded = (): FlowGraph => ({
+    nodes: [
+      node("load-1", "loadImage", { imagePath: "a.png" }),
+      node("invert-2", "invert"),
+      node("save-3", "saveImage", { folderPath: "shots", name: "kite" }),
+    ],
+    edges: [wire("load-1.image", "invert-2.media"), wire("invert-2.media", "save-3.image")],
+  });
+  const generated = (): FlowGraph => ({
+    nodes: [
+      node("ask-1", "prompt", { text: "a kite" }),
+      node("make-2", "generateImage", { outputFolderPath: "renders" }),
+      node("invert-3", "invert"),
+      node("save-4", "saveImage", { folderPath: "shots", name: "kite" }),
+    ],
+    edges: [
+      wire("ask-1.prompt", "make-2.prompt"),
+      wire("make-2.image", "invert-3.media"),
+      wire("invert-3.media", "save-4.image"),
+    ],
+  });
+  // A picture made for each row, inverted and saved under the row's title.
+  const eachMade = (): FlowGraph => ({
+    nodes: [
+      node("rows-1", "loadTableRows", { tablePath: "shots.table.html" }),
+      node("each-2", "forEach"),
+      node("title-3", "getField", { field1Key: "title" }),
+      node("ask-4", "prompt"),
+      node("make-5", "generateImage", { outputFolderPath: "renders" }),
+      node("invert-6", "invert"),
+      node("save-7", "saveImage", { folderPath: "shots" }),
+      node("end-8", "forEachEnd", { forEach: "each-2" }),
+    ],
+    edges: [
+      wire("rows-1.rows", "each-2.list"),
+      wire("each-2.item", "title-3.object"),
+      wire("title-3.field_1", "ask-4.text"),
+      wire("title-3.field_1", "save-7.name"),
+      wire("ask-4.prompt", "make-5.prompt"),
+      wire("make-5.image", "invert-6.media"),
+      wire("invert-6.media", "save-7.image"),
+      wire("save-7.path", "end-8.value_1"),
+    ],
+  });
+
+  function ready(graph: FlowGraph) {
+    vi.mocked(requestFlowRead).mockReset();
+    vi.mocked(requestFlowRead).mockImplementation(async (_kind, _path, target) =>
+      target.endsWith(".table.html")
+        ? {
+            kind: "table",
+            columns: [{ id: "title", type: "text", label: "Title" }],
+            rows: ["dawn", "dusk"].map((title) => ({ values: { title } })),
+          }
+        : { kind: "image", mediaType: "image/png", digest: photo("a.png").id, size: 3, width: 40, height: 30 },
+    );
+    vi.mocked(requestFlowGenerateImage).mockReset();
+    vi.mocked(requestFlowFindImage).mockReset().mockResolvedValue(null);
+    vi.mocked(requestFlowSaveImage)
+      .mockReset()
+      .mockImplementation(async (_kind, _path, { targetPath }) => ({
+        path: targetPath.replace("space:", ""),
+        kept: false,
+      }));
+    vi.mocked(logRun).mockClear();
+    const made = setUp(graph);
+    const [saveId] = graph.nodes.flatMap((each) => (each.type === "saveImage" ? [each.id] : []));
+    return {
+      ...made,
+      press: () => made.flowRun.generate(saveId),
+      // What was saved: each picture by its id, under the name it was given.
+      saved: () =>
+        vi.mocked(requestFlowSaveImage).mock.calls.map(([, , { targetPath, image }]) => [targetPath, image.id]),
+      // What the card was last told: an error, or a line.
+      says: () => {
+        const [outcome] =
+          made.deps.cards.showRunResult.mock.calls.filter(([, ids]) => ids?.includes(saveId)).at(-1) ?? [];
+        return outcome?.errors.get(saveId) ?? outcome?.reports?.get(saveId)?.join();
+      },
+      view: () => vi.mocked(made.deps.zones.show).mock.calls.at(-1)?.[2] as ZoneView | undefined,
+      // A Run through every row, answering the ask after the first.
+      async runAll() {
+        const running = made.flowRun.run();
+        await vi.waitFor(() => expect(vi.mocked(made.deps.zones.show).mock.calls.at(-1)?.[2]?.ask).toBeDefined());
+        vi.mocked(made.deps.zones.show).mock.calls.at(-1)?.[2]?.ask?.answer(true);
+        await running;
+        vi.mocked(requestFlowSaveImage).mockClear();
+      },
+    };
+  }
+
+  it("saves what reaches it, asking for its folder and its reads together, and is no run", async () => {
+    const { deps, lastRuns, press, saved, says } = ready(loaded());
+    await press();
+    expect(saved()).toEqual([["space:flows/shots/kite.png", inverted(photo("a.png")).id]]);
+    expect(deps.ensureCapabilities.mock.calls).toEqual([
+      [
+        [
+          { type: "readFile", path: "space:flows/a.png" },
+          { type: "writeDocument", path: "space:flows/shots" },
+        ],
+      ],
+    ]);
+    expect(says()).toBe("Saved as kite.png.");
+    expect(deps.flushSave).toHaveBeenCalledWith("flows/a.flow.html");
+    expect([logRun, deps.saveNow, deps.spent].map((each) => vi.mocked(each).mock.calls.length)).toEqual([0, 0, 0]);
+    expect(lastRuns()).toEqual([]);
+    expect(deps.cards.showGenerating.mock.calls).toEqual([
+      ["save-3", true],
+      ["save-3", false],
+    ]);
+  });
+
+  it("takes a Generate's last result, and generates nothing", async () => {
+    const { flowRun, deps, press, saved } = ready(generated());
+    vi.mocked(requestFlowGenerateImage).mockResolvedValue(take("one"));
+    await flowRun.run();
+    deps.ensureCapabilities.mockClear();
+    await press();
+    expect(saved()).toEqual([
+      ["space:flows/shots/kite.png", madeOf("one")],
+      ["space:flows/shots/kite.png", madeOf("one")],
+    ]);
+    expect(requestFlowGenerateImage).toHaveBeenCalledOnce();
+    expect(requestFlowFindImage).not.toHaveBeenCalled();
+    expect(deps.ensureCapabilities.mock.calls).toEqual([[[{ type: "writeDocument", path: "space:flows/shots" }]]]);
+  });
+
+  // As after the page reloads.
+  it("looks for the result once where the page has none, and goes by it from then on", async () => {
+    const { press, saved } = ready(generated());
+    vi.mocked(requestFlowFindImage).mockResolvedValue(take("found"));
+    await press();
+    await press();
+    expect(saved()).toEqual([
+      ["space:flows/shots/kite.png", madeOf("found")],
+      ["space:flows/shots/kite.png", madeOf("found")],
+    ]);
+    expect(requestFlowFindImage).toHaveBeenCalledOnce();
+    expect(requestFlowGenerateImage).not.toHaveBeenCalled();
+  });
+
+  it("says what to press where there is nothing to save, on its own card", async () => {
+    const none = ready(generated());
+    await none.press();
+    expect(none.says()).toBe('Nothing to save yet. Press Generate on "Generate Image (AI)" first.');
+
+    // A text the Flow never made can't be looked for, so nothing is asked.
+    const graph = loaded();
+    graph.nodes.push(node("ask-4", "prompt", { text: "name it" }), node("name-5", "generateText"));
+    graph.edges.push(wire("ask-4.prompt", "name-5.prompt"), wire("name-5.text", "save-3.name"));
+    const text = ready(graph);
+    await text.press();
+    expect(text.says()).toBe('Nothing to save yet. Press Generate on "Generate Text (AI)" first.');
+    expect(text.deps.ensureCapabilities).not.toHaveBeenCalled();
+    expect(requestFlowSaveImage).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing without the permission, or while the Flow can't be saved", async () => {
+    const { deps, press, says } = ready(loaded());
+    deps.ensureCapabilities.mockResolvedValueOnce({ allowed: false, asked: ["writeDocument:space:flows/shots"] });
+    await press();
+    expect(says()).toBe("Permission denied, so nothing was saved.");
+    deps.ensureCapabilities.mockClear();
+    deps.flushSave.mockResolvedValueOnce(false);
+    await press();
+    expect(says()).toBe("Couldn't save the Flow first. The status bar says why.");
+    expect(deps.ensureCapabilities).not.toHaveBeenCalled();
+    expect(requestFlowSaveImage).not.toHaveBeenCalled();
+  });
+
+  it("stops when it is pressed again, writing nothing", async () => {
+    const { deps, press, saved } = ready(loaded());
+    let answer = () => {};
+    const read = vi.mocked(requestFlowRead).getMockImplementation();
+    vi.mocked(requestFlowRead).mockImplementation(async (...given) => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return read?.(...given) as never;
+    });
+    const first = press();
+    await vi.waitFor(() => expect(requestFlowRead).toHaveBeenCalled());
+    await press();
+    expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("save-3", false);
+    answer();
+    await first;
+    expect(saved()).toEqual([]);
+  });
+
+  it("saves the row its card shows, in a For Each zone", async () => {
+    const { press, runAll, saved, view, deps } = ready(eachMade());
+    vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => take(prompt));
+    await runAll();
+    await press();
+    view()?.step(0);
+    // Its line comes back with it.
+    const [shown] = deps.cards.showRunResult.mock.calls.at(-1) ?? [];
+    expect(shown?.reports?.get("save-7")).toEqual(["Saved as dawn.png."]);
+    await press();
+    expect(saved()).toEqual([
+      ["space:flows/shots/dusk.png", madeOf("dusk")],
+      ["space:flows/shots/dawn.png", madeOf("dawn")],
+    ]);
+    expect(requestFlowGenerateImage).toHaveBeenCalledTimes(2);
+  });
+
+  // With nothing made for the first row, there is no question before the rest.
+  it("never saves another row's picture where the row shown has none", async () => {
+    const { flowRun, press, saved, says, view } = ready(eachMade());
+    vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => {
+      if (prompt === "dawn") throw new Error("Refused");
+      return take(prompt);
+    });
+    await flowRun.run();
+    expect(saved()).toEqual([["space:flows/shots/dusk.png", madeOf("dusk")]]);
+    vi.mocked(requestFlowSaveImage).mockClear();
+    view()?.step(0);
+    await press();
+    expect(vi.mocked(requestFlowFindImage).mock.calls.map(([, , { prompt }]) => prompt)).toEqual(["dawn"]);
+    expect([saved(), says()]).toEqual([[], 'Nothing to save yet. Press Generate on "Generate Image (AI)" first.']);
+  });
+
+  // Cards in a zone aren't refreshed, so without this the only way to save a
+  // new take through the nodes after it is a Run, which pays for every row.
+  describe("after a Generate in a For Each zone", () => {
+    const handed = (deps: ReturnType<typeof ready>["deps"]) =>
+      deps.cards.handOn.mock.calls.map(([outputs, to]) => {
+        const image = (outputs as ReadonlyMap<string, Record<string, unknown>>).get("make-5")?.image as
+          | Media
+          | undefined;
+        return [image?.id, [...(to as string[])].sort()];
+      });
+    const takeId = (says: string) => inlineMedia("image/png", btoa(`picture ${says}`)).id;
+
+    it("goes by the new take, as the cards after it do", async () => {
+      const { deps, flowRun, press, runAll, saved } = ready(eachMade());
+      vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => take(prompt));
+      await runAll();
+      deps.cards.handOn.mockClear();
+      vi.mocked(requestFlowGenerateImage).mockResolvedValue(take("dusk again"));
+      await flowRun.generate("make-5");
+      expect(handed(deps)).toEqual([[takeId("dusk again"), ["invert-6", "save-7"]]]);
+      await press();
+      expect(saved()).toEqual([["space:flows/shots/dusk.png", madeOf("dusk again")]]);
+    });
+
+    // It runs on the last row, whichever the zone's label shows.
+    it("keeps the row its card shows where the take is another row's", async () => {
+      const { deps, flowRun, press, runAll, saved, view } = ready(eachMade());
+      vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => take(prompt));
+      await runAll();
+      view()?.step(0);
+      deps.cards.handOn.mockClear();
+      vi.mocked(requestFlowGenerateImage).mockResolvedValue(take("dusk again"));
+      await flowRun.generate("make-5");
+      expect(handed(deps)).toEqual([]);
+      await press();
+      expect(saved()).toEqual([["space:flows/shots/dawn.png", madeOf("dawn")]]);
+    });
+
+    it("goes by the row the label shows, once a first Generate ran them all", async () => {
+      const { deps, flowRun, press, saved, view } = ready(eachMade());
+      vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => take(prompt));
+      const running = flowRun.generate("make-5");
+      await vi.waitFor(() => expect(view()?.ask).toBeDefined());
+      view()?.ask?.answer(true);
+      await running;
+      expect(handed(deps).at(-1)).toEqual([takeId("dusk"), ["invert-6", "save-7"]]);
+      view()?.step(0);
+      expect(handed(deps).at(-1)).toEqual([takeId("dawn"), ["invert-6", "save-7"]]);
+      await press();
+      expect(saved()).toEqual([["space:flows/shots/dawn.png", madeOf("dawn")]]);
+    });
+
+    it("goes by a take from outside the zone, which every row is given", async () => {
+      const graph = eachMade();
+      graph.nodes.push(
+        node("ask-9", "prompt", { text: "a frame" }),
+        node("frame-10", "generateImage", { outputFolderPath: "renders" }),
+      );
+      graph.edges = graph.edges.filter((edge) => edge.target !== "invert-6");
+      graph.edges.push(wire("ask-9.prompt", "frame-10.prompt"), wire("frame-10.image", "invert-6.media"));
+      const { flowRun, press, runAll, saved, view } = ready(graph);
+      vi.mocked(requestFlowGenerateImage).mockImplementation(async (_kind, _path, { prompt }) => take(prompt));
+      await runAll();
+      view()?.step(0);
+      vi.mocked(requestFlowGenerateImage).mockResolvedValue(take("a new frame"));
+      await flowRun.generate("frame-10");
+      await press();
+      expect(saved()).toEqual([["space:flows/shots/dawn.png", madeOf("a new frame")]]);
+    });
   });
 });

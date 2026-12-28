@@ -2,6 +2,7 @@
 // wire replaces for the run, never in the file. A pin's id is the layer's id,
 // a dot and what the pin sets, so a rename keeps its wire and a later setting
 // adds pins beside the ones a saved wire names.
+import { pictureSource } from "./adjustmentNodes.ts";
 import type { CanvasLayerRead } from "./api.ts";
 import type { CanvasLayer } from "./canvasFile.ts";
 import { type FlowGraph, type FlowPort, imageMediaTypeForPath } from "./types.ts";
@@ -178,8 +179,9 @@ export function wiredImageLayers(
   return ids;
 }
 
-/** An empty optional picker supplies no image. Its wire still has a pin,
- * but the canvas will draw the layer's own file under its usual grant. */
+/** An empty optional picker supplies no image, through an adjustment or not.
+ * Its wire still has a pin, but the canvas will draw the layer's own file
+ * under its usual grant. */
 export function replacedImageLayers(
   graph: Pick<FlowGraph, "nodes" | "edges">,
   nodeId: string,
@@ -192,7 +194,7 @@ export function replacedImageLayers(
     if (!graph.edges.some((edge) => edge.target === node.id && edge.targetPort === "path")) empty.add(node.id);
   }
   return wiredImageLayers(
-    graph.edges.filter((edge) => !empty.has(edge.source)),
+    graph.edges.filter((edge) => !empty.has(pictureSource(graph, edge.source))),
     nodeId,
   );
 }

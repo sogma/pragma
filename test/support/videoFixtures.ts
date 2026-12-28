@@ -247,3 +247,35 @@ export function webmVideo({
     liveRecorded ? element(0x18538067, "unknown-size", ...children) : element(0x18538067, Buffer.concat(children)),
   ]);
 }
+
+/** The one key frame a lossy WebP holds, as a VP8 track stores it. */
+const vp8Frame = (webp: Buffer): Buffer => webp.subarray(20, 20 + webp.readUInt32LE(16));
+
+/** A silent WebM clip a browser plays: a frame for each picture, every one a
+ * key frame, from lossy WebPs of the size named. */
+export function playableWebm(webps: Buffer[], { width = 0, height = 0, fps = 10 }): Buffer {
+  const bytes = (id: number, value: string) => element(id, Buffer.from(value));
+  const length = Buffer.alloc(8);
+  length.writeDoubleBE((webps.length * 1000) / fps);
+  const video = element(0xe0, uintElement(0xb0, width), uintElement(0xba, height));
+  const track = [uintElement(0xd7, 1), uintElement(0x73c5, 1), uintElement(0x83, 1), bytes(0x86, "V_VP8")];
+  // A cluster for each second: a block counts its time from its cluster's in
+  // 16 bits.
+  const clusters = Array.from({ length: Math.ceil(webps.length / fps) }, (_, second) => {
+    const blocks = webps.slice(second * fps, (second + 1) * fps).map((webp, frame) => {
+      const head = Buffer.from([0x81, 0, 0, 0x80]);
+      head.writeInt16BE(Math.round((frame * 1000) / fps), 1);
+      return element(0xa3, head, vp8Frame(webp));
+    });
+    return element(0x1f43b675, uintElement(0xe7, second * 1000), ...blocks);
+  });
+  return Buffer.concat([
+    element(0x1a45dfa3, bytes(0x4282, "webm"), uintElement(0x4287, 2), uintElement(0x4285, 2)),
+    element(
+      0x18538067,
+      element(0x1549a966, uintElement(0x2ad7b1, 1_000_000), element(0x4489, length)),
+      element(0x1654ae6b, element(0xae, ...(track as [Buffer]), uintElement(0x23e383, 1e9 / fps), video)),
+      ...clusters,
+    ),
+  ]);
+}

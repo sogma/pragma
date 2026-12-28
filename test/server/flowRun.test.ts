@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { agentModelRef } from "../../src/protocol/agentSetup.ts";
@@ -123,7 +124,7 @@ describe("runFlowHeadless", () => {
   it("runs once the capability is granted, and reports the graph's results", async () => {
     await grantOnDisk("readFile:space:note.md");
 
-    const outcome = await runFlowHeadless(space, FLOW_PATH);
+    const outcome = await runFlowHeadless(space, FLOW_PATH, { everyNode: true });
 
     expect(outcome.errors).toEqual([]);
     expect(outcome.outputs.find((entry) => entry.nodeId === "load-1")?.values.raw).toEqual({
@@ -270,7 +271,7 @@ describe("runFlowHeadless", () => {
       { path: "tools/wired.flow.html", contentHash: capabilityDigest(graph) },
       "readFile:space:note.md",
     );
-    const outcome = await runFlowHeadless(space, "tools/wired.flow.html");
+    const outcome = await runFlowHeadless(space, "tools/wired.flow.html", { everyNode: true });
     expect(outcome.errors).toEqual([]);
     expect(outcome.outputs.find((entry) => entry.nodeId === "load-1")?.values.raw).toEqual({
       type: "text",
@@ -333,7 +334,7 @@ describe("an unattended run in flight", () => {
       );
     });
     const { cursor } = activitySince();
-    const outcome = await runFlowHeadless(space, FLOW_PATH, { unattended: true });
+    const outcome = await runFlowHeadless(space, FLOW_PATH, { unattended: true, everyNode: true });
     expect(outcome.errors).toEqual([]);
     expect(outcome.usage).toMatchObject({ input: 64, output: 2 });
     expect(activitySince(cursor).entries.at(-1)?.content).toContain("64 tokens in");
@@ -608,6 +609,115 @@ describe("a headless run with a For Each sum", () => {
   });
 });
 
+// Between nodes a picture travels as its source and the steps to draw; a
+// caller gets the picture.
+describe("a headless run with an adjustment", () => {
+  it("returns the picture, drawn", async () => {
+    const photo = (color: string) =>
+      sharp({ create: { width: 4, height: 3, channels: 3, background: color } })
+        .png()
+        .toBuffer();
+    writeFileSync(path.join(space, "photo.png"), await photo("#ff2000"));
+    writeFileSync(
+      path.join(space, FLOW_PATH),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Inverted",
+        graph: {
+          nodes: [
+            { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: "photo.png" } },
+            { id: "invert", type: "invert", position: { x: 200, y: 0 }, config: {}, exposed: ["media"] },
+          ],
+          edges: [{ id: "e1", source: "load", sourcePort: "image", target: "invert", targetPort: "media" }],
+        },
+      }),
+    );
+    await grantOnDisk("readFile:space:photo.png");
+
+    const { results, errors } = await runFlowHeadless(space, FLOW_PATH);
+    expect(errors).toEqual([]);
+    expect(results).toEqual([
+      {
+        nodeId: "invert",
+        nodeType: "invert",
+        port: "media",
+        value: { type: "image", mediaType: "image/png", data: expect.any(String) },
+      },
+    ]);
+    const { data } = results[0].value as { data: string };
+    const drawn = await sharp(Buffer.from(data, "base64")).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(drawn.info).toMatchObject({ width: 4, height: 3 });
+    expect([...drawn.data.subarray(0, 3)]).toEqual([0x00, 0xdf, 0xff]);
+  });
+});
+
+describe("a headless run that saves images", () => {
+  const saving = async (ifNameTaken: string) => {
+    const at = (x: number) => ({ x, y: 0 });
+    const wired = [
+      ["load", "image", "invert", "media"],
+      ["invert", "media", "save", "image"],
+      ["save", "path", "show", "text"],
+    ];
+    writeFileSync(
+      path.join(space, FLOW_PATH),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Saved",
+        graph: {
+          nodes: [
+            { id: "load", type: "loadImage", position: at(0), config: { imagePath: "photo.png" } },
+            { id: "invert", type: "invert", position: at(200), config: {} },
+            {
+              id: "save",
+              type: "saveImage",
+              position: at(400),
+              config: { folderPath: "out", name: "photo", ifNameTaken },
+            },
+            { id: "show", type: "showText", position: at(600), config: {}, exposed: ["text"] },
+          ],
+          edges: wired.map(([source, sourcePort, target, targetPort], index) => ({
+            id: `e${index}`,
+            source,
+            sourcePort,
+            target,
+            targetPort,
+          })),
+        },
+      }),
+    );
+    for (const key of ["readFile:space:photo.png", "writeDocument:space:out"]) await grantOnDisk(key);
+    return runFlowHeadless(space, FLOW_PATH, { everyNode: true });
+  };
+
+  beforeEach(async () => {
+    const photo = sharp({ create: { width: 4, height: 3, channels: 3, background: "#ff2000" } });
+    writeFileSync(path.join(space, "photo.png"), await photo.png().toBuffer());
+    mkdirSync(path.join(space, "out"));
+  });
+
+  it("writes a new file each time, and hands on where it is", async () => {
+    for (const name of ["photo.png", "photo_001.png"]) {
+      const { results, errors } = await saving("increment");
+      expect(errors).toEqual([]);
+      expect(results.map(({ value }) => value)).toEqual([{ type: "text", value: `/out/${name}` }]);
+      const saved = await sharp(path.join(space, "out", name))
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      expect([...saved.subarray(0, 3)]).toEqual([0x00, 0xdf, 0xff]);
+    }
+  });
+
+  it("stops before anything runs where a typed name that must be new is taken", async () => {
+    writeFileSync(path.join(space, "out", "photo.png"), "taken");
+    const { outputs, errors } = await saving("error");
+    expect(errors[0]).toEqual({ nodeId: "save", message: 'There is already a file named "photo.png"' });
+    expect(outputs).toEqual([]);
+    expect(readFileSync(path.join(space, "out", "photo.png"), "utf8")).toBe("taken");
+  });
+});
+
 // Saved in the file, so a run with nobody at the graph leaves out what the
 // canvas does: the read is never asked for, and nothing it fed is a result.
 describe("a headless run with a disabled node", () => {
@@ -617,7 +727,7 @@ describe("a headless run with a disabled node", () => {
     flow.graph.nodes[0].mode = "disabled";
     writeFileSync(path.join(space, FLOW_PATH), serializeFlowFile(flow));
 
-    const outcome = await runFlowHeadless(space, FLOW_PATH);
+    const outcome = await runFlowHeadless(space, FLOW_PATH, { everyNode: true });
     expect(outcome).toEqual({ outputs: [], errors: [], results: [] });
   });
 });
@@ -640,7 +750,8 @@ describe("a Flow the headless runner can't read", () => {
 
   it("runs a blank Flow file as an empty graph, as the format reads one", async () => {
     writeFileSync(path.join(space, "blank.flow.html"), "");
-    expect(await runFlowHeadless(space, "blank.flow.html")).toEqual({ outputs: [], errors: [], results: [] });
+    const outcome = await runFlowHeadless(space, "blank.flow.html", { everyNode: true });
+    expect(outcome).toEqual({ outputs: [], errors: [], results: [] });
   });
 });
 
@@ -666,7 +777,7 @@ describe("a headless run of the template space's Story Expander", () => {
       await grantCapability(spaceRoot, subject, flowCapabilityKey(capability));
     }
 
-    const outcome = await runFlowHeadless(spaceRoot, FLOW);
+    const outcome = await runFlowHeadless(spaceRoot, FLOW, { everyNode: true });
 
     expect(outcome.errors.map((error) => error.nodeId)).toEqual(["generateText-1", "showText-1"]);
     expect(outcome.errors[0].message).toBe("No models yet. Add a provider in Settings.");

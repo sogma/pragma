@@ -1,8 +1,10 @@
 import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowPorts } from "./addRowNode.ts";
+import { ADJUST_KEY, type AdjustmentNodeType, adjustmentProblem, LUT_PATH_KEY } from "./adjustmentNodes.ts";
 import { flowAgentOf } from "./agentSetup.ts";
 import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletComputes, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
+import { CANVAS_EXPORTS, EXPORT_QUALITY, EXPORT_TYPES } from "./canvasExports.ts";
 import { columnIdOf } from "./columnId.ts";
 import {
   type CollectSlots,
@@ -24,9 +26,11 @@ import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
+import { MEDIA_KIND_KEY, MEDIA_PORT, type MediaKinds, mediaKindOf } from "./mediaPins.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import { MEDIA_FORMAT, RESOLVE_REFERENCES_NODE_TYPE, referenceKind, referenceSource } from "./resolveReferencesNode.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
+import { IF_NAME_TAKEN, SAVE_IMAGE_NODE_TYPE, saveImageSettings } from "./savedMedia.ts";
 import type {
   FlowCapabilityDeclaration,
   FlowGenerateImageCapability,
@@ -46,6 +50,7 @@ import type {
 } from "./types.ts";
 import { flowCapabilityKey } from "./types.ts";
 import { UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
+import { VOLUME_KEYS, VOLUME_NODE_TYPE, volumeSettings } from "./volume.ts";
 import { TABLE_SHAPE_KEYS, WRITE_TABLE_NODE_TYPE } from "./writeTableNode.ts";
 
 /** Whether a node reads or writes the file its path names. */
@@ -96,6 +101,15 @@ export interface FlowNodeConfigField {
   description?: string;
   // A select field's values in menu order. A blank one shows the first.
   options?: readonly string[];
+  // What a menu calls each of those values, with a word on what it does, for
+  // a field whose values aren't the words a user reads.
+  optionLabels?: Readonly<Record<string, { label: string; detail?: string }>>;
+  // The numbers an integer field takes, and the one a blank holds. Without it
+  // any whole number, and a blank is 0.
+  range?: { min: number; max: number; blank: number };
+  // Whether the node reads the field at all, given its other settings. A card
+  // hides one it doesn't.
+  readWhen?: (config: Record<string, unknown>) => boolean;
   // A checkbox the card draws in an output's row, named `label` there. The
   // short name reads only beside its pin, so App mode and the review keep
   // the field's own label.
@@ -161,7 +175,17 @@ export function holdsNewNodeValue(type: string, portId: string, config: Record<s
 // of value a Flow reads and shapes, then generation, then the open document,
 // and the Applet container last, where node editors put groups. A list rather
 // than the registry's key order, so declaring a type never moves a category.
-export const FLOW_NODE_CATEGORIES = ["Text", "Image", "Video", "Data", "AI", "Editor", "Applets"] as const;
+export const FLOW_NODE_CATEGORIES = [
+  "Text",
+  "Image",
+  "Video",
+  "Audio",
+  "Adjustments",
+  "Data",
+  "AI",
+  "Editor",
+  "Applets",
+] as const;
 
 export type FlowNodeCategory = (typeof FLOW_NODE_CATEGORIES)[number];
 
@@ -183,6 +207,12 @@ export interface FlowNodeTypeDefinition {
   // Groups the type in the editor's add-node menu — display-only, never
   // serialized (a node instance stores only `type`).
   category: FlowNodeCategory;
+  // The type works in a Flow that holds it, though no menu offers it and no
+  // doc lists it: a clip or a sound it changes only plays on the cards.
+  // `unlistedKeys` are config keys of a listed type that lead there too, which
+  // an editor never sets.
+  unlisted?: true;
+  unlistedKeys?: readonly string[];
   // Shown in the inspector's Info tab; changed only when the user agrees to
   // it. No compatibility check reads it.
   version: string;
@@ -194,6 +224,9 @@ export interface FlowNodeTypeDefinition {
   // `outputs` stay empty; or a type's own, retyped by a setting, where they
   // list the ports as a new node has them.
   portsFrom?: (config: Record<string, unknown>) => { inputs: FlowPort[]; outputs: FlowPort[] };
+  // The kinds its `media` pins can carry, as `config.mediaKind` says. Until a
+  // wire joins either, an editor lets the first one set it.
+  mediaKinds?: MediaKinds;
   // The name a wire's missing pin goes by, where the config recorded one;
   // undefined shows the pin's id.
   missingPinLabel?: (config: Record<string, unknown>, portId: string) => string | undefined;
@@ -210,6 +243,9 @@ export interface FlowNodeTypeDefinition {
   // a drag or the card writes. A key is a wire identifier, as a port id is,
   // and docs/flow-nodes.md's Config lines are checked against this list.
   configKeys: string[];
+  // Why a run would fail the node over what one of those keys holds, which an
+  // editor says before any run.
+  settingProblem?: (config: Record<string, unknown>) => { field: string; message: string } | undefined;
   inputWidgets?: FlowNodeInputWidget[];
   // `wired` is the node's outputs that have a wire, where the caller knows
   // the graph: a type whose need depends on what it hands on reads it.
@@ -233,6 +269,8 @@ export interface FlowNodeTypeDefinition {
     | "canvas"
     | "folderImage"
     | "video"
+    | "audio"
+    | "lut"
     | "prompt";
   // The node's path may also arrive on a wire: `inputs` holds the pin, and
   // a wired value wins over `config[configKey]`. The capability it asks for
@@ -265,6 +303,10 @@ export interface FlowNodeTypeDefinition {
   // that calls a service, modifies a file or acts on the editor: without it a
   // node waits for a run.
   live?: true;
+  // In a For Each zone the node runs for the items in list order, though they
+  // go side by side: for a type whose result depends on which ran first, as a
+  // numbered file's name does.
+  inOrder?: true;
   // A config value an editor moves on once a run it started has run the
   // node, to what `next` gives; undefined leaves it. A run started anywhere
   // else moves nothing (docs/protocol.md, Execution).
@@ -343,6 +385,19 @@ function numberPort(id: string, description?: string): FlowPort {
 
 function videoPort(id: string, description?: string): FlowPort {
   return builtInPort(id, "video", description);
+}
+
+function audioPort(id: string, description?: string): FlowPort {
+  return builtInPort(id, "audio", description);
+}
+
+// One media pin in and one out, of the kind the node's setting says.
+function mediaPins(kinds: MediaKinds): Pick<FlowNodeTypeDefinition, "inputs" | "outputs" | "portsFrom" | "mediaKinds"> {
+  const portsFrom = (config: Record<string, unknown>) => {
+    const pin = builtInPort(MEDIA_PORT, mediaKindOf(kinds, config));
+    return { inputs: [pin], outputs: [pin] };
+  };
+  return { ...portsFrom({}), portsFrom, mediaKinds: kinds };
 }
 
 function promptPort(id: string, description?: string): FlowPort {
@@ -1172,6 +1227,205 @@ const loadVideo = withPathInput(
   "The clip's path in the space or library.",
   true,
 );
+
+/** loadVideo for a sound. */
+const loadAudio = withPathInput(
+  {
+    type: "loadAudio",
+    label: "Load Audio",
+    description: "One audio file.",
+    category: "Audio",
+    keywords: ["sound", "music", "voice", "song", "recording", "file"],
+    version: "1.0",
+    live: true,
+    unlisted: true,
+    inputs: [],
+    outputs: [
+      audioPort("audio"),
+      textPort("name", "The file name, without its extension."),
+      numberPort("duration", "In seconds."),
+      textPort("path"),
+    ],
+    configFields: [
+      {
+        key: "optional",
+        label: "Optional",
+        type: "checkbox",
+        description: "With nothing picked, gives no outputs instead of failing.",
+      },
+    ],
+    configKeys: ["audioPath", "optional"],
+    dependency: "audio",
+    capabilityFor: (config) => {
+      const path = configString(config, "audioPath");
+      return path ? { type: "readFile", path } : undefined;
+    },
+  },
+  "audioPath",
+  "read",
+  "The file's path in the space or library.",
+  true,
+);
+
+/** Plays a sound, or a clip's, louder or quieter, and fades its ends. */
+const volume: FlowNodeTypeDefinition = {
+  type: VOLUME_NODE_TYPE,
+  label: "Volume",
+  description: "A sound or a clip, made louder or quieter, with fades at its ends.",
+  category: "Audio",
+  keywords: ["gain", "loudness", "fade", "level", "decibel", "db", "mute", "sound", "clip"],
+  version: "1.0",
+  live: true,
+  unlisted: true,
+  ...mediaPins(["audio", "video"]),
+  configFields: [],
+  configKeys: [...VOLUME_KEYS, MEDIA_KIND_KEY],
+  settingProblem: (config) => {
+    const settings = volumeSettings(config);
+    return "message" in settings ? settings : undefined;
+  },
+};
+
+/** Saves an image as a new file in a folder, dragged onto the node or named by
+ * a wire (docs/flow-nodes.md's "saveImage" section). Not live: only a run or
+ * the node's own Save writes. */
+const saveImage = withPathInput(
+  {
+    type: SAVE_IMAGE_NODE_TYPE,
+    label: "Save Image",
+    description: "An image, saved as a file in a folder.",
+    category: "Image",
+    keywords: ["write", "export", "store", "file", "output", "folder", "png", "jpeg", "jpg", "webp"],
+    version: "1.0",
+    inputs: [
+      imagePort("image"),
+      textPort("name", "One file name, never a path, so the image stays in the folder. Its extension is added."),
+    ],
+    outputs: [textPort("path", "The image saved. A node wired from it runs after the save.")],
+    configFields: [
+      { key: "format", label: "Format", type: "select", options: CANVAS_EXPORTS, optionLabels: EXPORT_TYPES },
+      {
+        key: "quality",
+        label: "Quality",
+        type: "integer",
+        range: { min: EXPORT_QUALITY.min, max: EXPORT_QUALITY.max, blank: EXPORT_QUALITY.start },
+        description: "Lower makes a smaller file and loses detail.",
+        readWhen: (config) => {
+          const settings = saveImageSettings({ ...config, quality: "" });
+          return "type" in settings && settings.quality !== undefined;
+        },
+      },
+      {
+        key: "ifNameTaken",
+        label: "If the name is taken",
+        type: "select",
+        options: IF_NAME_TAKEN,
+        optionLabels: {
+          increment: { label: "Auto-increment", detail: "saves name_001" },
+          overwrite: { label: "Overwrite", detail: "replaces the file" },
+          skip: { label: "Skip", detail: "keeps the file" },
+          error: { label: "Error", detail: "stops" },
+        },
+      },
+    ],
+    configKeys: ["folderPath", "format", "quality", "ifNameTaken"],
+    settingProblem: (config) => {
+      const settings = saveImageSettings(config);
+      return "message" in settings ? settings : undefined;
+    },
+    inputWidgets: [{ portId: "name", type: "text", defaultValue: "image" }],
+    dependency: "folder",
+    inOrder: true,
+    capabilityFor: (config) => {
+      const path = configString(config, "folderPath");
+      return path ? { type: "writeDocument", path } : undefined;
+    },
+  },
+  "folderPath",
+  "write",
+  undefined,
+  undefined,
+  FOLDER_PORT,
+);
+
+// Every adjustment is one node: a picture or a clip in, and the same with one
+// more change out, its settings a canvas layer's (adjustmentNodes.ts).
+function adjustmentNode(
+  type: AdjustmentNodeType,
+  label: string,
+  description: string,
+  keywords: string[],
+): FlowNodeTypeDefinition {
+  return {
+    type,
+    label,
+    description,
+    category: "Adjustments",
+    keywords: ["adjust", "effect", "filter", "image", ...keywords],
+    version: "1.0",
+    live: true,
+    ...mediaPins(["image", "video"]),
+    configFields: [],
+    configKeys: [ADJUST_KEY, MEDIA_KIND_KEY],
+    unlistedKeys: [MEDIA_KIND_KEY],
+    settingProblem: (config) => {
+      const message = adjustmentProblem(type, config);
+      return message === undefined ? undefined : { field: ADJUST_KEY, message };
+    },
+  };
+}
+
+/** The one adjustment that reads a file: a LUT of the space or a library,
+ * dragged in as a picture is. */
+const lut: FlowNodeTypeDefinition = {
+  ...adjustmentNode("lut", "LUT", "An image through a LUT file, or one of Pragma's own looks.", [
+    "look",
+    "cube",
+    "grade",
+    "color",
+  ]),
+  configKeys: [ADJUST_KEY, LUT_PATH_KEY, MEDIA_KIND_KEY],
+  dependency: "lut",
+  capabilityFor: (config) => {
+    const path = configString(config, LUT_PATH_KEY);
+    return path ? { type: "readFile", path } : undefined;
+  },
+};
+
+const ADJUSTMENTS = {
+  brightnessContrast: adjustmentNode(
+    "brightnessContrast",
+    "Brightness/Contrast",
+    "An image with its brightness and contrast changed.",
+    ["exposure", "light", "dark"],
+  ),
+  hueSaturation: adjustmentNode(
+    "hueSaturation",
+    "Hue/Saturation",
+    "An image with its hue, saturation and lightness changed.",
+    ["color", "tint"],
+  ),
+  grayscale: adjustmentNode("grayscale", "Grayscale", "An image in shades of gray.", ["black and white", "monochrome"]),
+  sepia: adjustmentNode("sepia", "Sepia", "An image in sepia tones.", ["brown", "vintage", "tone"]),
+  invert: adjustmentNode("invert", "Invert", "An image with its colors inverted.", ["negative"]),
+  levels: adjustmentNode("levels", "Levels", "An image with its black, gray and white points moved.", [
+    "histogram",
+    "gamma",
+    "contrast",
+  ]),
+  curves: adjustmentNode("curves", "Curves", "An image with its tones moved along curves.", ["tone", "contrast"]),
+  lut,
+  vignette: adjustmentNode("vignette", "Vignette", "An image with its edges darkened or lightened.", [
+    "corners",
+    "frame",
+  ]),
+  film: adjustmentNode("film", "Film", "An image with film's softness, grain, halation and bloom.", [
+    "grain",
+    "halation",
+    "bloom",
+    "glow",
+  ]),
+} satisfies Record<AdjustmentNodeType, FlowNodeTypeDefinition>;
 
 // The pin whose wired path sends the files around it with a generation.
 const CONTEXT_PORT = "context";
@@ -2079,7 +2333,11 @@ const REGISTERED = {
   loadImage,
   loadCanvas,
   loadFolderImage,
+  saveImage,
   loadVideo,
+  loadAudio,
+  volume,
+  ...ADJUSTMENTS,
   generateText,
   prompt,
   text: textNode,

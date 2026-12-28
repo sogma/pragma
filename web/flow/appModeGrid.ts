@@ -19,6 +19,7 @@ export const TILE_SIZES = {
   imagePicker: { columns: 2, rows: 3 },
   imageResult: { columns: 3, rows: 3 },
   videoResult: { columns: 4, rows: 3 },
+  audioResult: { columns: 3, rows: 2 },
   chart: { columns: 4, rows: 3 },
   applet: { columns: 4, rows: 4 },
   textResult: { columns: FULL_ROW, rows: 3 },

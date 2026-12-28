@@ -7,6 +7,7 @@ import {
   CANVAS_EXPORTS,
   type CanvasExport,
   type CanvasExportSettings,
+  EXPORT_TYPES,
   holdsTransparency,
   isCanvasExport,
   takesQuality,
@@ -54,12 +55,6 @@ const LEFT_OUT_BECAUSE: Record<LeftOutLayer["why"], string> = {
   "missing LUT": "its LUT file isn't in the space",
   "unreadable LUT": "its LUT file can't be read",
   undrawn: "Pragma can't draw it",
-};
-
-const TYPES: Record<CanvasExport, { label: string; extension: string }> = {
-  png: { label: "PNG", extension: ".png" },
-  jpeg: { label: "JPEG", extension: ".jpg" },
-  webp: { label: "WebP", extension: ".webp" },
 };
 
 const typeOf = ({ type }: Record<string, string>): CanvasExport => (isCanvasExport(type) ? type : "png");
@@ -170,12 +165,12 @@ export async function exportCanvas(
         id: "name",
         label: "Name",
         value: stripExtension(basenameOf(path)),
-        suffix: (values) => TYPES[typeOf(values)].extension,
+        suffix: (values) => EXPORT_TYPES[typeOf(values)].extension,
       },
       {
         id: "type",
         label: "Format",
-        choices: CANVAS_EXPORTS.map((type) => ({ value: type, label: TYPES[type].label })),
+        choices: CANVAS_EXPORTS.map((type) => ({ value: type, label: EXPORT_TYPES[type].label })),
         description: descriptionOf,
       },
       {
@@ -200,7 +195,7 @@ export async function exportCanvas(
     submitLabel: "Export",
     busyLabel: "Exporting…",
     submit: async (values) => {
-      const name = frameFileName(values.name, TYPES[typeOf(values)].extension);
+      const name = frameFileName(values.name, EXPORT_TYPES[typeOf(values)].extension);
       // What the device's own folder holds is for it to look after.
       const folder = folderOf(values);
       const refusal = frameNameRefusal(name, folder === undefined ? [] : await deps.namesIn(folder));

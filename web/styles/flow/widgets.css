@@ -274,6 +274,7 @@
 }
 
 .flow-prompt-chip > img,
+.flow-prompt-chip > canvas,
 .flow-prompt-chip > .flow-prompt-picture-glyph {
   width: 15px;
   height: 15px;

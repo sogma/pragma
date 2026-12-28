@@ -11,11 +11,12 @@ import type {
   JobView,
 } from "../../src/protocol/api.ts";
 import { bytesToBase64 } from "../../src/protocol/base64.ts";
-import { readClock } from "../../src/protocol/datePlaceholders.ts";
+import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import {
   describeContextSent,
   type FlowAccess,
   type NodeExecutionContext,
+  type PortValue,
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
@@ -24,6 +25,7 @@ import { dirnameOf, formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { usageOf } from "../../src/protocol/tokenUsage.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
+import { wholeValues } from "../../src/protocol/wholeValue.ts";
 import {
   fetchCanvasLayers,
   fetchFile,
@@ -35,14 +37,18 @@ import {
   requestFlowClassRows,
   requestFlowContextScopes,
   requestFlowDependencies,
+  requestFlowFindImage,
+  requestFlowFindVideo,
   requestFlowGenerate,
   requestFlowGenerateImage,
   requestFlowGenerateObjects,
   requestFlowGenerateOptions,
   requestFlowGenerateVideo,
+  requestFlowImage,
   requestFlowMatchDocuments,
   requestFlowRead,
   requestFlowReferenceNotes,
+  requestFlowSaveImage,
   requestFlowUpdateRow,
   requestFlowWrite,
   requestFlowWriteTable,
@@ -160,6 +166,7 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
 
 const browserAccess: FlowAccess = {
   read: requestFlowRead,
+  image: requestFlowImage,
   canvasPicture: requestFlowCanvasPicture,
   classRows: requestFlowClassRows,
   matchDocuments: requestFlowMatchDocuments,
@@ -169,6 +176,9 @@ const browserAccess: FlowAccess = {
   updateRow: requestFlowUpdateRow,
   writeTable: requestFlowWriteTable,
   addToNote: requestFlowAddToNote,
+  saveImage: requestFlowSaveImage,
+  findImage: requestFlowFindImage,
+  findVideo: requestFlowFindVideo,
   generate: async (kind, path, body, signal) => requestFlowGenerate(kind, path, await fitImagesForModel(body), signal),
   generateOptions: async (kind, path, body, signal) =>
     requestFlowGenerateOptions(kind, path, await fitImagesForModel(body), signal),
@@ -249,14 +259,15 @@ export function createFlowContext(
   return {
     ...context,
     ensureCapabilities,
-    checkDependencies: async (checks) => {
+    checkDependencies: async (checks, clock) => {
       // A column supplied by a toolkit's open Table has no saved target.
       // Its grant stays with the permissions and the runtime wire.
       const ids = new Set(
         checks.filter(({ file, capability }) => file || !("path" in capability)).map(({ node }) => node.id),
       );
+      const picked = [...context.pickedImages.keys()];
       return ids.size
-        ? requestFlowDependencies(context.flowPath, [...ids], [...context.pickedImages.keys()], context.signal)
+        ? requestFlowDependencies(context.flowPath, [...ids], picked, formatClock(clock), context.signal)
         : [];
     },
     ensureContext: async (address) => {
@@ -268,10 +279,14 @@ export function createFlowContext(
     access: {
       ...browserAccess,
       read: (kind, path, targetPath) => requestFlowRead(kind, path, targetPath, run),
+      image: (kind, path, image) => requestFlowImage(kind, path, image, run),
       canvasPicture: (kind, path, targetPath, replacements) =>
         requestFlowCanvasPicture(kind, path, targetPath, replacements, run),
       classRows: (kind, path, targetPath, query) => requestFlowClassRows(kind, path, targetPath, query, run),
       referenceNotes: (kind, path, node, query) => requestFlowReferenceNotes(kind, path, node, query, run),
+      saveImage: (kind, path, request) => requestFlowSaveImage(kind, path, traced(request)),
+      findImage: (kind, path, body) => requestFlowFindImage(kind, path, traced(body)),
+      findVideo: (kind, path, body) => requestFlowFindVideo(kind, path, traced(body)),
       generate: (kind, path, body, signal) => browserAccess.generate(kind, path, traced(body), signal),
       generateOptions: (kind, path, body, signal) => browserAccess.generateOptions(kind, path, traced(body), signal),
       generateObjects: (kind, path, body, signal) => browserAccess.generateObjects(kind, path, traced(body), signal),
@@ -295,6 +310,9 @@ export function editorReads(flowPath: () => string | undefined) {
       const path = flowPath();
       return path === undefined ? undefined : requestFlowRead("flow", path, targetPath);
     },
+    // An Applet's frame takes each image as its bytes.
+    wholeInputs: (inputs: Record<string, PortValue>) =>
+      wholeValues({ access: browserAccess, flowPath: flowPath() ?? "" }, inputs),
     classRows: async (targetPath: string, query: ClassQuery) => {
       const path = flowPath();
       return path === undefined ? undefined : requestFlowClassRows("flow", path, targetPath, query);

@@ -8,6 +8,8 @@
 import { FLOW_NODE_CATEGORIES, FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 
+const OFFERED = Object.values(FLOW_NODE_REGISTRY).filter((definition) => !definition.unlisted);
+
 // Where the picked node lands — the click position, not a fixed cascade.
 export interface AddNodeMenuPosition {
   clientX: number;
@@ -39,21 +41,19 @@ export function openAddNodeMenu(
   contextMenu.open({
     at: { x: at.clientX, y: at.clientY },
     ariaLabel: "Add node",
-    items: FLOW_NODE_CATEGORIES.map((category) => ({
-      label: category,
-      submenu: Object.entries(FLOW_NODE_REGISTRY)
-        .filter(([, definition]) => definition.category === category)
-        .map(([type]) => nodeLeaf(type, at, createNode)),
-    })),
+    items: FLOW_NODE_CATEGORIES.flatMap((category) => {
+      const submenu = OFFERED.filter((definition) => definition.category === category).map(({ type }) =>
+        nodeLeaf(type, at, createNode),
+      );
+      return submenu.length > 0 ? [{ label: category, submenu }] : [];
+    }),
     search: {
       placeholder: "Search nodes…",
       filter: (query) => {
         const needle = query.toLowerCase();
-        return Object.entries(FLOW_NODE_REGISTRY)
-          .filter(([type, definition]) =>
-            [definition.label, type, ...(definition.keywords ?? [])].join(" ").toLowerCase().includes(needle),
-          )
-          .map(([type]) => nodeLeaf(type, at, createNode));
+        return OFFERED.filter(({ label, type, keywords = [] }) =>
+          [label, type, ...keywords].join(" ").toLowerCase().includes(needle),
+        ).map(({ type }) => nodeLeaf(type, at, createNode));
       },
     },
   });

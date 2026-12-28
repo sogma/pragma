@@ -26,6 +26,10 @@
   --type-color: var(--type-video);
 }
 
+.type-audio {
+  --type-color: var(--type-audio);
+}
+
 .type-prompt {
   --type-color: var(--type-prompt);
 }

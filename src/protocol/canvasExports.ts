@@ -1,6 +1,6 @@
-// The images a canvas exports as, each type named as its media type is, and
-// how each is encoded. The export dialog offers these and writes them into
-// the address it asks the host for; the host reads them back here.
+// The images a canvas exports as and a Flow saves, each type named as its media
+// type is, and how each is encoded. The export dialog offers these and writes
+// them into the address it asks the host for; the host reads them back here.
 import { WEBP_MAX_EDGE } from "./canvasCopies.ts";
 
 export const CANVAS_EXPORTS = ["png", "jpeg", "webp"] as const;
@@ -8,6 +8,14 @@ export type CanvasExport = (typeof CANVAS_EXPORTS)[number];
 
 export const isCanvasExport = (value: unknown): value is CanvasExport =>
   (CANVAS_EXPORTS as readonly unknown[]).includes(value);
+
+/** A type as a control names it, what a menu says beside it, and the extension
+ * its files take. */
+export const EXPORT_TYPES: Record<CanvasExport, { label: string; detail?: string; extension: string }> = {
+  png: { label: "PNG", extension: ".png" },
+  jpeg: { label: "JPEG", detail: "transparent areas turn white", extension: ".jpg" },
+  webp: { label: "WebP", extension: ".webp" },
+};
 
 /** What a quality runs between, and the one an export starts at. */
 export const EXPORT_QUALITY = { min: 1, max: 100, start: 90 } as const;
@@ -57,19 +65,24 @@ export function readCanvasExport(query: {
 
 // The longest side each type can have. A canvas is held to a number of
 // pixels in all, so a long, thin one passes these and is still drawn.
-const MAX_EDGE: Partial<Record<CanvasExport, { edge: number; name: string }>> = {
-  jpeg: { edge: 0xffff, name: "JPEG" },
-  webp: { edge: WEBP_MAX_EDGE, name: "WebP" },
-};
+const MAX_EDGE: Partial<Record<CanvasExport, number>> = { jpeg: 0xffff, webp: WEBP_MAX_EDGE };
+
+/** Why `image`, such as "this canvas", can't be written as `type` at this
+ * size, or undefined when it can. */
+export function imageSizeProblem(
+  type: CanvasExport,
+  { width, height }: { width: number; height: number },
+  image: string,
+): string | undefined {
+  const most = MAX_EDGE[type];
+  if (!most || Math.max(width, height) <= most) return undefined;
+  const { label } = EXPORT_TYPES[type];
+  return `A side of a ${label} image can't be over ${most.toLocaleString("en-US")} pixels, and ${image} is ${width} × ${height}.`;
+}
 
 /** Why a canvas of this size can't be exported as `type`, or undefined when
  * it can. */
-export function canvasExportProblem(
-  type: CanvasExport,
-  { width, height }: { width: number; height: number },
-): string | undefined {
-  const most = MAX_EDGE[type];
-  if (!most || Math.max(width, height) <= most.edge) return undefined;
-  const edge = most.edge.toLocaleString("en-US");
-  return `A side of a ${most.name} image can't be over ${edge} pixels, and this canvas is ${width} × ${height}. Export it as a PNG instead.`;
+export function canvasExportProblem(type: CanvasExport, size: { width: number; height: number }): string | undefined {
+  const problem = imageSizeProblem(type, size, "this canvas");
+  return problem && `${problem} Export it as a PNG instead.`;
 }

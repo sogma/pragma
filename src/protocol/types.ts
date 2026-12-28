@@ -801,7 +801,7 @@ export function notARasterImage(rootedPath: string): string {
 /** What a run says of a library file of a kind it never reads, and what the
  * check before the run says, shared as `noFileAt` is. */
 export function notReadableFromLibrary(rootedPath: string): string {
-  return `Only raster images, audio and video clips can be read from a library: "${rootedPath}"`;
+  return `Only raster images, audio, video clips and LUTs can be read from a library: "${rootedPath}"`;
 }
 
 export const MARKDOWN_EXTENSION = ".md";
@@ -1020,6 +1020,10 @@ export function notAVideo(rootedPath: string): string {
   return `"${rootedPath}" is not a video clip: an MP4, M4V, MOV or WebM file`;
 }
 
+export function notAudio(rootedPath: string): string {
+  return `"${rootedPath}" is not an audio file: an MP3, WAV, M4A, AAC, FLAC, OGG or Opus file`;
+}
+
 export function pdfMediaTypeForPath(filePath: string): SpacePdfMediaType | undefined {
   return extensionMediaType(PDF_EXTENSIONS, filePath);
 }
@@ -1054,6 +1058,11 @@ export const LUT_EXTENSIONS: Record<string, LutMediaType> = {
 
 export function isLutFile(filePath: string): boolean {
   return extensionMediaType(LUT_EXTENSIONS, filePath) !== undefined;
+}
+
+/** What a LUT node's run and its card say of a path that names no LUT. */
+export function notALut(rootedPath: string): string {
+  return `"${rootedPath}" is not a LUT file: a .cube file`;
 }
 
 /** A font file, which a canvas's text layer names: neither a document nor
@@ -1226,7 +1235,7 @@ export interface GenerateObjectsEnvelope {
  * `object` and `number` carry real runtime values, never pre-stringified
  * text. Edges match types exactly: converting is a node's job, visible in
  * the graph, never an implicit edge behavior. */
-export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | "video" | "prompt";
+export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | "video" | "audio" | "prompt";
 
 // The one place "can this pin connect to that one" is decided by type, for
 // the editor's drag check, Problems and a run alike: an exact match. Text
@@ -1234,6 +1243,12 @@ export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | 
 // images.
 export function flowPortTypesCompatible(sourceType: FlowPortType, targetType: FlowPortType): boolean {
   return sourceType === targetType;
+}
+
+/** A value of a type, as a sentence names one: "a number", "audio". */
+export function aValueOf(type: FlowPortType): string {
+  if (type === "audio") return type;
+  return /^[aeiou]/.test(type) ? `an ${type}` : `a ${type}`;
 }
 
 /** What to wire instead, said where a run or a check refuses a wire of

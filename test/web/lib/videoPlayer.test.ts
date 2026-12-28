@@ -7,6 +7,7 @@ import {
   type FrameGrab,
   type LoopChoice,
   type PlayerLayout,
+  type PlayerTurn,
   soundClock,
   timecode,
   type VolumeChoice,
@@ -193,6 +194,87 @@ describe("createVideoPlayer for a sound", () => {
     expect(applyVolume).toHaveBeenLastCalledWith({ level: 0.4, muted: true });
     expect(audio.volume).toBe(1);
     expect(audio.muted).toBe(false);
+  });
+});
+
+// Two players on one clip, each over a canvas that draws it changed.
+describe("createVideoPlayer for a clip others play too", () => {
+  function sharing() {
+    const video = clip();
+    const listeners = new Set<() => void>();
+    let heard = 0;
+    const cards = [1, 2].map((id) => {
+      const canvas = document.createElement("canvas");
+      const turn: PlayerTurn = {
+        mine: () => !heard || heard === id,
+        take() {
+          heard = id;
+          for (const tell of listeners) tell();
+        },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      };
+      const player = createVideoPlayer(video, {
+        layout: "pill",
+        loop: memorySetting(false),
+        volume: memorySetting({ level: 1, muted: false }),
+        turn,
+        shownOn: canvas,
+      });
+      players.push(player);
+      const frame = document.createElement("div");
+      frame.append(canvas, player.element);
+      document.body.append(frame);
+      const play = player.element.querySelector(".video-player-play") as HTMLButtonElement;
+      const says = () => [play.getAttribute("aria-label"), player.element.classList.contains("is-playing")];
+      return { canvas, frame, player, play, says };
+    });
+    return { video, listeners, cards };
+  }
+
+  it("says Pause on the one heard alone, though the clip plays on both", () => {
+    const { video, cards } = sharing();
+    const [first, second] = cards;
+    first.play.click();
+    expect([first.says(), second.says()]).toEqual([
+      ["Pause", true],
+      ["Play", true],
+    ]);
+    second.play.click();
+    expect([first.says(), second.says()]).toEqual([
+      ["Play", true],
+      ["Pause", true],
+    ]);
+    expect(video.play).toHaveBeenCalledTimes(1);
+    expect(video.pause).not.toHaveBeenCalled();
+    second.play.click();
+    expect([first.says(), second.says()]).toEqual([
+      ["Play", false],
+      ["Play", false],
+    ]);
+  });
+
+  it("takes the canvas's clicks, and fills the screen with its frame", () => {
+    const { video, cards } = sharing();
+    const [first, second] = cards;
+    const full = vi.fn(async () => undefined);
+    first.frame.requestFullscreen = second.frame.requestFullscreen = full;
+    second.canvas.click();
+    expect(video.paused).toBe(false);
+    expect(second.says()).toEqual(["Pause", true]);
+    second.canvas.dispatchEvent(new MouseEvent("dblclick"));
+    expect(full.mock.contexts).toEqual([second.frame]);
+  });
+
+  it("has no More options where there is no file, and lets go of its turn", () => {
+    const { listeners, cards } = sharing();
+    for (const { player } of cards) {
+      expect(player.element.querySelector(".video-player-more")).toBeNull();
+      player.dispose();
+    }
+    expect(listeners.size).toBe(0);
   });
 });
 

@@ -3,14 +3,16 @@
 // stay with the host, which reaches a run through its context, so nothing
 // this module reaches may import the server, the UI or a Node-only module
 // (test/protocol/flowLibrary.test.ts enforces it).
-export type { FlowReadResult } from "./api.ts";
+export type { FlowReadResult, PickedImagePayload } from "./api.ts";
 export {
   analyzeFlow,
   type FlowAnalysis,
   type PreparedRun,
+  planSave,
   prepareRun,
   type RunInvocation,
   type RunTarget,
+  type SavePlan,
 } from "./flowCompile.ts";
 export {
   type FlowDependencies,
@@ -51,7 +53,26 @@ export {
   type ZoneRun,
 } from "./flowRuntime.ts";
 export type { FlowZone } from "./flowZones.ts";
+export {
+  fileMedia,
+  inlineMedia,
+  type Media,
+  type MediaFile,
+  type MediaGraph,
+  type MediaPart,
+  madeFrom,
+  ownBytes,
+  readMedia,
+} from "./mediaValue.ts";
 export { formatRootedPath, parseRootedPath, type RootedPath } from "./rootedPath.ts";
+export {
+  type IfNameTaken,
+  nameTaken,
+  nothingToSave,
+  numberedStem,
+  type SaveImageSettings,
+  typedNewFile,
+} from "./savedMedia.ts";
 export {
   type FlowCapabilityDeclaration,
   type FlowEdgeInstance,

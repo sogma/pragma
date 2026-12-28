@@ -5,12 +5,23 @@
 // value once the node has run (docs/protocol.md, Execution).
 //
 // A cancelled run shows nothing more, and cancels the async jobs it started.
-import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
-import { rowsTableOf } from "../../src/protocol/flowExecutors.ts";
+//
+// A Save Image's Save is no run: it writes what the node's card shows, asks no
+// model and is listed and logged nowhere.
+import {
+  analyzeFlow,
+  type FlowAnalysis,
+  type LastOutputs,
+  type PreparedRun,
+  planSave,
+  prepareRun,
+} from "../../src/protocol/flowCompile.ts";
+import { type NodeExecutionContext, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
+import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, moveOnAfterRun } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runFailures, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
-import { rowPlace } from "../../src/protocol/rowPlaces.ts";
+import { nothingToSave, SAVE_IMAGE_NODE_TYPE } from "../../src/protocol/savedMedia.ts";
 import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -34,7 +45,7 @@ import { runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissi
 import type { FlowSaves } from "./flowSaves.ts";
 import { createLiveRefresh, type LiveRefresh, type LiveRefreshDeps } from "./liveRefresh.ts";
 import type { NodeCards } from "./nodeCard.ts";
-import { createRunMemory } from "./runMemory.ts";
+import { createRunMemory, rowGiven } from "./runMemory.ts";
 import { bindDocument, clickStop } from "./toolkitAction.ts";
 import type { FlowViewDeps } from "./xyflowAdapter.ts";
 import type { Zones, ZoneView } from "./zones.ts";
@@ -76,7 +87,7 @@ export interface FlowRunDeps
   graph(): FlowGraph;
   node(nodeId: string): FlowNodeInstance | undefined;
   nodeEls: ReadonlyMap<string, HTMLElement>;
-  cards: Pick<NodeCards, "clearRunState" | "showRunResult" | "showGenerating"> & LiveRefreshDeps["cards"];
+  cards: Pick<NodeCards, "clearRunState" | "showRunResult" | "showGenerating" | "handOn"> & LiveRefreshDeps["cards"];
   appMode: Pick<AppMode, "clearResults" | "showResults" | "showConfig" | "isActive" | "showAsk">;
   // Each For Each zone's label: its run's items, stepper and ask.
   zones: Pick<Zones, "show">;
@@ -107,15 +118,17 @@ export interface FlowRun {
   // results these runs left.
   refresh: LiveRefresh;
   run(): Promise<void>;
-  // A node's Generate (docs/protocol.md, Run result reuse), or a Button
-  // card's Run, which runs the Button's branch on the document beside as its
-  // button in the Tools tab would. Pressed again while the run it started
-  // goes, it stops that run.
+  // A card's own button: a node's Generate (docs/protocol.md, Run result
+  // reuse); a Button card's Run, which runs the Button's branch on the document
+  // beside as its button in the Tools tab would; or a Save Image's Save.
+  // Pressed again while what it started goes, it stops that.
   generate(nodeId: string): Promise<void>;
   // A card drawn afresh glows again while a run is in its node, and its
-  // Generate reads Stop again while its run goes.
+  // button reads Stop again while what it started goes.
   restyle(nodeId: string): void;
 }
+
+type OpenFlow = NonNullable<ReturnType<FlowRunDeps["flow"]>>;
 
 interface RunState {
   id: number;
@@ -175,8 +188,14 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
   const claims = new Map<string, number[]>();
   const newestRecorded = new Map<string, number>();
   const nodeKey = (flowPath: string, id: string) => `${flowPath}\n${id}`;
-  // By Flow and node, the run a node's Generate started, while it goes.
+  // By Flow and node, the run a node's Generate started, while it goes, and
+  // what stops the Save a Save Image's started.
   const generates = new Map<string, RunState>();
+  const saves = new Map<string, () => void>();
+  // By Flow and node, what gave the item a For Each zone's card shows, which a
+  // Save there goes by: the last item to finish, or the user's pick on the
+  // zone's label.
+  const shownItems = new Map<string, RunResult["outputs"]>();
   const showing = (flowPath: string) => deps.flow()?.file.path === flowPath;
   const going = () => [...active].filter((run) => !run.cancelled);
 
@@ -204,8 +223,8 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
   }
 
   function syncGenerate(id: string): void {
-    const path = deps.flow()?.file.path;
-    deps.cards.showGenerating(id, path !== undefined && generates.has(nodeKey(path, id)));
+    const key = nodeKey(deps.flow()?.file.path ?? "", id);
+    deps.cards.showGenerating(id, generates.has(key) || saves.has(key));
   }
 
   // A Generate's run, stopped or ended: its button reads Generate again.
@@ -259,6 +278,28 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     }
   }
 
+  // Asked for together, before any node starts: a refusal leaves nothing spent
+  // or written, where a prompt partway through leaves half a run. Answers the
+  // nodes a refusal stops, or nothing once `stopped`, which also keeps a
+  // stopped run from asking.
+  async function askFor(
+    requested: PreparedRun["needs"],
+    { flowPath, graph, pickedImages }: Pick<NodeExecutionContext, "flowPath" | "pickedImages"> & { graph: FlowGraph },
+    stopped: () => boolean,
+  ): Promise<{ allowed: boolean; refused: string[] } | undefined> {
+    const needs = await withCanvasLayers(requested, flowPath, graph, pickedImages);
+    if (stopped()) return undefined;
+    const described = await withColumnsShown(
+      needs.map((need) => need.capability),
+      flowPath,
+    );
+    const { allowed, asked } = await deps.ensureCapabilities(described);
+    if (stopped()) return undefined;
+    const keys = new Set(asked);
+    const refused = needs.filter((need) => !allowed && keys.has(flowCapabilityKey(need.capability)));
+    return { allowed, refused: refused.map((need) => need.nodeId) };
+  }
+
   // A press that stops before anything runs: the reason on its card.
   function stopAt(id: string, message: string): void {
     deps.cards.clearRunState([id]);
@@ -272,7 +313,9 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       cancel(going);
       return Promise.resolve();
     }
-    if (!FLOW_NODE_REGISTRY[deps.node(nodeId)?.type ?? ""]?.action) return run(nodeId);
+    const { type = "" } = deps.node(nodeId) ?? {};
+    if (type === SAVE_IMAGE_NODE_TYPE) return save(nodeId);
+    if (!FLOW_NODE_REGISTRY[type]?.action) return run(nodeId);
     // Taken at the press, before anything awaits, as a click in the Tools
     // tab takes its document.
     const beside = deps.besideDocument();
@@ -281,22 +324,124 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     return Promise.resolve();
   }
 
-  async function run(generating?: string, beside?: BesideDocument): Promise<void> {
+  // A locked flow can't run, because running writes: a run's pre-flight save
+  // calls deps.saveNow directly, skipping the immediate-save helper's lock
+  // check, so this is that path's guard, not a duplicate. Running without the
+  // save would execute what's on disk instead of what App mode's inputs show.
+  function refused(flow: OpenFlow): boolean {
+    if (!deps.locked()) return false;
+    window.alert(
+      flow.file.locked
+        ? `This Flow uses ${formatVersionPhrase(flow.file.version)}, so it can't be run here.`
+        : "Accept or reject the assistant's change before running the Flow.",
+    );
+    return true;
+  }
+
+  // What a Save's picture and name come from: a node of a For Each zone by the
+  // item its card shows, any other by its last result. What the item lacks in
+  // its zone stays lacking: a last result there is another item's.
+  function lastFor(analysis: FlowAnalysis, flowPath: string, nodeId: string): LastOutputs {
+    const memory = runMemory(flowPath);
+    const zone = [...analysis.zones.values()].find((each) => each.members.has(nodeId));
+    const item = zone && shownItems.get(nodeKey(flowPath, nodeId));
+    const inside = (id: string) => item !== undefined && (id === zone?.forEach || zone?.members.has(id));
+    return (id) => item?.get(id) ?? (inside(id) ? undefined : memory.outputs(id));
+  }
+
+  async function save(nodeId: string): Promise<void> {
     const flow = deps.flow();
     if (!flow) return;
-    // A locked flow can't run, because running writes: the pre-flight save
-    // below calls deps.saveNow directly, skipping the immediate-save
-    // helper's lock check, so this is that path's guard, not a duplicate.
-    // Running without the save would execute what's on disk instead of
-    // what App mode's inputs show.
-    if (deps.locked()) {
-      window.alert(
-        flow.file.locked
-          ? `This Flow uses ${formatVersionPhrase(flow.file.version)}, so it can't be run here.`
-          : "Accept or reject the assistant's change before running the Flow.",
-      );
+    const flowPath = flow.file.path;
+    const key = nodeKey(flowPath, nodeId);
+    const going = saves.get(key);
+    if (going) return going();
+    if (refused(flow)) return;
+    const analysis = analyzeFlow(structuredClone(deps.graph()));
+    const last = lastFor(analysis, flowPath, nodeId);
+    const prepared = prepareRun(analysis, { flowPath, target: { kind: "save", nodeId, last } });
+    if (!prepared) {
+      const missing = analysis.nodesById.get(planSave(analysis, nodeId, last).missing[0] ?? "");
+      if (missing) {
+        stopAt(nodeId, nothingToSave(nodeLabel(missing), FLOW_NODE_REGISTRY[missing.type]?.reuse !== undefined));
+      }
       return;
     }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const work = deps.fileWork.start("Saving", flowPath);
+    const over = () => {
+      work.end();
+      if (saves.get(key) !== stop) return;
+      saves.delete(key);
+      syncGenerate(nodeId);
+    };
+    const stop = () => {
+      controller.abort(new Error("The save was stopped"));
+      over();
+    };
+    saves.set(key, stop);
+    syncGenerate(nodeId);
+    const moved = () => signal.aborted || deps.flow() !== flow;
+    const applets = createAppletCalls(flowPath);
+    try {
+      deps.cards.clearRunState([nodeId]);
+      // The host checks every read, and the write, against the Flow on disk.
+      if (!(await deps.flushSave(flowPath))) {
+        if (!moved()) stopAt(nodeId, "Couldn't save the Flow first. The status bar says why.");
+        return;
+      }
+      const pickedImages = new Map(deps.pickedImages);
+      const ask = await askFor(prepared.needs, { flowPath, graph: prepared.graph, pickedImages }, moved);
+      if (!ask) return;
+      if (!ask.allowed) return stopAt(nodeId, "Permission denied, so nothing was saved.");
+      const reports = new Map<string, string[]>();
+      const context = createFlowContext({
+        flowPath,
+        run: randomId(),
+        applets,
+        pickedImages,
+        ensureCapability: deps.ensureCapability,
+        ensureCapabilities: async (needs) => (await deps.ensureCapabilities(needs)).allowed,
+        beginLlmActivity: () => {},
+        endLlmActivity: () => {},
+        report: (id, lines) => reports.set(id, lines),
+        generations: { log: () => {}, warned: () => {} },
+        wrote: deps.documentWritten,
+        signal,
+        lastRow: (id) => rowGiven(last(id)),
+      });
+      const ran = await runPrepared(prepared, context);
+      if (!ran.refused) {
+        runMemory(flowPath).record(ran, prepared.given);
+        const item = shownItems.get(key);
+        if (item) shownItems.set(key, new Map([...item, ...ran.outputs]));
+      }
+      // Stopped too late, it saved all the same, and its card says so.
+      if (showing(flowPath) && (!signal.aborted || ran.outputs.has(nodeId))) {
+        // The card says what stopped the save, wherever on the way to it.
+        const [at, message] = [...ran.errors].find(([id]) => ran.reasons.get(id) !== "upstream") ?? [];
+        const need = at === undefined ? undefined : ran.needs.get(at);
+        const errors = new Map(message === undefined ? [] : [[nodeId, message]]);
+        deps.cards.showRunResult({ outputs: ran.outputs, errors, needs: new Map(need && [[nodeId, need]]), reports }, [
+          nodeId,
+        ]);
+      }
+      // What it found and gave is the last result of its nodes now, which the
+      // cards after them show.
+      refresh.retry();
+    } catch (error) {
+      if (!moved()) stopAt(nodeId, error instanceof Error ? error.message : String(error));
+    } finally {
+      applets.dispose();
+      over();
+    }
+  }
+
+  async function run(generating?: string, beside?: BesideDocument): Promise<void> {
+    const flow = deps.flow();
+    if (!flow || refused(flow)) return;
     // The graph the save below writes, so an edit made while the run goes
     // never reaches it.
     const graph = structuredClone(deps.graph());
@@ -306,7 +451,8 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     // runs; before any run reaches the zone, the whole list runs. A node a
     // run leaves out runs nothing, so its Generate makes no take. A Button's
     // Run runs its branch, as its button in the Tools tab does.
-    const prepared = prepareRun(analyzeFlow(graph), {
+    const analysis = analyzeFlow(graph);
+    const prepared = prepareRun(analysis, {
       flowPath: flow.file.path,
       target:
         generating === undefined
@@ -450,10 +596,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
                 ? askOnLabel(ask)
                 : askInDialog(ask),
         signal: state.controller.signal,
-        lastRow: (id) => {
-          const row = memory.outputs(id)?.row;
-          return row?.type === "object" ? rowPlace(row.value) : undefined;
-        },
+        lastRow: (id) => rowGiven(memory.outputs(id)),
         jobStarting: (startId) => {
           state.starting++;
           state.starts.push(startId);
@@ -479,6 +622,32 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       const asking = new Map<string, NonNullable<ZoneView["ask"]>>();
       let latest: RunResult | undefined;
       let zonesRunning = true;
+      // What each zone's nodes reported for an item, by the zone's For Each and
+      // the item: items go side by side, and the user can step back to one.
+      const itemReports = new Map<string, Map<string, string[]>>();
+      const reportsFor = (forEach: string, index: number): Map<string, string[]> => {
+        const key = `${forEach} ${index}`;
+        const held = itemReports.get(key) ?? new Map<string, string[]>();
+        itemReports.set(key, held);
+        return held;
+      };
+      // What gave a zone's nodes one item. Beside it, the nodes outside the
+      // zone: a card that shows what is wired into it reads the node it came
+      // from, which can sit there.
+      const itemOutputs = (progress: RunResult, forEach: string, index: number): RunResult["outputs"] => {
+        const members = zones.get(forEach)?.members ?? new Set<string>();
+        const outside = [...progress.outputs].filter(([id]) => !members.has(id));
+        return new Map([...outside, ...(progress.zones?.get(forEach)?.items[index]?.outputs ?? [])]);
+      };
+      const showsItem = (ids: Iterable<string>, outputs: RunResult["outputs"]) => {
+        for (const id of ids) shownItems.set(nodeKey(state.flowPath, id), outputs);
+      };
+      // The cards of a zone this run holds no node of, such as those after a
+      // node's Generate: no refresh reaches them, so the item shown here goes
+      // on to them, and to a Save there.
+      const held = new Set(target.nodes.map((node) => node.id));
+      const beyond = (forEach: string) =>
+        [...(analysis.zones.get(forEach)?.members ?? [])].filter((id) => !held.has(id) && !analysis.leftOut.has(id));
       // Whether this run is the newest to hold a node of the Flow, shown or not:
       // a label waits for the user to come back to its Flow.
       const owns = (id: string) => !state.cancelled && claims.get(nodeKey(state.flowPath, id))?.at(-1) === state.id;
@@ -501,16 +670,16 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       // on it while later items land.
       const stepTo = (forEach: string, index: number) => {
         const item = latest?.zones?.get(forEach)?.items[index];
-        if (!item || !owns(forEach)) return;
+        if (!latest || !item || !owns(forEach)) return;
         pinned.set(forEach, index);
+        const members = [...(zones.get(forEach)?.members ?? [])];
+        const outputs = itemOutputs(latest, forEach, index);
+        showsItem([...members, ...beyond(forEach)], outputs);
         if (showing(state.flowPath)) {
-          const members = zones.get(forEach)?.members ?? new Set<string>();
           const none = { needs: new Map(), fingerprints: new Map(), skipped: new Map() };
-          // A card that shows what is wired into it reads the node it came
-          // from, which can sit outside the zone.
-          const outside = [...(latest?.outputs ?? [])].filter(([id]) => !members.has(id));
-          const outputs = new Map([...outside, ...item.outputs]);
-          deps.cards.showRunResult({ outputs, errors: item.errors, ...none, reports }, [...members]);
+          const said = reportsFor(forEach, index);
+          deps.cards.showRunResult({ outputs, errors: item.errors, ...none, reports: said }, members);
+          deps.cards.handOn(outputs, beyond(forEach));
         }
         showZones(latest);
       };
@@ -521,7 +690,32 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         const last = progress.zones?.get(forEach)?.items.findLastIndex((item) => item !== undefined) ?? -1;
         if (last !== -1) latestItem.set(forEach, last);
         const members = [...(zones.get(forEach)?.members ?? [])];
-        if (!pinned.has(forEach) && newest(forEach)) deps.cards.showRunResult({ ...progress, reports }, members);
+        if (pinned.has(forEach) || !owns(forEach)) return;
+        const outputs = itemOutputs(progress, forEach, last);
+        showsItem([...members, ...beyond(forEach)], outputs);
+        if (!newest(forEach)) return;
+        const said = last === -1 ? reports : reportsFor(forEach, last);
+        deps.cards.showRunResult({ ...progress, reports: said }, members);
+        deps.cards.handOn(outputs, beyond(forEach));
+      };
+      // A Generate's take, handed to the cards of a zone it didn't loop over:
+      // those showing the item it ran on, or all of them where the node sits
+      // outside the zone and gives every item the same.
+      const handTake = (outputs: RunResult["outputs"]) => {
+        for (const forEach of analysis.zones.keys()) {
+          if (prepared.loops.has(forEach)) continue;
+          const item = known.get(forEach);
+          const shows = (id: string) => shownItems.get(nodeKey(state.flowPath, id));
+          const after = beyond(forEach).filter((id) => {
+            const each = shows(id)?.get(forEach);
+            return each !== undefined && (item === undefined || each === item);
+          });
+          const [first] = after;
+          if (first === undefined) continue;
+          const now = new Map([...(shows(first) ?? []), ...outputs]);
+          showsItem(after, now);
+          deps.cards.handOn(now, after);
+        }
       };
       const askInDialog = confirmRestDialog(deps.dialog);
       type Ask = { forEach: string; done: number; rest: number; word: string; files: readonly string[] };
@@ -552,19 +746,12 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           state.controller.signal.addEventListener("abort", () => answer(false), { once: true });
           showZones(latest);
         });
-      // Asked for together, before any node starts: a refusal leaves nothing
-      // spent or written, where a prompt partway through leaves half a run.
-      const needs = await withCanvasLayers(selection.needs, flow.file.path, prepared.graph, context.pickedImages);
-      if (state.cancelled || deps.flow() !== flow) return;
-      const described = await withColumnsShown(
-        needs.map((need) => need.capability),
-        flow.file.path,
-      );
-      const ask = await deps.ensureCapabilities(described);
-      if (state.cancelled || deps.flow() !== flow) return;
+      const { flowPath, pickedImages } = context;
+      const stoppedEarly = () => state.cancelled || deps.flow() !== flow;
+      const ask = await askFor(selection.needs, { flowPath, graph: prepared.graph, pickedImages }, stoppedEarly);
+      if (!ask) return;
       if (!ask.allowed) {
-        const refused = new Set(ask.asked);
-        const ids = needs.filter((need) => refused.has(flowCapabilityKey(need.capability))).map((need) => need.nodeId);
+        const ids = ask.refused;
         const denied: RunResult = {
           outputs: new Map(),
           errors: new Map(ids.map((id) => [id, "Permission denied, so nothing ran."])),
@@ -595,7 +782,6 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       // Another run of this Flow waiting at a zone this run now holds stops
       // there, as Stop would: its label and App mode's results show this run
       // from here on, so its question could never be answered.
-      const held = new Set(target.nodes.map((node) => node.id));
       for (const other of active) {
         if (other === state || other.flowPath !== state.flowPath) continue;
         for (const [forEach, answer] of other.asking) {
@@ -611,7 +797,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           report();
           // As it starts, so a clip that takes minutes shows what it is
           // being made from. In a zone the card shows an item once it is done.
-          if (item === undefined && latest && newest(id)) deps.cards.showPrompt(id, latest.outputs);
+          if (item === undefined && latest && newest(id)) deps.cards.showBrought(id, latest.outputs);
           if (item === undefined && afterZone.has(id)) {
             waiting(afterZone.get(id), `Waits for every ${itemWord(target, id)}`);
           }
@@ -619,7 +805,18 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         onNodeFinish: (id, progress, item) => {
           latest = progress;
           const zone = zoneOf.get(id);
-          if (zone !== undefined && item !== undefined) latestItem.set(zone, item);
+          // What it gave for this item, and what it said: with items side by
+          // side, `progress` may already hold another's before it.
+          let given: RunResult = progress;
+          let said = reports;
+          if (zone !== undefined && item !== undefined) {
+            latestItem.set(zone, item);
+            const lines = reports.get(id);
+            reports.delete(id);
+            said = reportsFor(zone, item);
+            if (lines) said.set(id, lines);
+            given = { ...progress, outputs: new Map([...progress.outputs, ...itemOutputs(progress, zone, item)]) };
+          }
           // Fresh: it ran, where a result held from the last run finishes
           // without starting, and gave a result it didn't find on disk.
           const fresh = state.running.has(id) && progress.outputs.has(id) && !reused.has(id);
@@ -631,10 +828,13 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           shown.add(id);
           // A zone's card follows its items, unless the user picked one on
           // the zone's label.
-          const lands = newest(id) && !(zone !== undefined && pinned.has(zone));
+          const follows = !(zone !== undefined && pinned.has(zone));
+          const lands = newest(id) && follows;
+          if (follows && zone !== undefined && owns(id)) showsItem([id], given.outputs);
           if (lands) {
-            show({ ...progress, reports }, [id]);
+            show({ ...given, reports: said }, [id]);
             deps.appMode.showResults(progress, [id]);
+            if (id === prepared.regenerating && progress.outputs.has(id)) handTake(progress.outputs);
           }
           // At once, not at the run's end, so the next Run gets the next value.
           if (deps.flow() === flow && progress.outputs.has(id)) moveOnAfter(id);

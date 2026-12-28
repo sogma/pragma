@@ -16,6 +16,7 @@ import {
 import { BUILT_IN_NODES, type FlowNodeEntry, type FlowNodeRegistry } from "../../src/protocol/flowRegistry.ts";
 import { runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { flowZones, itemWord, zonePartners, zoneProblems } from "../../src/protocol/flowZones.ts";
+import type { MediaGraph } from "../../src/protocol/mediaValue.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
@@ -40,6 +41,7 @@ function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): Nod
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -497,6 +499,71 @@ describe("a zone with a Generate node", () => {
     ctx.access.generateImage = generateImage as never;
     await runFlow(graph, ctx);
     expect(confirmRest).toHaveBeenCalledWith(expect.objectContaining({ done: 1, rest: 1, files: ["/renders/A.png"] }));
+  });
+});
+
+// Numbered names must follow the list, whatever order its images are made in.
+describe("Save Image in a zone", () => {
+  const titles = ["A", "B", "C", "D", "E", "F"];
+  const graph = zone("title", {
+    nodes: [
+      node("ask", "prompt"),
+      node("make", "generateImage", { outputFolderPath: "renders" }),
+      node("save", "saveImage", { folderPath: "out", name: "shot" }),
+    ],
+    edges: [
+      wire("field", "field_1", "ask", "text"),
+      wire("ask", "prompt", "make", "prompt"),
+      wire("make", "image", "save", "image"),
+      wire("save", "path", "end", "value_1"),
+    ],
+  });
+  // Every image takes longer than the one after it.
+  const slowFirst = (saved: string[], failing?: string) => {
+    const host = context(reads(titles));
+    host.access.generateImage = vi.fn(async (_kind, _flow, { prompt }) => {
+      await new Promise((resolve) => setTimeout(resolve, 5 * (titles.length - titles.indexOf(prompt))));
+      if (prompt === failing) throw new Error("no credits");
+      const image = { mediaType: "image/png", data: btoa(prompt) };
+      return { image, path: `renders/${prompt}.png`, model: "m", take: 1, reused: false, warnings: [] };
+    });
+    host.access.saveImage = vi.fn(async (_kind: string, _flow: string, { image }: { image: MediaGraph }) => {
+      const part = Object.values(image.parts)[0];
+      saved.push(atob("data" in part ? (part.data ?? "") : ""));
+      return { path: `out/shot_${saved.length}.png`, kept: false };
+    });
+    return host;
+  };
+
+  it("saves the items in the list's order, and gives their paths in it", async () => {
+    const saved: string[] = [];
+    const { outputs, errors } = await runFlow(graph, slowFirst(saved));
+    expect(errors.size).toBe(0);
+    expect(saved).toEqual(titles);
+    expect(outputs.get("join")?.text).toEqual({
+      type: "text",
+      value: titles.map((_, index) => `/out/shot_${index + 1}.png`).join(", "),
+    });
+  });
+
+  it("goes on past an item that failed before it got there", async () => {
+    const saved: string[] = [];
+    const { errors } = await runFlow(graph, slowFirst(saved, "B"));
+    expect(saved).toEqual(["A", "C", "D", "E", "F"]);
+    expect(errors.get("make")).toBe("Row 2: no credits");
+  });
+
+  it("ends with a run that is stopped while items wait their turn", async () => {
+    const saved: string[] = [];
+    const host = slowFirst(saved);
+    const stop = new AbortController();
+    host.signal = stop.signal;
+    host.access.saveImage = vi.fn(async () => {
+      stop.abort(new Error("stopped"));
+      return { path: "out/shot.png", kept: false };
+    });
+    await runFlow(graph, host);
+    expect(host.access.saveImage).toHaveBeenCalledOnce();
   });
 });
 

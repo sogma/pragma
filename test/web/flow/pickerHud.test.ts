@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { createPickedPicture, storedFile } from "../../../web/flow/pickerHud.ts";
 
 describe("pickerHud", () => {
-  it("names a stored path's file and sizes it from its base64 data", () => {
-    expect(storedFile("space:refs/pic.png", "AAAA")).toEqual({ name: "pic.png", size: 3 });
-    expect(storedFile("pic.png", "AAA=")).toEqual({ name: "pic.png", size: 2 });
-    expect(storedFile("lib:footage/shots/plate.jpg", "AA==").name).toBe("plate.jpg");
+  it("names a stored path's file, with the size its read gave or its picture's own", () => {
+    expect(storedFile("space:refs/pic.png", { size: 2048 })).toEqual({ name: "pic.png", size: 2048 });
+    expect(storedFile("pic.png", { data: "AAA=" })).toEqual({ name: "pic.png", size: 2 });
+    expect(storedFile("lib:footage/shots/plate.jpg", { size: 1 }).name).toBe("plate.jpg");
   });
 
   it("holds the picture and its bars in one box, which takes the picture's shape once it decodes", () => {

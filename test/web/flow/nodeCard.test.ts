@@ -2,82 +2,19 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
+import { fileMedia, inlineMedia } from "../../../src/protocol/mediaValue.ts";
 import { MEDIA_FORMAT } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
 import { ApiError } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
-import { createNodeCards, markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
+import { markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
 import { takesTyping } from "../../../web/lib/dom.ts";
 import { chipRemoveOf } from "../../../web/lib/fileChip.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
-import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 import { spellcheck } from "../../../web/services/settings.ts";
 import { MEDIA_MENU } from "../../../web/services/videoMenu.ts";
-import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 import { drop } from "../support/drag.ts";
-import { fakeModelFields } from "../support/fakeModelFields.ts";
-
-polyfillRangeRects();
-globalThis.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-} as unknown as typeof ResizeObserver;
-
-function node(
-  type: string,
-  config: Record<string, unknown> = {},
-  extra: Partial<FlowNodeInstance> = {},
-): FlowNodeInstance {
-  return { id: `${type}-1`, type, position: { x: 10, y: 20 }, config, ...extra } as FlowNodeInstance;
-}
-
-function setup(edges: FlowEdgeInstance[] = []) {
-  const graph: FlowGraph = { nodes: [], edges };
-  const modelFields = fakeModelFields();
-  const opened: MenuOpenOptions[] = [];
-  const deps: NodeCardDeps = {
-    graph: () => graph,
-    persistGraph: vi.fn(),
-    saveGraphNow: vi.fn(async () => true),
-    ensureCapability: vi.fn(async () => true),
-    ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
-    read: vi.fn(async () => undefined),
-    classRows: vi.fn(async () => undefined),
-    referenceFields: vi.fn(async () => undefined),
-    pickedImages: new Map(),
-    imagePicked: () => {},
-    directoryChildren: vi.fn(() => undefined),
-    flowPath: () => "story.flow.html",
-    modelFields,
-    contextMenu: { open: (options) => void opened.push(options), close() {}, isOpen: () => false },
-    generate: vi.fn(),
-    zoom: () => 1,
-    startConnection: vi.fn(),
-    onLayoutChange: vi.fn(),
-    resultBoxAdded: vi.fn(),
-    menus: {
-      openNodeMenu: vi.fn(),
-      openPinMenu: vi.fn(),
-      openChipMenu: vi.fn(),
-      toggleUnusedPins: vi.fn(),
-    },
-    fileLocked: () => false,
-    locked: () => false,
-    loadFile: vi.fn(async () => {
-      throw new Error("no files in this test");
-    }),
-    loadApplet: vi.fn(async () => {
-      throw new Error("no Applets in this test");
-    }),
-    injectAppletRuntime: vi.fn(() => "<p>applet</p>"),
-    remount: vi.fn(),
-    fileMissing: vi.fn(),
-    previewResult: vi.fn(),
-    viewContext: () => "projects/film",
-  };
-  return { cards: createNodeCards(deps), deps, graph, modelFields, opened };
-}
+import { node, setup } from "../support/nodeCards.ts";
 
 const contextMenuOn = (el: Element) =>
   el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
@@ -1529,8 +1466,10 @@ describe("an Applet node's card", () => {
     const heard = () => post.mock.calls.map(([message]) => message.inputs);
     const says = (value: string) => new Map([["text-1", { text: { type: "text" as const, value } }]]);
     const none = new Map();
-    for (const outputs of [none, says("a"), says("a"), says("b"), none, none])
+    for (const outputs of [none, says("a"), says("a"), says("b"), none, none]) {
       cards.followInputs(outputs, ["applet-1"]);
+      await new Promise((resolve) => setTimeout(resolve));
+    }
     expect(heard()).toEqual([{ caption: { type: "text", value: "a" } }, { caption: { type: "text", value: "b" } }, {}]);
   });
 
@@ -1578,7 +1517,7 @@ describe("an Applet node's card", () => {
     expect(generate?.dataset.tooltip).toBe(
       "A new take from this node. What feeds it runs too, reusing each result whose inputs repeat.",
     );
-    const picture = { type: "image", mediaType: "image/png", data: "AAAA" } as const;
+    const picture = { type: "image", ...inlineMedia("image/png", "AAAA") } as const;
     const saved = { type: "text", value: "/art/a-0123456789ab.png" } as const;
     cards.showRunResult({
       outputs: new Map([[flowNode.id, { image: picture, path: saved }]]),
@@ -1698,9 +1637,9 @@ describe("a Generate card's Prompt section", () => {
       const card = cards.build(flowNode);
       expect(sectionOf(card)?.hidden).toBe(true);
       cards.syncWiring(flowNode);
-      expect([sectionOf(card)?.hidden, cards.showsPrompt(id)]).toEqual([false, false]);
+      expect([sectionOf(card)?.hidden, cards.showsBrought(id)]).toEqual([false, false]);
       sectionOf(card)?.querySelector<HTMLElement>(".flow-fold-toggle")?.click();
-      expect([cards.showsPrompt(id), cards.refreshes(id)]).toEqual([true, false]);
+      expect([cards.showsBrought(id), cards.refreshes(id)]).toEqual([true, false]);
       expect(deps.resultBoxAdded).toHaveBeenCalledWith(id);
 
       const outputs = new Map([["prompt-1", { prompt: { type: "prompt" as const, text: "a kite", images: [] } }]]);
@@ -1934,7 +1873,7 @@ describe("a Load Canvas node's card", () => {
     const el = cards.build(poster);
     const picture = () => el.querySelector<HTMLImageElement>(".flow-picture img");
     async function show(data: string, only = [poster.id]) {
-      const image = { type: "image", mediaType: "image/png", data } as const;
+      const image = { type: "image", ...inlineMedia("image/png", data) } as const;
       const path = { type: "text", value: `/${file}` } as const;
       cards.showRunResult({ outputs: new Map([[poster.id, { image, path }]]), errors: new Map() }, only);
     }
@@ -2799,7 +2738,8 @@ describe("nodeCard spellcheck", () => {
 });
 
 describe("a Prompt's images", () => {
-  const picture = { kind: "image" as const, mediaType: "image/png", data: "AAAA" };
+  const digest = "a".repeat(64);
+  const picture = { kind: "image" as const, mediaType: "image/png", digest, size: 3, width: 40, height: 30 };
   const outputRow = (el: HTMLElement, id: string) =>
     el.querySelector(`.handle.source[data-handleid="${id}"]`)?.closest(".flow-port-row") as HTMLElement;
   const outputIds = (el: HTMLElement) =>
@@ -2818,7 +2758,9 @@ describe("a Prompt's images", () => {
     expect([...el.querySelectorAll(".flow-media-thumb-index")].map((index) => index.textContent)).toEqual(["1", "2"]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/keeper.png" }, false);
     expect([...el.querySelectorAll(".flow-prompt-chip-name")].map((name) => name.textContent)).toEqual(["@image_1"]);
-    expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe(
+      `/api/file/raw?path=art%2Fkeeper.png&v=${digest}`,
+    );
     // Past its images, a mention names a Generate node's pin, marked as ever.
     expect([...el.querySelectorAll(".cm-image-mention")].map((mention) => mention.textContent)).toEqual(["@image_3"]);
   });
@@ -2953,9 +2895,9 @@ describe("what a Prompt's wire brought", () => {
     type: "prompt" as const,
     text: "GOAL: @image_1 walks\n@audio_1",
     images: [
-      { mediaType: "image/png", data: "AAAA", path: "lib:film/boards/160A.png" },
-      { mediaType: "image/png", data: "BBBB", path: "/cast/lina.png", note: LINA },
-      { mediaType: "image/png", data: "CCCC" },
+      { ...fileMedia("lib:film/boards/160A.png", "a".repeat(64), "image/png"), path: "lib:film/boards/160A.png" },
+      { ...fileMedia("space:cast/lina.png", "b".repeat(64), "image/png"), path: "/cast/lina.png", note: LINA },
+      inlineMedia("image/png", "CCCC"),
     ],
     videos: [{ path: "/cast/walk.mp4", mediaType: "video/mp4", digest: "d" }],
     audio: [{ path: "/cast/voice.mp3", mediaType: "audio/mpeg", digest: "e" }],
@@ -3431,7 +3373,7 @@ describe("a Resolve References card", () => {
         [
           id,
           {
-            prompt: { type: "prompt", text: "", images: Array(2).fill({ data: "YQ==", mediaType: "image/png" }) },
+            prompt: { type: "prompt", text: "", images: Array(2).fill(inlineMedia("image/png", "YQ==")) },
             notes: { type: "object", value: notes },
             media: { type: "object", value: media },
           },

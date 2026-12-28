@@ -9,7 +9,7 @@
 // break its widget visibility on the next edge change.
 
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
-import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { clipFile, isMediaValue, type PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
   blankAsDefault,
   choiceOptions,
@@ -41,8 +41,9 @@ import { createInlineError } from "../lib/inlineError.ts";
 import type { TileGrid, TileSize } from "../lib/tileGrid.ts";
 import { createSwitch } from "../lib/toggleRow.ts";
 import type { ContextMenuService } from "../services/menus.ts";
-import { type AppletFrame, createAppletFrame, runInputs } from "./appletFrame.ts";
+import { type AppletFrame, type AppletFrameDeps, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { combinedTileSize, createAppModeGrid, TILE_SIZES } from "./appModeGrid.ts";
+import { type CardMedia, createCardMedia } from "./cardMedia.ts";
 import {
   createConfigLabel,
   createConfigRow,
@@ -56,6 +57,7 @@ import {
 } from "./controls.ts";
 import type { FlowElements } from "./flowElements.ts";
 import { flowTreePath } from "./flowPaths.ts";
+import { pictureElement } from "./livePictures.ts";
 import { createNodeModelField, type ModelFields } from "./modelOptions.ts";
 import {
   canvasResult,
@@ -86,7 +88,12 @@ interface AppModeField {
 }
 
 // A result's tile by its port type; any other result is text's.
-const RESULT_TILES: Partial<Record<FlowPortType, AppModeField["kind"]>> = { image: "imageResult", number: "line" };
+const RESULT_TILES: Partial<Record<FlowPortType, AppModeField["kind"]>> = {
+  image: "imageResult",
+  video: "videoResult",
+  audio: "audioResult",
+  number: "line",
+};
 
 // Lowest-first; a missing order sorts last, and the stable sort keeps those
 // in graph order with Run after them — "fields, then submit". A node whose
@@ -170,6 +177,7 @@ export interface AppModeDeps {
     imports: readonly AppletImportSource[],
     state: unknown,
   ): string;
+  wholeInputs: AppletFrameDeps["wholeInputs"];
   // What the count beside Run shows: the Flow's runs, in the inspector.
   showRuns(): void;
   // Rebuilds the graph cards of nodes an App mode control edited, so they
@@ -247,10 +255,11 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   // A Chart's exposed rows, drawn, keyed by node id — rebuilt with the form
   // like appModeOutputEls.
   const appModeChartViews = new Map<string, ChartView>();
-  // An exposed clip, keyed by node id, with the port it comes on: a `video`
-  // output, or a Generate Video's `path`, which is what a caller outside the
-  // app receives while the clip is how it reads here.
-  const appModeClipViews = new Map<string, { value: HTMLElement; clip: ResultClip; port: string }>();
+  // An exposed clip or sound, keyed by node id, with the port it comes on: a
+  // `video` or an `audio` output, or a Generate Video's `path`, which is what
+  // a caller outside the app receives while the clip is how it reads here.
+  type ClipView = { value: HTMLElement; clip: ResultClip; media: CardMedia; port: string };
+  const appModeClipViews = new Map<string, ClipView>();
   const appModeAppletFrames = new Map<string, AppletFrame>();
   // Each Load picker's clean-up, a clip's player among them, run with the
   // form's.
@@ -380,6 +389,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     appModeClipViews.set(node.id, {
       value,
       clip: createResultClip("flow-app-clip", deps.previewResult, deps.contextMenu, deps.viewContext),
+      media: createCardMedia(),
       port: port.id,
     });
     showAppModeClip(node.id, undefined);
@@ -389,14 +399,21 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     return wrap;
   }
 
-  // The clip at a run's `path`, or the placeholder or error in its place.
-  function showAppModeClip(nodeId: string, path: string | undefined, error?: string, need?: SetupNeed): void {
+  // What a run gave, or the placeholder or error in its place. A clip plays as
+  // its file, and one nodes changed, or a sound, as a card plays it.
+  function showAppModeClip(nodeId: string, result: PortValue | undefined, error?: string, need?: SetupNeed): void {
     const view = appModeClipViews.get(nodeId);
     if (!view) return;
-    view.clip.show(path && flowTreePath(deps.flowPath(), path));
-    if (path) {
+    const { clip, media } = view;
+    const file = result?.type === "video" ? clipFile(result) : undefined;
+    const path = result?.type === "text" ? result.value : file?.path;
+    const played = !path && isMediaValue(result) ? result : undefined;
+    clip.show(path ? flowTreePath(deps.flowPath(), path) : undefined);
+    if (file) clip.share(file.digest);
+    media.show(played);
+    if (path || played) {
       view.value.className = "flow-app-output-value has-clip";
-      view.value.replaceChildren(view.clip.el);
+      view.value.replaceChildren(...(path ? [clip.el] : [media.el, media.problem]));
       return;
     }
     view.value.className = `flow-app-output-value ${error ? "error" : "empty"}`;
@@ -412,7 +429,10 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     appModeFieldShows.clear();
     for (const view of appModeChartViews.values()) view.dispose();
     appModeChartViews.clear();
-    for (const view of appModeClipViews.values()) view.clip.dispose();
+    for (const { clip, media } of appModeClipViews.values()) {
+      clip.dispose();
+      media.dispose();
+    }
     appModeClipViews.clear();
     for (const frame of appModeAppletFrames.values()) frame.dispose();
     appModeAppletFrames.clear();
@@ -428,6 +448,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const frame = createAppletFrame(node, {
       loadFile: deps.loadApplet,
       injectRuntime: deps.injectAppletRuntime,
+      wholeInputs: deps.wholeInputs,
       persist: () => persistAppModeEdit(node.id),
       fillsTile: true,
     });
@@ -676,8 +697,11 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     // (docs/protocol.md, Run inputs and results).
     if (outputPort && perItemNodes(deps.graph()).has(node.id)) return undefined;
     if (node.type === "chart" && id === "rows") return field(buildAppModeChartField(node), "chart");
-    if ((node.type === "generateVideo" && outputPort?.id === "path") || outputPort?.type === "video") {
+    if (outputPort && node.type === "generateVideo" && outputPort.id === "path") {
       return field(buildAppModeClipField(node, outputPort), "videoResult");
+    }
+    if (outputPort?.type === "video" || outputPort?.type === "audio") {
+      return field(buildAppModeClipField(node, outputPort), RESULT_TILES[outputPort.type] ?? "videoResult");
     }
     if (outputPort) {
       return field(buildAppModeOutputField(node, outputPort), RESULT_TILES[outputPort.type] ?? "textResult");
@@ -709,6 +733,12 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return field(
         buildAppModePickerField(node, "Video", (pickers) => pickers.createVideoPicker(node)),
         "videoResult",
+      );
+    }
+    if (node.type === "loadAudio" && id === "audioPath") {
+      return field(
+        buildAppModePickerField(node, "Audio", (pickers) => pickers.createAudioPicker(node)),
+        "audioResult",
       );
     }
     // A Load Row's or a folder loader's pick is the card's dropdown alone:
@@ -1042,26 +1072,28 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return;
     }
     if (value.type === "image") {
-      const img = document.createElement("img");
-      img.src = `data:${value.mediaType};base64,${value.data}`;
+      const picture = pictureElement(value, () => {
+        if (!el.contains(picture)) return;
+        el.className = "flow-app-output-value error";
+        el.replaceChildren(createInlineError({ message: "Couldn't load that image." }));
+      });
+      const drawn = canvas && picture instanceof HTMLImageElement ? picture : undefined;
       if (file) {
-        const preview = canvas ? canvasResult(file, img.src) : flowTreePath(deps.flowPath(), file);
-        img.classList.add("is-previewable");
-        img.addEventListener("click", () => deps.previewResult(preview));
+        const preview = drawn ? canvasResult(file, drawn.src) : flowTreePath(deps.flowPath(), file);
+        picture.classList.add("is-previewable");
+        picture.addEventListener("click", () => deps.previewResult(preview));
       }
       const replace = () => {
         el.className = "flow-app-output-value";
-        el.replaceChildren(img);
+        el.replaceChildren(picture);
       };
-      if (canvas) canvas.show(img, replace);
+      if (canvas && drawn) canvas.show(drawn, replace);
       else replace();
       return;
     }
+    // A clip and a sound have a field of their own.
+    if (value.type === "video" || value.type === "audio") return;
     el.className = "flow-app-output-value";
-    if (value.type === "video") {
-      el.textContent = value.path;
-      return;
-    }
     if (value.type === "prompt") {
       el.replaceChildren(...renderPromptText(value, deps.previewResult));
       return;
@@ -1134,8 +1166,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       for (const [nodeId, view] of appModeClipViews) {
         if (!included(nodeId)) continue;
         const value = outcome.outputs.get(nodeId)?.[view.port];
-        const path = value?.type === "video" ? value.path : value?.type === "text" ? value.value : "";
-        showAppModeClip(nodeId, path || undefined, outcome.errors.get(nodeId), outcome.needs?.get(nodeId));
+        showAppModeClip(nodeId, value, outcome.errors.get(nodeId), outcome.needs?.get(nodeId));
       }
       for (const [nodeId, frame] of appModeAppletFrames) {
         if (!included(nodeId)) continue;

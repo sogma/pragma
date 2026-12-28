@@ -123,11 +123,10 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
         }
       }
       const thumb = (item: MediaReference): HTMLElement => {
-        const picture = item.type === "image" ? prompt.images[item.index - 1] : undefined;
         const frame = createMediaThumb({
           kind: item.type,
           index: item.index,
-          src: picture && `data:${picture.mediaType};base64,${picture.data}`,
+          picture: item.type === "image" ? prompt.images[item.index - 1] : undefined,
           name: item.caption || item.filename,
           open: () => deps.previewResult(item.path.replace(/^\//, "")),
         });

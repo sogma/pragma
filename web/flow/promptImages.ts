@@ -26,6 +26,7 @@ import {
   PROMPT_IMAGES_KEY,
   promptImagePaths,
 } from "../../src/protocol/flowNodes.ts";
+import type { Media } from "../../src/protocol/mediaValue.ts";
 import { promptImageName, withoutPromptImage } from "../../src/protocol/promptImages.ts";
 import { mediaMentions, referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -39,6 +40,8 @@ import type { FlowReadResult } from "../core/apiClient.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath } from "../core/paths.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { readUrl } from "./imageUrl.ts";
+import { pictureElement } from "./livePictures.ts";
 import { createMediaThumb } from "./mediaThumb.ts";
 import { isMissingFile } from "./pickers.ts";
 import { spacedAt } from "./textDrop.ts";
@@ -76,7 +79,7 @@ export interface PromptImages {
 interface HeldImage {
   clip?: "video" | "audio";
   path?: string;
-  src?: string;
+  picture?: string | Media;
   missing?: string;
   // Opens the image's preview, as its thumbnail does; absent where none can.
   open?: () => void;
@@ -110,7 +113,7 @@ class ImageChip extends WidgetType {
     return (
       other.pin === this.pin &&
       other.image.path === this.image.path &&
-      other.image.src === this.image.src &&
+      other.image.picture === this.image.picture &&
       other.image.missing === this.image.missing
     );
   }
@@ -182,7 +185,7 @@ function promptChips(prompt: PreviewedPrompt, open?: (path: string) => void): Pr
     }
     const image = prompt.images[pin - 1];
     if (!image) return [];
-    const held = { src: `data:${image.mediaType};base64,${image.data}`, open: opens(image.path) };
+    const held = { picture: image, open: opens(image.path) };
     return [{ start, end, draw: () => chipOf(mention, held, originOf(kind, image)) }];
   });
 }
@@ -193,12 +196,12 @@ type ThumbDeps = Pick<PromptImagesDeps, "openChipMenu" | "previewResult">;
 // from 1 and the number alone doesn't say which is meant. A received image
 // with no file, such as one just generated, offers no preview and no menu.
 function thumbnail(held: HeldImage, index: number, deps: ThumbDeps, menu: { remove?: () => void } = {}): HTMLElement {
-  const { path, src, missing, clip: kind = "image" } = held;
+  const { path, picture, missing, clip: kind = "image" } = held;
   const { previewResult } = deps;
   const thumb = createMediaThumb({
     kind,
     index,
-    src,
+    picture,
     missing: missing !== undefined,
     name: path && promptImageName(path),
     open: path !== undefined && previewResult ? () => previewResult(path) : undefined,
@@ -222,14 +225,8 @@ export function receivedThumbs({ images, videos = [], audio = [] }: PreviewedPro
   return {
     images: images.flatMap((image, index) => {
       if (!image) return [];
-      const { path, mediaType, data } = image;
-      return [
-        thumbnail(
-          { path: path ? treePath(path) : undefined, src: `data:${mediaType};base64,${data}` },
-          index + 1,
-          deps,
-        ),
-      ];
+      const { path } = image;
+      return [thumbnail({ path: path ? treePath(path) : undefined, picture: image }, index + 1, deps)];
     }),
     clips: [...clips("video", videos), ...clips("audio", audio)],
   };
@@ -249,18 +246,15 @@ export function renderPromptText(prompt: PreviewedPrompt, open?: (path: string) 
 }
 
 // A picture once read, else the image glyph in its place.
-function pictureOf(image: Pick<HeldImage, "src" | "clip">): HTMLElement {
-  if (!image.src) {
-    const glyph = document.createElement("span");
-    glyph.className = "flow-prompt-picture-glyph";
-    if (image.clip) glyph.dataset.clip = image.clip;
-    return glyph;
-  }
-  const img = document.createElement("img");
-  img.alt = "";
-  img.src = image.src;
-  img.draggable = false;
-  return img;
+function pictureOf(image: Pick<HeldImage, "picture" | "clip">): HTMLElement {
+  const glyph = document.createElement("span");
+  glyph.className = "flow-prompt-picture-glyph";
+  if (image.clip) glyph.dataset.clip = image.clip;
+  if (!image.picture) return glyph;
+  // Its file may be gone since the run that read it.
+  const shown = pictureElement(image.picture, () => shown.replaceWith(glyph));
+  shown.draggable = false;
+  return shown;
 }
 
 function chipDecorations(view: EditorView): DecorationSet {
@@ -359,7 +353,7 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
     try {
       const result = await deps.read(path);
       if (result?.kind !== "image") return;
-      read.set(path, { src: `data:${result.mediaType};base64,${result.data}` });
+      read.set(path, { picture: readUrl(shown(path), result) });
     } catch (error) {
       if (!isMissingFile(error)) return;
       read.set(path, { missing: error.message });

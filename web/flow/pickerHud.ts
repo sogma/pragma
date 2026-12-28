@@ -15,10 +15,14 @@ export interface PickedFile {
   size: number;
 }
 
-/** A stored path's file, sized from the base64 data it was read as. */
-export function storedFile(storedPath: string, base64: string): PickedFile {
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  return { name: basenameOf(treePath(storedPath)), size: Math.floor((base64.length * 3) / 4) - padding };
+/** A stored path's file. A picture drawn rather than read, a canvas's, is
+ * sized from its base64. */
+export function storedFile(storedPath: string, read: { size: number } | { data: string }): PickedFile {
+  const name = basenameOf(treePath(storedPath));
+  if ("size" in read) return { name, size: read.size };
+  const { data } = read;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return { name, size: Math.floor((data.length * 3) / 4) - padding };
 }
 
 // The bars share the picture's frame (mediaHud.ts), a box of the picture's

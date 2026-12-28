@@ -10,6 +10,7 @@ import {
   analyzeFlow,
   type FlowAccess,
   type FlowGraph,
+  inlineMedia,
   prepareRun,
   runPrepared,
 } from "../../src/protocol/flowLibrary.ts";
@@ -50,7 +51,12 @@ it("renders wired text in the layer's font and passes the saved canvas propertie
     data: new Uint8Array([137, 80, 78, 71]),
   });
   const canvasPicture: FlowAccess["canvasPicture"] = async (_kind, _flow, path, replacements) => {
-    const prepared = prepareCanvas(canvas, path, replacements);
+    // The one wire here brings text: an image's bytes would be the host's to read.
+    const prepared = prepareCanvas(
+      canvas,
+      path,
+      replacements.map(({ id, name, text }) => ({ id, name, text })),
+    );
     const { mediaType, data } = await renderCanvas(prepared, assets, { flatten });
     return { kind: "image", mediaType, data: btoa(String.fromCharCode(...data)), metadata: canvas.metadata };
   };
@@ -70,7 +76,8 @@ it("renders wired text in the layer's font and passes the saved canvas propertie
   });
   expect(result.errors).toEqual(new Map());
   expect(flatten.mock.calls[0][0].layers).toMatchObject([{ kind: "text", text: "Yes!", fonts }]);
-  expect(result.outputs.get("card")?.image).toEqual({ type: "image", mediaType: "image/png", data: "iVBORw==" });
+  const drawn = inlineMedia("image/png", "iVBORw==", { width: canvas.width, height: canvas.height });
+  expect(result.outputs.get("card")?.image).toEqual({ type: "image", ...drawn });
   expect(result.outputs.get("card")?.properties).toEqual({
     type: "object",
     value: { description: "Morning light", tags: ["poster"], colors: ["red", "blue"] },

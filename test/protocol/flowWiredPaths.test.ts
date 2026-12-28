@@ -11,6 +11,7 @@ import {
   wiredCapabilityOfKey,
   wiredPathAccess,
 } from "../../src/protocol/flowNodes.ts";
+import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import type { FlowCapabilityDeclaration, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
 // A path on a wire is read as a link is, from the Flow's folder, and asked
@@ -35,6 +36,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -518,7 +520,7 @@ describe("Current Document's path", () => {
 });
 
 describe("the pins", () => {
-  it("are one optional text input on every path-taking node, named path but on a Generate node and Match Documents", () => {
+  it("are one optional text input on every path-taking node, named path but where the node takes a folder in", () => {
     const pins = Object.values(FLOW_NODE_REGISTRY)
       .filter((definition) => definition.pathInput)
       .map((definition) => [definition.type, definition.pathInput?.portId, definition.pathInput?.configKey]);
@@ -532,7 +534,9 @@ describe("the pins", () => {
       ["writeTable", "path", "folderPath"],
       ["loadNote", "path", "notePath"],
       ["loadImage", "path", "imagePath"],
+      ["saveImage", "folder", "folderPath"],
       ["loadVideo", "path", "videoPath"],
+      ["loadAudio", "path", "audioPath"],
       ["writeNote", "path", "notePath"],
       ["addToNote", "path", "notePath"],
       ["writeFolderNote", "path", "folderPath"],
@@ -862,12 +866,13 @@ describe("agents in Generate Text", () => {
     const first = { mediaType: "image/png", data: "AA==" };
     const second = { mediaType: "image/jpeg", data: "AQ==" };
     const instruction = "Compare @image_1 and @image_4";
-    const carried = { ...first, path: "private/name.png" };
+    const carried = { ...inlineMedia(first.mediaType, first.data), path: "private/name.png" };
+    const wired = inlineMedia(second.mediaType, second.data);
     const result = await NODE_EXECUTORS.generateText(
       node("generateText", { model }),
       {
         prompt: { type: "prompt", text: instruction, images: [carried] },
-        image_3: { type: "image", ...second },
+        image_3: { type: "image", ...wired },
       },
       ctx,
     );
@@ -888,14 +893,14 @@ describe("agents in Generate Text", () => {
     expect(result.prompt).toEqual({
       type: "prompt",
       text: "Pick @image_2",
-      images: [carried, { ...second, pin: 3 }],
+      images: [carried, { ...wired, pin: 3 }],
     });
   });
 
   it("refuses missing mentions and shifted image pins beyond the limit before asking for permission", async () => {
     const ctx = context();
     const gen = node("generateText", { model });
-    const image = { mediaType: "image/png", data: "AA==" };
+    const image = inlineMedia("image/png", "AA==");
     await expect(NODE_EXECUTORS.generateText(gen, { prompt: text("Describe @image_2") }, ctx)).rejects.toThrow(
       "@image_2",
     );

@@ -32,15 +32,13 @@ import {
   readFlowTarget,
 } from "../../src/server/flowAccess.ts";
 import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
-import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
-import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
-import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 import { canLockFolders } from "../support/lockedFolder.ts";
 import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
+import { wavBytes } from "../support/wavFile.ts";
 
 const manifestScript = (manifest: object) =>
   `<script type="application/json" data-role="manifest">${JSON.stringify(manifest)}</script>`;
@@ -150,32 +148,9 @@ describe("Flow access documents", () => {
     expect(table.kind).toBe("table");
     if (table.kind === "table") expect(table.columns.length).toBeGreaterThan(0);
 
-    const image = await readFlowTarget(space, "p.png");
-    expect(image).toEqual({ kind: "image", mediaType: "image/png", data: PNG.toString("base64") });
+    expect(await readFlowTarget(space, "p.png")).toMatchObject({ kind: "image", digest: sha256(PNG) });
 
     expect(await readFlowTarget(space, "notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
-  });
-
-  // A run carries an image in a type a model takes (protocol.md): an AVIF
-  // goes as a WebP, and one that can't be converted fails the read, named.
-  it("reads an AVIF as the WebP a run carries", async () => {
-    writeFileSync(path.join(space, "frame.avif"), await avif());
-    const image = await readFlowTarget(space, "frame.avif");
-    expect(image).toMatchObject({ kind: "image", mediaType: "image/webp" });
-    if (image.kind === "image") {
-      expect(await decoded(Buffer.from(image.data, "base64"))).toEqual({ format: "webp", width: 40, height: 30 });
-    }
-
-    const failing = createSharpImageProcessor();
-    installImageProcessor({ ...failing, convert: () => Promise.reject(new Error("no image library")) });
-    try {
-      await expect(readFlowTarget(space, "frame.avif")).rejects.toThrow(
-        /"frame\.avif": Couldn't convert this AVIF image to WebP: no image library/,
-      );
-      expect(await statusOf(readFlowTarget(space, "frame.avif"))).toBe(400);
-    } finally {
-      installImageProcessor(createSharpImageProcessor());
-    }
   });
 
   // A clip goes on by reference (protocol.md's Ports and types): its bytes
@@ -198,6 +173,24 @@ describe("Flow access documents", () => {
     writeFileSync(path.join(space, "broken.mp4"), Buffer.from("not a clip at all"));
     await expect(readFlowTarget(space, "broken.mp4")).rejects.toThrow(/"broken\.mp4": Could not read/);
     expect(await statusOf(readFlowTarget(space, "broken.mp4"))).toBe(400);
+  });
+
+  it("reads a sound as its digest and length, from either root, and one with no readable header by its digest", async () => {
+    const song = wavBytes(8000, 1, 12_000);
+    const read = { kind: "audio", mediaType: "audio/wav", digest: sha256(song), duration: 1.5 };
+    writeFileSync(path.join(space, "song.wav"), song);
+    writeFileSync(path.join(library, "song.wav"), song);
+    expect(await readFlowTarget(space, "song.wav")).toEqual(read);
+    expect(await readFlowTarget(space, "lib:footage/song.wav")).toEqual(read);
+
+    const noise = Buffer.from("not a sound at all");
+    writeFileSync(path.join(space, "noise.mp3"), noise);
+    expect(await readFlowTarget(space, "noise.mp3")).toEqual({
+      kind: "audio",
+      mediaType: "audio/mpeg",
+      digest: sha256(noise),
+      duration: null,
+    });
   });
 
   // A vector image is not a raster image (protocol.md): it reads as the text it is.
@@ -270,7 +263,10 @@ describe("reading a library", () => {
     expect(await readFlowTarget(space, "lib:footage/sunset.png")).toEqual({
       kind: "image",
       mediaType: "image/png",
-      data: PNG.toString("base64"),
+      digest: sha256(PNG),
+      size: PNG.byteLength,
+      width: null,
+      height: null,
     });
   });
 
@@ -281,6 +277,21 @@ describe("reading a library", () => {
       mediaType: "video/quicktime",
       digest: sha256(CLIP),
     });
+  });
+
+  it("reads a LUT from either root by its digest alone, its text never handed over", async () => {
+    const cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    writeFileSync(path.join(library, "teal.cube"), cube);
+    writeFileSync(path.join(space, "teal.cube"), cube);
+    const read = { kind: "lut", digest: sha256(Buffer.from(cube)) };
+    expect(await readFlowTarget(space, "lib:footage/teal.cube")).toEqual(read);
+    expect(await readFlowTarget(space, "teal.cube")).toEqual(read);
+  });
+
+  it("says why a LUT can't be used as it is read, before anything is drawn with it", async () => {
+    writeFileSync(path.join(space, "curve.cube"), "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n");
+    await expect(readFlowTarget(space, "curve.cube")).rejects.toThrow('"curve.cube": This is a 1D LUT');
+    expect(await statusOf(readFlowTarget(space, "curve.cube"))).toBe(400);
   });
 
   it("refuses a library path that isn't an image, rather than reading it as text", async () => {

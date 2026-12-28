@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
+import { inlineMedia } from "../../../src/protocol/mediaValue.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { createPromptSection, promptWires } from "../../../web/flow/promptSection.ts";
+import { broughtWires } from "../../../web/flow/broughtWires.ts";
+import { createPromptSection } from "../../../web/flow/promptSection.ts";
 import { openPromptSections } from "../../../web/services/settings.ts";
 
 // A Generate card's Prompt section: folded until opened, what it shows of the
@@ -19,7 +21,7 @@ const PROMPT = wire("prompt-1", "prompt", "prompt");
 const says = (text: string, rest: object = {}): Record<string, PortValue> => ({
   prompt: { type: "prompt", text, images: [], ...rest } as PortValue,
 });
-const picture: Record<string, PortValue> = { image: { type: "image", mediaType: "image/png", data: "BBBB" } };
+const picture: Record<string, PortValue> = { image: { type: "image", ...inlineMedia("image/png", "BBBB") } };
 
 function build(edges: FlowEdgeInstance[] = [PROMPT], type = "generateVideo") {
   const node: FlowNodeInstance = { id: "gen-1", type, position: { x: 0, y: 0 }, config: {} };
@@ -78,7 +80,7 @@ describe("a Generate card's Prompt section", () => {
   it("shows the text, and the prompt's files and the pins' by the numbers it names them with", () => {
     const { deps, el, section, text, thumbs, toggle, problem } = build([PROMPT, wire("load-1", "image", "image_2")]);
     toggle.click();
-    const own = { mediaType: "image/png", data: "AAAA", path: "/cast/lina.png" };
+    const own = { ...inlineMedia("image/png", "AAAA"), path: "/cast/lina.png" };
     section.show(
       new Map([
         ["prompt-1", says("@image_1 meets @image_3", { images: [own] })],
@@ -150,6 +152,6 @@ describe("a Generate card's Prompt section", () => {
       wire("c", "video", "video_1"),
     ];
     const { graph, node } = build([...sent, wire("d", "text", "model"), wire("e", "text", "folder")]);
-    expect(promptWires(graph, node)).toEqual(sent);
+    expect(broughtWires(graph, node)).toEqual(sent);
   });
 });

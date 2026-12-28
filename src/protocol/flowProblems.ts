@@ -29,6 +29,7 @@ export type FlowProblemCode =
   | "typeMismatch"
   | "zone"
   | "loop"
+  | "setting"
   // What only a Flow written as text holds, which the proposal check adds.
   | "duplicateId"
   | "twoWires"
@@ -149,6 +150,8 @@ export function flowProblems(graph: FlowGraph, definitions: FlowNodeDefinitions 
     if (looped.has(node.id)) {
       problems.push({ code: "loop", node: node.id, message: "Its wires lead back into it, so a run never starts it." });
     }
+    const setting = definitionOf(node.type, definitions)?.settingProblem?.(node.config);
+    if (setting) problems.push({ code: "setting", node: node.id, ...setting });
   }
   for (const edge of graph.edges) {
     for (const id of new Set([edge.source, edge.target])) {

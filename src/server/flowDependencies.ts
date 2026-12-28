@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { CanvasLayerRead } from "../protocol/api.ts";
+import { type ClockReading, readClock } from "../protocol/datePlaceholders.ts";
 import { analyzeFlow, prepareRun } from "../protocol/flowCompile.ts";
 import {
   type FlowDependency,
@@ -11,6 +12,7 @@ import { holdsGrant } from "../protocol/folderGrants.ts";
 import { canvasReadsForRun, replacedImageLayers } from "../protocol/loadCanvasNode.ts";
 import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
+import { nameTaken, typedNewFile } from "../protocol/savedMedia.ts";
 import { parseTableFile } from "../protocol/tableLibrary.ts";
 import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
 import { canvasLayerReads, findCanvasInText } from "./canvasPicture.ts";
@@ -24,7 +26,7 @@ import {
 } from "./flowAccess.ts";
 import { grantedCapabilities } from "./grants.ts";
 import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
-import { readSpaceFile } from "./spaceFiles.ts";
+import { findNameCollision, readSpaceFile } from "./spaceFiles.ts";
 
 function denied({ capability, declared }: FlowDependency): string {
   switch (capability.type) {
@@ -83,6 +85,8 @@ async function inspect(
     }
     case "image":
     case "video":
+    case "audio":
+    case "lut":
       if (!(await contentFiles.stat(filePath)).isFile()) throw new FlowRequestError(404, noFileAt(shown));
       break;
     case "note":
@@ -107,11 +111,13 @@ async function inspect(
 }
 
 /** Each grant is checked before opening its file. Snapshots live for one
- * check only. Executors still authorize and reopen files at the point of use. */
+ * check only. Executors still authorize and reopen files at the point of use.
+ * `clock` is the run's own, for a date in the name of a file to be made. */
 export async function checkFlowDependencies(
   spaceRoot: string,
   doc: FlowDocument,
   checks: readonly FlowDependency[],
+  clock: ClockReading,
   signal?: AbortSignal,
   graph = doc.graph,
   picked?: ReadonlySet<string>,
@@ -122,11 +128,8 @@ export async function checkFlowDependencies(
   const snapshots = new Map<string, Promise<Snapshot | undefined>>();
   for (const check of checks) {
     signal?.throwIfAborted();
-    const {
-      node: { id: nodeId },
-      capability,
-      file,
-    } = check;
+    const { node, wired, capability, file } = check;
+    const nodeId = node.id;
     const key = flowCapabilityKey(capability);
     if (!declaresCapability(doc, key) || !hasGrant(key)) {
       problems.push({ nodeId, message: denied(check) });
@@ -143,7 +146,12 @@ export async function checkFlowDependencies(
       const pending = snapshots.get(id) ?? inspect(spaceRoot, file, write);
       snapshots.set(id, pending);
       const snapshot = await pending;
-      if (!snapshot) continue;
+      if (!snapshot) {
+        const name = file.kind === "folder" ? typedNewFile(node, wired, clock) : undefined;
+        const taken = name && findNameCollision(inspectHeldWrite(spaceRoot, shown).filePath, name);
+        if (taken) problems.push({ nodeId, message: nameTaken(taken) });
+        continue;
+      }
       const message = flowDependencyProblem(check, snapshot);
       if (message) {
         problems.push({ nodeId, message });
@@ -171,7 +179,7 @@ export async function checkSavedDependencies(
   doc: FlowDocument,
   nodeIds: string[],
   signal: AbortSignal,
-  picked?: string[],
+  { picked, clock = readClock(new Date()) }: { picked?: string[]; clock?: ClockReading } = {},
 ) {
   const selected = new Set(nodeIds);
   const run = prepareRun(analyzeFlow(doc.graph), { flowPath: doc.path, target: { kind: "all" } });
@@ -184,5 +192,5 @@ export async function checkSavedDependencies(
       errors.push({ nodeId, message: "The Flow's dependencies changed. Reopen it and run again." });
   }
   if (errors.length) return errors;
-  return checkFlowDependencies(spaceRoot, doc, wanted, signal, doc.graph, new Set(picked));
+  return checkFlowDependencies(spaceRoot, doc, wanted, clock, signal, doc.graph, new Set(picked));
 }

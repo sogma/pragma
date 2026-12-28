@@ -146,6 +146,10 @@ The canvas adds these rules:
   and the README beside it still show what the format does.
 - A setting a Flow can replace is a pin of Load Canvas. Follow the
   [Flow node skill](../flow-node/SKILL.md) and never change a layer's `data-id`.
+- An adjustment is a Flow node too. Add it to
+  `src/protocol/adjustmentNodes.ts`, and to `web/lib/gpuPictures.ts` when its
+  pixels need a shader of their own. `test/e2e/flowMedia.spec.ts` compares the
+  live picture with the server's.
 
 ## Verify the change
 

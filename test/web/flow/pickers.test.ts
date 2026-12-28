@@ -32,6 +32,12 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchCanvasLayers: vi.fn(async () => []),
 }));
 
+// jsdom lays nothing out, so there is no resize to observe.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function node(type: string, config: Record<string, unknown> = {}): FlowNodeInstance {
@@ -46,6 +52,18 @@ const table: FlowReadResult = {
   ],
   rows: [{ values: { name: "A", weight: "1" } }, { values: { name: "B", weight: "2" } }],
 };
+
+// A read of an image file says which bytes it found, and the card's picture
+// loads them by that digest.
+const imageFile: FlowReadResult = {
+  kind: "image",
+  mediaType: "image/png",
+  digest: "a".repeat(64),
+  size: 2048,
+  width: 1024,
+  height: 768,
+};
+const rawUrl = (path: string) => `/api/file/raw?path=${encodeURIComponent(path)}&v=${"a".repeat(64)}`;
 
 function file(path: string): SpaceTreeNode {
   return { name: path, path, type: "file" } as SpaceTreeNode;
@@ -315,8 +333,7 @@ describe("pickers", () => {
     expect(deps.remount).not.toHaveBeenCalled();
     expect(chip.classList.contains("loaded")).toBe(false);
 
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const loaded = setup({ read: vi.fn(async () => image) });
+    const loaded = setup({ read: vi.fn(async () => imageFile) });
     const picture = node("loadImage", { imagePath: "art/a.png" });
     const el = loaded.pickers.createDropzone(picture).el;
     await tick();
@@ -548,8 +565,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone loads a space image through a checked save and the gate, and takes a dropped file", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const flowNode = node("loadImage");
     const el = pickers.createDropzone(flowNode).el;
     const zone = pictureOf(el);
@@ -570,9 +586,9 @@ describe("pickers", () => {
     expect(deps.saveGraphNow).toHaveBeenCalled();
     // Dragged in, so the grant is recorded without a prompt.
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "pic.png" }, true);
-    expect(zone.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(zone.querySelector("img")?.getAttribute("src")).toBe(rawUrl("pic.png"));
     const bars = [...el.querySelectorAll(".media-hud-bar:last-child > span")].map((cell) => cell.textContent);
-    expect(bars).toEqual(["pic.png", "3 B"]);
+    expect(bars).toEqual(["pic.png", "2.0 KB"]);
 
     const png = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
     zone.dispatchEvent(fakeDrag("drop", { files: [png] }).event);
@@ -667,8 +683,7 @@ describe("pickers", () => {
   // picture's right-click chooses another or clears an optional image that
   // would otherwise go with every run.
   it("the image zone's right-click offers Choose image… and Clear while it shows a picture", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const flowNode = node("loadImage", { imagePath: "pic.png" });
     const el = pickers.createDropzone(flowNode).el;
     expect(el.querySelector("button")).toBeNull();
@@ -692,8 +707,7 @@ describe("pickers", () => {
   it("the image's chip takes a drop as the zone does, refusing one on the chip and keeping the picture", async () => {
     vi.useFakeTimers();
     try {
-      const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-      const { pickers } = setup({ read: vi.fn(async () => image) });
+      const { pickers } = setup({ read: vi.fn(async () => imageFile) });
       const flowNode = node("loadImage", { imagePath: "refs/pic.png" });
       const el = pickers.createDropzone(flowNode).el;
       await vi.runAllTimersAsync();
@@ -725,8 +739,7 @@ describe("pickers", () => {
   });
 
   it("a drag over the image's picture has its chip say what a drop does, as Load Video's clip does", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { pickers } = setup({ read: vi.fn(async () => image) });
+    const { pickers } = setup({ read: vi.fn(async () => imageFile) });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "refs/pic.png" })).el;
     await tick();
     await tick();
@@ -795,8 +808,7 @@ describe("pickers", () => {
   });
 
   it("the image's chip reports a path with nothing at it as the other loaders do, dropping the old picture", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const read = vi.fn(async (): Promise<FlowReadResult> => image);
+    const read = vi.fn(async (): Promise<FlowReadResult> => imageFile);
     const { deps, pickers } = setup({ read });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "refs/pic.png" })).el;
     await tick();
@@ -868,8 +880,7 @@ describe("pickers", () => {
   // prompt, and the right-click's Choose image…, open the computer's picker.
   // A picture from the computer has no file, so its click does nothing.
   it("the image zone's click previews its picture's file, or opens the picker from the prompt", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "lib:footage/sunset.png" })).el;
     const input = el.querySelector<HTMLInputElement>("input[type=file]") as HTMLInputElement;
     const picker = vi.spyOn(input, "click").mockImplementation(() => undefined);
@@ -903,8 +914,7 @@ describe("pickers", () => {
   // Load Image's path pins sit on its chip, so its card is measured once the
   // chip has shown or gone, never while it is about to.
   it("has the image card measured with its chip in place", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const picker = pickers.createDropzone(node("loadImage"));
     const chip = chipOf(picker.el);
     const shown: boolean[] = [];
@@ -938,8 +948,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone asks before reading an image that only text named, not Pragma's own drag", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const zone = pictureOf(pickers.createDropzone(node("loadImage")).el);
     drop(zone, "journal/private.png", true);
     await tick();
@@ -963,8 +972,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone takes a library image, storing the rooted path and asking to read that address", async () => {
-    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const flowNode = node("loadImage");
     const zone = pictureOf(pickers.createDropzone(flowNode).el);
 
@@ -976,7 +984,7 @@ describe("pickers", () => {
     await tick();
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "lib:footage/sunset.png" }, true);
     expect(deps.read).toHaveBeenCalledWith("lib:footage/sunset.png");
-    expect(zone.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(zone.querySelector("img")?.getAttribute("src")).toBe(rawUrl("lib:footage/sunset.png"));
   });
 
   it("every other picker refuses a library path instead of resolving it against the space", () => {
@@ -1219,6 +1227,49 @@ describe("a loader's dot values", () => {
     });
   });
 
+  // The card plays the file with no element of its own, so nothing is asked
+  // of the space before the read is allowed.
+  it("plays a Load Audio's file once it is read, and gives its dots the sound's facts", async () => {
+    const song = { kind: "audio", mediaType: "audio/wav", digest: "cd".repeat(32), duration: 12.5 } as FlowReadResult;
+    const contextMenu = fakeContextMenu();
+    const { deps, pickers } = setup({ read: vi.fn(async () => song), contextMenu });
+    const flowNode = node("loadAudio", { audioPath: "sounds/rain%20one.wav" });
+    const picker = pickers.createAudioPicker(flowNode);
+    const sound = picker.el.querySelector(".flow-card-media") as HTMLElement;
+    expect(sound.hidden).toBe(true);
+    await vi.waitFor(() =>
+      expect(deps.showPinValues).toHaveBeenLastCalledWith(
+        flowNode,
+        expect.objectContaining({ duration: "12.5 s", path: "/sounds/rain one.wav" }),
+      ),
+    );
+    expect(sound.hidden).toBe(false);
+    expect(sound.querySelector(".audio-track")).not.toBeNull();
+    expect(deps.bindExposeToggle).toHaveBeenCalledWith(
+      flowNode,
+      "audioPath",
+      "audio",
+      expect.anything(),
+      expect.anything(),
+    );
+    sound.querySelector<HTMLButtonElement>(".video-player-more")?.click();
+    expect(contextMenu.opened.at(-1)?.arg).toMatchObject({ file: "sounds/rain one.wav", looks: false });
+    picker.dispose();
+  });
+
+  it("shows only a Load Audio's chip while the read isn't allowed, and takes no other file", async () => {
+    const { deps, pickers } = setup({ ensureCapability: vi.fn(async () => false) });
+    const flowNode = node("loadAudio", { audioPath: "sounds/rain.wav" });
+    const picker = pickers.createAudioPicker(flowNode);
+    await tick();
+    expect(deps.read).not.toHaveBeenCalled();
+    expect((picker.el.querySelector(".flow-card-media") as HTMLElement).hidden).toBe(true);
+    drop(chipOf(picker.el), "shots/take.mp4");
+    expect(chipOf(picker.el).textContent).toContain('"shots/take.mp4" is not an audio file: an MP3, WAV');
+    expect(flowNode.config).toEqual({ audioPath: "sounds/rain.wav" });
+    picker.dispose();
+  });
+
   it("leaves a Load Video's dots empty while its path comes on a wire", async () => {
     const { deps, pickers } = setup({ sourceOf: vi.fn(wired) });
     const flowNode = node("loadVideo", { videoPath: "shots/take.mp4" });
@@ -1229,8 +1280,7 @@ describe("a loader's dot values", () => {
   });
 
   it("gives a Load Image's dots its picture's facts once the picture decodes", async () => {
-    const picture = { kind: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as FlowReadResult;
-    const { deps, pickers } = setup({ read: vi.fn(async () => picture) });
+    const { deps, pickers } = setup({ read: vi.fn(async () => imageFile) });
     const flowNode = node("loadImage", { imagePath: "art/door.png" });
     const picker = pickers.createDropzone(flowNode);
     await vi.waitFor(() => expect(picker.el.querySelector("img")).toBeTruthy());

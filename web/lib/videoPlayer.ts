@@ -39,10 +39,26 @@ export interface VolumeChoice {
   subscribe(listener: (volume: Volume) => void): () => void;
 }
 
+/** Several players on one element, which play in step and are heard one at a
+ * time. */
+export interface PlayerTurn {
+  /** Whether this is the one heard. */
+  mine(): boolean;
+  /** Makes it so, as its Play is pressed. */
+  take(): void;
+  subscribe(listener: () => void): () => void;
+}
+
 export interface VideoPlayerOptions {
   layout: PlayerLayout;
   loop: LoopChoice;
   volume: VolumeChoice;
+  /** Where other players share the element. Each then says Pause only while it
+   * is heard. */
+  turn?: PlayerTurn;
+  /** What the picture shows on, where that isn't the clip's own element: a
+   * canvas that draws its frames changed. */
+  shownOn?: HTMLElement;
   /** The guides drawn over the picture, under the controls. Given only where
    * a clip is looked at for itself: a Flow's clip shows the file plain, as a
    * run hands it on, and the preview it opens draws them. */
@@ -64,8 +80,9 @@ export interface VideoPlayerOptions {
   pictureClick?: () => void;
   /** Opens the More options menu under its button, or closes it there, or
    * at `at`, a right-click on the media. `frame` takes the frame on screen;
-   * absent until one is decoded. */
-  moreOptions(anchor: HTMLElement, frame?: () => FrameGrab, at?: { x: number; y: number }): void;
+   * absent until one is decoded. Without it there is no such button, as on
+   * media no file holds. */
+  moreOptions?(anchor: HTMLElement, frame?: () => FrameGrab, at?: { x: number; y: number }): void;
 }
 
 /** The frame a player showed, drawn at the clip's own size, and where in the
@@ -143,9 +160,10 @@ export function createVideoPlayer(
   video: HTMLVideoElement | HTMLAudioElement,
   options: VideoPlayerOptions,
 ): VideoPlayer {
-  const { layout, loop, volume, rangeKey } = options;
+  const { layout, loop, volume, rangeKey, turn } = options;
   const review = layout === "review";
   const picture = video instanceof HTMLVideoElement ? video : undefined;
+  const screen = options.shownOn ?? video;
   const store = new DisposableStore();
 
   const play = iconButton("video-player-play", "Play");
@@ -165,7 +183,7 @@ export function createVideoPlayer(
   volumeSlider.setAttribute("aria-valuemax", "100");
   const volumeBox = box("video-player-volume", mute, box("video-player-volume-popup", volumeSlider));
   const more = store.add(
-    moreOptionsButton("video-player-more", (anchor) => options.moreOptions(anchor, frameGrab())),
+    moreOptionsButton("video-player-more", (anchor) => options.moreOptions?.(anchor, frameGrab())),
   ).element;
   const fullScreen = iconButton("video-player-full-screen", "Full screen");
   const markIn = iconButton("video-player-mark is-in", "Set In point");
@@ -191,7 +209,7 @@ export function createVideoPlayer(
   const guides = options.guides === undefined ? undefined : createGuidesOverlay(options.guides);
   const lut = options.lut === undefined || !picture ? undefined : createLutLayer(picture, options.lut);
   const element = box(`video-player is-${layout}${picture ? "" : " is-sound"}`, bar);
-  const screen = picture ? [fullScreen] : [];
+  const last = [...(picture ? [fullScreen] : []), ...(options.moreOptions ? [more] : [])];
   if (guides) element.prepend(guides.element);
   if (lut) element.prepend(lut.element);
   if (review) {
@@ -201,7 +219,7 @@ export function createVideoPlayer(
         "video-player-buttons",
         box("video-player-start", loopButton, rangeToggle, speed),
         box("video-player-transport", markIn, previous, play, next, markOut),
-        box("video-player-end", volumeBox, ...screen, more),
+        box("video-player-end", volumeBox, ...last),
       ),
     );
     const keys: [HTMLButtonElement, string][] = [
@@ -215,7 +233,7 @@ export function createVideoPlayer(
     // The preview's own keys step it from file to file, so its controls
     // never take focus from the pane those keys go to.
     for (const button of [play, loopButton, mute, more, fullScreen]) button.tabIndex = -1;
-    bar.append(play, current, seek, total, loopButton, volumeBox, ...screen, more);
+    bar.append(play, current, seek, total, loopButton, volumeBox, ...last);
   }
   // A press leaves focus where it was, on the surface whose keys the player
   // takes; the click still presses the button.
@@ -259,7 +277,9 @@ export function createVideoPlayer(
     !review ? formatDuration(seconds) : picture ? timecode(seconds, rate()) : soundClock(seconds);
   const hasRange = () => inPoint !== undefined || outPoint !== undefined;
   const rangeActive = () => rangeOn && hasRange();
-  const inFullScreen = () => document.fullscreenElement !== null && document.fullscreenElement === video.parentElement;
+  const inFullScreen = () => document.fullscreenElement !== null && document.fullscreenElement === screen.parentElement;
+  // Its own element playing, unless what is heard is another player's.
+  const heard = () => !video.paused && (turn?.mine() ?? true);
 
   function drawTime(): void {
     const duration = length();
@@ -273,8 +293,8 @@ export function createVideoPlayer(
   }
 
   function drawState(): void {
-    const playing = !video.paused;
-    element.classList.toggle("is-playing", playing);
+    const playing = heard();
+    element.classList.toggle("is-playing", !video.paused);
     play.classList.toggle("is-playing", playing);
     play.setAttribute("aria-label", playing ? "Pause" : "Play");
     if (review) play.dataset.tooltip = `${playing ? "Pause" : "Play"} (Space)`;
@@ -375,8 +395,12 @@ export function createVideoPlayer(
 
   // A refused play or one a pause cuts short rejects; the button stays Play.
   function toggle(): void {
+    if (heard()) {
+      video.pause();
+      return;
+    }
+    turn?.take();
     if (video.paused) video.play().catch(() => undefined);
-    else video.pause();
   }
 
   // A step lands mid-frame: on a frame's very start, rounding can leave the
@@ -417,7 +441,7 @@ export function createVideoPlayer(
   }
 
   function toggleFullScreen(): void {
-    const frame = video.parentElement;
+    const frame = screen.parentElement;
     if (inFullScreen()) document.exitFullscreen().catch(() => undefined);
     else frame?.requestFullscreen().catch(() => undefined);
   }
@@ -510,10 +534,10 @@ export function createVideoPlayer(
     keepRange();
   });
 
-  if (picture && options.pictureClick) on(picture, "click", options.pictureClick);
+  if (picture && options.pictureClick) on(screen, "click", options.pictureClick);
   else if (picture) {
-    on(picture, "click", toggle);
-    on(picture, "dblclick", toggleFullScreen);
+    on(screen, "click", toggle);
+    on(screen, "dblclick", toggleFullScreen);
   }
   // Played again from where a range stopped it, the range starts over.
   on(video, "play", () => {
@@ -543,6 +567,7 @@ export function createVideoPlayer(
   on(document, "fullscreenchange", drawState);
   store.add(() => cancelAnimationFrame(frameRequest));
   store.add(() => window.clearTimeout(volumeTimer));
+  if (turn) store.add(turn.subscribe(drawState));
   store.add(
     loop.subscribe(() => {
       applyLoop();
@@ -584,7 +609,7 @@ export function createVideoPlayer(
       return true;
     },
     openMenuAt(at) {
-      options.moreOptions(more, frameGrab(), at);
+      options.moreOptions?.(more, frameGrab(), at);
     },
     dispose() {
       if (inFullScreen()) document.exitFullscreen().catch(() => undefined);

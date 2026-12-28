@@ -16,11 +16,13 @@ import { MockVideoModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { GenerateVideoRequestBody } from "../../src/protocol/api.ts";
+import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { VideoCallOptions, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
 import {
   type FlowDocument,
   FlowRequestError,
+  performFlowFindVideo,
   performFlowGenerateVideo,
   performFlowRead,
   readFlowDocument,
@@ -231,8 +233,8 @@ describe("performFlowGenerateVideo", () => {
   it("sends its frames as the clip's first and last", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
     await run({
-      startFrame: { mediaType: "image/png", data: PNG_BASE64 },
-      endFrame: { mediaType: "image/png", data: PNG_BASE64 },
+      startFrame: inlineMedia("image/png", PNG_BASE64),
+      endFrame: inlineMedia("image/png", PNG_BASE64),
     });
     expect(starts[0].frameImages?.map((frame) => [frame.frameType, frame.image.type])).toEqual([
       ["first_frame", "file"],
@@ -255,7 +257,7 @@ describe("performFlowGenerateVideo", () => {
         throw new Error("no threads here");
       },
     });
-    const reference = (pin: number) => ({ pin, mediaType: "image/png", data: PNG_BASE64 });
+    const reference = (pin: number) => ({ pin, image: inlineMedia("image/png", PNG_BASE64) });
     const references = [reference(2), reference(5)];
     const clip = await performFlowGenerateVideo(
       space,
@@ -273,7 +275,7 @@ describe("performFlowGenerateVideo", () => {
     ]);
     expect(starts[0].frameImages).toBeUndefined();
     // The references' bytes are in the digest, so other pictures make another clip.
-    const altered = { pin: 5, mediaType: "image/png", data: Buffer.from([1, 2, 3]).toString("base64") };
+    const altered = { pin: 5, image: inlineMedia("image/png", Buffer.from([1, 2, 3]).toString("base64")) };
     const other = await performFlowGenerateVideo(
       space,
       flow,
@@ -283,7 +285,7 @@ describe("performFlowGenerateVideo", () => {
     );
     expect(other.path).not.toBe(clip.path);
 
-    const both = await failure(run({ startFrame: { mediaType: "image/png", data: PNG_BASE64 }, references }));
+    const both = await failure(run({ startFrame: inlineMedia("image/png", PNG_BASE64), references }));
     expect(both?.status).toBe(400);
   });
 
@@ -304,6 +306,20 @@ describe("performFlowGenerateVideo", () => {
     expect(starts).toHaveLength(2);
     // The take names the result; the model never sees it.
     expect(starts[1]).toEqual(expect.objectContaining({ prompt: starts[0].prompt, seed: undefined }));
+  });
+
+  it("finds a clip for a node's own Save without starting a job, or null where there is none", async () => {
+    const find = (fields: Partial<GenerateVideoRequestBody> = {}) =>
+      performFlowFindVideo(space, flow, body(fields), runner);
+    expect(await find()).toBeNull();
+    await grantCapability(space, flow.subject, "generateVideo:space:clips");
+    expect(await find()).toBeNull();
+    const startFrame = inlineMedia("image/png", PNG_BASE64);
+    const clip = await run({ startFrame });
+    const found = { path: clip.path, model: "test/m", take: 1, reused: true, resumed: false, warnings: [] };
+    expect(await find({ startFrame, take: "new" })).toEqual(found);
+    expect(await find()).toBeNull();
+    expect(starts).toHaveLength(1);
   });
 
   // A new take is one past the highest of these inputs in the folder or
@@ -687,7 +703,7 @@ describe("video references", () => {
     );
     expect(starts).toHaveLength(1);
 
-    const frame = { mediaType: "image/png", data: PNG_BASE64 };
+    const frame = inlineMedia("image/png", PNG_BASE64);
     const started = await send({ startFrame: frame, endFrame: frame }, "m");
     expect(started.warnings).toContain("test/m takes no end frame, so end_frame was left out");
     expect(starts[1].frameImages?.map((each) => each.frameType)).toEqual(["first_frame"]);

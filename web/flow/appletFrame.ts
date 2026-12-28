@@ -5,6 +5,7 @@
 import { appletComputes, appletOutputsFrom, appletStateFrom } from "../../src/protocol/appletNode.ts";
 import { shortDigest } from "../../src/protocol/canonical.ts";
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { comparedValues } from "../../src/protocol/flowRuntime.ts";
 import {
   type AppletManifest,
   type AppletPorts,
@@ -12,12 +13,15 @@ import {
   type FlowGraph,
   type FlowNodeInstance,
 } from "../../src/protocol/types.ts";
+import type { WholeValue } from "../../src/protocol/wholeValue.ts";
 import type { AppletFileResponse, AppletImportSource, FileResponse } from "../core/apiClient.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 
 export interface AppletFrameDeps {
   loadFile(path: string): Promise<FileResponse>;
   injectRuntime(html: string, manifest: AppletManifest, imports: readonly AppletImportSource[], state: unknown): string;
+  // A run's values as an Applet receives them, each image as its bytes.
+  wholeInputs(inputs: Record<string, PortValue>): Promise<Record<string, WholeValue>>;
   // The node's config changed: state or outputs the frame reported.
   persist(): void;
   // The file as read, before the frame mounts, so the caller can bring the
@@ -40,6 +44,7 @@ export interface AppletFrame {
 }
 
 const NO_PORTS: AppletPorts = { inputs: [], outputs: [] };
+const NO_INPUTS = shortDigest({});
 
 /** The values wired into one node on a run, by its input port. */
 export function runInputs(
@@ -65,7 +70,11 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
 
   let frame: HTMLIFrameElement | undefined;
   let ports = NO_PORTS;
-  let lastInputs: Record<string, PortValue> | undefined;
+  // The inputs last handed on: what they are compared by, undefined for ones
+  // that couldn't be read, and as the Applet received them.
+  let handedOn: string | undefined = NO_INPUTS;
+  let lastInputs: Record<string, WholeValue> | undefined;
+  let inputsFailed = false;
   let disposed = false;
 
   function showStatus(message: string, error = false): void {
@@ -152,9 +161,25 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
     el.appendChild(frame);
   }
 
-  function deliverInputs(inputs: Record<string, PortValue>): void {
-    lastInputs = inputs;
-    post({ source: "pragma-host", type: "inputs", inputs });
+  // Reading an image takes a moment, so newer inputs drop the ones on the way.
+  async function deliverInputs(inputs: Record<string, PortValue>): Promise<void> {
+    const from = shortDigest(comparedValues(inputs));
+    handedOn = from;
+    let whole: Record<string, WholeValue> | undefined;
+    let problem = "";
+    try {
+      whole = await deps.wholeInputs(inputs);
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+    if (disposed || handedOn !== from) return;
+    if (problem) showStatus(problem, true);
+    else if (inputsFailed) showStatus("");
+    inputsFailed = problem !== "";
+    if (whole) {
+      lastInputs = whole;
+      post({ source: "pragma-host", type: "inputs", inputs: whole });
+    } else handedOn = undefined;
   }
 
   const path = typeof node.config.appletPath === "string" ? node.config.appletPath : "";
@@ -163,9 +188,9 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
 
   return {
     el,
-    deliverInputs,
+    deliverInputs: (inputs) => void deliverInputs(inputs),
     followInputs(inputs) {
-      if (shortDigest(inputs) !== shortDigest(lastInputs ?? {})) deliverInputs(inputs);
+      if (shortDigest(comparedValues(inputs)) !== handedOn) void deliverInputs(inputs);
     },
     dispose() {
       disposed = true;

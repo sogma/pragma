@@ -6,15 +6,19 @@ import { definitionOf, type FlowNodeTypeDefinition, type runRequirements } from 
 import { resolveDeclaredPath } from "./relativeReference.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath, type RootedPath } from "./rootedPath.ts";
 import {
+  audioMediaTypeForPath,
   type ClassFile,
   type FlowCapabilityDeclaration,
   type FlowNodeInstance,
   isCanvasFile,
   isClassFile,
+  isLutFile,
   isMarkdownFile,
   isPictureFile,
   isTableFile,
+  notALut,
   notARasterImage,
+  notAudio,
   notAVideo,
   notReadableFromLibrary,
   rasterImageMediaTypeForPath,
@@ -32,7 +36,10 @@ export interface FlowDependency {
   wired: ReadonlySet<string>;
   capability: FlowCapabilityDeclaration;
   // A folder picker grants the folder and inspects just its selected child.
-  file?: { kind: "table" | "class" | "canvas" | "note" | "newNote" | "image" | "video" | "folder"; target: RootedPath };
+  file?: {
+    kind: "table" | "class" | "canvas" | "note" | "newNote" | "image" | "video" | "audio" | "lut" | "folder";
+    target: RootedPath;
+  };
   declared: string;
 }
 
@@ -89,6 +96,12 @@ function fileFor(
     case "video":
       if (!videoMediaTypeForPath(target.path)) throw new Error(notAVideo(declared));
       return { kind: source, target };
+    case "audio":
+      if (!audioMediaTypeForPath(target.path)) throw new Error(notAudio(declared));
+      return { kind: source, target };
+    case "lut":
+      if (!isLutFile(target.path)) throw new Error(notALut(declared));
+      return { kind: source, target };
     case "picture":
     case "prompt":
       if (source === "picture" ? !isPictureFile(target) : !rasterImageMediaTypeForPath(target.path)) {
@@ -112,7 +125,10 @@ function missingChoice(definition: FlowNodeTypeDefinition, node: FlowNodeInstanc
   if (source === "folderImage" && (!node.config.folderPath || !node.config.imagePath))
     return `No image selected for node "${node.id}"`;
   if (!pin || node.config[pin.configKey]) return;
-  if (source === "video" && node.config.optional !== "true") return "Drag a clip from the tree onto this node";
+  if (node.config.optional !== "true") {
+    if (source === "video") return "Drag a clip from the tree onto this node";
+    if (source === "audio") return "Drag an audio file from the tree onto this node";
+  }
   if (source === "folder") return `Choose a folder for ${definition.label}`;
   if (pin.access === "write") return `Choose a ${source === "table" ? "Table" : "note"} for ${definition.label}`;
 }

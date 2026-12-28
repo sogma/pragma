@@ -186,7 +186,7 @@ describe("live types", () => {
     const waiting = types.flatMap(([type, definition]) => (definition.live ? [] : [type]));
     expect(waiting.sort()).toEqual(
       [
-        ...["addRow", "updateRow", "writeTable", "writeNote", "addToNote", "writeFolderNote"],
+        ...["addRow", "updateRow", "writeTable", "writeNote", "addToNote", "writeFolderNote", "saveImage"],
         ...["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"],
         ...["button", "currentDocument", "replaceSelection", "showResult", "openToSide"],
         ...["forEach", "forEachEnd", "comment"],
@@ -476,7 +476,7 @@ describe("the seed a Generate Image take sends", () => {
 });
 
 describe("flowPortTypesCompatible", () => {
-  const types: FlowPortType[] = ["text", "image", "boolean", "object", "number", "video", "prompt"];
+  const types: FlowPortType[] = ["text", "image", "boolean", "object", "number", "video", "audio", "prompt"];
 
   it("allows every exact type-to-itself match", () => {
     for (const type of types) {

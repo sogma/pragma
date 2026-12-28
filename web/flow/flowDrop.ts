@@ -3,6 +3,7 @@
 // (xyflowAdapter) owns the graph; this owns only "where in flow space did
 // that pointer land" and "what does dropping this file mean."
 
+import { type AdjustmentNodeType, LUT_PATH_KEY } from "../../src/protocol/adjustmentNodes.ts";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { nodeCapabilities } from "../../src/protocol/flowNodes.ts";
 import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
@@ -14,6 +15,7 @@ import {
   isAppletFile,
   isCanvasFile,
   isClassFile,
+  isLutFile,
   isMarkdownFile,
   isPictureFile,
   isTableFile,
@@ -43,13 +45,14 @@ export function paneFlowPosition(
 /** Which node a file dragged out of the space tree becomes, and the config
  * key its path goes in. Only kinds with one obvious answer: a `.table.html`
  * could as well mean loadRandomRow and a folder either folder loader, and
- * a silent guess is worse than the palette. Only `imagePath` and `videoPath`
- * can name a library file. */
+ * a silent guess is worse than the palette. Only `imagePath`, `videoPath` and
+ * `lutPath` can name a library file. */
 function loadNodeForDroppedFile(dragged: RootedPath): { type: string; configKey: string } | undefined {
   const { path } = dragged;
   if (dragged.root === "space" && isCanvasFile(path)) return { type: LOAD_CANVAS_NODE_TYPE, configKey: "canvasPath" };
   if (isPictureFile(dragged)) return { type: "loadImage", configKey: "imagePath" };
   if (videoMediaTypeForPath(path)) return { type: "loadVideo", configKey: "videoPath" };
+  if (isLutFile(path)) return { type: "lut" satisfies AdjustmentNodeType, configKey: LUT_PATH_KEY };
   // Every node below resolves its path against the space and nothing else,
   // so a library path has no meaning in one — the same refusal every
   // space-only drop target already makes (LIBRARY_DROP_REFUSAL, paths.ts).

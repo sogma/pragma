@@ -141,8 +141,10 @@ const entries = parseEntries(DOC);
 const typeOf = (entry: Entry) => /^`(\w+)`$/.exec(entry.heading)?.[1];
 
 describe("docs/flow-nodes.md", () => {
-  it("has an entry, headed by its type id, for every built-in type but the Applet node", () => {
-    const types = Object.keys(FLOW_NODE_REGISTRY).filter((type) => type !== APPLET_NODE_TYPE);
+  it("has an entry, headed by its type id, for every built-in type a menu offers but the Applet node", () => {
+    const types = Object.keys(FLOW_NODE_REGISTRY).filter(
+      (type) => type !== APPLET_NODE_TYPE && !FLOW_NODE_REGISTRY[type].unlisted,
+    );
     expect(entries.map((entry) => typeOf(entry) ?? entry.heading).sort()).toEqual(types.sort());
   });
 
@@ -193,8 +195,9 @@ describe("docs/flow-nodes.md", () => {
       }
 
       // The doc writes a key per slot, `var1Name` to `var10Name`, as `var{N}Name`.
-      it("lists the config keys the registry declares", () => {
-        const declared = [...new Set(definition.configKeys.map((key) => key.replace(/\d+/, "{N}")))];
+      it("lists the config keys the registry declares, but those it leaves unlisted", () => {
+        const listed = definition.configKeys.filter((key) => !definition.unlistedKeys?.includes(key));
+        const declared = [...new Set(listed.map((key) => key.replace(/\d+/, "{N}")))];
         expect(parseConfigKeys(entry.fields.get("Config") ?? "").sort()).toEqual(declared.sort());
       });
 

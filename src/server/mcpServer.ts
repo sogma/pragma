@@ -57,7 +57,7 @@ function runContent(outcome: FlowRunOutcome) {
   const images: { type: "image"; data: string; mimeType: string }[] = [];
   const results = outcome.results.map(({ nodeId, port, value }) => {
     const name = `${nodeId}.${port}`;
-    if (value.type === "video") {
+    if (value.type === "video" || value.type === "audio") {
       const { type: _type, ...clip } = value;
       return { name, value: clip };
     }

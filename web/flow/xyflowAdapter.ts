@@ -13,7 +13,7 @@ import {
   type HandleType as XYHandleType,
 } from "@xyflow/system";
 import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
-import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
+import { newNodeId, nextIdSuffix } from "../../src/protocol/flowIds.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { type FlowFileResponse, requestFlowGrant, requestFlowRevoke } from "../core/apiClient.ts";
@@ -43,7 +43,7 @@ import { freshNode, placeInputCard, unmeasuredNode } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { wireNodeClipboard } from "./nodeClipboard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
-import { createWireDrop } from "./wireDrop.ts";
+import { createWireDrop, joinWire } from "./wireDrop.ts";
 import { createWires } from "./wires.ts";
 import { createZones, pairOf, withEnd } from "./zones.ts";
 
@@ -291,25 +291,16 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
   };
 
   function addEdge(connection: Connection): void {
-    if (!connection.sourceHandle || !connection.targetHandle) return;
-    // xyflow calls a pin a handle; the saved graph keeps Pragma's own names (protocol.md, Storage).
-    const { source, sourceHandle: sourcePort, target, targetHandle: targetPort } = connection;
-    const ends = { source, sourcePort, target, targetPort };
-    const edge: FlowEdgeInstance = { id: wireId(ends), ...ends };
-    if (graph.edges.some((e) => e.id === edge.id)) return;
-    // An input takes one wire: a new one replaces the wire there, as a drop
-    // on a filled field overwrites it. The replaced wire's source may have
-    // lost its last wire, so it is kept for the fix a Disconnect makes.
-    const replaced = graph.edges.filter(
-      (e) => e.target === connection.target && e.targetPort === connection.targetHandle,
-    );
-    graph.edges = graph.edges.filter((e) => e.target !== connection.target || e.targetPort !== connection.targetHandle);
-    graph.edges.push(edge);
+    const joined = joinWire(graph, connection);
+    if (!joined) return;
+    const { edge, replaced, turned } = joined;
+    if (turned) remountNodes([turned]);
     renderEdges();
     persistGraph();
     cards.updateInputWidgetVisibility(edge.target, edge.targetPort);
     cards.updateSourceDependents(edge.target);
     cards.updateOutputHandleVisibility(edge.source, edge.sourcePort);
+    // A replaced wire's source may have lost its last one, as at a Disconnect.
     for (const old of replaced) cards.updateOutputHandleVisibility(old.source, old.sourcePort);
   }
 

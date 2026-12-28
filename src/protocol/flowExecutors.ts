@@ -7,6 +7,7 @@
 // enforcement is what gates a capability.
 
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
+import { adjustmentLook, adjustmentProblem, isAdjustmentNode, lutPathOf } from "./adjustmentNodes.ts";
 import { AGENT_FLOW_NODE_ONLY, AGENT_FLOW_UNSUPPORTED_SETTINGS, flowAgentOf, isAgentModelRef } from "./agentSetup.ts";
 import type {
   AccessKind,
@@ -17,6 +18,8 @@ import type {
   EffortLevel,
   FlowMatchDocumentsResponse,
   FlowReadResult,
+  FlowSaveImageRequestBody,
+  FlowSaveImageResponse,
   FlowUpdateRowRequestBody,
   GenerateImageRequestBody,
   GenerateImageResponse,
@@ -29,19 +32,29 @@ import type {
   GenerateVideoRequestBody,
   GenerateVideoResponse,
   GenerationCost,
+  PickedImagePayload,
   ReferenceImagePayload,
+  SoundFacts,
   TakeAsked,
   UpdateRowResponse,
   VideoReferencePayload,
   WriteTableResponse,
 } from "./api.ts";
-import { type AppletCall, appletComputes, appletNodeConfig, appletResultFrom } from "./appletNode.ts";
+import {
+  type AppletCall,
+  type AppletValue,
+  appletComputes,
+  appletNodeConfig,
+  appletResultFrom,
+  isAppletPortType,
+} from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
 import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
 import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
-import { fileStemFor } from "./entryName.ts";
+import { entryNameKey, fileStemFor } from "./entryName.ts";
 import type { FlowDependency, FlowDependencyProblem } from "./flowDependencies.ts";
+import { nodeLabel } from "./flowInputs.ts";
 import {
   type AffixMode,
   affixModeOf,
@@ -74,6 +87,20 @@ import { type ClassQuery, type ClassQueryResult, classQueryLines, classQueryOf, 
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
+import { MEDIA_PORT, type MediaKind } from "./mediaPins.ts";
+import { adjustMedia, stepsOf, throughLutFile } from "./mediaSteps.ts";
+import {
+  fileMedia,
+  inlineMedia,
+  type Media,
+  type MediaGraph,
+  type MediaSource,
+  madeFrom,
+  mediaGraph,
+  ownBytes,
+  ownFile,
+  sizeAndLength,
+} from "./mediaValue.ts";
 import { metadataProperties } from "./metadata.ts";
 import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
@@ -101,9 +128,12 @@ import {
   type RootedPath,
 } from "./rootedPath.ts";
 import { placeRow, type RowPlace, rowPlace } from "./rowPlaces.ts";
+import { nothingToSave, savedImageName, saveImageSettings } from "./savedMedia.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
 import { prepareTable, type TableData } from "./tableCompile.ts";
 import {
+  audioMediaTypeForPath,
+  aValueOf,
   type ContextPicture,
   type ContextSent,
   chartSpecFrom,
@@ -120,7 +150,9 @@ import {
   isMarkdownFile,
   isPictureFile,
   isTableFile,
+  notALut,
   notARasterImage,
+  notAudio,
   notAVideo,
   rasterImageMediaTypeForPath,
   splitDocumentName,
@@ -133,6 +165,8 @@ import {
 import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_VALUES_INPUT, updateRowColumns } from "./updateRowNode.ts";
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
+import { changeVolume, volumeSettings } from "./volume.ts";
+import { imageBytes, wholeValues } from "./wholeValue.ts";
 import { recordedShape } from "./writeTableNode.ts";
 import { labelWrittenMedia } from "./writtenMedia.ts";
 
@@ -141,6 +175,10 @@ import { labelWrittenMedia } from "./writtenMedia.ts";
  * backs them with a direct in-process call to the same handlers. */
 export interface FlowAccess {
   read(kind: AccessKind, path: string, targetPath: string): Promise<FlowReadResult>;
+  // The bytes of an image that names files or has steps to draw. The host
+  // checks each file's grant and digest again on every call. Absent where
+  // every read hands over the bytes themselves.
+  image?(kind: AccessKind, path: string, image: MediaGraph): Promise<PickedImagePayload>;
   // An interactive host lists images, fonts and LUTs to ask for each scope
   // before drawing. Without a prompt the read still enforces every grant.
   canvasLayers?(kind: AccessKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
@@ -150,7 +188,7 @@ export interface FlowAccess {
     kind: AccessKind,
     path: string,
     targetPath: string,
-    replacements: readonly CanvasReplacement[],
+    replacements: readonly CanvasReplacement<MediaGraph>[],
   ): Promise<FlowReadResult>;
   // A Class's rows as `query` keeps them, each as text.
   classRows(kind: AccessKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
@@ -180,6 +218,13 @@ export interface FlowAccess {
   ): Promise<WriteTableResponse>;
   // A text onto a note, at its end or where its body starts.
   addToNote(kind: AccessKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
+  // An image as a file of its own, at the path asked for or, when that is
+  // taken, wherever `ifNameTaken` says.
+  saveImage(
+    kind: AccessKind,
+    path: string,
+    request: Pick<FlowSaveImageRequestBody, "targetPath" | "image" | "type" | "quality" | "ifNameTaken">,
+  ): Promise<FlowSaveImageResponse>;
   generate(kind: AccessKind, path: string, body: GenerateRequestBody, signal?: AbortSignal): Promise<GenerateResponse>;
   generateOptions(
     kind: AccessKind,
@@ -205,6 +250,11 @@ export interface FlowAccess {
     body: GenerateVideoRequestBody,
     signal?: AbortSignal,
   ): Promise<GenerateVideoResponse>;
+  // The newest result already made of these inputs, or nothing where there is
+  // none or the Flow may not generate into the folder. Never a model call, and
+  // never a copy under another prefix. Absent where nothing saves alone.
+  findImage?(kind: AccessKind, path: string, body: GenerateImageRequestBody): Promise<GenerateImageResponse | null>;
+  findVideo?(kind: AccessKind, path: string, body: GenerateVideoRequestBody): Promise<GenerateVideoResponse | null>;
 }
 
 /** The document a user started the run from, fixed at the moment they did:
@@ -238,14 +288,20 @@ export function rowsTableOf(document: DocumentPort | undefined): string | undefi
 
 export type PortValue =
   | { type: "text"; value: string }
-  | { type: "image"; mediaType: string; data: string }
   | { type: "boolean"; value: boolean }
   | { type: "object"; value: unknown }
   | { type: "number"; value: number }
-  // A clip by its address from the root, never its bytes: whoever uses the
-  // bytes asks the host, which reads them under the Flow's grant there.
-  | ({ type: "video"; path: string } & ClipFacts)
+  | MediaValue
   | ({ type: "prompt" } & PromptValue);
+
+/** An image, a clip or a sound: where it comes from and what was done to it.
+ * Whoever needs its bytes asks the host, which reads them under the Flow's
+ * grants. A clip or a sound is always a file's. */
+export type MediaValue = { [Kind in MediaKind]: { type: Kind } & Media }[MediaKind];
+
+export function isMediaValue(value: PortValue | undefined): value is MediaValue {
+  return value?.type === "image" || value?.type === "video" || value?.type === "audio";
+}
 
 // Each kind has its own numbering. A clip stays on the host until a
 // generator checks its grant and the digest against the bytes it sends.
@@ -264,17 +320,17 @@ export interface PromptClip {
   digest: string;
 }
 
-export interface PromptImage {
-  mediaType: string;
-  data: string;
-  // Where it came from, for a surface to show beside it, never sent to a
-  // model: the file it was read from, by its path from the root, or the
-  // image pin a Generate Text was given it on, and for a picture its context
-  // sent, the file that showed it.
+// Where a prompt's image came from, for a surface to show beside it, never
+// sent to a model: the file it was read from, by its path from the root, or
+// the image pin a Generate Text was given it on, and for a picture its
+// context sent, the file that showed it.
+export interface PromptImageSource {
   path?: string;
   pin?: number;
   note?: string;
 }
+
+export interface PromptImage extends Media, PromptImageSource {}
 
 export function promptOf(value: PortValue | undefined): PromptValue {
   if (value?.type === "prompt") {
@@ -294,7 +350,11 @@ export interface PreviewedPrompt {
   audio?: readonly PromptClip[];
 }
 
-export function promptMediaSummary(prompt: PromptValue): string {
+export function promptMediaSummary(prompt: {
+  images: readonly unknown[];
+  videos?: readonly unknown[];
+  audio?: readonly unknown[];
+}): string {
   const counts: string[] = [];
   const include = (count: number, noun: string) => {
     if (count) counts.push(`${count} ${noun}${count === 1 ? "" : "s"}`);
@@ -316,8 +376,12 @@ export interface NodeExecutionContext {
   defaultTextModel?: string | null;
   headless?: boolean;
   /** Inspects granted dependencies without executing nodes. Every
-   * request is still checked at the time of use. */
-  checkDependencies?: (checks: readonly FlowDependency[]) => Promise<readonly FlowDependencyProblem[]>;
+   * request is still checked at the time of use. `clock` is the run's, for a
+   * date in the name of a file that must be new. */
+  checkDependencies?: (
+    checks: readonly FlowDependency[],
+    clock: ClockReading,
+  ) => Promise<readonly FlowDependencyProblem[]>;
   /** Pixel dimensions read from the image bytes themselves, never from OS or
    * space file metadata, which could lack or lie about them. An environment
    * that can't decode an image refuses rather than guessing: a made-up size
@@ -340,6 +404,9 @@ export interface NodeExecutionContext {
    * node alone, asked for in place of the file's: a Table column's, covering
    * every file the column names, or a Class's, covering every note it holds. */
   pathGrant?: FlowReadColumnCapability | FlowWriteColumnCapability | FlowReadClassCapability;
+  /** The node's inputs that have a wire, which a run sets for that node alone:
+   * a wire may bring nothing, as from an optional Load Image. */
+  wiredInputs?: ReadonlySet<string>;
   /** Asked once a For Each zone holding a Generate node has generated for an
    * item, before any other item starts (docs/protocol.md, For Each zones),
    * with the paths the item's Generate nodes handed on: true runs the rest.
@@ -393,8 +460,12 @@ export interface NodeExecutionContext {
   /** Whether this is an editor's refresh after an edit, which a run sets from
    * its prepared target as well. */
   refreshing?: boolean;
+  /** Whether this is a node's own Save, which a run sets from its prepared
+   * target too: a Generate node then only finds what it made before. */
+  saving?: boolean;
   /** Where the row a node handed on in its last run was read, from the
-   * host's memory: what a Generate's run and a refresh keep a random pick to. */
+   * host's memory: what a Generate's run, a refresh and a Save keep a random
+   * pick to. */
   lastRow?: (nodeId: string) => RowPlace | undefined;
   /** Calls the function of an Applet with inputs and outputs, answering with
    * what it returned, unchecked. Absent where no window can run one, and then
@@ -523,9 +594,9 @@ function readPath(context: NodeExecutionContext, declared: string): PortValue {
   return declared ? outputPath(context, declared) : { type: "text", value: "" };
 }
 
-// A Table's address, one spelling for every way a Flow names it, so a row's
+// A file's address, one spelling for every way a Flow names it, so a row's
 // place (rowPlaces.ts) is known for the Table it was read from.
-function tableAddress(context: NodeExecutionContext, declared: string): string {
+function addressOf(context: Pick<NodeExecutionContext, "flowPath">, declared: string): string {
   return formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), declared));
 }
 
@@ -610,7 +681,7 @@ function wiredReferences(inputs: Record<string, PortValue>): ReferenceImagePaylo
   const references: ReferenceImagePayload[] = [];
   for (const pin of slotNumbers(IMAGE_REFERENCE_SLOTS)) {
     const port = inputs[IMAGE_REFERENCE_SLOTS.portId(pin)];
-    if (port?.type === "image") references.push({ pin, mediaType: port.mediaType, data: port.data });
+    if (port?.type === "image") references.push({ pin, image: mediaGraph(port) });
   }
   return references;
 }
@@ -625,6 +696,23 @@ function clipPayload({ path, digest }: Pick<PromptClip, "path" | "digest">, pin:
   return { pin, path: referenceReadPath(path), digest };
 }
 
+/** A clip or a sound as whoever takes a file is given it, or undefined where
+ * steps changed it: no file holds that. Named from the root, as every path a
+ * node hands on is. */
+export function clipFile(media: MediaGraph): PromptClip | undefined {
+  const file = ownFile(media);
+  return file && { ...file, path: formatRootPath(parseRootedPath(file.path)) };
+}
+
+// The clip a pin brings, as its source has it: what a card shows of one a
+// run would refuse to send.
+function shownClip(media: Media): PromptClip {
+  const { source } = stepsOf(media);
+  const file = media.files.find(({ id }) => id === source);
+  const { mediaType } = media.parts[source] as MediaSource;
+  return { path: file ? formatRootPath(parseRootedPath(file.path)) : "", mediaType, digest: media.id };
+}
+
 function videoReferencesFor(inputs: Record<string, PortValue>, videos: readonly PromptClip[]): VideoReferencePayload[] {
   const references = videos.map((clip, i) => clipPayload(clip, i + 1));
   const { max } = VIDEO_REFERENCE_SLOTS;
@@ -637,7 +725,13 @@ function videoReferencesFor(inputs: Record<string, PortValue>, videos: readonly 
         `The prompt brings ${videos.length} videos. Connecting ${id} exceeds the limit of ${max} video references`,
       );
     }
-    references.push(clipPayload(port, videos.length + pin));
+    const clip = clipFile(port);
+    if (!clip) {
+      throw new Error(
+        `The clip on ${id} was changed by nodes, and only a clip as its file has it can be sent to a model. Connect it from before those nodes`,
+      );
+    }
+    references.push(clipPayload(clip, videos.length + pin));
   }
   return references;
 }
@@ -672,7 +766,7 @@ function imageReferences(inputs: Record<string, PortValue>): {
       `The prompt brings ${brought} images and ${wired.length} more ${wired.length === 1 ? "is" : "are"} wired in, more than the ${max} a node takes`,
     );
   }
-  const own = carried.map((image, index) => ({ pin: index + 1, mediaType: image.mediaType, data: image.data }));
+  const own = carried.map((image, index) => ({ pin: index + 1, image: mediaGraph(image) }));
   return { references: [...own, ...wired], brought };
 }
 
@@ -706,7 +800,7 @@ function checkedVideoFiles(inputs: Record<string, PortValue>) {
   const { text: prompt, videos = [], audio = [] } = promptOf(inputs.prompt);
   const frame = (portId: string) => {
     const port = inputs[portId];
-    return port?.type === "image" ? { mediaType: port.mediaType, data: port.data } : undefined;
+    return port?.type === "image" ? mediaGraph(port) : undefined;
   };
   const startFrame = frame("start_frame");
   const endFrame = frame("end_frame");
@@ -750,13 +844,11 @@ export function previewPrompt(
     text,
     images: numbered<PromptImage>(images, IMAGE_REFERENCE_SLOTS, (portId, pin) => {
       const port = inputs[portId];
-      return port?.type === "image" ? { mediaType: port.mediaType, data: port.data, pin } : undefined;
+      return port?.type === "image" ? { ...mediaGraph(port), pin } : undefined;
     }),
     videos: numbered<PromptClip & { pin?: number }>(videos, VIDEO_REFERENCE_SLOTS, (portId, pin) => {
       const port = inputs[portId];
-      return port?.type === "video"
-        ? { path: port.path, mediaType: port.mediaType, digest: port.digest, pin }
-        : undefined;
+      return port?.type === "video" ? { ...shownClip(port), pin } : undefined;
     }),
     audio,
   };
@@ -788,14 +880,6 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
     throw new Error(`Resolution "${resolution}" isn't a size name, such as 2k`);
   }
   const references = checkedImages(prompt, inputs);
-
-  const granted = await context.ensureCapability({
-    type: "generateImage",
-    path: folder,
-    ...(wired ? { wired: true as const } : {}),
-  });
-  if (!granted) throw new Error(`Permission denied to generate images into "${folder}"`);
-
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;
   const request: GenerateImageRequestBody = {
     node: node.id,
@@ -810,6 +894,38 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
     prefix: resolveTextInput(inputs, node, "prefix", context).trim() || undefined,
     prefixTyped: typedPrefix(node, inputs),
   };
+  const outputs = (result: GenerateImageResponse): Record<string, PortValue> => {
+    const path = outputPath(context, result.path);
+    const from = [addressOf(context, result.path), ...broughtFrom(inputs)];
+    return {
+      image: { type: "image", ...inlineMedia(result.image.mediaType, result.image.data, { from }) },
+      path,
+      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      details: detailsOf({
+        model: result.model,
+        take: result.take,
+        seed: seedForTake(request.seed, result.take) ?? null,
+        aspect_ratio: aspectRatio || null,
+        resolution: resolution || null,
+        reused: result.reused,
+        cost: result.cost?.amount ?? null,
+        cost_unit: result.cost?.unit ?? null,
+        path: path.type === "text" ? path.value : null,
+      }),
+      folder: folderOutput(context, folder),
+    };
+  };
+  if (context.saving) {
+    return outputs(await madeBefore(node, context.access.findImage?.("flow", context.flowPath, request)));
+  }
+
+  const granted = await context.ensureCapability({
+    type: "generateImage",
+    path: folder,
+    ...(wired ? { wired: true as const } : {}),
+  });
+  if (!granted) throw new Error(`Permission denied to generate images into "${folder}"`);
+
   context.beginLlmActivity(model ?? "");
   try {
     const result = await context.access.generateImage("flow", context.flowPath, request, context.signal);
@@ -828,28 +944,28 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
       ...result.warnings,
     ];
     if (lines.length) context.report?.(node.id, lines);
-    const path = outputPath(context, result.path);
-    return {
-      image: { type: "image", mediaType: result.image.mediaType, data: result.image.data },
-      path,
-      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
-      details: detailsOf({
-        model: result.model,
-        take: result.take,
-        seed: seedForTake(request.seed, result.take) ?? null,
-        aspect_ratio: aspectRatio || null,
-        resolution: resolution || null,
-        reused: result.reused,
-        cost: result.cost?.amount ?? null,
-        cost_unit: result.cost?.unit ?? null,
-        path: path.type === "text" ? path.value : null,
-      }),
-      folder: folderOutput(context, folder),
-    };
+    return outputs(result);
   } finally {
     context.endLlmActivity(model ?? "");
   }
 };
+
+// What a Generate node made before, for a node's own Save. It never makes a
+// result it lacks: a Save costs nothing.
+async function madeBefore<T>(node: FlowNodeInstance, finding: Promise<T | null> | undefined): Promise<T> {
+  const found = await finding;
+  if (!found) throw new Error(nothingToSave(nodeLabel(node), true));
+  return found;
+}
+
+// The files behind the pictures on a node's inputs, for a picture made of
+// them, which Save Image must not save over any of.
+function broughtFrom(inputs: Record<string, PortValue>): string[] {
+  return Object.values(inputs).flatMap((value) => {
+    if (value.type === "image") return madeFrom(value);
+    return value.type === "prompt" ? value.images.flatMap(madeFrom) : [];
+  });
+}
 
 // Whole seconds; a model snaps a length it doesn't make to the nearest it does.
 const WHOLE_NUMBER = /^\d+$/;
@@ -908,13 +1024,6 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   });
   if (conflict) throw new Error(conflict.message);
 
-  const granted = await context.ensureCapability({
-    type: "generateVideo",
-    path: folder,
-    ...(wired ? { wired: true as const } : {}),
-  });
-  if (!granted) throw new Error(`Permission denied to generate videos into "${folder}"`);
-
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;
   const request: GenerateVideoRequestBody = {
     node: node.id,
@@ -934,6 +1043,36 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
     prefixTyped: typedPrefix(node, inputs),
   };
   if (Object.keys(modelSettings).length) request.modelSettings = modelSettings;
+  const outputs = (result: GenerateVideoResponse): Record<string, PortValue> => {
+    const path = outputPath(context, result.path);
+    return {
+      path,
+      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      details: detailsOf({
+        model: result.model,
+        take: result.take,
+        aspect_ratio: aspectRatio || null,
+        resolution: resolution || null,
+        duration: duration ? Number(duration) : null,
+        reused: result.reused,
+        cost: result.quote?.amount ?? null,
+        cost_unit: result.quote?.unit ?? null,
+        path: path.type === "text" ? path.value : null,
+      }),
+      folder: folderOutput(context, folder),
+    };
+  };
+  if (context.saving) {
+    return outputs(await madeBefore(node, context.access.findVideo?.("flow", context.flowPath, request)));
+  }
+
+  const granted = await context.ensureCapability({
+    type: "generateVideo",
+    path: folder,
+    ...(wired ? { wired: true as const } : {}),
+  });
+  if (!granted) throw new Error(`Permission denied to generate videos into "${folder}"`);
+
   context.beginLlmActivity(model ?? "");
   try {
     const result = await context.access.generateVideo("flow", context.flowPath, request, context.signal);
@@ -953,23 +1092,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
       ...result.warnings,
     ];
     if (lines.length) context.report?.(node.id, lines);
-    const path = outputPath(context, result.path);
-    return {
-      path,
-      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
-      details: detailsOf({
-        model: result.model,
-        take: result.take,
-        aspect_ratio: aspectRatio || null,
-        resolution: resolution || null,
-        duration: duration ? Number(duration) : null,
-        reused: result.reused,
-        cost: result.quote?.amount ?? null,
-        cost_unit: result.quote?.unit ?? null,
-        path: path.type === "text" ? path.value : null,
-      }),
-      folder: folderOutput(context, folder),
-    };
+    return outputs(result);
   } finally {
     context.endLlmActivity(model ?? "");
   }
@@ -1013,7 +1136,7 @@ function resolveBooleanInput(inputs: Record<string, PortValue>, node: FlowNodeIn
 
 function tableRecords(context: NodeExecutionContext, path: string, file: TableData) {
   const prepared = prepareTable(file);
-  const address = tableAddress(context, path);
+  const address = addressOf(context, path);
   const value = documentValues(context.flowPath, path);
   function rowAt(index: number): Record<string, string> {
     const { values } = file.rows[index];
@@ -1189,7 +1312,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     const file = await context.access.read("flow", context.flowPath, needs[index].path);
     if (file.kind !== type) throw new Error(`"${path}" isn't a ${type} reference`);
     const from = note && note !== path ? { path, note } : { path };
-    if (file.kind === "image") media.images.push({ ...from, data: file.data, mediaType: file.mediaType });
+    if (file.kind === "image") media.images.push({ ...from, ...imageRead(context, needs[index].path, file) });
     else {
       const key = file.kind === "video" ? "videos" : "audio";
       media[key] ??= [];
@@ -1236,6 +1359,9 @@ const chart: NodeExecutor = async (node, inputs) => {
 export const APPLET_NEEDS_WINDOW =
   "This Applet works its outputs out from its inputs, which needs an open Pragma window. Run this Flow there.";
 
+const appletValue = (value: AppletValue, from?: readonly string[]): PortValue =>
+  value.type === "image" ? { type: "image", ...inlineMedia(value.mediaType, value.data, { from }) } : value;
+
 // An Applet with no inputs gives what it last reported, saved in the node's
 // config: a run never executes it, so one with no window gives the same
 // values. One with inputs and outputs is called, since what it reported
@@ -1246,10 +1372,12 @@ const applet: NodeExecutor = async (node, inputs, context) => {
   if (config.ports && appletComputes(config.ports)) {
     if (!context.computeApplet) throw new NeedsUserError(APPLET_NEEDS_WINDOW);
     const { appletPath, appletHash, state } = config;
-    const returned = await context.computeApplet({ nodeId: node.id, appletPath, appletHash, inputs, state });
+    const whole = await wholeValues(context, inputs);
+    const returned = await context.computeApplet({ nodeId: node.id, appletPath, appletHash, inputs: whole, state });
     const result = appletResultFrom(config.ports, returned);
     if ("error" in result) throw new Error(result.error);
-    return result.outputs;
+    const from = broughtFrom(inputs);
+    return Object.fromEntries(Object.entries(result.outputs).map(([id, value]) => [id, appletValue(value, from)]));
   }
   const declared = config.ports?.outputs ?? [];
   const outputs: Record<string, PortValue> = {};
@@ -1257,8 +1385,8 @@ const applet: NodeExecutor = async (node, inputs, context) => {
     const value = config.outputs?.[port.id];
     // A saved image meets the check a reported one does: the Flow file is
     // anyone's to write, and what it holds here goes on to a model.
-    if (value?.type !== port.type) continue;
-    if (value.type !== "image" || isInlineImage(value.mediaType, value.data)) outputs[port.id] = value;
+    if (value?.type !== port.type || !isAppletPortType(port.type)) continue;
+    if (value.type !== "image" || isInlineImage(value.mediaType, value.data)) outputs[port.id] = appletValue(value);
   }
   if (declared.length > 0 && Object.keys(outputs).length === 0) {
     throw new Error("This Applet hasn't reported its outputs yet: open the Flow so it can");
@@ -1288,10 +1416,10 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
         : [];
       const pool = weighted.length > 0 ? weighted : result.rows.map((_, index) => ({ index, weight: 1 }));
       const { address, rowAt, value } = tableRecords(context, tablePath, result);
-      // A Generate's run and a refresh keep the row picked last, read afresh,
-      // while it is still one this pick could give: a new image keeps the
-      // prompt it had, and an edit elsewhere never changes the row.
-      const keeps = context.regenerating !== undefined || context.refreshing;
+      // A Generate's run, a refresh and a Save keep the row picked last, read
+      // afresh, while it is still one this pick could give: a new image keeps
+      // the prompt it had, and an edit elsewhere never changes the row.
+      const keeps = context.regenerating !== undefined || context.refreshing || context.saving;
       const last = keeps ? context.lastRow?.(node.id) : undefined;
       let match =
         last?.table === address
@@ -1395,13 +1523,12 @@ function stripExtension(filename: string): string {
 //
 // An optional node with nothing picked gives no outputs at all, so every
 // port it feeds goes without, as an unwired one would.
-const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+const loadImage: NodeExecutor = async (node, inputs, context) => {
   const { path: imagePath, wired } = nodePath(node, inputs, context);
   // A wire speaks for the node: a computer's pick doesn't stand in for it.
   const picked = wired ? undefined : context.pickedImages.get(node.id);
   if (!imagePath && !picked && configBoolean(node, "optional")) return {};
-  let mediaType: string;
-  let data: string;
+  let image: Media;
   let name: string;
   if (imagePath) {
     // Before anything is asked: a grant to read what the node refuses is no use.
@@ -1412,31 +1539,101 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
     if (isCanvasFile(target.path)) await ensureCanvasLayers(context, imagePath);
     const result = await context.access.read("flow", context.flowPath, imagePath);
     if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
-    mediaType = result.mediaType;
-    data = result.data;
+    image = imageRead(context, imagePath, result);
     name = stripExtension(fileNameOf(imagePath));
   } else {
     if (wired) throw new Error("Nothing reached its path input");
     if (!picked) throw new NeedsUserError(`No image picked for node "${node.id}"`);
-    mediaType = picked.mediaType;
-    data = picked.data;
+    image = pickedMedia(picked);
     name = stripExtension(picked.name);
   }
-  const { width, height } = await context.decodeImageDimensions(mediaType, data);
+  return { ...(await imageOutputs(context, image, name)), path: readPath(context, imagePath) };
+};
+
+// A pick stays one object while it stands, and every refresh asks for it
+// again: megabytes to hash each time.
+const pickedOnce = new WeakMap<object, Media>();
+
+function pickedMedia(picked: PickedImagePayload): Media {
+  const media = pickedOnce.get(picked) ?? inlineMedia(picked.mediaType, picked.data);
+  pickedOnce.set(picked, media);
+  return media;
+}
+
+// An image as a granted read found it: a file by its address and digest, or
+// the bytes of one no file holds.
+function imageRead(
+  context: NodeExecutionContext,
+  declared: string,
+  read: Extract<FlowReadResult, { kind: "image" }>,
+): Media {
+  if ("data" in read) return inlineMedia(read.mediaType, read.data, { from: read.from });
+  return fileMedia(addressOf(context, declared), read.digest, read.mediaType, sizeAndLength(read));
+}
+
+// What every loader of a picture gives. The host says a file's size as it
+// reads it, and measures bytes.
+async function imageOutputs(
+  context: NodeExecutionContext,
+  image: Media,
+  name: string,
+): Promise<Record<string, PortValue>> {
+  const own = ownBytes(image);
+  const { width, height } = own ? await context.decodeImageDimensions(own.mediaType, own.data) : image;
+  if (width === undefined || height === undefined) throw new Error("Could not read the image's dimensions");
   return {
-    image: { type: "image", mediaType, data },
+    image: { type: "image", ...image, width, height },
     name: { type: "text", value: name },
     width: { type: "number", value: width },
     height: { type: "number", value: height },
     aspect_ratio: { type: "text", value: formatAspectRatio(width, height) },
-    path: readPath(context, imagePath),
   };
-};
+}
+
+// A node that changes media: the same media with one more step, drawn or
+// played by whoever needs it.
+const changesMedia =
+  (
+    change: (node: FlowNodeInstance, media: MediaValue, context: NodeExecutionContext) => Media | Promise<Media>,
+  ): NodeExecutor =>
+  async (node, inputs, context): Promise<Record<string, PortValue>> => {
+    const { media } = inputs;
+    if (!isMediaValue(media)) {
+      // Handing nothing on here would let a forgotten wire reach a paid
+      // generation, which then runs without its picture.
+      if (!context.wiredInputs?.has(MEDIA_PORT)) throw new Error("Nothing is connected to its media input");
+      return {};
+    }
+    return { media: { ...(await change(node, media, context)), type: media.type } };
+  };
+
+const adjustment = changesMedia(async ({ type, config }, media, context) => {
+  if (!isAdjustmentNode(type)) throw new Error(`A ${type} node makes no adjustment`);
+  const lutPath = lutPathOf(type, config);
+  if (lutPath) return throughLutFile(media, await lutFile(context, lutPath));
+  const look = adjustmentLook(type, config);
+  if (!look) throw new Error(adjustmentProblem(type, config));
+  return adjustMedia(media, look);
+});
+
+const volume = changesMedia(({ config }, media) => {
+  const settings = volumeSettings(config);
+  if ("message" in settings) throw new Error(settings.message);
+  return changeVolume(media, settings);
+});
+
+async function lutFile(context: NodeExecutionContext, declared: string): Promise<Media> {
+  const granted = await context.ensureCapability(readCapability(context, declared, false));
+  if (!granted) throw new Error(`Permission denied to read "${declared}"`);
+  const read = await context.access.read("flow", context.flowPath, declared);
+  if (read.kind !== "lut") throw new Error(notALut(declared));
+  return fileMedia(addressOf(context, declared), read.digest, "text/plain");
+}
 
 // loadCanvas: the canvas's picture with each wired pin's value drawn in
 // place of its layer, for this run alone, the file never written. With no
 // pin given a value it reads the picture as loadImage does, from the cache.
-const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+const loadCanvas: NodeExecutor = async (node, inputs, context) => {
   const { canvasPath, layers } = loadCanvasConfig(node.config);
   if (!canvasPath) throw new Error("Drag a canvas from the tree onto this node");
   const target = resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath);
@@ -1452,15 +1649,11 @@ const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<s
   else if (context.access.canvasPicture) {
     result = await context.access.canvasPicture("flow", context.flowPath, canvasPath, replacements);
   } else throw new Error("This host can't draw a canvas with its layers replaced");
-  if (result.kind !== "image") throw new Error(`"${canvasPath}" is no longer a canvas`);
-  const { mediaType, data } = result;
-  const { width, height } = await context.decodeImageDimensions(mediaType, data);
+  if (result.kind !== "image" || !("data" in result)) throw new Error(`"${canvasPath}" is no longer a canvas`);
+  const from = [...(result.from ?? []), ...broughtFrom(inputs)];
+  const picture = inlineMedia(result.mediaType, result.data, { from });
   return {
-    image: { type: "image", mediaType, data },
-    name: { type: "text", value: stripExtension(fileNameOf(canvasPath)) },
-    width: { type: "number", value: width },
-    height: { type: "number", value: height },
-    aspect_ratio: { type: "text", value: formatAspectRatio(width, height) },
+    ...(await imageOutputs(context, picture, stripExtension(fileNameOf(canvasPath)))),
     path: readPath(context, canvasPath),
     properties: { type: "object", value: metadataProperties(result.metadata) },
   };
@@ -1472,26 +1665,22 @@ const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<s
 function canvasReplacements(
   inputs: Record<string, PortValue>,
   layers: ReturnType<typeof loadCanvasConfig>["layers"],
-): CanvasReplacement[] {
+): CanvasReplacement<MediaGraph>[] {
   return Object.entries(inputs).map(([portId, value]) => {
     const pin = readCanvasPinId(portId);
     const name = layers.find((layer) => pin && layer.id === pin.id)?.name ?? portId;
     if (pin?.setting === "image") {
-      if (value.type !== "image") throw new Error(`"${name}" takes an image, not ${articled(value.type)}`);
-      return { id: pin.id, name, image: { mediaType: value.mediaType, data: value.data } };
+      if (value.type !== "image") throw new Error(`"${name}" takes an image, not ${aValueOf(value.type)}`);
+      return { id: pin.id, name, image: mediaGraph(value) };
     }
     if (pin?.setting === "text") {
       if (value.type !== "text" && value.type !== "number" && value.type !== "boolean") {
-        throw new Error(`"${name}" takes text, not ${articled(value.type)}`);
+        throw new Error(`"${name}" takes text, not ${aValueOf(value.type)}`);
       }
       return { id: pin.id, name, text: String(value.value) };
     }
     throw new Error(`This version of Pragma has no "${portId}" pin on a Load Canvas`);
   });
-}
-
-function articled(type: string): string {
-  return /^[aeiou]/.test(type) ? `an ${type}` : `a ${type}`;
 }
 
 /** Ask once per scope the picture reads from. Stop at the first refusal
@@ -1503,7 +1692,7 @@ async function ensureCanvasLayers(
 ): Promise<void> {
   const read = (await context.access.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
   const layers = canvasReadsForRun(read, replaced);
-  const layerOf = formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
+  const layerOf = addressOf(context, canvasPath);
   for (const scope of new Set(layers.map((layer) => layer.scope))) {
     if (!(await context.ensureCapability({ type: "readLayers", path: scope, layerOf }))) {
       const names = layers.filter((layer) => layer.scope === scope).map((layer) => `"${layer.name}"`);
@@ -1512,35 +1701,66 @@ async function ensureCanvasLayers(
   }
 }
 
-// loadImage's read for a clip, which the run holds by reference: a node that
-// sends it on has the host read the bytes then, under the Flow's grants.
-const loadVideo: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
-  const { path: videoPath, wired } = nodePath(node, inputs, context);
-  if (!videoPath) {
-    if (configBoolean(node, "optional")) return {};
-    throw new Error(wired ? "Nothing reached its path input" : "Drag a clip from the tree onto this node");
+const timedMedia = (context: NodeExecutionContext, declared: string, read: ClipFacts | SoundFacts): Media =>
+  fileMedia(addressOf(context, declared), read.digest, read.mediaType, sizeAndLength(read));
+
+// loadImage's read for a clip or a sound, which the run holds by reference: a
+// node that sends it on has the host read the bytes then, under the Flow's
+// grants. Undefined for an optional node with nothing picked.
+async function timedRead<Kind extends "video" | "audio">(
+  kind: Kind,
+  node: FlowNodeInstance,
+  inputs: Record<string, PortValue>,
+  context: NodeExecutionContext,
+): Promise<{ declared: string; read: Extract<FlowReadResult, { kind: Kind }> } | undefined> {
+  const video = kind === "video";
+  const { path: declared, wired } = nodePath(node, inputs, context);
+  if (!declared) {
+    if (configBoolean(node, "optional")) return undefined;
+    if (wired) throw new Error("Nothing reached its path input");
+    throw new Error(`Drag ${video ? "a clip" : "an audio file"} from the tree onto this node`);
   }
   // Before anything is asked: a grant to read what the node refuses is no use.
-  if (!videoMediaTypeForPath(videoPath)) throw new Error(notAVideo(videoPath));
-  const granted = await context.ensureCapability(readCapability(context, videoPath, wired));
-  if (!granted) throw new Error(`Permission denied to read "${videoPath}"`);
-  const result = await context.access.read("flow", context.flowPath, videoPath);
-  if (result.kind !== "video") throw new Error(`"${videoPath}" is no longer a video clip`);
-  const { kind: _kind, ...clip } = result;
-  const path = rootPathOf(context.flowPath, videoPath);
-  // A fact the header doesn't give leaves its output out, as an unwired one.
-  const facts: Record<string, PortValue> = {};
-  const { width, height, duration, frameRate } = clip;
-  if (width !== null) facts.width = { type: "number", value: width };
-  if (height !== null) facts.height = { type: "number", value: height };
-  if (width !== null && height !== null) facts.aspect_ratio = { type: "text", value: formatAspectRatio(width, height) };
-  if (duration !== null) facts.duration = { type: "number", value: duration };
-  if (frameRate !== null) facts.fps = { type: "number", value: frameRate };
+  if (video && !videoMediaTypeForPath(declared)) throw new Error(notAVideo(declared));
+  if (!video && !audioMediaTypeForPath(declared)) throw new Error(notAudio(declared));
+  const granted = await context.ensureCapability(readCapability(context, declared, wired));
+  if (!granted) throw new Error(`Permission denied to read "${declared}"`);
+  const read = await context.access.read("flow", context.flowPath, declared);
+  if (read.kind !== kind) throw new Error(`"${declared}" is no longer ${video ? "a video clip" : "an audio file"}`);
+  return { declared, read: read as Extract<FlowReadResult, { kind: Kind }> };
+}
+
+// A fact a file's header doesn't give leaves its output out, as an unwired one.
+const numberOutputs = (facts: Record<string, number | null>): Record<string, PortValue> =>
+  Object.fromEntries(
+    Object.entries(facts).flatMap(([port, value]) => (value === null ? [] : [[port, { type: "number", value }]])),
+  );
+
+const loadVideo: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+  const loaded = await timedRead("video", node, inputs, context);
+  if (!loaded) return {};
+  const { declared, read } = loaded;
+  const { width, height, duration, frameRate } = read;
   return {
-    video: { type: "video", path, ...clip },
-    name: { type: "text", value: stripExtension(fileNameOf(videoPath)) },
-    ...facts,
-    path: { type: "text", value: path },
+    video: { type: "video", ...timedMedia(context, declared, read) },
+    name: { type: "text", value: stripExtension(fileNameOf(declared)) },
+    ...numberOutputs({ width, height, duration, fps: frameRate }),
+    ...(width !== null && height !== null
+      ? { aspect_ratio: { type: "text", value: formatAspectRatio(width, height) } }
+      : {}),
+    path: outputPath(context, declared),
+  };
+};
+
+const loadAudio: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+  const loaded = await timedRead("audio", node, inputs, context);
+  if (!loaded) return {};
+  const { declared, read } = loaded;
+  return {
+    audio: { type: "audio", ...timedMedia(context, declared, read) },
+    name: { type: "text", value: stripExtension(fileNameOf(declared)) },
+    ...numberOutputs({ duration: read.duration }),
+    path: outputPath(context, declared),
   };
 };
 
@@ -1556,14 +1776,9 @@ const loadFolderImage: NodeExecutor = async (node, _inputs, context) => {
   if (!granted) throw new Error(`Permission denied to read images in "${folderPath}"`);
   const result = await context.access.read("flow", context.flowPath, imagePath);
   if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
-  const { width, height } = await context.decodeImageDimensions(result.mediaType, result.data);
-  const name = stripExtension(fileNameOf(imagePath));
+  const image = imageRead(context, imagePath, result);
   return {
-    image: { type: "image", mediaType: result.mediaType, data: result.data },
-    name: { type: "text", value: name },
-    width: { type: "number", value: width },
-    height: { type: "number", value: height },
-    aspect_ratio: { type: "text", value: formatAspectRatio(width, height) },
+    ...(await imageOutputs(context, image, stripExtension(fileNameOf(imagePath)))),
     path: outputPath(context, imagePath),
   };
 };
@@ -1609,8 +1824,11 @@ async function generationRequest(
 
   // Keyed by port id: textGeneration.ts inserts the key as the `@image_1`
   // mention right before the image, the name a prompt types.
-  const images: Record<string, { mediaType: string; data: string }> = {};
-  for (const { pin, mediaType, data } of references) images[IMAGE_REFERENCE_SLOTS.portId(pin)] = { mediaType, data };
+  const images = Object.fromEntries(
+    await Promise.all(
+      references.map(async ({ pin, image }) => [IMAGE_REFERENCE_SLOTS.portId(pin), await imageBytes(context, image)]),
+    ),
+  );
 
   const contextAddress = await wiredContext(node, inputs, context);
   return {
@@ -1685,13 +1903,10 @@ function handedOn(reply: string, inputs: Record<string, PortValue>, named: reado
   const carried = promptOf(inputs.prompt).images;
   const given = [
     ...carried.map((image, index) => ({ image, pin: index + 1 })),
-    ...wiredReferences(inputs).map(({ pin, mediaType, data }) => ({
-      image: { mediaType, data, pin },
-      pin: carried.length + pin,
-    })),
+    ...wiredReferences(inputs).map(({ pin, image }) => ({ image: { ...image, pin }, pin: carried.length + pin })),
   ];
   const pictures = named.map(({ pin, path, note, mediaType, data }) => ({
-    image: { mediaType, data, path, note },
+    image: { ...inlineMedia(mediaType, data), path, note },
     pin,
   }));
   const all = [...given, ...pictures];
@@ -1790,7 +2005,7 @@ const prompt: NodeExecutor = async (node, inputs, context, wired) => {
       }
       const result = await context.access.read("flow", context.flowPath, path);
       if (result.kind !== "image") throw new Error(`"${path}" is no longer an image`);
-      images.push({ mediaType: result.mediaType, data: result.data, path: rootPathOf(context.flowPath, path) });
+      images.push({ ...imageRead(context, path, result), path: rootPathOf(context.flowPath, path) });
     }
   }
   const folder = dirnameOf(context.flowPath);
@@ -1926,6 +2141,45 @@ const writeFolderNote: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, notePath) };
 };
 
+// Write Folder Note's write for a picture, which the host draws at full size.
+// The grant is the folder's; what happens to a name already there is the
+// node's setting, settled by the host as it writes.
+const saveImage: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+  const { path: folderPath, wired } = nodePath(node, inputs, context);
+  if (!folderPath)
+    throw new Error(wired ? "Nothing reached its folder input" : "Drag the folder to save into onto this node");
+  const { image } = inputs;
+  if (image?.type !== "image") {
+    if (!context.wiredInputs?.has("image")) throw new Error("Save Image has no image connected");
+    context.report?.(node.id, ["Nothing to save: its image input brought no image."]);
+    return {};
+  }
+  const settings = saveImageSettings(node.config);
+  if ("message" in settings) throw new Error(settings.message);
+  const typed = resolveTextInput(inputs, node, "name", context);
+  if (!typed.trim()) throw new Error("Save Image has no name for the image");
+  const name = savedImageName(typed, settings.type);
+  if (!name) throw new Error(`"${typed}" can't name an image`);
+  const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
+  const target = { root: folder.root, path: folder.path ? `${folder.path}/${name}` : name };
+  const targetPath = formatDeclaredPath(target);
+  if (settings.ifNameTaken === "overwrite") {
+    const key = entryNameKey(targetPath);
+    if (madeFrom(image).some((path) => entryNameKey(path) === key)) {
+      throw new Error(`Can't overwrite "${formatRootPath(target)}": the picture was made from it`);
+    }
+  }
+  const granted = await context.ensureCapability(writeCapability(context, folderPath, wired));
+  if (!granted) throw new Error(`Permission denied to write in "${folderPath}"`);
+  const request = { ...settings, targetPath, image: mediaGraph(image) };
+  const { path, kept } = await context.access.saveImage("flow", context.flowPath, request);
+  const saved = parseRootedPath(path);
+  const shown = basenameOf(saved.path);
+  context.report?.(node.id, [kept ? `Kept ${shown}, which was already there.` : `Saved as ${shown}.`]);
+  if (!kept) context.wrote?.(path);
+  return { path: outputPath(context, formatDeclaredPath(saved)) };
+};
+
 const addToNote: NodeExecutor = async (node, inputs, context) => {
   const { notePath, text } = await noteToWrite(node, inputs, context);
   await context.access.addToNote("flow", context.flowPath, notePath, text, affixModeOf(node));
@@ -1999,7 +2253,7 @@ const updateRow: NodeExecutor = async (node, inputs, context) => {
   const granted = await context.ensureCapability(writeCapability(context, tablePath, wired));
   if (!granted) throw new Error(`Permission denied to write "${tablePath}"`);
   const read = rowPlace(found.value);
-  const ours = read && read.table === tableAddress(context, tablePath) ? read : undefined;
+  const ours = read && read.table === addressOf(context, tablePath) ? read : undefined;
   const request = {
     match,
     values: row,
@@ -2378,7 +2632,20 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadImage,
   loadCanvas,
   loadFolderImage,
+  saveImage,
   loadVideo,
+  loadAudio,
+  volume,
+  brightnessContrast: adjustment,
+  hueSaturation: adjustment,
+  grayscale: adjustment,
+  sepia: adjustment,
+  invert: adjustment,
+  levels: adjustment,
+  curves: adjustment,
+  lut: adjustment,
+  vignette: adjustment,
+  film: adjustment,
   generateText,
   prompt,
   text: textSource,

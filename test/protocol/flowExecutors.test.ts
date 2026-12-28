@@ -10,6 +10,7 @@ import {
   spendEntry,
 } from "../../src/protocol/flowExecutors.ts";
 import { applyRunInputs } from "../../src/protocol/flowInputs.ts";
+import { fileMedia, inlineMedia } from "../../src/protocol/mediaValue.ts";
 import { MEDIA_FORMAT, type ReferenceSelection } from "../../src/protocol/resolveReferencesNode.ts";
 import { placeRow, rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -36,6 +37,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -193,7 +195,7 @@ describe("Load Canvas", () => {
       access: { ...base.access, canvasLayers: vi.fn(async () => layers), canvasPicture: picture },
     };
   };
-  const image = { type: "image" as const, mediaType: "image/png", data: "R0lG" };
+  const image = { type: "image" as const, ...inlineMedia("image/png", "R0lG") };
 
   beforeEach(() => {
     picture.mockReset();
@@ -208,7 +210,7 @@ describe("Load Canvas", () => {
       withHost({ ensureCapability }),
     );
     expect(picture).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html", [
-      { id: SUN, name: "Sun", image: { mediaType: "image/png", data: "R0lG" } },
+      { id: SUN, name: "Sun", image: inlineMedia("image/png", "R0lG") },
       { id: TITLE, name: "Title", text: "4" },
     ]);
     expect(ensureCapability.mock.calls.map(([capability]) => capability)).toEqual([
@@ -288,9 +290,9 @@ describe("the Load Video node", () => {
   it("hands the clip on by reference, with its facts, from the root", async () => {
     const outputs = await NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "shots/take.mp4" }), {}, context());
     expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "shots/take.mp4");
-    const { kind: _kind, ...facts } = CLIP;
+    const facts = { width: 1920, height: 1080, duration: 5, frameRate: 25 };
     expect(outputs).toEqual({
-      video: { type: "video", path: "/shots/take.mp4", ...facts },
+      video: { type: "video", ...fileMedia("space:shots/take.mp4", CLIP.digest, "video/mp4", facts) },
       name: { type: "text", value: "take" },
       width: { type: "number", value: 1920 },
       height: { type: "number", value: 1080 },
@@ -309,7 +311,8 @@ describe("the Load Video node", () => {
       context({ ensureCapability }),
     );
     expect(ensureCapability.mock.calls[0][0]).toEqual({ type: "readFile", path: "lib:footage/take.mov" });
-    expect(outputs.video).toMatchObject({ type: "video", path: "lib:footage/take.mov" });
+    expect(outputs.video).toMatchObject({ type: "video", files: [{ path: "lib:footage/take.mov", id: CLIP.digest }] });
+    expect(outputs.path).toEqual({ type: "text", value: "lib:footage/take.mov" });
   });
 
   it("takes a wired path in place of the stored one, asking for that file", async () => {
@@ -332,7 +335,10 @@ describe("the Load Video node", () => {
     requestFlowRead.mockResolvedValue({ ...CLIP, width: null, height: null, duration: null, frameRate: null });
     const outputs = await NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "shots/take.mp4" }), {}, context());
     expect(Object.keys(outputs).sort()).toEqual(["name", "path", "video"]);
-    expect(outputs.video).toMatchObject({ width: null, duration: null });
+    expect(outputs.video).toEqual({
+      type: "video",
+      ...fileMedia("space:shots/take.mp4", CLIP.digest, "video/mp4"),
+    });
   });
 
   it("fails a path that isn't a clip before anything is asked", async () => {
@@ -802,6 +808,7 @@ describe("Load Random Row's pick", () => {
     expect(await picked({ lastRow })).toEqual({ type: "text", value: "One" });
     expect(await picked({ lastRow, regenerating: "image-2" })).toEqual({ type: "text", value: "Two" });
     expect(await picked({ lastRow, refreshing: true })).toEqual({ type: "text", value: "Two" });
+    expect(await picked({ lastRow, saving: true })).toEqual({ type: "text", value: "Two" });
   });
 
   it("keeps a picked row's table index when weighting skips earlier rows", async () => {
@@ -1578,7 +1585,7 @@ describe("Load Table and Chart", () => {
       // A file that is a variant by itself has no note to name or write out.
       if (media.type !== "object" || prompt.type !== "prompt") throw new Error("Expected media");
       expect((media.value as unknown[])[5]).toMatchObject({ name: "Lina", note: "/Lina/Autumn.png", caption: "" });
-      expect(prompt.images[5]).toEqual({ path: "/Lina/Autumn.png", data: expect.any(String), mediaType: "image/png" });
+      expect(prompt.images[5]).toEqual({ ...inlineMedia("image/png", PNG_BASE64), path: "/Lina/Autumn.png" });
       expect((await run("{{notes}}")).prompt).toMatchObject({ text: expect.not.stringContaining("Autumn") });
     });
 
@@ -2090,7 +2097,105 @@ describe("Load Image's Optional switch", () => {
   it("still gives an image that is picked", async () => {
     const pickedImages = new Map([["loadImage-1", { mediaType: "image/png", data: PNG_BASE64, name: "a.png" }]]);
     const outputs = await NODE_EXECUTORS.loadImage(imageNode({ optional: "true" }), {}, context({ pickedImages }));
-    expect(outputs.image).toEqual({ type: "image", mediaType: "image/png", data: PNG_BASE64 });
+    expect(outputs.image).toEqual({ type: "image", ...inlineMedia("image/png", PNG_BASE64), width: 2, height: 2 });
+  });
+});
+
+// An image file travels by its address and digest, and only what takes no
+// reference has the host read its bytes.
+describe("an image file in a run", () => {
+  const digest = "d".repeat(64);
+  const flowPath = "film/picture.flow.html";
+  const found = { kind: "image", mediaType: "image/png", digest, size: 900, width: 40, height: 30 };
+  const door = fileMedia("space:film/art/door.png", digest, "image/png");
+  const node = (type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
+    id: `${type}-1`,
+    type,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const text = (value: string): PortValue => ({ type: "text", value });
+
+  beforeEach(() => requestFlowRead.mockResolvedValue(found));
+
+  it("is its address from the root, its digest, and the size the host read, with nothing decoded", async () => {
+    const decodeImageDimensions = vi.fn();
+    const host = context({ flowPath, decodeImageDimensions });
+    const outputs = await NODE_EXECUTORS.loadImage(node("loadImage", { imagePath: "art/door.png" }), {}, host);
+    expect(outputs).toEqual({
+      image: { type: "image", ...door, width: 40, height: 30 },
+      name: text("door"),
+      width: { type: "number", value: 40 },
+      height: { type: "number", value: 30 },
+      aspect_ratio: text("4:3"),
+      path: text("/film/art/door.png"),
+    });
+    const picked = node("loadFolderImage", { folderPath: "art/", imagePath: "art/door.png" });
+    expect((await NODE_EXECUTORS.loadFolderImage(picked, {}, host)).image).toEqual(outputs.image);
+    // A stored path escapes a `#`, and an address is the name itself.
+    const escaped = node("loadImage", { imagePath: "lib:stills/a%20%231.png" });
+    const { image: library } = await NODE_EXECUTORS.loadImage(escaped, {}, host);
+    expect(library).toMatchObject({ files: [{ path: "lib:stills/a #1.png", id: digest }] });
+    expect(decodeImageDimensions).not.toHaveBeenCalled();
+  });
+
+  it("fails where the host couldn't read its size, as an image it can't decode does", async () => {
+    requestFlowRead.mockResolvedValue({ ...found, width: null, height: null });
+    const outputs = NODE_EXECUTORS.loadImage(node("loadImage", { imagePath: "art/door.png" }), {}, context());
+    await expect(outputs).rejects.toThrow("Could not read the image's dimensions");
+  });
+
+  it("goes in a Prompt with its path, and on to a generation, read by neither", async () => {
+    const generateImage = vi.fn(async (..._args: unknown[]) => {
+      throw new Error("sent");
+    });
+    const image = vi.fn();
+    const access = { ...context().access, read: requestFlowRead, image, generateImage };
+    const host = context({ flowPath, access });
+    const held = node("prompt", { text: "@image_1 at dusk", imagePaths: ["art/door.png"] });
+    const { prompt } = await NODE_EXECUTORS.prompt(held, {}, host, new Set(["prompt"]));
+    const carried = { ...door, width: 40, height: 30, path: "/film/art/door.png" };
+    expect(prompt).toEqual({ type: "prompt", text: "@image_1 at dusk", images: [carried] });
+    const still: PortValue = { type: "image", ...door, width: 40, height: 30 };
+    await expect(
+      NODE_EXECUTORS.generateImage(
+        node("generateImage", { outputFolderPath: "out" }),
+        { prompt, image_2: still },
+        host,
+      ),
+    ).rejects.toThrow("sent");
+    expect(generateImage.mock.calls[0][2]).toMatchObject({
+      references: [
+        { pin: 1, image: door },
+        { pin: 3, image: door },
+      ],
+    });
+    expect(image).not.toHaveBeenCalled();
+  });
+
+  it("has the host read its bytes for a text model, which takes no reference", async () => {
+    const generate = vi.fn(async (..._args: unknown[]) => ({ reply: "A door.", model: "m" }));
+    const image = vi.fn(async () => ({ mediaType: "image/png", data: PNG_BASE64 }));
+    const access = { ...context().access, image, generate };
+    const inputs = { prompt: text("What is it?"), image_1: { type: "image" as const, ...door, width: 40, height: 30 } };
+    const outputs = await NODE_EXECUTORS.generateText(node("generateText"), inputs, context({ flowPath, access }));
+    expect(image).toHaveBeenCalledExactlyOnceWith("flow", flowPath, door);
+    expect(generate.mock.calls[0][2]).toMatchObject({
+      images: { image_1: { mediaType: "image/png", data: PNG_BASE64 } },
+    });
+    expect(outputs.prompt).toEqual({ type: "prompt", text: "A door.", images: [{ ...door, pin: 1 }] });
+    await expect(NODE_EXECUTORS.generateText(node("generateText"), inputs, context({ flowPath }))).rejects.toThrow(
+      "This host can't read an image passed by reference",
+    );
+  });
+
+  it("hashes an image picked from the computer once, however often it is asked for", async () => {
+    const pickedImages = new Map([["loadImage-1", { mediaType: "image/png", data: PNG_BASE64, name: "a.png" }]]);
+    const load = () =>
+      NODE_EXECUTORS.loadImage(node("loadImage"), {}, context({ pickedImages: new Map(pickedImages) }));
+    const [first, second] = [(await load()).image, (await load()).image];
+    if (first?.type !== "image" || second?.type !== "image") throw new Error("no image");
+    expect(second.parts).toBe(first.parts);
   });
 });
 
@@ -2167,6 +2272,7 @@ describe("Write Note", () => {
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -2194,6 +2300,7 @@ describe("Write Note", () => {
       generateOptions: vi.fn(),
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
+      saveImage: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
       matchDocuments: vi.fn(),
@@ -2236,6 +2343,7 @@ describe("Write Folder Note", () => {
     generateOptions: vi.fn(),
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
+    saveImage: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
     matchDocuments: vi.fn(),
@@ -2516,6 +2624,7 @@ describe("Add Row", () => {
     generateOptions: vi.fn(),
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
+    saveImage: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
     matchDocuments: vi.fn(),
@@ -2626,6 +2735,7 @@ describe("Update Row", () => {
     generateOptions: vi.fn(),
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
+    saveImage: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
     matchDocuments: vi.fn(),
@@ -2755,7 +2865,7 @@ describe("the Generate Image node", () => {
       imageNode({ model: "higgsfield/soul_2", aspect_ratio: "16:10", resolution: "2k", seed: "7", prefix: "typed" }),
       {
         ...prompt,
-        image_2: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
+        image_2: { type: "image", ...inlineMedia("image/png", PNG_BASE64) },
         prefix: { type: "text", value: " shot-12 " },
       },
       context({
@@ -2769,6 +2879,7 @@ describe("the Generate Image node", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage,
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -2788,7 +2899,7 @@ describe("the Generate Image node", () => {
         node: "gen-1",
         folder: "art",
         prompt: "a lighthouse",
-        references: [{ pin: 2, mediaType: "image/png", data: PNG_BASE64 }],
+        references: [{ pin: 2, image: inlineMedia("image/png", PNG_BASE64) }],
         model: "higgsfield/soul_2",
         aspectRatio: "16:10",
         resolution: "2k",
@@ -2801,7 +2912,8 @@ describe("the Generate Image node", () => {
       undefined,
     );
     expect(outputs).toEqual({
-      image: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
+      // What it was made from is known, so a save never lands on it.
+      image: { type: "image", ...inlineMedia("image/png", PNG_BASE64, { from: [`space:${answer.path}`] }) },
       path: { type: "text", value: `/${answer.path}` },
       file_name: { type: "text", value: "shot-12-0123456789ab" },
       // What the call used and got, the seed as the host sends it for the take.
@@ -2864,6 +2976,7 @@ describe("the Generate Image node", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage,
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -2877,8 +2990,8 @@ describe("the Generate Image node", () => {
 
   it("sends the prompt as typed, with each reference's pin, for the host to spell", async () => {
     const generateImage = vi.fn(async () => answer);
-    const face = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
-    const outfit = { type: "image" as const, mediaType: "image/jpeg", data: PNG_BASE64 };
+    const face = { type: "image" as const, ...inlineMedia("image/png", PNG_BASE64) };
+    const outfit = { type: "image" as const, ...inlineMedia("image/jpeg", PNG_BASE64) };
     await NODE_EXECUTORS.generateImage(
       imageNode(),
       {
@@ -2897,6 +3010,7 @@ describe("the Generate Image node", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage,
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -2910,8 +3024,8 @@ describe("the Generate Image node", () => {
       expect.objectContaining({
         prompt: "The face from @image_2 on the outfit from @image_14, not @image_31.",
         references: [
-          { pin: 2, mediaType: "image/png", data: PNG_BASE64 },
-          { pin: 14, mediaType: "image/jpeg", data: PNG_BASE64 },
+          { pin: 2, image: inlineMedia("image/png", PNG_BASE64) },
+          { pin: 14, image: inlineMedia("image/jpeg", PNG_BASE64) },
         ],
       }),
       undefined,
@@ -2925,7 +3039,7 @@ describe("the Generate Image node", () => {
         imageNode(),
         {
           prompt: { type: "text", value: "Light it like @image_3" },
-          image_1: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
+          image_1: { type: "image", ...inlineMedia("image/png", PNG_BASE64) },
         },
         context({ ensureCapability }),
       ),
@@ -2936,8 +3050,8 @@ describe("the Generate Image node", () => {
   // A prompt bringing one image names image_2's as @image_3.
   it("sends its pins' images after a prompt's own, counted on from them", async () => {
     const generateImage = vi.fn(async () => answer);
-    const keeper = { mediaType: "image/png", data: PNG_BASE64 };
-    const picture = { type: "image" as const, mediaType: "image/jpeg", data: PNG_BASE64 };
+    const keeper = inlineMedia("image/png", PNG_BASE64);
+    const picture = { type: "image" as const, ...inlineMedia("image/jpeg", PNG_BASE64) };
     await NODE_EXECUTORS.generateImage(
       imageNode(),
       { prompt: { type: "prompt", text: "@image_1 by @image_3", images: [keeper] }, image_2: picture },
@@ -2949,8 +3063,8 @@ describe("the Generate Image node", () => {
       expect.objectContaining({
         prompt: "@image_1 by @image_3",
         references: [
-          { pin: 1, ...keeper },
-          { pin: 3, mediaType: "image/jpeg", data: PNG_BASE64 },
+          { pin: 1, image: keeper },
+          { pin: 3, image: inlineMedia("image/jpeg", PNG_BASE64) },
         ],
       }),
       undefined,
@@ -2959,11 +3073,11 @@ describe("the Generate Image node", () => {
 
   it("refuses a mention of an empty pin past a prompt's images, and too many images, before asking for the grant", async () => {
     const ensureCapability = vi.fn(async () => true);
-    const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+    const picture = { type: "image" as const, ...inlineMedia("image/png", PNG_BASE64) };
     const carried = {
       type: "prompt" as const,
       text: "@image_2 at dusk",
-      images: [{ mediaType: "image/png", data: PNG_BASE64 }],
+      images: [inlineMedia("image/png", PNG_BASE64)],
     };
     const run = (inputs: Record<string, PortValue>) =>
       NODE_EXECUTORS.generateImage(imageNode(), inputs, context({ ensureCapability }));
@@ -2993,6 +3107,7 @@ describe("the Generate Image node", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage,
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -3077,8 +3192,8 @@ describe("the Prompt node's images", () => {
       type: "prompt",
       text: "@image_1 climbs @image_2",
       images: [
-        { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" },
-        { mediaType: "image/jpeg", data: PNG_BASE64, path: "lib:stills/tower.jpg" },
+        { ...inlineMedia("image/png", PNG_BASE64), path: "/art/keeper.png" },
+        { ...inlineMedia("image/jpeg", PNG_BASE64), path: "lib:stills/tower.jpg" },
       ],
     });
   });
@@ -3117,9 +3232,9 @@ describe("the Prompt node's images", () => {
   });
 
   describe("with text and a prompt wired in", () => {
-    const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
+    const keeper = { ...inlineMedia("image/png", PNG_BASE64), path: "/art/keeper.png" };
     // An image a Generate Text was given on a pin: read from no file.
-    const still = { mediaType: "image/png", data: PNG_BASE64, pin: 1 };
+    const still = { ...inlineMedia("image/png", PNG_BASE64), pin: 1 };
     const brought = { type: "prompt" as const, text: "@image_1 waits by @image_2", images: [keeper, still] };
     const access = () => ({ ...context().access, read: reading() });
 
@@ -3145,7 +3260,7 @@ describe("the Prompt node's images", () => {
       expect(outputs.prompt).toEqual({
         type: "prompt",
         text: "@image_1 waits by @image_2",
-        images: [keeper, still, { mediaType: "image/jpeg", data: PNG_BASE64, path: "lib:stills/tower.jpg" }],
+        images: [keeper, still, { ...inlineMedia("image/jpeg", PNG_BASE64), path: "lib:stills/tower.jpg" }],
       });
       expect(outputs.text).toEqual({ type: "text", value: "![keeper](/art/keeper.png) waits by @image_2" });
     });
@@ -3182,7 +3297,7 @@ describe("the Prompt node's images", () => {
 
 describe("the Generate Text node's images", () => {
   const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
-  const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+  const picture = { type: "image" as const, ...inlineMedia("image/png", PNG_BASE64) };
 
   it("sends each wired image under its pin's id, past the fifth too", async () => {
     const generate = vi.fn(async () => ({ reply: "Similar.", model: "m" }));
@@ -3200,6 +3315,7 @@ describe("the Generate Text node's images", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage: vi.fn(),
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -3235,7 +3351,8 @@ describe("the Generate Text node's images", () => {
 
   it("sends a prompt's own images under the first pins' ids", async () => {
     const generate = vi.fn(async () => ({ reply: "Alike.", model: "m" }));
-    const image = { mediaType: "image/png", data: PNG_BASE64 };
+    const image = inlineMedia("image/png", PNG_BASE64);
+    const sent = { mediaType: "image/png", data: PNG_BASE64 };
     await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "prompt", text: "Compare @image_1 with @image_2", images: [image, image] } },
@@ -3250,6 +3367,7 @@ describe("the Generate Text node's images", () => {
           generateOptions: vi.fn(),
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
+          saveImage: vi.fn(),
           generateImage: vi.fn(),
           classRows: vi.fn(),
           matchDocuments: vi.fn(),
@@ -3262,7 +3380,7 @@ describe("the Generate Text node's images", () => {
       "picture.flow.html",
       expect.objectContaining({
         instruction: "Compare @image_1 with @image_2",
-        images: { image_1: image, image_2: image },
+        images: { image_1: sent, image_2: sent },
       }),
       undefined,
     );
@@ -3341,7 +3459,7 @@ describe("what Generate Text hands on by prompt", () => {
     read: requestFlowRead,
     generate: vi.fn(async () => ({ reply, model: "m" })),
   });
-  const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
+  const keeper = { ...inlineMedia("image/png", PNG_BASE64), path: "/art/keeper.png" };
 
   // The user wired them in, so they go on whether the reply names them or not.
   it("hands its reply on with every image its prompt brought, named as it named them", async () => {
@@ -3359,7 +3477,7 @@ describe("what Generate Text hands on by prompt", () => {
   });
 
   it("hands its pins' images on in pin order, each mention of one renumbered to match, keeping its pin", async () => {
-    const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+    const picture = { type: "image" as const, ...inlineMedia("image/png", PNG_BASE64) };
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "text", value: "Compare them" }, image_2: picture, image_12: picture },
@@ -3369,15 +3487,15 @@ describe("what Generate Text hands on by prompt", () => {
       type: "prompt",
       text: "@image_2 is darker than @image_1",
       images: [
-        { mediaType: "image/png", data: PNG_BASE64, pin: 2 },
-        { mediaType: "image/png", data: PNG_BASE64, pin: 12 },
+        { ...inlineMedia("image/png", PNG_BASE64), pin: 2 },
+        { ...inlineMedia("image/png", PNG_BASE64), pin: 12 },
       ],
     });
     expect(outputs.text).toEqual({ type: "text", value: "@image_12 is darker than @image_2" });
   });
 
   it("hands a prompt's images on first, then its pins', each mention renumbered to match", async () => {
-    const picture = { type: "image" as const, mediaType: "image/jpeg", data: PNG_BASE64 };
+    const picture = { type: "image" as const, ...inlineMedia("image/jpeg", PNG_BASE64) };
     const generate = vi.fn(async () => ({ reply: "@image_3 stands beside @image_1", model: "m" }));
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
@@ -3398,7 +3516,7 @@ describe("what Generate Text hands on by prompt", () => {
     expect(outputs.prompt).toEqual({
       type: "prompt",
       text: "@image_2 stands beside @image_1",
-      images: [keeper, { mediaType: "image/jpeg", data: PNG_BASE64, pin: 2 }],
+      images: [keeper, { ...inlineMedia("image/jpeg", PNG_BASE64), pin: 2 }],
     });
   });
 
@@ -3420,7 +3538,7 @@ describe("what Generate Text hands on by prompt", () => {
       textNode,
       {
         prompt: { type: "text", value: "Write the shot" },
-        image_1: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
+        image_1: { type: "image", ...inlineMedia("image/png", PNG_BASE64) },
       },
       context({ access }),
     );
@@ -3428,8 +3546,8 @@ describe("what Generate Text hands on by prompt", () => {
       type: "prompt",
       text: "@image_2 waits as @image_1 climbs",
       images: [
-        { mediaType: "image/png", data: PNG_BASE64, pin: 1 },
-        { mediaType: "image/png", data: "LINA", path: "/story/world/Lina.png", note: "/story/world/Lina.md" },
+        { ...inlineMedia("image/png", PNG_BASE64), pin: 1 },
+        { ...inlineMedia("image/png", "LINA"), path: "/story/world/Lina.png", note: "/story/world/Lina.md" },
       ],
     });
   });
@@ -3458,6 +3576,7 @@ describe("a text generation as it settles", () => {
     generateOptions: vi.fn(),
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
+    saveImage: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
     matchDocuments: vi.fn(),
@@ -3516,7 +3635,7 @@ describe("the Generate Video node", () => {
     config: { outputFolderPath: "clips", ...config },
   });
   const prompt = { prompt: { type: "text" as const, value: "steam rises from the cup" } };
-  const frame = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+  const frame = { type: "image" as const, ...inlineMedia("image/png", PNG_BASE64) };
   const answer = {
     path: "clips/shot-12-0123456789ab.mp4",
     model: "higgsfield/seedance1_5",
@@ -3536,6 +3655,7 @@ describe("the Generate Video node", () => {
     generateOptions: vi.fn(),
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
+    saveImage: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
     matchDocuments: vi.fn(),
@@ -3555,7 +3675,7 @@ describe("the Generate Video node", () => {
         duration: "4",
         prefix: "shot-12",
       }),
-      { ...prompt, start_frame: frame, end_frame: { ...frame, mediaType: "image/jpeg" } },
+      { ...prompt, start_frame: frame, end_frame: { type: "image", ...inlineMedia("image/jpeg", PNG_BASE64) } },
       context({ access: access(generateVideo), ensureCapability, report, spent }),
     );
 
@@ -3567,8 +3687,8 @@ describe("the Generate Video node", () => {
         node: "clip-1",
         folder: "clips",
         prompt: "steam rises from the cup",
-        startFrame: { mediaType: "image/png", data: PNG_BASE64 },
-        endFrame: { mediaType: "image/jpeg", data: PNG_BASE64 },
+        startFrame: inlineMedia("image/png", PNG_BASE64),
+        endFrame: inlineMedia("image/jpeg", PNG_BASE64),
         model: "higgsfield/seedance1_5",
         aspectRatio: "21:9",
         resolution: "1080p",
@@ -3623,8 +3743,8 @@ describe("the Generate Video node", () => {
       expect.objectContaining({
         prompt: "@image_3 walks past @image_1",
         references: [
-          { pin: 1, mediaType: "image/png", data: PNG_BASE64 },
-          { pin: 3, mediaType: "image/png", data: PNG_BASE64 },
+          { pin: 1, image: inlineMedia("image/png", PNG_BASE64) },
+          { pin: 3, image: inlineMedia("image/png", PNG_BASE64) },
         ],
       }),
       undefined,
@@ -3646,13 +3766,13 @@ describe("the Generate Video node", () => {
 
   it("sends a prompt's images as references, and refuses them beside a frame", async () => {
     const generateVideo = vi.fn(async () => answer);
-    const image = { mediaType: "image/png", data: PNG_BASE64 };
+    const image = inlineMedia("image/png", PNG_BASE64);
     const carried = { type: "prompt" as const, text: "@image_1 walks in", images: [image] };
     await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried }, context({ access: access(generateVideo) }));
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
       "picture.flow.html",
-      expect.objectContaining({ prompt: "@image_1 walks in", references: [{ pin: 1, ...image }] }),
+      expect.objectContaining({ prompt: "@image_1 walks in", references: [{ pin: 1, image }] }),
       undefined,
     );
     await expect(
@@ -3683,17 +3803,9 @@ describe("the Generate Video node", () => {
       type: "text",
       value: "[voice #1](lib:studio/voice%20%231.mp3) with [turn](/world/turn.mp4) then @video_2",
     });
-    const second: PortValue = {
-      type: "video",
-      path: "/clips/end.mp4",
-      mediaType: "video/mp4",
-      digest: "c".repeat(64),
-      width: 120,
-      height: 90,
-      frameRate: 24,
-      variableFrameRate: false,
-      duration: 5,
-    };
+    const end = "c".repeat(64);
+    const facts = { width: 120, height: 90, frameRate: 24, duration: 5 };
+    const second: PortValue = { type: "video", ...fileMedia("space:clips/end.mp4", end, "video/mp4", facts) };
     await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: passthrough.prompt, video_1: second }, ctx);
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
@@ -3702,7 +3814,7 @@ describe("the Generate Video node", () => {
         prompt: carried.text,
         videoReferences: [
           { pin: 1, path: video.path, digest: video.digest },
-          { pin: 2, path: second.path, digest: second.digest },
+          { pin: 2, path: "/clips/end.mp4", digest: end },
         ],
         audioReferences: [{ pin: 1, path: "lib:studio/voice%20%231.mp3", digest: audio.digest }],
       }),

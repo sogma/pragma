@@ -69,6 +69,8 @@ export interface ImageProcessor extends CanvasRenderer {
   flatten(stack: PictureStack, asked?: Asked): Promise<Picture<"image/png">>;
   /** Validate the pixels before a desktop import and measure them as displayed. */
   inspectImage?(picture: Picture | VectorPicture): Promise<{ width: number; height: number }>;
+  /** The picture's size as displayed, from its header alone. */
+  measure?(picture: Picture): Promise<{ width: number; height: number }>;
   /** The part of the picture in `box`, at full resolution, its orientation
    * applied. */
   crop(picture: Picture, box: RegionBox): Promise<InlinePicture>;
@@ -118,6 +120,15 @@ export async function inlinePicture(picture: Picture): Promise<InlinePicture> {
   } catch (error) {
     throw new Error(`Couldn't convert this AVIF image to WebP: ${error instanceof Error ? error.message : error}`);
   }
+}
+
+/** A picture's size as it shows, its orientation applied, or as its header
+ * stores it where no image library loads. Undefined when neither can read it. */
+export async function shownSize(picture: Picture): Promise<{ width: number; height: number } | undefined> {
+  const measured = await imageProcessor()
+    .measure?.(picture)
+    .catch(() => undefined);
+  return measured ?? readImageDimensions(bytesReader(picture.data)).catch(() => undefined);
 }
 
 // The most of a picture any model reads: past this a model shrinks the

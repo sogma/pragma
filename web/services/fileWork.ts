@@ -25,7 +25,7 @@ export interface Work {
 export interface FileWork {
   /** The file at `worker` runs, refreshes or is filled, shown on the file at
    * `path`: the same one, unless a Flow runs on a document. */
-  start(verb: "Running" | "Updating" | "Filling", worker: string, path?: string): Work;
+  start(verb: "Running" | "Updating" | "Saving" | "Filling", worker: string, path?: string): Work;
   subscribe(listener: (work: WorkByPath) => void): () => void;
 }
 

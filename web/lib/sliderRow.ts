@@ -16,6 +16,8 @@ export interface SliderRowOptions {
   max: number;
   /** The value a double click on the slider returns to. */
   reset: number;
+  /** What a value moves by, 1 by default: 0.1 keeps one decimal. */
+  step?: number;
   /** Written after the number: "%" by default, "°", or "" for none. */
   unit?: string;
   /** Colors the track in place of the accent's fill. */
@@ -38,25 +40,27 @@ export interface SliderRow {
 }
 
 export function createSliderRow(options: SliderRowOptions): SliderRow {
-  const { label, min, max, reset, unit = "%", track } = options;
+  const { label, min, max, reset, step = 1, unit = "%", track } = options;
+  const decimals = String(step).split(".")[1]?.length ?? 0;
+  const round = (value: number) => Number((Math.round(value / step) * step).toFixed(decimals));
   // Below zero with a minus sign, which typing takes as a hyphen does.
   const valueText = (value: number) => {
-    const shown = Math.round(value);
+    const shown = round(value);
     return `${shown < 0 ? `\u2212${-shown}` : shown}${unit}`;
   };
-  const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
+  const clamp = (value: number) => Math.min(max, Math.max(min, round(value)));
   let value = reset;
   // Text typed since the value was last shown, until it is applied.
   let typed = false;
 
   const element = el("div", "slider-row");
-  const widest = Math.max(...[min, max].map((end) => valueText(end).length));
+  const widest = Math.max(...[min, max].map((end) => valueText(end).length)) + (decimals && decimals + 1);
   element.style.setProperty("--slider-row-chars", String(widest));
   const name = el("span", "slider-row-label", label);
   name.setAttribute("aria-hidden", "true");
   const input = el("input", "form-input quiet slider-row-value");
   input.type = "text";
-  input.inputMode = "numeric";
+  input.inputMode = decimals ? "decimal" : "numeric";
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("aria-label", label);
@@ -64,7 +68,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   slider.type = "range";
   slider.min = String(min);
   slider.max = String(max);
-  slider.step = "1";
+  slider.step = String(step);
   slider.setAttribute("aria-label", label);
   if (track) slider.dataset.track = track;
   element.append(name, input, slider);
@@ -113,7 +117,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
       input.select();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      const by = (event.shiftKey ? 10 : 1) * (event.key === "ArrowUp" ? 1 : -1);
+      const by = step * (event.shiftKey ? 10 : 1) * (event.key === "ArrowUp" ? 1 : -1);
       apply(clamp(((typed ? typedValue() : undefined) ?? value) + by));
       input.select();
     }

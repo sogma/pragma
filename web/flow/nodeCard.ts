@@ -8,10 +8,11 @@ import { Decoration, type DecorationSet, EditorView, placeholder, ViewPlugin, ty
 import type { HandleType as XYHandleType } from "@xyflow/system";
 import { minimalSetup } from "codemirror";
 import { ADD_ROW_NODE_TYPE, addRowColumns } from "../../src/protocol/addRowNode.ts";
+import { isAdjustmentNode } from "../../src/protocol/adjustmentNodes.ts";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
-import { type PortValue, type PromptValue, promptOf } from "../../src/protocol/flowExecutors.ts";
+import { isMediaValue, type PortValue, type PromptValue, promptOf } from "../../src/protocol/flowExecutors.ts";
 import {
   affixModeOf,
   blankAsDefault,
@@ -66,12 +67,15 @@ import {
 } from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
+import { MEDIA_PORT } from "../../src/protocol/mediaPins.ts";
+import type { Media } from "../../src/protocol/mediaValue.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import {
   REFERENCE_TEMPLATE,
   RESOLVE_REFERENCES_NODE_TYPE,
   SECTION_PLACEHOLDER,
 } from "../../src/protocol/resolveReferencesNode.ts";
+import { SAVE_IMAGE_NODE_TYPE } from "../../src/protocol/savedMedia.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import {
   type AppletManifest,
@@ -89,6 +93,7 @@ import {
 import { UPDATE_ROW_NODE_TYPE, updateRowColumns } from "../../src/protocol/updateRowNode.ts";
 import type { WiredInputs } from "../../src/protocol/videoModes.ts";
 import { offeredResolutions, sentResolution } from "../../src/protocol/videoResolution.ts";
+import { VOLUME_NODE_TYPE } from "../../src/protocol/volume.ts";
 import { TABLE_SHAPE_KEYS, tableShapeOf, WRITE_TABLE_NODE_TYPE } from "../../src/protocol/writeTableNode.ts";
 import { type ChartView, createChartView } from "../chart/chartView.ts";
 import type {
@@ -108,9 +113,11 @@ import { checkSpelling } from "../lib/spellcheck.ts";
 import { createWrappingField } from "../lib/wrappingField.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { spellcheck } from "../services/settings.ts";
-import { type AppletFrame, createAppletFrame, runInputs } from "./appletFrame.ts";
+import { createAdjustmentCard } from "./adjustmentCard.ts";
+import { type AppletFrame, type AppletFrameDeps, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { placeExposedNode } from "./appMode.ts";
 import { createButtonEditor } from "./buttonEditor.ts";
+import { createPictureBox, type MediaCard, type PictureBox } from "./cardMedia.ts";
 import {
   appendSelectOptions,
   applyNodeColor,
@@ -164,6 +171,7 @@ import { createPromptSection, type PromptSection } from "./promptSection.ts";
 import { createReceivedPrompt, type ReceivedPrompt } from "./receivedPrompt.ts";
 import { createReferenceCard } from "./resolveReferencesCard.ts";
 import { textDrop } from "./textDrop.ts";
+import { createVolumeCard } from "./volumeCard.ts";
 
 // An Applet brings its own interface, which needs the room.
 const APPLET_NODE_WIDTH = 720;
@@ -193,6 +201,7 @@ const BOX_OUTPUTS: Record<string, string> = {
   loadCanvas: "path",
   loadFolderImage: "path",
   loadVideo: "path",
+  loadAudio: "path",
   generateImage: "folder",
   generateVideo: "folder",
 };
@@ -243,6 +252,10 @@ export interface AddPin {
 const FRAME_LABELS: Record<FrameKind, string> = { start: "Start frame", end: "End frame" };
 
 const WRITE_FOLDER_HINT = "Drag the folder to write into here";
+const SAVE_FOLDER_HINT = "Drag the folder to save into here";
+
+// The pin a Save Image takes its picture at.
+const SAVED_PORT = "image";
 
 // The longest a pin's value shows on hover: a long text is cut short.
 const PIN_VALUE_MAX = 50;
@@ -387,8 +400,8 @@ export interface NodeCardDeps {
   modelFields: ModelFields;
   // The menu a select widget's picker opens.
   contextMenu: ContextMenuService;
-  // A Generate node's Generate or a Button's Run, or the Stop of the run it
-  // started.
+  // A Generate node's Generate, a Button's Run or a Save Image's Save, or the
+  // Stop of what it started.
   generate(nodeId: string): void;
   zoom(): number;
   // A left-drag from a pin starts drawing a connection in the graph.
@@ -417,6 +430,8 @@ export interface NodeCardDeps {
     imports: readonly AppletImportSource[],
     state: unknown,
   ): string;
+  // The values wired into an Applet, each image as its bytes.
+  wholeInputs: AppletFrameDeps["wholeInputs"];
   // Rebuilds a node's card, as when its ports change.
   remount(nodeId: string): void;
   // A file the node names that its card found gone, in the run's words, or
@@ -468,7 +483,9 @@ export interface NodeCards {
   // now says, and measures the card again.
   syncUnusedPins(nodeId: string): void;
   // Before a run: every result box hidden, every result textbox emptied.
-  // Every node's run state, or only these nodes'.
+  // Every node's run state, or only these nodes'. An adjustment and a Save
+  // Image keep their picture until the run gives another, so the card keeps
+  // its height.
   clearRunState(only?: readonly string[]): void;
   // Each result textbox from its one output, each chart from its rows, each
   // error box from its node's failure. Every node's, or only these nodes'.
@@ -477,13 +494,17 @@ export interface NodeCards {
   // Resolve References' preview waits for a run: a refresh would read every
   // picture it attaches again on each edit.
   refreshes(nodeId: string): boolean;
-  // Whether the card's Prompt section is open, so a refresh works out what
-  // feeds the node. Never a reason to run the node itself.
-  showsPrompt(nodeId: string): boolean;
-  // A Generate card's Prompt section, from the outputs of the nodes wired
-  // into it, or none while they have given no prompt. A run's results go to
-  // it as they go to the card, and stay while the next run starts.
-  showPrompt(nodeId: string, outputs: NodeRunOutcome["outputs"] | undefined): void;
+  // Whether the card shows what its node's wires bring, an open Prompt
+  // section or a Save Image's picture, so a refresh works out what feeds the
+  // node. Never a reason to run the node itself.
+  showsBrought(nodeId: string): boolean;
+  // That section or picture, from the outputs of the nodes wired into it, or
+  // none while they have given nothing. A run's results go to it as they go to
+  // the card, and stay while the next run starts.
+  showBrought(nodeId: string, outputs: NodeRunOutcome["outputs"] | undefined): void;
+  // The pictures these outputs bring to the cards named, for cards that
+  // neither a run nor a refresh reaches.
+  handOn(outputs: NodeRunOutcome["outputs"], to: readonly string[]): void;
   // The Applets among these nodes, each handed what a refresh now brings to
   // its inputs, or nothing where no wire brings any. A run's inputs reach
   // them with its results.
@@ -498,7 +519,7 @@ export interface NodeCards {
   // drawn, the two marks of one graph; the cards whose foot changed are handed
   // back to be measured again, as a zone's frame goes by a card's height.
   showProblems(): string[];
-  // A node's Generate reads Stop while the run it started goes.
+  // A card's own button reads Stop while what it started goes.
   showGenerating(nodeId: string, going: boolean): void;
   // The "+" a handle id names on a card, for a wire dropped on it.
   addPin(nodeId: string, handleId: string | null): AddPin | undefined;
@@ -557,6 +578,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const outputPreviews = new Map<string, (outputs: Record<string, PortValue | undefined> | undefined) => void>();
   // The Load Canvas cards, whose picture a refresh draws again.
   const canvasCards = new Set<string>();
+  // The cards of the nodes that change media.
+  const mediaCards = new Map<string, MediaCard>();
+  // Each Save Image's picture.
+  const saveBoxes = new Map<string, PictureBox>();
   const appletFrames = new Map<string, AppletFrame>();
   // Prompt's and Note's editors, each ended with its card, which also ends
   // its hold on the Spellcheck setting.
@@ -601,6 +626,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const missingPinEls = new Map<string, HTMLElement>();
   // A field's row, and whether the field holds what a new node starts with.
   const fieldDefaults = new WeakMap<HTMLElement, () => boolean>();
+  // Per node, what shows or hides each field it reads only with some of its
+  // other settings.
+  const fieldSyncers = new Map<string, (() => void)[]>();
   // Per node, what marks its card's unused pins again; `measure` lets one
   // that changed what shows tell the view.
   const unusedSyncers = new Map<string, (measure: boolean) => void>();
@@ -725,6 +753,87 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
     for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
     for (const id of receivedPrompts.keys()) if (included(id)) showReceived(id, undefined);
+  }
+
+  // What a card gives now, handed to the cards after it, so a drag shows down
+  // the whole chain. One with no picture is left alone: a refresh or a run
+  // says whether it has one, as a disabled node's never does.
+  function passOn(nodeId: string, seen = new Set([nodeId])): void {
+    const media = mediaCards.get(nodeId)?.gives();
+    if (!media) return;
+    for (const { target, targetPort } of wiresAt(nodeId, MEDIA_PORT, "source")) {
+      if (targetPort === SAVED_PORT && saveBoxes.get(target)?.received()) bringToSave(target, media);
+      const next = mediaCards.get(target);
+      if (targetPort !== MEDIA_PORT || !next?.received() || seen.has(target)) continue;
+      seen.add(target);
+      next.receive(media);
+      passOn(target, seen);
+    }
+  }
+
+  function createMediaContent(node: FlowNodeInstance): HTMLElement {
+    const before = mediaCards.get(node.id);
+    const common = {
+      editable: !deps.fileLocked(),
+      persistGraph,
+      redrawn: () => passOn(node.id),
+      layoutChanged: () => deps.onLayoutChange(node.id),
+    };
+    const card = isAdjustmentNode(node.type)
+      ? createAdjustmentCard(node, node.type, {
+          ...common,
+          contextMenu: deps.contextMenu,
+          lutFile: (found) => pickers.createLutFilePicker(node, found),
+        })
+      : createVolumeCard(node, common);
+    mediaCards.set(node.id, card);
+    if (before && wiresAt(node.id, MEDIA_PORT, "target").length > 0) card.goOnFrom(before);
+    // Once the new one has taken over what it plays, so that goes on.
+    before?.dispose();
+    // The cards after it follow its settings at once.
+    passOn(node.id);
+    return card.el;
+  }
+
+  // What a Save Image's wire brings now. What the last save said was of the
+  // picture it saved, so it goes with that picture.
+  function bringToSave(nodeId: string, media: Media | undefined): void {
+    const box = saveBoxes.get(nodeId);
+    if (box?.received()?.id !== media?.id && footFailures.get(nodeId)?.skipped) showError(nodeId, undefined);
+    box?.receive(media);
+  }
+
+  function createSaveBox(node: FlowNodeInstance): HTMLElement {
+    const before = saveBoxes.get(node.id);
+    before?.dispose();
+    const box = createPictureBox(() => deps.onLayoutChange(node.id));
+    saveBoxes.set(node.id, box);
+    if (before && wiresAt(node.id, SAVED_PORT, "target").length > 0) box.goOnFrom(before);
+    return box.el;
+  }
+
+  // The media a node's wire brought, given what every node before it gave.
+  function mediaAt(nodeId: string, port: string, outputs: NodeRunOutcome["outputs"]): Media | undefined {
+    const came = runInputs(deps.graph(), { outputs }, nodeId)[port];
+    return isMediaValue(came) ? came : undefined;
+  }
+
+  // One of these among the cards named hands on what it makes of its media as
+  // set now, which `outputs` can't say: its node didn't run.
+  function handOn(outputs: NodeRunOutcome["outputs"], to: readonly string[]): void {
+    const left = new Set(to);
+    const bring = (id: string): void => {
+      if (!left.delete(id)) return;
+      const port = mediaCards.has(id) ? MEDIA_PORT : saveBoxes.has(id) ? SAVED_PORT : undefined;
+      const [wire] = port ? wiresAt(id, port, "target") : [];
+      if (!port || !wire) return;
+      bring(wire.source);
+      const before = to.includes(wire.source) ? mediaCards.get(wire.source) : undefined;
+      const media = before ? before.gives() : mediaAt(id, port, outputs);
+      if (port === SAVED_PORT) bringToSave(id, media);
+      else mediaCards.get(id)?.receive(media);
+    };
+    for (const id of to) bring(id);
   }
 
   // Whether the node is an Applet that hears what its wires bring.
@@ -1049,6 +1158,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const currentValue = typeof node.config[field.key] === "string" ? (node.config[field.key] as string) : "";
     const { wrap, label } = createConfigRow(labelText, field.description);
     wrap.dataset.configKey = field.key;
+    const { readWhen } = field;
+    if (readWhen) {
+      const sync = () => {
+        wrap.hidden = !readWhen(node.config);
+      };
+      sync();
+      fieldSyncers.set(node.id, [...(fieldSyncers.get(node.id) ?? []), sync]);
+    }
 
     if (field.type === "checkbox") {
       wrap.classList.add("checkbox");
@@ -1069,6 +1186,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       node.config[field.key] = value;
       persistGraph();
       showConfigPinValues(node);
+      const syncers = fieldSyncers.get(node.id);
+      if (!syncers) return;
+      for (const sync of syncers) sync();
+      deps.onLayoutChange(node.id);
     };
 
     if (field.type === "integer") {
@@ -2513,6 +2634,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const frame = createAppletFrame(node, {
       loadFile: deps.loadApplet,
       injectRuntime: deps.injectAppletRuntime,
+      wholeInputs: deps.wholeInputs,
       persist: persistGraph,
       onLoaded: (file) => syncAppletNode(node, file),
     });
@@ -2855,6 +2977,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         ? columnPinsConfig(flowNode.config).columns
         : (writerColumns(flowNode) ?? []);
     slotAddRefreshers.delete(flowNode.id);
+    fieldSyncers.delete(flowNode.id);
     const inputGroups = new Map<string, InputSlots>();
     const outputGroups = new Map<string, FieldSlots | CollectSlots>();
     for (const group of definition.slotGroups ?? []) {
@@ -2867,7 +2990,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     let pathPin: PlacedPin | undefined;
     const queryPins = new Map<string, PlacedPin>();
     let promptTextPin: PlacedPin | undefined;
-    let prefixRow: HTMLDivElement | undefined;
+    let fileNameRow: HTMLDivElement | undefined;
     const setOnceRows: HTMLDivElement[] = [];
     for (const port of ports.inputs) {
       const column = columns.find((candidate) => candidate.id === port.id);
@@ -2904,7 +3027,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         queryPins.set(port.id, { port, row });
       }
       if (flowNode.type === "prompt" && port.id === "text") promptTextPin = { port, row };
-      if (port.id === "prefix") prefixRow = row;
+      if (port.id === "prefix" || (flowNode.type === SAVE_IMAGE_NODE_TYPE && port.id === "name")) fileNameRow = row;
       if (SET_ONCE_PORTS.includes(port.id)) setOnceRows.push(row);
       inputsEl.appendChild(row);
     }
@@ -2954,6 +3077,18 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     contentEl.className = "flow-node-content";
     const boxFields = definition.configFields.filter((field) => !field.beside);
 
+    // The name of the file a node makes sits just above the folder it goes in,
+    // below whatever else the card shows.
+    const placeFileName = (row: HTMLElement): void => {
+      const trailing = document.createElement("div");
+      trailing.className = "flow-node-body";
+      const column = document.createElement("div");
+      column.className = "flow-node-inputs";
+      column.appendChild(row);
+      trailing.appendChild(column);
+      contentEl.appendChild(trailing);
+    };
+
     // The file a node names, which its path pin moves beside, and a loader's
     // `path` output.
     let pathPicker: PathPicker | undefined;
@@ -2967,10 +3102,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       void syncCanvasLayers(flowNode, picker);
       pathPicker = picker;
       contentEl.appendChild(picker.el);
-    } else if (flowNode.type === "loadVideo") {
+    } else if (flowNode.type === "loadVideo" || flowNode.type === "loadAudio") {
       // A remount builds the card again without forgetting the node first.
       clipPickers.get(flowNode.id)?.dispose();
-      const clipPicker = pickers.createVideoPicker(flowNode);
+      const clipPicker =
+        flowNode.type === "loadVideo" ? pickers.createVideoPicker(flowNode) : pickers.createAudioPicker(flowNode);
       clipPickers.set(flowNode.id, clipPicker);
       pathPicker = clipPicker;
       contentEl.appendChild(clipPicker.el);
@@ -3007,6 +3143,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === "writeFolderNote") {
       pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
       contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === SAVE_IMAGE_NODE_TYPE) {
+      contentEl.appendChild(createSaveBox(flowNode));
+      if (fileNameRow) placeFileName(fileNameRow);
+      pathPicker = pickers.createFolderDropPicker(flowNode, SAVE_FOLDER_HINT);
+      const fields = boxFields.map((field) => createConfigField(flowNode, field));
+      contentEl.append(pathPicker.el, createNodeConfig(...fields));
     } else if (flowNode.type === MATCH_DOCUMENTS_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, "Drag the folder to match in here");
       contentEl.appendChild(pathPicker.el);
@@ -3050,17 +3192,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         });
         modelSettingsViews.set(flowNode.id, settings);
         contentEl.appendChild(settings.el);
-        // The prefix names the result's file, nothing the model takes, so it
-        // sits after the model's settings, above the folder the file goes in.
-        if (prefixRow) {
-          const trailing = document.createElement("div");
-          trailing.className = "flow-node-body";
-          const column = document.createElement("div");
-          column.className = "flow-node-inputs";
-          column.appendChild(prefixRow);
-          trailing.appendChild(column);
-          contentEl.appendChild(trailing);
-        }
+        if (fileNameRow) placeFileName(fileNameRow);
       }
       const view = pickers.createGenerationPicker(flowNode);
       generationViews.set(flowNode.id, view);
@@ -3086,6 +3218,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (boxFields.length > 0) {
         contentEl.append(createNodeConfig(...boxFields.map((field) => createConfigField(flowNode, field))));
       }
+    } else if (isAdjustmentNode(flowNode.type) || flowNode.type === VOLUME_NODE_TYPE) {
+      contentEl.appendChild(createMediaContent(flowNode));
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
     } else if (flowNode.type === "chart") {
@@ -3123,9 +3257,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (flowNode.type === "chart" && rowsPortLabelEl)
       contentEl.appendChild(createChartDrawing(flowNode, rowsPortLabelEl));
 
-    // A Generate, or a Button's Run, above any failure: an error appearing
-    // or clearing under it never moves the button from under the pointer.
-    if (definition.reuse || definition.action) {
+    // A Generate, a Button's Run or a Save, above any failure: an error
+    // appearing or clearing under it never moves the button from under the
+    // pointer.
+    if (definition.reuse || definition.action || flowNode.type === SAVE_IMAGE_NODE_TYPE) {
       const row = document.createElement("div");
       row.className = "flow-node-generate";
       const button = createGenerateButton(flowNode.type, () => deps.generate(flowNode.id));
@@ -3216,17 +3351,27 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textboxEls.has(nodeId) ||
       chartViews.has(nodeId) ||
       canvasCards.has(nodeId) ||
+      mediaCards.has(nodeId) ||
       takesInputs(nodeId) ||
       (promptImageViews.has(nodeId) && wiresAt(nodeId, "prompt", "target").length > 0),
-    showsPrompt: (nodeId) => promptSections.get(nodeId)?.showing() ?? false,
-    showPrompt: (nodeId, outputs) => promptSections.get(nodeId)?.show(outputs),
+    showsBrought: (nodeId) => saveBoxes.has(nodeId) || (promptSections.get(nodeId)?.showing() ?? false),
+    showBrought(nodeId, outputs) {
+      if (saveBoxes.has(nodeId)) bringToSave(nodeId, outputs && mediaAt(nodeId, SAVED_PORT, outputs));
+      else promptSections.get(nodeId)?.show(outputs);
+    },
+    handOn,
     followInputs(outputs, nodeIds) {
       for (const id of nodeIds) appletFrames.get(id)?.followInputs(runInputs(deps.graph(), { outputs }, id));
     },
-    emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
+    emptyResults(nodeIds) {
+      emptyResults((id) => nodeIds.includes(id));
+      for (const id of nodeIds) mediaCards.get(id)?.receive(undefined);
+    },
     showNote(nodeId, message) {
-      // A loader says in red that its file is gone, in these words.
-      if (message !== undefined && footFailures.get(nodeId)?.message === message) return;
+      // Said already: in red by a loader whose file is gone, or in amber as a
+      // problem of the graph.
+      const said = [footFailures.get(nodeId)?.message, footProblems.get(nodeId)];
+      if (message !== undefined && said.includes(message)) return;
       if (message !== undefined || footFailures.has(nodeId)) showError(nodeId, message, true);
     },
     showRunResult(outcome, only) {
@@ -3253,6 +3398,28 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const [id, show] of outputPreviews) {
         if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) show(outcome.outputs.get(id));
       }
+      const adjusted = [...mediaCards].filter(
+        ([id]) => included(id) && (outcome.outputs.has(id) || outcome.errors.has(id) || outcome.skipped?.has(id)),
+      );
+      const moved = adjusted.filter(([id, card]) => {
+        const gave = outcome.outputs.get(id)?.[MEDIA_PORT];
+        const made = isMediaValue(gave) ? gave : undefined;
+        card.receive(made && mediaAt(id, MEDIA_PORT, outcome.outputs), made);
+        return card.gives()?.id !== made?.id;
+      });
+      for (const id of saveBoxes.keys()) {
+        if (!included(id)) continue;
+        // A run refused before the node it comes from brings nothing new.
+        const from = wiresAt(id, SAVED_PORT, "target")[0]?.source ?? "";
+        const reached = outcome.outputs.has(from) || outcome.errors.has(from) || outcome.skipped?.has(from);
+        if (reached) bringToSave(id, mediaAt(id, SAVED_PORT, outcome.outputs));
+        const lines = outcome.outputs.has(id) ? (outcome.reports?.get(id) ?? []) : [];
+        if (lines.length > 0) showError(id, lines.join("\n"), true);
+      }
+      // The settings of these changed since this was asked for. No other passes
+      // its picture on: the cards after it are given their own, which in a For
+      // Each zone can be another item's.
+      for (const [id] of moved) passOn(id);
       for (const [id, view] of generationViews) {
         if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
         view.show(outcome.outputs.get(id), outcome.reports?.get(id) ?? []);
@@ -3296,6 +3463,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       chartViews.delete(nodeId);
       outputPreviews.delete(nodeId);
       canvasCards.delete(nodeId);
+      mediaCards.get(nodeId)?.dispose();
+      mediaCards.delete(nodeId);
+      saveBoxes.get(nodeId)?.dispose();
+      saveBoxes.delete(nodeId);
       appletFrames.get(nodeId)?.dispose();
       appletFrames.delete(nodeId);
       textEditors.get(nodeId)?.dispose();
@@ -3322,6 +3493,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       sourceRefreshers.delete(nodeId);
       chipRelabelers.delete(nodeId);
       slotAddRefreshers.delete(nodeId);
+      fieldSyncers.delete(nodeId);
       frameRows.delete(nodeId);
       frameSyncers.delete(nodeId);
       titleDescribers.delete(nodeId);
@@ -3346,6 +3518,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       chartViews.clear();
       outputPreviews.clear();
       canvasCards.clear();
+      for (const card of mediaCards.values()) card.dispose();
+      mediaCards.clear();
+      for (const box of saveBoxes.values()) box.dispose();
+      saveBoxes.clear();
+      for (const picker of clipPickers.values()) picker.dispose();
+      clipPickers.clear();
       for (const frame of appletFrames.values()) frame.dispose();
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();
@@ -3367,6 +3545,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         sourceRefreshers,
         chipRelabelers,
         slotAddRefreshers,
+        fieldSyncers,
         frameRows,
         frameSyncers,
         titleDescribers,

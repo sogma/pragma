@@ -10,6 +10,7 @@
 import type { AgentModelList, FlowAgent } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
 import type { AreaBox, AreaShape } from "./canvasArea.ts";
+import type { CanvasExport } from "./canvasExports.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
@@ -18,10 +19,12 @@ import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
 import type { ClassQuery, ClassQueryResult } from "./loadClassNode.ts";
 import type { NamedDocument } from "./matchDocumentsNode.ts";
+import type { MediaGraph } from "./mediaValue.ts";
 import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
 import type { ReferenceQuery, ReferenceSelection } from "./resolveReferencesNode.ts";
+import type { IfNameTaken } from "./savedMedia.ts";
 import type { SetupNeed } from "./setupNeed.ts";
 import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
@@ -1543,15 +1546,38 @@ export interface ClipFacts {
   variableFrameRate: boolean;
 }
 
-// What a granted read comes back as: a table or image already parsed —
-// there is no table-HTML parser in the browser, and image bytes can't be read
-// as text — a clip's facts, or any other file's text.
+/** A sound a granted read found, by reference as a clip is. `duration` is in
+ * seconds, null where its header gives none. */
+export interface SoundFacts {
+  mediaType: string;
+  digest: string;
+  duration: number | null;
+}
+
+// What a granted read comes back as: a table already parsed, since there is
+// no table-HTML parser in the browser, an image's or a clip's facts, or any
+// other file's text.
 export type FlowReadResult =
   | { kind: "table"; columns: TableColumn[]; rows: TableRow[] }
-  // A canvas carries the metadata of the revision drawn, even with layer replacements.
-  | { kind: "image"; mediaType: string; data: string; metadata?: MetadataEntry[] }
+  // An image file by reference, as a clip is: `digest` is the SHA-256 of its
+  // bytes as hex and `size` their count. Its width and height are the ones it
+  // shows at, its orientation applied, null where they can't be read.
+  | {
+      kind: "image";
+      mediaType: string;
+      digest: string;
+      size: number;
+      width: number | null;
+      height: number | null;
+    }
+  // An image no file holds, in base64: a canvas drawn. It carries the
+  // metadata of the revision drawn, even with layer replacements, and the
+  // addresses of the images drawn from files.
+  | { kind: "image"; mediaType: string; data: string; metadata?: MetadataEntry[]; from?: string[] }
   | ({ kind: "video" } & ClipFacts)
-  | { kind: "audio"; mediaType: string; digest: string }
+  | ({ kind: "audio" } & SoundFacts)
+  // A LUT file the host could read, by reference alone.
+  | { kind: "lut"; digest: string }
   | { kind: "text"; content: string };
 
 // A generation's reply is the dispatch result itself, unwrapped.
@@ -3058,6 +3084,9 @@ export interface FlowDependenciesRequestBody extends FlowRequestBody {
   nodeIds: string[];
   // Session picks name their source nodes only. No image bytes are sent.
   picked?: string[];
+  // The run's clock, RFC 3339 local time with its offset, for a date in a
+  // typed name that must not be taken. Without it, the host's own.
+  now?: string;
 }
 export type FlowDependenciesResponse = FlowDependencyProblem[];
 
@@ -3072,12 +3101,45 @@ export interface FlowWriteRequestBody extends FlowRequestBody {
 }
 
 /** A run replaces an image or text by layer id. The canvas controls fitting.
- * The pin name identifies the layer if the host refuses the replacement. */
-export interface CanvasReplacement {
+ * The pin name identifies the layer if the host refuses the replacement. A
+ * request brings the image as a run passes it, and the drawing takes its
+ * bytes. */
+export interface CanvasReplacement<Image = PickedImagePayload> {
   id: string;
   name: string;
-  image?: { mediaType: string; data: string };
+  image?: Image;
   text?: string;
+}
+
+// POST /api/flow/image: the bytes of an image a run passes by reference, its
+// steps drawn, for what takes no reference: a text model, an Applet, a
+// caller outside the app. The host reads each file it names under the Flow's
+// grants, and refuses one that changed since.
+export interface FlowImageRequestBody extends FlowRequestBody {
+  image: MediaGraph;
+  run?: string;
+}
+
+export type FlowImageResponse = PickedImagePayload;
+
+// POST /api/flow/save-image: an image a run passes, its steps drawn at full
+// size, as a file at `targetPath`, a path in a folder the Flow may write in.
+// `ifNameTaken` says what happens where a file has that name. `quality` runs
+// from 1 to 100, only for a type that takes one.
+export interface FlowSaveImageRequestBody extends FlowRequestBody {
+  targetPath: string;
+  image: MediaGraph;
+  type: CanvasExport;
+  quality?: number;
+  ifNameTaken: IfNameTaken;
+  run?: string;
+}
+
+// The image's rooted path, and whether it is a file that was there before and
+// was left as it is.
+export interface FlowSaveImageResponse {
+  path: string;
+  kept: boolean;
 }
 
 // POST /api/flow/canvas-picture — the canvas's flattened image with
@@ -3085,7 +3147,7 @@ export interface CanvasReplacement {
 // Answers a FlowReadResult of kind "image".
 export interface FlowCanvasPictureRequestBody extends FlowRequestBody {
   targetPath: string;
-  replacements: CanvasReplacement[];
+  replacements: CanvasReplacement<MediaGraph>[];
   run?: string;
 }
 
@@ -3216,9 +3278,11 @@ export interface ContextScopesResponse {
 }
 
 // A reference image as a Generate node sends it, with the pin it came in
-// on, `image_<pin>`, which the prompt's mentions name.
-export interface ReferenceImagePayload extends PickedImagePayload {
+// on, `image_<pin>`, which the prompt's mentions name. The host reads the
+// files it was made from under the Flow's grants.
+export interface ReferenceImagePayload {
   pin: number;
+  image: MediaGraph;
 }
 
 // Audio and video reach Generate Video by address and digest. The host
@@ -3299,8 +3363,8 @@ export type TakeAsked = "new" | "newest";
 export interface GenerateVideoRequestBody extends JobStartRequestBody {
   folder: string;
   prompt: string;
-  startFrame?: PickedImagePayload;
-  endFrame?: PickedImagePayload;
+  startFrame?: MediaGraph;
+  endFrame?: MediaGraph;
   references?: ReferenceImagePayload[];
   videoReferences?: VideoReferencePayload[];
   audioReferences?: VideoReferencePayload[];
@@ -3344,6 +3408,13 @@ export type GenerateVideoRouteResponse = GenerateVideoResponse | GenerationStart
 
 // An image whose provider makes it as a job is answered as a clip is.
 export type GenerateImageRouteResponse = GenerateImageResponse | GenerationStarted;
+
+/** POST /api/flow/find-image and /api/flow/find-video, with the body of the
+ * route that generates: the newest result made of those inputs, or null with
+ * none, or where the Flow may not generate into the folder. They start no
+ * generation, so a Save can ask. */
+export type FlowFindImageResponse = GenerateImageResponse | null;
+export type FlowFindVideoResponse = GenerateVideoResponse | null;
 
 /** How a Flow run was started, as the generation log names it: from the
  * graph, App mode, a node's Generate, a toolkit button, `pragma run`, or an

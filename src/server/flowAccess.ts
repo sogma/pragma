@@ -27,6 +27,9 @@ import {
   EFFORT_LEVELS,
   type FlowMatchDocumentsResponse,
   type FlowReadResult,
+  type FlowRequestBody,
+  type FlowSaveImageRequestBody,
+  type FlowSaveImageResponse,
   type GenerateImageRequestBody,
   type GenerateImageResponse,
   type GenerateObjectsRequestBody,
@@ -38,6 +41,7 @@ import {
   type GenerateVideoRequestBody,
   type GenerateVideoResponse,
   isEffortLevel,
+  type PickedImagePayload,
   type ReferenceImagePayload,
   type UpdateRowResponse,
   type VideoReferencePayload,
@@ -82,6 +86,7 @@ import { isImageResolution } from "../protocol/imageResolution.ts";
 import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
+import { isMediaStep, type MediaFile, type MediaGraph } from "../protocol/mediaValue.ts";
 import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { defaultTextModel, noTextModelError, textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
@@ -135,9 +140,11 @@ import {
   isColumnCapability,
   isFlowFile,
   isInlineImage,
+  isLutFile,
   isMarkdownFile,
   isTableFile,
   noFileAt,
+  notARasterImage,
   notAVideo,
   notReadableFromLibrary,
   RASTER_IMAGE_EXTENSIONS,
@@ -147,27 +154,32 @@ import {
 } from "../protocol/types.ts";
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
+import { audioFormatOf } from "./audioFormat.ts";
 import { canvasLayerReads, drawCanvasFor, findCanvas, RefusedReplacement, UndrawableCanvas } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { type GrantedClass, queryClassRows, readClassRows } from "./classRows.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
-import { findResult, highestTake, pickTake, resultStart, saveResult } from "./generatedResults.ts";
+import { findResult, highestTake, pickTake, type ResultStart, resultStart, saveResult } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
 import { withHeaderReader } from "./headerReader.ts";
 import { writeDocument } from "./history.ts";
-import { inlinePicture } from "./imageProcessor.ts";
+import { type InlinePicture, inlinePicture, type Picture, shownSize } from "./imageProcessor.ts";
 import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRunner.ts";
 import { type JobRecord, jobSummary } from "./jobs.ts";
+import { lutTable } from "./lutTables.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
+import { digestOf, type MediaPicture, mediaPicture } from "./mediaPicture.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
 import { diskContextHost } from "./pathContext.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { readReferenceNotes } from "./referenceNotes.ts";
-import { resolveHeldPath, resolveWithinSpace } from "./rootedFiles.ts";
+import { inspectHeldWrite, PathAccessError, resolveHeldPath, resolveWithinSpace } from "./rootedFiles.ts";
+import { keepRunRead, runReadKey } from "./runReads.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
+import { saveImage } from "./savedImages.ts";
 import { readSpaceFile, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./textGeneration.ts";
@@ -353,6 +365,16 @@ async function readClip(filePath: string, mediaType: string, shown: string): Pro
   }
 }
 
+// A LUT is read here, so a broken one fails the node that names it and not
+// whichever draws the picture.
+async function lutDigest(filePath: string, shown: string): Promise<string> {
+  const data = await contentFiles.readBytes(filePath);
+  const digest = digestOf(data);
+  const read = lutTable(digest, data);
+  if ("problem" in read) throw new FlowRequestError(400, `"${shown}": ${read.problem}`);
+  return digest;
+}
+
 // A raster image as a run carries it: base64, in a type a model takes.
 async function imageValue(mediaType: RasterImageMediaType, data: Uint8Array, shown: string) {
   try {
@@ -377,8 +399,8 @@ async function resultImage(name: string, data: Buffer): Promise<{ mediaType: str
  * space's, lands a library path in its own root and refuses an unregistered
  * library.
  *
- * Only raster images, audio and video are read from a library. Listing a
- * library for display gives no authority to hand its documents to a run.
+ * Only raster images, audio, video and LUTs are read from a library. Listing
+ * a library for display gives no authority to hand its documents to a run.
  */
 export async function readFlowTarget(spaceRoot: string, resolvedTargetPath: string): Promise<FlowReadResult> {
   const { filePath, rooted } = resolveHeldPath(spaceRoot, resolvedTargetPath, "read");
@@ -387,15 +409,18 @@ export async function readFlowTarget(spaceRoot: string, resolvedTargetPath: stri
   try {
     const mediaType = rasterImageMediaTypeForPath(filePath);
     if (mediaType) {
-      return {
-        kind: "image",
-        ...(await imageValue(mediaType, await contentFiles.readBytes(filePath), resolvedTargetPath)),
-      };
+      const data = await contentFiles.readBytes(filePath);
+      const { width = null, height = null } = (await shownSize({ mediaType, data })) ?? {};
+      return { kind: "image", mediaType, digest: digestOf(data), size: data.byteLength, width, height };
     }
     const videoType = videoMediaTypeForPath(filePath);
     if (videoType) return { kind: "video", ...(await readClip(filePath, videoType, resolvedTargetPath)) };
     const audioType = audioMediaTypeForPath(filePath);
-    if (audioType) return { kind: "audio", mediaType: audioType, digest: await fileDigest(filePath) };
+    if (audioType) {
+      const { duration } = await audioFormatOf(filePath);
+      return { kind: "audio", mediaType: audioType, digest: await fileDigest(filePath), duration };
+    }
+    if (isLutFile(filePath)) return { kind: "lut", digest: await lutDigest(filePath, resolvedTargetPath) };
     // Not readTableFile: it reads a file that isn't there as an empty one,
     // and a Flow would run on nothing. Blank or unparseable text still reads
     // as empty, as it does there. Through the space read, so a private one is
@@ -475,20 +500,20 @@ async function requireWrite(spaceRoot: string, doc: FlowDocument, target: Rooted
   for (const capability of candidates) {
     if (await isCapabilityGranted(spaceRoot, doc.subject, capability.key)) return;
   }
-  if (await columnGrantCovers(spaceRoot, doc, "writeColumn", target)) return;
+  if ((await columnGrantCovering(spaceRoot, doc, "writeColumn", target)) !== undefined) return;
   throw new FlowRequestError(403, `${doc.label} hasn't been granted "${candidates[0].key}"`);
 }
 
-/** Whether a granted column grant reaches `target`: the Table's column names
- * it as the request comes, read as a run hands the column on
+/** The granted column grant that reaches `target`, if one does: the Table's
+ * column names it as the request comes, read as a run hands the column on
  * (docs/protocol.md, For Each zones). Checked against the Table on disk, so
  * a value changed since the run read the row reaches only what it says now. */
-async function columnGrantCovers(
+async function columnGrantCovering(
   spaceRoot: string,
   doc: FlowDocument,
   type: "readColumn" | "writeColumn",
   target: RootedPath,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const address = formatDeclaredPath(target);
   const declared = doc.capabilities.flatMap((capability) =>
     capability.type === type && capability.path !== undefined && capability.column !== undefined
@@ -512,27 +537,33 @@ async function columnGrantCovers(
     if (table.root !== "space") continue;
     const raw = await readSpaceFile(spaceRoot, table.path).catch(() => undefined);
     const file = raw === undefined ? undefined : parseTableFile(raw);
-    if (file && columnAddresses(doc.path, candidate.path, file, candidate.column).has(address)) return true;
+    if (file && columnAddresses(doc.path, candidate.path, file, candidate.column).has(address)) return candidate.key;
   }
-  return false;
+  return undefined;
 }
 
-/** Whether a granted Class grant reaches `target`: a Class whose notes a
- * Load Class hands a node holds it as the request comes, read on disk, so a
- * note that left the Class since the run read it is reached no more. */
-async function classGrantCovers(spaceRoot: string, doc: FlowDocument, target: RootedPath): Promise<boolean> {
-  if (target.root !== "space") return false;
+/** The granted Class grant that reaches `target`, if one does: a Class whose
+ * notes a Load Class hands a node holds it as the request comes, read on
+ * disk, so a note that left the Class since the run read it is reached no
+ * more. */
+async function classGrantCovering(
+  spaceRoot: string,
+  doc: FlowDocument,
+  target: RootedPath,
+): Promise<string | undefined> {
+  if (target.root !== "space") return undefined;
   const wanted = formatRootedPath(target);
   for (const address of doc.classNotes) {
-    if (!(await isCapabilityGranted(spaceRoot, doc.subject, `readClass:${address}`))) continue;
+    const key = `readClass:${address}`;
+    if (!(await isCapabilityGranted(spaceRoot, doc.subject, key))) continue;
     const held = parseRootedPath(address);
     if (held.root !== "space" || !isClassFile(held.path)) continue;
     const granted = await readGrantedClass(spaceRoot, held.path).catch(() => undefined);
     if (!granted) continue;
     const read = await readClassRows(spaceRoot, { kind: "flow", ...granted }).catch(() => undefined);
-    if (read?.rows.some((row) => row.path === wanted)) return true;
+    if (read?.rows.some((row) => row.path === wanted)) return key;
   }
-  return false;
+  return undefined;
 }
 
 /** A column grant a Button's rows may ask for: a column the graph's Button
@@ -580,7 +611,7 @@ export async function performFlowRead(
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
 ): Promise<FlowReadResult> {
-  const target = await requireReadable(spaceRoot, doc, targetPath);
+  const target = await requireReadable(spaceRoot, doc, targetPath, run);
   const canvas = target.root === "space" && isCanvasFile(target.path);
   const { read, layers } = canvas
     ? await readCanvasPicture(spaceRoot, doc, target, pictures)
@@ -594,20 +625,139 @@ export async function performFlowRead(
 }
 
 // The target a read names, once the document declares the read, or a wire
-// chose it, and it is granted.
-async function requireReadable(spaceRoot: string, doc: FlowDocument, targetPath: string): Promise<RootedPath> {
+// chose it, and it is granted. What let a run read it is kept for the run.
+async function requireReadable(
+  spaceRoot: string,
+  doc: FlowDocument,
+  targetPath: string,
+  run?: string,
+): Promise<RootedPath> {
   const target = resolveDeclared(doc, targetPath);
-  const declared = findReadCapability(doc, target);
-  if (declared) await requireGranted(spaceRoot, doc, declared.key);
-  else if (
-    !(await columnGrantCovers(spaceRoot, doc, "readColumn", target)) &&
-    !(await classGrantCovers(spaceRoot, doc, target))
-  ) {
-    const wired = wiredRequest(doc, "read", target);
-    if (!wired) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
-    await requireGranted(spaceRoot, doc, wired.key);
-  }
+  const key = await readingKey(spaceRoot, doc, target, targetPath);
+  if (run !== undefined) keepRunRead(doc.path, run, formatDeclaredPath(target), key);
   return target;
+}
+
+/** The granted key that lets the document read `target`, or a refusal. */
+async function readingKey(spaceRoot: string, doc: FlowDocument, target: RootedPath, asked: string): Promise<string> {
+  const declared = findReadCapability(doc, target);
+  if (declared) {
+    await requireGranted(spaceRoot, doc, declared.key);
+    return declared.key;
+  }
+  const covering =
+    (await columnGrantCovering(spaceRoot, doc, "readColumn", target)) ??
+    (await classGrantCovering(spaceRoot, doc, target));
+  if (covering !== undefined) return covering;
+  const wired = wiredRequest(doc, "read", target);
+  if (!wired) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of "${asked}"`);
+  await requireGranted(spaceRoot, doc, wired.key);
+  return wired.key;
+}
+
+/** Refuses a file a run passed on by reference unless the document may read
+ * it now, or this run read it under a grant that still stands. */
+async function requireStillReadable(
+  spaceRoot: string,
+  doc: FlowDocument,
+  target: RootedPath,
+  shown: string,
+  run: string | undefined,
+): Promise<void> {
+  try {
+    await readingKey(spaceRoot, doc, target, shown);
+  } catch (error) {
+    const key = run === undefined ? undefined : runReadKey(doc.path, run, formatDeclaredPath(target));
+    if (key === undefined || !(await isCapabilityGranted(spaceRoot, doc.subject, key))) throw error;
+  }
+}
+
+const changedSinceRead = (path: string): string =>
+  `"${path}" changed after the Flow read it. Run again to use the new version`;
+
+// What can't be done with a picture is the request's to fix, whoever says so.
+async function refusing<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof FlowRequestError || error instanceof PathAccessError) throw error;
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** The picture an image pin stands for, each of its files checked and read
+ * again for this use. */
+async function pictureOf(
+  spaceRoot: string,
+  doc: FlowDocument,
+  image: MediaGraph,
+  run: string | undefined,
+): Promise<MediaPicture> {
+  const { digest, sent, whole } = await refusing(() =>
+    mediaPicture(image, (file) => openMediaFile(spaceRoot, doc, file, run)),
+  );
+  return { digest, sent: () => refusing(sent), whole: () => refusing(whole) };
+}
+
+async function openMediaFile(
+  spaceRoot: string,
+  doc: FlowDocument,
+  { path: address, id }: MediaFile,
+  run: string | undefined,
+): Promise<Uint8Array> {
+  // An address, not a path as a document writes one: a `#` in it is a
+  // character of the file's name.
+  let target: RootedPath;
+  try {
+    target = parseRootedPath(address);
+  } catch (error) {
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
+  }
+  const shown = formatRootPath(target);
+  await requireStillReadable(spaceRoot, doc, target, shown, run);
+  const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
+  if (!rasterImageMediaTypeForPath(filePath) && !isLutFile(filePath)) {
+    throw new FlowRequestError(400, notARasterImage(shown));
+  }
+  const data = await contentFiles.readBytes(filePath).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "ENOENT" ? new FlowRequestError(404, noFileAt(shown)) : error;
+  });
+  if (digestOf(data) !== id) throw new FlowRequestError(400, changedSinceRead(shown));
+  return data;
+}
+
+const base64Of = ({ data }: Picture): string =>
+  Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64");
+
+/** The bytes of an image a run passes by reference, for what takes no
+ * reference: a text model, an Applet, a caller outside the app. */
+export async function performFlowImage(
+  spaceRoot: string,
+  doc: FlowDocument,
+  image: MediaGraph,
+  run?: string,
+): Promise<PickedImagePayload> {
+  const picture = await pictureOf(spaceRoot, doc, image, run);
+  return inlineOf(await picture.sent());
+}
+
+const inlineOf = (picture: InlinePicture): PickedImagePayload => ({
+  mediaType: picture.mediaType,
+  data: base64Of(picture),
+});
+
+// What takes a layer's place on a canvas. Drawn steps go in without loss. A
+// file goes in as a model gets it, an AVIF as a WebP: the canvas's bytes name
+// the paid results made from it, and drawing it another way would change them.
+async function replacingPicture(
+  spaceRoot: string,
+  doc: FlowDocument,
+  image: MediaGraph,
+  run: string | undefined,
+): Promise<PickedImagePayload> {
+  const { sent, whole } = await pictureOf(spaceRoot, doc, image, run);
+  if (!isMediaStep(image.parts[image.id])) return inlineOf(await sent());
+  return { mediaType: "image/png", data: base64Of(await whole()) };
 }
 
 /** A canvas's picture with `replacements` drawn in place of their layers,
@@ -618,15 +768,19 @@ export async function performFlowCanvasPicture(
   spaceRoot: string,
   doc: FlowDocument,
   targetPath: string,
-  replacements: readonly CanvasReplacement[],
+  replacements: readonly CanvasReplacement<MediaGraph>[],
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
 ): Promise<FlowReadResult> {
-  const target = await requireReadable(spaceRoot, doc, targetPath);
+  const target = await requireReadable(spaceRoot, doc, targetPath, run);
   if (target.root !== "space" || !isCanvasFile(target.path)) {
     throw new FlowRequestError(400, `"${targetPath}" isn't a canvas`);
   }
-  const { read, layers } = await readCanvasPicture(spaceRoot, doc, target, pictures, replacements);
+  const drawn: CanvasReplacement[] = [];
+  for (const { image, ...rest } of replacements) {
+    drawn.push(image ? { ...rest, image: await replacingPicture(spaceRoot, doc, image, run) } : rest);
+  }
+  const { read, layers } = await readCanvasPicture(spaceRoot, doc, target, pictures, drawn);
   if (run !== undefined) {
     for (const path of [formatRootedPath(target), ...layers]) {
       await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
@@ -652,7 +806,8 @@ async function readCanvasPicture(
     const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements);
     if (!drawn) throw new FlowRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
     const image = await imageValue("image/png", drawn.data, shown);
-    return { read: { kind: "image", ...image, metadata: drawn.metadata }, layers: drawn.images };
+    const from = drawn.images.map((layer) => formatDeclaredPath(parseRootedPath(layer)));
+    return { read: { kind: "image", ...image, from, metadata: drawn.metadata }, layers: drawn.images };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FlowRequestError(404, noFileAt(shown));
     if (error instanceof UndrawableCanvas) throw new FlowRequestError(400, `"${shown}": ${error.message}`);
@@ -846,6 +1001,19 @@ export async function performFlowWrite(
   }
   await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
   await recordGrantedWrite(spaceRoot, filePath, rooted, content);
+}
+
+/** Saves an image a run passes on into a folder the document declares a write
+ * of, or one a wire chose, and has been granted. */
+export async function performFlowSaveImage(
+  spaceRoot: string,
+  doc: FlowDocument,
+  { targetPath, image, run, ...settings }: Omit<FlowSaveImageRequestBody, keyof FlowRequestBody>,
+): Promise<FlowSaveImageResponse> {
+  const target = resolveDeclared(doc, targetPath);
+  await requireWrite(spaceRoot, doc, target, targetPath);
+  const picture = async () => (await pictureOf(spaceRoot, doc, image, run)).whole();
+  return refusing(() => saveImage(spaceRoot, target, settings, picture));
 }
 
 /** A granted write still owes the site the pending entry and `updated`
@@ -1341,15 +1509,9 @@ function copyOf(data: Parameters<typeof writeFileAtomic>[1], found: string) {
 const IMAGE_NAME_EXTENSION = /\.(png|jpe?g|webp|gif|avif)$/i;
 const VIDEO_NAME_EXTENSION = /\.(mp4|m4v|webm|mov)$/i;
 
-// The folder a generation writes into: the one the document declares for
-// `type`, or one a wire into its path pin brought, and has been granted, as
-// a file path, and as the request names it.
-async function resultsFolder(
-  spaceRoot: string,
-  doc: FlowDocument,
-  declared: string,
-  type: GenerationUse,
-): Promise<{ folderPath: string; folder: string; rooted: string }> {
+// The permission to generate into the folder `declared` names: the document's
+// own for `type`, or one a wire into its path pin brought.
+function generationInto(doc: FlowDocument, declared: string, type: GenerationUse) {
   const target = resolveDeclared(doc, declared);
   const address = formatDeclaredPath(target);
   const capability =
@@ -1359,17 +1521,53 @@ async function resultsFolder(
     const what = type === "generateImage" ? "image" : "video";
     throw new FlowRequestError(400, `${doc.label} doesn't declare ${what} generation into "${declared}"`);
   }
+  return { target, capability };
+}
+
+// The folder a generation writes into, once it is granted, as a file path,
+// and as the request names it.
+async function resultsFolder(
+  spaceRoot: string,
+  doc: FlowDocument,
+  declared: string,
+  type: GenerationUse,
+): Promise<{ folderPath: string; folder: string; rooted: string }> {
+  const { target, capability } = generationInto(doc, declared, type);
   await requireGranted(spaceRoot, doc, capability.key);
   const rooted = formatRootedPath(target);
   const { filePath: folderPath } = resolveHeldPath(spaceRoot, rooted, "write");
-  const folderStat = await contentFiles.stat(folderPath).catch(() => undefined);
-  if (!folderStat?.isDirectory()) throw new FlowRequestError(400, `"${declared}" isn't a folder`);
+  if (!(await isFolder(folderPath))) throw new FlowRequestError(400, `"${declared}" isn't a folder`);
   return { folderPath, folder: declared.replace(/\/+$/, ""), rooted };
+}
+
+const isFolder = async (folderPath: string): Promise<boolean> =>
+  (await contentFiles.stat(folderPath).catch(() => undefined))?.isDirectory() ?? false;
+
+/** The newest take made of a request's inputs, for a Save, which never makes
+ * one: undefined with none. `named` gives the name a result has. A folder the
+ * document may not generate into isn't searched, and a Save never asks. */
+async function newestResult<T extends { digest: string; start: ResultStart }>(
+  spaceRoot: string,
+  doc: FlowDocument,
+  declared: string,
+  type: GenerationUse,
+  named: () => Promise<T>,
+): Promise<{ request: T; take: number; filePath: string; path: string } | undefined> {
+  const { target, capability } = generationInto(doc, declared, type);
+  if (!(await isCapabilityGranted(spaceRoot, doc.subject, capability.key))) return undefined;
+  const { filePath: folderPath } = inspectHeldWrite(spaceRoot, formatRootedPath(target));
+  if (!(await isFolder(folderPath))) return undefined;
+  const request = await named();
+  const take = await highestTake(folderPath, request.digest);
+  const existing = take ? await findResult(folderPath, request.digest, take, request.start) : undefined;
+  if (!existing) return undefined;
+  const path = `${declared.replace(/\/+$/, "")}/${existing.found}`;
+  return { request, take, filePath: contentFiles.path(folderPath, existing.found), path };
 }
 
 interface SentReferences {
   prompt: string;
-  references: Array<{ mediaType: string; data: Uint8Array }>;
+  references: MediaPicture[];
   warnings: string[];
 }
 
@@ -1383,23 +1581,22 @@ function keptForRequest<T extends { pin: number }>(...args: Parameters<typeof ke
   }
 }
 
-// The reference images a model gets, decoded for it.
-function sentImages(
+// The reference images a model gets, each made by `picture`.
+async function sentImages(
   prompt: string,
   given: readonly ReferenceImagePayload[],
   support: ModelSupport,
   limit: number | undefined,
   model: string,
-): SentReferences {
+  picture: (image: MediaGraph) => Promise<MediaPicture>,
+): Promise<SentReferences> {
   const {
     prompt: spelled,
     kept,
     warnings,
   } = keptForRequest(prompt, "image", given, limit, support.mention.image, model);
-  const references = kept.map((reference) => ({
-    mediaType: reference.mediaType,
-    data: new Uint8Array(Buffer.from(reference.data, "base64")),
-  }));
+  const references: MediaPicture[] = [];
+  for (const { image } of kept) references.push(await picture(image));
   return { prompt: spelled, references, warnings };
 }
 
@@ -1431,12 +1628,12 @@ async function videoModelTakes(
 // before the result is named, so a frame it would ignore never changes the
 // name or rides into the job.
 function sentFrames(
-  given: Record<FrameKind, Uint8Array | undefined>,
+  given: Record<FrameKind, MediaGraph | undefined>,
   taken: readonly FrameKind[] | undefined,
   model: string,
-): { frames: Record<FrameKind, Uint8Array | undefined>; warnings: string[] } {
+): { frames: Record<FrameKind, MediaGraph | undefined>; warnings: string[] } {
   const warnings: string[] = [];
-  const keep = (kind: FrameKind): Uint8Array | undefined => {
+  const keep = (kind: FrameKind): MediaGraph | undefined => {
     const frame = given[kind];
     if (!frame || !taken || taken.includes(kind)) return frame;
     warnings.push(`${model} takes no ${kind} frame, so ${kind}_frame was left out`);
@@ -1457,11 +1654,13 @@ async function readClipReferences(
   doc: FlowDocument,
   videos: readonly VideoReferencePayload[],
   audio: readonly VideoReferencePayload[],
+  run: string | undefined,
 ): Promise<Array<{ mediaType: string; data: Uint8Array }>> {
   const files: Array<{ clip: VideoReferencePayload; filePath: string; mediaType: string }> = [];
   let total = 0;
   for (const [index, clip] of [...videos, ...audio].entries()) {
-    const target = await requireReadable(spaceRoot, doc, clip.path);
+    const target = resolveDeclared(doc, clip.path);
+    await requireStillReadable(spaceRoot, doc, target, clip.path, run);
     const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const video = index < videos.length;
     const mediaType = video ? videoMediaTypeForPath(filePath) : audioMediaTypeForPath(filePath);
@@ -1486,13 +1685,7 @@ async function readClipReferences(
   const read: Array<{ mediaType: string; data: Uint8Array }> = [];
   for (const { clip, filePath, mediaType } of files) {
     const data = await contentFiles.readBytes(filePath);
-    const digest = createHash("sha256").update(data).digest("hex");
-    if (digest !== clip.digest) {
-      throw new FlowRequestError(
-        400,
-        `"${clip.path}" changed after the Flow read it. Run again to send the new version`,
-      );
-    }
+    if (digestOf(data) !== clip.digest) throw new FlowRequestError(400, changedSinceRead(clip.path));
     read.push({ mediaType, data });
   }
   return read;
@@ -1542,6 +1735,52 @@ async function beganOrFailed(
   return begun;
 }
 
+// An image call with its inputs settled: what the model would be sent, and the
+// name its result has. Nothing is sent yet.
+async function imageRequest(
+  spaceRoot: string,
+  doc: FlowDocument,
+  body: GenerateImageRequestBody,
+  resolve: (ref: string | undefined) => ResolvedImageModel,
+) {
+  if (body.resolution !== undefined && !isImageResolution(body.resolution)) {
+    throw new FlowRequestError(400, `Resolution "${body.resolution}" isn't a size name, such as 2k`);
+  }
+
+  let resolved: ResolvedImageModel;
+  try {
+    resolved = resolve(body.model);
+  } catch (error) {
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
+  }
+  const model = `${resolved.providerId}/${resolved.modelId}`;
+  const support = modelSupport(resolved.modelId, resolved.host);
+  const {
+    prompt,
+    references: sent,
+    warnings,
+  } = await sentImages(body.prompt, body.references, support, support.references.image, model, (image) =>
+    pictureOf(spaceRoot, doc, image, body.run),
+  );
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify({
+        model,
+        prompt,
+        references: sent.map(({ digest }) => digest),
+        aspectRatio: body.aspectRatio ?? "",
+        seed: body.seed ?? "",
+        // Keyed only when asked, so an image asked at the model's own size
+        // keeps the name it was saved under and a Run still finds it.
+        ...(body.resolution ? { resolution: body.resolution } : {}),
+      }),
+    )
+    .digest("hex");
+  const digest = key.slice(0, 12);
+  const start = resultStart(body.prefix, body.prefixTyped, IMAGE_NAME_EXTENSION);
+  return { resolved, model, prompt, sent, warnings, key, digest, start };
+}
+
 /** An image already in the folder for a request's inputs, one made at
  * once, or the job recorded to make it, with whether an earlier request
  * started that job. */
@@ -1570,41 +1809,10 @@ export async function startFlowGenerateImage(
   runner: JobRunner = jobRunner(),
 ): Promise<StartedImage> {
   const { folderPath, folder, rooted } = await resultsFolder(spaceRoot, doc, body.folder, "generateImage");
-  if (body.resolution !== undefined && !isImageResolution(body.resolution)) {
-    throw new FlowRequestError(400, `Resolution "${body.resolution}" isn't a size name, such as 2k`);
-  }
-
-  let resolved: ResolvedImageModel;
-  try {
-    resolved = resolve(body.model);
-  } catch (error) {
-    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
-  }
-  const model = `${resolved.providerId}/${resolved.modelId}`;
-  const support = modelSupport(resolved.modelId, resolved.host);
-  const { prompt, references, warnings } = sentImages(
-    body.prompt,
-    body.references,
-    support,
-    support.references.image,
-    model,
-  );
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify({
-        model,
-        prompt,
-        references: references.map((reference) => createHash("sha256").update(reference.data).digest("hex")),
-        aspectRatio: body.aspectRatio ?? "",
-        seed: body.seed ?? "",
-        // Keyed only when asked, so an image asked at the model's own size
-        // keeps the name it was saved under and a Run still finds it.
-        ...(body.resolution ? { resolution: body.resolution } : {}),
-      }),
-    )
-    .digest("hex");
-  const digest = key.slice(0, 12);
-  const start = resultStart(body.prefix, body.prefixTyped, IMAGE_NAME_EXTENSION);
+  const request = await imageRequest(spaceRoot, doc, body, resolve);
+  const { resolved, model, prompt, sent, warnings, key, digest, start } = request;
+  // Drawn only for a call that is made: one found again needs no picture.
+  const references = () => Promise.all(sent.map((each) => each.sent()));
   const aspectRatio = body.aspectRatio as `${number}:${number}` | undefined;
   const resolution = body.resolution;
   const jobs = resolved.jobs;
@@ -1615,7 +1823,7 @@ export async function startFlowGenerateImage(
       ...traceOf(body),
       model,
       prompt,
-      settings: imageLogSettings(body, take, references.length),
+      settings: imageLogSettings(body, take, sent.length),
       ...facts,
     });
 
@@ -1669,7 +1877,8 @@ export async function startFlowGenerateImage(
             settings: imageJobSettings(body.aspectRatio, resolution),
           },
           async () => {
-            const started = await jobs.start({ prompt, references, aspectRatio, resolution, seed });
+            const pictures = await references();
+            const started = await jobs.start({ prompt, references: pictures, aspectRatio, resolution, seed });
             return { ...started, warnings: [...warnings, ...started.warnings] };
           },
         ),
@@ -1677,10 +1886,12 @@ export async function startFlowGenerateImage(
       return { job, resumed, folder, model, take };
     }
 
+    const pictures = await references();
     let result: Awaited<ReturnType<typeof callImageModel>>;
     const calledAt = Date.now();
     try {
-      result = await callImageModel(resolved.model, { prompt, references, aspectRatio, resolution, seed, signal });
+      const asked = { prompt, references: pictures, aspectRatio, resolution, seed, signal };
+      result = await callImageModel(resolved.model, asked);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await logged(take, { outcome: "failed", error: message, warnings, ms: Date.now() - calledAt });
@@ -1752,6 +1963,24 @@ export async function performFlowGenerateImage(
   return imageResponse(spaceRoot, started, await collectJob(runner, started, signal, "image"));
 }
 
+/** The newest image made of a request's inputs, for a Save: null with none, or
+ * where the document may not generate into the folder. It copies nothing to
+ * another prefix, joins no job and calls no model. */
+export async function performFlowFindImage(
+  spaceRoot: string,
+  doc: FlowDocument,
+  body: GenerateImageRequestBody,
+  resolve: (ref: string | undefined) => ResolvedImageModel = resolveImageModel,
+): Promise<GenerateImageResponse | null> {
+  const found = await newestResult(spaceRoot, doc, body.folder, "generateImage", () =>
+    imageRequest(spaceRoot, doc, body, resolve),
+  );
+  if (!found) return null;
+  const { request, take, filePath, path } = found;
+  const image = await resultImage(filePath, await contentFiles.readBytes(filePath));
+  return { image, path, model: request.model, take, reused: true, warnings: [] };
+}
+
 // The job `record`'s digest and take name: joined while one runs, else
 // begun with `start`, and followed by this host from here whether the caller
 // waits or not. Never stopped by a request's abort: a start stopped midway
@@ -1811,6 +2040,113 @@ async function collectJob(
   return outcome.file;
 }
 
+// A clip's call with its inputs settled, as an image's is: what the model
+// would be sent, and the name its result has.
+async function videoRequest(spaceRoot: string, doc: FlowDocument, body: GenerateVideoRequestBody, runner: JobRunner) {
+  let resolved: ResolvedVideoModel;
+  try {
+    resolved = runner.model(body.model);
+  } catch (error) {
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
+  }
+  const { startFrame, endFrame } = body;
+  const clipsGiven = body.videoReferences ?? [];
+  const audioGiven = body.audioReferences ?? [];
+  if ((startFrame || endFrame) && (body.references?.length || clipsGiven.length || audioGiven.length)) {
+    throw new FlowRequestError(400, "A video generation takes frames or references, not both");
+  }
+  const duration = body.duration && /^\d+$/.test(body.duration) ? Number(body.duration) : undefined;
+  const shortSide = body.resolution ? resolutionShortSide(body.resolution) : undefined;
+  const asked = modelSettingValues(body.modelSettings);
+  // In name order, so the digest doesn't follow the order a node saved them in.
+  const modelSettings = Object.fromEntries(Object.entries(asked).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const model = `${resolved.providerId}/${resolved.modelId}`;
+  // What the model takes is settled before the result is named: an input it
+  // would ignore is left out of the name as it is out of the job.
+  const support = modelSupport(resolved.modelId, resolved.host);
+  const takes = await videoModelTakes(resolved, support, {
+    image: (body.references?.length ?? 0) > 0,
+    video: clipsGiven.length > 0,
+    audio: audioGiven.length > 0,
+    frames: startFrame !== undefined || endFrame !== undefined,
+  });
+  const picture = (image: MediaGraph) => pictureOf(spaceRoot, doc, image, body.run);
+  const images = await sentImages(body.prompt, body.references ?? [], support, takes.references.image, model, picture);
+  const clips = keptForRequest(
+    images.prompt,
+    "video",
+    clipsGiven,
+    takes.references.video,
+    support.mention.video,
+    model,
+  );
+  const audio = keptForRequest(clips.prompt, "audio", audioGiven, takes.references.audio, support.mention.audio, model);
+  const prompt = audio.prompt;
+  const { frames, warnings: frameWarnings } = sentFrames({ start: startFrame, end: endFrame }, takes.frames, model);
+  const firstFrame = frames.start && (await picture(frames.start));
+  const lastFrame = frames.end && (await picture(frames.end));
+  const files = await readClipReferences(spaceRoot, doc, clips.kept, audio.kept, body.run);
+  const warnings = [...frameWarnings, ...images.warnings, ...clips.warnings, ...audio.warnings];
+  // The take stays out: it ends the name after the digest, so every take of
+  // these inputs shares one digest and the next take is found beside them.
+  // A field is left out while unused, so a clip made without it keeps its
+  // digest.
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify({
+        model,
+        prompt,
+        startFrame: firstFrame?.digest ?? "",
+        endFrame: lastFrame?.digest ?? "",
+        ...(images.references.length ? { references: images.references.map(({ digest }) => digest) } : {}),
+        ...(clips.kept.length ? { videoReferences: clips.kept.map((clip) => clip.digest) } : {}),
+        ...(audio.kept.length ? { audioReferences: audio.kept.map((clip) => clip.digest) } : {}),
+        aspectRatio: body.aspectRatio ?? "",
+        ...(shortSide ? { resolution: resolutionName(shortSide) } : {}),
+        duration: duration ?? "",
+        ...(Object.keys(modelSettings).length ? { modelSettings } : {}),
+      }),
+    )
+    .digest("hex");
+  const digest = key.slice(0, 12);
+  const start = resultStart(body.prefix, body.prefixTyped, VIDEO_NAME_EXTENSION);
+  return {
+    resolved,
+    model,
+    prompt,
+    images,
+    clips,
+    audio,
+    files,
+    frames,
+    firstFrame,
+    lastFrame,
+    warnings,
+    duration,
+    shortSide,
+    modelSettings,
+    key,
+    digest,
+    start,
+  };
+}
+
+/** The newest clip made of a request's inputs, for a Save, as an image is
+ * found. */
+export async function performFlowFindVideo(
+  spaceRoot: string,
+  doc: FlowDocument,
+  body: GenerateVideoRequestBody,
+  runner: JobRunner = jobRunner(),
+): Promise<GenerateVideoResponse | null> {
+  const found = await newestResult(spaceRoot, doc, body.folder, "generateVideo", () =>
+    videoRequest(spaceRoot, doc, body, runner),
+  );
+  if (!found) return null;
+  const { request, take, path } = found;
+  return { path, model: request.model, take, reused: true, resumed: false, warnings: [] };
+}
+
 /** A clip already in the folder for a request's inputs, or the job recorded
  * to make it, with whether an earlier request started that job. */
 export type StartedVideo =
@@ -1834,78 +2170,9 @@ export async function startFlowGenerateVideo(
   runner: JobRunner = jobRunner(),
 ): Promise<StartedVideo> {
   const { folderPath, folder, rooted } = await resultsFolder(spaceRoot, doc, body.folder, "generateVideo");
-
-  let resolved: ResolvedVideoModel;
-  try {
-    resolved = runner.model(body.model);
-  } catch (error) {
-    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
-  }
-  const bytes = (frame: GenerateVideoRequestBody["startFrame"]) =>
-    frame ? new Uint8Array(Buffer.from(frame.data, "base64")) : undefined;
-  const startFrame = bytes(body.startFrame);
-  const endFrame = bytes(body.endFrame);
-  const clipsGiven = body.videoReferences ?? [];
-  const audioGiven = body.audioReferences ?? [];
-  if ((startFrame || endFrame) && (body.references?.length || clipsGiven.length || audioGiven.length)) {
-    throw new FlowRequestError(400, "A video generation takes frames or references, not both");
-  }
-  const duration = body.duration && /^\d+$/.test(body.duration) ? Number(body.duration) : undefined;
-  const shortSide = body.resolution ? resolutionShortSide(body.resolution) : undefined;
-  const asked = modelSettingValues(body.modelSettings);
-  // In name order, so the digest doesn't follow the order a node saved them in.
-  const modelSettings = Object.fromEntries(Object.entries(asked).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const model = `${resolved.providerId}/${resolved.modelId}`;
-  // What the model takes is settled before the result is named: an input it
-  // would ignore is left out of the name as it is out of the job.
-  const support = modelSupport(resolved.modelId, resolved.host);
-  const takes = await videoModelTakes(resolved, support, {
-    image: (body.references?.length ?? 0) > 0,
-    video: clipsGiven.length > 0,
-    audio: audioGiven.length > 0,
-    frames: startFrame !== undefined || endFrame !== undefined,
-  });
-  const images = sentImages(body.prompt, body.references ?? [], support, takes.references.image, model);
-  const clips = keptForRequest(
-    images.prompt,
-    "video",
-    clipsGiven,
-    takes.references.video,
-    support.mention.video,
-    model,
-  );
-  const audio = keptForRequest(clips.prompt, "audio", audioGiven, takes.references.audio, support.mention.audio, model);
-  const prompt = audio.prompt;
-  const { frames, warnings: frameWarnings } = sentFrames({ start: startFrame, end: endFrame }, takes.frames, model);
-  const files = await readClipReferences(spaceRoot, doc, clips.kept, audio.kept);
-  const references = [...images.references, ...files];
-  const warnings = [...frameWarnings, ...images.warnings, ...clips.warnings, ...audio.warnings];
-  const hashOf = (data: Uint8Array | undefined) => (data ? createHash("sha256").update(data).digest("hex") : "");
-  // The take stays out: it ends the name after the digest, so every take of
-  // these inputs shares one digest and the next take is found beside them.
-  // A field is left out while unused, so a clip made without it keeps its
-  // digest.
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify({
-        model,
-        prompt,
-        startFrame: hashOf(frames.start),
-        endFrame: hashOf(frames.end),
-        ...(images.references.length
-          ? { references: images.references.map((reference) => hashOf(reference.data)) }
-          : {}),
-        ...(clips.kept.length ? { videoReferences: clips.kept.map((clip) => clip.digest) } : {}),
-        ...(audio.kept.length ? { audioReferences: audio.kept.map((clip) => clip.digest) } : {}),
-        aspectRatio: body.aspectRatio ?? "",
-        ...(shortSide ? { resolution: resolutionName(shortSide) } : {}),
-        duration: duration ?? "",
-        ...(Object.keys(modelSettings).length ? { modelSettings } : {}),
-      }),
-    )
-    .digest("hex");
-  const digest = key.slice(0, 12);
-  const start = resultStart(body.prefix, body.prefixTyped, VIDEO_NAME_EXTENSION);
+  const request = await videoRequest(spaceRoot, doc, body, runner);
+  const { resolved, model, prompt, images, clips, audio, files, frames, firstFrame, lastFrame, warnings } = request;
+  const { duration, shortSide, modelSettings, key, digest, start } = request;
   const logged = (take: number, facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>
     recordCall(spaceIdOf(spaceRoot), {
       media: "video",
@@ -1969,11 +2236,12 @@ export async function startFlowGenerateVideo(
           settings: jobSettings({ aspectRatio: body.aspectRatio, resolution: body.resolution, duration }),
         },
         async () => {
+          const pictures = await Promise.all(images.references.map((each) => each.sent()));
           const started = await startVideoJob(resolved.model, {
             prompt,
-            startFrame: frames.start,
-            endFrame: frames.end,
-            references,
+            startFrame: (await firstFrame?.sent())?.data,
+            endFrame: (await lastFrame?.sent())?.data,
+            references: [...pictures, ...files],
             aspectRatio: body.aspectRatio as `${number}:${number}` | undefined,
             resolution: shortSide ? resolutionSize(shortSide) : undefined,
             duration,

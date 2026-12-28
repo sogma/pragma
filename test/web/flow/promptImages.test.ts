@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { inlineMedia } from "../../../src/protocol/mediaValue.ts";
 import { renderPromptText } from "../../../web/flow/promptImages.ts";
 
 describe("renderPromptText", () => {
@@ -11,7 +12,7 @@ describe("renderPromptText", () => {
       ...renderPromptText(
         {
           text: "@audio_1 @image_1 @video_1 @audio_2",
-          images: [{ path: "/art/face.png", mediaType: "image/png", data: "AAAA" }],
+          images: [{ path: "/art/face.png", ...inlineMedia("image/png", "AAAA") }],
           audio: [{ ...source, path: "lib:studio/voice.mp3", mediaType: "audio/mpeg" }],
           videos: [{ digest: source.digest, path: "/art/walk.mp4", mediaType: "video/mp4" }],
         },
@@ -35,9 +36,9 @@ describe("renderPromptText", () => {
     const prompt = {
       text: "@image_1 climbs past @image_2 into @image_3",
       images: [
-        { mediaType: "image/png", data: "AAAA", path: "/art/keeper.png" },
-        { mediaType: "image/png", data: "BBBB", pin: 3 },
-        { mediaType: "image/png", data: "CCCC", path: "/world/lighthouse.png", note: "/world/Lighthouse.md" },
+        { ...inlineMedia("image/png", "AAAA"), path: "/art/keeper.png" },
+        { ...inlineMedia("image/png", "BBBB"), pin: 3 },
+        { ...inlineMedia("image/png", "CCCC"), path: "/world/lighthouse.png", note: "/world/Lighthouse.md" },
       ],
     };
     const host = document.createElement("div");

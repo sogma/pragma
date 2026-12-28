@@ -38,7 +38,7 @@ async function runWith(branch: FlowGraph, ...grants: string[]) {
   writeFileSync(file, serializeFlowFile({ version: "1.0", name: "Board", graph }));
   const subject = { path: flow, contentHash: capabilityDigest((await readFlowFile(file)).graph) };
   for (const key of ["writeDocument:space:result.md", ...grants]) await grantCapability(space, subject, key);
-  return runFlowHeadless(space, flow);
+  return runFlowHeadless(space, flow, { everyNode: true });
 }
 
 function expectStopped(run: FlowRunOutcome, nodeId: string, detail: string) {
@@ -79,7 +79,7 @@ describe("headless Flow dependency checks", () => {
     const run = await runWith({ nodes: [rows], edges: [] });
     expectStopped(run, "rows", 'Permission denied to read "shots.table.html"');
     writeFileSync(path.join(space, "shots.table.html"), table);
-    const present = await runFlowHeadless(space, flow);
+    const present = await runFlowHeadless(space, flow, { everyNode: true });
     expect(present.errors).toEqual(run.errors);
     expect(existsSync(path.join(space, "result.md"))).toBe(false);
   });
@@ -122,6 +122,12 @@ describe("headless Flow dependency checks", () => {
       "readFile:space:card.canvas.html",
     );
     expectStopped(run, "card", "Headline");
+  });
+
+  it("stops before an independent write when a LUT node's file is missing", async () => {
+    const lut = { id: "lut", type: "lut", position, config: { lutPath: "gone.cube" } };
+    const run = await runWith({ nodes: [lut], edges: [] }, "readFile:space:gone.cube");
+    expectStopped(run, "lut", noFileAt("gone.cube"));
   });
 
   it("ignores disabled dependencies and saved paths replaced by a wire", async () => {

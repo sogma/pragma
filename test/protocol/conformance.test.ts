@@ -9,7 +9,10 @@ import {
   type FlowReadResult,
   fingerprintOf,
   formatRootedPath,
+  inlineMedia,
+  type MediaGraph,
   type NodeExecutionContext,
+  ownBytes,
   type PortValue,
   parseRootedPath,
   prepareRun,
@@ -70,18 +73,23 @@ const index = JSON.parse(readFileSync(path.join(FOLDER, "index.json"), "utf8")) 
   cases: string[];
 };
 
+// A case names an image by an id, which is all this host's image holds.
+const PNG = "image/png";
+const imageOf = (id: string) => ({ mediaType: PNG, data: Buffer.from(id).toString("base64") });
+const media = (id: string) => inlineMedia(PNG, imageOf(id).data);
+const idOf = (image: MediaGraph) => Buffer.from(ownBytes(image)?.data ?? "", "base64").toString();
+
 function portValue(value: Value): PortValue {
-  if (value.type === "image") return { type: "image", mediaType: "image/png", data: String(value.image) };
+  if (value.type === "image") return { type: "image", ...media(String(value.image)) };
   if (value.type === "prompt") {
-    const images = (value.images as string[]).map((image) => ({ mediaType: "image/png", data: image }));
-    return { type: "prompt", text: String(value.text), images };
+    return { type: "prompt", text: String(value.text), images: (value.images as string[]).map(media) };
   }
   return value as PortValue;
 }
 
 function written(value: PortValue): Value {
-  if (value.type === "image") return { type: "image", image: value.data };
-  if (value.type === "prompt") return { type: "prompt", text: value.text, images: value.images.map((i) => i.data) };
+  if (value.type === "image") return { type: "image", image: idOf(value) };
+  if (value.type === "prompt") return { type: "prompt", text: value.text, images: value.images.map(idOf) };
   return value as Value;
 }
 
@@ -144,7 +152,7 @@ function hostOf(spec: Case) {
   const file = (target: string) => formatRootedPath(parseRootedPath(target));
   const read = (target: string): FlowReadResult => {
     const image = host.images?.[target];
-    if (image !== undefined) return { kind: "image", mediaType: "image/png", data: image };
+    if (image !== undefined) return { kind: "image", ...imageOf(image) };
     const text = host.files?.[target];
     if (text === undefined) throw new Error(`No such file: ${target}`);
     if (!target.endsWith(".table.html")) return { kind: "text", content: text };
@@ -170,6 +178,7 @@ function hostOf(spec: Case) {
     addRow: (async (_kind: string, _flow: string, target: string) => write(target)) as never,
     updateRow: (async (_kind: string, _flow: string, target: string) => write(target)) as never,
     writeTable: (async (_kind: string, _flow: string, target: string) => write(target)) as never,
+    saveImage: refused("saveImage") as never,
     generate: (async (_kind: string, _flow: string, body: { instruction: string; node?: string }) =>
       generated(body)) as never,
     generateOptions: refused("generateOptions") as never,
@@ -179,7 +188,7 @@ function hostOf(spec: Case) {
     generateVideo: refused("generateVideo") as never,
     generateImage: (async (_kind: string, _flow: string, body: { prompt: string; node?: string }) =>
       held({ call: "generateImage", ...(body.node ? { node: body.node } : {}), prompt: body.prompt }, () => ({
-        image: { mediaType: "image/png", data: `image of ${body.prompt}` },
+        image: imageOf(`image of ${body.prompt}`),
         path: `renders/${body.prompt}.png`,
         model: "m",
         take: 1,

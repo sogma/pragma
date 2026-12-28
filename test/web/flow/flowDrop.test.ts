@@ -56,6 +56,19 @@ describe("a tree drop onto empty pane", () => {
     });
   });
 
+  it("makes a LUT node for a LUT file, a library's included", () => {
+    const pane = document.createElement("div");
+    const createNode = vi.fn();
+    wireFlowDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "tools/story.flow.html", createNode });
+
+    drop(pane, "tools/looks/teal.cube");
+    drop(pane, "lib:film/teal.cube");
+    expect(createNode.mock.calls.map(([type, , , seed]) => [type, seed])).toEqual([
+      ["lut", { lutPath: "looks/teal.cube" }],
+      ["lut", { lutPath: "lib:film/teal.cube" }],
+    ]);
+  });
+
   // Load Class reads no library's Class.
   it("makes a Load Class node for a space's Class, and nothing for a library's", () => {
     const pane = document.createElement("div");
@@ -76,6 +89,9 @@ describe("what a drag consents to", () => {
   it("is the read of the one file dragged, never a Class's rows", () => {
     expect(dragConsents({ type: "loadNote", config: { notePath: "notes/a.md" } })).toEqual([
       { type: "readFile", path: "notes/a.md" },
+    ]);
+    expect(dragConsents({ type: "lut", config: { lutPath: "looks/teal.cube" } })).toEqual([
+      { type: "readFile", path: "looks/teal.cube" },
     ]);
     expect(dragConsents({ type: "loadClass", config: { classPath: "movie/world-elements.class.html" } })).toEqual([]);
   });
