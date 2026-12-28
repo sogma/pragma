@@ -117,7 +117,11 @@ In long threads, built-in chat sends previews of older, longer replies and web r
 
 When the nearest project `README.md` exceeds 8,000 characters, chat includes its beginning and end with a short list of headings when available. The assistant can read a section or the complete file as needed. This limit leaves the instructions in `AGENTS.md` intact.
 
-Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups the assistant gets a reference and can request passages by heading, page, exact text or character range. The thread keeps the extracted text of a PDF, so later edits to the PDF won’t change the copy the assistant reads.
+With a PDF in the active tab, you can ask built-in chat to summarize it or explain a specific page. Opening a PDF alone sends no text to the model. The assistant can read a page directly, search for exact text or request longer passages for a summary. PDFs up to 32 MB are supported. Image-only scans and files that require a password can’t be read.
+
+Pragma keeps recently extracted PDF text in a limited memory cache for follow-up questions. Each read checks file access and whether the PDF has changed. The cache clears when the server stops.
+
+To keep a copy of the text for later questions, attach the PDF to a message. Built-in chat sends up to 100,000 characters from each text upload or PDF with the message that attaches it. On follow-ups the assistant gets a reference and can request passages by heading, page, exact text or character range. Later edits to the PDF won’t change the attached copy.
 
 To save a model call, name an earlier attachment, section or web result in your message, such as `brief.md`, `brief.md#budget` or `web result 2`. Chat includes the requested text up front when it fits within the length and token limits.
 

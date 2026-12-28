@@ -5,8 +5,8 @@
 import { runWorkerJob } from "./workerJob.ts";
 
 export interface PdfText {
-  /** Each page's text, in order, through the page on which the text passed
-   * the `maxChars` asked for. */
+  /** Pages through the one reaching `maxChars`, or just the requested page
+   * (1-based). A blank page yields an empty string, a missing page no entry. */
   pages: string[];
   /** How many pages the PDF has. */
   pageCount: number;
@@ -15,7 +15,7 @@ export interface PdfText {
 export interface PdfTextReader {
   /** Rejects with a PdfPasswordError for a PDF that opens only with a
    * password, and once `signal` aborts. */
-  read(data: Uint8Array, options: { maxChars: number; signal: AbortSignal }): Promise<PdfText>;
+  read(data: Uint8Array, options: { maxChars: number; page?: number; signal: AbortSignal }): Promise<PdfText>;
 }
 
 /** A PDF that opens only with a password. */
@@ -41,6 +41,7 @@ export function pdfTextReader(): PdfTextReader {
 export interface PdfTextJob {
   data: Uint8Array;
   maxChars: number;
+  page?: number;
 }
 export type PdfTextReply = { text: PdfText } | { error: string; password?: true };
 
@@ -60,8 +61,8 @@ const HEAP_MB = 1024;
 // The default reader, in a thread of its own for each PDF.
 function workerPdfTextReader(): PdfTextReader {
   return {
-    async read(data, { maxChars, signal }) {
-      const job: PdfTextJob = { data, maxChars };
+    async read(data, { maxChars, page, signal }) {
+      const job: PdfTextJob = { data, maxChars, page };
       const reply = await runWorkerJob<PdfTextReply>(WORKER_URL, job, {
         signal,
         name: "PDF reader",

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, tool } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
@@ -15,6 +15,7 @@ import {
 import type { AssistantAccess, ChatResponse } from "../../src/protocol/api.ts";
 import { waitReasons } from "../../src/protocol/assistantRules.ts";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { CHAT_PDF_MAX_BYTES } from "../../src/protocol/chatFiles.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
@@ -25,6 +26,7 @@ import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStor
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
 import { type ImageProcessor, installImageProcessor } from "../../src/server/imageProcessor.ts";
 import type { McpConnector } from "../../src/server/mcpTools.ts";
+import { pdfTextReader } from "../../src/server/pdfText.ts";
 import { resolveRootedPath } from "../../src/server/rootedFiles.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
@@ -38,6 +40,7 @@ import {
 import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
+import { pdfOf } from "../support/pdf.ts";
 
 // The assistant's loop against the AI SDK's mock model — no provider, no
 // network. Pins the contract docs/architecture.md's Embedded assistant section
@@ -1394,6 +1397,140 @@ describe("runChatOn", () => {
     expect(seen).toContain("# Draft");
   });
 
+  describe("the focused PDF", () => {
+    const read = (input: object = {}) => ({ toolCall: { name: "read_current_pdf", input } });
+    const passages = (model: MockLanguageModelV4) =>
+      model.doStreamCalls.slice(1).map(({ prompt }) => {
+        const last = prompt.at(-1);
+        const part = last?.role === "tool" ? last.content[0] : undefined;
+        return part?.type === "tool-result" && part.output.type === "json" ? part.output.value : undefined;
+      });
+
+    it("extracts text only on demand, reuses it for passages and reads a replacement afresh", async () => {
+      const filePath = path.join(spaceRoot, "Terms.PDF");
+      await writeFile(filePath, pdfOf([["First clause"], ["Second clause"]]));
+      const pdf: EditorContext = { view: "pdf", filePath };
+      const extract = vi.spyOn(pdfTextReader(), "read");
+      try {
+        const idle = scripted([{ text: "Hello." }]);
+        await runChatOn(idle, spaceRoot, pdf, [], "Hi");
+        expect(extract).not.toHaveBeenCalled();
+        expect(offeredTools(idle)).not.toContain("read_current_document");
+        expect(offeredTools(idle)).not.toContain("edit_current_document");
+        expect(offeredTools(idle)).not.toContain("read_chat_attachment");
+
+        const model = scripted([
+          read(),
+          read({ page: 2, length: 11 }),
+          read({ page: 2, offset: 11 }),
+          read({ query: "First", length: 5 }),
+          { ...read(), before: () => writeFile(filePath, pdfOf([["New terms"]])) },
+        ]);
+        const activity = trackActivity();
+        await runChatOn(model, spaceRoot, pdf, [], "Summarize this.", { mode: "viewing", activity });
+        expect(offeredTools(model)).toContain("read_current_pdf");
+        const initial = JSON.stringify(model.doStreamCalls[0].prompt);
+        expect(initial).toContain("read_current_pdf");
+        expect(initial).not.toMatch(/clause|attaches it to a message/);
+        expect(passages(model)).toEqual([
+          { availablePages: 2, offset: 0, text: "## Page 1\n\nFirst clause\n\n## Page 2\n\nSecond clause\n" },
+          { availablePages: 2, offset: 0, text: "## Page 2\n\n", next: 11 },
+          { availablePages: 2, offset: 11, text: "Second clause" },
+          { availablePages: 2, offset: 11, text: "First", next: 16 },
+          { availablePages: 1, offset: 0, text: "## Page 1\n\nNew terms\n" },
+        ]);
+        expect(activity.read).toHaveBeenCalledTimes(5);
+        const followUp = scripted([read({ page: 1 })]);
+        await runChatOn(followUp, spaceRoot, pdf, [], "Check the first page.");
+        expect(passages(followUp)).toEqual([{ availablePages: 1, offset: 0, text: "## Page 1\n\nNew terms" }]);
+        expect(extract).toHaveBeenCalledTimes(2);
+      } finally {
+        extract.mockRestore();
+      }
+    });
+
+    it("reads longer passages for summaries while keeping page, lookup and explicit ranges small", async () => {
+      const filePath = path.join(spaceRoot, "manual.pdf");
+      await writeFile(filePath, pdfOf([["Manual"]]));
+      const content = `Manual ${"a".repeat(45_000)}`;
+      const extract = vi.spyOn(pdfTextReader(), "read").mockResolvedValue({ pages: [content], pageCount: 1 });
+      try {
+        const model = scripted([
+          read({ summary: true }),
+          read({ summary: true, offset: 20_000 }),
+          read({ summary: true, query: "Manual" }),
+          read({ summary: true, page: 1 }),
+          read({ summary: true, length: 100 }),
+          read(),
+          read({ summary: false, length: 8_000 }),
+        ]);
+        await runChatOn(model, spaceRoot, { view: "pdf", filePath }, [], "Summarize this.");
+        expect(toolDescription(model, "read_current_pdf")).toContain("summary=true");
+        const text = `## Page 1\n\n${content}`;
+        expect(passages(model)).toEqual([
+          { availablePages: 1, offset: 0, text: text.slice(0, 20_000), next: 20_000 },
+          { availablePages: 1, offset: 20_000, text: text.slice(20_000, 40_000), next: 40_000 },
+          { availablePages: 1, offset: 0, text: text.slice(0, 2_000), next: 2_000 },
+          { availablePages: 1, offset: 0, text: text.slice(0, 8_000), next: 8_000 },
+          { availablePages: 1, offset: 0, text: text.slice(0, 100), next: 100 },
+          { availablePages: 1, offset: 0, text: text.slice(0, 8_000), next: 8_000 },
+          { availablePages: 1, offset: 0, text: expect.stringMatching(/same text/i), next: 8_000 },
+        ]);
+        expect(extract).toHaveBeenCalledTimes(1);
+      } finally {
+        extract.mockRestore();
+      }
+    });
+
+    it("keeps selected, adjacent and background PDFs out of the tool", async () => {
+      const file = { filePath: path.join(spaceRoot, "Terms.pdf"), path: "Terms.pdf" };
+      await writeFile(file.filePath, pdfOf([["Private terms"]]));
+      const model = scripted([{ text: "Ok." }]);
+      await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "Summarize this.", {
+        selected: { ...file, previewing: true },
+        beside: { view: "pdf", ...file },
+        tabs: [file],
+      });
+      expect(offeredTools(model)).not.toContain("read_current_pdf");
+      expect(JSON.stringify(model.doStreamCalls[0].prompt)).not.toContain("Private terms");
+    });
+
+    it("refuses a different path and rechecks library access even for a cached page", async () => {
+      const config = isolateConfig();
+      const folder = tempDir("pragma-pdf-library-");
+      const give = (assistant: AssistantAccess) =>
+        giveSpaceLibraries(config, spaceRoot, [
+          { id: "refs", label: "Refs", path: folder, access: "read-only", assistant },
+        ]);
+      give("read-only");
+      const filePath = path.join(folder, "terms.pdf");
+      await writeFile(filePath, pdfOf([["First clause"], ["Second clause"]]));
+      await writeFile(path.join(spaceRoot, "other.pdf"), pdfOf([["Other terms"]]));
+      const model = scripted([
+        read({ path: "other.pdf" }),
+        read({ page: 1 }),
+        { ...read({ page: 1 }), before: async () => give("none") },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "pdf", filePath, path: "lib:refs/terms.pdf" }, [], "Read this.");
+      const results = model.doStreamCalls.slice(1).map(({ prompt }) => JSON.stringify(prompt.at(-1)));
+      expect(results[0]).not.toMatch(/Other terms|clause/);
+      expect(results[1]).toContain("First clause");
+      expect(results[2]).toContain("unavailable");
+      expect(results[2]).not.toContain("First clause");
+      expect(results[2]).not.toContain(folder);
+      expect(results.join("")).not.toMatch(/Other terms|Second clause/);
+    });
+
+    it("explains scans and oversized files without failing the reply", async () => {
+      const filePath = path.join(spaceRoot, "scan.pdf");
+      await writeFile(filePath, pdfOf([[]]));
+      const model = scripted([read(), { ...read(), before: () => truncate(filePath, CHAT_PDF_MAX_BYTES + 1) }]);
+      await runChatOn(model, spaceRoot, { view: "pdf", filePath }, [], "Read this.");
+      expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain("scanned pictures");
+      expect(JSON.stringify(model.doStreamCalls[2].prompt.at(-1))).toContain("32 MB");
+    });
+  });
+
   describe("an image on screen", () => {
     let frame: EditorContext;
 
@@ -1973,7 +2110,7 @@ describe("runChatOn", () => {
         ["take.mp4", "The user has selected the video `take.mp4`, which you can't read."],
         [
           "terms.pdf",
-          "The user has selected the PDF `terms.pdf`, whose text you can read only once the user attaches it to a message.",
+          "The user has selected the PDF `terms.pdf`, whose text you can read if the user focuses its tab or attaches it to a message.",
         ],
         ["logo.svg", "the image `logo.svg`. Its link is [[logo.svg]]. It's a vector image: read_space_file reads"],
       ];

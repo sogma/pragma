@@ -22,7 +22,7 @@ const CMAPS = `${
     : path.join(path.dirname(fileURLToPath(import.meta.url)), "pdf-cmaps")
 }/`;
 
-export async function readWithPdfjs(data: Uint8Array, maxChars: number): Promise<PdfText> {
+export async function readWithPdfjs(data: Uint8Array, maxChars: number, requested?: number): Promise<PdfText> {
   const task = getDocument({
     data,
     cMapUrl: CMAPS,
@@ -33,13 +33,14 @@ export async function readWithPdfjs(data: Uint8Array, maxChars: number): Promise
     const pdf = await task.promise;
     const pages: string[] = [];
     let chars = 0;
-    for (let number = 1; number <= pdf.numPages && chars < maxChars; number++) {
+    for (let number = requested ?? 1; number <= pdf.numPages && chars < maxChars; number++) {
       const page = await pdf.getPage(number);
       const content = await page.getTextContent();
       let text = "";
       for (const item of content.items) if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
       page.cleanup();
       pages.push(text);
+      if (requested !== undefined) break;
       chars += text.length;
     }
     return { pages, pageCount: pdf.numPages };

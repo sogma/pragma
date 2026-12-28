@@ -4,6 +4,7 @@ import { isSkillAddress } from "../protocol/agentsAddress.ts";
 import { requestedAnchor } from "../protocol/markdownSections.ts";
 import type { SkillReads } from "./assistantReading.ts";
 import { characterBoundary, passageWithDefaults } from "./chatAttachments.ts";
+import { pdfPassageWithDefaults } from "./chatPdfs.ts";
 import { hasLineBounds } from "./fileLines.ts";
 import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 
@@ -12,7 +13,13 @@ import { ATTACHED_TEXT_CHARS } from "./threadLog.ts";
 export const minRepeatChars = (name: string) =>
   name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
-const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result", "read_web_result"]);
+const PASSAGE_READS = new Set([
+  "read_chat_attachment",
+  "read_chat_reply",
+  "read_current_pdf",
+  "read_mcp_result",
+  "read_web_result",
+]);
 const SECTION_READS = new Set(["read_space_file", "read_pragma_spec"]);
 const READS = new Set([
   ...PASSAGE_READS,
@@ -73,7 +80,8 @@ function readRequest({ toolName: name, input }: ToolCallPart, documents: ReturnT
     return documentRequest(name, input, documents.currentFile);
   }
   const passage = PASSAGE_READS.has(name);
-  const args = passage ? passageWithDefaults(input) : input;
+  const args =
+    name === "read_current_pdf" ? pdfPassageWithDefaults(input) : passage ? passageWithDefaults(input) : input;
   const byHeading = name === "read_chat_attachment" || SECTION_READS.has(name);
   if (byHeading && "section" in args && typeof args.section === "string") {
     const { section, ...source } = args;

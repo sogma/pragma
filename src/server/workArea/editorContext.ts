@@ -15,6 +15,7 @@ export type SandboxEditor = Omit<ChatEditorHint, "selection"> & { selection?: Se
 /** What the built-in assistant is told besides. */
 export interface EditorNotes {
   previewFolder: FolderPreview;
+  focusPdf(path: string): string | undefined;
   /** The link its reply names an entry by. */
   link(path: string, folder: boolean): string | undefined;
   /** More on the Flow in front, by its address and the node selected in it. */
@@ -155,8 +156,9 @@ export async function readEditorContext(
         : undefined;
     const runs =
       kind === "flow" && place === "focused" && content !== undefined ? notes?.flow(path, selected && node) : undefined;
+    const pdf = place === "focused" && kind === "pdf" ? notes?.focusPdf(path) : undefined;
     const note = [
-      fileNote(path, content, folders as AgentGrants),
+      pdf ?? fileNote(path, content, folders as AgentGrants),
       elsewhere && "Another thread's changes to it wait for the user, so you read it as the space keeps it.",
       runs?.trim(),
     ]

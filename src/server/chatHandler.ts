@@ -97,6 +97,7 @@ import {
 } from "./chatAttachments.ts";
 import { createFolderPreviews, type FolderPreview } from "./chatFolders.ts";
 import { compactHistory, replyPassage } from "./chatHistory.ts";
+import { currentPdfReader, pdfPassage } from "./chatPdfs.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
 import { compactToolResults, createDocumentReads, minRepeatChars, previewMcpResults } from "./chatToolResults.ts";
 import { chatToolSelection } from "./chatToolSelection.ts";
@@ -151,13 +152,13 @@ import { columnIdChanges } from "./tableChange.ts";
 import type { ChatImages } from "./threads.ts";
 import type { ThumbnailStore } from "./thumbnailStore.ts";
 import { isPrivateFile, rootScopesOnDisk } from "./tree.ts";
-import { RULES_NOT_IN_FORCE } from "./workArea/agentHost.ts";
+import { type Reading, RULES_NOT_IN_FORCE } from "./workArea/agentHost.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
 import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
 
-// How the model is told of a PDF it is shown but not handed.
-const PDF_UNREAD = "whose text you can read only once the user attaches it to a message";
+// A selection or a second pane doesn't grant the focused tab's PDF read.
+const PDF_UNREAD = "whose text you can read if the user focuses its tab or attaches it to a message";
 
 // A turn asked its model for an effort level the model doesn't take.
 // Refused rather than sent without one: the reply would read as made at the
@@ -723,6 +724,7 @@ async function buildSpaceContext(
   outside: (address: string) => boolean,
   tabs: readonly OpenTab[],
   previewFolder: FolderPreview,
+  focusPdf: (address: string) => string | undefined,
 ): Promise<ChatInstructions> {
   const sections: string[] = [];
   const paneMode = (view: EditorContext): ChatMode =>
@@ -760,11 +762,12 @@ async function buildSpaceContext(
       video: `the video \`${address}\` open in a player`,
       audio: `the audio file \`${address}\` open in a player, which you can't read`,
       lut: `the LUT \`${address}\` open in a read-only preview, which you can't read`,
-      pdf: `the PDF \`${address}\` open in a read-only viewer, ${PDF_UNREAD}`,
+      pdf: `the PDF \`${address}\` open in a read-only viewer`,
     }[context.view];
     sections.push(
       `The user has ${surface}.${itsLink(linkTo, address)}` +
         (context.view === "image" ? ` ${howToSee(context)}` : "") +
+        (context.view === "pdf" ? ` ${focusPdf(address) ?? "Its text is unavailable."}` : "") +
         libraryNote(libraries, address),
     );
   } else if (isPaneBackedView(context)) {
@@ -1225,6 +1228,42 @@ export async function runChatOn(
   // the calls the model makes once it has that context.
   let readerActivity: ChatTurn["activity"];
   const openFolders = createFolderPreviews(linkTo, () => readerActivity?.listed());
+  let readPdf: ReturnType<typeof currentPdfReader> | undefined;
+  function focusPdf(address: string) {
+    if (shown.view !== "pdf" || !pdfMediaTypeForPath(address)) return;
+    readPdf = currentPdfReader(spaceRoot, address, shown.filePath);
+    return "Call read_current_pdf only when the answer needs its text. No attachment is needed.";
+  }
+
+  function pdfTools(consult?: (read: () => Promise<Reading>) => Promise<string>): ToolSet {
+    const reader = readPdf;
+    if (!reader) return {};
+    return {
+      read_current_pdf: tool({
+        description:
+          "Read the focused PDF. Use page (1-based) for one page or query for an exact, case-sensitive match. " +
+          "For a whole-document summary use summary=true for longer passages. " +
+          "Offsets start at zero in the PDF or page. Continue at next, keeping page or summary and omitting query.",
+        inputSchema: z.strictObject({
+          page: z.number().int().positive().optional(),
+          summary: z.boolean().optional(),
+          ...passageInputs,
+        }),
+        execute: async (input, { abortSignal }) => {
+          let passage: ReturnType<typeof pdfPassage> | undefined;
+          const read = async () => {
+            passage = pdfPassage(await reader(abortSignal, input.page), input);
+            readerActivity?.read();
+            return passage;
+          };
+          if (!consult) return read();
+          // The sandbox can return a refusal instead of the requested text.
+          const text = await consult(read);
+          return passage?.text === text ? passage : text;
+        },
+      }),
+    };
+  }
   // What an edit is based on: each file the model read whole this turn, as
   // it read it, by address, with the revision read before the text, so a
   // change landing after the read is refused at the write.
@@ -2242,6 +2281,7 @@ export async function runChatOn(
     (address) => outsideOf(address) !== undefined,
     tabs,
     openFolders.preview,
+    focusPdf,
   );
 
   const systemForView =
@@ -2325,6 +2365,7 @@ export async function runChatOn(
       reading: {
         ...documentTools,
         ...imageTools,
+        ...pdfTools(),
         ...openFolders.tools(),
         ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT })]),
         ...skillReads.tools(),
@@ -2370,7 +2411,12 @@ export async function runChatOn(
     const scopedRules = await toldRules(spaceRoot, [scope, ...allowances]);
     const rules = (path: string) => scopedRules.more(rootedScopeOf(rootScopesOnDisk(spaceRoot, path), path));
     return sandbox.run(
-      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote, rules, previewFolder: openFolders.preview } },
+      {
+        message,
+        mode,
+        editor,
+        notes: { link: linkTo, flow: flowRunsNote, rules, previewFolder: openFolders.preview, focusPdf },
+      },
       async ({
         instructions,
         formatInstructions,
@@ -2460,6 +2506,7 @@ export async function runChatOn(
           },
           {
             reading: {
+              ...pdfTools(consult),
               ...openFolders.tools(consult),
               ...toolSet(readers().tools.map((each) => ({ ...each, run: (input) => readWith(each.name, input) }))),
               ...skillReads.tools(consult),

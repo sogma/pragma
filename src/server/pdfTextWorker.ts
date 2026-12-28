@@ -13,10 +13,10 @@ const { readWithPdfjs } = await import("./pdfjsPdfText.ts").finally(() => {
   console.warn = warn;
 });
 
-const { data, maxChars } = workerData as PdfTextJob;
+const { data, maxChars, page } = workerData as PdfTextJob;
 let reply: PdfTextReply;
 try {
-  reply = { text: await readWithPdfjs(data, maxChars) };
+  reply = { text: await readWithPdfjs(data, maxChars, page) };
 } catch (error) {
   reply =
     error instanceof PdfPasswordError

@@ -39,7 +39,6 @@ import {
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
 import {
   CHAT_FILE_KINDS,
-  CHAT_PDF_MAX_BYTES,
   chatFileMaxBytes,
   chatPdfTextName,
   isAgentCommand,
@@ -62,7 +61,7 @@ import {
   type TurnCounts,
 } from "../chatHandler.ts";
 import { ChatImageError, makeChatImage } from "../chatImages.ts";
-import { keepChatPdf, UnreadablePdf } from "../chatPdfs.ts";
+import { keepChatPdf, pdfSizeProblem, UnreadablePdf } from "../chatPdfs.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { isClosedLibraryPath } from "../libraries.ts";
@@ -193,13 +192,13 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
   for (const [param, view] of FILE_VIEW_PARAMS) {
     const named = query(param);
     if (!named) continue;
-    if (view !== "image" && !hasPathScheme(named)) {
+    if (view !== "image" && view !== "pdf" && !hasPathScheme(named)) {
       const filePath = resolveWithinSpace(spaceRoot, named);
       if (view === "flow") return { view, filePath, node: query("node") || undefined };
       return { view, filePath };
     }
     const shown = shownFile(spaceRoot, named);
-    if (!shown) return { view: "none" };
+    if (!shown || (view === "pdf" && !isChatPdf(shown.path))) return { view: "none" };
     if (view === "flow") return { view, ...shown, node: query("node") || undefined };
     return { view, ...shown };
   }
@@ -251,9 +250,8 @@ async function attachedEntries(
     } else if (isChatPdf(found.path)) {
       const name = basenameOf(found.path);
       if (!isChatFileName(chatPdfTextName(name))) return `"${name}" can't be added: its name is too long.`;
-      if (found.size > CHAT_PDF_MAX_BYTES) {
-        return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the assistant takes of a PDF.`;
-      }
+      const problem = pdfSizeProblem(name, found.size);
+      if (problem) return problem;
       try {
         const bytes = await contentFiles.readBytes(found.filePath);
         const text = await keepChatPdf(spaceRoot, thread, name, bytes, signal, sandboxId);

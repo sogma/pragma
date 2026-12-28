@@ -20,6 +20,7 @@ import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts"
 import { openScreen } from "../../src/server/workArea/screen.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
+import { pdfOf } from "../support/pdf.ts";
 import { type AssistantCall, scriptedAssistant } from "../support/scriptedAssistant.ts";
 
 const CANVAS = "Art/Poster.canvas.html";
@@ -329,6 +330,33 @@ describe("what is on screen, for a thread in the review sandbox", () => {
         `{"kind":"${kind}","path":"Notes/${name}","note":"You can't see or read what it holds."}`,
       );
     }
+  });
+
+  it("lets built-in chat read a page on demand only while the PDF is focused", async () => {
+    const { chat, file, grants } = await fixture({ "Art/Terms.pdf": pdfOf([["Clause one"], ["Clause two"]]) });
+    const pdf: EditorContext = { view: "pdf", filePath: file("Art/Terms.pdf") };
+    const note: EditorContext = { view: "document", filePath: file("Notes/Plan.md") };
+    const beside = await chat([], note, pdf);
+    expect(beside.offered).not.toContain("read_current_pdf");
+    expect(beside.prompt).not.toContain("read_current_pdf");
+
+    const revoke = () => {
+      grants.current = undefined;
+    };
+    const { offered, prompt, last } = await chat(
+      [
+        { name: "read_current_pdf", input: { page: 2 } },
+        { name: "read_current_pdf", input: { page: 1 }, before: revoke },
+      ],
+      pdf,
+      note,
+    );
+    expect(offered).toContain("read_current_pdf");
+    expect(prompt).toContain("read_current_pdf");
+    expect(prompt).not.toContain("Clause");
+    expect(last(1)).toMatchObject({ type: "json", value: { text: expect.stringContaining("Clause two") } });
+    expect(last(2)).toMatchObject({ type: "text", value: expect.stringContaining("Request refused (denied)") });
+    expect(JSON.stringify([last(1), last(2)])).not.toContain("Clause one");
   });
 
   it("keeps a private file out of every answer", async () => {
