@@ -147,7 +147,7 @@ export function mathEngine(): MathEngine {
 }
 
 function createEngine(): MathEngine {
-  SafeHandler(RegisterHTMLHandler(browserAdaptor()));
+  SafeHandler<HTMLElement, Text, Document>(RegisterHTMLHandler(browserAdaptor()));
   const tex = new TeX<HTMLElement, Text, Document>({ packages: [...PACKAGES, "pragma-packages"] });
   jax = tex;
   const chtml = new CHTML<HTMLElement, Text, Document>({ fontData: BundledTexFont, displayOverflow: "scroll" });
