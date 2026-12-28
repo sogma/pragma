@@ -62,6 +62,8 @@ import {
   roundPixels,
   SLICE,
   sizeOf,
+  stepIn,
+  toFloats,
   union,
 } from "./pixels.ts";
 import { type Crew, startCrew } from "./workerJob.ts";
@@ -108,7 +110,7 @@ interface Bands {
   changes?: readonly Recoloring[];
   layers: readonly PartNode[];
   /** Floats, or the bytes of the finished picture. */
-  out: Channels;
+  out: Uint8Array | Float32Array;
 }
 
 interface BandFilm extends Omit<FilmPass, "pixels" | "first"> {
@@ -171,7 +173,7 @@ async function drawBand(job: Bands, piece: number): Promise<void> {
   // Read before the band is drawn over it.
   const under = beneath && film && underFilm(job, beneath, film, piece);
   if (beneath !== out) {
-    if (beneath) data.set(beneath.subarray(from, to));
+    if (beneath) toFloats(beneath.subarray(from, to), data);
     // The memory can hold an earlier picture.
     else data.fill(0);
   }
@@ -196,7 +198,7 @@ function underFilm({ rect, rows }: Bands, beneath: Channels, { edges, ...film }:
   const last = Math.min(height, end + margin);
   const pixels = zeros((last - first) * width * 4);
   const copy = (from: Channels, top: number, bottom: number, to: number) =>
-    pixels.set(from.subarray(top * width * 4, bottom * width * 4), (to - first) * width * 4);
+    toFloats(from.subarray(top * width * 4, bottom * width * 4), pixels, (to - first) * width * 4);
   if (edges) {
     const above = (2 * piece - 1) * margin;
     const below = (2 * piece + 1) * margin;
@@ -249,7 +251,7 @@ async function drawLight(job: Light, piece: number): Promise<void> {
     const to = Math.min(grid.height, from + GRID_ROWS);
     // The memory can hold an earlier Film's light, and this adds to it.
     light.fill(0, from * grid.width, to * grid.width);
-    gatherLight(pixels.data, pixels.width, pixels.height, grid, light, from, to);
+    gatherLight(pixels.data, pixels.width, pixels.height, grid, light, from, to, 255 * stepIn(pixels.data));
   } else if (job.kind === "spread") {
     const { radius, threshold, ...maps } = job.scatters[piece >> 1];
     const part = piece % 2 ? "narrow" : "broad";
@@ -325,6 +327,9 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
     return taken;
   }
   const floats = (count: number) => new Float32Array(take(count * 4), 0, count);
+  // A picture drawn here, which is always in floats.
+  const drawnHere = (picture: Placed | undefined): picture is Placed<Float32Array> =>
+    picture !== undefined && lent.has(picture.pixels.data.buffer);
   // Leaves alone what wasn't taken here, such as a layer's own pixels.
   function giveBack(...done: (ArrayBufferView | undefined)[]): void {
     for (const each of done) if (each && lent.delete(each.buffer)) spare.push(each.buffer);
@@ -332,7 +337,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   const giveBackLayers = (layers: readonly PartNode[]): void => {
     for (const node of layers) {
       if (node.kind === "group") giveBackLayers(node.layers);
-      else if (node.kind !== "adjustment") giveBack(node.pixels.data);
+      else if ("pixels" in node) giveBack(node.pixels.data);
     }
   };
 
@@ -363,7 +368,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   }
 
   // A picture's rows within `margin` of each line between two bands.
-  async function edgesOf({ width, height, data }: Pixels<Channels>, margin: number): Promise<Float32Array | undefined> {
+  async function edgesOf({ width, height, data }: Pixels<Float32Array>, margin: number) {
     const lines = Math.ceil(height / rows) - 1;
     if (!margin || !lines) return undefined;
     const edges = floats(lines * 2 * margin * width * 4);
@@ -392,10 +397,10 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   ): Promise<Placed> {
     const { width, height } = sizeOf(rect);
     const pass = beneath && film ? await filmOver(beneath, film, frame) : undefined;
-    const replaces = !out && beneath !== undefined && lent.has(beneath.pixels.data.buffer);
+    const replaces = !out && drawnHere(beneath);
     if (replaces && pass) pass.edges = await edgesOf(beneath.pixels, pass.margin);
     const finished = out && { pixels: { width, height, data: out }, x: rect.left, y: rect.top };
-    const drawn: Placed = finished ?? (replaces ? beneath : pictureIn(rect));
+    const drawn: Placed<Uint8Array | Float32Array> = finished ?? (replaces ? beneath : pictureIn(rect));
     const pictures = { beneath: beneath?.pixels.data, out: drawn.pixels.data };
     const job: Bands = { kind: "bands", rect, frame, rows, ...pictures, film: pass, layers, ...rest };
     await run(job, Math.ceil(height / rows));
@@ -429,6 +434,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
   // A node as a band can draw it, where `within` shows it.
   async function ready(node: PixelNode, within: Rect): Promise<PartNode | undefined> {
     if (node.kind === "adjustment") return isRecoloring(node.change) ? { ...node, change: node.change } : undefined;
+    if (node.kind === "gradient") return node;
     const { opacity, blend } = node;
     if (node.kind === "turned") return { ...(await looked(node.layer, node.box)), turned: node.turned, opacity, blend };
     if (node.kind !== "group") return readyLayer(node, within);
@@ -537,7 +543,7 @@ export function drawingCost(width: number, height: number, layers: readonly Pixe
 
   const load = (pixels: Pixels<Channels> | undefined) => {
     if (!pixels) return;
-    const size = pixels.width * pixels.height * 4;
+    const size = pixels.width * pixels.height * 4 * pixels.data.BYTES_PER_ELEMENT;
     kept += size;
     loaded = Math.max(loaded, size);
   };
@@ -586,7 +592,8 @@ export function drawingCost(width: number, height: number, layers: readonly Pixe
     let filmed = false;
     for (const node of shownLayers(nodes)) {
       let own = 0;
-      if (node.kind === "adjustment") {
+      if (node.kind === "gradient") own = look({ mask: node.mask }, within, within);
+      else if (node.kind === "adjustment") {
         own = look({ mask: node.mask }, within, within);
         if (isFilm(node.change)) {
           own = Math.max(own, film(node.change, within));

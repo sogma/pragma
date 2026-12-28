@@ -2,9 +2,20 @@
 // canvas.
 import { zeros } from "./workingArrays.ts";
 
-/** What pixels wait in: bytes, or floats from 0 to 255 while they are worked
- * on, so a byte and its float are the same number. */
-export type Channels = Uint8Array | Float32Array;
+/** What pixels wait in: bytes, the 16 bits of a deeper file, or floats from 0
+ * to 255 while they are worked on, so a byte and its float are the same
+ * number. */
+export type Channels = Uint8Array | Uint16Array | Float32Array;
+
+/** What one step of 255 is in these values. */
+export const stepIn = (data: Channels): number => (data instanceof Uint16Array ? 257 : 1);
+
+/** Writes values into floats from 0 to 255, from the place `at`. */
+export function toFloats(from: Channels, to: Float32Array, at = 0): void {
+  const step = stepIn(from);
+  if (step === 1) to.set(from, at);
+  else for (let i = 0; i < from.length; i++) to[at + i] = from[i] / step;
+}
 
 /** Pixels as RGBA, not premultiplied, row by row. */
 export interface Pixels<Data extends Channels = Uint8Array> {
@@ -91,7 +102,7 @@ export function cut(placed: Placed, within: Rect): Placed<Float32Array> | undefi
   const { width: stride, data: from } = placed.pixels;
   for (let row = 0; row < height; row++) {
     const at = ((area.top - placed.y + row) * stride + (area.left - placed.x)) * 4;
-    data.set(from.subarray(at, at + width * 4), row * width * 4);
+    toFloats(from.subarray(at, at + width * 4), data, row * width * 4);
   }
   return part;
 }

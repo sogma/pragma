@@ -1,5 +1,6 @@
 import type { BlendMode, BlurEdges, StrokePosition, TextAlign } from "./canvasFile.ts";
 import type { LayerFilm } from "./canvasFilm.ts";
+import type { LayerGradient } from "./canvasGradient.ts";
 import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
 import type { ChannelCurves } from "./curves.ts";
@@ -149,6 +150,16 @@ export interface StackShape extends CanvasShape {
   effects?: Effects;
 }
 
+/** A gradient over the whole stack, its pixels not rounded. */
+export interface StackGradient {
+  kind: "gradient";
+  gradient: LayerGradient;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+  mask?: StackMask;
+}
+
 /** An isolated group blends as one picture at the group's opacity.
  * Otherwise each layer blends over what lies beneath the group. */
 export interface StackGroup {
@@ -176,7 +187,7 @@ export interface StackAdjustment {
   mask?: StackMask;
 }
 
-export type StackLayer = StackImage | StackText | StackShape | StackGroup | StackAdjustment;
+export type StackLayer = StackImage | StackText | StackShape | StackGradient | StackGroup | StackAdjustment;
 
 /** Layers are listed top first in the canvas's pixel coordinates. */
 export interface PictureStack {
@@ -187,8 +198,8 @@ export interface PictureStack {
 
 export interface CanvasRenderer {
   /** Draw the stack over transparency in sRGB, clipped to its size, and round
-   * the finished picture alone, to 8 bits a channel, halves up. Apply
-   * orientation and resample the first frame of each image. Draw SVGs without
-   * loading anything they name and text as glyph outlines. */
+   * the finished picture alone, to 8 bits a channel, halves up. Read each image
+   * at its own depth, apply its orientation and resample its first frame. Draw
+   * SVGs without loading anything they name and text as glyph outlines. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }

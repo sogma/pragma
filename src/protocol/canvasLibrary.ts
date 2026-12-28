@@ -39,6 +39,7 @@ export type {
   Picture,
   PictureStack,
   StackAdjustment,
+  StackGradient,
   StackGroup,
   StackImage,
   StackLayer,

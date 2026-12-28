@@ -86,7 +86,9 @@ All in `src/protocol/canvasFile.ts`:
 - A shape's outline, gradient and stroke come from
   `src/protocol/canvasShape.ts`, one SVG for both drawings, so a shape needs
   no second set of math. A gradient or a solid layer is that SVG's rectangle
-  at the canvas's size.
+  at the canvas's size. Only a gradient layer's pixels are worked out again for
+  the flattened image, in `src/protocol/canvasGradient.ts`, as the SVG's come
+  out rounded.
 - CSS masks an element after its `filter`. A masked layer's adjustments and
   blur therefore draw in a box inside it, and its other effects on the `<li>`.
   The editor draws the same boxes, with mask pictures of its own
@@ -95,6 +97,9 @@ All in `src/protocol/canvasFile.ts`:
   layers with equal settings share one filter.
 - The flattened image is rounded once, when it is finished. A step passes its
   decimals on and holds its own result to 0 to 255.
+- An image waits at its file's own depth, so its values are bytes or 16 bits.
+  A step that reads one goes through `src/server/pixels.ts`, which turns both
+  into 0 to 255.
 - Browsers keep premultiplied 8-bit pixels. Where a blurred alpha rounds to
   0 its color is gone, so decide what shows there and do the same in both.
 - An adjustment layer blends inside its SVG filter, never through

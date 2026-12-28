@@ -176,34 +176,34 @@ describe("a canvas's picture version", () => {
     ]);
   });
 
-  it("fills the whole canvas with a gradient layer", async () => {
+  it("fills the whole canvas with a gradient layer, in a group of its own too", async () => {
     const stops = [
       { color: "#0000ff", opacity: 1, place: 50 },
       { color: "#00ff00", opacity: 1, place: 50 },
     ];
+    const gradient = { type: "linear", from: { x: 0, y: 0 }, to: { x: 100, y: 0 }, stops } as const;
+    const fade: CanvasLayer = { kind: "gradient", name: "Fade", opacity: 1, gradient };
+    const group: CanvasLayer = { kind: "group", name: "Faded", isolation: "isolate", opacity: 0.5, layers: [fade] };
     const name = "poster.canvas.html";
-    const file = await canvasAt(name, [
-      {
-        kind: "gradient",
-        name: "Fade",
-        opacity: 0.5,
-        gradient: { type: "linear", from: { x: 0, y: 0 }, to: { x: 100, y: 0 }, stops },
-      },
-    ]);
-    const found = await findCanvas(root, name, file);
-    if (!found) throw new Error("no canvas");
-    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
-    const { data, info } = await sharp(await canvasPicture(found, root, file, store))
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const pixel = (x: number, y: number) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
-    const [right, bottom] = [info.width - 1, info.height - 1];
-    expect([pixel(0, 0), pixel(right, 0), pixel(0, bottom), pixel(right, bottom)]).toEqual([
-      [0, 0, 255, 128],
-      [0, 255, 0, 128],
-      [0, 0, 255, 128],
-      [0, 255, 0, 128],
-    ]);
+    for (const layer of [{ ...fade, opacity: 0.5 }, group]) {
+      const file = await canvasAt(name, [layer]);
+      const found = await findCanvas(root, name, file);
+      if (!found) throw new Error("no canvas");
+      const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+      const { data, info } = await sharp(await canvasPicture(found, root, file, store))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const pixel = (x: number, y: number) => [
+        ...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4),
+      ];
+      const [right, bottom] = [info.width - 1, info.height - 1];
+      expect([pixel(0, 0), pixel(right, 0), pixel(0, bottom), pixel(right, bottom)]).toEqual([
+        [0, 0, 255, 128],
+        [0, 255, 0, 128],
+        [0, 0, 255, 128],
+        [0, 255, 0, 128],
+      ]);
+    }
   });
 
   it("fills the canvas with a solid layer, clear parts included", async () => {
@@ -530,6 +530,18 @@ describe("a canvas's masks", () => {
     expect(await at(-12_000)).toBeLessThan(5);
     expect(Math.abs((await at(-19_998)) - 127)).toBeLessThan(5);
     expect(await at(-28_000)).toBeGreaterThan(250);
+  });
+
+  it("bound what a gradient layer lays over the canvas", async () => {
+    await put("hide.png", await half());
+    const [from, to] = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ] as const;
+    const stops = [0, 100].map((place) => ({ color: "#ff0000", opacity: 1, place }));
+    const gradient = { type: "linear", from, to, stops } as const;
+    const { alphas } = await drawn([{ kind: "gradient", name: "Fade", opacity: 1, gradient, mask }]);
+    expect(alphas).toEqual([0, 0, 255, 255]);
   });
 
   it("bound what an adjustment and a group change", async () => {

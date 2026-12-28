@@ -1,5 +1,5 @@
 import { rotatedBox, rotatePoint, rotationAxes, rotationOffset } from "../protocol/canvasTransform.ts";
-import { blank, clip, even, grow, handBack, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
+import { blank, clip, even, grow, handBack, type Placed, type Rect, SLICE, sizeOf, stepIn } from "./pixels.ts";
 
 interface Point {
   x: number;
@@ -102,6 +102,7 @@ export async function rotatePixels(
   const part = clip(area, within);
   if (!part) return undefined;
   const { width: w, height: h, data: input } = source.pixels;
+  const step = stepIn(input);
   const { width, height } = sizeOf(part);
   const drawn = blank(part);
   const { data } = drawn.pixels;
@@ -135,10 +136,10 @@ export async function rotatePixels(
       const v = y - sin * col;
       if (exact) {
         const at = ((v - 0.5) * w + (u - 0.5)) * 4;
-        data[to] = input[at];
-        data[to + 1] = input[at + 1];
-        data[to + 2] = input[at + 2];
-        data[to + 3] = input[at + 3];
+        data[to] = input[at] / step;
+        data[to + 1] = input[at + 1] / step;
+        data[to + 2] = input[at + 2] / step;
+        data[to + 3] = input[at + 3] / step;
         continue;
       }
       const coverage =
@@ -171,10 +172,10 @@ export async function rotatePixels(
       }
       if (a <= 0) continue;
       // Some weights are below 0, so a sum can lie outside what it sums.
-      data[to] = held(r / a);
-      data[to + 1] = held(g / a);
-      data[to + 2] = held(b / a);
-      data[to + 3] = coverage * Math.min(255, a);
+      data[to] = held(r / a / step);
+      data[to + 1] = held(g / a / step);
+      data[to + 2] = held(b / a / step);
+      data[to + 3] = coverage * Math.min(255, a / step);
     }
   }
   return drawn;

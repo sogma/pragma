@@ -12,12 +12,14 @@
 // pixels around its own says how far in `effectNeeds`, or a seam shows where
 // two parts meet.
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
+import { gradientRows, type LayerGradient } from "../protocol/canvasGradient.ts";
 import { rotatePoint } from "../protocol/canvasTransform.ts";
 import { filmReach } from "../protocol/filmPixels.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 import { type Recoloring, recolorFor } from "../protocol/recolor.ts";
 import {
   blank,
+  type Channels,
   clip,
   cut,
   even,
@@ -31,6 +33,8 @@ import {
   rectOf,
   SLICE,
   sizeOf,
+  stepIn,
+  toFloats,
   union,
 } from "./pixels.ts";
 import { rotatePixels, type Turn, type Turned } from "./rotateLayer.ts";
@@ -70,6 +74,13 @@ export interface TurnedLayer {
   blend?: BlendMode;
 }
 
+/** A gradient over the canvas, `box`, worked out row by row where it is drawn. */
+export interface PixelGradient extends Pick<Look<never>, "opacity" | "blend" | "mask"> {
+  kind: "gradient";
+  gradient: LayerGradient;
+  box: Rect;
+}
+
 /** Layers drawn as one picture first when `isolated`, which a group with
  * changes, a mask or effects always is; otherwise each over what lies beneath the
  * group. */
@@ -89,12 +100,12 @@ export interface PixelAdjustment<Change = ColorChange> {
   mask?: PixelMask;
 }
 
-export type PixelNode = PixelLayer | TurnedLayer | PixelGroup | PixelAdjustment;
+export type PixelNode = PixelLayer | TurnedLayer | PixelGradient | PixelGroup | PixelAdjustment;
 
 /** What a part of a canvas is drawn from. A Film needs the light of all that
  * lies beneath it, and a turned look its whole layer, so neither is here. Each
  * group is isolated. */
-export type PartNode = PixelLayer<Recoloring> | PartGroup | PixelAdjustment<Recoloring>;
+export type PartNode = PixelLayer<Recoloring> | PixelGradient | PartGroup | PixelAdjustment<Recoloring>;
 export interface PartGroup extends Look<Recoloring> {
   kind: "group";
   layers: readonly PartNode[];
@@ -123,6 +134,9 @@ async function paintNode(surface: Surface, node: PartNode, canvas: Rect): Promis
   if (node.kind === "adjustment") {
     const { change, ...look } = node;
     await layOver(surface, placedSurface(surface), { ...look, changes: [change] }, canvas);
+  } else if (node.kind === "gradient") {
+    const { gradient, box, ...look } = node;
+    await layLines(surface, { box, fill: gradientRows(gradient, sizeOf(box)) }, look, box);
   } else if (node.kind === "group") {
     const { kind: _, layers, ...look } = node;
     const box = clip(boundsOf(layers), readByLayer(within, look.effects));
@@ -182,8 +196,10 @@ export function boundsOf(layers: readonly (PixelNode | PartNode)[]): Rect | unde
 }
 
 // The box a layer's pixels are drawn in, its effects aside.
-const ownBox = (layer: PixelLayer<unknown> | TurnedLayer): Rect =>
-  layer.kind === "turned" ? layer.turned.area : (layer.turned?.area ?? rectOf(layer));
+function ownBox(layer: PixelLayer<unknown> | TurnedLayer | PixelGradient): Rect {
+  if (layer.kind === "gradient") return layer.box;
+  return layer.kind === "turned" ? layer.turned.area : (layer.turned?.area ?? rectOf(layer));
+}
 
 type Separable = (backdrop: number, source: number) => number;
 
@@ -340,18 +356,33 @@ export function rowLayer(opacity: number, blend: BlendMode = "normal"): LayRow {
   };
 }
 
-/** A picture laid over the surface a row at a time, each row changed and
- * masked on the way. The picture can be the surface itself: what lies beneath
- * a part it leaves clear then stays clear. */
-export async function layOver(
-  surface: Surface,
-  picture: Placed,
-  { opacity, blend, changes = [], mask }: Look<Recoloring>,
-  frame: Rect = rectOf(picture),
-): Promise<void> {
-  const reach = clip(rectOf(picture), rectOf(placedSurface(surface)));
-  if (!reach) return;
+/** What is laid over a surface: `fill` puts what lies in `box` into a line, from
+ * the column `left` of a row. */
+interface Lines {
+  box: Rect;
+  fill: (line: Float32Array, left: number, row: number) => void;
+}
+
+/** A picture laid over the surface. It can be the surface itself: what lies
+ * beneath a part it leaves clear then stays clear. */
+function layOver(surface: Surface, picture: Placed, look: Look<Recoloring>, frame = rectOf(picture)): Promise<void> {
   const { pixels, x, y } = picture;
+  const fill: Lines["fill"] = (line, left, row) => {
+    const from = ((row - y) * pixels.width + (left - x)) * 4;
+    toFloats(pixels.data.subarray(from, from + line.length), line);
+  };
+  return layLines(surface, { box: rectOf(picture), fill }, look, frame);
+}
+
+// A row at a time, each changed and masked on the way.
+async function layLines(
+  surface: Surface,
+  { box, fill }: Lines,
+  { opacity, blend, changes = [], mask }: Look<Recoloring>,
+  frame: Rect,
+): Promise<void> {
+  const reach = clip(box, rectOf(placedSurface(surface)));
+  if (!reach) return;
   const { width } = sizeOf(reach);
   const recolors = changes.map((change) => recolorFor(change, reach, frame));
   const shown = mask && (await maskCoverage(mask, reach));
@@ -361,8 +392,7 @@ export async function layOver(
   for (let row = reach.top; row < reach.bottom; row++) {
     const down = row - reach.top;
     if (down > 0 && down % rows === 0) await handBack();
-    const from = ((row - y) * pixels.width + (reach.left - x)) * 4;
-    line.set(pixels.data.subarray(from, from + width * 4));
+    fill(line, reach.left, row);
     for (const recolor of recolors) recolor(line, 0, down);
     if (shown) hide(line, 0, shown, down * width, width);
     lay(surface.data, ((row - surface.top) * surface.width + (reach.left - surface.left)) * 4, line, 0, width);
@@ -388,7 +418,7 @@ export async function recolor(
 /** What hides part of a layer: the luminance of a picture with its corner at
  * `x`, `y`, running on past its edges. Without a picture it is all black. */
 export interface PixelMask {
-  picture?: Pixels;
+  picture?: Pixels<Channels>;
   x: number;
   y: number;
   blur: number;
@@ -456,6 +486,8 @@ export async function maskCoverage(
   const across = read.right - read.left;
   const plane = zeros(across * (read.bottom - read.top));
   const { width: stride, data } = picture;
+  const white = 255 * stepIn(data) ** 2;
+  const shown = (pixel: number) => luminance(data, pixel) / white;
   const last = { x: stride - 1, y: picture.height - 1 };
   const inside = (value: number, end: number) => Math.min(end, Math.max(0, value));
   const point = place && pointIn(place);
@@ -464,7 +496,7 @@ export async function maskCoverage(
     const line = inside(row - y, last.y) * stride;
     for (let column = read.left; column < read.right; column++, at++) {
       if (!point) {
-        plane[at] = luminance(data, line + inside(column - x, last.x));
+        plane[at] = shown(line + inside(column - x, last.x));
         continue;
       }
       const lies = point(column + 0.5, row + 0.5);
@@ -472,8 +504,8 @@ export async function maskCoverage(
       const v = inside(lies.y - y - 0.5, last.y);
       const [left, top] = [Math.floor(u), Math.floor(v)];
       const [right, upper, lower] = [Math.min(last.x, left + 1), top * stride, Math.min(last.y, top + 1) * stride];
-      const above = lerp(luminance(data, upper + left), luminance(data, upper + right), u - left);
-      const below = lerp(luminance(data, lower + left), luminance(data, lower + right), u - left);
+      const above = lerp(shown(upper + left), shown(upper + right), u - left);
+      const below = lerp(shown(lower + left), shown(lower + right), u - left);
       plane[at] = lerp(above, below, v - top);
     }
   }
@@ -487,10 +519,9 @@ export async function maskCoverage(
 }
 
 // A pixel's luminance in sRGB as SVG weighs it, times its alpha.
-function luminance(data: Uint8Array, pixel: number): number {
+function luminance(data: Channels, pixel: number): number {
   const at = pixel * 4;
-  const level = 0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2];
-  return (level * data[at + 3]) / 255;
+  return (0.2126 * data[at] + 0.7152 * data[at + 1] + 0.0722 * data[at + 2]) * data[at + 3];
 }
 
 /** Holds the alpha of `count` pixels, from the value `at`, to what a mask

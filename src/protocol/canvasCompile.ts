@@ -13,7 +13,6 @@ import {
   everyLayer,
   fillShape,
   imageScaling,
-  isFillLayer,
   isImageLayer,
   isIsolated,
   isLutPath,
@@ -257,7 +256,11 @@ async function stackOf(
       if (change) stack.push({ kind: "adjustment", change, opacity, blend, mask });
       continue;
     }
-    if (isFillLayer(layer)) {
+    if (layer.kind === "gradient") {
+      stack.push({ kind: "gradient", gradient: layer.gradient, opacity, blend, mask });
+      continue;
+    }
+    if (layer.kind === "solid") {
       stack.push({ kind: "shape", ...fillShape(layer, canvas), x: 0, y: 0, opacity, blend, mask });
       continue;
     }

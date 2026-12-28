@@ -1,6 +1,7 @@
 // A gradient layer's gradient, or a shape's: its words in `data-gradient`, and
 // the SVG element that draws it, the same in the file, on the stage and in the
-// server's picture (docs/protocol.md's "Canvas layers").
+// server's picture (docs/protocol.md's "Canvas layers"). A layer's has pixels
+// of its own in that picture, since the SVG's come out rounded.
 
 export const GRADIENT_TYPES = ["linear", "radial"] as const;
 export type GradientType = (typeof GRADIENT_TYPES)[number];
@@ -73,12 +74,18 @@ export function gradientId(gradient: LayerGradient, { width, height }: { width: 
   return `gradient-${words.replaceAll(".", "_").replace(/[#,]/g, "").replaceAll(" ", "-")}`;
 }
 
-/** The element a fill names, in the box's own pixels: in shares of the box, a
- * circle would stretch to an oval and a line's bands lean. */
+// Its line in the box's own pixels: in shares of the box, a circle would
+// stretch to an oval and a line's bands lean.
+function lineIn({ from, to }: LayerGradient, { width, height }: { width: number; height: number }) {
+  const [x1, x2] = [from.x, to.x].map((x) => (x * width) / 100);
+  const [y1, y2] = [from.y, to.y].map((y) => (y * height) / 100);
+  return { x1, y1, x2, y2 };
+}
+
+/** The element a fill names. */
 export function gradientMarkup(gradient: LayerGradient, size: { width: number; height: number }): string {
-  const { type, from, to } = gradient;
-  const [x1, x2] = [from.x, to.x].map((x) => (x * size.width) / 100);
-  const [y1, y2] = [from.y, to.y].map((y) => (y * size.height) / 100);
+  const { type } = gradient;
+  const { x1, y1, x2, y2 } = lineIn(gradient, size);
   const stops = gradient.stops
     .map(({ color, opacity, place }) => {
       const clear = opacity === 1 ? "" : ` stop-opacity="${opacity}"`;
@@ -90,4 +97,37 @@ export function gradientMarkup(gradient: LayerGradient, size: { width: number; h
     return `<radialGradient ${start} cx="${x1}" cy="${y1}" r="${Math.hypot(x2 - x1, y2 - y1)}">${stops}</radialGradient>`;
   }
   return `<linearGradient ${start} x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops}</linearGradient>`;
+}
+
+/** What fills a line with the gradient's pixels in a box of this size, from
+ * the column `left` of a row: RGBA from 0 to 255, not premultiplied and not
+ * rounded, each worked out at its middle. */
+export function gradientRows(
+  gradient: LayerGradient,
+  size: { width: number; height: number },
+): (line: Float32Array, left: number, row: number) => void {
+  const { type, stops } = gradient;
+  const { x1, y1, x2, y2 } = lineIn(gradient, size);
+  const [dx, dy] = [x2 - x1, y2 - y1];
+  const squared = dx * dx + dy * dy;
+  const places = stops.map(({ place }) => place / 100);
+  const colors = stops.map(({ color, opacity }) => [
+    ...[1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)),
+    opacity * 255,
+  ]);
+  return (line, left, row) => {
+    const y = row + 0.5 - y1;
+    // The stops at the pixel's place or before it. Of several at one place the
+    // last counts.
+    let passed = 0;
+    for (let at = 0, x = left + 0.5 - x1; at < line.length; at += 4, x++) {
+      const place = type === "radial" ? Math.sqrt((x * x + y * y) / squared) : (x * dx + y * dy) / squared;
+      while (passed < places.length && places[passed] <= place) passed++;
+      while (passed > 0 && places[passed - 1] > place) passed--;
+      const before = colors[Math.max(0, passed - 1)];
+      const after = colors[Math.min(colors.length - 1, passed)];
+      const share = before === after ? 0 : (place - places[passed - 1]) / (places[passed] - places[passed - 1]);
+      for (let c = 0; c < 4; c++) line[at + c] = before[c] + (after[c] - before[c]) * share;
+    }
+  };
 }

@@ -40,7 +40,15 @@ interface Raster {
   image: import("sharp").Sharp;
   width: number;
   height: number;
+  /** Its file holds more than 8 bits a channel. */
+  deep?: boolean;
 }
+
+/** A layer drawn from pixels: any but a group, an adjustment and a gradient. */
+type PictureLayer = Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" } | { kind: "gradient" }>;
+
+/** Values as a file holds them: bytes, or 16 bits where it is deeper. */
+type FileData = Uint8Array | Uint16Array;
 
 interface Source {
   box: Rect;
@@ -51,8 +59,12 @@ interface Source {
   native?: { width: number; height: number };
 }
 
-/** Takes pixels whose size is known now and that `read` gets later. */
-type ReadLater = (size: { width: number; height: number }, read: () => Promise<Pixels>) => Pixels;
+/** Takes pixels whose size and depth are known now and that `read` gets later. */
+type ReadLater = (
+  size: { width: number; height: number },
+  read: () => Promise<Pixels<FileData>>,
+  deep?: boolean,
+) => Pixels<FileData>;
 
 function outline(layer: StackTextSetting, preview = false) {
   const stroke = layer.effects?.stroke;
@@ -84,8 +96,31 @@ export function createSharpImageProcessor(): ImageProcessor {
   async function open(picture: Picture) {
     const sharp = await load();
     const image = sharp(picture.data, { autoOrient: true, failOn: "error" });
-    const { autoOrient } = await image.metadata();
-    return { image, width: autoOrient.width, height: autoOrient.height };
+    const { autoOrient, ...file } = await image.metadata();
+    return { image, width: autoOrient.width, height: autoOrient.height, file };
+  }
+
+  // A picture to draw: its file's bytes, or a deeper file at 16 bits.
+  //
+  // By itself, the library takes a deep file's colors through its profile into
+  // a wide space of its own and leaves them there. So it is told to leave the
+  // profile alone, and to go from the file's own space to sRGB once. It must not
+  // be asked to without one: it would take the colors for that wide space's.
+  //
+  // It pads 10- and 12-bit values with zeros, which leaves white short of white.
+  async function openLayer(picture: Picture): Promise<Raster> {
+    const { file, ...opened } = await open(picture);
+    if (file.depth === "uchar") return opened;
+    const sharp = await load();
+    const image = sharp(picture.data, { autoOrient: true, failOn: "error", ignoreIcc: true });
+    const { bitsPerSample = 16, channels, space, hasProfile } = file;
+    if (bitsPerSample < 16) {
+      const each = (value: number) => Array<number>(channels).fill(value);
+      image.linear(each(0xffff / (0x10000 - 2 ** (16 - bitsPerSample))), each(0.5));
+    }
+    if (hasProfile) image.toColourspace(space).withIccProfile("srgb");
+    else image.toColourspace("rgb16");
+    return { ...opened, image, deep: true };
   }
 
   // An SVG drawn at `size`. The library reads one at the density asked, which
@@ -105,9 +140,7 @@ export function createSharpImageProcessor(): ImageProcessor {
 
   // Text's ink can reach outside its layout box. Only the latter determines
   // the pivot, including lines that draw no ink.
-  const sourceOf = async (
-    layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>,
-  ): Promise<Source | undefined> => {
+  const sourceOf = async (layer: PictureLayer): Promise<Source | undefined> => {
     const { rotation, x, y } = layer;
     if (layer.kind === "text") {
       const content = await outline(layer);
@@ -137,7 +170,7 @@ export function createSharpImageProcessor(): ImageProcessor {
       // With a native size only the part inside the picture is rasterized.
       return { box, frame, content, turn, native: { width: filled.width + 2 * by, height: filled.height + 2 * by } };
     }
-    const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
+    const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await openLayer(layer.picture);
     const native = {
       width: layer.width ?? ("width" in content ? content.width : 0),
       height: layer.height ?? ("height" in content ? content.height : 0),
@@ -156,7 +189,7 @@ export function createSharpImageProcessor(): ImageProcessor {
     { box, content, turn, native }: Source,
     within: Rect,
     later: ReadLater,
-  ): (Placed<Uint8Array> & { turned?: Turned }) | undefined => {
+  ): (Placed<FileData> & { turned?: Turned }) | undefined => {
     const area = clip(turn ? turnedBounds(box, turn) : box, within);
     if (!area) return undefined;
     const { width, height } = sizeOf(box);
@@ -181,7 +214,9 @@ export function createSharpImageProcessor(): ImageProcessor {
       if (right <= left || bottom <= top) return undefined;
       const window = { left, top, width: right - left, height: bottom - top };
       const [x, y] = [box.left + left / sx, box.top + top / sy];
-      const placed = { x, y, pixels: later(window, () => extract(image, window)) };
+      const { deep } = content;
+      const pixels = later(window, () => (deep ? extractDeep(image, window) : extract(image, window)), deep);
+      const placed = { x, y, pixels };
       if (!turn) return placed;
       const drawn = { left: x, top: y, right: x + window.width / sx, bottom: y + window.height / sy };
       const shown = clip(turnedBounds(drawn, turn), area);
@@ -227,7 +262,7 @@ export function createSharpImageProcessor(): ImageProcessor {
     const within = (side: number) => Math.max(1, Math.round(side * Math.min(1, held, MASK_SIDE / side)));
     const drawn = { width: within(width), height: within(height) };
     const box = { left: x, top: y, right: x + drawn.width, bottom: y + drawn.height };
-    const content = picture && (picture.mediaType === "image/svg+xml" ? picture : await open(picture));
+    const content = picture && (picture.mediaType === "image/svg+xml" ? picture : await openLayer(picture));
     const native = content && "mediaType" in content ? drawn : undefined;
     const straight = !rotation && !turn && drawn.width === width && drawn.height === height;
     const place = straight ? undefined : { x, y, width, height, rotation, drawn, turn };
@@ -314,12 +349,14 @@ export function createSharpImageProcessor(): ImageProcessor {
       const sharp = await load();
       // Every size is known before any image is read, so a canvas waits for its
       // memory and its turn with nothing loaded.
-      const reads: { pixels: Pixels; read: () => Promise<Pixels> }[] = [];
-      const later: ReadLater = ({ width, height }, read) => {
-        const pixels = { width, height, data: new Uint8Array() };
+      const reads: { pixels: Pixels<FileData>; read: () => Promise<Pixels<FileData>> }[] = [];
+      const later: ReadLater = ({ width, height }, read, deep) => {
+        const pixels = { width, height, data: deep ? new Uint16Array() : new Uint8Array() };
         reads.push({ pixels, read });
         return pixels;
       };
+      const { width, height } = stack;
+      const canvas = { left: 0, top: 0, right: width, bottom: height };
       const layOut = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
@@ -329,6 +366,9 @@ export function createSharpImageProcessor(): ImageProcessor {
           return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
         }
         if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within, later) };
+        if (layer.kind === "gradient") {
+          return { ...layer, box: canvas, mask: await covering(layer.mask, canvas, later) };
+        }
         const source = await sourceOf(layer);
         if (!source) return undefined;
         const { turn, frame } = source;
@@ -365,8 +405,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         }
         return nodes;
       };
-      const { width, height } = stack;
-      const layers = await layOutAll(stack.layers, { left: 0, top: 0, right: width, bottom: height });
+      const layers = await layOutAll(stack.layers, canvas);
       const place = await drawingTurns.enter(drawingCost(width, height, layers), asked);
       const { threads } = place;
       try {
@@ -394,14 +433,16 @@ export function createSharpImageProcessor(): ImageProcessor {
 // Pixels moved to memory that threads share, where any other is copied to each
 // of them. The library's memory is freed at once: a collector that runs late
 // would hold every image twice.
-async function sharedPixels(data: Uint8Array): Promise<Uint8Array> {
-  const shared = new Uint8Array(new SharedArrayBuffer(data.length));
-  for (let at = 0; at < data.length; at += 4 * SLICE) {
+async function sharedPixels(data: FileData): Promise<FileData> {
+  const { buffer, byteOffset, byteLength } = data;
+  const from = new Uint8Array(buffer, byteOffset, byteLength);
+  const shared = new Uint8Array(new SharedArrayBuffer(byteLength));
+  for (let at = 0; at < byteLength; at += 4 * SLICE) {
     if (at > 0) await handBack();
-    shared.set(data.subarray(at, at + 4 * SLICE), at);
+    shared.set(from.subarray(at, at + 4 * SLICE), at);
   }
-  if (data.buffer instanceof ArrayBuffer && data.buffer.byteLength === data.length) data.buffer.transfer(0);
-  return shared;
+  if (buffer instanceof ArrayBuffer && buffer.byteLength === byteLength) buffer.transfer(0);
+  return data instanceof Uint16Array ? new Uint16Array(shared.buffer) : shared;
 }
 
 async function extract(image: Raster["image"], window: { left: number; top: number; width: number; height: number }) {
@@ -412,6 +453,20 @@ async function extract(image: Raster["image"], window: { left: number; top: numb
     .raw({ depth: "uchar" })
     .toBuffer({ resolveWithObject: true });
   return { width: info.width, height: info.height, data };
+}
+
+// The same at 16 bits, of a deeper file.
+async function extractDeep(
+  image: Raster["image"],
+  window: { left: number; top: number; width: number; height: number },
+): Promise<Pixels<Uint16Array>> {
+  const { data, info } = await image
+    .extract(window)
+    .ensureAlpha()
+    .raw({ depth: "ushort" })
+    .toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  return { width, height, data: new Uint16Array(data.buffer, data.byteOffset, data.length / 2) };
 }
 
 // Resolve the SVG's own aspect ratio and viewBox before the outer transform.
@@ -438,7 +493,7 @@ function readByEffects(within: Rect, effects: Effects | undefined): Rect {
 
 // A layer's effects but a stroke drawn along its outlines: any of a shape's,
 // and a text layer's outside or centered.
-function outlinedApart({ kind, effects }: Exclude<StackLayer, { kind: "adjustment" }>): Effects | undefined {
+function outlinedApart({ kind, effects }: PictureLayer): Effects | undefined {
   if (!effects?.stroke) return effects;
   if (kind !== "shape" && (kind !== "text" || effects.stroke.position === "inside")) return effects;
   const { stroke: _outlined, ...rest } = effects;

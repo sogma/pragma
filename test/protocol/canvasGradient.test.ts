@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   gradientId,
   gradientMarkup,
+  gradientRows,
   gradientText,
   type LayerGradient,
   parseGradient,
@@ -90,5 +91,46 @@ describe("a gradient's element", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(id).toMatch(/^[\w-]+$/);
     expect(line("0 5 1 1")).toBe(line("0.0 5.00 1 1"));
+  });
+});
+
+describe("a gradient's pixels", () => {
+  const line = (text: string, width: number, { row = 0, height = 1, left = 0, count = width } = {}) => {
+    const pixels = new Float32Array(count * 4);
+    gradientRows(parseGradient(text) as LayerGradient, { width, height })(pixels, left, row);
+    return Array.from({ length: count }, (_, i) => [...pixels.subarray(i * 4, i * 4 + 4)]);
+  };
+
+  it("lie between two stops at each one's middle, the color and the opacity apart and neither rounded", () => {
+    const pixels = line("linear 0 0 100 0, #000a00 0 0, #ff6400 1 100", 10);
+    for (const [i, pixel] of pixels.entries()) {
+      const share = (i + 0.5) / 10;
+      expect(pixel).toEqual([255 * share, 10 + 90 * share, 0, 255 * share].map(Math.fround));
+    }
+  });
+
+  it("hold the outermost stops' colors past them, and take the last of several at one place", () => {
+    const text = "linear 0 0 100 0, #ff0000 1 30, #00ff00 1 50, #ffffff 1 50, #0000ff 0.2 50, #0000ff 0.2 90";
+    // The middle of the third of five is at 50%.
+    expect(line(text, 5)).toEqual([
+      [255, 0, 0, 255],
+      [255, 0, 0, 255],
+      [0, 0, 255, 51],
+      [0, 0, 255, 51],
+      [0, 0, 255, 51],
+    ]);
+  });
+
+  it("follow a slanted line and a circle, in any part of a row", () => {
+    const size = { height: 20, row: 14 };
+    const slanted = line("linear 0 0 100 100, #000000 1 0, #ffffff 1 100", 10, size);
+    // How far along the line from 0, 0 to 10, 20 each lies.
+    expect(slanted.map(([r]) => r)).toEqual(
+      Array.from({ length: 10 }, (_, x) => Math.fround((255 * ((x + 0.5) * 10 + 14.5 * 20)) / 500)),
+    );
+    const circle = "radial 50 50 50 100, #000000 1 0, #ffffff 1 100";
+    const round = line(circle, 10, size);
+    for (const [x, [r]] of round.entries()) expect(r).toBeCloseTo((255 * Math.hypot(x - 4.5, 4.5)) / 10, 3);
+    expect(line(circle, 10, { ...size, left: 3, count: 4 })).toEqual(round.slice(3, 7));
   });
 });

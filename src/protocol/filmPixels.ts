@@ -128,15 +128,16 @@ interface Scatter {
 }
 
 /** Fills rows `from` to `to` of the light grid with the average light of the
- * pixels under each sample. */
+ * pixels under each sample, whose channels run from 0 to `white`. */
 export function gatherLight(
-  data: Values,
+  data: Values | Uint16Array,
   width: number,
   height: number,
   grid: LightGrid,
   light: Float32Array,
   from: number,
   to: number,
+  white = 255,
 ) {
   const { step, left, top } = grid;
   const end = Math.min(height, to * step - top);
@@ -148,7 +149,7 @@ export function gatherLight(
         b = data[i + 2];
       const luma = r * 0.24 + g * 0.66 + b * 0.1;
       light[row + Math.floor((x + left) / step)] +=
-        ((luma * 0.6 + 0.4 * Math.max(r, g, b)) * data[i + 3]) / (255 * 255);
+        ((luma * 0.6 + 0.4 * Math.max(r, g, b)) * data[i + 3]) / (white * white);
     }
   }
   // A partial sample along the edge still covers all of the pixels it reads.

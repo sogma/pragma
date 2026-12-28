@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { adjustmentMatrices, filterMatrix } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
-import type { StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
+import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
+import type { PictureStack, StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
 import { drawingTurns } from "../../src/server/drawingTurns.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
@@ -289,6 +291,206 @@ describe("a shape's stroke wider than the shape", () => {
       const { red, clear } = await draw(each, 250, "outside");
       expect([red > 0, clear], JSON.stringify(each)).toEqual([true, 0]);
     }
+  });
+});
+
+describe("a file of more than 8 bits a channel", () => {
+  const values = async (stack: PictureStack) =>
+    sharp((await processor.flatten(stack)).data)
+      .raw()
+      .toBuffer();
+  const layer = (data: Buffer, fields: Partial<StackImage> = {}): StackImage => ({
+    picture: { mediaType: "image/png", data },
+    x: 0,
+    y: 0,
+    opacity: 1,
+    ...fields,
+  });
+  // Colors as a file holds them, at its depth.
+  const stored = (colors: Uint8Array | Uint16Array, width: number, channels: 1 | 3 | 4) => {
+    const height = colors.length / channels / width;
+    const image = sharp(colors, { raw: { width, height, channels } });
+    const deep = colors instanceof Uint16Array;
+    return image.toColourspace(channels === 1 ? (deep ? "grey16" : "b-w") : deep ? "rgb16" : "srgb");
+  };
+  const deeper = (colors: Uint8Array) => Uint16Array.from(colors, (value) => value * 257);
+  const word = (value: number) => {
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32BE(value);
+    return bytes;
+  };
+  // The library can only add a profile by changing the colors to fit it.
+  const tagged = (png: Buffer, profile: Buffer | undefined) => {
+    if (!profile) return png;
+    const chunk = Buffer.concat([Buffer.from("iCCPicc\0\0", "latin1"), deflateSync(profile)]);
+    const header = png.subarray(0, 33);
+    return Buffer.concat([header, word(chunk.length - 4), chunk, word(crc32(chunk)), png.subarray(header.length)]);
+  };
+  const profileOf = async (name: string) => {
+    const file = await sharp(await solid("#ff0000"))
+      .withIccProfile(name)
+      .png()
+      .toBuffer();
+    return (await sharp(file).metadata()).icc;
+  };
+  // Gray of gamma 1.8, lighter in sRGB than the same values without a profile.
+  const grayProfile = () => {
+    const white = Buffer.concat([0.9642, 1, 0.8249].map((value) => word(Math.round(value * 65536))));
+    const tags = {
+      wtpt: Buffer.concat([Buffer.from("XYZ \0\0\0\0", "latin1"), white]),
+      kTRC: Buffer.concat([Buffer.from("curv\0\0\0\0", "latin1"), word(1), Buffer.from([1, 205, 0, 0, 0, 0, 0, 0])]),
+    };
+    const table = Object.keys(tags).map((name, i) => Buffer.concat([Buffer.from(name), word(156 + i * 20), word(20)]));
+    const header = Buffer.alloc(128);
+    word(196).copy(header);
+    header.write("\x02\x10\0\0mntrGRAYXYZ ", 8, "latin1");
+    header.write("acsp", 36);
+    white.copy(header, 68);
+    return Buffer.concat([header, word(2), ...table, ...Object.values(tags)]);
+  };
+
+  it("shows the colors it would at 8 bits, whatever their profile", async () => {
+    const colors = ["ff0000", "00ff00", "0000ff", "e63c28", "28a0dc", "808080", "141414", "f0c83c"];
+    const patches = Uint8Array.from(colors.flatMap((color) => [...Buffer.from(color, "hex")]));
+    const grays = Uint8Array.of(0, 20, 60, 100, 128, 180, 230, 255);
+    const shown = async (held: Uint8Array | Uint16Array, profile: Buffer | undefined) => {
+      const file = tagged(
+        await stored(held, 8, held.length === 8 ? 1 : 3)
+          .png()
+          .toBuffer(),
+        profile,
+      );
+      const { depth, hasProfile } = await sharp(file).metadata();
+      expect([depth, hasProfile]).toEqual([held instanceof Uint16Array ? "ushort" : "uchar", profile !== undefined]);
+      return values({ width: 8, height: 1, layers: [layer(file)] });
+    };
+    for (const [held, profile, changes] of [
+      [patches, undefined, false],
+      [patches, await profileOf("srgb"), false],
+      [patches, await profileOf("p3"), true],
+      [grays, undefined, false],
+      [grays, grayProfile(), true],
+    ] as const) {
+      const [right, deep] = [await shown(held, profile), await shown(deeper(held), profile)];
+      for (const [i, value] of deep.entries()) expect(Math.abs(value - right[i])).toBeLessThanOrEqual(1);
+      const plain = await shown(held, undefined);
+      expect(right.some((value, i) => Math.abs(value - plain[i]) > 5)).toBe(changes);
+    }
+  });
+
+  it("keeps its depth under adjustments, scaled or not, where one of 8 bits comes out in steps", async () => {
+    // A fifth of the way from black to white, which these stretch all the way.
+    const ramp = (white: number) => Array.from({ length: 1000 }, (_, x) => Math.round(((400 + x / 5) / 1000) * white));
+    const stretch = contrast(500);
+    const levels = async (held: Uint8Array | Uint16Array, fields: Partial<StackImage>) => {
+      const image = layer(await stored(held, 1000, 1).png().toBuffer(), fields);
+      const dim = { kind: "adjustment" as const, change: { matrices: [filterMatrix("invert", 100)] }, opacity: 1 };
+      const layers = [{ ...dim, change: stretch }, dim, image];
+      return new Set(await values({ width: image.width ?? 1000, height: 1, layers })).size;
+    };
+    for (const fields of [{}, { width: 700, height: 1 }]) {
+      expect(await levels(Uint16Array.from(ramp(65535)), fields)).toBeGreaterThan(250);
+      expect(await levels(Uint8Array.from(ramp(255)), fields)).toBeLessThan(60);
+    }
+  });
+
+  it("reads white as white from 10 bits, whose values the library pads with zeros", async () => {
+    const white = Uint16Array.from({ length: 16 * 16 * 4 }, () => 65535);
+    const file = await stored(white, 16, 4).avif({ bitdepth: 10, lossless: true }).toBuffer();
+    expect(await sharp(file).metadata()).toMatchObject({ depth: "ushort", bitsPerSample: 10, channels: 4 });
+    // Blue beneath, and ten steps of 255 stretched over all of them.
+    const beneath = layer(await solid("#0000ff", 16, 16));
+    const steep = (x: number) => Math.max(0, (x - 245) / 10) * 255;
+    const curve = Float64Array.from({ length: 256 }, (_, x) => steep(x));
+    const layers = [
+      { kind: "adjustment" as const, change: { curves: [[curve, curve, curve]] as const }, opacity: 1 },
+      { ...layer(file), picture: { mediaType: "image/avif" as const, data: file } },
+      beneath,
+    ];
+    expect(new Set(await values({ width: 16, height: 16, layers }))).toEqual(new Set([255]));
+  });
+
+  it("is turned, filmed and masked as the same colors in bytes are", async () => {
+    const colors = Uint8Array.from({ length: 60 * 40 * 4 }, (_, i) => (i * 7919) >> 5);
+    const smooth = Uint8Array.from({ length: 60 * 40 }, (_, i) => (i % 60) * 4);
+    const drawn = async (hold: (colors: Uint8Array) => Uint8Array | Uint16Array) => {
+      const [picture, mask] = [layer(await stored(hold(colors), 60, 4).png().toBuffer()), hold(smooth)];
+      const shown = { mediaType: "image/png" as const, data: await stored(mask, 60, 1).png().toBuffer() };
+      const look: Partial<StackImage> = {
+        changes: [{ film: DEFAULT_FILM }],
+        mask: { picture: shown, x: 10, y: 10, width: 60, height: 40, rotation: 20, blur: 2, opacity: 0.9 },
+      };
+      const layers = [layer(picture.picture.data as Buffer, { ...look, x: 10, y: 10, rotation: 30 }), picture];
+      return values({ width: 80, height: 70, layers });
+    };
+    const [bytes, deep] = [await drawn((held) => held), await drawn(deeper)];
+    expect(new Set(bytes).size).toBeGreaterThan(200);
+    expect(Math.max(...deep.map((value, i) => Math.abs(value - bytes[i])))).toBeLessThanOrEqual(1);
+  });
+
+  it("leaves an image of 8 bits as it is", async () => {
+    const colors = Uint8Array.from({ length: 256 * 3 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 7919) >> 5));
+    const drawn = await values({
+      width: 64,
+      height: 12,
+      layers: [layer(await stored(colors, 64, 4).png().toBuffer())],
+    });
+    expect(Buffer.compare(drawn, colors)).toBe(0);
+  });
+});
+
+describe("a gradient layer", () => {
+  const stops = (opacity: number): LayerGradient["stops"] => [
+    { color: "#0b1a33", opacity: 1, place: 10 },
+    { color: "#c86428", opacity, place: 60 },
+    { color: "#2a4a78", opacity: 1, place: 90 },
+  ];
+  const size = { width: 120, height: 90 };
+  const drawn = async (layers: PictureStack["layers"]) =>
+    sharp((await processor.flatten({ ...size, layers })).data)
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+
+  it("lies within a step of the library's own", async () => {
+    for (const type of ["linear", "radial"] as const) {
+      for (const opacity of [1, 0.3]) {
+        const gradient = { type, from: { x: 20, y: 10 }, to: { x: 75, y: 120 }, stops: stops(opacity) };
+        const shape = {
+          kind: "shape" as const,
+          shape: "rectangle" as const,
+          ...size,
+          color: "none",
+          gradient,
+          x: 0,
+          y: 0,
+        };
+        const [ours, theirs] = [
+          await drawn([{ kind: "gradient", gradient, opacity: 1 }]),
+          await drawn([{ ...shape, opacity: 1 }]),
+        ];
+        // What it puts over what lies beneath, or a faint color's rounding would
+        // count as much as a solid one's.
+        const laid = (data: Buffer, i: number) => (i % 4 === 3 ? data[i] : (data[i] * data[i - (i % 4) + 3]) / 255);
+        for (let i = 0; i < ours.length; i++)
+          expect(Math.abs(laid(ours, i) - laid(theirs, i))).toBeLessThanOrEqual(opacity === 1 ? 1 : 2);
+      }
+    }
+  });
+
+  it("passes on what lies between two steps of 255", async () => {
+    // Four steps over the whole canvas, spread out to all of them.
+    const [from, to] = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ];
+    const ends = ["#7e7e7e", "#828282"].map((color, i) => ({ color, opacity: 1, place: i * 100 }));
+    const change = contrast(6000);
+    const shades = await drawn([
+      { kind: "adjustment", change, opacity: 1 },
+      { kind: "gradient", gradient: { type: "linear", from, to, stops: ends }, opacity: 1 },
+    ]);
+    expect(new Set(shades).size).toBeGreaterThan(100);
   });
 });
 

@@ -2,14 +2,17 @@ import { availableParallelism } from "node:os";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { Worker } from "node:worker_threads";
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { BLEND_MODES, filterMatrix, hueSaturationMatrices } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
 import { channelCurves, curveSamples, IDENTITY_CURVE } from "../../src/protocol/curves.ts";
-import type { Effects, StackAdjustment, StackImage } from "../../src/protocol/pictureStack.ts";
+import type { Effects, StackAdjustment } from "../../src/protocol/pictureStack.ts";
 import {
   lookBox,
   type PixelAdjustment,
+  type PixelGradient,
   type PixelGroup,
   type PixelLayer,
   type PixelNode,
@@ -68,17 +71,18 @@ const HEIGHT = 400;
 const CANVAS = { left: 0, top: 0, right: WIDTH, bottom: HEIGHT };
 const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
-// One of each kind of layer, their sizes, places and order set by the seed.
-function stackOf(seed: number): PixelNode[] {
+// One of each kind of layer, their sizes, places and order set by the seed. The
+// images hold the same colors at 16 bits as in bytes.
+function stackOf(seed: number, deep = false): PixelNode[] {
   let state = seed;
   const random = () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 2 ** 32;
   };
   const between = (from: number, to: number) => from + Math.floor(random() * (to - from + 1));
-  const noise = (width: number, height: number): Pixels => {
+  const noise = (width: number, height: number): Pixels<Uint8Array | Uint16Array> => {
     const data = Uint8Array.from({ length: width * height * 4 }, () => between(0, 255));
-    return { width, height, data };
+    return { width, height, data: deep ? Uint16Array.from(data, (value) => value * 257) : data };
   };
   const mix = () => ({ opacity: between(4, 10) / 10, blend: BLEND_MODES[between(0, BLEND_MODES.length - 1)] });
   const image = (look: Partial<PixelLayer> = {}): PixelLayer => ({
@@ -150,14 +154,32 @@ function stackOf(seed: number): PixelNode[] {
     const box = { left: layer.x, top: layer.y, right: layer.x + width, bottom: layer.y + height };
     return { ...layer, turned: { turn, scaleX: 1, scaleY: 1, area: turnedBounds(box, turn) } };
   };
+  const gradient = (): PixelGradient => {
+    const place = () => ({ x: between(-20, 120), y: between(-20, 120) });
+    const stops = [0, 40, 40, 100].map((at, i) => ({
+      color: i % 2 ? color : "#ffcc00",
+      opacity: 1 - i / 5,
+      place: at,
+    }));
+    const type = between(0, 1) ? "radial" : "linear";
+    return {
+      kind: "gradient",
+      gradient: { type, from: place(), to: place(), stops },
+      box: CANVAS,
+      ...mix(),
+      mask: mask(),
+    };
+  };
   const layers = [
     image(),
+    gradient(),
+    image({ changes: [film(), curves] }),
     image({ changes: [curves, film(), toned, film()], mask: mask() }),
     image({ changes: [vignette], mask: mask(), effects: near() }),
     image({ changes: [film()], effects: far }),
     turned(),
     turnedLook(),
-    group([adjustment(toned), image()], { changes: [curves], mask: mask(), effects: near() }),
+    group([adjustment(toned), gradient(), image()], { changes: [curves], mask: mask(), effects: near() }),
     group([group([adjustment(film()), image()], { isolated: false, opacity: 1, blend: undefined }), image()]),
     group([image({ effects: near() })], { changes: [film(), vignette], effects: far }),
     group([adjustment(film()), image()], { isolated: false, opacity: 0.7, blend: undefined }),
@@ -189,6 +211,7 @@ describe("a canvas drawn in bands", () => {
     expect(finished).toEqual({ pictures: 1, inRange: true });
     expect(await Promise.all([alike(37, 3), alike(384, 8)])).toEqual([true, true]);
     expect(threads.started).toBe(11);
+    expect(same(await composite(WIDTH, HEIGHT, stackOf(seed, true), { threads: 2 }), whole)).toBe(true);
   });
 
   // Each Film draws over the picture it reads. In a layer 16,384 pixels wide,
@@ -260,6 +283,16 @@ describe("a canvas drawn in bands", () => {
     // The finished picture, the image, and its copy for the threads.
     expect(takes(image)).toBeGreaterThan(3 * picture);
     expect(takes(image, image) - takes(image)).toBeGreaterThanOrEqual(picture);
+    const deep = { ...image, pixels: { ...image.pixels, data: new Uint16Array() } };
+    expect(takes(deep) - takes(image)).toBe(2 * picture);
+    // A gradient has no pixels of its own, but its mask does.
+    const box = { left: 0, top: 0, right: 4000, bottom: 3000 };
+    const place = { x: 0, y: 0 };
+    const gradient: LayerGradient = { type: "linear", from: place, to: { x: 100, y: 0 }, stops: [] };
+    const fade: PixelGradient = { kind: "gradient", gradient, box, opacity: 1 };
+    const mask = { picture: image.pixels, ...place, blur: 0, opacity: 1 };
+    expect(takes(fade)).toBeLessThan(takes(image));
+    expect(takes({ ...fade, mask }) - takes(fade)).toBeGreaterThan(picture);
     // Floats take four times as much as bytes.
     expect(takes(film, image) - takes(image)).toBeGreaterThan(4 * picture);
     expect(takes(far) - takes(image)).toBeGreaterThan(3 * 4 * picture);
@@ -291,15 +324,25 @@ describe("a canvas drawn in bands", () => {
   });
 
   // Enough steps for two threads.
-  const asked = async () => {
-    const { flatten, writePng } = createSharpImageProcessor();
-    const data = Uint8Array.from({ length: 200 * 200 * 4 }, (_, i) => (i * 7919) >> 5);
-    const picture = await writePng({ width: 200, height: 200, data });
+  const asked = async (deep = false) => {
+    const size = { width: 600, height: 600 };
+    const bytes = Uint8Array.from({ length: 600 * 600 * 4 }, (_, i) => (i * 7919) >> 5);
+    const image = sharp(deep ? Uint16Array.from(bytes, (value) => value * 257) : bytes, {
+      raw: { ...size, channels: 4 },
+    }).toColourspace(deep ? "rgb16" : "srgb");
+    const picture = { mediaType: "image/png" as const, data: await image.png().toBuffer() };
     const change = { matrices };
     const over = Array.from({ length: 14 }, (): StackAdjustment => ({ kind: "adjustment", change, opacity: 0.9 }));
-    const image: StackImage = { picture, x: 0, y: 0, width: 600, height: 600, opacity: 1 };
-    return async () => (await flatten({ width: 600, height: 600, layers: [...over, image] })).data;
+    const layers = [...over, { picture, x: 0, y: 0, opacity: 1 }];
+    const { flatten } = createSharpImageProcessor();
+    return async () => (await flatten({ ...size, layers })).data;
   };
+
+  it("draws a file of 16 bits a channel on its threads as it does the same colors in bytes", async () => {
+    const [bytes, deep] = [await (await asked())(), await (await asked(true))()];
+    expect(threads.started).toBe(4);
+    expect(same(deep, bytes)).toBe(true);
+  });
 
   it("has the threads to itself however many are asked for at once, one on a computer with one", async () => {
     const drawn = await asked();
