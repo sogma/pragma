@@ -125,6 +125,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     pickModel: vi.fn(),
     drawings: fakeObjectDrawings(),
     solids: fakeLayerSolids(),
+    expedite: vi.fn(async () => undefined),
     expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,

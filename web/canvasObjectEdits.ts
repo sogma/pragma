@@ -175,6 +175,14 @@ interface Drawn {
   box?: SnapshotBox;
 }
 
+interface LiveFrame extends Size {
+  live: LiveDrawing & { canvas: HTMLCanvasElement };
+  version: string;
+  mark: string | undefined;
+  scale: number;
+  ending?: boolean;
+}
+
 /** How one layer is drawn, from the files as they are now. */
 interface Drawer extends Pick<ObjectDetail, "open" | "drawRegion"> {
   /** Names what it is drawn from, for what can't be opened. */
@@ -196,7 +204,8 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
   let canvas = 0;
   let version = 0;
   let memo: { scene: ObjectScene; version: number; shown: ObjectScene } | undefined;
-  const canvases = new Map<string, LiveDrawing>();
+  const canvases = new Map<string, LiveFrame>();
+  let offLoss: (() => void) | undefined;
   let serial = 0;
   // What was asked for since the canvas opened, so a drag asks for each file
   // once: how often it turned out to have changed, or that it can't be opened.
@@ -208,6 +217,12 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
   function changed(): void {
     version++;
     deps.changed(false);
+  }
+
+  function frameAt(at: string): LiveFrame | undefined {
+    const held = canvases.get(at);
+    if (held && held.width === held.live.canvas.width && held.height === held.live.canvas.height) return held;
+    canvases.delete(at);
   }
 
   // All a picture is drawn from but the contents of its file, which only a
@@ -540,29 +555,57 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
       const saved = savedOf(layer);
       if (!scene || !saved || !drawsSnapshot(layer)) return undefined;
       const at = `${owner}/${layer.key}`;
-      if (drawnFrom(layer, { ...scene, light }) === drawnFrom(saved, scene)) {
-        canvases.delete(at);
+      const settings = drawnFrom(layer, { ...scene, light });
+      const held = frameAt(at);
+      if (settings === drawnFrom(saved, scene)) {
+        // Picking a menu item ends its preview just before applying it.
+        // Keep the pixels for that same choice only, never as a stand-in.
+        if (held && !held.ending) {
+          held.ending = true;
+          queueMicrotask(() => {
+            if (held.ending && canvases.get(at) === held) canvases.delete(at);
+          });
+        }
         return undefined;
       }
       const drawer = drawerOf(layer, { ...scene, light });
       if (!drawer) return undefined;
-      let target = canvases.get(at)?.canvas;
+      // A solid's source key already identifies its contents while the
+      // digest for its saved picture is on the way.
+      const mark = layer.kind === "object" ? drawer.mark : settings;
+      if (held && mark !== undefined && held.mark === mark && held.version === drawer.version && held.scale === scale) {
+        held.ending = false;
+        return held.live;
+      }
+      if (held?.ending) canvases.delete(at);
+      let target = held?.live.canvas;
       if (!target) {
         target = el("canvas", "canvas-object-live");
         target.setAttribute("aria-hidden", "true");
       }
+      offLoss ??= drawings.onLoss(() => canvases.clear());
+      // Even a failed draw can have overwritten the previous pixels.
+      if (held) held.mark = undefined;
       const drawn = drawer.draw(target, scale);
       if (!drawn?.exact) (drawn ? openSoon : open)(at, layer, drawer);
       if (!drawn) {
         if (layer.kind === "object") return undefined;
         // Its last drawing stays while new words are made solid.
-        const last = canvases.get(at);
+        const last = frameAt(at)?.live;
         return last ? { ...last, sized: false } : standIn(layer, saved, scene);
       }
       const { box, exact } = drawn;
       const sized = exact || layer.kind === "object" || !box || keepsLines(layer, box);
       const live = { canvas: target, box, sized };
-      canvases.set(at, live);
+      // A solid of another size must give way as soon as the exact one opens.
+      canvases.set(at, {
+        live,
+        version: drawer.version,
+        mark: exact ? mark : undefined,
+        scale,
+        width: target.width,
+        height: target.height,
+      });
       target.style.width = `${drawn.size.width}px`;
       target.style.height = `${drawn.size.height}px`;
       // What copies the stage hears of new pixels by an attribute alone.
@@ -582,6 +625,8 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     drop() {
       canvas++;
       waiting = [];
+      offLoss?.();
+      offLoss = undefined;
       canvases.clear();
       asked.clear();
       opening.clear();

@@ -124,6 +124,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
   const queue: SaveQueue & { schedule: Mock<SaveQueue["schedule"]> } = {
     schedule: vi.fn<SaveQueue["schedule"]>(),
     flush: vi.fn(async () => true),
+    expedite: vi.fn(async () => undefined),
     expect: vi.fn(),
     pendingContent: () => undefined,
     state: () => ({ failedPaths: [], conflictPaths: [] }),

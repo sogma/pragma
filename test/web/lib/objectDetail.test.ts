@@ -85,6 +85,26 @@ it("draws the part within reach of the screen and replaces it only when panning 
   expect(drawRegion.mock.lastCall?.[0]).toMatchObject({ x: 258, y: 9658, width: 184, height: 184 });
 });
 
+it("hides frames during a drag and reattaches only those still right for their layers", async () => {
+  const detail = createObjectDetail(vi.fn());
+  const first = picture("first");
+  const second = picture("second");
+  detail.show([first, second], view, 2);
+  await vi.runAllTimersAsync();
+  const kept = first.image.nextElementSibling;
+  const stale = second.image.nextElementSibling;
+  detail.hide();
+  expect(document.querySelectorAll("canvas")).toHaveLength(0);
+  const replacement = picture("first");
+  second.drawing.mark = "changed";
+  detail.show([replacement, second], view, 2);
+  expect(replacement.image.nextElementSibling).toBe(kept);
+  expect(stale).toMatchObject({ width: 0, height: 0 });
+  await vi.runAllTimersAsync();
+  expect(replacement.drawing.drawRegion).not.toHaveBeenCalled();
+  expect(second.drawing.drawRegion).toHaveBeenCalledTimes(2);
+});
+
 it("bounds bytes across both sides and releases offscreen frames before drawing another layer", async () => {
   const detail = createObjectDetail(vi.fn(), 2 * 4 * 200 * 200);
   const first = picture("stage/first");

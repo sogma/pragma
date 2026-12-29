@@ -111,6 +111,9 @@ export interface SaveQueue {
   // Never rejects: navigation steps (switching tabs, opening a file) call it
   // and have to keep working while the server is unreachable.
   flush(path?: string): Promise<boolean>;
+  // Skip the debounce for one queued write. Other files and edits still
+  // being made don't hold up the caller, and a failed path keeps its backoff.
+  expedite(path: string): Promise<void>;
   // An edit to `path` still being made, whose content isn't known yet. Until
   // `made` settles a flush waits for it, and `path` counts as pending.
   expect(path: string, made: Promise<unknown>): void;
@@ -413,6 +416,10 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       return path === undefined
         ? pending.size === 0 && conflicts.size === 0
         : !pending.has(path) && !conflicts.has(path) && movingFrom(path) === undefined;
+    },
+    expedite(path) {
+      if (failures.has(path) || writing.has(path)) return Promise.resolve();
+      return write(path);
     },
     expect(path, made) {
       const settled = made.then(

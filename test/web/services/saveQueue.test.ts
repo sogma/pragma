@@ -88,6 +88,40 @@ describe("createSaveQueue", () => {
     expect(queue.hasPending()).toBe(false);
   });
 
+  it("expedites one write without waiting for unrelated writes or the edit that requested it", async () => {
+    const { queue, putFile } = setup();
+    const other = Promise.withResolvers<PutFileResponse>();
+    putFile.mockReturnValueOnce(other.promise);
+    const saving = queue.saveNow("other", "still sending");
+    const made = Promise.withResolvers<void>();
+    queue.expect("a", made.promise);
+    queue.schedule("a", "drawn");
+    await queue.expedite("a");
+    expect(putFile).toHaveBeenLastCalledWith("a", "drawn", undefined, undefined);
+    expect(queue.hasPending("other")).toBe(true);
+    made.resolve();
+    other.resolve({ revision: "saved" });
+    await saving;
+    await vi.runAllTimersAsync();
+    expect(putFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a paused or failing write on its own schedule", async () => {
+    const { queue, putFile } = setup();
+    const resume = queue.pause("a");
+    queue.schedule("a", "held");
+    await queue.expedite("a");
+    expect(putFile).not.toHaveBeenCalled();
+    resume();
+    putFile.mockRejectedValueOnce(new Error("offline"));
+    await queue.expedite("a");
+    queue.schedule("a", "newer");
+    await queue.expedite("a");
+    expect(putFile).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    expect(putFile).toHaveBeenLastCalledWith("a", "newer", undefined, undefined);
+  });
+
   it("lets go of an edit that was never made", async () => {
     const { queue } = setup();
     queue.expect("a", Promise.reject(new Error("no")));

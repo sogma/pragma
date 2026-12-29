@@ -186,6 +186,7 @@ async function setup(
     pickModel: vi.fn<CanvasPaneDeps["pickModel"]>(),
     drawings,
     solids: fakeLayerSolids(),
+    expedite: vi.fn<CanvasPaneDeps["expedite"]>(async () => undefined),
     expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
@@ -320,6 +321,41 @@ describe("adding an object", () => {
 });
 
 describe("turning an object", () => {
+  it("keeps the other layer sharp and gives the new snapshot's save priority over refinement", async () => {
+    const { pane, press, enter, stage, deps, drawings, settled } = await setup([object("chair"), object("lamp")]);
+    vi.stubGlobal("devicePixelRatio", 2);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(200);
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(200);
+    const area = pane.element.querySelector(".canvas-stage") as HTMLElement;
+    vi.spyOn(area, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const frame = (index: number) => stage()[index].querySelector(".canvas-object-detail");
+    press("chair");
+    await vi.waitFor(() => expect(drawings.detail).toHaveBeenCalledTimes(2));
+    const lamp = frame(1);
+    expect(lamp).not.toBeNull();
+    const save = Promise.withResolvers<void>();
+    deps.expedite.mockReturnValueOnce(save.promise);
+    drawings.held = true;
+    enter("Turn", "45");
+    await vi.waitFor(() => expect(drawings.pending).toHaveLength(1));
+    expect(frame(1)).toBe(lamp);
+    expect(deps.expedite).not.toHaveBeenCalled();
+    drawings.pending[0].done();
+    await settled(1);
+    expect(deps.expedite).toHaveBeenCalledWith(PATH);
+    expect(frame(1)).toBe(lamp);
+    expect(frame(0)).toBeNull();
+    expect(drawings.detail).toHaveBeenCalledTimes(2);
+    save.resolve();
+    await vi.waitFor(() => expect(frame(0)).not.toBeNull());
+    expect(frame(1)).toBe(lamp);
+    expect(drawings.detail).toHaveBeenCalledTimes(3);
+  });
+
   it("draws it live under the pointer and lands one edit on release, which one Undo takes back", async () => {
     const was = object("chair");
     const { ball, point, press, drawings, layers, settled, edit, pane, saves } = await setup([was]);

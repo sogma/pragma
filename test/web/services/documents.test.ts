@@ -24,6 +24,7 @@ function fakeQueue(): SaveQueue & { scheduled: Scheduled[] } {
     scheduled,
     schedule: (path, content, onWritten) => void scheduled.push({ path, content, onWritten }),
     flush: vi.fn(async () => true),
+    expedite: vi.fn(async () => undefined),
     expect: vi.fn(),
     hasPending: () => scheduled.length > 0,
     pendingContent: (path) => scheduled.findLast((entry) => entry.path === path)?.content,

@@ -221,6 +221,8 @@ interface Sight {
   /** Half the height it sees at a distance of 1. */
   half: number;
   distance: number;
+  /** A solid's shape in the holder shared by all solids. */
+  shape?: string;
 }
 
 /** A part of the square the camera sees, `side` units a side, from its top left
@@ -267,6 +269,12 @@ export function createObjectStage({
   key.layers.enableAll();
   key.shadow.camera.layers.enableAll();
   scene.add(key, key.target);
+  // Variance shadows include the ground itself while it is visible. Even at
+  // equal softness its map would shade the object differently.
+  key.shadow.autoUpdate = false;
+  const ownMap = key.shadow;
+  const groundMap = ownMap.clone();
+  let casting = "";
 
   // Where the drawing's lower left corner lies in the square, and a pixel's size
   // there, as shares of its side: a low light's shadow runs past the square, and
@@ -352,8 +360,13 @@ export function createObjectStage({
     renderer.setViewport(0, 0, across, down);
     renderer.clear();
     const pass = (layer: number, softness: number) => {
-      key.shadow.radius = 1 + (softness / 100) * 14;
       ground.visible = layer === GROUND;
+      key.shadow = ground.visible ? groundMap : ownMap;
+      const radius = 1 + (softness / 100) * 14;
+      if (key.shadow.radius !== radius) {
+        key.shadow.radius = radius;
+        key.shadow.needsUpdate = true;
+      }
       camera.layers.set(layer);
       renderer.render(scene, camera);
     };
@@ -374,6 +387,15 @@ export function createObjectStage({
     light(wanted);
     look(holder, sight);
     scene.add(holder);
+    // The light sees the same geometry across tiles, the ground probe and
+    // zooms. Keep only the last pose, without holding the model open.
+    const { x, y, z } = key.position;
+    const { turn, roll = 0 } = sight.view;
+    const next = [holder.id, sight.shape, turn, roll, x, y, z].join(" ");
+    if (casting !== next) {
+      ownMap.needsUpdate = groundMap.needsUpdate = true;
+      casting = next;
+    }
   }
 
   function show(target: HTMLCanvasElement, across: number, down: number): void {
@@ -423,11 +445,12 @@ export function createObjectStage({
   // lens has it, and the solid's front keeps the size its flat layer has.
   function stand(solid: Solid, wanted: SolidLook) {
     const { reach, front, hull } = body.take(solid, wanted);
+    const shape = [solid.front.id, solid.cut, wanted.flat.width, wanted.flat.height, wanted.depth].join(" ");
     const distance = distanceOf(wanted.view);
     const room = Math.max(ROOM, (NEAR_ROOM * distance) / Math.sqrt(distance ** 2 - 1));
     const [cos, sin] = [Math.cos(rollOf(wanted.view)), Math.sin(rollOf(wanted.view))];
     return {
-      sight: { view: wanted.view, half: room / (distance - front), distance },
+      sight: { view: wanted.view, half: room / (distance - front), distance, shape },
       floor: Math.min(0, ...hull.map(({ x, y }) => y * cos - x * sin)),
       half: room * reach,
       corners: hull.flatMap(({ x, y }) => [-front, front].map((z) => new THREE.Vector3(x, y, z))),
@@ -589,6 +612,8 @@ export function createObjectStage({
       shade.dispose();
       body.dispose();
       ground.geometry.dispose();
+      groundMap.dispose();
+      key.shadow = ownMap;
       key.dispose();
       renderer.dispose();
       renderer.forceContextLoss();

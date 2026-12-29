@@ -753,6 +753,7 @@ export interface CanvasPaneDeps {
   pendingContent(path: string): string | undefined;
   /** Writes `path`'s pending save now; false while it is still unwritten. */
   flush(path: string): Promise<boolean>;
+  expedite: SaveQueue["expedite"];
   /** Writes every pending save now, another document's included. */
   flushAll: LinkedFromDeps["flush"];
   dialog(): DialogService;
@@ -920,7 +921,7 @@ export interface CanvasPaneWiring {
   keybindings: Pick<KeybindingRegistry, "register" | "labelFor">;
   saveQueue: Pick<
     SaveQueue,
-    "noteRevision" | "schedule" | "flush" | "pendingContent" | "settledRevision" | "writeImport" | "expect"
+    "noteRevision" | "schedule" | "flush" | "expedite" | "pendingContent" | "settledRevision" | "writeImport" | "expect"
   >;
   dialog(): DialogService;
   reviews: CanvasPaneDeps["reviews"];
@@ -1057,6 +1058,7 @@ export function canvasPane(
         settledRevision: (path) => saveQueue.settledRevision(path),
         pendingContent: (path) => saveQueue.pendingContent(path),
         flush: (path) => saveQueue.flush(path),
+        expedite: saveQueue.expedite,
         flushAll: () => saveQueue.flush(),
         dialog,
         reviews,
@@ -1328,6 +1330,7 @@ export function createCanvasPane(
       // Its file goes with this save: one that comes back is a new one.
       const kept = snapshotsOf(layers);
       for (const src of was) if (!kept.has(src) && deps.painted.picture(src)) delete images[src];
+      if (path && !objects.busy() && [...kept].some((src) => !was.has(src))) savePictures(path);
       return true;
     },
     expect(at, made) {
@@ -1348,6 +1351,21 @@ export function createCanvasPane(
   let lightTried: ObjectLight | undefined;
   const detail = createObjectDetail(() => deps.drawings.rest());
   const offLoss = deps.drawings.onLoss(detail.clear);
+  let savingPictures: Promise<void> | undefined;
+
+  // Rendering every visible layer can block the save timer. Give the write
+  // a turn first, without holding the preview through a retry.
+  function savePictures(at: string) {
+    detail.cancel();
+    const saving = deps.expedite(at);
+    savingPictures = saving;
+    void saving.then(() => {
+      if (saving !== savingPictures) return;
+      savingPictures = undefined;
+      refine();
+    });
+  }
+
   const savedScene = (): ObjectScene => ({ ...canvasSize(), layers, light: sceneLight(parsed?.light) });
   // The layers as the last change asked for them, landed or not.
   const shownLayers = (): readonly CanvasLayer[] => (standIn ? layers : objects.shown(savedScene()).layers);
@@ -2496,15 +2514,18 @@ export function createCanvasPane(
   function refine(moving = false) {
     const other = split ? original?.details : undefined;
     if (!edited.details.length && !other?.length) return detail.clear();
-    if (!path || !parsed || standIn || dragging || staged !== layers || objects.busy() || useProof())
-      return detail.clear();
+    if (!path || !parsed || standIn || useProof()) return detail.clear();
+    if (dragging) return detail.hide();
     const { width, height } = canvasSize();
     const edges = viewEdges();
     const area = isInfinite() ? edges : clipBox(edges, { left: 0, top: 0, right: width, bottom: height });
     if (boxWidth(area) <= 0 || boxHeight(area) <= 0) return detail.clear();
     const seen = { x: area.left, y: area.top, width: boxWidth(area), height: boxHeight(area) };
     const layersInView = other ? [...edited.details, ...other] : edited.details;
-    detail.show(layersInView, seen, view.zoom * (window.devicePixelRatio || 1), moving || !!rescaling);
+    // Edits can replace every layer's element, even those whose picture
+    // stayed the same. Reattach their frames without starting more draws.
+    const changing = moving || !!rescaling || staged !== layers || objects.busy() || !!savingPictures;
+    detail.show(layersInView, seen, view.zoom * (window.devicePixelRatio || 1), changing);
   }
 
   function nativePixels(drawing: CanvasImageLayer): boolean {
@@ -10292,6 +10313,7 @@ export function createCanvasPane(
   let filesDue = false;
 
   function dropObjects(): void {
+    savingPictures = undefined;
     detail.clear();
     edited.details = [];
     objects.drop();
@@ -10576,8 +10598,7 @@ export function createCanvasPane(
     hasArea: () => area.current() !== undefined,
     clearArea: () => void area.clear(),
     dispose() {
-      objects.drop();
-      detail.clear();
+      dropObjects();
       offLoss();
       resolution?.removeEventListener?.("change", displayChanged);
       path = undefined;

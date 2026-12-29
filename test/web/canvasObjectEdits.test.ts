@@ -13,7 +13,7 @@ import type {
 import { DEFAULT_LIGHT, type ObjectLight, type OwnLight, snapshotMark } from "../../src/protocol/canvasObject.ts";
 import { createObjectEdits, type ObjectChange, type ObjectScene } from "../../web/canvasObjectEdits.ts";
 import { UnreadableModel } from "../../web/lib/modelFile.ts";
-import { ModelClosed, No3D } from "../../web/services/objectDrawings.ts";
+import { ModelClosed, No3D, type ObjectDrawings } from "../../web/services/objectDrawings.ts";
 import { createPaintedImages } from "../../web/services/paintedImages.ts";
 import { EXTRUSION } from "../support/extrusion.ts";
 import { fakeObjectDrawings, solidBox } from "../support/objectDrawings.ts";
@@ -457,6 +457,67 @@ describe("the live drawing", () => {
     expect(edits.live(objects()[0], SUNSET, "stage", 1)).toBeDefined();
   });
 
+  it("reuses the same pixels and their mark only for the same view, light, scale, side and model", async () => {
+    const chair = object("chair");
+    const { edits, drawings, models } = setup(chair);
+    await drawings.open(model("chair"));
+    const tried = turned(chair);
+    const live = (layer = tried, light = DEFAULT_LIGHT, scale = 1, side = "stage") =>
+      edits.live(layer, light, side, scale)?.canvas;
+    const first = live();
+    const said = first?.dataset.drawn;
+    expect(live({ ...turned(chair), x: 20, opacity: 0.5 })).toBe(first);
+    expect(first?.dataset.drawn).toBe(said);
+    expect(drawings.draw).toHaveBeenCalledTimes(1);
+    expect(live(tried, DEFAULT_LIGHT, 1, "original")).not.toBe(first);
+    expect(live(tried, SUNSET)).toBe(first);
+    expect(first?.dataset.drawn).not.toBe(said);
+    live(tried, SUNSET, 2);
+    live({ ...tried, rotation: 70 }, SUNSET, 2);
+    expect(drawings.draw).toHaveBeenCalledTimes(5);
+    models[chair.model] = model("chair", "2");
+    expect(live({ ...tried, rotation: 70 }, SUNSET, 2)).toBeUndefined();
+  });
+
+  it("redraws after a failed attempt, a lost context or another canvas opening", async () => {
+    const chair = object("chair");
+    const { edits, drawings } = setup(chair);
+    await drawings.open(model("chair"));
+    const live = (scale = 1) => edits.live(turned(chair), DEFAULT_LIGHT, "stage", scale)?.canvas;
+    const first = live();
+    if (!first) throw new Error("No live drawing");
+    first.width = 0;
+    expect(live()?.width).toBe(300);
+    drawings.draw.mockReturnValueOnce(false);
+    expect(live(2)).toBeUndefined();
+    const retried = live();
+    expect(drawings.draw).toHaveBeenCalledTimes(4);
+    const [lost] = vi.mocked<ObjectDrawings["onLoss"]>(drawings.onLoss).mock.calls[0];
+    lost();
+    const second = live();
+    expect(second).not.toBe(retried);
+    edits.drop();
+    expect(live()).not.toBe(second);
+    expect(drawings.draw).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps a menu preview through the click that chooses it and releases it on dismissal", async () => {
+    const chair = object("chair");
+    const { edits, drawings } = setup(chair);
+    await drawings.open(model("chair"));
+    const live = (layer: CanvasObjectLayer) => edits.live(layer, DEFAULT_LIGHT, "stage", 1);
+    const preview = live(turned(chair));
+    expect(live(chair)).toBeUndefined();
+    expect(live(turned(chair))).toBe(preview);
+    await Promise.resolve();
+    expect(live(turned(chair))).toBe(preview);
+    expect(drawings.draw).toHaveBeenCalledTimes(1);
+    live(chair);
+    await Promise.resolve();
+    expect(live(turned(chair))).not.toBe(preview);
+    expect(drawings.draw).toHaveBeenCalledTimes(2);
+  });
+
   it("asks once for a model that can't be read, and looks one up anew whose file changed", async () => {
     const { edits, objects, drawings, changed, lookUp } = setup(object("chair"));
     drawings.open.mockRejectedValueOnce(new ModelClosed("changed")).mockRejectedValue(new No3D("no"));
@@ -645,6 +706,25 @@ describe("a text or an image given depth", () => {
       expect(drawn?.canvas?.style.width).toBe(`${box.width}px`);
     });
 
+    it("keeps an exact solid until its form or source changes", async () => {
+      const sky = photo("sky");
+      const { edits, changed, drawings, contents } = setup(sky);
+      contents.set("sky.jpg", undefined);
+      const tried = (depth: number) => ({ ...sky, ...deep(sky, { depth }) });
+      live(edits, tried(90));
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(true));
+      const first = live(edits, tried(90));
+      expect(first?.sized).toBe(true);
+      drawings.drawSolid.mockClear();
+      expect(live(edits, tried(90))).toBe(first);
+      expect(drawings.drawSolid).not.toHaveBeenCalled();
+      live(edits, tried(80));
+      contents.set("sky.jpg", "changed");
+      live(edits, tried(80));
+      expect(drawings.drawSolid).toHaveBeenCalledTimes(2);
+      edits.drop();
+    });
+
     it("grows its last picture with its layer till what it is made of is open", () => {
       const { edits, solids } = setup(text("HARBOR"), photo("harbor"), text("PIER", { snapshot: "" }));
       const [title, picture, bare] = solids();
@@ -711,13 +791,19 @@ describe("a text or an image given depth", () => {
     it("tells the size of a text whose lines break anew only once its own solid is read", async () => {
       vi.useFakeTimers();
       try {
-        const { edits, solids, changed } = setup(text("HARBOR"));
+        const { edits, solids, changed, drawings } = setup(text("HARBOR"));
         // The solids drawn here are three times as wide as their letters are high.
         const wide = (width: number) => ({ ...solids()[0], width }) as ExtrudedLayer;
         live(edits, wide(300));
         await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
         expect(live(edits, wide(300))?.sized).toBe(true);
         expect(live(edits, wide(200))?.sized).toBe(false);
+        await vi.runAllTimersAsync();
+        const exact = live(edits, wide(200));
+        expect(exact?.sized).toBe(true);
+        drawings.drawSolid.mockClear();
+        expect(live(edits, wide(200))).toBe(exact);
+        expect(drawings.drawSolid).not.toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
       }

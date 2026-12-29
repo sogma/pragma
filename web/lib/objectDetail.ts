@@ -96,6 +96,13 @@ export function createObjectDetail(rest: () => void, maxBytes = FRAME_BYTES) {
     for (const key of frames.keys()) discard(key);
   }
 
+  // During a drag the layer can move without a new visible region. Detach
+  // the frames until their coverage can be checked against the new boxes.
+  function hide() {
+    cancel();
+    for (const { canvas } of frames.values()) canvas.remove();
+  }
+
   function show(layers: DetailLayer[], view: Box, scale: number, moving = false) {
     cancel();
     const turn = generation;
@@ -168,5 +175,5 @@ export function createObjectDetail(rest: () => void, maxBytes = FRAME_BYTES) {
     timer = window.setTimeout(() => void draw(), 0);
   }
 
-  return { show, clear, cancel };
+  return { show, clear, cancel, hide };
 }
