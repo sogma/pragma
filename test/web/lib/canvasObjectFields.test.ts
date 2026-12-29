@@ -60,6 +60,8 @@ describe("the fields", () => {
     expect(change).toHaveBeenLastCalledWith({ view: { turn: -160, tilt: 14, lens: 50 } });
     enter("Tilt", "30");
     expect(change).toHaveBeenLastCalledWith({ view: { turn: -32, tilt: 30, lens: 50 } });
+    enter("Roll", "190");
+    expect(change).toHaveBeenLastCalledWith({ view: { turn: -32, tilt: 14, lens: 50, roll: -170 } });
   });
 
   it("offers the views by name, with a check on the one it has", () => {
@@ -69,6 +71,14 @@ describe("the fields", () => {
     expect(contextMenu.rows().map((row) => (row.checked as () => boolean)())).toEqual([true, ...Array(5).fill(false)]);
     contextMenu.pick("Back");
     expect(change).toHaveBeenCalledWith({ view: { turn: 180, tilt: 0, lens: 50 } });
+  });
+
+  it("stands a rolled object upright for a view by name, which it isn't at till then", () => {
+    const { find, contextMenu, change } = setup({ ...VALUES, view: { ...VALUES.view, roll: 20 } });
+    find("View presets").click();
+    expect((contextMenu.rows()[0].checked as () => boolean)()).toBe(false);
+    contextMenu.pick("Three-quarter");
+    expect(change).toHaveBeenCalledWith({ view: VALUES.view });
   });
 
   it("moves the light by the arrow keys, no farther than its ends", () => {

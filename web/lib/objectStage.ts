@@ -52,6 +52,9 @@ const LOWEST_KEY = 0.12;
 // light and its shadows see both.
 const GROUND = 0;
 const OBJECTS = 1;
+// How many upright strips a model's outline is kept in: enough that the ground
+// it finds is off by less than the gap left under the object.
+const STRIPS = 2048;
 
 function roomOf({ room, boxes }: LightSetup): THREE.Scene {
   const scene = new THREE.Scene();
@@ -69,7 +72,29 @@ function roomOf({ room, boxes }: LightSetup): THREE.Scene {
 interface Placed extends ObjectModel {
   /** Holds the model, its middle at the origin and its reach 1. */
   holder: THREE.Group;
-  floor: number;
+  /** The height of its lowest point as it leans `roll` radians. */
+  floor(roll: number): number;
+}
+
+// The lowest and the highest point in each upright strip of a model seen from
+// the front. One of these is its lowest however it leans, so a drag never goes
+// through every vertex again to find the ground.
+function outlineOf({ min, max }: THREE.Box3) {
+  const lowest = Array.from({ length: STRIPS }, () => ({ x: 0, y: Number.POSITIVE_INFINITY }));
+  const highest = Array.from({ length: STRIPS }, () => ({ x: 0, y: Number.NEGATIVE_INFINITY }));
+  const across = STRIPS / (max.x - min.x || 1);
+  return {
+    add({ x, y }: { x: number; y: number }): void {
+      const strip = Math.max(0, Math.min(STRIPS - 1, Math.floor((x - min.x) * across)));
+      if (y < lowest[strip].y) Object.assign(lowest[strip], { x, y });
+      if (y > highest[strip].y) Object.assign(highest[strip], { x, y });
+    },
+    /** The points held, from `middle` and `scale` times as far. */
+    points: (middle: THREE.Vector3, scale: number) =>
+      [...lowest, ...highest]
+        .filter(({ y }) => Number.isFinite(y))
+        .map(({ x, y }) => ({ x: (x - middle.x) * scale, y: (y - middle.y) * scale })),
+  };
 }
 
 // The model turned about its middle, scaled so nothing in it reaches further
@@ -79,6 +104,7 @@ function place(model: THREE.Object3D): Placed | undefined {
   if (box.isEmpty()) return undefined;
   const middle = box.getCenter(new THREE.Vector3());
   const corner = new THREE.Vector3();
+  const outline = outlineOf(box);
   let reach = 0;
   model.traverse((each) => {
     if (!(each instanceof THREE.Mesh)) return;
@@ -89,13 +115,14 @@ function place(model: THREE.Object3D): Placed | undefined {
       // A box's corners stand in for vertices that are drawn many times.
       const own = new THREE.Box3().setFromObject(each);
       reach = Math.max(reach, own.getCenter(corner).distanceTo(middle) + own.getSize(corner).length() / 2);
+      for (const x of [own.min.x, own.max.x]) for (const y of [own.min.y, own.max.y]) outline.add({ x, y });
       return;
     }
-    for (let at = 0; at < positions.count; at++)
-      reach = Math.max(
-        reach,
-        each.getVertexPosition(at, corner).applyMatrix4(each.matrixWorld).distanceToSquared(middle) ** 0.5,
-      );
+    for (let at = 0; at < positions.count; at++) {
+      each.getVertexPosition(at, corner).applyMatrix4(each.matrixWorld);
+      outline.add(corner);
+      reach = Math.max(reach, corner.distanceToSquared(middle) ** 0.5);
+    }
   });
   if (!(reach > 0) || !Number.isFinite(reach)) return undefined;
   model.traverse((each) => each.layers.set(OBJECTS));
@@ -103,7 +130,15 @@ function place(model: THREE.Object3D): Placed | undefined {
   const holder = new THREE.Group();
   holder.scale.setScalar(1 / reach);
   holder.add(model);
-  return { holder, floor: (box.min.y - middle.y) / reach, dispose: () => disposeOf(model) };
+  const points = outline.points(middle, 1 / reach);
+  return {
+    holder,
+    floor(roll) {
+      const [cos, sin] = [Math.cos(roll), Math.sin(roll)];
+      return points.reduce((low, { x, y }) => Math.min(low, y * cos - x * sin), Number.POSITIVE_INFINITY);
+    },
+    dispose: () => disposeOf(model),
+  };
 }
 
 function texturesOf(model: THREE.Object3D): Set<THREE.Texture> {
@@ -195,6 +230,8 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
     return made.texture;
   }
 
+  const rollOf = ({ roll = 0 }: ObjectView) => roll * DEGREES;
+
   // The light is set as seen on the canvas, so it holds still while the
   // object, its camera or its layer turns.
   function light({ light, view, rotation = 0 }: ObjectLook): void {
@@ -212,7 +249,8 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   }
 
   function look({ view }: ObjectLook, { holder }: Placed): void {
-    holder.rotation.y = view.turn * DEGREES;
+    // It leans first and turns after, so a turn is always about an upright axis.
+    holder.rotation.set(0, view.turn * DEGREES, -rollOf(view), "XYZ");
     // The lens is in millimeters on a frame 24 mm high.
     const half = Math.atan(12 / view.lens);
     const distance = SPARE / Math.sin(half);
@@ -243,7 +281,7 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
     };
     if (groundShadow && view.tilt > 0) {
       shade.opacity = groundShadow.amount / 100;
-      ground.position.y = model.floor - 0.002;
+      ground.position.y = model.floor(rollOf(view)) - 0.002;
       pass(GROUND, groundShadow.softness);
       renderer.clearDepth();
     }

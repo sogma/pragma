@@ -131,7 +131,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     boxes: readonly NumberSetting<Key>[],
     set: (key: Key, value: number) => ObjectFieldChange,
     show: (now: ObjectFieldValues, key: Key) => { value: number; off?: boolean },
-  ): void {
+  ): HTMLElement {
     const row = el("div", "canvas-section-numbers");
     for (const { key, label, letter, unit, min, max, reset } of boxes) {
       const box = createNumberBox({
@@ -155,15 +155,20 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
       });
     }
     parent.append(row);
+    return row;
   }
 
   function viewSection(): HTMLElement {
     const presets = createSectionPresets("View", contextMenu, () =>
       VIEW_PRESETS.map(({ name, turn, tilt }) => ({
         label: name,
-        checked: () => !!values && wrappedTurn(values.view.turn) === wrappedTurn(turn) && values.view.tilt === tilt,
-        run: () => keep(withView({ turn, tilt })),
-        preview: { show: () => editable && preview(withView({ turn, tilt })), end: cancel },
+        checked: () =>
+          !!values &&
+          wrappedTurn(values.view.turn) === wrappedTurn(turn) &&
+          values.view.tilt === tilt &&
+          !values.view.roll,
+        run: () => keep(withView({ turn, tilt, roll: undefined })),
+        preview: { show: () => editable && preview(withView({ turn, tilt, roll: undefined })), end: cancel },
       })),
     );
     fields.push(() => {
@@ -171,15 +176,20 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     });
     const { element, body } = createSettingsSection("View", [presets]);
     const endless = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
-    numbers(
+    const axes = numbers(
       body,
       [
         { key: "turn", label: "Turn", letter: "Turn", unit: "°", ...endless, reset: 0 },
         { key: "tilt", label: "Tilt", letter: "Tilt", unit: "°", ...VIEW_LIMITS.tilt, reset: 0 },
+        { key: "roll", label: "Roll", letter: "Roll", unit: "°", ...endless, reset: 0 },
       ],
-      (key, value) => withView({ [key]: key === "turn" ? wrappedTurn(value) : value }),
-      ({ view }, key) => ({ value: view[key] }),
+      (key, value) => {
+        if (key === "tilt") return withView({ tilt: value });
+        return withView(key === "turn" ? { turn: wrappedTurn(value) } : { roll: wrappedTurn(value) || undefined });
+      },
+      ({ view }, key) => ({ value: view[key] ?? 0 }),
     );
+    axes.classList.add("canvas-section-axes");
     const lens = createSliderRow({
       label: "Lens",
       ...VIEW_LIMITS.lens,

@@ -315,7 +315,8 @@ const cornersOf = (radii: CornerRadii | undefined): string => {
     : `${(radii ?? []).map(number).join(", ")} px`;
 };
 
-const viewWords = ({ turn, tilt, lens }: ObjectView): string => `${turn}°, ${tilt}°, ${lens} mm`;
+const viewWords = ({ turn, tilt, lens, roll }: ObjectView): string =>
+  `${turn}°, ${tilt}°, ${lens} mm${roll ? `, roll ${roll}°` : ""}`;
 const lightWords = ({ setup, right, up, key, fill }: ObjectLight): string =>
   `${SETUP_NAMES[setup]}, ${right}°, ${up}°, ${key}%, ${fill}%`;
 const ownLightWords = (light: OwnLight | undefined): string =>

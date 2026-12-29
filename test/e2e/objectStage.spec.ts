@@ -199,6 +199,34 @@ test("every turn stays inside the box, and a long shadow fades out at its edge",
   }
 });
 
+test("a rolled object leans clockwise from its front, inside its box and with its ground right under it", async ({
+  page,
+}) => {
+  // Standing, a red block over a green one, the ground at the green one's foot.
+  const blocks = [
+    { at: [0, 0.5, 0] as [number, number, number], color: [0.8, 0.02, 0.02, 1] as [number, number, number, number] },
+    { at: [0, -0.5, 0] as [number, number, number], color: [0.02, 0.6, 0.05, 1] as [number, number, number, number] },
+  ];
+  const model = glb(blocks);
+  const seen = (roll: number, turn = 0, tilt = 0) =>
+    picture(page, { model, look: { view: { turn, tilt, lens: 50, roll }, light: lit() }, side: 200 });
+  const isRed = (color: number[]) => color[0] > 2 * color[1];
+
+  const lying = await seen(90);
+  expect(isRed(at(lying, 0.65, 0.5))).toBe(true);
+  expect(isRed(at(lying, 0.35, 0.5))).toBe(false);
+  // Turned after, it still lies down: from behind, its top is on the left.
+  expect(isRed(at(await seen(90, 180), 0.35, 0.5))).toBe(true);
+
+  // Lying down, it is drawn as a model made lying down, its shadow too.
+  const flat = glb(blocks.map(({ at: [x, y, z], color }) => ({ at: [y, -x, z] as [number, number, number], color })));
+  const look = { light: lit(), groundShadow: { amount: 100, softness: 20 } };
+  const view = { turn: -32, tilt: 24, lens: 50 };
+  const rolled = await picture(page, { model, look: { ...look, view: { ...view, roll: 90 } }, side: 300 });
+  const made = await picture(page, { model: flat, look: { ...look, view }, side: 300 });
+  expect(difference(rolled, made).mean).toBeLessThan(0.3);
+});
+
 test("the light stays put on the canvas as the layer turns", async ({ page }) => {
   const model = glb([{ color: [0.7, 0.7, 0.7, 1] }]);
   const view = { turn: 45, tilt: 0, lens: 50 };

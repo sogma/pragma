@@ -49,6 +49,16 @@ describe("the ball", () => {
     expect(globe.hidden).toBe(true);
   });
 
+  it("leans its lines with the object, and keeps a roll as it turns", () => {
+    const { ball, globe, key, preview } = setup();
+    const lines = () => [...globe.querySelectorAll("path")].map((line) => line.getAttribute("d"));
+    const upright = lines();
+    ball.show({ ...VIEW, roll: 90 });
+    expect(lines()).not.toEqual(upright);
+    key("keydown", "ArrowRight");
+    expect(preview).toHaveBeenLastCalledWith({ ...VIEW, turn: 15, roll: 90 });
+  });
+
   it("turns by the arrow keys, and keeps one change once the key is let go", () => {
     const { key, preview, end, label } = setup();
     key("keydown", "ArrowRight");

@@ -5,12 +5,15 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { CanvasImageLayer, CanvasLayer, CanvasPictureLayer } from "./canvasFile.ts";
 
-/** Where an object is seen from: `turn` and `tilt` in whole degrees, `lens`
- * in whole millimeters on a 36 × 24 mm frame. */
+/** How an object stands and is seen: `turn` and `tilt` in whole degrees,
+ * `lens` in whole millimeters on a 36 × 24 mm frame. */
 export interface ObjectView {
   turn: number;
   tilt: number;
   lens: number;
+  /** How far it leans clockwise about its own front-to-back axis, in whole
+   * degrees, before it turns. Left out at 0. */
+  roll?: number;
 }
 
 export const OBJECT_SETUPS = ["studio", "daylight", "sunset", "neon"] as const;
@@ -45,6 +48,7 @@ export const VIEW_LIMITS = {
   tilt: { min: -90, max: 90 },
   lens: { min: 18, max: 200 },
 } as const;
+const ROLL_LIMITS = { roll: { min: -180, max: 180 } } as const;
 export const LIGHT_LIMITS = {
   right: { min: -90, max: 90 },
   up: { min: -90, max: 90 },
@@ -89,11 +93,14 @@ function switchedOff(words: string[]): { words: string[]; off: { hidden?: true }
 }
 
 export function parseView(text: string): ObjectView | undefined {
-  return readNumbers(wordsOf(text), VIEW_LIMITS) ?? undefined;
+  const words = wordsOf(text);
+  const view = readNumbers(words.slice(0, 3), VIEW_LIMITS);
+  const last = words.length > 3 ? readNumbers(words.slice(3), ROLL_LIMITS) : { roll: 0 };
+  return view && last ? { ...view, ...(last.roll ? last : {}) } : undefined;
 }
 
 export function viewValue(view: ObjectView): string {
-  return numbersOf(view, VIEW_LIMITS);
+  return `${numbersOf(view, VIEW_LIMITS)}${view.roll ? ` ${view.roll}` : ""}`;
 }
 
 export function parseLight(text: string): ObjectLight | undefined {

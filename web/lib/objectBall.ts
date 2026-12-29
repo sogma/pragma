@@ -2,7 +2,7 @@
 // as the object does, dragged as if the object's own surface were under the
 // pointer, or turned with the arrow keys.
 import type { ObjectView } from "../../src/protocol/canvasObject.ts";
-import { VIEW_LIMITS } from "../../src/protocol/canvasObject.ts";
+import { VIEW_LIMITS, viewValue } from "../../src/protocol/canvasObject.ts";
 import { svgShape } from "./canvasMaskDrawing.ts";
 import { el } from "./dom.ts";
 
@@ -90,12 +90,14 @@ export function followArrows(
 type Point3 = readonly [number, number, number];
 
 // The part of a circle around the object that faces the viewer.
-function arc(circle: (angle: number) => Point3, { turn, tilt }: ObjectView): string {
-  const [a, b] = [turn * DEGREES, tilt * DEGREES];
+function arc(circle: (angle: number) => Point3, { turn, tilt, roll = 0 }: ObjectView): string {
+  const [a, b, c] = [turn * DEGREES, tilt * DEGREES, roll * DEGREES];
   let path = "";
   let drawing = false;
   for (let i = 0; i <= 96; i++) {
-    const [px, py, pz] = circle((i / 48) * Math.PI);
+    const [ox, oy, pz] = circle((i / 48) * Math.PI);
+    const px = ox * Math.cos(c) + oy * Math.sin(c);
+    const py = oy * Math.cos(c) - ox * Math.sin(c);
     const x = px * Math.cos(a) + pz * Math.sin(a);
     const depth = pz * Math.cos(a) - px * Math.sin(a);
     const y = py * Math.cos(b) - depth * Math.sin(b);
@@ -176,7 +178,7 @@ export function createObjectBall({ press, preview, end }: ObjectBallOptions): Ob
     show(view) {
       ball.hidden = !view;
       if (!view) say(false);
-      if (!view || (shown?.turn === view.turn && shown.tilt === view.tilt)) {
+      if (!view || (shown && viewValue(shown) === viewValue(view))) {
         shown = view;
         return;
       }

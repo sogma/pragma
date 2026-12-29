@@ -79,6 +79,19 @@ describe("an object layer", () => {
     expect(html).toContain('<img src="poster.canvas/one.png" alt="" width="1000" height="1000"');
   });
 
+  it("keeps a roll as the view's last number, and leaves one of 0 out without touching a file that writes it", () => {
+    const rolled = made([{ ...CHAIR, view: { ...CHAIR.view, roll: -20 } }]);
+    expect(flatTags(rolled.html)).toContain('data-view="-32 14 50 -20"');
+    expect(objectOf(rolled).view).toEqual({ ...CHAIR.view, roll: -20 });
+    const canvas = read(page(`${NEEDED} data-view="5 0 50 0"`));
+    expect(objectOf(canvas).view).toEqual({ turn: 5, tilt: 0, lens: 50 });
+    const same = writeCanvas(canvas, { width: 10, height: 10, layers: canvas.layers }, PATH);
+    expect(same).toContain('data-view="5 0 50 0"');
+    const of = (view: CanvasObjectLayer["view"]) => snapshotMark({ ...CHAIR, view }, undefined, "digest");
+    expect(of({ ...CHAIR.view, roll: 0 })).toBe(of(CHAIR.view));
+    expect(of({ ...CHAIR.view, roll: 1 })).not.toBe(of(CHAIR.view));
+  });
+
   it("leaves defaults out of the file, but for a light of its own", () => {
     const canvas = made([{ ...CHAIR, view: DEFAULT_VIEW, light: DEFAULT_LIGHT, mark: undefined }], {
       light: DEFAULT_LIGHT,
@@ -153,7 +166,19 @@ describe("an object layer", () => {
   it("opens read-only for a value it can't draw, never a clamped one", () => {
     expect(read(page(NEEDED)).readOnly).toBeUndefined();
     for (const [name, values] of Object.entries({
-      "data-view": ["", "0 0", "181 0 50", "0 -91 50", "0 0 17", "0 0 201", "1.5 0 50", "0 0 50 hidden"],
+      "data-view": [
+        "",
+        "0 0",
+        "181 0 50",
+        "0 -91 50",
+        "0 0 17",
+        "0 0 201",
+        "1.5 0 50",
+        "0 0 50 hidden",
+        "0 0 50 181",
+        "0 0 50 1.5",
+        "0 0 50 1 1",
+      ],
       "data-light": ["", "dusk 0 0 100 100", "studio 91 0 100 100", "studio 0 0 201 100", "studio 0 0 100"],
       "data-ground-shadow": ["", "101 0", "50", "50 -1", "50 50 off"],
       "data-snapshot-mark": ["", "a b", "é", "a".repeat(65)],
