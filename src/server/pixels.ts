@@ -127,3 +127,45 @@ export function roundPixels(from: Float32Array, to: Uint8Array | Uint16Array, op
  * the server still answers while it draws on its own. */
 export const SLICE = 1 << 20;
 export const handBack = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+// The box of the pixels that show, or undefined when none do. In floats, one
+// shows where 16 bits would hold it, or the faint end of a blur would count.
+async function shownBox({ width, height, data }: Pixels<Channels>): Promise<Rect | undefined> {
+  const least = data instanceof Float32Array ? 0.5 / 257 : 1;
+  const shows = (x: number, y: number) => data[(y * width + x) * 4 + 3] >= least;
+  const box = { left: width, top: height, right: 0, bottom: 0 };
+  for (let y = 0, seen = 0; y < height; y++, seen += width) {
+    if (seen >= SLICE) {
+      seen = 0;
+      await handBack();
+    }
+    let first = 0;
+    while (first < width && !shows(first, y)) first++;
+    if (first === width) continue;
+    let last = width - 1;
+    while (!shows(last, y)) last--;
+    box.left = Math.min(box.left, first);
+    box.right = Math.max(box.right, last + 1);
+    box.top = Math.min(box.top, y);
+    box.bottom = y + 1;
+  }
+  return box.bottom ? box : undefined;
+}
+
+/** Cuts a picture to the pixels that show, over the memory it is in, or
+ * undefined when none do. */
+export async function trim({ width, height, data }: Pixels<Channels>): Promise<Pixels<Channels> | undefined> {
+  const box = await shownBox({ width, height, data });
+  if (!box) return undefined;
+  const size = sizeOf(box);
+  const row = size.width * 4;
+  for (let y = 0, moved = 0; y < size.height; y++, moved += size.width) {
+    if (moved >= SLICE) {
+      moved = 0;
+      await handBack();
+    }
+    const from = ((box.top + y) * width + box.left) * 4;
+    data.copyWithin(y * row, from, from + row);
+  }
+  return { ...size, data: data.subarray(0, size.height * row) };
+}

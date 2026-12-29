@@ -2,12 +2,15 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
+import { FloatType } from "three";
+import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { adjustmentMatrices, filterMatrix } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
 import type { PictureStack, StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
 import { drawingTurns } from "../../src/server/drawingTurns.ts";
+import type { DeepExport } from "../../src/server/imageProcessor.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -546,6 +549,102 @@ describe("a file of more than 8 bits a channel", () => {
       layers: [layer(await stored(colors, 64, 4).png().toBuffer())],
     });
     expect(Buffer.compare(drawn, colors)).toBe(0);
+  });
+});
+
+describe("a picture trimmed to what shows", () => {
+  // A blur and a shadow fade out around it, the top edge cutting off some.
+  const soft: StackShape = {
+    ...{ kind: "shape", shape: "ellipse", x: 30, y: 4, width: 40, height: 24, color: "#3060c0", opacity: 0.7 },
+    effects: {
+      blur: { radius: 6, edges: "soft" },
+      shadow: { x: 9, y: 14, blur: 5, color: "#201000", opacity: 0.6 },
+    },
+  };
+  const stack: PictureStack = { width: 120, height: 90, layers: [soft] };
+
+  interface Read {
+    width: number;
+    height: number;
+    channels: number;
+    /** From the top, each value as the file holds it. */
+    rows: number[][];
+  }
+
+  async function read(file: Uint8Array): Promise<Read> {
+    const readAs = (values: ArrayLike<number>, width: number, height: number, channels: number): Read => {
+      const row = (y: number) => Array.from({ length: width * channels }, (_, i) => values[y * width * channels + i]);
+      return { width, height, channels, rows: Array.from({ length: height }, (_, y) => row(y)) };
+    };
+    // Its magic number: OpenEXR's rows come from the bottom.
+    if (file[0] === 0x76) {
+      const image = new EXRLoader().setDataType(FloatType).parse(Uint8Array.from(file).buffer);
+      const picture = readAs(image.data ?? [], image.width ?? 0, image.height ?? 0, 4);
+      return { ...picture, rows: picture.rows.reverse() };
+    }
+    const deep = (await sharp(file).metadata()).depth === "ushort";
+    const { data, info } = await sharp(file)
+      .toColourspace(deep ? "rgb16" : "srgb")
+      .raw({ depth: deep ? "ushort" : "uchar" })
+      .toBuffer({ resolveWithObject: true });
+    const values = deep ? new Uint16Array(data.buffer, data.byteOffset, data.length / 2) : data;
+    return readAs(values, info.width, info.height, info.channels);
+  }
+
+  function boxOf({ width, height, channels, rows }: Read, least: number) {
+    const shown = rows.flatMap((row, y) =>
+      Array.from({ length: width }, (_, x) => ({ x, y })).filter(({ x }) => row[x * channels + 3] >= least),
+    );
+    const xs = shown.map(({ x }) => x);
+    const ys = shown.map(({ y }) => y);
+    const [left, top] = [Math.min(...xs), Math.min(...ys)];
+    const box = { left, top, width: Math.max(...xs) + 1 - left, height: Math.max(...ys) + 1 - top };
+    expect(box.width).toBeLessThan(width);
+    expect(box.height).toBeLessThan(height);
+    return box;
+  }
+
+  const drawn = async (format?: DeepExport, trimmed = false) =>
+    read(
+      format
+        ? ((await processor.exportDeep?.(stack, format, { trimmed })) ?? new Uint8Array())
+        : (await processor.flatten(stack, { trimmed })).data,
+    );
+
+  it("holds the whole picture's own pixels, at every depth and over white too", async () => {
+    const depths: { least: number; formats: (DeepExport | undefined)[] }[] = [
+      { least: 1, formats: [undefined] },
+      { least: 1, formats: [false, true].map((opaque) => ({ type: "png", opaque })) },
+      { least: 0.5 / 0xffff, formats: [false, true].map((opaque) => ({ type: "exr", depth: 32, opaque })) },
+    ];
+    const boxes: ReturnType<typeof boxOf>[] = [];
+    for (const { least, formats } of depths) {
+      const box = boxOf(await drawn(formats[0]), least);
+      boxes.push(box);
+      for (const format of formats) {
+        const [whole, cut] = [await drawn(format), await drawn(format, true)];
+        const label = JSON.stringify(format);
+        expect([cut.width, cut.height, cut.channels], label).toEqual([box.width, box.height, whole.channels]);
+        const [from, to] = [box.left * whole.channels, (box.left + box.width) * whole.channels];
+        const same = whole.rows.slice(box.top, box.top + box.height).map((row) => row.slice(from, to));
+        expect(cut.rows, label).toEqual(same);
+      }
+    }
+    // Sixteen bits hold more of what fades out, and floats no more than that.
+    const [bytes, sixteen, floats] = boxes;
+    expect(bytes.top).toBe(0);
+    expect(bytes.width).toBeLessThan(sixteen.width);
+    expect(floats).toEqual(sixteen);
+  });
+
+  it("has no bytes where nothing shows", async () => {
+    const layers = [{ ...soft, y: -200 }];
+    for (const picture of [
+      (await processor.flatten({ ...stack, layers }, { trimmed: true })).data,
+      await processor.exportDeep?.({ ...stack, layers }, { type: "png", opaque: true }, { trimmed: true }),
+      await processor.exportDeep?.({ ...stack, layers }, { type: "exr", depth: 16, opaque: false }, { trimmed: true }),
+    ])
+      expect(picture?.length).toBe(0);
   });
 });
 

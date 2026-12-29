@@ -4,6 +4,7 @@ import { mkdir, truncate, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { CanvasExportSettings } from "../../src/protocol/canvasExports.ts";
 import {
   BLEND_MODES,
   type CanvasCurvesLayer,
@@ -20,6 +21,7 @@ import { asImage, MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import {
   canvasCopy,
   canvasExport,
+  canvasLayerExport,
   canvasLayerReads,
   canvasPicture,
   findCanvas,
@@ -591,6 +593,116 @@ describe("one layer of a canvas alone", () => {
 
   it("is nothing at a place the canvas doesn't have", async () => {
     for (const at of [[], [2], [0, 0]]) expect(await corners([layer("red.png")], at)).toBeUndefined();
+  });
+});
+
+describe("the export of one layer of a canvas", () => {
+  async function exported(
+    layers: CanvasLayer[],
+    at: readonly number[],
+    settings: CanvasExportSettings = { type: "png", trimmed: true },
+  ) {
+    const file = await canvasAt("poster.canvas.html", layers);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const made = await canvasLayerExport(settings, found, at);
+    if (made === undefined || typeof made === "string") return made;
+    const { data, info } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    const pixels = Array.from({ length: info.width * info.height }, (_, i) => [
+      ...data.subarray(i * info.channels, (i + 1) * info.channels),
+    ]);
+    return { size: `${info.width}x${info.height}`, pixels };
+  }
+  const group = (layers: CanvasLayer[], over: object = {}): CanvasLayer => ({
+    ...{ kind: "group", name: "Group", opacity: 1, isolation: "pass-through", layers, ...over },
+  });
+  const black = { filter: "solid-color", color: "#000000" } as const;
+  const unlit = { filter: "brightness-contrast", brightness: 0, contrast: 100 } as const;
+  const dark: CanvasLayer = { kind: "adjustment", name: "Dark", opacity: 1, ...unlit };
+  const clear = [0, 0, 0, 0];
+
+  beforeEach(async () => {
+    await put("red.png", await solid("#ff0000", 2, 2));
+    await put("blue.png", await solid("#0000ff", 4, 4));
+    const half = sharp(Buffer.from([0, 255, 0, 255]), { raw: { width: 2, height: 2, channels: 1 } });
+    await put("half.png", await half.toColourspace("b-w").png().toBuffer());
+  });
+
+  it("holds its own opacity, mask, adjustments and effects, and nothing of what is around it", async () => {
+    const mask = { src: "half.png", x: 1, y: 1, width: 2, height: 2 };
+    const shadow = { angle: 180, distance: 1, blur: 0, color: "#00ff00", opacity: 1 };
+    const own = layer("red.png", { x: 1, y: 1, opacity: 0.2, blend: "multiply", mask, adjustments: [black], shadow });
+    const around = {
+      opacity: 0.5,
+      blend: "screen",
+      mask: { ...mask, x: -9 },
+      adjustments: [{ ...black, color: "#ffffff" }],
+    };
+    // The mask keeps the right half, whose shadow falls a pixel further right.
+    const alone = {
+      size: "2x2",
+      pixels: Array(2)
+        .fill([
+          [0, 0, 0, 51],
+          [0, 255, 0, 51],
+        ])
+        .flat(),
+    };
+    expect(await exported([dark, group([own, layer("blue.png")], around)], [1, 0])).toEqual(alone);
+    expect(await exported([own], [0])).toEqual(alone);
+  });
+
+  it("is a group with its layers as one image, its own look kept", async () => {
+    const inside = [dark, layer("red.png", { x: 1 })];
+    const look = { opacity: 0.4, blend: "multiply" };
+    const shown = Array(4).fill([0, 0, 0, 102]);
+    expect(await exported([layer("blue.png"), group(inside, look)], [1])).toEqual({ size: "2x2", pixels: shown });
+  });
+
+  it("looks the same in every blend mode, with nothing beneath to blend with", async () => {
+    await put("teal.png", await solid("#2090a080", 2, 2));
+    const plain = await exported([layer("teal.png"), layer("blue.png")], [0]);
+    expect(plain).toMatchObject({ size: "2x2" });
+    for (const blend of BLEND_MODES) {
+      expect(await exported([layer("teal.png", { blend }), layer("blue.png")], [0]), blend).toEqual(plain);
+      expect(await exported([group([layer("teal.png")], { blend }), layer("blue.png")], [0]), blend).toEqual(plain);
+    }
+  });
+
+  it("shows a hidden layer, but not one hidden in the group it exports", async () => {
+    const red = Array(4).fill([255, 0, 0, 255]);
+    const hidden = layer("red.png", { hidden: true });
+    expect(await exported([hidden], [0])).toEqual({ size: "2x2", pixels: red });
+    expect(await exported([group([layer("red.png")], { hidden: true })], [0, 0])).toEqual({ size: "2x2", pixels: red });
+    const nested = group([layer("blue.png", { hidden: true }), layer("red.png")], { hidden: true });
+    expect(await exported([nested], [0])).toEqual({ size: "2x2", pixels: red });
+  });
+
+  it("is cut to what shows of it on the canvas, else as large as the canvas", async () => {
+    const corner = layer("red.png", { x: 3, y: 1 });
+    const red = [255, 0, 0, 255];
+    expect(await exported([corner], [0])).toEqual({ size: "1x2", pixels: [red, red] });
+    const whole = Array.from({ length: 16 }, (_, i) => (i === 7 || i === 11 ? red : clear));
+    expect(await exported([corner], [0], { type: "png" })).toEqual({ size: "4x4", pixels: whole });
+    const white = whole.map((pixel) => (pixel === red ? [255, 0, 0] : [255, 255, 255]));
+    const opaque = { type: "png", depth: 16, opaque: true } as const;
+    expect(await exported([corner], [0], opaque)).toEqual({ size: "4x4", pixels: white });
+    const cut = { size: "1x2", pixels: [red.slice(0, 3), red.slice(0, 3)] };
+    expect(await exported([corner], [0], { ...opaque, trimmed: true })).toEqual(cut);
+    const jpeg = await exported([corner], [0], { type: "jpeg", quality: 100, trimmed: true });
+    expect(jpeg).toMatchObject({ size: "1x2" });
+  });
+
+  it("says why there is none, and is nothing at a place the canvas doesn't have", async () => {
+    const off = layer("red.png", { x: 9 });
+    expect(await exported([dark], [0])).toBe("An adjustment layer has no picture of its own.");
+    expect(await exported([off], [0])).toBe("Nothing of this layer shows on the canvas.");
+    expect(await exported([group([off, dark])], [0])).toBe("Nothing of this group shows on the canvas.");
+    expect(await exported([off], [0], { type: "exr", trimmed: true })).toBe(
+      "Nothing of this layer shows on the canvas.",
+    );
+    expect(await exported([off], [0], { type: "png" })).toEqual({ size: "4x4", pixels: Array(16).fill(clear) });
+    for (const at of [[], [1], [0, 0]]) expect(await exported([off], at)).toBeUndefined();
   });
 });
 

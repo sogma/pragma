@@ -9,14 +9,15 @@ type MakePicture = (settings: CanvasExportSettings) => Promise<Blob>;
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** `make`, asked once for equal settings in a row. A picture that couldn't be
- * made is asked for again. */
-export function keepLastPicture(make: MakePicture): MakePicture {
-  let last: { query: string; picture: Promise<Blob> } | undefined;
+/** `make`, asked once for equal settings in a row while `drawnFrom` stays the
+ * same. A picture that couldn't be made is asked for again. */
+export function keepLastPicture(make: MakePicture, drawnFrom: () => unknown): MakePicture {
+  let last: { query: string; from: unknown; picture: Promise<Blob> } | undefined;
   return (settings) => {
     const query = canvasExportQuery(settings);
-    if (last?.query === query) return last.picture;
-    const asked = { query, picture: make(settings) };
+    const from = drawnFrom();
+    if (last?.query === query && last.from === from) return last.picture;
+    const asked = { query, from, picture: make(settings) };
     last = asked;
     asked.picture.catch(() => {
       if (last === asked) last = undefined;

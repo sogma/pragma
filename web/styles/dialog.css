@@ -151,7 +151,7 @@
   border-top: 1px solid var(--border-color);
 }
 
-.segmented-option.export-depth-option {
+.segmented-option.export-option {
   flex: 1;
 }
 

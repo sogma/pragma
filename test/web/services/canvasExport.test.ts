@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { CanvasExportSettings } from "../../../src/protocol/canvasExports.ts";
 import { type CanvasExportDeps, exportCanvas, leftOutText } from "../../../web/services/canvasExport.ts";
-import type { DialogService, FormField, FormOptions } from "../../../web/services/dialog.ts";
+import {
+  createDialogService,
+  type DialogService,
+  type FormField,
+  type FormOptions,
+} from "../../../web/services/dialog.ts";
 
 describe("leftOutText", () => {
   it("names each layer left out and why", () => {
@@ -35,6 +41,7 @@ function setup(
     transparency?: string;
     quality?: string;
     target?: string;
+    extent?: string;
   },
   taken: string[] = [],
   libraries: { id: string; writable: boolean }[] = [],
@@ -51,7 +58,8 @@ function setup(
   const picture = new Blob(["png"]);
   const deps = {
     dialog: () => dialog,
-    fetchPicture: vi.fn(async () => picture),
+    fetchPicture: vi.fn(async (_path: string, _settings: CanvasExportSettings) => picture),
+    drawnFrom: vi.fn((): { width: number; height: number } | undefined => undefined),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
     libraries: vi.fn(async () => libraries),
@@ -314,6 +322,233 @@ describe("exportCanvas", () => {
     dialog.confirm.mockResolvedValueOnce(false);
     expect(await exportCanvas(deps, "art/poster.canvas.html", [{ name: "Logo", why: "missing" }])).toBeUndefined();
     expect(dialog.form).not.toHaveBeenCalled();
+    expect(deps.fetchPicture).not.toHaveBeenCalled();
+  });
+});
+
+describe("exportCanvas of one layer", () => {
+  const AT = "art/poster.canvas.html";
+  const LOGO = { name: "Logo", kind: "image", trims: true } as const;
+  const formOf = ({ dialog }: ReturnType<typeof setup>) => (dialog.form.mock.calls[0] as [FormOptions])[0];
+
+  it("asks for its size too, titled and named for the layer, and writes beside the canvas", async () => {
+    const all = setup({ name: "Logo", extent: "trimmed" });
+    expect(await exportCanvas(all.deps, AT, [], [], LOGO)).toEqual({
+      name: "Logo.png",
+      target: "space",
+    });
+    const { title, fields } = formOf(all);
+    expect(title).toBe("Export layer");
+    expect(fields.map((field) => [field.id, field.value])).toEqual([
+      ["name", "Logo"],
+      ["extent", undefined],
+      ["type", undefined],
+      ["pngDepth", undefined],
+      ["exrDepth", undefined],
+      ["transparency", "true"],
+      ["quality", undefined],
+      ["target", undefined],
+      ["folder", undefined],
+    ]);
+    expect(all.deps.fetchPicture).toHaveBeenCalledWith(AT, { type: "png", trimmed: true });
+    expect(all.deps.upload).toHaveBeenCalledWith("art", "Logo.png", all.picture);
+  });
+
+  it("starts on Trimmed, whatever the format, and tells the form when Full canvas is picked", async () => {
+    const all = setup({ name: "Logo" });
+    await exportCanvas(all.deps, AT, [], [], LOGO);
+    const size = formOf(all).fields.find(({ id }) => id === "extent");
+    expect(size?.label).toBe("Size");
+    const segments = [...(size?.control?.element.querySelectorAll("button") ?? [])];
+    expect(segments.map((segment) => segment.textContent)).toEqual(["Trimmed", "Full canvas"]);
+    expect(size?.control?.value()).toBe("trimmed");
+    const told = vi.fn();
+    size?.control?.element.addEventListener("input", told);
+    segments[1].click();
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(size?.control?.value()).toBe("canvas");
+  });
+
+  it("asks for each format trimmed only while Trimmed is picked", async () => {
+    const asked = async (type: string, extent: string) => {
+      const { deps } = setup({ name: "Logo", type, extent, pngDepth: "8", exrDepth: "16" });
+      await exportCanvas(deps, AT, [], [], LOGO);
+      return (deps.fetchPicture.mock.calls[0] as unknown[])[1];
+    };
+    expect(await asked("png", "canvas")).toEqual({ type: "png" });
+    expect(await asked("jpeg", "canvas")).toEqual({ type: "jpeg", quality: 90 });
+    expect(await asked("jpeg", "trimmed")).toEqual({ type: "jpeg", quality: 90, trimmed: true });
+    expect(await asked("webp", "trimmed")).toEqual({ type: "webp", quality: 90, trimmed: true });
+    expect(await asked("exr", "trimmed")).toEqual({ type: "exr", depth: 16, trimmed: true });
+  });
+
+  it("writes the file it measured, or a new one once the canvas changed beside the dialog", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const values = { name: "Logo", type: "jpeg", quality: "90", extent: "trimmed", target: "device" };
+    const { dialog, deps } = setup({ name: "Logo" });
+    const asItWas = { width: 40, height: 30 };
+    for (const [canvas, made] of [
+      [asItWas, 1],
+      [{ ...asItWas }, 3],
+    ] as const) {
+      deps.drawnFrom.mockReturnValue(asItWas);
+      dialog.form.mockImplementationOnce(async ({ onChange, submit }: FormOptions) => {
+        onChange?.(values);
+        await vi.advanceTimersByTimeAsync(200);
+        deps.drawnFrom.mockReturnValue(canvas);
+        await submit?.(values);
+        return values;
+      });
+      await exportCanvas(deps, AT, [], [], LOGO);
+      const jpegs = deps.fetchPicture.mock.calls.filter(([, { type }]) => type === "jpeg");
+      expect(jpegs).toHaveLength(made);
+    }
+  });
+
+  it("calls a group a group, in the confirmation too", async () => {
+    const all = setup({ name: "Header" });
+    await exportCanvas(all.deps, AT, [{ name: "Logo", why: "missing" }], [], {
+      name: "Header",
+      kind: "group",
+      trims: true,
+    });
+    expect(all.dialog.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Export group" }));
+    expect(formOf(all).title).toBe("Export group");
+  });
+
+  it.each([
+    ["Logo.png", "Logo"],
+    ["v1.2 final", "v1.2 final"],
+    ["Front/Back", "Front-Back"],
+    ["Sale: today only?", "Sale - today only"],
+    ["???", "poster"],
+  ])("offers a name a file can have for a layer named %s", async (name, offered) => {
+    const all = setup({ name: offered });
+    await exportCanvas(all.deps, AT, [], [], { ...LOGO, name });
+    expect(formOf(all).fields[0].value).toBe(offered);
+  });
+});
+
+describe("the Size of a layer's export, in the dialog itself", () => {
+  const AT = "art/poster.canvas.html";
+  const CANVAS = { width: 40, height: 30 };
+
+  // As much of a PNG as says its size.
+  function pngOf(width: number, height: number): Blob {
+    const header = new DataView(new ArrayBuffer(24));
+    header.setUint32(16, width);
+    header.setUint32(20, height);
+    return new Blob([header]);
+  }
+
+  // What was read before this has been acted on after it.
+  async function acted(): Promise<void> {
+    await pngOf(1, 1).slice(16, 24).arrayBuffer();
+    await new Promise((done) => setTimeout(done));
+  }
+
+  // The dialog open on a layer that seems to trim or not, or on the canvas.
+  async function openOn(trims: boolean | undefined, picture: Promise<Blob>) {
+    const { deps } = setup({ name: "Logo" });
+    const service = createDialogService();
+    deps.drawnFrom.mockReturnValue(CANVAS);
+    deps.fetchPicture.mockReturnValue(picture);
+    onTestFinished(() => document.body.replaceChildren());
+    const layer = trims === undefined ? undefined : ({ name: "Logo", kind: "image", trims } as const);
+    const exported = exportCanvas({ ...deps, dialog: () => service }, AT, [], [], layer);
+    const panel = await vi.waitFor(() => {
+      const open = document.querySelector<HTMLElement>(".dialog-panel");
+      if (!open) throw new Error("no dialog");
+      return open;
+    });
+    const rows = () =>
+      [...panel.querySelectorAll<HTMLElement>(".dialog-field:not([hidden]) > .dialog-field-label")].map(
+        (label) => label.textContent,
+      );
+    const press = (label: string) =>
+      [...panel.querySelectorAll("button")].find((button) => button.textContent === label)?.click();
+    return { deps, exported, panel, rows, press, offered: () => rows().includes("Size") };
+  }
+
+  it.each([
+    ["stays off for one that fills the canvas", false, [40, 30], false],
+    ["goes once the image fills the canvas after all", true, [40, 30], false],
+    ["stays for a smaller one", true, [10, 10], true],
+    ["comes once the image is narrower than the canvas", false, [39, 30], true],
+    ["comes once the image is lower than the canvas", false, [40, 29], true],
+    ["comes where nothing shows to trim to", false, undefined, true],
+  ] as const)("%s", async (_, trims, size, then) => {
+    const { promise, resolve, reject } = Promise.withResolvers<Blob>();
+    const { deps, offered } = await openOn(trims, promise);
+    expect(offered()).toBe(trims);
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(AT, { type: "png", trimmed: true });
+    if (size) resolve(pngOf(size[0], size[1]));
+    else reject(new Error("Nothing of this layer shows on the canvas."));
+    await acted();
+    expect(offered()).toBe(then);
+  });
+
+  it("sits between the name and the format", async () => {
+    const { rows } = await openOn(true, Promise.resolve(pngOf(10, 10)));
+    expect(rows().slice(0, 3)).toEqual(["Name", "Size", "Format"]);
+  });
+
+  it("writes the image it was judged by", async () => {
+    const picture = pngOf(10, 10);
+    const { deps, exported, press } = await openOn(true, Promise.resolve(picture));
+    await acted();
+    press("Export");
+    expect(await exported).toEqual({ name: "Logo.png", target: "space" });
+    expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+    expect(deps.upload).toHaveBeenCalledWith("art", "Logo.png", picture);
+  });
+
+  it.each(["pointerenter", "focusin"])("is judged again once the canvas changed, on %s", async (back) => {
+    const { deps, panel, offered } = await openOn(false, Promise.resolve(pngOf(40, 30)));
+    await acted();
+    panel.dispatchEvent(new Event(back));
+    expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+    deps.drawnFrom.mockReturnValue({ ...CANVAS });
+    deps.fetchPicture.mockResolvedValue(pngOf(20, 30));
+    panel.dispatchEvent(new Event(back));
+    await acted();
+    expect(deps.fetchPicture).toHaveBeenCalledTimes(2);
+    expect(offered()).toBe(true);
+  });
+
+  it("leaves the export the file its quality was measured on", async () => {
+    const { deps, exported, panel, press } = await openOn(true, Promise.resolve(pngOf(10, 10)));
+    await acted();
+    const jpeg = new Blob(["jpeg"]);
+    deps.fetchPicture.mockResolvedValue(jpeg);
+    const format = panel.querySelector("select");
+    if (!format) throw new Error("no format");
+    format.value = "jpeg";
+    format.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(deps.fetchPicture).toHaveBeenCalledTimes(2));
+    panel.dispatchEvent(new Event("pointerenter"));
+    press("Export");
+    await exported;
+    expect(deps.fetchPicture).toHaveBeenCalledTimes(2);
+    expect(deps.upload).toHaveBeenCalledWith("art", "Logo.jpg", jpeg);
+  });
+
+  // Told, it would measure a file again for a dialog that is gone.
+  it("tells a dialog closed by then nothing", async () => {
+    const { promise, resolve } = Promise.withResolvers<Blob>();
+    const { exported, offered, press } = await openOn(false, promise);
+    press("Cancel");
+    expect(await exported).toBeUndefined();
+    resolve(pngOf(10, 10));
+    await acted();
+    expect(offered()).toBe(false);
+  });
+
+  it("is never asked of the whole canvas, which draws nothing until it is exported", async () => {
+    const { deps, offered } = await openOn(undefined, Promise.resolve(pngOf(10, 10)));
+    await acted();
+    expect(offered()).toBe(false);
     expect(deps.fetchPicture).not.toHaveBeenCalled();
   });
 });

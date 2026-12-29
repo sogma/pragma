@@ -28,6 +28,7 @@ import { recentCanvases } from "../canvasListing.ts";
 import {
   canvasCopy,
   canvasExport,
+  canvasLayerExport,
   canvasLayerReads,
   canvasTextOutlines,
   findCanvas,
@@ -245,8 +246,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
   // cache. A gallery can show an older version, but an opening canvas
   // asks for `current` so a changed layer rules the tile out too.
   //
-  // `as`, `depth`, `quality` and `opaque` ask for the whole picture as an export
-  // offers it, and `layer`, a place such as `2.0`, for one layer alone.
+  // `as`, `depth`, `quality` and `opaque` ask for the picture as an export offers
+  // it. `layer`, a place such as `2.0`, asks for one layer alone: as an export,
+  // which `trim` cuts to what shows, or with none of these as the editor reads
+  // its colors.
   app.get("/api/canvas/picture", async (c) => {
     const target = c.req.query("path");
     if (!target) return c.text("Missing path query parameter", 400);
@@ -260,7 +263,10 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (copy && !plain) return c.text("A copy has a type of its own", 400);
     const layer = c.req.query("layer");
     if (layer !== undefined && !LAYER_PLACE.test(layer)) return c.text("Not a layer's place", 400);
-    if (layer !== undefined && (copy || !plain)) return c.text("One layer is only drawn as a PNG", 400);
+    if (layer !== undefined && copy) return c.text("A copy is of the whole canvas", 400);
+    if (asked.trimmed && layer === undefined) return c.text("Only one layer's export is trimmed", 400);
+    // What the editor shows or reads names nothing an export does.
+    const exporting = c.req.query("as") !== undefined || !plain || asked.trimmed === true;
     const held = c.req.query("held");
     const guarded = {
       "cache-control": held === "current" ? "no-store" : "no-cache",
@@ -288,28 +294,27 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     const found = await find();
     if (!found) return c.text("This file isn't a canvas", 422);
     if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
-    const problem = canvasExportProblem(asked.type, found.canvas);
+    const problem = asked.trimmed ? undefined : canvasExportProblem(asked.type, found.canvas);
     if (problem) return c.text(problem, 422);
-    const alone = layer === undefined ? undefined : `layer-${layer}`;
-    const variant = alone ?? copy ?? (plain ? undefined : canvasExportQuery(asked));
+    const as = canvasExportQuery(asked);
+    const alone = layer === undefined ? undefined : `layer-${layer}${exporting ? `-${as}` : ""}`;
+    const variant = alone ?? copy ?? (plain ? undefined : as);
     const etag = variant ? `"${found.version}-${variant}"` : `"${found.version}"`;
     const headers = { ...guarded, etag };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
-      if (layer !== undefined) {
-        const data = await pictureOfLayer(found, layer.split(".").map(Number));
-        if (!data) return c.text("The canvas has no such layer", 404);
-        return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/png" });
-      }
       if (copy) {
         const stores = { pictures: canvasPictures, copies: canvasCopies };
         const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);
         return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
       }
-      // An export always names its type, so without one the editor shows it.
-      const onScreen = plain && c.req.query("as") === undefined;
+      const at = layer?.split(".").map(Number);
       const { rootDir, filePath } = resolved;
-      const data = await canvasExport(asked, found, rootDir, filePath, canvasPictures, { onScreen });
+      const data = at
+        ? await (exporting ? canvasLayerExport(asked, found, at) : pictureOfLayer(found, at))
+        : await canvasExport(asked, found, rootDir, filePath, canvasPictures, { onScreen: !exporting });
+      if (!data) return c.text("The canvas has no such layer", 404);
+      if (typeof data === "string") return c.text(data, 422);
       const mediaType = asked.type === "exr" ? EXR_MEDIA_TYPE : `image/${asked.type}`;
       const bytes =
         data.buffer instanceof ArrayBuffer

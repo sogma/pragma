@@ -62,6 +62,9 @@ export interface Asked {
   onScreen?: boolean;
   /** A temporary preview can draw fewer pixels. Never cache it as the canvas's picture. */
   preview?: boolean;
+  /** Cut to the pixels that show, with no bytes at all where none do. Never
+   * cache it as the canvas's picture. */
+  trimmed?: boolean;
 }
 
 /** An export drawn before the flattened PNG rounds the channels to bytes. */

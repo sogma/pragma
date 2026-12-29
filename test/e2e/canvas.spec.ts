@@ -1159,6 +1159,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
     "Duplicate",
     "Lock",
     "Add Mask",
+    "Export…",
     "Delete",
   ]);
   await menu("Rename…").click();
@@ -1198,6 +1199,107 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   await layerMenu.getByRole("menuitem", { name: "Open", exact: true }).click();
   await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("side");
+});
+
+test("exports one layer from its row, trimmed or at the canvas's size, hidden and as changed beside the dialog, and not from the stage", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  // As large as the canvas, but clear along its left edge.
+  const cutout = sharp(await solid("#ffffff", SIZE.width - 1, SIZE.height))
+    .ensureAlpha()
+    .extend({ left: 1, background: { r: 0, g: 0, b: 0, alpha: 0 } });
+  await put(root, `${folder}/art/cutout.png`, await cutout.png().toBuffer());
+  const layers: CanvasLayer[] = [
+    { name: "Dot", src: `/${folder}/art/dot.png`, x: 5, y: 8, opacity: 0.5 },
+    { name: "Cutout", src: `/${folder}/art/cutout.png`, x: 0, y: 0, opacity: 1 },
+    { name: "Side", src: `/${folder}/art/side.jpg`, x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, layers.length);
+  const rows = await canvasPanels(page);
+  const menu = page.getByRole("menu", { name: "Layer" });
+  const dialog = page.locator(".dialog-panel");
+  const extent = dialog.getByRole("group", { name: "Size", exact: true });
+  const exporting = async () => {
+    await rows.first().locator(".canvas-layer-name").click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Export…" }).click();
+    await expect(dialog.locator(".dialog-title")).toHaveText("Export layer");
+    await expect(dialog.getByLabel("Name")).toHaveValue("Dot");
+    await expect(extent.getByRole("button", { name: "Trimmed" })).toHaveAttribute("aria-pressed", "true");
+  };
+  const read = async (picture: Buffer) => {
+    const { data, info } = await sharp(picture).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const at = (x: number, y: number) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x + 1) * 4)];
+    return { size: [info.width, info.height], at };
+  };
+
+  // Size is offered only where the image is smaller than the canvas once
+  // trimmed, which the image itself says.
+  for (const [name, offered] of [
+    ["Side", false],
+    ["Cutout", true],
+  ] as const) {
+    const judged = page.waitForResponse((response) => response.url().includes("&trim=1"));
+    await rows.filter({ hasText: name }).locator(".canvas-layer-name").click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Export…" }).click();
+    await (await judged).finished();
+    await expect(extent).toBeVisible({ visible: offered });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+
+  await exporting();
+  const tops = [dialog.getByLabel("Name"), extent, dialog.getByLabel("Format")].map(
+    async (field) => (await field.boundingBox())?.y,
+  );
+  const [name, size, format] = await Promise.all(tops);
+  expect(size).toBeGreaterThan(name ?? Infinity);
+  expect(format).toBeGreaterThan(size ?? Infinity);
+  const opacity = page.getByRole("textbox", { name: "Opacity" });
+  await opacity.fill("40");
+  await opacity.press("Enter");
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/Dot.png`)}`);
+  const trimmed = await read(await saved.body());
+  expect(trimmed.size).toEqual([10, 10]);
+  expect([trimmed.at(0, 0), trimmed.at(9, 9)]).toEqual([
+    [0, 255, 0, 102],
+    [0, 255, 0, 102],
+  ]);
+
+  await rows.first().locator(".canvas-layer-eye").click();
+  await exporting();
+  await dialog.getByLabel("Format").selectOption({ label: "WebP" });
+  const fileSize = dialog.locator(".export-size");
+  await expect(fileSize).toHaveText(/^File size: \d/);
+  await extent.getByRole("button", { name: "Full canvas" }).click();
+  await expect(fileSize).toHaveAttribute("aria-busy", "true");
+  await expect(fileSize).toHaveAttribute("aria-busy", "false");
+  const [said] = (await fileSize.innerText()).match(/\d.*$/) ?? [];
+  await dialog.getByRole("button", { name: "This device" }).click();
+  const downloading = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("Dot.webp");
+  const webp = await readFile(await download.path());
+  expect(formatFileSize(webp.byteLength)).toBe(said);
+  const whole = await read(webp);
+  expect(whole.size).toEqual([SIZE.width, SIZE.height]);
+  expect([whole.at(0, 0)[3], whole.at(10, 13)[3]]).toEqual([0, 102]);
+  await expect(dialog).toHaveCount(0);
+
+  const box = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!box) throw new Error("no canvas box");
+  const zoom = box.width / SIZE.width;
+  await page.mouse.click(box.x + 2 * zoom, box.y + 30 * zoom, { button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Export…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });
 
 test("merges a range from the keyboard and a toggled selection by right-click, each in one undo step", async ({

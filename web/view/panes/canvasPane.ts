@@ -733,8 +733,9 @@ export interface CanvasPaneDeps {
   /** The installed font families a picture can be drawn in. */
   fetchFonts(): Promise<CanvasFontsResponse>;
   fetchTextOutlines: typeof fetchCanvasTextOutlines;
-  /** A preview names the revision it must match, an export its settings. */
-  fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings): Promise<Blob>;
+  /** A preview names the revision it must match, an export its settings, and
+   * a layer's export both, with its place in that revision. */
+  fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings, layer?: LayerPath): Promise<Blob>;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
   readLut(path: string): Promise<LutRead>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
@@ -1076,10 +1077,16 @@ async function readLut(path: string): Promise<LutRead> {
   return readLutFile(await response.text());
 }
 
-async function fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings): Promise<Blob> {
+async function fetchPicture(
+  path: string,
+  revision?: string,
+  settings?: CanvasExportSettings,
+  layer?: LayerPath,
+): Promise<Blob> {
   const check = revision ? `&revision=${encodeURIComponent(revision)}` : "";
   const as = settings ? `&${canvasExportQuery(settings)}` : "";
-  const response = await fetch(canvasPictureUrl(path) + check + as);
+  const one = layer ? `&layer=${layer.join(".")}` : "";
+  const response = await fetch(canvasPictureUrl(path) + check + as + one);
   if (!response.ok) throw new Error((await response.text()) || "The canvas couldn't be drawn.");
   return response.blob();
 }
@@ -2796,7 +2803,10 @@ export function createCanvasPane(
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
     if (isFillLayer(layer)) return !layer.hidden;
     const filled = layer.kind === "shape" && layer.shape === "rectangle" && isFilled(layer) && !layer.cornerRadii;
-    const box = isImage(layer) || filled ? boundsOf(layer, where) : undefined;
+    return (isImage(layer) || filled) && reachesEdges(boundsOf(layer, where));
+  }
+
+  function reachesEdges(box: DOMRect | undefined): boolean {
     const { width, height } = canvasSize();
     return !!box && box.left <= 0 && box.top <= 0 && box.right >= width && box.bottom >= height;
   }
@@ -6922,7 +6932,7 @@ export function createCanvasPane(
   // An image layer's thumbnail offers its picture's file rows alone, and the
   // rest of its row the layer's: a Delete beside the file's rows would read
   // as deleting the file. A missing picture's thumbnail has no file, so it
-  // offers the row's.
+  // offers the row's. Export is offered here and not on the stage.
   list.addEventListener("contextmenu", (event) => {
     const target = event.target as Element;
     const partRow = target.closest<HTMLElement>(".canvas-layer-part");
@@ -6942,7 +6952,7 @@ export function createCanvasPane(
     const file = isImage(layer) && target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
     if (file !== undefined) return openChipMenu(deps.contextMenu, point, { file });
     if (picked) return openSelectionMenu(at, point);
-    openLayerMenu(at, point, !isImage(layer));
+    openLayerMenu(at, point, { fileRows: !isImage(layer), more: exportRows(at) });
   });
 
   function layerActions(at: LayerPath, paths: readonly LayerPath[]) {
@@ -7007,11 +7017,15 @@ export function createCanvasPane(
   // rows for the file it links where the space holds it, read-only or not.
   // Delete rides in `itemsAfter`: only there does a destructive row move
   // below a registered menu's rows.
-  function openLayerMenu(at: LayerPath, point: { x: number; y: number }, fileRows = true): void {
+  function openLayerMenu(
+    at: LayerPath,
+    point: { x: number; y: number },
+    { fileRows = true, more = [] }: { fileRows?: boolean; more?: MenuItem[] } = {},
+  ): void {
     const layer = layerAtPath(layers, at);
     const file = layer && fileRows ? linkedFile(layer) : undefined;
     const editable = canEdit();
-    if (!layer || (!editable && file === undefined)) return;
+    if (!layer || (!editable && file === undefined && !more.length)) return;
     const target = editable && !lockedAt(at) ? effectsTarget(at) : undefined;
     const { color, duplicate, lock, remove } = layerActions(at, [at]);
     deps.contextMenu.open({
@@ -7055,11 +7069,30 @@ export function createCanvasPane(
                   },
                 ]
               : []),
+            ...more,
           ]
-        : [],
+        : more,
       ...(file !== undefined && { menu: FILE_CHIP_MENU, arg: { file } }),
       ...(editable && { itemsAfter: [remove] }),
     });
+  }
+
+  // An adjustment has no picture of its own, and an assistant's version isn't
+  // the file an export draws.
+  function exportRows(at: LayerPath): MenuItem[] {
+    const layer = layerAtPath(layers, at);
+    if (!layer || layer.kind === "adjustment" || standIn) return [];
+    const missing = missingPart(layer);
+    return [
+      {
+        label: "Export…",
+        glyph: "var(--icon-image)",
+        group: "export",
+        tooltip: missing && `Its ${missing} isn't in the space`,
+        disabled: () => missing !== undefined,
+        run: () => void exportImage(at),
+      },
+    ];
   }
 
   function openMaskMenu(at: LayerPath, point: { x: number; y: number }): void {
@@ -9479,8 +9512,7 @@ export function createCanvasPane(
 
   // A LUT file that can't be read draws nothing in the picture either, so
   // each drawn one is read before the export says what it leaves out.
-  async function leftOut(): Promise<LeftOutLayer[]> {
-    const own = aside?.layers ?? layers;
+  async function leftOut(own: readonly CanvasLayer[], undrawn: readonly string[]): Promise<LeftOutLayer[]> {
     const lutsLeftOut = await Promise.all(
       drawnLuts(own).map(async (layer): Promise<LeftOutLayer[]> => {
         if (isLutMissing(layer)) return [{ name: layer.name, why: "missing LUT" }];
@@ -9500,38 +9532,82 @@ export function createCanvasPane(
         .filter(({ layer, mask }) => !imageAt(mask.src) && (!isPicture(layer) || imageOf(layer)))
         .map(({ layer }) => ({ name: layer.name, why: "missing mask" as const })),
       ...lutsLeftOut.flat(),
-      ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
+      ...undrawn.map((name) => ({ name, why: "undrawn" as const })),
     ];
   }
 
-  async function exportImage(): Promise<void> {
-    if (!path || !parsed) return;
-    const at = path;
-    await objects.settled();
-    if (!(await deps.flush(at))) {
-      group.announce("The canvas isn't saved yet, so it can't be exported.");
+  // What a layer draws nothing without, where that isn't in the space.
+  function missingPart(layer: CanvasLayer): "image" | "picture" | "mask" | undefined {
+    if (isPicture(layer) && !imageOf(layer)) return layer.kind === "object" ? "picture" : "image";
+    const mask = shownMask(layer);
+    return mask && !imageAt(mask.src) ? "mask" : undefined;
+  }
+
+  // Whether a layer's picture has clear edges to trim, as far as its frame can
+  // say: it stops short of an edge of the canvas, or a mask hides some of it.
+  function seemsToTrim(layer: CanvasLayer, at: LayerPath): boolean {
+    return !!shownMask(layer) || !(coversCanvas(layer, at) || reachesEdges(boundsOf(layer, at)));
+  }
+
+  // Asks how and where to export the canvas, or the layer at `place` by itself,
+  // hidden or not. The dialog covers only the stage, so the canvas can change
+  // beside it: each picture is of the canvas as it is then, saved first. A
+  // layer's place holds only for the revision it was found in.
+  async function exportImage(place?: LayerPath): Promise<void> {
+    const opened = path;
+    const were = layers;
+    const asked = place && layerAtPath(were, place);
+    if (!opened || !parsed || (place && !asked)) return;
+    const save = async () => {
+      await objects.settled();
+      if (!(await deps.flush(opened))) throw new Error("The canvas isn't saved yet, so it can't be exported.");
+      if (!asked) return undefined;
+      const revision = await savedRevision();
+      const own = aside?.layers ?? layers;
+      const layer = matchLayers(were, own).get(asked);
+      const node = layerNodes(own).find((each) => each.layer === layer);
+      if (!node) throw new Error("The layer is no longer on the canvas.");
+      return { ...node, revision };
+    };
+    let one: Awaited<ReturnType<typeof save>>;
+    try {
+      one = await save();
+    } catch (error) {
+      if (path === opened) group.announce(error instanceof Error ? error.message : String(error));
       return;
     }
     const dialog = () => dialogsOver(deps.dialog(), group.element);
-    const left = await leftOut();
-    if (at !== path) return;
-    const outOfDate = (format?.drawnImages(layers) ?? []).flatMap((layer) =>
+    const own = one ? [{ ...one.layer, hidden: undefined }] : (aside?.layers ?? layers);
+    // Read without the group that holds them, so any group may leave them out.
+    const undrawn = one && one.layer.kind !== "group" ? [] : (parsed?.undrawn ?? []);
+    const left = await leftOut(own, undrawn);
+    if (path !== opened) return;
+    const outOfDate = (format?.drawnImages(own) ?? []).flatMap((layer) =>
       layer.kind === "object" && troubleOf(layer) === "out of date" ? [layer.name] : [],
     );
-    const fetchPicture = (from: string, settings: CanvasExportSettings) => deps.fetchPicture(from, undefined, settings);
+    let canvas: ParsedCanvas | undefined;
     const exported = await exportCanvas(
       {
         dialog,
-        fetchPicture,
+        async fetchPicture(from, settings) {
+          if (path === from) one = await save();
+          return deps.fetchPicture(from, one?.revision, settings, one?.path);
+        },
+        // Never another canvas, opened here while the dialog is up.
+        drawnFrom() {
+          if (path === opened) canvas = aside?.parsed ?? parsed;
+          return canvas;
+        },
         upload: deps.upload,
         download: deps.download,
         libraries: pictureLibraries,
         roots: async (target) => (target === "library" ? writableLibraryRows() : [spaceRow()]),
         namesIn,
       },
-      at,
+      opened,
       left,
       outOfDate,
+      one && { ...one.layer, trims: seemsToTrim(own[0], one.path) },
     );
     // Nothing says whether a download was saved, so it isn't called exported.
     if (exported) group.announce(`${exported.target === "device" ? "Downloading" : "Exported"} ${exported.name}`);

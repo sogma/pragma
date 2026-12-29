@@ -458,7 +458,6 @@ describe("a canvas's flattened image", () => {
       ["&layer=0.0", 404],
       ["&layer=", 400],
       ["&layer=-1", 400],
-      ["&layer=1&as=jpeg", 400],
       ["&layer=1&copy=tile", 400],
     ] as const) {
       expect((await app.request(url + query)).status, query).toBe(status);
@@ -625,12 +624,82 @@ describe("a canvas's picture as an export asks for it", () => {
       "png&quality=50",
       "jpeg&quality=0",
       "png&depth=16&copy=tile",
-      "png&depth=16&layer=0",
       "exr&copy=tile",
-      "exr&layer=0",
       "exr&depth=8",
+      "png&trim=1",
+      "png&trim=1&copy=tile",
+      "png&trim=yes&layer=0",
     ])
       expect((await exported(wrong)).status, wrong).toBe(400);
+  });
+
+  it("comes of one layer in each type, cut to what shows or as large as the canvas, each under a tag of its own", async () => {
+    await put("art/red.png", await solid("#ff000080", 10, 6));
+    const at = { src: "../art/red.png", x: 4, y: 3, opacity: 1 };
+    const layers = [{ name: "Sky", kind: "solid", color: "#0000ff", opacity: 1 } as const, { name: "Red", ...at }];
+    const content = newCanvasHtml({ width: 40, height: 20, layers }, file);
+    await put(file, content);
+    const tags = new Set<string>();
+    for (const [query, type] of [
+      ["png", "png"],
+      ["png&depth=16", "png"],
+      ["png&opaque=1", "png"],
+      ["png&depth=16&opaque=1", "png"],
+      ["jpeg&quality=90", "jpeg"],
+      ["webp&quality=90", "webp"],
+    ] as const) {
+      for (const [trim, size] of [
+        ["", { width: 40, height: 20 }],
+        ["&trim=1", { width: 10, height: 6 }],
+      ] as const) {
+        const asked = `${query}&revision=${revisionOf(content)}&layer=1${trim}`;
+        const response = await exported(asked);
+        expect([response.status, response.headers.get("content-type")], asked).toEqual([200, `image/${type}`]);
+        const tag = response.headers.get("etag") ?? "";
+        tags.add(tag);
+        expect((await exported(asked, { headers: { "if-none-match": tag } })).status, asked).toBe(304);
+        const made = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+        expect({ format: made.format, width: made.width, height: made.height }, asked).toEqual({
+          format: type,
+          ...size,
+        });
+      }
+    }
+    const exr = await exported("exr&layer=1&trim=1");
+    expect(exr.headers.get("content-type")).toBe("image/x-exr");
+    const image = new EXRLoader().setDataType(FloatType).parse(await exr.arrayBuffer());
+    expect(image).toMatchObject({ width: 10, height: 6 });
+    tags.add(exr.headers.get("etag") ?? "").add((await pictureOf(`${file}`)).headers.get("etag") ?? "");
+    expect(tags.size).toBe(14);
+
+    await put(file, content.replace('data-width="40"', 'data-width="41"'));
+    expect((await exported(`png&revision=${revisionOf(content)}&layer=1&trim=1`)).status).toBe(409);
+  });
+
+  it("says why a layer has no picture, or one too long for its type", async () => {
+    await put("art/red.png", await solid("#ff0000", 4, 2));
+    const red = { name: "Red", src: "../art/red.png", x: 0, y: 0, opacity: 1 };
+    const layers = [
+      { ...red, name: "Away", x: -90 },
+      { name: "Sky", kind: "solid", color: "#0000ff", opacity: 1 } as const,
+      red,
+    ];
+    await put(file, newCanvasHtml({ width: 16384, height: 2, layers }, file));
+    const refusal = async (query: string) => {
+      const response = await exported(query);
+      return [response.status, response.status === 200 ? "" : await response.text()];
+    };
+    expect(await refusal("png&layer=0&trim=1")).toEqual([422, "Nothing of this layer shows on the canvas."]);
+    expect(await refusal("webp&layer=1&trim=1")).toEqual([
+      422,
+      "A side of a WebP image can't be over 16,383 pixels, and this layer is 16384 × 2. Export it as a PNG instead.",
+    ]);
+    expect(await refusal("webp&layer=2&trim=1")).toEqual([200, ""]);
+    expect(await refusal("webp&layer=2")).toEqual([
+      422,
+      "A side of a WebP image can't be over 16,383 pixels, and this canvas is 16384 × 2. Export it as a PNG instead.",
+    ]);
+    expect(await refusal("png&layer=3")).toEqual([404, "The canvas has no such layer"]);
   });
 
   it("says why a canvas longer than a WebP can be isn't exported as one, and draws the others", async () => {

@@ -19,6 +19,8 @@ import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettin
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
+import type { FormOptions } from "../../../../web/services/dialog.ts";
+import type { MenuItem } from "../../../../web/services/menus.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
@@ -145,7 +147,7 @@ function setup(content = NOW) {
     pendingContent: vi.fn((): string | undefined => undefined),
     flush: vi.fn(async () => true),
     flushAll: vi.fn(async () => true),
-    dialog: () => ({}) as never,
+    dialog: vi.fn(() => ({}) as never),
     reviews,
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
@@ -234,6 +236,15 @@ function setup(content = NOW) {
     },
     picked: () =>
       list.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent ?? undefined,
+    // The labels of the menu a right-click on the row named `name` opens, if any.
+    menuOf: (name: string): string[] | undefined => {
+      deps.contextMenu.open.mockClear();
+      const row = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
+        (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
+      );
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return deps.contextMenu.open.mock.lastCall?.[0].items.map((item: { label: string }) => item.label);
+    },
     marks: () =>
       [...pane.element.querySelectorAll<HTMLElement>(".canvas-change-mark")].map((mark) =>
         [mark.dataset.pending, mark.querySelector(".canvas-change-label-name")?.textContent, mark.classList[1]]
@@ -294,6 +305,36 @@ describe("a canvas pending in the sandbox", () => {
     expect(pane.canEdit()).toBe(false);
     pane.newGroup();
     expect(pane.canKeyEdit("delete")).toBe(false);
+  });
+
+  it("exports a layer of the canvas itself, and none while the changes or the original show", async () => {
+    const { show, menuOf } = await pending();
+    expect(menuOf("Title")).toContain("Export…");
+    for (const as of ["changes", "original"] as const) {
+      show(as);
+      expect(menuOf("Title")).toBeUndefined();
+    }
+    show("edited");
+    expect(menuOf("Title")).toContain("Export…");
+  });
+
+  it("exports from the canvas itself though the changes come up beside the open dialog", async () => {
+    const { deps, show, menuOf, rows } = await pending();
+    const values = { name: "Sun", type: "png", extent: "trimmed", transparency: "true", target: "device" };
+    const form = vi.fn(async ({ onChange, submit }: FormOptions) => {
+      onChange?.(values);
+      show("changes");
+      expect(rows()[4]).toBe("edit Sun");
+      onChange?.(values);
+      await submit?.(values);
+      return {};
+    });
+    deps.dialog.mockReturnValue({ form } as never);
+    menuOf("Sun");
+    const items: MenuItem[] = deps.contextMenu.open.mock.lastCall?.[0].items;
+    void items.find((item) => item.label === "Export…")?.run?.({} as never, undefined);
+    await vi.waitFor(() => expect(deps.download).toHaveBeenCalledOnce());
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, "r1", { type: "png", trimmed: true }, [2, 0]);
   });
 
   it("says on the stage what changed of the layer picked, and in the list to a screen reader alone", async () => {

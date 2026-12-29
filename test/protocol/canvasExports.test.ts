@@ -31,6 +31,8 @@ describe("a canvas's export", () => {
       [{ type: "exr", depth: 32, opaque: true }, "as=exr&depth=32&opaque=1"],
       [{ type: "jpeg", quality: 1 }, "as=jpeg&quality=1"],
       [{ type: "webp", quality: 100, opaque: true }, "as=webp&quality=100&opaque=1"],
+      [{ type: "png", trimmed: true }, "as=png&trim=1"],
+      [{ type: "webp", quality: 90, opaque: true, trimmed: true }, "as=webp&quality=90&opaque=1&trim=1"],
     ];
     for (const [settings, query] of all) {
       expect(canvasExportQuery(settings)).toBe(query);
@@ -53,6 +55,8 @@ describe("a canvas's export", () => {
       { quality: "80" },
       { as: "jpeg", opaque: "1" },
       { as: "png", opaque: "yes" },
+      { as: "png", trim: "" },
+      { as: "exr", trim: "yes" },
       { as: "jpeg", quality: "0" },
       { as: "jpeg", quality: "101" },
       { as: "webp", quality: "8.5" },
@@ -68,5 +72,7 @@ describe("a canvas's export", () => {
     expect(canvasExportProblem("jpeg", long(65535))).toBeUndefined();
     expect(canvasExportProblem("jpeg", long(65536))).toContain("65,535 pixels");
     expect(canvasExportProblem("png", long(100_000))).toBeUndefined();
+    expect(canvasExportProblem("webp", long(16384))).toMatch(/and this canvas is 16384 × 100\. Export it as a PNG/);
+    expect(canvasExportProblem("webp", long(16384), "this layer")).toContain("and this layer is 16384 × 100.");
   });
 });

@@ -44,7 +44,7 @@ import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSett
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
-import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
+import { createDialogService, type DialogService, type FormOptions } from "../../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
 import { createMenus, type MenuItem } from "../../../../web/services/menus.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
@@ -1630,10 +1630,14 @@ describe("an image replaced under an open canvas", () => {
     await open();
     dialog.form.mockImplementationOnce(async ({ submit }) => {
       const values = { name: "poster", type: "png", transparency: "true", quality: "90", folder: "", target: "device" };
+      enterNumber(pane, "Opacity", "50");
+      deps.flush.mockClear();
       await submit(values);
       return values;
     });
     await pane.exportImage();
+    expect(deps.flush, "saves what changed beside the dialog").toHaveBeenCalledExactlyOnceWith(PATH);
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, undefined, { type: "png" }, undefined);
     expect(deps.download).toHaveBeenCalledWith("poster.png", expect.any(Blob));
     expect(deps.upload).not.toHaveBeenCalled();
     expect(group.announce).toHaveBeenCalledWith("Downloading poster.png");
@@ -4669,10 +4673,11 @@ describe("a layer's menu", () => {
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
   const OWN = {
-    own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask", "Add Adjustment", "Add Effect"],
+    own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask", "Add Adjustment", "Add Effect", "Export…"],
     after: ["Delete"],
   };
-  // An adjustment layer takes a mask, and no adjustments or effects of its own.
+  // An adjustment layer takes a mask, no adjustments or effects of its own, and
+  // has no picture to export.
   const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask"], after: ["Delete"] };
   interface Row {
     label: string;
@@ -4792,7 +4797,7 @@ describe("a layer's menu", () => {
     }
   });
 
-  it("offers only the linked file's rows on a read-only canvas, from an image's thumbnail, and no menu elsewhere on its row or for a layer linking none", async () => {
+  it("offers only Export… on a read-only canvas's rows, and the linked file's rows on an image's thumbnail", async () => {
     const readOnly = `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <body>
@@ -4813,8 +4818,9 @@ describe("a layer's menu", () => {
       menu: FILE_CHIP_MENU,
       arg: { file: "art/under.png" },
     });
-    expect(menuAt(setUp, "Under")).toBeUndefined();
-    expect(menuAt(setUp, "Gone", "thumb")).toBeUndefined();
+    const exporting = { own: ["Export…"], after: undefined, menu: undefined, arg: undefined };
+    expect(menuAt(setUp, "Under")).toEqual(exporting);
+    expect(menuAt(setUp, "Gone", "thumb")).toEqual(exporting);
   });
 
   it("opens from the stage on the selected layer under the pointer, else the top one there, and Rename… brings the list up and types in its row", async () => {
@@ -4830,11 +4836,13 @@ describe("a layer's menu", () => {
       target.dispatchEvent(event);
       return { taken: event.defaultPrevented, arg: deps.contextMenu.open.mock.calls.at(-1)?.[0].arg };
     };
+    const labels = () => deps.contextMenu.open.mock.calls.at(-1)?.[0].items.map((item: Row) => item.label);
 
     checker.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50, clientY: 50 }));
     expect(selectedRow(setUp)).toBe("Beneath");
     expect(rightClick(checker, 30, 30)).toEqual({ taken: true, arg: { file: "art/under.png" } });
     expect(selectedRow(setUp)).toBe("Beneath");
+    expect(labels()).toEqual(OWN.own.filter((label) => label !== "Export…"));
 
     expect(rightClick(checker, 10, 10)).toEqual({ taken: true, arg: { file: "art/top.png" } });
     expect(selectedRow(setUp)).toBe("Over");
@@ -4853,6 +4861,300 @@ describe("a layer's menu", () => {
     pane.addText();
     expect(rightClick(setUp.stage()[0], 1, 1)).toEqual({ taken: false, arg: undefined });
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("exporting one layer", () => {
+  const ART: CanvasGroup = {
+    kind: "group",
+    name: "Art",
+    opacity: 1,
+    isolation: "pass-through",
+    layers: [OVER, BENEATH],
+  };
+  const GONE = layer({ name: "Gone", src: "art/gone.png" });
+
+  const menuOf = (setUp: SetUp, name: string): (Row & { tooltip?: string })[] => {
+    setUp.deps.contextMenu.open.mockClear();
+    rowNamed(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    return setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+  };
+
+  // Picks Export… on the row named `name` and takes the dialog as it opens, but
+  // saves to the device, once `meanwhile` has run beside it. Answers with why
+  // the dialog refused, if it did.
+  async function exportFrom(setUp: SetUp, name: string, meanwhile?: () => unknown): Promise<unknown> {
+    const { dialog, group } = setUp;
+    dialog.confirm.mockResolvedValue(true);
+    let refused: unknown;
+    dialog.form.mockImplementationOnce(async ({ fields, submit }: FormOptions) => {
+      const start = fields.map(({ id, value, control, choices }) => [
+        id,
+        control?.value() ?? value ?? choices?.[0].value,
+      ]);
+      const values = { ...Object.fromEntries(start), target: "device" };
+      await meanwhile?.();
+      refused = await submit?.(values);
+      return values;
+    });
+    group.announce.mockClear();
+    row(menuOf(setUp, name), "Export…").run();
+    await vi.waitFor(() => expect(refused ?? group.announce.mock.lastCall).toBeDefined());
+    return refused;
+  }
+
+  it("draws the layer by its place in the canvas as it was saved, and names the file for it", async () => {
+    const setUp = await openLayers([TOP, ART]);
+    const { deps, dialog, group } = setUp;
+    await exportFrom(setUp, "Beneath");
+    expect(dialog.form.mock.lastCall?.[0].title).toBe("Export layer");
+    expect(deps.flush).toHaveBeenCalledWith(PATH);
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, "r1", { type: "png", trimmed: true }, [1, 1]);
+    expect(deps.download).toHaveBeenCalledWith("Beneath.png", expect.any(Blob));
+    expect(group.announce).toHaveBeenCalledWith("Downloading Beneath.png");
+    expect(dialog.confirm).not.toHaveBeenCalled();
+    expect(setUp.saved()).toBeUndefined();
+  });
+
+  it("exports a hidden or a locked layer, whatever else the canvas leaves out", async () => {
+    for (const state of ["hidden", "locked"]) {
+      const setUp = await openLayers([GONE, { ...OVER, [state]: true }]);
+      await exportFrom(setUp, "Over");
+      expect(setUp.deps.fetchPicture.mock.lastCall).toEqual([PATH, "r1", { type: "png", trimmed: true }, [1]]);
+      expect(setUp.dialog.confirm).not.toHaveBeenCalled();
+    }
+  });
+
+  it("names what a hidden layer or a group leaves out, and never a layer outside it", async () => {
+    const adjustments: LayerAdjustment[] = [{ filter: "lut", lut: "gone.cube" }];
+    const setUp = await openLayers([
+      { ...GONE, name: "Outside" },
+      { ...OVER, name: "Look", hidden: true, adjustments },
+      { ...ART, hidden: true, layers: [OVER, GONE, { ...GONE, name: "Off", hidden: true }] },
+    ]);
+    await exportFrom(setUp, "Look");
+    expect(setUp.dialog.confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: "Export layer",
+        message: 'The export will leave out one layer: "Look" (its LUT file isn\'t in the space).',
+      }),
+    );
+    await exportFrom(setUp, "Art");
+    expect(setUp.dialog.confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: "Export group",
+        message: 'The export will leave out one layer: "Gone" (its image isn\'t in the space).',
+      }),
+    );
+    expect(setUp.deps.download).toHaveBeenLastCalledWith("Art.png", expect.any(Blob));
+  });
+
+  it("names a layer Pragma can't draw for a group, which may hold it, and never for one layer", async () => {
+    const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP, ART] }, PATH);
+    const setUp = setup(content.replace("</ol>", '<li data-name="Glow" data-kind="glow"></li></ol>'), BOTH);
+    await setUp.open();
+    expect(setUp.pane.canEdit()).toBe(false);
+    await exportFrom(setUp, "Top");
+    expect(setUp.dialog.confirm).not.toHaveBeenCalled();
+    await exportFrom(setUp, "Art");
+    expect(setUp.dialog.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'The export will leave out one layer: "Glow" (Pragma can\'t draw it).' }),
+    );
+  });
+
+  it("is off, and says why, for a layer that draws nothing without a file that isn't there", async () => {
+    const mask = { src: "art/gone.png", x: 0, y: 0, width: 40, height: 40 };
+    const setUp = await openLayers([
+      GONE,
+      { ...OVER, mask },
+      { ...BENEATH, mask: { ...mask, hidden: true } },
+      { ...ART, name: "Masked", mask },
+    ]);
+    const exporting = (name: string) => {
+      const { disabled, tooltip } = row(menuOf(setUp, name), "Export…") as Row & { tooltip?: string };
+      return [disabled?.(), tooltip];
+    };
+    expect(exporting("Gone")).toEqual([true, "Its image isn't in the space"]);
+    expect(exporting("Over")).toEqual([true, "Its mask isn't in the space"]);
+    expect(exporting("Masked")).toEqual([true, "Its mask isn't in the space"]);
+    expect(exporting("Beneath")).toEqual([false, undefined]);
+  });
+
+  it("follows a layer that moves into a group while the canvas is saved", async () => {
+    const setUp = setup(writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH), BOTH);
+    await setUp.open();
+    const { deps, pane } = setUp;
+    deps.flush.mockImplementationOnce(async () => {
+      pane.newGroup();
+      return true;
+    });
+    await exportFrom(setUp, "Under");
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, "r1", { type: "png", trimmed: true }, [1, 0]);
+    expect(deps.download).toHaveBeenCalledWith("Under.png", expect.any(Blob));
+  });
+
+  it("exports the row picked of two layers a file gives one id", async () => {
+    const content = writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH);
+    const setUp = setup(content.replace(/data-id="[^"]+"/g, 'data-id="l_00000001"'), BOTH);
+    await setUp.open();
+    await exportFrom(setUp, "Under");
+    expect(setUp.deps.fetchPicture.mock.lastCall).toEqual([PATH, "r1", { type: "png", trimmed: true }, [1]]);
+    expect(setUp.deps.download).toHaveBeenCalledWith("Under.png", expect.any(Blob));
+  });
+
+  // What the dialog opens on, before the image itself can tell.
+  it("takes a layer to trim where its frame stops short of the canvas's edge, or a mask hides some of it", async () => {
+    const whole = { x: 0, y: 0, width: 100, height: 80 };
+    const full = { ...OVER, ...whole };
+    const mask = { src: "art/under.png", ...whole };
+    const oval: CanvasShapeLayer = {
+      kind: "shape",
+      shape: "ellipse",
+      name: "Oval",
+      color: "#ff0000",
+      opacity: 1,
+      ...whole,
+    };
+    const paper: CanvasLayer = { kind: "solid", name: "Paper", color: "#ffffff", opacity: 1 };
+    const halves = [
+      { ...full, name: "Left half", width: 50 },
+      { ...full, name: "Right half", x: 50, width: 50 },
+    ];
+    const layers: CanvasLayer[] = [
+      { ...full, name: "Full" },
+      { ...full, name: "Past every edge", x: -5, y: -5, width: 110, height: 90 },
+      { ...full, name: "Hidden", hidden: true },
+      { ...full, name: "Mask off", mask: { ...mask, hidden: true } },
+      oval,
+      paper,
+      { ...ART, name: "Paper in a group", layers: [BENEATH, { ...paper, name: "Backdrop" }] },
+      { ...ART, name: "Two halves", layers: halves },
+      { ...full, name: "From the left", x: 1 },
+      { ...full, name: "From the top", y: 1 },
+      { ...full, name: "To the right", width: 99 },
+      { ...full, name: "To the bottom", height: 79 },
+      { ...full, name: "Masked", mask },
+      { ...ART, name: "One half", layers: [{ ...halves[0], name: "Only half" }] },
+    ];
+    const setUp = await openLayers(layers);
+    const seems: Record<string, boolean | undefined> = {};
+    for (const { name } of layers) {
+      await exportFrom(setUp, name);
+      const form: FormOptions | undefined = setUp.dialog.form.mock.lastCall?.[0];
+      seems[name] = form?.fields.find(({ id }) => id === "extent")?.when?.({});
+    }
+    const trims = Object.keys(seems).filter((name) => seems[name]);
+    expect(trims).toEqual(["From the left", "From the top", "To the right", "To the bottom", "Masked", "One half"]);
+    expect(Object.values(seems)).not.toContain(undefined);
+  });
+
+  it("holds the image against its own canvas's size, never that of one opened under the dialog", async () => {
+    const setUp = await openLayers([{ ...OVER, width: 100, height: 80 }, UNDER]);
+    const { deps, dialog, pane } = setUp;
+    const header = new DataView(new ArrayBuffer(24));
+    header.setUint32(16, 100);
+    header.setUint32(20, 80);
+    const picture = new Blob([header]);
+    deps.fetchPicture.mockResolvedValue(picture);
+    const offered: (boolean | undefined)[] = [];
+    dialog.form.mockImplementationOnce(async ({ fields, onChange }: FormOptions) => {
+      const look = async () => {
+        onChange?.({ type: "png" });
+        await picture.slice(16, 24).arrayBuffer();
+        await new Promise((done) => setTimeout(done));
+        offered.push(fields.find(({ id }) => id === "extent")?.when?.({}));
+      };
+      await look();
+      await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, "other.canvas.html"));
+      await look();
+      return null;
+    });
+    row(menuOf(setUp, "Over"), "Export…").run();
+    await vi.waitFor(() => expect(offered).toEqual([false, false]));
+    expect(deps.fetchPicture).toHaveBeenCalledTimes(1);
+  });
+
+  // The dialog covers the stage alone, so the list and the settings beside it
+  // still change the canvas.
+  it("draws the layer as it is changed and moved beside the open dialog, saved first", async () => {
+    const setUp = setup(writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH), BOTH);
+    await setUp.open();
+    const { deps, pane } = setUp;
+    const refused = await exportFrom(setUp, "Under", () => {
+      enterNumber(pane, "Opacity", "50");
+      pane.newGroup();
+      deps.flush.mockClear();
+      deps.settledRevision.mockReturnValue("r2");
+    });
+    expect(refused).toBeUndefined();
+    expect(deps.flush).toHaveBeenCalledWith(PATH);
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, "r2", { type: "png", trimmed: true }, [1, 0]);
+  });
+
+  it("draws the layer once while nothing changes, and again after a change", async () => {
+    const setUp = await openLayers([TOP, UNDER]);
+    const { deps, dialog, pane } = setUp;
+    const drawn: number[] = [];
+    dialog.form.mockImplementationOnce(async ({ submit }: FormOptions) => {
+      const values = { name: "Top", type: "png", extent: "trimmed", transparency: "true", target: "device" };
+      const press = async () => {
+        await submit?.(values);
+        drawn.push(deps.fetchPicture.mock.calls.length);
+      };
+      await press();
+      await press();
+      enterNumber(pane, "Opacity", "50");
+      await press();
+      return values;
+    });
+    row(menuOf(setUp, "Top"), "Export…").run();
+    await vi.waitFor(() => expect(drawn).toEqual([1, 1, 2]));
+  });
+
+  it("says in the dialog that the layer is gone, or that the canvas isn't saved, and draws nothing", async () => {
+    const setUp = setup(writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH), BOTH);
+    await setUp.open();
+    const { deps, pane } = setUp;
+    const unsaved = () => deps.flush.mockResolvedValueOnce(false);
+    expect(await exportFrom(setUp, "Top", unsaved)).toBe("The canvas isn't saved yet, so it can't be exported.");
+    const deleted = () => {
+      pressRow(pane, 0);
+      pane.keyEdit("delete");
+    };
+    expect(await exportFrom(setUp, "Top", deleted)).toBe("The layer is no longer on the canvas.");
+    expect(deps.fetchPicture).not.toHaveBeenCalled();
+  });
+
+  it("still exports from its own canvas once another one is open", async () => {
+    const setUp = await openLayers([TOP, UNDER]);
+    const { deps, pane } = setUp;
+    const other = newCanvasHtml({ width: 4, height: 4, layers: [UNDER, TOP] }, "other.canvas.html");
+    await exportFrom(setUp, "Under", async () => {
+      await openOther(pane, other);
+      deps.settledRevision.mockReturnValue("r2");
+    });
+    expect(deps.fetchPicture).toHaveBeenCalledExactlyOnceWith(PATH, "r1", { type: "png", trimmed: true }, [1]);
+  });
+
+  it("opens no dialog before the canvas is saved, nor once another canvas is open", async () => {
+    const setUp = await openLayers([TOP, UNDER]);
+    const { deps, dialog, group, pane } = setUp;
+    deps.flush.mockResolvedValueOnce(false);
+    await exportFrom(setUp, "Top");
+    expect(group.announce).toHaveBeenCalledWith("The canvas isn't saved yet, so it can't be exported.");
+    group.announce.mockClear();
+    for (const saved of [true, false]) {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      deps.flush.mockClear().mockReturnValueOnce(promise);
+      row(menuOf(setUp, "Top"), "Export…").run();
+      await vi.waitFor(() => expect(deps.flush).toHaveBeenCalledOnce());
+      await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [UNDER, TOP] }, "other.canvas.html"));
+      resolve(saved);
+      await new Promise((done) => setTimeout(done));
+      await setUp.open();
+    }
+    expect(dialog.form).not.toHaveBeenCalled();
+    expect(group.announce).not.toHaveBeenCalled();
   });
 });
 
@@ -4914,6 +5216,7 @@ describe("the selected layers' menu", () => {
     expect(items.at(-1)?.danger).toBe(true);
     expect(items.filter((item) => item.disabled?.())).toEqual([]);
     expect(selected(pane)).toEqual(["Over", "Beneath"]);
+    expect(items.map((item) => item.label)).not.toContain("Export…");
     const outside = menuOn(setUp, "Under").map((item) => item.label);
     expect(outside).toContain("Rename…");
     expect(outside).not.toContain("Merge layers");
@@ -5193,8 +5496,8 @@ describe("a locked layer", () => {
     expect(pane.canKeyEdit("delete")).toBe(false);
     pane.keyEdit("delete");
     const menu = menuOf(setUp, "Over");
-    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Color…", "Duplicate", "Unlock", "Delete"]);
-    expect(menu.find((item) => item.label === "Delete")?.disabled?.()).toBe(true);
+    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Color…", "Duplicate", "Unlock", "Export…", "Delete"]);
+    expect(menu.filter((item) => item.disabled?.()).map((item) => item.label)).toEqual(["Delete"]);
     expect(saved()).toBeUndefined();
 
     rowNamed(setUp, "Over").querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();

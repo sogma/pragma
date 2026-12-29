@@ -1,8 +1,8 @@
-// A canvas's Export…: its flattened image, drawn and encoded on the server
-// from the saved file, written to the space or a library as a new image and
-// never over a file, or downloaded to the device Pragma is open on. Before it
-// asks where, it names every layer the picture leaves out and every 3D object
-// whose picture is out of date.
+// A canvas's Export…, and a layer's: the flattened image, drawn and encoded on
+// the server from the saved file, written to the space or a library as a new
+// image and never over a file, or downloaded to the device Pragma is open on.
+// Before it asks where, it names every layer the picture leaves out and every
+// 3D object whose picture is out of date.
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
 import {
   CANVAS_EXPORTS,
@@ -14,6 +14,7 @@ import {
   isCanvasExport,
   takesQuality,
 } from "../../src/protocol/canvasExports.ts";
+import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -21,7 +22,9 @@ import {
   isLibraryRoot,
   parseRootedPath,
 } from "../../src/protocol/rootedPath.ts";
+import { savedImageName } from "../../src/protocol/savedMedia.ts";
 import { stripExtension } from "../core/paths.ts";
+import { readPngSize } from "../lib/pictureSize.ts";
 import { createSegmented, type SegmentedOption } from "../lib/segmented.ts";
 import { createQualityField, keepLastPicture } from "./canvasExportQuality.ts";
 import type { DialogService, FormField } from "./dialog.ts";
@@ -33,6 +36,9 @@ export interface CanvasExportDeps {
   /** The canvas's flattened image as `settings` ask for it; throws with the
    * reason it can't be made. */
   fetchPicture(path: string, settings: CanvasExportSettings): Promise<Blob>;
+  /** The canvas the image is drawn from: another object once any of it changed,
+   * as the dialog leaves the canvas's settings open beside it. */
+  drawnFrom(): { width: number; height: number } | undefined;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
   /** Hands the picture to the device, which says nothing back. */
   download(name: string, picture: Blob): void;
@@ -75,6 +81,7 @@ function settingsOf(values: Record<string, string>): CanvasExportSettings {
   }
   if (takesQuality(type)) settings.quality = Number(values.quality);
   if (holdsTransparency(type) && values.transparency === "false") settings.opaque = true;
+  if (values.extent === "trimmed") settings.trimmed = true;
   return settings;
 }
 
@@ -112,10 +119,54 @@ function depthField(type: "png" | "exr"): FormField {
     EXPORT_DEPTHS[type].map((bits) => ({
       value: String(bits),
       label: `${bits}-bit${type === "exr" ? " float" : ""}`,
-      className: "export-depth-option",
+      className: "export-option",
     })),
   );
   return { id: `${type}Depth`, label, control, when: (values) => values.type === type };
+}
+
+/** A layer exported by itself. */
+export interface ExportedLayer extends Pick<CanvasLayer, "name" | "kind"> {
+  /** Whether trimming its picture seems to change it. The dialog opens on this,
+   * as only the picture itself can tell and a large one takes a second. */
+  trims: boolean;
+}
+
+// How much of the canvas one layer's picture spans, offered only where that
+// makes a difference. The picture it checks is the one the dialog starts on, so
+// an export right away has it.
+function createExtentField(
+  { trims }: ExportedLayer,
+  pictureFor: (settings: CanvasExportSettings) => Promise<Blob>,
+  drawnFrom: CanvasExportDeps["drawnFrom"],
+) {
+  const label = "Size";
+  const control = segmentedField(label, [
+    { value: "trimmed", label: "Trimmed", className: "export-option" },
+    { value: "canvas", label: "Full canvas", className: "export-option" },
+  ]);
+  const field: FormField = { id: "extent", label, control, when: () => trims };
+  let checked: ReturnType<typeof drawnFrom>;
+  return {
+    field,
+    /** Finds out whether to offer it, again only once the canvas changed. */
+    async check(): Promise<void> {
+      const canvas = drawnFrom();
+      if (!canvas || canvas === checked) return;
+      checked = canvas;
+      // One that can't be made has nothing to trim to, unlike the whole canvas.
+      const size = await pictureFor({ type: "png", trimmed: true })
+        .then(readPngSize)
+        .catch(() => undefined);
+      const now = size?.width !== canvas.width || size.height !== canvas.height;
+      if (canvas !== checked || now === trims) return;
+      trims = now;
+      control.element.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    dispose() {
+      checked = undefined;
+    },
+  };
 }
 
 // Library is offered in a space that has one, and says why while none of them
@@ -161,18 +212,21 @@ export function outOfDateText(names: readonly string[]): string {
     : `The pictures of ${list} are out of date, and the export shows them as they are.`;
 }
 
-/** Exports the saved canvas at `path`; the name it was written or downloaded
- * as and where it went, or undefined when the user stopped. */
+/** Exports the saved canvas at `path`, or one `layer` of it; the name it was
+ * written or downloaded as and where it went, or undefined when the user
+ * stopped. */
 export async function exportCanvas(
   deps: CanvasExportDeps,
   path: string,
   leftOut: readonly LeftOutLayer[],
   outOfDate: readonly string[] = [],
+  layer?: ExportedLayer,
 ): Promise<{ name: string; target: ExportTarget } | undefined> {
   const dialog = deps.dialog();
+  const title = layer ? `Export ${layer.kind === "group" ? "group" : "layer"}` : "Export";
   if (leftOut.length || outOfDate.length) {
     const go = await dialog.confirm({
-      title: "Export",
+      title,
       message: [
         ...(leftOut.length ? [leftOutText(leftOut)] : []),
         ...(outOfDate.length ? [outOfDateText(outOfDate)] : []),
@@ -200,18 +254,20 @@ export async function exportCanvas(
     control: createFolderField({ value, roots: () => deps.roots(target), label: "Choose a folder" }),
     when: (values) => values.target === target,
   });
-  const pictureFor = keepLastPicture((settings) => deps.fetchPicture(path, settings));
+  const pictureFor = keepLastPicture((settings) => deps.fetchPicture(path, settings), deps.drawnFrom);
   const quality = createQualityField(pictureFor);
+  const extent = layer && createExtentField(layer, pictureFor, deps.drawnFrom);
   let exported: { name: string; target: ExportTarget } | undefined;
   await dialog.form({
-    title: "Export",
+    title,
     fields: [
       {
         id: "name",
         label: "Name",
-        value: stripExtension(basenameOf(path)),
+        value: stripExtension((layer && savedImageName(layer.name, "png")) || basenameOf(path)),
         suffix: (values) => EXPORT_TYPES[typeOf(values)].extension,
       },
+      ...(extent ? [extent.field] : []),
       {
         id: "type",
         label: "Format",
@@ -238,7 +294,14 @@ export async function exportCanvas(
       folderField("folder", "space", folders.space),
       ...(folders.library === undefined ? [] : [folderField("library", "library", folders.library)]),
     ],
-    onChange: (values) => quality.showSize(takesQuality(typeOf(values)) ? settingsOf(values) : undefined),
+    onOpen({ panel }) {
+      // Back from the canvas's settings, which may have changed it.
+      for (const back of ["pointerenter", "focusin"]) panel.addEventListener(back, () => void extent?.check());
+    },
+    onChange(values) {
+      quality.showSize(takesQuality(typeOf(values)) ? settingsOf(values) : undefined);
+      void extent?.check();
+    },
     submitLabel: "Export",
     busyLabel: "Exporting…",
     submit: async (values) => {
@@ -260,5 +323,6 @@ export async function exportCanvas(
     },
   });
   quality.dispose();
+  extent?.dispose();
   return exported;
 }

@@ -7,9 +7,11 @@ const jpeg = (quality: number): CanvasExportSettings => ({ type: "jpeg", quality
 const file = (bytes: number) => new Blob([new Uint8Array(bytes)]);
 
 describe("keepLastPicture", () => {
+  const unchanged = () => undefined;
+
   it("makes equal settings' file once, so the one measured is the one written", async () => {
     const make = vi.fn(async ({ quality = 0 }: CanvasExportSettings) => file(quality));
-    const kept = keepLastPicture(make);
+    const kept = keepLastPicture(make, unchanged);
     expect(await kept(jpeg(40))).toBe(await kept(jpeg(40)));
     expect(make).toHaveBeenCalledTimes(1);
     expect((await kept(jpeg(50))).size).toBe(50);
@@ -17,9 +19,19 @@ describe("keepLastPicture", () => {
 
   it("asks again for one that couldn't be made", async () => {
     const make = vi.fn(async () => file(1)).mockRejectedValueOnce(new Error("No"));
-    const kept = keepLastPicture(make);
+    const kept = keepLastPicture(make, unchanged);
     await expect(kept(jpeg(40))).rejects.toThrow("No");
     expect((await kept(jpeg(40))).size).toBe(1);
+  });
+
+  it("makes it again once what it is drawn from changed", async () => {
+    let canvas = {};
+    const make = vi.fn(async () => file(1));
+    const kept = keepLastPicture(make, () => canvas);
+    await kept(jpeg(40));
+    canvas = {};
+    expect(await kept(jpeg(40))).toBe(await kept(jpeg(40)));
+    expect(make).toHaveBeenCalledTimes(2);
   });
 });
 

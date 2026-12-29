@@ -45,15 +45,19 @@ export interface CanvasExportSettings {
   /** Lays the picture over white and leaves out its alpha channel. Only for
    * a type that holds transparency: a JPEG is always so. */
   opaque?: boolean;
+  /** Cuts the picture to what shows of it, else it has the canvas's size. Only
+   * for the export of one layer. */
+  trimmed?: boolean;
 }
 
 /** The settings as the picture's address carries them. Equal settings write
  * the same text. */
-export function canvasExportQuery({ type, depth, quality, opaque }: CanvasExportSettings): string {
+export function canvasExportQuery({ type, depth, quality, opaque, trimmed }: CanvasExportSettings): string {
   let query = `as=${type}`;
   if (depth !== undefined) query += `&depth=${depth}`;
   if (quality !== undefined) query += `&quality=${quality}`;
   if (opaque) query += "&opaque=1";
+  if (trimmed) query += "&trim=1";
   return query;
 }
 
@@ -64,8 +68,9 @@ export function readCanvasExport(query: {
   depth?: string;
   quality?: string;
   opaque?: string;
+  trim?: string;
 }): CanvasExportSettings | undefined {
-  const { as: type = "png", depth, quality, opaque } = query;
+  const { as: type = "png", depth, quality, opaque, trim } = query;
   if (!isCanvasExport(type)) return undefined;
   const settings: CanvasExportSettings = { type };
   if (depth !== undefined) {
@@ -83,6 +88,10 @@ export function readCanvasExport(query: {
   if (opaque !== undefined) {
     if (!holdsTransparency(type) || opaque !== "1") return undefined;
     settings.opaque = true;
+  }
+  if (trim !== undefined) {
+    if (trim !== "1") return undefined;
+    settings.trimmed = true;
   }
   return settings;
 }
@@ -104,9 +113,13 @@ export function imageSizeProblem(
   return `A side of a ${label} image can't be over ${most.toLocaleString("en-US")} pixels, and ${image} is ${width} × ${height}.`;
 }
 
-/** Why a canvas of this size can't be exported as `type`, or undefined when
- * it can. */
-export function canvasExportProblem(type: CanvasExport, size: { width: number; height: number }): string | undefined {
-  const problem = imageSizeProblem(type, size, "this canvas");
+/** Why a canvas of this size, or the `image` cut from one, can't be exported as
+ * `type`, or undefined when it can. */
+export function canvasExportProblem(
+  type: CanvasExport,
+  size: { width: number; height: number },
+  image = "this canvas",
+): string | undefined {
+  const problem = imageSizeProblem(type, size, image);
   return problem && `${problem} Export it as a PNG instead.`;
 }

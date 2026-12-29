@@ -34,7 +34,19 @@ import type {
 } from "./imageProcessor.ts";
 import { keptType } from "./keptType.ts";
 import { openExr } from "./openExr.ts";
-import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
+import {
+  clip,
+  even,
+  grow,
+  handBack,
+  type Pixels,
+  type Placed,
+  type Rect,
+  roundPixels,
+  SLICE,
+  sizeOf,
+  trim,
+} from "./pixels.ts";
 import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
 import { composite, drawingCost } from "./stackDrawing.ts";
 import { type LayerLayout, stackPreview } from "./stackPreview.ts";
@@ -421,28 +433,48 @@ export function createSharpImageProcessor(): ImageProcessor {
       return nodes;
     };
     const layers = await layOutAll(stack.layers, canvas);
-    const place = await drawingTurns.enter(drawingCost(width, height, layers, format), asked);
+    // Nothing is clear over white. So a deep PNG to trim is drawn in floats, as
+    // an EXR is, and only laid over white and rounded once it is cut.
+    const drawnAs: DeepExport | undefined =
+      format?.type === "png" && asked?.trimmed ? { type: "exr", depth: 16, opaque: false } : format;
+    const place = await drawingTurns.enter(drawingCost(width, height, layers, drawnAs), asked);
     const { threads } = place;
     try {
       for (const { pixels, read } of reads) {
         const { data } = await read();
         pixels.data = threads ? await sharedPixels(data) : data;
       }
-      const data = await place.draw(() => composite(width, height, layers, { threads, scale }, format));
+      const data = await place.draw(() => composite(width, height, layers, { threads, scale }, drawnAs));
       // Encoding takes memory of its own, so the layers go first.
       layers.length = 0;
       reads.length = 0;
-      if (format?.type === "exr" && data instanceof Float32Array) {
-        return await openExr({ width, height, data }, format.depth, format.opaque);
+      const whole = { width, height, data };
+      const picture = asked?.trimmed ? await trim(whole) : whole;
+      if (!picture) return new Uint8Array();
+      const { data: drawn, ...size } = picture;
+      if (format?.type === "exr" && drawn instanceof Float32Array) {
+        return await openExr({ ...size, data: drawn }, format.depth, format.opaque);
       }
-      const image = sharp(data, { raw: { width, height, channels: 4 } });
-      if (data instanceof Uint16Array) image.toColourspace("rgb16");
+      const channels = drawn instanceof Float32Array ? await toSixteenBits(drawn, format?.opaque) : drawn;
+      const image = sharp(channels, { raw: { ...size, channels: 4 } });
+      if (channels instanceof Uint16Array) image.toColourspace("rgb16");
       if (format?.opaque) image.removeAlpha();
       return await image.png().toBuffer();
     } finally {
       place.leave();
     }
   }
+}
+
+// Floats rounded to 16 bits in the memory they are in. A value takes half the
+// room it had, so none is written over one still to be read.
+async function toSixteenBits(from: Float32Array, opaque?: boolean): Promise<Uint16Array> {
+  const to = new Uint16Array(from.buffer, from.byteOffset, from.length);
+  for (let at = 0; at < from.length; at += 4 * SLICE) {
+    if (at > 0) await handBack();
+    roundPixels(from.subarray(at, at + 4 * SLICE), to.subarray(at, at + 4 * SLICE), opaque);
+  }
+  return to;
 }
 
 // Pixels moved to memory that threads share, where any other is copied to each

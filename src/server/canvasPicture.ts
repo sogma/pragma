@@ -34,7 +34,7 @@ import {
   vectorSize,
 } from "../protocol/canvasCompile.ts";
 import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
-import type { CanvasExportSettings } from "../protocol/canvasExports.ts";
+import { type CanvasExportSettings, canvasExportProblem } from "../protocol/canvasExports.ts";
 import {
   type CanvasLayer,
   type CanvasPictureLayer,
@@ -62,7 +62,14 @@ import {
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { type Asked, CANVAS_PREVIEW_EDGE, type DeepExport, imageProcessor, type StackText } from "./imageProcessor.ts";
+import {
+  type Asked,
+  CANVAS_PREVIEW_EDGE,
+  type DeepExport,
+  imageProcessor,
+  type StackText,
+  shownSize,
+} from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -543,17 +550,52 @@ export async function canvasCopy(
 /** Only eight-bit exports can use the cached picture. A deeper export must
  * draw from the layers even when the cache is warm. */
 export async function canvasExport(
-  { type, quality, opaque = false, depth }: CanvasExportSettings,
+  settings: CanvasExportSettings,
   found: FoundCanvas,
   root: string,
   file: string,
   store: CanvasPictureStore,
   asked: Asked = {},
 ): Promise<Uint8Array> {
-  if (type === "exr") return flattenFound(found, asked, { type, depth: depth === 32 ? 32 : 16, opaque });
-  if (type === "png" && depth === 16) return flattenFound(found, asked, { type, opaque });
-  const data = await canvasPicture(found, root, file, store, asked);
-  if (type === "png" && !opaque) return data;
+  const deep = deepExport(settings);
+  if (deep) return flattenFound(found, asked, deep);
+  return encodeExport(settings, await canvasPicture(found, root, file, store, asked));
+}
+
+/** The layer at the path `at` as an export of its own: over nothing, hidden or
+ * not, without what its groups do to it. Drawn now and never kept. A text says
+ * why it has no picture; undefined for a path the canvas doesn't have. */
+export async function canvasLayerExport(
+  settings: CanvasExportSettings,
+  found: FoundCanvas,
+  at: readonly number[],
+): Promise<Uint8Array | string | undefined> {
+  const was = onlyLayer(found.canvas.layers, at)?.was;
+  if (!was) return undefined;
+  if (was.kind === "adjustment") return "An adjustment layer has no picture of its own.";
+  const { type, trimmed } = settings;
+  const deep = deepExport(settings);
+  const alone = foundAlone(found, was, { ...was, hidden: undefined });
+  const data = await flattenFound(alone, { trimmed }, deep);
+  const named = was.kind === "group" ? "this group" : "this layer";
+  if (!data.length) return `Nothing of ${named} shows on the canvas.`;
+  if (deep) return data;
+  const size = trimmed && (await shownSize({ mediaType: "image/png", data }));
+  return (size && canvasExportProblem(type, size, named)) || encodeExport(settings, data);
+}
+
+// How an export of more than 8 bits a channel is drawn.
+function deepExport({ type, depth, opaque = false }: CanvasExportSettings): DeepExport | undefined {
+  if (type === "exr") return { type, depth: depth === 32 ? 32 : 16, opaque };
+  return type === "png" && depth === 16 ? { type, opaque } : undefined;
+}
+
+// An export of 8 bits a channel, from its PNG.
+async function encodeExport(
+  { type, quality, opaque = false }: CanvasExportSettings,
+  data: Uint8Array,
+): Promise<Uint8Array> {
+  if (type === "exr" || (type === "png" && !opaque)) return data;
   return (await imageProcessor().convert({ mediaType: "image/png", data }, `image/${type}`, { quality, opaque })).data;
 }
 
@@ -589,13 +631,20 @@ export function pictureForMerge(found: FoundCanvas, layers: CanvasLayer[]): Prom
  * closer to each other than they are. Drawn now and never kept. */
 export async function pictureOfLayer(found: FoundCanvas, at: readonly number[]): Promise<Uint8Array | undefined> {
   const only = onlyLayer(found.canvas.layers, at);
-  if (!only) return undefined;
-  // The files are found by layer, so the changed one takes its own along.
-  const own = <Each extends { layer: CanvasLayer }>(each: Each): Each =>
-    each.layer === only.was ? { ...each, layer: only.now } : each;
+  return only && flattenFound(foundAlone(found, only.was, only.now, only.tree), ON_SCREEN);
+}
+
+// The canvas with nothing on it but `tree`, where `now` stands for the layer
+// `was`. Files are found by layer, so it takes that one's along. `drawn` says
+// what the whole canvas hides, which a layer drawn by itself may not be.
+function foundAlone(found: FoundCanvas, was: CanvasLayer, now: CanvasLayer, tree = now): FoundCanvas {
+  const own = <Each extends { layer: CanvasLayer }>(each: Each): Each => ({
+    ...each,
+    layer: each.layer === was ? now : each.layer,
+    drawn: true,
+  });
   const { canvas, layers, texts } = found;
-  const alone = { canvas: { ...canvas, layers: [only.tree] }, layers: layers.map(own), texts: texts.map(own) };
-  return flattenFound({ ...found, ...alone }, ON_SCREEN);
+  return { ...found, canvas: { ...canvas, layers: [tree] }, layers: layers.map(own), texts: texts.map(own) };
 }
 
 function onlyLayer(

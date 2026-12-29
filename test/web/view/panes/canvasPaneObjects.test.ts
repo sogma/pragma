@@ -422,6 +422,31 @@ describe("an object whose files are not as they were", () => {
       'The picture of "chair" is out of date, and the export shows it as it is.',
     );
   });
+
+  it("names just the object being exported, once its picture has landed, and says when it has none", async () => {
+    const was = { mark: "0123456789abcdef" };
+    const gone = object("chair", { name: "gone", snapshot: "poster.canvas/gone.png" });
+    const { menuOf, contextMenu, press, enter, drawings, confirm, deps } = await setup(
+      [object("chair", was), object("lamp", was), object("vase"), gone],
+      { missing: ["poster.canvas/gone.png"] },
+    );
+    press("vase");
+    drawings.held = true;
+    enter("Turn", "45");
+    await vi.waitFor(() => expect(drawings.pending).toHaveLength(1));
+    menuOf("lamp");
+    contextMenu.pick("Export…");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(deps.flush).not.toHaveBeenCalled();
+    drawings.pending[0].done();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0].message).toBe(
+      'The picture of "lamp" is out of date, and the export shows it as it is.',
+    );
+    menuOf("gone");
+    expect(contextMenu.rows().find((item) => item.label === "Export…")?.tooltip).toBe("Its picture isn't in the space");
+    expect(() => contextMenu.pick("Export…")).toThrow("no row");
+  });
 });
 
 describe("where an object can't be drawn", () => {
