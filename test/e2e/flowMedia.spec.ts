@@ -468,7 +468,7 @@ test("an adjustment previews the chain at a larger size without file actions", a
   const percent = await picture.evaluate((canvas) => Math.round((canvas.clientWidth / 1600) * 100));
   await expect(preview.locator(".media-hud-bar").first()).toContainText(`${percent}%`);
   await expect(preview.locator(".media-hud-more")).toHaveCount(0);
-  await picture.click();
+  await preview.locator(".file-preview-frame.is-zoomable > canvas").click();
   await expect(picture).toHaveCSS("width", "1600px");
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();

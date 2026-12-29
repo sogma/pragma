@@ -157,8 +157,9 @@ const volumeSteps = ({ steps }: ReturnType<typeof stepsOf>) =>
 /** Draw at the preview's size and follow the card's playback. The file at
  * the start of the chain has neither the adjusted pixels nor its sound. */
 export function mediaDrawing(media: Media): PreviewDrawing {
+  const kind = kindOf(media);
   const draw: PreviewDrawing["draw"] = (settled) => {
-    const picture = livePicture(settled);
+    const picture = livePicture(settled, { stillPreview: kind === "image" });
     picture.show(media);
     const full = fullCanvasPicture(media);
     if (full) {
@@ -169,7 +170,7 @@ export function mediaDrawing(media: Media): PreviewDrawing {
     }
     return picture.el;
   };
-  if (kindOf(media) !== "video") return { draw };
+  if (kind !== "video") return { draw };
   return {
     draw,
     play(frame, canvas, guides) {

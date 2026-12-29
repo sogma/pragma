@@ -5,7 +5,7 @@ import type { Lut } from "../../src/protocol/lutFile.ts";
 import { lutFilesOf, pictureSteps, stepChange, stepsOf } from "../../src/protocol/mediaSteps.ts";
 import type { Media, MediaFacts, MediaGraph } from "../../src/protocol/mediaValue.ts";
 import { createGpuDrawer } from "./gpuPictures.ts";
-import { createCpuDrawer, type PictureDrawer } from "./pictureDrawer.ts";
+import { createCpuDrawer, type PictureDrawer, putOnCard } from "./pictureDrawer.ts";
 import { DRAFT_PIXELS, previewScale } from "./previewScale.ts";
 
 export interface LoadedPicture {
@@ -37,15 +37,16 @@ export interface MediaRenderer {
   /** A canvas that shows the media it is given while it is on screen, as sharp
    * as its place on the page. `settled` hears each time that is drawn, or why
    * it can't be. It needs no closing: one that left the page is let go. */
-  livePicture(settled?: PictureSettled): LivePicture;
+  livePicture(settled?: PictureSettled, options?: { stillPreview: boolean }): LivePicture;
 }
 
 interface Card {
   el: HTMLCanvasElement;
+  stillPreview: boolean;
   media?: Media;
   settled?: PictureSettled;
   /** What it last drew, or couldn't. */
-  drawn?: { id: string; frame: number; place: string; draft: boolean };
+  drawn?: { id: string; frame: number; place: string; draft: boolean; failed?: boolean };
 }
 
 /** Media on screen: the cards that show it, and those yet to draw it. */
@@ -127,6 +128,21 @@ export function createMediaRenderer(
           }
           schedule();
         });
+
+  // Show the matching card once the preview is mounted. Leave the preview
+  // due so its first render draws the sharp picture straight away.
+  function showCard(preview: Card, media: Media) {
+    if (preview.media !== media || !preview.el.isConnected) return;
+    const picture = pictures.get(stepsOf(media).source)?.value;
+    if (!picture) return;
+    for (const { drawn, el } of onScreen) {
+      if (drawn?.id !== media.id || drawn.failed) continue;
+      if (putOnCard(preview.el, el.width, el.height, (context) => context.drawImage(el, 0, 0))) {
+        preview.settled?.(undefined, { width: picture.width, height: picture.height, draft: true });
+      }
+      return;
+    }
+  }
 
   function schedule(): void {
     if (asked) return;
@@ -242,7 +258,7 @@ export function createMediaRenderer(
 
   function fail({ due, media, source }: Chain, problem: string): void {
     for (const card of due) {
-      card.drawn = { id: media.id, frame: frameOf(source), place: placeOf(card), draft: false };
+      card.drawn = { id: media.id, frame: frameOf(source), place: placeOf(card), draft: false, failed: true };
       card.settled?.(problem);
     }
   }
@@ -262,14 +278,17 @@ export function createMediaRenderer(
       for (const { due } of chains) for (const card of due) shape(card, picture);
       drawer ??= gpuDrawer(reset) ?? createCpuDrawer();
       const full = scaleFor(source, chains, picture, drawer.most);
-      const scale = drafting ? Math.min(full, previewScale(picture.width, picture.height, DRAFT_PIXELS)) : full;
+      const small = drafting ? Math.min(full, previewScale(picture.width, picture.height, DRAFT_PIXELS)) : full;
       scales.set(source, full);
       for (const id of [source, ...chains.flatMap(({ steps }) => steps.map((step) => step.id))]) {
         kept.add(partKey(source, full, id));
-        kept.add(partKey(source, scale, id));
+        kept.add(partKey(source, small, id));
       }
       for (const chain of chains) {
         if (!chain.due.length) continue;
+        // A still preview needs its sharp frame to enable zoom. A drag on
+        // another chain can keep using drafts even with the same source.
+        const scale = chain.due.some((card) => card.stillPreview) ? full : small;
         const luts = new Map<string, Lut>();
         const wanted = lutFilesOf(chain.steps);
         for (const id of wanted) {
@@ -370,8 +389,12 @@ export function createMediaRenderer(
   }
 
   return {
-    livePicture(settled) {
-      const card: Card = { el: document.createElement("canvas"), settled };
+    livePicture(settled, options) {
+      const card: Card = {
+        el: document.createElement("canvas"),
+        settled,
+        stillPreview: options?.stillPreview ?? false,
+      };
       cards.set(card.el, card);
       seen?.observe(card.el);
       return {
@@ -383,7 +406,8 @@ export function createMediaRenderer(
           if (same) return;
           if (media) {
             shape(card, media);
-            changedAt = performance.now();
+            if (!card.stillPreview) changedAt = performance.now();
+            else if (slow && !card.drawn) queueMicrotask(() => showCard(card, media));
           } else card.drawn = undefined;
           // With nothing to show, the pass still lets go of what it held.
           schedule();

@@ -86,8 +86,13 @@ function setup(options?: Parameters<typeof fakeDrawer>[0], given: Partial<MediaF
     state.reset = reset;
     return drawer;
   });
-  const card = (id: string, width = 300, height = 225, settled?: (problem?: string) => void): LivePicture => {
-    const picture = renderer.livePicture(settled);
+  const card = (
+    id: string,
+    width = 300,
+    height = 225,
+    ...args: Parameters<typeof renderer.livePicture>
+  ): LivePicture => {
+    const picture = renderer.livePicture(...args);
     picture.el.id = id;
     for (const [side, value] of [
       ["clientWidth", width],
@@ -255,6 +260,66 @@ describe("live pictures", () => {
     expect(await said(1000)).toEqual(["change film 2365×1774", "show only 600×450"]);
     expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: false });
     expect(await said(1000)).toEqual([]);
+  });
+
+  it("opens a still preview sharp while a drag on the same source keeps using drafts", async () => {
+    const { card, said } = setup({ blocks: 60 });
+    const slider = card("slider");
+    const original = adjustMedia(PHOTO, brighter(110));
+    slider.show(original);
+    await said(1000);
+
+    const settled = vi.fn();
+    slider.show(adjustMedia(PHOTO, brighter(120)));
+    card("preview", 800, 600, settled, { stillPreview: true }).show(original);
+    const first = await said(100);
+    expect(first).toContain("show slider 591×443");
+    expect(first).toContain("show preview 1600×1200");
+    expect(settled).toHaveBeenCalledExactlyOnceWith(undefined, { width: 4000, height: 3000, draft: false });
+    expect(await said(1000)).toEqual(["change matrices 2365×1774", "show slider 600×450"]);
+  });
+
+  it("shows the matching card while a slow preview opens without rendering another draft", async () => {
+    const { card, said } = setup({ blocks: 60 });
+    const photo = card("photo");
+    const graded = adjustMedia(PHOTO, brighter(110));
+    photo.show(graded);
+    await said(1000);
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    const settled = vi.fn();
+    const preview = card("preview", 800, 600, settled, { stillPreview: true });
+    preview.show(graded);
+    document.body.append(preview.el);
+    await Promise.resolve();
+    preview.el.remove();
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(photo.el, 0, 0);
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: true });
+    expect(await said(100)).toEqual(["load 2365×1774", "change matrices 2365×1774", "show preview 1600×1200"]);
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: false });
+    expect(await said(1000)).toEqual([]);
+  });
+
+  it("keeps a smaller canvas source a draft until the preview gets its original", async () => {
+    const { card, said } = setup(
+      {},
+      {
+        picture: async (media) => ({
+          ...(await files.picture(media, media.id, () => {})),
+          scale: media === PHOTO ? 0.1 : 1,
+        }),
+      },
+    );
+    const settled = vi.fn();
+    const preview = card("preview", 800, 600, settled, { stillPreview: true });
+    preview.show(PHOTO);
+    await said();
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: true });
+    preview.show(OTHER);
+    await said();
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: false });
   });
 
   it("lets the page go on between the pictures of a Flow that opens, each sharp at once", async () => {

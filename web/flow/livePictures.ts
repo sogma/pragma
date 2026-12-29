@@ -15,9 +15,9 @@ import { clipPicture } from "./playback.ts";
 let renderer: MediaRenderer | undefined;
 
 /** A canvas that draws a picture's steps while it is on screen. */
-export const livePicture: MediaRenderer["livePicture"] = (settled) => {
+export const livePicture: MediaRenderer["livePicture"] = (settled, options) => {
   renderer ??= createMediaRenderer({ picture: loadPicture, lut: loadLut });
-  return renderer.livePicture(settled);
+  return renderer.livePicture(settled, options);
 };
 
 /** An element that shows a picture: an image for one an address gives, else a
