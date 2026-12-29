@@ -3445,7 +3445,7 @@ test("zoom reuses Film and the Navigator picture, then an edit draws Film once f
   await noteTabs(page);
   await inEditor(page, canvasPath, POINTS, layers.length);
   const rows = await canvasPanels(page);
-  const navigator = page.locator(".canvas-navigator-picture");
+  const navigator = page.locator(".canvas-view .navigator-picture");
   const red = () =>
     navigator.evaluate((canvas: HTMLCanvasElement) => canvas.getContext("2d")?.getImageData(118, 96, 1, 1).data[0]);
   const zoom = async (percent: number) => {
@@ -3547,7 +3547,7 @@ test("a gradient and a path's outside stroke show in the Navigator, and under Fi
       (await sample(await picture, points)).map(([red, , blue]) => (red > 150 && blue < 100 ? "red" : "sky"));
     const all = ["red", "red", "red", "sky"];
     await expect.poll(() => shown(box.screenshot()), { message: `${name} on the canvas` }).toEqual(all);
-    const small = page.locator(".canvas-navigator-picture");
+    const small = page.locator(".canvas-view .navigator-picture");
     await expect.poll(() => shown(small.screenshot()), { message: `${name} in the Navigator` }).toEqual(all);
   }
 });
@@ -4400,7 +4400,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await railApp(page).click();
   const view = page.locator(".canvas-view");
   const headings = view.locator(".section-title:visible");
-  const rows = view.locator(".canvas-recent");
+  const rows = view.locator(".recent-file");
   await expect(headings).toHaveText(["Recent"]);
   await expect(rows.first()).toContainText(`${folder}/projects`);
   await expect
@@ -4418,7 +4418,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
   await expect(rows.first()).toBeHidden();
   await view.getByRole("button", { name: "Recent", exact: true }).click();
-  await expect(view.locator(".canvas-recent[aria-current]")).toContainText(`${folder}/projects`);
+  await expect(view.locator(".recent-file[aria-current]")).toContainText(`${folder}/projects`);
 
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(headings).toHaveText(["Recent"]);
@@ -4616,7 +4616,7 @@ test("drops images from the tree on the Canvas icon, or rests there for Layers a
   await page.mouse.up();
   await carryToCanvasIcon(page, `${folder}/art/dot.png`);
   await expect(active).toHaveAccessibleName("Canvas");
-  await page.locator(".canvas-navigator").hover();
+  await page.locator(".canvas-view .navigator").hover();
   await page.mouse.up();
   await expect(active).toHaveAccessibleName("Space");
   await expect(page.locator("#tree")).toBeVisible();
@@ -4698,7 +4698,7 @@ test("makes a canvas for an image dropped on New Canvas with none open, and puts
 
   await carryToCanvasIcon(page, `${folder}/art/red.png`);
   await expect(active).toHaveAccessibleName("Canvas");
-  const recent = view.locator(`.canvas-recent[data-path="${canvasPath}"]`);
+  const recent = view.locator(`.recent-file[data-path="${canvasPath}"]`);
   await recent.hover();
   await recent.hover();
   await expect(recent).toHaveClass(/\bdrag-over\b/);
@@ -4726,7 +4726,7 @@ test("goes from the tree to a canvas's layers with nothing between, and starts o
         ? "tree"
         : shows(".canvas-view .canvas-layer-row")
           ? "layers"
-          : shows(".canvas-view .canvas-recent-list, .canvas-view .sidebar-panel-empty")
+          : shows(".canvas-view .recent-files, .canvas-view .sidebar-panel-empty")
             ? "recent"
             : "blank";
       if (seen.at(-1) !== now) seen.push(now);
@@ -4749,7 +4749,7 @@ test("goes from the tree to a canvas's layers with nothing between, and starts o
   await expect(tab("plan")).toHaveClass(/\bactive\b/);
   // Read once, the recent canvases are there to show.
   await railApp(page).click();
-  await expect(page.locator(".canvas-recent").first()).toBeVisible();
+  await expect(page.locator(".canvas-view .recent-file").first()).toBeVisible();
   await railSpace(page).click();
   await page.evaluate(watch);
   await (await treeRow(page, canvasPath)).click({ button: "middle" });

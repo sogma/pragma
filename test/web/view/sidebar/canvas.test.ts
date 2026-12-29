@@ -167,9 +167,8 @@ function setup({ open = true, showing = true, reads = true, recent = RECENT } = 
     [...view.panel.querySelectorAll<HTMLElement>(".sidebar-section.fold")].flatMap((section) =>
       section.hidden || section.closest("[hidden]") ? [] : (section.querySelector(".section-title")?.textContent ?? []),
     );
-  const rows = () =>
-    [...view.panel.querySelectorAll<HTMLElement>(".canvas-recent-name")].map((name) => name.textContent);
-  const current = () => view.panel.querySelector<HTMLElement>(".canvas-recent[aria-current]")?.dataset.path;
+  const rows = () => [...view.panel.querySelectorAll<HTMLElement>(".recent-file-name")].map((name) => name.textContent);
+  const current = () => view.panel.querySelector<HTMLElement>(".recent-file[aria-current]")?.dataset.path;
   const switchedTab = () => heardTabs.set();
   return {
     ...{ view, canvas, shown, sidebar, state, $, button, sections, rows, current, switchedTab, fetchRecent },
@@ -366,20 +365,20 @@ describe("the Canvas view", () => {
 
   it("frames the part on screen, cut to the canvas", () => {
     const { tell, $ } = setup();
-    const frame = $(".canvas-navigator-frame");
+    const frame = $(".navigator-frame");
     expect(frame.hidden).toBe(true);
     tell.sample(SAMPLE);
     tell.view({ x: 100, y: -50, width: 200, height: 150 });
     expect(frame.hidden).toBe(false);
     expect(frame.style.inset).toBe("0% 25% 50%");
-    expect($(".canvas-navigator").style.getPropertyValue("--canvas-ratio")).toBe("2");
+    expect($(".navigator").style.getPropertyValue("--navigator-ratio")).toBe("2");
   });
 
   it("drags the frame from where it was taken, and brings it to a press beside it", () => {
     const { tell, $, centerOn } = setup();
     tell.sample(SAMPLE);
     tell.view({ x: 100, y: 50, width: 200, height: 100 });
-    const map = $(".canvas-navigator");
+    const map = $(".navigator");
     map.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
     map.setPointerCapture = vi.fn();
     const send = (type: string, clientX: number, clientY: number) =>
@@ -402,7 +401,7 @@ describe("the Canvas view", () => {
 
   it("turns the wheel over the map at the point of the canvas under it, the panel left where it is", () => {
     const { tell, $, wheelAt, centerOn } = setup();
-    const map = $(".canvas-navigator");
+    const map = $(".navigator");
     map.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
     const turn = () => new WheelEvent("wheel", { deltaY: -120, clientX: 50, clientY: 25, cancelable: true });
     tell.view({ x: 0, y: 0, width: 100, height: 100 });
@@ -441,7 +440,7 @@ describe("the Canvas view", () => {
 
   it("says why there is nothing to read, and nothing with no canvas open", async () => {
     const { canvas, $, sections } = setup({ open: false });
-    const reason = $(".canvas-view-reason");
+    const reason = $(".document-app-reason");
     await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
     expect(reason.hidden).toBe(true);
     canvas.set(openCanvas("a.canvas.html"));
@@ -461,7 +460,7 @@ describe("the Canvas view", () => {
     expect(current()).toBe("art/poster.canvas.html");
     canvas.set(undefined);
     expect(current()).toBeUndefined();
-    view.panel.querySelectorAll<HTMLElement>(".canvas-recent")[1].click();
+    view.panel.querySelectorAll<HTMLElement>(".recent-file")[1].click();
     expect(openSpacePath).toHaveBeenCalledWith("cover.canvas.html", { place: undefined });
   });
 
@@ -473,7 +472,7 @@ describe("the Canvas view", () => {
     view.noteSpaceChanged();
     expect(fetchRecent).not.toHaveBeenCalled();
     canvas.set(undefined);
-    await vi.waitFor(() => expect(view.panel.querySelector(".canvas-recent")).not.toBeNull());
+    await vi.waitFor(() => expect(view.panel.querySelector(".recent-file")).not.toBeNull());
     expect(fetchRecent).toHaveBeenCalledTimes(1);
     view.noteSpaceChanged();
     expect(fetchRecent).toHaveBeenCalledTimes(2);
@@ -512,11 +511,11 @@ describe("the Canvas view", () => {
       { path: "cover.canvas.html", modified: `${year}-06-01T10:00:00.000Z`, canvasPicture, width: 3, height: 2 },
     ];
     const { view, fetchRecent, switchedTab, $ } = setup({ recent: drawnAt("v1", 2024) });
-    const src = () => view.panel.querySelector(".canvas-recent img")?.getAttribute("src");
+    const src = () => view.panel.querySelector(".recent-file img")?.getAttribute("src");
     await vi.waitFor(() => expect(src()).toContain("v=v1"));
     fetchRecent.mockResolvedValue({ canvases: drawnAt("v2", 2025) });
     view.noteSpaceChanged();
-    await vi.waitFor(() => expect($(".canvas-recent").dataset.tooltip).toContain("2025"));
+    await vi.waitFor(() => expect($(".recent-file").dataset.tooltip).toContain("2025"));
     expect(src()).toContain("v=v1");
     group.tabs = [{ kind: "empty" }];
     switchedTab();
@@ -537,7 +536,7 @@ describe("the Canvas view", () => {
     canvas.set(openCanvas("lib:art/poster.canvas.html", fakeReader().reader));
     expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
-    const message = $(".canvas-recent-body > .section-message");
+    const message = $(".document-app-recent > .section-message");
     expect([message.hidden, message.textContent]).toEqual([false, "No canvases in this space yet."]);
   });
 
@@ -606,7 +605,7 @@ describe("the Canvas view", () => {
         return undefined;
       });
       dragged.images = ["art/a.png"];
-      expect(dropAt($(`.canvas-recent[data-path="${path}"]`))).toBe(true);
+      expect(dropAt($(`.recent-file[data-path="${path}"]`))).toBe(true);
       expect(openSpacePath).toHaveBeenCalledWith(path);
       await vi.waitFor(() => expect(addImages).toHaveBeenCalledWith(["art/a.png"], "top"));
     });

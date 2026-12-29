@@ -60,6 +60,9 @@ export interface SidebarApp {
   // which `description` explains.
   always: Setting<boolean>;
   description: string;
+  // The rail moves to it only on the user's own pick, which stands until they
+  // pick another: its documents come and go without moving the rail.
+  pickedOnly?: true;
 }
 
 export type RegisteredApp = SidebarView & { app: SidebarApp };
@@ -79,8 +82,9 @@ export interface SidebarViewsService {
   // not a merge.
   //
   // The rail moves to an app as a document of its kind comes on screen, and
-  // back to the view before it as the last one leaves. A view picked by hand
-  // in between stands, and a collapsed sidebar stays collapsed throughout.
+  // back to the view before it as the last one leaves, unless the app is
+  // `pickedOnly`. A view picked by hand in between stands, and a collapsed
+  // sidebar stays collapsed throughout.
   register(view: SidebarView): Disposable;
   // Every registered app, on the rail or not, in rail order.
   apps(): readonly RegisteredApp[];
@@ -107,8 +111,8 @@ export interface SidebarViewsService {
 export function createSidebarViews(options: {
   hidden: Setting<boolean>;
   active?: Setting<string>;
-  // The app picked with no document of its kind on screen, "" once a view of
-  // the space is.
+  // The app picked with no document of its kind on screen, or at any time for
+  // one that is `pickedOnly`; "" once a view of the space is.
   app?: Setting<string>;
 }): SidebarViewsService {
   const registered: SidebarView[] = [];
@@ -129,6 +133,11 @@ export function createSidebarViews(options: {
 
   const onRail = ({ app }: SidebarView) => !app || app.always.get() || app.onScreen.get();
 
+  function pickApp(id: string | undefined): void {
+    pickedApp = id;
+    options.app?.set(id ?? "");
+  }
+
   function publish(hidden = state.get().hidden): void {
     const views = registered.filter(onRail);
     const active =
@@ -144,15 +153,21 @@ export function createSidebarViews(options: {
   // asks each time.
   function followApps(): void {
     let moved = false;
-    for (const { id, app } of registered) {
+    const { views, activeId } = state.get();
+    for (const view of registered) {
+      const { id, app } = view;
       if (!app || app.onScreen.get() === onScreen.has(id)) continue;
       moved = true;
-      if (!onScreen.delete(id)) {
-        onScreen.add(id);
-        followed = id;
-      } else if (followed === id) followed = undefined;
+      if (onScreen.delete(id)) {
+        if (followed === id) followed = undefined;
+        continue;
+      }
+      onScreen.add(id);
+      if (!app.pickedOnly) followed = id;
+      // Off the rail, its switch off, it comes back with its document, and an
+      // old pick would move the rail to it.
+      else if (restored && pickedApp === id && !views.includes(view)) pickApp(undefined);
     }
-    const { views, activeId } = state.get();
     if (!moved && registered.every((view) => views.includes(view) === onRail(view))) return;
     publish();
     const now = state.get().activeId;
@@ -197,11 +212,8 @@ export function createSidebarViews(options: {
     activate(id, { keepHidden = false } = {}) {
       const view = find(id);
       // Picked for the document on screen, an app leaves with it.
-      followed = view.app?.onScreen.get() ? id : undefined;
-      if (!followed) {
-        pickedApp = view.app && id;
-        options.app?.set(pickedApp ?? "");
-      }
+      followed = view.app?.onScreen.get() && !view.app.pickedOnly ? id : undefined;
+      if (!followed) pickApp(view.app && id);
       if (!view.app) {
         picked = id;
         options.active?.set(id);

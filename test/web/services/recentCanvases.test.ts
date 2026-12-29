@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecentCanvas } from "../../../src/protocol/api.ts";
-import { createRecentCanvases, type RecentState } from "../../../web/services/recentCanvases.ts";
+import { createRecentCanvases } from "../../../web/services/recentCanvases.ts";
+import type { RecentState } from "../../../web/services/recentFiles.ts";
 import { showExtensions } from "../../../web/services/settings.ts";
 
 const HOUR = 60 * 60 * 1000;
@@ -48,7 +49,7 @@ function setup(first: RecentCanvas[] | Error) {
     drop,
   });
   document.body.append(recent.element);
-  const rows = () => [...recent.element.querySelectorAll<HTMLElement>(".canvas-recent")];
+  const rows = () => [...recent.element.querySelectorAll<HTMLElement>(".recent-file")];
   const read = async (next?: RecentCanvas[] | Error) => {
     if (next) answer = next;
     recent.refresh();
@@ -63,7 +64,7 @@ function setup(first: RecentCanvas[] | Error) {
 }
 
 const parts = (row: HTMLElement) =>
-  ["name", "time", "folder"].map((part) => row.querySelector(`.canvas-recent-${part}`)?.textContent);
+  ["name", "time", "folder"].map((part) => row.querySelector(`.recent-file-${part}`)?.textContent);
 
 describe("the recent canvases", () => {
   it("names each with its folder and the time since its last edit, which counts on", async () => {

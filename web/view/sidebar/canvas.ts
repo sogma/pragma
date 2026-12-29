@@ -1,23 +1,20 @@
-// The Canvas app: the layers of the canvas on screen over what it measures,
-// the whole of it small, its color scopes and the color under the pointer,
-// then the space's canvases edited last, which are all it shows with none on
-// screen. It reads the focused group's canvas, or the other group's while the
-// focused one shows something else, and nothing at all while it is hidden.
+// The Canvas app (documentApp.ts): the layers of the canvas on screen over
+// what it measures, the whole of it small, its color scopes and the color
+// under the pointer. It reads nothing of the canvas while it is hidden.
 import { fetchRecentCanvases } from "../../core/apiClient.ts";
 import { linkDropEffect } from "../../core/paths.ts";
-import * as workspace from "../../core/workspace.ts";
-import type { CanvasArea, CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
+import type { CanvasColor, CanvasReader, CanvasSample, OpenCanvas } from "../../lib/canvasReader.ts";
 import { hexToHsb, hsbToHsl, rgbToHex } from "../../lib/color.ts";
 import { type ColorScope, drawColorScope } from "../../lib/colorScopes.ts";
 import { el } from "../../lib/dom.ts";
 import type { ImageDrag } from "../../lib/entryDrag.ts";
-import { takeDrops } from "../../lib/folderCrumbs.ts";
+import { createNavigator } from "../../lib/navigator.ts";
 import { createSection, createSectionAction } from "../../lib/section.ts";
 import { createSegmented } from "../../lib/segmented.ts";
-import { createRecentCanvases, type RecentState } from "../../services/recentCanvases.ts";
+import { createDocumentApp, type DocumentApp, type DocumentAppDeps } from "../../services/documentApp.ts";
+import { createRecentCanvases } from "../../services/recentCanvases.ts";
 import * as settings from "../../services/settings.ts";
-import type { RegisteredApp, SidebarApp, SidebarView, SidebarViewsService } from "../../services/sidebarViews.ts";
-import type { Tabs } from "../../services/tabs.ts";
+import type { SidebarView, SidebarViewsService } from "../../services/sidebarViews.ts";
 import type { NewCanvasImages } from "../../services/treeActions.ts";
 
 export const CANVAS_VIEW_ID = "canvas";
@@ -35,12 +32,8 @@ const SCOPES: readonly { scope: ColorScope; label: string; name: string }[] = [
   { scope: "vectorscope", label: "Vector", name: "Vectorscope" },
 ];
 
-const NO_CANVASES = "No canvases in this space yet.";
-
-export interface CanvasViewDeps {
-  tabs: Pick<Tabs, "onActivate" | "onGroupClosed" | "openSpacePath">;
+export interface CanvasViewDeps extends DocumentAppDeps {
   canvas: { subscribe(listener: (canvas: OpenCanvas | undefined) => void): () => void };
-  // Says when the view shows and hides, the whole sidebar included.
   sidebar: Pick<SidebarViewsService, "subscribe" | "activate">;
   // Asks for a name and a size, and makes it beside the document in front,
   // or for images.
@@ -51,27 +44,9 @@ export interface CanvasViewDeps {
   fetchRecent?: typeof fetchRecentCanvases;
 }
 
-export interface CanvasView extends RegisteredApp {
-  /** A file of the space came, went or was saved. */
-  noteSpaceChanged(): void;
-}
-
-// The canvases of the tabs showing in either group, read from the tabs so the
-// rail is right before any pane has opened.
-const canvasesShowing = () =>
-  workspace.groups().flatMap((group) => {
-    const tab = workspace.activeTabOf(group);
-    return tab?.kind === "canvas" ? [tab.path] : [];
-  });
-
-export function createCanvasView(deps: CanvasViewDeps): CanvasView {
-  const panel = el("section", "sidebar-panel canvas-view");
-  panel.hidden = true;
+export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
   let canvas: OpenCanvas | undefined;
   let showing = false;
-  // Until the first canvas has opened or a tab shows something else: a launch
-  // on a canvas starts on this view, with nothing in it before the layers.
-  let launching = true;
 
   // ---- Layers ----
 
@@ -92,7 +67,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     open: settings.canvasLayersOpen,
     onToggle: tellInSight,
   });
-  layers.element.classList.add("canvas-view-layers-section");
+  layers.element.classList.add("document-app-main");
 
   function tellInSight(): void {
     canvas?.layers?.setInSight(showing && settings.canvasLayersOpen.get());
@@ -152,112 +127,25 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     rest: {
       open: showLayers,
       landed: ({ target }) =>
-        target instanceof Element && (panel.contains(target) || target.closest(".canvas-stage") !== null),
+        target instanceof Element && (app.panel.contains(target) || target.closest(".canvas-stage") !== null),
     },
   };
 
   // ---- Navigator ----
 
-  const navigatorBody = el("div");
-  const map = el("div", "canvas-navigator");
-  const picture = el("canvas", "canvas-navigator-picture");
+  const picture = el("canvas");
   picture.setAttribute("role", "img");
   picture.setAttribute("aria-label", "The whole canvas, small");
-  const frame = el("div", "canvas-navigator-frame");
-  map.append(picture, frame);
-  navigatorBody.append(map);
-  let shown: CanvasArea | undefined;
+  const navigator = createNavigator(picture, () => canvas?.reader);
+  const navigatorBody = el("div");
+  navigatorBody.append(navigator.element);
 
-  function drawNavigator(): void {
-    if (!sample) return;
-    const { bitmap, width, height, area } = sample;
-    map.style.setProperty("--canvas-ratio", String(area.width / area.height));
+  function drawNavigator({ bitmap, width, height, area }: CanvasSample): void {
     picture.width = width;
     picture.height = height;
     if (bitmap) picture.getContext("2d")?.drawImage(bitmap, 0, 0);
-    placeFrame();
+    navigator.cover(area);
   }
-
-  // Cut to the canvas, which is all the map shows: panned right off it, the
-  // frame lies along the edge it went over.
-  function framed() {
-    if (!shown || !sample) return;
-    const { area } = sample;
-    const within = (at: number) => Math.min(1, Math.max(0, at));
-    return {
-      left: within((shown.x - area.x) / area.width),
-      top: within((shown.y - area.y) / area.height),
-      right: within((shown.x + shown.width - area.x) / area.width),
-      bottom: within((shown.y + shown.height - area.y) / area.height),
-    };
-  }
-
-  function placeFrame(): void {
-    const part = framed();
-    frame.hidden = !part;
-    if (!part) return;
-    frame.style.inset = [part.top, 1 - part.right, 1 - part.bottom, part.left].map((at) => `${at * 100}%`).join(" ");
-  }
-
-  // A place on the map, as shares of it.
-  function onMap({ clientX, clientY }: MouseEvent) {
-    const box = map.getBoundingClientRect();
-    return { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height };
-  }
-
-  const inFrame = ({ x, y }: { x: number; y: number }, part: NonNullable<ReturnType<typeof framed>>) =>
-    x >= part.left && x <= part.right && y >= part.top && y <= part.bottom;
-
-  // Zooms about the point under the pointer, as over the canvas itself. One
-  // beside the frame comes to its middle first: zoomed out about a point off
-  // the stage, the canvas would shrink away out of sight.
-  map.addEventListener(
-    "wheel",
-    (event) => {
-      const reader = canvas?.reader;
-      const part = framed();
-      if (!reader || !part || !sample) return;
-      event.preventDefault();
-      const { area } = sample;
-      const at = onMap(event);
-      const point = { x: area.x + at.x * area.width, y: area.y + at.y * area.height };
-      if (!inFrame(at, part)) reader.centerOn(point);
-      reader.wheelAt(point, event);
-    },
-    { passive: false },
-  );
-
-  // A press on the frame drags it from where it was taken; one beside it
-  // brings its middle there first.
-  map.addEventListener("pointerdown", (event) => {
-    const reader = canvas?.reader;
-    const part = framed();
-    if (event.button !== 0 || !reader || !part || !shown || !sample) return;
-    event.preventDefault();
-    const { area } = sample;
-    const press = onMap(event);
-    const inside = inFrame(press, part);
-    const held = {
-      x: inside ? (shown.x + shown.width / 2 - area.x) / area.width - press.x : 0,
-      y: inside ? (shown.y + shown.height / 2 - area.y) / area.height - press.y : 0,
-    };
-    const go = (to: PointerEvent) => {
-      const { x, y } = onMap(to);
-      const within = (share: number) => Math.min(1, Math.max(0, share));
-      reader.centerOn({
-        x: area.x + within(x + held.x) * area.width,
-        y: area.y + within(y + held.y) * area.height,
-      });
-    };
-    const stop = () => {
-      map.removeEventListener("pointermove", go);
-      map.removeEventListener("lostpointercapture", stop);
-    };
-    map.setPointerCapture(event.pointerId);
-    map.addEventListener("pointermove", go);
-    map.addEventListener("lostpointercapture", stop);
-    if (!inside) go(event);
-  });
 
   // ---- Scopes ----
 
@@ -367,31 +255,9 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     swatch.setAttribute("aria-label", hex.textContent);
   }
 
-  // ---- Recent ----
-
-  const recentBody = el("div", "canvas-recent-body");
-  const recentMessage = el("p", "section-message");
-  let recentState: RecentState;
-  const recentSetting = () => (canvas ? settings.canvasRecentUnderOpen : settings.canvasRecentOpen);
-  const recent = createRecentCanvases({
-    fetch: deps.fetchRecent ?? fetchRecentCanvases,
-    open: (path, place) => void deps.tabs.openSpacePath(path, { place }),
-    isOnScreen: (path) => canvasesShowing().includes(path),
-    isShowing: () => showing && recentSetting().get(),
-    onState(state) {
-      recentState = state;
-      arrange();
-    },
-    dragOver: offer,
-    drop: (event, path) =>
-      dropped(event, (images) => void deps.tabs.openSpacePath(path).then(() => addOnTop(path, images))),
-  });
-  recentBody.append(recentMessage, recent.element);
-
   // ---- The panel ----
 
-  const sections = el("div", "canvas-view-sections scroll-end-fade");
-  const reason = el("p", "canvas-view-reason");
+  const reason = el("p", "document-app-reason");
   const measures = [
     createSection({
       title: "Navigator",
@@ -416,45 +282,6 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
       onToggle: follow,
     }),
   ];
-  const recentSection = createSection({
-    title: "Recent",
-    glyph: "clock",
-    body: recentBody,
-    open: { get: () => recentSetting().get(), set: (open) => recentSetting().set(open) },
-    onToggle: readRecent,
-  });
-  const newCanvas = newCanvasButton();
-  newCanvas.classList.add("canvas-view-new");
-  sections.append(layers.element, reason, ...measures.map(({ element }) => element), newCanvas, recentSection.element);
-  const empty = el("div", "sidebar-panel-empty");
-  empty.append(el("p", undefined, NO_CANVASES), newCanvasButton());
-  panel.append(el("h2", "sidebar-title", "Canvas"), sections, empty);
-
-  function newCanvasButton(): HTMLButtonElement {
-    const button = el("button", "btn", "New Canvas");
-    button.type = "button";
-    button.addEventListener("click", () => deps.newCanvas());
-    takeDrops(button, offer, (event) => dropped(event, newCanvasFor));
-    return button;
-  }
-
-  // With no canvas open, neither the list nor its empty state shows before the
-  // first read ends.
-  function arrange(): void {
-    const unread = canvas && unreadable(canvas.reader);
-    reason.hidden = !unread;
-    reason.textContent = unread ?? "";
-    layers.element.hidden = !canvas?.layers;
-    for (const { element } of measures) element.hidden = !canvas || unread !== undefined;
-    const lists = recentState === "listed" || recentState === "failed";
-    newCanvas.hidden = canvas !== undefined || !lists;
-    recentSection.element.hidden = !canvas && !lists;
-    recentMessage.hidden = recentState !== "failed" && recentState !== "empty";
-    recentMessage.textContent = recentState === "empty" ? NO_CANVASES : "The recent canvases couldn't be read.";
-    empty.hidden = canvas !== undefined || recentState !== "empty";
-    sections.hidden = !empty.hidden;
-    if (launching && !canvas && canvasesShowing().length > 0) sections.hidden = empty.hidden = true;
-  }
 
   let followed: (() => void)[] = [];
 
@@ -465,7 +292,7 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
     const reader = canvas?.reader;
     if (!showing || !reader?.readsPixels) return;
     if (settings.canvasScopesOpen.get() || settings.canvasNavigatorOpen.get()) followed.push(reader.onSample(sampled));
-    if (settings.canvasNavigatorOpen.get()) followed.push(reader.onView(viewed));
+    if (settings.canvasNavigatorOpen.get()) followed.push(reader.onView(navigator.frame));
     if (settings.canvasColorOpen.get()) followed.push(reader.onColor(drawColor));
     drawScopes();
   }
@@ -473,40 +300,26 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
   function sampled(next: CanvasSample): void {
     sample = next;
     drawScopes();
-    if (settings.canvasNavigatorOpen.get()) drawNavigator();
-  }
-
-  function viewed(area: CanvasArea): void {
-    shown = area;
-    placeFrame();
+    if (settings.canvasNavigatorOpen.get()) drawNavigator(next);
   }
 
   function setCanvas(next: OpenCanvas | undefined): void {
     const was = canvas;
     canvas = next;
-    if (next) launching = false;
-    sample = shown = undefined;
+    sample = undefined;
     if (next?.layers !== was?.layers) {
       was?.layers?.setInSight(false);
       mountLayers();
     }
-    recentSection.refresh();
-    arrange();
-    recent.follow(next?.path);
-    if (was && !next) readRecent();
+    const unread = next && unreadable(next.reader);
+    reason.hidden = !unread;
+    reason.textContent = unread ?? "";
+    layers.element.hidden = !next?.layers;
+    for (const { element } of measures) element.hidden = !next || unread !== undefined;
     drawColor(undefined);
-    placeFrame();
+    navigator.cover(undefined);
+    navigator.frame(undefined);
     follow();
-  }
-
-  // Folded under an open canvas, the list is not read: each read walks the
-  // whole space, and every save of the canvas would ask for one.
-  const listsRecent = () => showing && (!canvas || recentSetting().get());
-
-  function readRecent(): void {
-    if (!listsRecent()) return;
-    recent.writeTimes();
-    recent.refresh();
   }
 
   function unreadable(reader: CanvasReader | undefined): string | undefined {
@@ -516,53 +329,46 @@ export function createCanvasView(deps: CanvasViewDeps): CanvasView {
 
   settings.canvasScope.subscribe(arrangeScopes);
   settings.canvasScopesAll.subscribe(arrangeScopes);
-  deps.canvas.subscribe(setCanvas);
-  deps.sidebar.subscribe(({ activeId, hidden }) => {
-    const now = activeId === CANVAS_VIEW_ID && !hidden;
-    if (now === showing) return;
-    showing = now;
-    tellInSight();
-    follow();
-    readRecent();
-  });
   new ResizeObserver(drawScopes).observe(scopesBody);
 
-  deps.tabs.onActivate(() => {
-    if (!launching || canvasesShowing().length > 0) return;
-    launching = false;
-    arrange();
-  });
-  // A canvas counts once it has opened, not as its tab is picked: the rail
-  // would come here first, and show the recent ones until the layers arrive.
-  const onScreen: SidebarApp["onScreen"] = {
-    get: () => canvasesShowing().length > 0 && (canvas !== undefined || launching),
-    onChange(listener) {
-      const offs = [
-        deps.tabs.onActivate(listener),
-        deps.tabs.onGroupClosed(listener),
-        deps.canvas.subscribe(() => listener()),
-      ];
-      return () => {
-        for (const off of offs) off();
-      };
+  const app = createDocumentApp(
+    {
+      id: CANVAS_VIEW_ID,
+      label: "Canvas",
+      icon: ICON,
+      className: "canvas-view",
+      kind: "canvas",
+      document: deps.canvas,
+      rail: { always: settings.canvasOnRail, description: "Show even when no canvas is open." },
+      sections: [layers.element, reason, ...measures.map(({ element }) => element)],
+      onDocument: setCanvas,
+      onShowing(now) {
+        showing = now;
+        tellInSight();
+        follow();
+      },
+      create: {
+        label: "New Canvas",
+        run: () => deps.newCanvas(),
+        drops: { over: offer, land: (event) => dropped(event, newCanvasFor) },
+      },
+      recent: {
+        title: "Recent",
+        open: settings.canvasRecentOpen,
+        underOpen: settings.canvasRecentUnderOpen,
+        none: "No canvases in this space yet.",
+        failed: "The recent canvases couldn't be read.",
+        list: (host) =>
+          createRecentCanvases({
+            ...host,
+            fetch: deps.fetchRecent ?? fetchRecentCanvases,
+            dragOver: offer,
+            drop: (event, path) =>
+              dropped(event, (images) => void deps.tabs.openSpacePath(path).then(() => addOnTop(path, images))),
+          }),
+      },
     },
-  };
-  // One leaving the group beside is no change of the canvas read here.
-  onScreen.onChange(() => recent.follow(canvas?.path));
-
-  return {
-    id: CANVAS_VIEW_ID,
-    label: "Canvas",
-    icon: ICON,
-    panel,
-    drop: railDrop,
-    app: {
-      onScreen,
-      always: settings.canvasOnRail,
-      description: "Show even when no canvas is open.",
-    },
-    noteSpaceChanged() {
-      if (listsRecent()) recent.refresh();
-    },
-  };
+    deps,
+  );
+  return { ...app, drop: railDrop };
 }

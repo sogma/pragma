@@ -49,6 +49,9 @@
 @import "./styles/presets-section.css" layer(components);
 @import "./styles/bookmarks.css" layer(components);
 @import "./styles/threads.css" layer(components);
+@import "./styles/document-app.css" layer(components);
+@import "./styles/navigator.css" layer(components);
+@import "./styles/recent-files.css" layer(components);
 @import "./styles/canvas-view.css" layer(components);
 @import "./styles/editor-tabs.css" layer(components);
 @import "./styles/editor.css" layer(components);

@@ -1,0 +1,36 @@
+/* A document small, with a frame round the part on screen
+   (web/lib/navigator.ts). As wide as the panel, or narrower for a tall
+   document, which would otherwise push what is under it off the screen. */
+.navigator {
+  position: relative;
+  box-sizing: border-box;
+  width: min(100%, 240px * var(--navigator-ratio, 1.5));
+  aspect-ratio: var(--navigator-ratio, 1.5);
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: var(--control-radius);
+  outline: 1px solid var(--border-input);
+  outline-offset: -1px;
+  background: var(--bg-primary);
+  cursor: move;
+  touch-action: none;
+}
+
+.navigator-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* White in a dark ring, to show over any picture; its shadow dims the rest. */
+.navigator-frame {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 3px;
+  min-height: 3px;
+  border: 1.5px solid white;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.6),
+    0 0 0 100vmax rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}

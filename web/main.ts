@@ -33,6 +33,7 @@ import { applyShowExtensions } from "./lib/pathLabel.ts";
 import { spellcheckFields } from "./lib/spellcheck.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { installTooltips } from "./lib/tooltip.ts";
+import { registerRailApps } from "./railApps.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { injectAppletRuntime } from "./services/appletPage.ts";
 import { bookmarks } from "./services/bookmarks.ts";
@@ -97,7 +98,6 @@ import { createQuickOpen } from "./view/quickOpen.ts";
 import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
-import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
 import { createLibrariesPanel } from "./view/sidebar/libraries.ts";
 import { createSearchView, SEARCH_VIEW_ID } from "./view/sidebar/search.ts";
@@ -271,7 +271,7 @@ async function main(): Promise<void> {
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
       openBeside: (path, edit) => tabs.openEntryBeside(path).then(() => (edit ? editorArea.editFocused() : undefined)),
-      showCanvasApp: () => sidebarViews.activate(CANVAS_VIEW_ID, { keepHidden: true }),
+      showCanvasApp: () => railApps.showCanvas(),
       openDirectory: (dir, place) => void tabs.openFolder(dir, place),
       move: (moves, refreshTree, options) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }, options),
       announce: (text) => editorArea.announce(text),
@@ -294,7 +294,7 @@ async function main(): Promise<void> {
         editorArea.noteSpaceChanged();
         inspector.noteSpaceChanged();
         searchView.noteSpaceChanged();
-        canvasView.noteSpaceChanged();
+        railApps.noteSpaceChanged();
         gitStatusStore.noteLocalChange();
         void bookmarks.read();
       },
@@ -698,14 +698,8 @@ async function main(): Promise<void> {
     showExtensions: settings.showExtensions,
     moveToTrash: files.moveToTrash,
   });
-  const canvasView = createCanvasView({
-    tabs,
-    canvas: editorArea.canvasOnScreen,
-    sidebar: sidebarViews,
-    newCanvas: (holding) => void space.treeActions.newCanvas(commandContext(), holding),
-    drags: space.treeActions,
-  });
-  sidebarViews.register(canvasView);
+  const { treeActions } = space;
+  const railApps = registerRailApps({ sidebarViews, tabs, editorArea, treeActions, commandContext });
   createQuickOpen({
     commands,
     menus,

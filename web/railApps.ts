@@ -1,0 +1,41 @@
+// The rail's apps, each over the document of its kind that the editor area
+// says is on screen.
+import type { EditorArea } from "./editorArea.ts";
+import type { CommandContext } from "./services/commands.ts";
+import type { SidebarViewsService } from "./services/sidebarViews.ts";
+import type { Tabs } from "./services/tabs.ts";
+import type { TreeActions } from "./services/treeActions.ts";
+import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
+
+export interface RailApps {
+  /** Moves the rail to the Canvas app, and leaves a collapsed sidebar so. */
+  showCanvas(): void;
+  /** A file of the space came, went or was saved. */
+  noteSpaceChanged(): void;
+}
+
+export function registerRailApps(deps: {
+  sidebarViews: SidebarViewsService;
+  tabs: Tabs;
+  editorArea: Pick<EditorArea, "canvasOnScreen">;
+  treeActions: Pick<TreeActions, "newCanvas" | "carriesImages" | "droppedImages">;
+  commandContext(): CommandContext;
+}): RailApps {
+  const { sidebarViews: sidebar, tabs, editorArea, treeActions, commandContext } = deps;
+  const apps = [
+    createCanvasView({
+      tabs,
+      sidebar,
+      canvas: editorArea.canvasOnScreen,
+      newCanvas: (holding) => void treeActions.newCanvas(commandContext(), holding),
+      drags: treeActions,
+    }),
+  ];
+  for (const app of apps) sidebar.register(app);
+  return {
+    showCanvas: () => sidebar.activate(CANVAS_VIEW_ID, { keepHidden: true }),
+    noteSpaceChanged() {
+      for (const app of apps) app.noteSpaceChanged();
+    },
+  };
+}

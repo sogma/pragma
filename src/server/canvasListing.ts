@@ -5,11 +5,7 @@ import type { FolderEntry, RecentCanvas } from "../protocol/api.ts";
 import { isCanvasFile } from "../protocol/types.ts";
 import { findCanvas } from "./canvasPicture.ts";
 import type { CanvasCopyStores } from "./canvasPictureStore.ts";
-import { contentFiles } from "./contentFiles.ts";
-import { presetPaths } from "./presets.ts";
-import { walkSpace } from "./spaceWalk.ts";
-
-const RECENT = 20;
+import { recentFiles } from "./recentFiles.ts";
 
 /** What the canvas at the rooted path `canvasPath`, stored at `file` under
  * `rootDir`, lists its picture by. Nothing for one that can't be read, which
@@ -32,28 +28,13 @@ export async function canvasFacts(
   };
 }
 
-/** The space's canvases edited last, newest first. A preset is no document
- * of the space's, so one in a folder of them is left out. */
+/** The space's canvases edited last, newest first. */
 export async function recentCanvases(spaceRoot: string, copies: CanvasCopyStores): Promise<RecentCanvas[]> {
-  const isPreset = presetPaths(spaceRoot);
-  const { files } = await walkSpace(spaceRoot, "skip");
-  const dated = await Promise.all(
-    files
-      .filter((path) => isCanvasFile(path) && !isPreset(path))
-      .map(async (path) => {
-        const file = contentFiles.path(spaceRoot, path);
-        const stats = await contentFiles.stat(file).catch(() => undefined);
-        return stats ? [{ path, file, edited: stats.mtime }] : [];
-      }),
-  );
-  const newest = dated
-    .flat()
-    .sort((a, b) => b.edited.getTime() - a.edited.getTime() || (a.path < b.path ? -1 : 1))
-    .slice(0, RECENT);
+  const newest = await recentFiles(spaceRoot, isCanvasFile);
   return Promise.all(
-    newest.map(async ({ path, file, edited }) => ({
+    newest.map(async ({ path, file, stats }) => ({
       path,
-      modified: edited.toISOString(),
+      modified: stats.mtime.toISOString(),
       ...(await canvasFacts(spaceRoot, path, { rootDir: spaceRoot, file }, copies)),
     })),
   );

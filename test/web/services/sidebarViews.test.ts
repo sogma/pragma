@@ -348,4 +348,81 @@ describe("an app", () => {
     always.set(true);
     expect(sidebar.get().activeId).toBe("canvas");
   });
+
+  describe("that is only ever picked", () => {
+    // Beside Canvas, whose documents do move the rail.
+    function setupFlows(remembered = { active: text(), app: text() }, always = fakeSetting(true), present = false) {
+      const sidebar = createSidebarViews({ hidden: fakeSetting(false), ...remembered });
+      const shown = vi.fn();
+      sidebar.register(view("space"));
+      sidebar.register(view("git"));
+      const canvas = appView("canvas", fakeSetting(true));
+      sidebar.register(canvas.view);
+      const flows = appView("flows", always, shown);
+      sidebar.register({ ...flows.view, app: { ...flows.view.app, pickedOnly: true } });
+      if (present) flows.become(true);
+      sidebar.restore();
+      const at = () => sidebar.get().activeId;
+      const ids = () => sidebar.get().views.map((each) => each.id);
+      return { sidebar, canvas, flows, shown, always, at, ids, ...remembered };
+    }
+
+    it.each([true, false])("leaves the rail where it is as its documents come and go, its switch at %s", (on) => {
+      const { sidebar, flows, shown, at, ids } = setupFlows(undefined, fakeSetting(on));
+      sidebar.activate("git");
+      flows.become(true);
+      expect([at(), ids().includes("flows")]).toEqual(["git", true]);
+      flows.become(false);
+      expect([at(), ids().includes("flows")]).toEqual(["git", on]);
+      expect(shown).not.toHaveBeenCalled();
+    });
+
+    it("stands once picked, after its last document leaves and at the next launch", () => {
+      const first = setupFlows();
+      first.sidebar.activate("git");
+      first.flows.become(true);
+      first.sidebar.activate("flows");
+      first.flows.become(false);
+      expect([first.at(), first.active.get(), first.app.get()]).toEqual(["flows", "git", "flows"]);
+
+      const next = setupFlows({ active: first.active, app: first.app }, first.always);
+      expect(next.at()).toBe("flows");
+      expect(next.shown).toHaveBeenCalledTimes(1);
+      next.sidebar.activate("space");
+      expect([next.at(), next.app.get()]).toEqual(["space", ""]);
+      next.flows.become(true);
+      expect(next.at()).toBe("space");
+    });
+
+    it("gives way to an app that follows its documents, and has the rail back as the last of those leaves", () => {
+      const { sidebar, canvas, at } = setupFlows();
+      sidebar.activate("flows");
+      canvas.become(true);
+      expect(at()).toBe("canvas");
+      canvas.become(false);
+      expect(at()).toBe("flows");
+      // Picked over a canvas on screen, it keeps the rail as that leaves.
+      canvas.become(true);
+      sidebar.activate("flows");
+      canvas.become(false);
+      expect(at()).toBe("flows");
+    });
+
+    it("leaves with its last document while its switch is off, and doesn't take the rail with the next", () => {
+      const { sidebar, flows, always, at, app } = setupFlows(undefined, fakeSetting(false));
+      sidebar.activate("git");
+      flows.become(true);
+      sidebar.activate("flows");
+      expect(at()).toBe("flows");
+      flows.become(false);
+      expect(at()).toBe("git");
+      flows.become(true);
+      expect([at(), app.get()]).toEqual(["git", ""]);
+
+      // Quit with one on screen, the next launch opens on it all the same.
+      sidebar.activate("flows");
+      const next = setupFlows({ active: text("git"), app }, always, true);
+      expect(next.at()).toBe("flows");
+    });
+  });
 });

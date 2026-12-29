@@ -1,67 +1,19 @@
-/* The Canvas view (web/view/sidebar/canvas.ts). Full bleed, as the section
-   stack is, so the lines between its sections run edge to edge. */
-.canvas-view-sections {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  margin: 0 0 -8px -8px;
-  container-type: inline-size;
+/* The Canvas view (web/view/sidebar/canvas.ts), an app on the rail
+   (document-app.css). */
+
+/* The checker shows where the canvas is clear. */
+.canvas-view .navigator {
+  background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 12px 12px;
 }
 
-.canvas-view-sections > * {
-  flex: none;
-}
-
-/* The layers take the height the sections under them leave, and scroll on
-   their own. In a short window they keep about four rows, and all of the
-   sections scroll. */
-.canvas-view-layers-section {
-  flex: var(--section-reveal) 0 var(--section-closed);
-  min-height: calc(var(--section-closed) + (170px - var(--section-closed)) * var(--section-reveal));
-  display: flex;
-  flex-direction: column;
-}
-
-/* The section itself slides, so its list always fills the clip. */
-.canvas-view-layers-section > .section-clip {
-  flex: 1;
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.canvas-view-layers.fold-section-body {
-  align-self: stretch;
-  display: flex;
-  padding: 0;
-}
-
-/* Folded, the last section still ends in a line, but not at the panel's foot,
-   where open layers push it. */
-.canvas-view-sections:not(:has(> .canvas-view-layers-section.open:not([hidden])))
-  > .sidebar-section.fold:not(.open):nth-last-child(1 of .sidebar-section.fold:not([hidden])) {
-  box-shadow: 0 1px var(--border-color);
-}
-
-.canvas-view-new {
-  margin: 2px 8px 12px;
-}
-
-/* Why the canvas on screen has nothing measured. */
-.canvas-view-reason {
-  margin: 0;
-  padding: 8px;
-  border-top: 1px solid var(--border-color);
-  color: var(--text-muted);
-}
-
-.canvas-view .sidebar-panel-empty {
-  align-items: center;
-  gap: 12px;
-}
-
-.canvas-view .sidebar-panel-empty > p {
-  margin: 0;
+.canvas-view .recent-file-picture > img {
+  width: min(54px, 38px * var(--canvas-ratio, 1.5));
+  min-width: 3px;
+  min-height: 3px;
+  aspect-ratio: var(--canvas-ratio, 1.5);
+  object-fit: contain;
+  border-radius: var(--control-radius);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent);
 }
 
 /* ---- Scopes ---- */
@@ -144,44 +96,6 @@
   border-color: var(--text-muted);
 }
 
-/* ---- Navigator ---- */
-
-/* As wide as the panel, or narrower for a tall canvas, which would
-   otherwise push Color off the screen. The checker shows where it is clear. */
-.canvas-navigator {
-  position: relative;
-  box-sizing: border-box;
-  width: min(100%, 240px * var(--canvas-ratio, 1.5));
-  aspect-ratio: var(--canvas-ratio, 1.5);
-  margin-inline: auto;
-  overflow: hidden;
-  border-radius: var(--control-radius);
-  outline: 1px solid var(--border-input);
-  outline-offset: -1px;
-  background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 12px 12px;
-  cursor: move;
-  touch-action: none;
-}
-
-.canvas-navigator-picture {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* White in a dark ring, to show over any picture; its shadow dims the rest. */
-.canvas-navigator-frame {
-  position: absolute;
-  box-sizing: border-box;
-  min-width: 3px;
-  min-height: 3px;
-  border: 1.5px solid white;
-  box-shadow:
-    0 0 0 1px rgb(0 0 0 / 0.6),
-    0 0 0 100vmax rgb(0 0 0 / 0.45);
-  pointer-events: none;
-}
-
 /* ---- Color ---- */
 
 .canvas-color-hint {
@@ -225,108 +139,4 @@
 
 .canvas-color-hex {
   user-select: text;
-}
-
-/* ---- Recent ---- */
-
-/* Edge to edge, as the lines between the sections are. */
-.canvas-recent-body.fold-section-body {
-  padding-inline: 0;
-}
-
-.canvas-recent-body > .section-message {
-  padding-inline: 8px;
-}
-
-.canvas-recent {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  width: 100%;
-  height: 50px;
-  padding: 0 8px;
-  border: none;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  line-height: 18px;
-  text-align: start;
-  cursor: pointer;
-}
-
-.canvas-recent:hover {
-  background: var(--bg-hover);
-}
-
-/* Images dragged over what opens or makes a canvas for them, in the tree's
-   drop target look. */
-.canvas-view :is(.btn, .canvas-recent).drag-over {
-  background: var(--color-accent-bg);
-  outline: 1px dashed var(--color-accent);
-  outline-offset: -1px;
-}
-
-/* The canvas on screen, in the grey of the tree's open file. */
-.canvas-recent[aria-current] {
-  background: var(--bg-selected);
-}
-
-/* Every picture in one box, so the names keep one edge. */
-.canvas-recent-picture {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 54px;
-  height: 38px;
-}
-
-.canvas-recent-picture > img {
-  width: min(54px, 38px * var(--canvas-ratio, 1.5));
-  min-width: 3px;
-  min-height: 3px;
-  aspect-ratio: var(--canvas-ratio, 1.5);
-  object-fit: contain;
-  border-radius: var(--control-radius);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent);
-}
-
-/* The icon holds the box until the picture lands on it. */
-.canvas-recent-picture > * {
-  grid-area: 1 / 1;
-}
-
-.canvas-recent-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.canvas-recent-top {
-  display: flex;
-  gap: 8px;
-}
-
-.canvas-recent-name {
-  flex: 1;
-}
-
-.canvas-recent-name,
-.canvas-recent-folder {
-  min-width: 0;
-}
-
-.canvas-recent-folder {
-  display: block;
-}
-
-.canvas-recent-folder,
-.canvas-recent-time {
-  color: var(--text-secondary);
-  font-size: var(--small-font-size);
-}
-
-/* It counts up, so its digits keep one width. */
-.canvas-recent-time {
-  flex: none;
-  font-variant-numeric: tabular-nums;
 }

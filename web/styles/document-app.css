@@ -1,0 +1,83 @@
+/* An app on the rail (web/services/documentApp.ts). Full bleed, as the section
+   stack is, so the lines between its sections run edge to edge. */
+.document-app-sections {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  margin: 0 0 -8px -8px;
+  container-type: inline-size;
+}
+
+.document-app-sections > * {
+  flex: none;
+}
+
+/* The app's main section takes the height the ones under it leave, and its
+   list scrolls on its own. In a short window it keeps about four rows, and all
+   of the sections scroll. */
+.document-app-main {
+  flex: var(--section-reveal) 0 var(--section-closed);
+  min-height: calc(var(--section-closed) + (170px - var(--section-closed)) * var(--section-reveal));
+  display: flex;
+  flex-direction: column;
+}
+
+/* The section itself slides, so its list always fills the clip. */
+.document-app-main > .section-clip {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.document-app-main > .section-clip > .fold-section-body {
+  align-self: stretch;
+  display: flex;
+  padding: 0;
+}
+
+/* Folded, the last section still ends in a line, but not at the panel's foot,
+   where the open main one pushes it. */
+.document-app-sections:not(:has(> .document-app-main.open:not([hidden])))
+  > .sidebar-section.fold:not(.open):nth-last-child(1 of .sidebar-section.fold:not([hidden])) {
+  box-shadow: 0 1px var(--border-color);
+}
+
+.document-app-new {
+  margin: 2px 8px 12px;
+}
+
+/* Why the document on screen has nothing here. */
+.document-app-reason {
+  margin: 0;
+  padding: 8px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.document-app .sidebar-panel-empty {
+  align-items: center;
+  gap: 12px;
+}
+
+.document-app .sidebar-panel-empty > p {
+  margin: 0;
+}
+
+/* The recent files' rows run edge to edge, as the lines between the sections
+   do. */
+.document-app-recent.fold-section-body {
+  padding-inline: 0;
+}
+
+.document-app-recent > .section-message {
+  padding-inline: 8px;
+}
+
+/* A drag over what opens or makes a document for it, in the tree's drop
+   target look. */
+.document-app :is(.btn, .recent-file).drag-over {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}

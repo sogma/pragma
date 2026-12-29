@@ -1,0 +1,76 @@
+/* A list of files edited last (web/services/recentFiles.ts): each a row with
+   its picture, its name over its folder, and the time since. */
+.recent-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 50px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  line-height: 18px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.recent-file:hover {
+  background: var(--bg-hover);
+}
+
+/* The one on screen, in the grey of the tree's open file. */
+.recent-file[aria-current] {
+  background: var(--bg-selected);
+}
+
+/* Every picture in one box, so the names keep one edge. */
+.recent-file-picture {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 38px;
+}
+
+/* The icon holds the box until the picture lands on it. */
+.recent-file-picture > * {
+  grid-area: 1 / 1;
+}
+
+.recent-file-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.recent-file-top {
+  display: flex;
+  gap: 8px;
+}
+
+.recent-file-name {
+  flex: 1;
+}
+
+.recent-file-name,
+.recent-file-folder {
+  min-width: 0;
+}
+
+.recent-file-folder {
+  display: block;
+}
+
+.recent-file-folder,
+.recent-file-time {
+  color: var(--text-secondary);
+  font-size: var(--small-font-size);
+}
+
+/* It counts up, so its digits keep one width. */
+.recent-file-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
