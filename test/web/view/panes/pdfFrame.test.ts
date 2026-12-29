@@ -5,6 +5,52 @@ import frameScript from "../../../../web/view/panes/pdfFrame.js?raw";
 
 type Posted = { type?: unknown; key?: unknown; selection?: unknown };
 
+// PDF.js, as far as the script needs it. A document with no pages never
+// finishes loading; one that is closing keeps the next from opening, and then
+// fails to close.
+let closing = false;
+function getDocument({ data: numPages }: { data: number }) {
+  if (closing) throw new Error("the worker is being destroyed");
+  const { promise, resolve, reject } = Promise.withResolvers<object>();
+  if (numPages) resolve({ numPages, getMetadata: async () => ({}) });
+  const destroy = async () => {
+    closing = true;
+    reject(new Error("closed"));
+    await new Promise((done) => setTimeout(done, 5));
+    closing = false;
+    throw new Error("closed badly");
+  };
+  return { promise, destroy };
+}
+class Part {
+  on() {}
+  setViewer() {}
+  setDocument() {}
+}
+const MODULES: Record<string, object> = {
+  lib: { AnnotationMode: {}, GlobalWorkerOptions: {}, getDocument },
+  viewer: { LinkTarget: {}, EventBus: Part, PDFFindController: Part, PDFLinkService: Part, PDFViewer: Part },
+  pageColors: { createPageColors: () => ({ set() {}, follow() {} }) },
+};
+
+// What the script takes from the browser and has to be handed here. A blob's
+// address is its text, which names the module it stands for.
+const BROWSER = {
+  importModule: async (address: string) => MODULES[address],
+  Blob: class {
+    constructor(readonly parts: string[]) {}
+  },
+  URL: { createObjectURL: ({ parts }: { parts: string[] }) => parts[0] },
+  Worker: class {
+    addEventListener(type: string, heard: (event: object) => void) {
+      if (type === "message") heard({});
+    }
+  },
+  ResizeObserver: class {
+    observe() {}
+  },
+};
+
 // The frame script runs here as the frame runs it, over a page holding only
 // its viewer container; what it posts to its parent is what the pane hears.
 describe("the PDF frame", () => {
@@ -12,18 +58,23 @@ describe("the PDF frame", () => {
   let restore: () => void;
 
   beforeAll(() => {
-    document.body.innerHTML = '<div id="viewerContainer"></div>';
+    document.body.innerHTML = '<style id="pdfjs-css"></style><div id="viewerContainer"></div>';
     const spy = vi.spyOn(window.parent, "postMessage").mockImplementation(((message: Posted) => {
       posted.push(message);
     }) as typeof window.postMessage);
     restore = () => spy.mockRestore();
-    new Function(frameScript)();
+    const script = frameScript.replaceAll("import(", "importModule(");
+    new Function(...Object.keys(BROWSER), script)(...Object.values(BROWSER));
   });
   afterAll(() => restore());
   beforeEach(() => {
     posted.length = 0;
   });
 
+  const send = (command: object) => {
+    const data = { source: "pragma-host", ...command };
+    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data }));
+  };
   function press(init: KeyboardEventInit): KeyboardEvent {
     const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
     document.body.dispatchEvent(event);
@@ -63,8 +114,7 @@ describe("the PDF frame", () => {
 
   it("takes the host's tokens with its theme, by their own names", () => {
     const tokens = { "--find-match-bg": "#ffff55", "--border-input": "#333", color: "red" };
-    const data = { source: "pragma-host", type: "theme", scheme: "dark", tokens };
-    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data }));
+    send({ type: "theme", scheme: "dark", tokens });
     const root = document.documentElement.style;
     expect([root.getPropertyValue("--find-match-bg"), root.getPropertyValue("--border-input")]).toEqual([
       "#ffff55",
@@ -79,5 +129,28 @@ describe("the PDF frame", () => {
     expect(keysHandedUp()).toEqual([]);
     expect(plain.defaultPrevented).toBe(false);
     expect(copy.defaultPrevented).toBe(false);
+  });
+
+  describe("given PDF.js", () => {
+    beforeAll(async () => {
+      send({ type: "init", lib: "lib", viewer: "viewer", pageColors: "pageColors" });
+      await vi.waitFor(() => expect(posted).toMatchObject([{ type: "initialized" }]));
+    });
+
+    it("opens a document once the last one has closed, however that went", async () => {
+      send({ type: "open", data: 1 });
+      await vi.waitFor(() => expect(posted).toMatchObject([{ type: "loaded", pages: 1 }]));
+      send({ type: "close" });
+      send({ type: "open", data: 2 });
+      await vi.waitFor(() => expect(posted).toMatchObject([{ pages: 1 }, { type: "loaded", pages: 2 }]));
+    });
+
+    it("says nothing of a document closed while it loads", async () => {
+      send({ type: "open", data: 0 });
+      await new Promise((loading) => setTimeout(loading, 20));
+      send({ type: "close" });
+      await new Promise((closed) => setTimeout(closed, 20));
+      expect(posted).toEqual([]);
+    });
   });
 });

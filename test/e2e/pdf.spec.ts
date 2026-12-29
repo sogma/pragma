@@ -1,6 +1,6 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
-import { drawnPdf, pictureObject, stream } from "../support/pdf.ts";
+import { drawnPdf, pdfOf, pictureObject, stream } from "../support/pdf.ts";
 import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
@@ -25,8 +25,14 @@ q 200 0 0 100 72 300 cm /Photo Do Q 0 g 97 325 50 50 re f`,
   "0 g 0 0 612 792 re f 1 g 72 550 100 50 re f",
 ];
 
-async function uploadPdf(request: APIRequestContext): Promise<string> {
-  const name = `adapt-${Date.now()}.pdf`;
+async function upload(request: APIRequestContext, name: string, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const file = `${name}-${Date.now()}.pdf`;
+  const uploaded = await request.post(`/api/space/upload?dir=&name=${file}`, { data: Buffer.from(bytes) });
+  expect(uploaded.ok()).toBe(true);
+  return file;
+}
+
+function uploadDrawings(request: APIRequestContext): Promise<string> {
   const font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
   const photo = pictureObject(Array(8).fill(Array(8).fill(hex(BLUE))));
   const photos = "/XObject << /Photo 4 0 R >>";
@@ -34,9 +40,7 @@ async function uploadPdf(request: APIRequestContext): Promise<string> {
   const stamped = `/Type /XObject /Subtype /Form /BBox [0 0 80 80] /Resources << ${photos} >>`;
   const objects = [font, photo, stamp, stream("80 0 0 80 0 0 cm /Photo Do", stamped)];
   const entries = `/Resources << /Font << /F1 3 0 R >> ${photos} >> /Annots [5 0 R]`;
-  const data = Buffer.from(drawnPdf(DRAWINGS, entries, objects));
-  expect((await request.post(`/api/space/upload?dir=&name=${name}`, { data })).ok()).toBe(true);
-  return name;
+  return upload(request, "adapt", drawnPdf(DRAWINGS, entries, objects));
 }
 
 const pdf = (page: Page) => page.frameLocator("iframe.editor-pdf-frame");
@@ -81,7 +85,7 @@ test("Adapt to theme gives a PDF's pages the theme's colors and leaves its pictu
   page,
   request,
 }) => {
-  const name = await uploadPdf(request);
+  const name = await uploadDrawings(request);
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
   await (await treeRow(page, name)).click();
@@ -108,7 +112,7 @@ test("Adapt to theme gives a PDF's pages the theme's colors and leaves its pictu
 });
 
 test("a PDF in a dark theme's colors is sharp zoomed in, and shows what Find finds", async ({ page, request }) => {
-  const name = await uploadPdf(request);
+  const name = await uploadDrawings(request);
   await page.addInitScript(() => localStorage.setItem("pragma:pdf-adapt-to-theme", "true"));
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
@@ -132,4 +136,31 @@ test("a PDF in a dark theme's colors is sharp zoomed in, and shows what Find fin
       all.map((canvas) => [...(canvas.getContext("2d")?.getImageData(1, 1, 1, 1).data ?? [])].slice(0, 3)),
     );
   await expect.poll(corners).toEqual([dark[0], dark[0]]);
+});
+
+test("opens one PDF right after another, however soon its file comes", async ({ page, request }) => {
+  const files = [
+    await upload(request, "one-page", pdfOf([["One"]])),
+    await upload(request, "two-pages", pdfOf([["One"], ["Two"]])),
+  ];
+  // Read a second time, a file comes at once, and PDF.js is still closing the
+  // last one.
+  await page.addInitScript(() => {
+    const { fetch } = window;
+    const kept = new Map<string, ArrayBuffer>();
+    window.fetch = async (input, init) => {
+      const address = String(input);
+      if (!/^\/api\/file\/raw.*\.pdf$/.test(address)) return fetch(input, init);
+      const bytes = kept.get(address) ?? (await (await fetch(input, init)).arrayBuffer());
+      kept.set(address, bytes);
+      return new Response(bytes);
+    };
+  });
+  await page.goto("/");
+  for (const file of [...files, ...files]) {
+    await (await treeRow(page, file)).click();
+    await expect(pdf(page).locator(".page")).toHaveCount(files.indexOf(file) + 1);
+    await expect(canvases(page, 1)).toBeVisible();
+    await expect(page.locator(".editor-pdf-message")).toBeHidden();
+  }
 });

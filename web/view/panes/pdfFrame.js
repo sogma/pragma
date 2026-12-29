@@ -59,6 +59,7 @@ let eventBus;
 let linkService;
 let findController;
 let loadingTask = null;
+let closing = Promise.resolve();
 let openCount = 0;
 let pendingLocation = null;
 let pendingScale = "page-width";
@@ -126,7 +127,14 @@ async function init(runtime) {
   post({ type: "initialized" });
 }
 
-async function close() {
+// PDF.js refuses to open a document while its worker is closing the last one,
+// so every open waits for that, whichever command began the close. A close
+// that fails still leaves the worker free for the next document.
+//
+// Closing moves the count on as opening does, so a document closed while it
+// loads says nothing more: its error would show over the next one.
+function close() {
+  openCount++;
   const task = loadingTask;
   loadingTask = null;
   if (viewer) {
@@ -134,13 +142,15 @@ async function close() {
     linkService.setDocument(null);
     findController.setDocument(null);
   }
-  if (task) await task.destroy();
+  if (task) closing = task.destroy().catch(() => {});
+  return closing;
 }
 
 // A document opens at the device's zoom: a preset's name, or a scale.
 async function open({ data, location, scale }) {
-  const opened = ++openCount;
-  await close();
+  const closed = close();
+  const opened = openCount;
+  await closed;
   if (opened !== openCount) return;
   // No standardFontDataUrl: given one, PDF.js adds a url() fallback to each
   // system font's @font-face, a fetch the CSP refuses. The Symbol and
