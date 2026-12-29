@@ -35,6 +35,8 @@ function setup(over: Partial<ObjectDrawingsDeps> = {}) {
       onLoss();
     };
     held.stage = {
+      prepareLight: vi.fn(async () => {}),
+      lightReady: vi.fn(() => true),
       load: vi.fn(async (_bytes, name) => ({ dispose: () => void disposed.push(name) }) as never),
       draw: vi.fn(),
       detail: vi.fn(() => document.createElement("canvas")),
@@ -79,34 +81,59 @@ describe("opening a model", () => {
   it("reads each version once, on one stage, however many ask", async () => {
     const { drawings, fetchModel, createStage } = setup();
     expect(drawings.draw(canvas(), modelOf("chair"), LOOK, 100)).toBe(false);
-    await Promise.all([drawings.open(modelOf("chair")), drawings.open(modelOf("chair"))]);
-    await drawings.open(modelOf("lamp"));
-    await drawings.open(modelOf("chair"));
+    await Promise.all([drawings.open(modelOf("chair"), DEFAULT_LIGHT), drawings.open(modelOf("chair"), DEFAULT_LIGHT)]);
+    await drawings.open(modelOf("lamp"), DEFAULT_LIGHT);
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     expect(fetchModel).toHaveBeenCalledTimes(2);
     expect(createStage).toHaveBeenCalledTimes(1);
     expect(drawings.draw(canvas(), modelOf("chair"), LOOK, 100)).toBe(true);
   });
 
+  it("waits for a new light on an open model and solid without reading either again", async () => {
+    const { drawings, stages, fetchModel } = setup();
+    const model = modelOf("chair");
+    const solid = word("Title");
+    await drawings.open(model, DEFAULT_LIGHT);
+    await drawings.openSolid(solid, DEFAULT_LIGHT);
+    const { stage } = stages[0];
+    const light = { ...DEFAULT_LIGHT, setup: "neon" as const };
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(stage.prepareLight).mockReturnValue(pending.promise);
+    vi.mocked(stage.lightReady).mockReturnValue(false);
+    const opening = Promise.all([drawings.open(model, light), drawings.openSolid(solid, light)]);
+    expect(drawings.draw(canvas(), model, { ...LOOK, light }, 100)).toBe(false);
+    expect(drawings.drawSolid(canvas(), solid, { ...FORM, light }, 1)).toBeUndefined();
+    pending.resolve();
+    await opening;
+    expect(vi.mocked(stage.prepareLight).mock.calls.slice(-2)).toEqual([[light], [light]]);
+    expect(fetchModel).toHaveBeenCalledOnce();
+    expect(solid.read).toHaveBeenCalledOnce();
+  });
+
   it("refuses a file that isn't the one the server told of, so no picture is marked as what it isn't", async () => {
     const { drawings } = setup();
-    await expect(drawings.open(modelOf("chair", { digest: "0".repeat(32) }))).rejects.toThrow(ModelClosed);
+    await expect(drawings.open(modelOf("chair", { digest: "0".repeat(32) }), DEFAULT_LIGHT)).rejects.toThrow(
+      ModelClosed,
+    );
   });
 
   it("never reads one past 64 MB, or one the server couldn't read", async () => {
     const { drawings, fetchModel } = setup();
-    await expect(drawings.open(modelOf("chair", { bytes: 64 * 1024 * 1024 + 1 }))).rejects.toThrow(
+    await expect(drawings.open(modelOf("chair", { bytes: 64 * 1024 * 1024 + 1 }), DEFAULT_LIGHT)).rejects.toThrow(
       "“chair.glb” is larger than 64 MB.",
     );
-    await expect(drawings.open(modelOf("chair", { digest: undefined }))).rejects.toThrow("couldn't be read");
+    await expect(drawings.open(modelOf("chair", { digest: undefined }), DEFAULT_LIGHT)).rejects.toThrow(
+      "couldn't be read",
+    );
     expect(fetchModel).not.toHaveBeenCalled();
   });
 
   it("closes the one unused longest once they take too much", async () => {
     const { drawings, disposed } = setup({ maxBytes: 20 });
-    await drawings.open(modelOf("chair"));
-    await drawings.open(modelOf("lamp"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
+    await drawings.open(modelOf("lamp"), DEFAULT_LIGHT);
     drawings.draw(canvas(), modelOf("chair"), LOOK, 100);
-    await drawings.open(modelOf("vase"));
+    await drawings.open(modelOf("vase"), DEFAULT_LIGHT);
     expect(disposed).toEqual(["lamp.glb"]);
   });
 });
@@ -119,18 +146,18 @@ describe("a browser with no 3D", () => {
       }),
     });
     expect(drawings.unavailable()).toBe(false);
-    await expect(drawings.open(modelOf("chair"))).rejects.toThrow(NO_3D);
+    await expect(drawings.open(modelOf("chair"), DEFAULT_LIGHT)).rejects.toThrow(NO_3D);
     expect(drawings.unavailable()).toBe(true);
-    await expect(drawings.open(modelOf("chair"))).rejects.toThrow(NO_3D);
+    await expect(drawings.open(modelOf("chair"), DEFAULT_LIGHT)).rejects.toThrow(NO_3D);
     expect(loadStage).not.toHaveBeenCalled();
   });
 
   it("asks again for the 3D code after it failed to load", async () => {
     const { drawings, loadStage } = setup();
     loadStage.mockRejectedValueOnce(new Error("offline"));
-    await expect(drawings.open(modelOf("chair"))).rejects.toThrow("offline");
+    await expect(drawings.open(modelOf("chair"), DEFAULT_LIGHT)).rejects.toThrow("offline");
     expect(drawings.unavailable()).toBe(false);
-    await drawings.open(modelOf("chair"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     expect(loadStage).toHaveBeenCalledTimes(2);
   });
 });
@@ -144,8 +171,8 @@ describe("a stage the browser took away", () => {
     const off = drawings.onLoss(closed);
     const source = word("HARBOR");
     const model = modelOf("chair");
-    await drawings.openSolid(source);
-    await drawings.open(model);
+    await drawings.openSolid(source, DEFAULT_LIGHT);
+    await drawings.open(model, DEFAULT_LIGHT);
     const region = { box: { width: 200, height: 120 }, x: 0, y: 0, width: 80, height: 60, across: 240, down: 180 };
     const part = () => drawings.detail({ model, look: LOOK }, region);
     expect(part()).toBeInstanceOf(HTMLCanvasElement);
@@ -160,11 +187,11 @@ describe("a stage the browser took away", () => {
   });
   it("is made anew, its models read again", async () => {
     const { drawings, stages, createStage, fetchModel } = setup();
-    await drawings.open(modelOf("chair"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     stages[0].lost = true;
     expect(drawings.draw(canvas(), modelOf("chair"), LOOK, 100)).toBe(false);
     await expect(drawings.picture(modelOf("chair"), LOOK, 100)).rejects.toThrow(ModelClosed);
-    await drawings.open(modelOf("chair"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     expect(stages[0].stage.dispose).toHaveBeenCalled();
     expect([createStage, fetchModel].map((each) => each.mock.calls.length)).toEqual([2, 2]);
     expect(drawings.draw(canvas(), modelOf("chair"), LOOK, 100)).toBe(true);
@@ -172,7 +199,7 @@ describe("a stage the browser took away", () => {
 
   it("asks for the picture again when it goes in the middle of one", async () => {
     const { drawings, stages } = setup();
-    await drawings.open(modelOf("chair"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     vi.mocked(stages[0].stage.picture).mockImplementationOnce(async () => {
       stages[0].lost = true;
       throw new Error("context lost");
@@ -184,7 +211,7 @@ describe("a stage the browser took away", () => {
 describe("a picture", () => {
   it("comes decoded, and lets go of its address when it can't be", async () => {
     const { drawings, decode } = setup();
-    await drawings.open(modelOf("chair"));
+    await drawings.open(modelOf("chair"), DEFAULT_LIGHT);
     expect(await drawings.picture(modelOf("chair"), LOOK, 100)).toMatchObject({
       ...{ url: "blob:picture", width: 100, height: 100 },
     });
@@ -199,8 +226,8 @@ describe("a solid", () => {
     const { drawings, stages } = setup();
     const title = word("HARBOR");
     expect(drawings.drawSolid(canvas(), title, FORM, 1)).toBeUndefined();
-    await Promise.all([drawings.openSolid(title), drawings.openSolid(title)]);
-    await drawings.openSolid(title);
+    await Promise.all([drawings.openSolid(title, DEFAULT_LIGHT), drawings.openSolid(title, DEFAULT_LIGHT)]);
+    await drawings.openSolid(title, DEFAULT_LIGHT);
     expect(title.read).toHaveBeenCalledTimes(1);
     expect(drawings.drawSolid(canvas(), title, FORM, 0.5)).toEqual({
       ...{ box: { left: -5, top: -5, width: 310, height: 110 }, exact: true },
@@ -213,7 +240,7 @@ describe("a solid", () => {
 
   it("stands in for the same words in another size, at that size, till those are read", async () => {
     const { drawings } = setup();
-    await drawings.openSolid(word("HARBOR"));
+    await drawings.openSolid(word("HARBOR"), DEFAULT_LIGHT);
     expect(drawings.drawSolid(canvas(), word("HARBOR", 200), FORM, 1)).toEqual({
       ...{ box: { left: -5, top: -5, width: 610, height: 210 }, exact: false },
     });
@@ -224,7 +251,7 @@ describe("a solid", () => {
 
   it("comes as a picture with its box", async () => {
     const { drawings } = setup();
-    await drawings.openSolid(word("HARBOR"));
+    await drawings.openSolid(word("HARBOR"), DEFAULT_LIGHT);
     const { picture, box } = await drawings.pictureSolid(word("HARBOR"), FORM);
     expect(box).toEqual({ left: -5, top: -5, width: 310, height: 110 });
     expect(picture).toMatchObject({ url: "blob:picture", width: 310, height: 110 });
@@ -232,10 +259,10 @@ describe("a solid", () => {
 
   it("closes the one unused longest once too many are open", async () => {
     const { drawings, disposed } = setup({ maxSolids: 2 });
-    await drawings.openSolid(word("A", 100));
-    await drawings.openSolid(word("B", 200));
+    await drawings.openSolid(word("A", 100), DEFAULT_LIGHT);
+    await drawings.openSolid(word("B", 200), DEFAULT_LIGHT);
     drawings.drawSolid(canvas(), word("A", 100), FORM, 1);
-    await drawings.openSolid(word("C", 300));
+    await drawings.openSolid(word("C", 300), DEFAULT_LIGHT);
     expect(disposed).toEqual(["solid 600"]);
   });
 
@@ -243,22 +270,22 @@ describe("a solid", () => {
     const { drawings, stages } = setup();
     const lost = word("HARBOR");
     lost.read.mockRejectedValueOnce(new Error("offline"));
-    await expect(drawings.openSolid(lost)).rejects.toThrow("“Title” couldn't be read.");
+    await expect(drawings.openSolid(lost, DEFAULT_LIGHT)).rejects.toThrow("“Title” couldn't be read.");
     vi.mocked(stages[0].stage.solid).mockImplementationOnce(() => {
       throw new TooDetailed();
     });
-    await expect(drawings.openSolid(lost)).rejects.toThrow("“Title” has too much detail to draw in 3D.");
-    await drawings.openSolid(lost);
+    await expect(drawings.openSolid(lost, DEFAULT_LIGHT)).rejects.toThrow("“Title” has too much detail to draw in 3D.");
+    await drawings.openSolid(lost, DEFAULT_LIGHT);
     expect(lost.read).toHaveBeenCalledTimes(3);
   });
 
   it("is read anew on the next stage once the browser took the last one away", async () => {
     const { drawings, stages } = setup();
     const title = word("HARBOR");
-    await drawings.openSolid(title);
+    await drawings.openSolid(title, DEFAULT_LIGHT);
     stages[0].lost = true;
     expect(drawings.drawSolid(canvas(), title, FORM, 1)).toBeUndefined();
-    await drawings.openSolid(title);
+    await drawings.openSolid(title, DEFAULT_LIGHT);
     expect(title.read).toHaveBeenCalledTimes(2);
     expect(drawings.drawSolid(canvas(), title, FORM, 1)?.exact).toBe(true);
   });
