@@ -15,6 +15,7 @@ import {
   wiredImageLayers,
 } from "../../src/protocol/loadCanvasNode.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 
 const image = (name: string, id?: string): CanvasLayer => ({
   name,
@@ -146,6 +147,21 @@ describe("a Load Canvas's pins", () => {
       "A, B and C have no id, so they have no pins.",
     );
     expect(describePinlessLayers(pinlessLayers([image("Sky", "l_2")]))).toBe("");
+  });
+
+  it("leave out a layer drawn in 3D, which the card names, and take back one whose depth is off", () => {
+    const [harbor, photo] = [text("Harbor", "l_1"), image("Photo", "l_2")];
+    const solid = (layer: CanvasLayer, hidden?: true) => ({ ...layer, extrusion: { ...EXTRUSION, hidden } });
+    const said = (layers: CanvasLayer[]) => describePinlessLayers(pinlessLayers(layers));
+    expect(canvasPinLayers([solid(harbor), solid(photo), ...POSTER] as CanvasLayer[])).toEqual(RECORDED);
+    expect(said([solid(harbor)] as CanvasLayer[])).toBe("Harbor is 3D, so it has no pin.");
+    // Without an id it is 3D first: giving it one would give no pin either.
+    expect(said([solid(harbor), solid(photo), solid(image("Sea")), image("Birds")] as CanvasLayer[])).toBe(
+      "Harbor, Photo and Sea are 3D, so they have no pins. Birds has no id, so it has no pin.",
+    );
+    const flat = [solid(harbor, true), solid(photo, true)] as CanvasLayer[];
+    expect(canvasPinLayers(flat).map(({ id }) => id)).toEqual(["l_1", "l_2"]);
+    expect(said(flat)).toBe("");
   });
 
   it("are labeled by the layer's name, one over 20 characters cut to end in an ellipsis", () => {

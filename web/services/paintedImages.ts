@@ -1,5 +1,5 @@
 // The pixels of every image painted in this window, by file name, and the
-// finished PNG of each picture drawn of a 3D object. A name is
+// finished PNG of each picture drawn in 3D. A name is
 // one version's for good: a stroke makes a new one, and the canvas's text
 // names it. So Undo and Redo need only put a text back, and a save sends
 // whichever images its text names that the disk doesn't hold.
@@ -20,8 +20,8 @@ export interface DrawnPicture {
   blob: Blob;
   /** Where the page shows it from until its file is on disk. */
   url: string;
-  /** Its side, in pixels. */
-  side: number;
+  width: number;
+  height: number;
   /** It as an element, decoded: a stage that shows this one draws it in the
    * same frame. */
   image: HTMLImageElement;

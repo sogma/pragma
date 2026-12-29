@@ -2,7 +2,7 @@
 // the server from the saved file, written to the space or a library as a new
 // image and never over a file, or downloaded to the device Pragma is open on.
 // Before it asks where, it names every layer the picture leaves out and every
-// 3D object whose picture is out of date.
+// one whose picture in 3D is out of date.
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
 import {
   CANVAS_EXPORTS,
@@ -50,8 +50,8 @@ export interface CanvasExportDeps {
   namesIn(folder: string): Promise<string[]>;
 }
 
-/** A layer the picture leaves out: its image, its mask, its LUT file or an
- * object's picture missing, its LUT file unreadable, or one this host can't
+/** A layer the picture leaves out: its image, its mask, its LUT file or its
+ * picture in 3D missing, its LUT file unreadable, or one this host can't
  * draw. */
 export interface LeftOutLayer {
   name: string;
@@ -204,7 +204,7 @@ export function leftOutText(layers: readonly LeftOutLayer[]): string {
   return `The export will leave out ${named.length === 1 ? "one layer" : `${named.length} layers`}: ${listed(named)}.`;
 }
 
-/** What the confirmation says of the 3D objects whose picture is out of date. */
+/** What the confirmation says of the layers whose 3D picture is out of date. */
 export function outOfDateText(names: readonly string[]): string {
   const list = listed(names.map((name) => `"${name}"`));
   return names.length === 1

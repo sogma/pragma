@@ -1,12 +1,15 @@
-// Draws a canvas's 3D objects, live while one is changed and once more for the
-// picture the canvas keeps. It holds the window's one WebGL context for them,
-// since a browser drops the oldest of many, and it loads only when an object
-// is first changed: a canvas at rest shows pictures and needs none of this.
+// Draws a canvas's 3D objects, and its texts and images made solid, live while
+// one is changed and once more for the picture the canvas keeps. It holds the
+// window's one WebGL context for them, since a browser drops the oldest of
+// many, and it loads only when one is first changed: a canvas at rest shows
+// pictures and needs none of this.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type { GroundShadow, ObjectLight, ObjectSetup, ObjectView } from "../../src/protocol/canvasObject.ts";
+import { type SnapshotBox, snapshotBox } from "../../src/protocol/canvasExtrusion.ts";
+import type { GroundShadow, ObjectLight, ObjectView } from "../../src/protocol/canvasObject.ts";
 import { LIGHT_SETUPS, type LightSetup } from "./lightSetups.ts";
 import { checkModel, MAX_TEXTURE_PIXELS, UnreadableModel } from "./modelFile.ts";
+import { createSolid, createSolidBody, type Solid, type SolidForm, type SolidShape } from "./solidBody.ts";
 
 /** What one object is drawn from, its model aside. */
 export interface ObjectLook {
@@ -17,8 +20,16 @@ export interface ObjectLook {
   rotation?: number;
 }
 
+/** What a text or an image made solid is drawn from, its shape aside. */
+export type SolidLook = ObjectLook & SolidForm;
+
 /** A model that is ready to draw. */
 export interface ObjectModel {
+  dispose(): void;
+}
+
+/** A layer's shape that is ready to draw solid. */
+export interface SolidModel {
   dispose(): void;
 }
 
@@ -29,6 +40,14 @@ export interface ObjectStage {
   draw(target: HTMLCanvasElement, model: ObjectModel, look: ObjectLook, side: number): void;
   /** A PNG of the object, `side` pixels a side. */
   picture(model: ObjectModel, look: ObjectLook, side: number): Promise<Blob>;
+  /** Throws a `TooDetailed` for a shape with too much in it. */
+  solid(shape: SolidShape): SolidModel;
+  /** Draws a solid into `target` in this frame, with this many pixels to one
+   * of the canvas's where that isn't too many, and answers the box the drawing
+   * takes, from the corner of its flat layer. */
+  drawSolid(target: HTMLCanvasElement, solid: SolidModel, look: SolidLook, scale: number): SnapshotBox;
+  /** A PNG of the solid, no larger than what it shows, and the box it takes. */
+  pictureSolid(solid: SolidModel, look: SolidLook): Promise<{ blob: Blob; box: SnapshotBox }>;
   /** Gives back the memory a drawing took, keeping the models. */
   rest(): void;
   /** Whether the browser took the context away, which ends this stage. */
@@ -38,6 +57,21 @@ export interface ObjectStage {
 
 // The camera's room around the sphere the model fits in, as a share of it.
 const SPARE = 1.06;
+// Half the side of the square a solid is drawn in, in reaches of it: a turn, a
+// near corner and most of a ground shadow stay within. A wide lens stands so
+// close that a corner turned to it needs more: this much of how far out it is
+// seen.
+const ROOM = 1.5;
+const NEAR_ROOM = 1.28;
+// The most pixels a side a solid is drawn with while it is changed.
+const LIVE_SIDE = 3072;
+// The side of the small drawing that tells how far a solid's ground shadow
+// goes.
+const PROBE = 512;
+// The most pixels a picture may have, and a side of it: what a painted image
+// may (paint.ts).
+const MAX_PIXELS = 40_000_000;
+const MAX_SIDE = 16_384;
 const DEGREES = Math.PI / 180;
 // How far in from the box's edge a ground shadow fades out, as a share of it.
 const FADE = 0.07;
@@ -55,13 +89,21 @@ const OBJECTS = 1;
 // How many upright strips a model's outline is kept in: enough that the ground
 // it finds is off by less than the gap left under the object.
 const STRIPS = 2048;
+// The most rooms held at once: a drag through colors makes one for each.
+const ROOMS = 8;
 
-function roomOf({ room, boxes }: LightSetup): THREE.Scene {
+// With a color of its own the whole room has it, each part as bright as the
+// setup has it.
+function roomOf({ room, boxes }: LightSetup, own?: string): THREE.Scene {
+  const colorOf = (color: string, power: number) => {
+    const lit = new THREE.Color(color).multiplyScalar(power);
+    return own ? new THREE.Color(own).multiplyScalar(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b) : lit;
+  };
   const scene = new THREE.Scene();
-  const walls = new THREE.MeshBasicMaterial({ color: room, side: THREE.BackSide });
+  const walls = new THREE.MeshBasicMaterial({ color: colorOf(room, 1), side: THREE.BackSide });
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(14, 14, 14), walls));
   for (const [color, power, at, size] of boxes) {
-    const lit = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power) });
+    const lit = new THREE.MeshBasicMaterial({ color: colorOf(color, power) });
     const box = new THREE.Mesh(new THREE.BoxGeometry(...size), lit);
     box.position.set(...at);
     scene.add(box);
@@ -163,8 +205,17 @@ function disposeOf(model: THREE.Object3D): void {
   });
 }
 
-/** A part of an object's box, in pixels from its top left corner. */
-type Part = Record<"x" | "y" | "width" | "height", number>;
+/** Where the camera stands before something with a reach of 1. */
+interface Sight {
+  view: ObjectView;
+  /** Half the height it sees at a distance of 1. */
+  half: number;
+  distance: number;
+}
+
+/** A part of the square the camera sees, `side` units a side, from its top left
+ * corner, and the pixels it is drawn on. */
+type Part = Record<"side" | "x" | "y" | "width" | "height" | "across" | "down", number>;
 
 /** A picture is drawn in tiles `tileSide` wide, so what the graphics card
  * holds doesn't grow with it. */
@@ -188,7 +239,7 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   const tile = Math.min(tileSide, renderer.capabilities.maxTextureSize);
 
   const environments = new THREE.PMREMGenerator(renderer);
-  const rooms = new Map<ObjectSetup, THREE.WebGLRenderTarget>();
+  const rooms = new Map<string, THREE.WebGLRenderTarget>();
   const scene = new THREE.Scene();
   const key = new THREE.DirectionalLight();
   key.castShadow = true;
@@ -200,16 +251,17 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   key.shadow.camera.layers.enableAll();
   scene.add(key, key.target);
 
-  // Where the box's lower left corner lies from the drawing's, and the box's
-  // side, in pixels: a low light's shadow runs past the box, and fades out at
-  // its edge. Fading the whole drawing would take a wide model's corners too.
-  const box = { value: new THREE.Vector3() };
+  // Where the drawing's lower left corner lies in the square, and a pixel's size
+  // there, as shares of its side: a low light's shadow runs past the square, and
+  // fades out at its edge. Fading the whole drawing would take a wide model's
+  // corners too.
+  const square = { value: new THREE.Vector4() };
   const shade = new THREE.ShadowMaterial();
   shade.onBeforeCompile = (shader) => {
-    shader.uniforms.box = box;
-    shader.fragmentShader = `uniform vec3 box;\n${shader.fragmentShader.replace(
+    shader.uniforms.square = square;
+    shader.fragmentShader = `uniform vec4 square;\n${shader.fragmentShader.replace(
       "#include <fog_fragment>",
-      `vec2 at = (gl_FragCoord.xy + box.xy) / box.z;
+      `vec2 at = square.xy + gl_FragCoord.xy * square.zw;
       vec2 edge = smoothstep(vec2(0.0), vec2(${FADE}), at) * smoothstep(vec2(0.0), vec2(${FADE}), 1.0 - at);
       gl_FragColor.a *= edge.x * edge.y;`,
     )}`;
@@ -220,13 +272,23 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   scene.add(ground);
   const camera = new THREE.PerspectiveCamera();
 
-  function environmentOf(name: ObjectSetup): THREE.Texture {
-    const held = rooms.get(name);
-    if (held) return held.texture;
-    const room = roomOf(LIGHT_SETUPS[name]);
-    const made = environments.fromScene(room, 0.03);
-    disposeOf(room);
+  // The one asked for last is the last in the map, so the first is the one
+  // longest unused.
+  function environmentOf({ setup, fillColor }: ObjectLight): THREE.Texture {
+    const name = `${setup} ${fillColor}`;
+    let made = rooms.get(name);
+    if (!made) {
+      const room = roomOf(LIGHT_SETUPS[setup], fillColor);
+      made = environments.fromScene(room, 0.03);
+      disposeOf(room);
+    }
+    rooms.delete(name);
     rooms.set(name, made);
+    if (rooms.size > ROOMS) {
+      const [[oldest, unused]] = rooms;
+      unused.dispose();
+      rooms.delete(oldest);
+    }
     return made.texture;
   }
 
@@ -235,10 +297,9 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   // The light is set as seen on the canvas, so it holds still while the
   // object, its camera or its layer turns.
   function light({ light, view, rotation = 0 }: ObjectLook): void {
-    const setup = LIGHT_SETUPS[light.setup];
-    scene.environment = environmentOf(light.setup);
+    scene.environment = environmentOf(light);
     scene.environmentIntensity = light.fill / 100;
-    key.color.set(setup.key);
+    key.color.set(light.keyColor ?? LIGHT_SETUPS[light.setup].key);
     key.intensity = (light.key / 100) * KEY_POWER;
     const [right, up] = [light.right * DEGREES, light.up * DEGREES];
     const from = new THREE.Vector3(Math.sin(right) * Math.cos(up), Math.sin(up), Math.cos(right) * Math.cos(up))
@@ -248,14 +309,14 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
     key.position.copy(from.normalize().multiplyScalar(6));
   }
 
-  function look({ view }: ObjectLook, { holder }: Placed): void {
+  // The lens is in millimeters on a frame 24 mm high.
+  const distanceOf = ({ lens }: ObjectView) => SPARE / Math.sin(Math.atan(12 / lens));
+
+  function look(holder: THREE.Group, { view, half, distance }: Sight): void {
     // It leans first and turns after, so a turn is always about an upright axis.
     holder.rotation.set(0, view.turn * DEGREES, -rollOf(view), "XYZ");
-    // The lens is in millimeters on a frame 24 mm high.
-    const half = Math.atan(12 / view.lens);
-    const distance = SPARE / Math.sin(half);
     const tilt = view.tilt * DEGREES;
-    camera.fov = (2 * half) / DEGREES;
+    camera.fov = (2 * Math.atan(half)) / DEGREES;
     camera.near = distance / 20;
     camera.far = distance + 20;
     camera.position.set(0, Math.sin(tilt) * distance, Math.cos(tilt) * distance);
@@ -264,14 +325,14 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
     camera.lookAt(0, 0, 0);
   }
 
-  // The part of the box `width` by `height` whose top left corner is at `x`,
-  // `y`, drawn in the drawing's lower left corner. The ground goes first and
-  // the object over it: the object stands on it, so none of it is behind.
-  function drawPart(model: Placed, { groundShadow, view }: ObjectLook, side: number, part: Part): void {
-    const { x, y, width, height } = part;
+  // One part of the square, or with `only` one layer of it, drawn in the
+  // drawing's lower left corner. The ground goes first and the object over it:
+  // the object stands on it, so none of it is behind.
+  function drawPart(floor: number, { groundShadow, view }: ObjectLook, part: Part, only?: number): void {
+    const { side, x, y, width, height, across, down } = part;
     camera.setViewOffset(side, side, x, y, width, height);
-    box.value.set(x, side - y - height, side);
-    renderer.setViewport(0, 0, width, height);
+    square.value.set(x / side, (side - y - height) / side, width / across / side, height / down / side);
+    renderer.setViewport(0, 0, across, down);
     renderer.clear();
     const pass = (layer: number, softness: number) => {
       key.shadow.radius = 1 + (softness / 100) * 14;
@@ -281,21 +342,115 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
     };
     if (groundShadow && view.tilt > 0) {
       shade.opacity = groundShadow.amount / 100;
-      ground.position.y = model.floor(rollOf(view)) - 0.002;
+      ground.position.y = floor - 0.002;
       pass(GROUND, groundShadow.softness);
       renderer.clearDepth();
     }
-    pass(OBJECTS, OWN_SOFTNESS);
+    if (only !== GROUND) pass(OBJECTS, OWN_SOFTNESS);
   }
 
-  function ready(model: Placed, wanted: ObjectLook, wide: number): void {
+  function ready(holder: THREE.Group, wanted: ObjectLook, sight: Sight, wide: number): void {
     if (lost) throw new Error("The 3D drawing stopped.");
     // Grown in steps, as each new size is new memory on the graphics card.
     const size = Math.max(wide, Math.min(tile, Math.ceil(wide / 256) * 256));
     if (canvas.width < size) renderer.setSize(size, size, false);
     light(wanted);
-    look(wanted, model);
-    scene.add(model.holder);
+    look(holder, sight);
+    scene.add(holder);
+  }
+
+  function show(target: HTMLCanvasElement, across: number, down: number): void {
+    if (target.width !== across || target.height !== down) [target.width, target.height] = [across, down];
+    const context = target.getContext("2d");
+    if (!context) return;
+    context.globalCompositeOperation = "copy";
+    context.drawImage(canvas, 0, canvas.height - down, across, down, 0, 0, across, down);
+  }
+
+  // `whole`, a part of the square, drawn tile by tile.
+  function pictured(draw: (part: Part) => void, whole: Part): HTMLCanvasElement {
+    const { across, down, width, height } = whole;
+    const picture = document.createElement("canvas");
+    [picture.width, picture.height] = [across, down];
+    const context = picture.getContext("2d");
+    if (!context) throw new Error("The picture is too large to draw.");
+    const [wide, high] = [width / across, height / down];
+    for (let y = 0; y < down; y += tile) {
+      for (let x = 0; x < across; x += tile) {
+        const [w, h] = [Math.min(tile, across - x), Math.min(tile, down - y)];
+        draw({
+          side: whole.side,
+          ...{ x: whole.x + x * wide, y: whole.y + y * high, width: w * wide, height: h * high, across: w, down: h },
+        });
+        context.drawImage(canvas, 0, canvas.height - h, w, h, x, y, w, h);
+      }
+    }
+    return picture;
+  }
+
+  async function pngOf(picture: HTMLCanvasElement): Promise<Blob> {
+    if (lost) throw new Error("The 3D drawing stopped.");
+    const made = await new Promise<Blob | null>((resolve) => picture.toBlob(resolve, "image/png"));
+    picture.width = picture.height = 0;
+    if (!made) throw new Error("The picture couldn't be made.");
+    return made;
+  }
+
+  const sightOf = ({ view }: ObjectLook): Sight => ({ view, half: 12 / view.lens, distance: distanceOf(view) });
+  const boxed = (side: number): Part => ({ side, x: 0, y: 0, width: side, height: side, across: side, down: side });
+
+  const body = createSolidBody();
+  body.holder.traverse((each) => each.layers.set(OBJECTS));
+
+  // A solid in the body, and how it is seen: the camera stands as far off as the
+  // lens has it, and the solid's front keeps the size its flat layer has.
+  function stand(solid: Solid, wanted: SolidLook) {
+    const { reach, front, hull } = body.take(solid, wanted);
+    const distance = distanceOf(wanted.view);
+    const room = Math.max(ROOM, (NEAR_ROOM * distance) / Math.sqrt(distance ** 2 - 1));
+    const [cos, sin] = [Math.cos(rollOf(wanted.view)), Math.sin(rollOf(wanted.view))];
+    return {
+      sight: { view: wanted.view, half: room / (distance - front), distance },
+      floor: Math.min(0, ...hull.map(({ x, y }) => y * cos - x * sin)),
+      half: room * reach,
+      corners: hull.flatMap(({ x, y }) => [-front, front].map((z) => new THREE.Vector3(x, y, z))),
+    };
+  }
+
+  // The part of the square, `half` canvas pixels to a side of its middle, that
+  // lies in the solid's box.
+  function partOf(half: number, { width, height }: SnapshotBox, scale: number): Part {
+    return {
+      side: 2 * half,
+      ...{ x: half - width / 2, y: half - height / 2, width, height },
+      ...{ across: Math.max(1, Math.round(width * scale)), down: Math.max(1, Math.round(height * scale)) },
+    };
+  }
+
+  // How far a solid and its ground shadow reach from the middle of the square,
+  // in shares of its half side.
+  function extentOf(corners: readonly THREE.Vector3[], floor: number, wanted: SolidLook) {
+    camera.clearViewOffset();
+    camera.updateMatrixWorld();
+    body.holder.updateMatrixWorld();
+    const seen = corners.map((corner) => corner.applyMatrix4(body.holder.matrixWorld).project(camera));
+    let across = Math.max(0, ...seen.map(({ x }) => Math.abs(x)));
+    let down = Math.max(0, ...seen.map(({ y }) => Math.abs(y)));
+    if (wanted.groundShadow && wanted.view.tilt > 0) {
+      drawPart(floor, wanted, boxed(PROBE), GROUND);
+      const probe = document.createElement("canvas");
+      const context = probe.getContext("2d", { willReadFrequently: true });
+      show(probe, PROBE, PROBE);
+      const pixels = context?.getImageData(0, 0, PROBE, PROBE).data ?? [];
+      for (let at = 3; at < pixels.length; at += 4) {
+        if (!pixels[at]) continue;
+        const [x, y] = [(at >> 2) % PROBE, Math.floor((at >> 2) / PROBE)];
+        // One pixel more: the probe may have stepped over the shadow's last.
+        across = Math.max(across, (Math.abs(x + 0.5 - PROBE / 2) + 1.5) / (PROBE / 2));
+        down = Math.max(down, (Math.abs(y + 0.5 - PROBE / 2) + 1.5) / (PROBE / 2));
+      }
+    }
+    return { across: Math.min(1, across), down: Math.min(1, down) };
   }
 
   return {
@@ -342,37 +497,45 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
       return model;
     },
     draw(target, model, wanted, side) {
-      const placed = model as Placed;
-      ready(placed, wanted, side);
-      drawPart(placed, wanted, side, { x: 0, y: 0, width: side, height: side });
-      if (target.width !== side) target.width = target.height = side;
-      const context = target.getContext("2d");
-      if (context) {
-        context.globalCompositeOperation = "copy";
-        context.drawImage(canvas, 0, canvas.height - side, side, side, 0, 0, side, side);
-      }
-      placed.holder.removeFromParent();
+      const { holder, floor } = model as Placed;
+      ready(holder, wanted, sightOf(wanted), side);
+      drawPart(floor(rollOf(wanted.view)), wanted, boxed(side));
+      show(target, side, side);
+      holder.removeFromParent();
     },
     async picture(model, wanted, side) {
-      const placed = model as Placed;
-      const whole = document.createElement("canvas");
-      whole.width = whole.height = side;
-      const context = whole.getContext("2d");
-      if (!context) throw new Error("The picture is too large to draw.");
-      ready(placed, wanted, Math.min(side, tile));
-      for (let y = 0; y < side; y += tile) {
-        for (let x = 0; x < side; x += tile) {
-          const [width, height] = [Math.min(tile, side - x), Math.min(tile, side - y)];
-          drawPart(placed, wanted, side, { x, y, width, height });
-          context.drawImage(canvas, 0, canvas.height - height, width, height, x, y, width, height);
-        }
-      }
-      placed.holder.removeFromParent();
-      if (lost) throw new Error("The 3D drawing stopped.");
-      const made = await new Promise<Blob | null>((resolve) => whole.toBlob(resolve, "image/png"));
-      whole.width = whole.height = 0;
-      if (!made) throw new Error("The picture couldn't be made.");
-      return made;
+      const { holder, floor } = model as Placed;
+      ready(holder, wanted, sightOf(wanted), Math.min(side, tile));
+      const drawn = pictured((part) => drawPart(floor(rollOf(wanted.view)), wanted, part), boxed(side));
+      holder.removeFromParent();
+      return pngOf(drawn);
+    },
+    solid(shape) {
+      return createSolid(shape, renderer.capabilities.getMaxAnisotropy());
+    },
+    drawSolid(target, solid, wanted, scale) {
+      const { sight, floor, half } = stand(solid as Solid, wanted);
+      const box = snapshotBox(wanted.flat, { across: half, down: half });
+      const part = partOf(half, box, Math.min(scale, LIVE_SIDE / Math.max(box.width, box.height)));
+      ready(body.holder, wanted, sight, Math.max(part.across, part.down));
+      drawPart(floor, wanted, part);
+      show(target, part.across, part.down);
+      body.holder.removeFromParent();
+      return box;
+    },
+    async pictureSolid(solid, wanted) {
+      const { sight, floor, half, corners } = stand(solid as Solid, wanted);
+      ready(body.holder, wanted, sight, Math.min(PROBE, tile));
+      const extent = extentOf(corners, floor, wanted);
+      // One pixel more, for the soft edge around what is drawn.
+      const box = snapshotBox(wanted.flat, { across: extent.across * half + 1, down: extent.down * half + 1 });
+      const { width, height } = box;
+      const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)), MAX_SIDE / Math.max(width, height));
+      const part = partOf(half, box, scale);
+      ready(body.holder, wanted, sight, Math.min(tile, Math.max(part.across, part.down)));
+      const drawn = pictured((each) => drawPart(floor, wanted, each), part);
+      body.holder.removeFromParent();
+      return { blob: await pngOf(drawn), box };
     },
     rest: () => renderer.setSize(1, 1, false),
     lost: () => lost,
@@ -380,6 +543,7 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
       for (const room of rooms.values()) room.dispose();
       environments.dispose();
       shade.dispose();
+      body.dispose();
       ground.geometry.dispose();
       key.dispose();
       renderer.dispose();

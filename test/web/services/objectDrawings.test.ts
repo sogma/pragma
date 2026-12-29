@@ -6,12 +6,15 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasLayerModel } from "../../../src/protocol/api.ts";
 import { DEFAULT_LIGHT, DEFAULT_VIEW } from "../../../src/protocol/canvasObject.ts";
-import type { ObjectStage } from "../../../web/lib/objectStage.ts";
+import type { ObjectStage, SolidLook } from "../../../web/lib/objectStage.ts";
+import { TooDetailed } from "../../../web/lib/solidLimits.ts";
 import {
   createObjectDrawings,
+  type FormedLook,
   ModelClosed,
   NO_3D,
   type ObjectDrawingsDeps,
+  type SolidSource,
 } from "../../../web/services/objectDrawings.ts";
 
 const LOOK = { view: DEFAULT_VIEW, light: DEFAULT_LIGHT };
@@ -31,6 +34,11 @@ function setup(over: Partial<ObjectDrawingsDeps> = {}) {
       load: vi.fn(async (_bytes, name) => ({ dispose: () => void disposed.push(name) }) as never),
       draw: vi.fn(),
       picture: vi.fn(async () => new Blob(["png"])),
+      solid: vi.fn(({ width }) => ({ dispose: () => void disposed.push(`solid ${width}`) })),
+      drawSolid: vi.fn((_target, _solid, { flat }: SolidLook) => ({ left: -5, top: -5, ...grown(flat) })),
+      pictureSolid: vi.fn(async (_solid, { flat }: SolidLook) => ({
+        ...{ blob: new Blob(["png"]), box: { left: -5, top: -5, ...grown(flat) } },
+      })),
       rest: vi.fn(),
       lost: () => held.lost,
       dispose: vi.fn(),
@@ -46,6 +54,16 @@ function setup(over: Partial<ObjectDrawingsDeps> = {}) {
 }
 
 const canvas = () => document.createElement("canvas");
+const grown = ({ width, height }: SolidLook["flat"]) => ({ width: width + 10, height: height + 10 });
+const FORM: FormedLook = { ...LOOK, depth: 80, bevel: 6, edge: "round", shine: 40, color: "#f6e3c2" };
+// The word `text` in letters this large, three times as wide as they are high.
+const word = (text: string, letters = 100): SolidSource & { read: ReturnType<typeof vi.fn> } => ({
+  ...{ key: `${text} ${letters}`, like: text, name: "Title", flat: { letters } },
+  read: vi.fn(async () => {
+    const flat = { width: letters * 3, height: letters };
+    return { shape: { loops: [], width: flat.width, height: flat.height }, flat };
+  }),
+});
 
 beforeEach(() => {
   URL.createObjectURL = () => "blob:picture";
@@ -140,9 +158,81 @@ describe("a picture", () => {
   it("comes decoded, and lets go of its address when it can't be", async () => {
     const { drawings, decode } = setup();
     await drawings.open(modelOf("chair"));
-    expect(await drawings.picture(modelOf("chair"), LOOK, 100)).toMatchObject({ url: "blob:picture", side: 100 });
+    expect(await drawings.picture(modelOf("chair"), LOOK, 100)).toMatchObject({
+      ...{ url: "blob:picture", width: 100, height: 100 },
+    });
     decode.mockRejectedValueOnce(new Error("bad"));
     await expect(drawings.picture(modelOf("chair"), LOOK, 100)).rejects.toThrow("bad");
     expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:picture");
+  });
+});
+
+describe("a solid", () => {
+  it("is read once, however many ask, and is drawn from then on", async () => {
+    const { drawings, stages } = setup();
+    const title = word("HARBOR");
+    expect(drawings.drawSolid(canvas(), title, FORM, 1)).toBeUndefined();
+    await Promise.all([drawings.openSolid(title), drawings.openSolid(title)]);
+    await drawings.openSolid(title);
+    expect(title.read).toHaveBeenCalledTimes(1);
+    expect(drawings.drawSolid(canvas(), title, FORM, 0.5)).toEqual({
+      ...{ box: { left: -5, top: -5, width: 310, height: 110 }, exact: true },
+    });
+    expect(vi.mocked(stages[0].stage.drawSolid).mock.lastCall?.slice(2)).toEqual([
+      { ...FORM, flat: { width: 300, height: 100 } },
+      0.5,
+    ]);
+  });
+
+  it("stands in for the same words in another size, at that size, till those are read", async () => {
+    const { drawings } = setup();
+    await drawings.openSolid(word("HARBOR"));
+    expect(drawings.drawSolid(canvas(), word("HARBOR", 200), FORM, 1)).toEqual({
+      ...{ box: { left: -5, top: -5, width: 610, height: 210 }, exact: false },
+    });
+    expect(drawings.drawSolid(canvas(), word("PIER"), FORM, 1)).toBeUndefined();
+    // No picture is ever kept of a stand-in.
+    await expect(drawings.pictureSolid(word("HARBOR", 200), FORM)).rejects.toThrow(ModelClosed);
+  });
+
+  it("comes as a picture with its box", async () => {
+    const { drawings } = setup();
+    await drawings.openSolid(word("HARBOR"));
+    const { picture, box } = await drawings.pictureSolid(word("HARBOR"), FORM);
+    expect(box).toEqual({ left: -5, top: -5, width: 310, height: 110 });
+    expect(picture).toMatchObject({ url: "blob:picture", width: 310, height: 110 });
+  });
+
+  it("closes the one unused longest once too many are open", async () => {
+    const { drawings, disposed } = setup({ maxSolids: 2 });
+    await drawings.openSolid(word("A", 100));
+    await drawings.openSolid(word("B", 200));
+    drawings.drawSolid(canvas(), word("A", 100), FORM, 1);
+    await drawings.openSolid(word("C", 300));
+    expect(disposed).toEqual(["solid 600"]);
+  });
+
+  it("names its layer when it can't be read, or has too much in it", async () => {
+    const { drawings, stages } = setup();
+    const lost = word("HARBOR");
+    lost.read.mockRejectedValueOnce(new Error("offline"));
+    await expect(drawings.openSolid(lost)).rejects.toThrow("“Title” couldn't be read.");
+    vi.mocked(stages[0].stage.solid).mockImplementationOnce(() => {
+      throw new TooDetailed();
+    });
+    await expect(drawings.openSolid(lost)).rejects.toThrow("“Title” has too much detail to draw in 3D.");
+    await drawings.openSolid(lost);
+    expect(lost.read).toHaveBeenCalledTimes(3);
+  });
+
+  it("is read anew on the next stage once the browser took the last one away", async () => {
+    const { drawings, stages } = setup();
+    const title = word("HARBOR");
+    await drawings.openSolid(title);
+    stages[0].lost = true;
+    expect(drawings.drawSolid(canvas(), title, FORM, 1)).toBeUndefined();
+    await drawings.openSolid(title);
+    expect(title.read).toHaveBeenCalledTimes(2);
+    expect(drawings.drawSolid(canvas(), title, FORM, 1)?.exact).toBe(true);
   });
 });

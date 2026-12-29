@@ -9,6 +9,7 @@
 //
 // A layer is known by its id. One without an id of its own (none, or one
 // another layer repeats) is known by its kind and name, in order.
+import { extrusionOf } from "./canvasExtrusion.ts";
 import type { CanvasFile, CanvasGroup, CanvasLayer } from "./canvasFile.ts";
 import { movedMask } from "./canvasMask.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
@@ -107,18 +108,25 @@ const PLACE = ["x", "y"];
 const SIZE = ["width", "height"];
 const SNAPSHOT = ["snapshot", "mark"];
 const OBJECT = ["model", "view", "light", "groundShadow", ...SIZE, "rotation", ...SNAPSHOT];
+const SCALING = [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"];
+const FONT = ["font", "fontFamily"];
+const TYPE = ["text", ...FONT, "size", "lineHeight", "tracking", "width", "color", "align"];
 // Values that mean something only together, merged as one.
 const COUPLED: Record<string, readonly (readonly string[])[]> = {
-  image: [PLACE, [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"]],
-  text: [PLACE, ["font", "fontFamily"]],
-  // A snapshot beside settings it wasn't drawn from would show another object.
+  image: [PLACE, SCALING],
+  text: [PLACE, FONT],
+  // A snapshot beside settings it wasn't drawn from would show another object,
+  // other words or another image.
   object: [PLACE, OBJECT],
+  solidImage: [PLACE, ["extrusion", "src", "rotation", ...SCALING]],
+  solidText: [PLACE, ["extrusion", "rotation", ...TYPE]],
   shape: [PLACE, SIZE, ["shape", ...new Set(Object.values(SHAPE_SETTINGS).flat())]],
   // A line's ends or a path's points. Moving one moves the box around them
   // all, so half of each edit would put them where neither had them.
   drawn: [[...PLACE, ...SIZE, "shape", "direction", "path"]],
 };
 const isDrawn = (layer: CanvasLayer) => layer.kind === "shape" && (layer.shape === "line" || layer.shape === "path");
+const solidKind = (layer: CanvasLayer) => (layer.kind === "text" ? "solidText" : "solidImage");
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
@@ -127,7 +135,7 @@ const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
 // adjustment's look is one value: another look has other keys.
 function units(layers: readonly CanvasLayer[]): string[][] {
   const keys = keysOf(layers).filter((key) => !OWN_KEYS.has(key));
-  const kind = layers.some(isDrawn) ? "drawn" : kindOf(layers[0]);
+  const kind = layers.some(isDrawn) ? "drawn" : layers.some(extrusionOf) ? solidKind(layers[0]) : kindOf(layers[0]);
   const coupled = kind === "adjustment" ? [keys.filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
   const alone = keys.filter((key) => !coupled.some((unit) => unit.includes(key)));
   return [...coupled.map((unit) => [...unit]), ...alone.map((key) => [key])];
@@ -222,10 +230,20 @@ function lockHolders(layers: readonly CanvasLayer[]): Map<CanvasLayer, CanvasLay
   return holders;
 }
 
+// Whether a field changed only as a snapshot does that follows its model, its
+// image or the canvas's light.
+function isRedrawn(was: CanvasLayer, now: CanvasLayer, key: string): boolean {
+  if (was.kind === "object") return SNAPSHOT.includes(key);
+  const [before, after] = [extrusionOf(was), extrusionOf(now)];
+  if (key !== "extrusion" || !before || !after) return false;
+  const { snapshot, mark, box } = after;
+  return same({ ...before, snapshot, mark, box }, after);
+}
+
 /** The locked layers and groups of `was` that `now` doesn't leave as they
  * were, its lock, its group and whether it shows included. Other layers may
  * be added, or moved past a locked one, but none into a locked group. A
- * locked object's snapshot may change, as it follows its model and the
+ * locked layer's snapshot may change, as it follows what it shows and the
  * canvas's light. */
 export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLayer[]): CanvasLayer[] {
   const holders = lockHolders(was);
@@ -245,7 +263,7 @@ export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLay
     const at = after ? (order.get(after) ?? 0) : 0;
     const stays =
       after !== undefined &&
-      changedKeys(layer, after).every((key) => layer.kind === "object" && SNAPSHOT.includes(key)) &&
+      changedKeys(layer, after).every((key) => isRedrawn(layer, after, key)) &&
       (home === undefined || nowOf.has(home)) &&
       nowParents.get(after) === (home && nowOf.get(home)) &&
       hides(layer, wasParents) === hides(after, nowParents) &&
@@ -262,8 +280,9 @@ export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLay
   return [...broken];
 }
 
-/** A change to a 3D object that takes a host that draws 3D: one that is new,
- * one its snapshot no longer shows, or one that is no object any more. */
+/** A change to a layer in 3D that takes a host that draws 3D: an object or an
+ * extrusion that is new, one its snapshot may no longer show, or an object
+ * that is none any more. */
 export interface ObjectToDraw {
   layer: CanvasLayer;
   how: "added" | "changed" | "converted";
@@ -273,12 +292,29 @@ export function objectsToDraw(was: readonly CanvasLayer[], now: readonly CanvasL
   const wasOf = inverse(matchLayers(was, now));
   const objects = new Set(everyLayer(was).flatMap(({ kind, id }) => (kind === "object" && id ? [id] : [])));
   return everyLayer(now).flatMap((layer): ObjectToDraw[] => {
-    if (layer.kind !== "object")
-      return layer.id !== undefined && objects.has(layer.id) ? [{ layer, how: "converted" }] : [];
+    if (layer.kind !== "object" && layer.id !== undefined && objects.has(layer.id))
+      return [{ layer, how: "converted" }];
     const before = wasOf.get(layer);
-    if (!before) return [{ layer, how: "added" }];
-    return changedKeys(before, layer).some((key) => OBJECT.includes(key)) ? [{ layer, how: "changed" }] : [];
+    const how = layer.kind === "object" ? objectChange(before, layer) : extrusionChange(before, layer);
+    return how ? [{ layer, how }] : [];
   });
+}
+
+function objectChange(was: CanvasLayer | undefined, now: CanvasLayer): ObjectToDraw["how"] | undefined {
+  if (!was) return "added";
+  return changedKeys(was, now).some((key) => OBJECT.includes(key)) ? "changed" : undefined;
+}
+
+// One switched off draws its layer flat, so what that layer shows may change.
+// Switched on, it needs a snapshot that shows what the layer has become.
+function extrusionChange(was: CanvasLayer | undefined, now: CanvasLayer): ObjectToDraw["how"] | undefined {
+  const [before, after] = [was && extrusionOf(was), extrusionOf(now)];
+  if (!after) return undefined;
+  if (!was || !before) return "added";
+  if (!same({ ...before, hidden: after.hidden }, after)) return "changed";
+  if (after.hidden) return undefined;
+  const [, solid] = COUPLED[solidKind(now)];
+  return before.hidden || changedKeys(was, now).some((key) => solid.includes(key)) ? "changed" : undefined;
 }
 
 // ---- An infinite canvas's frame ----

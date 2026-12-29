@@ -35,6 +35,7 @@ import {
 } from "../protocol/canvasCompile.ts";
 import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
 import { type CanvasExportSettings, canvasExportProblem } from "../protocol/canvasExports.ts";
+import { pictureSrc } from "../protocol/canvasExtrusion.ts";
 import {
   type CanvasLayer,
   type CanvasPictureLayer,
@@ -45,7 +46,7 @@ import {
   parseCanvasFile,
 } from "../protocol/canvasFile.ts";
 import type { LayerMask } from "../protocol/canvasMask.ts";
-import { MAX_MODEL_BYTES, pictureSrc } from "../protocol/canvasObject.ts";
+import { MAX_MODEL_BYTES } from "../protocol/canvasObject.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
@@ -58,6 +59,7 @@ import {
   imageMediaTypeForPath,
   isLutFile,
   isModelFile,
+  rasterImageMediaTypeForPath,
 } from "../protocol/types.ts";
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
@@ -160,7 +162,7 @@ export interface FoundText {
 
 export interface FoundCanvas extends PreparedCanvas {
   canvas: ParsedCanvas;
-  /** Every image and object layer, in groups too, top first. */
+  /** Every layer that draws a picture file, in groups too, top first. */
   layers: FoundLayer[];
   /** Every text layer, in groups too, top first. */
   texts: FoundText[];
@@ -311,12 +313,15 @@ export function findLayerImages(
 }
 
 /** A live layer can name another canvas's asset or an unverified folder.
- * Only the saved owner can establish which images belong to this canvas. */
+ * Only the saved owner can establish which images belong to this canvas.
+ * The images and the fonts among `extruded` come with a digest, and an image
+ * with its size; reading every file for them would hold a canvas of large
+ * images up. */
 export async function layerFiles(
   spaceRoot: string,
   canvas: ResolvedRootedPath,
   paths: readonly string[],
-  content?: string,
+  { content, extruded = [] }: { content?: string; extruded?: readonly string[] } = {},
 ): Promise<CanvasImagesResponse> {
   const canvasPath = formatRootedPath(canvas.rooted);
   const images = findLayerImages(spaceRoot, canvasPath, paths);
@@ -336,15 +341,25 @@ export async function layerFiles(
     const model = await findModel(spaceRoot, src, canvasPath);
     if (model) models[src] = model;
   }
+  const digests: Record<string, Pick<CanvasLayerImage, "digest" | "size">> = {};
+  for (const src of new Set(extruded)) {
+    const image = images[src];
+    const file = image ?? fonts[src];
+    const digest = file && (await contentDigest(file.filePath, file.version).catch(() => undefined));
+    const size = image && !image.size && (await imageSize(image.filePath, image.version).catch(() => undefined));
+    digests[src] = { ...(digest ? { digest } : {}), ...(size ? { size } : {}) };
+  }
   return {
     images: Object.fromEntries(
       Object.entries(images).map(([src, image]) => {
-        const details = layerImage(image);
+        const details = { ...layerImage(image), ...digests[src] };
         if (owned.has(image.path)) details.owned = true;
         return [src, details];
       }),
     ),
-    fonts: Object.fromEntries(Object.entries(fonts).map(([font, file]) => [font, layerFont(file)])),
+    fonts: Object.fromEntries(
+      Object.entries(fonts).map(([font, file]) => [font, { ...layerFont(file), ...digests[font] }]),
+    ),
     luts,
     models,
   };
@@ -438,19 +453,32 @@ function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut |
   }
 }
 
-// Each model's digest, kept while its file's version stays: a canvas asks for
-// them again at every change to the space.
-const modelDigests = new Map<string, { version: string; digest: Promise<string> }>();
-
-function modelDigest(filePath: string, version: string): Promise<string> {
-  const held = modelDigests.get(filePath);
-  if (held?.version === version) return held.digest;
-  const hash = createHash("sha256");
-  const digest = pipeline(contentFiles.stream(filePath), hash).then(() => hash.digest("hex").slice(0, 32));
-  modelDigests.set(filePath, { version, digest });
-  digest.catch(() => modelDigests.delete(filePath));
-  return digest;
+// What a whole file has to be read for, kept while its version stays: a canvas
+// asks for it again at every change to the space.
+function keptByVersion<T>(read: (filePath: string) => Promise<T>) {
+  const kept = new Map<string, { version: string; value: Promise<T> }>();
+  return (filePath: string, version: string): Promise<T> => {
+    const held = kept.get(filePath);
+    if (held?.version === version) return held.value;
+    const entry = { version, value: read(filePath) };
+    kept.set(filePath, entry);
+    entry.value.catch(() => {
+      if (kept.get(filePath) === entry) kept.delete(filePath);
+    });
+    return entry.value;
+  };
 }
+
+const contentDigest = keptByVersion(async (filePath) => {
+  const hash = createHash("sha256");
+  await pipeline(contentFiles.stream(filePath), hash);
+  return hash.digest("hex").slice(0, 32);
+});
+
+const imageSize = keptByVersion(async (filePath) => {
+  const mediaType = rasterImageMediaTypeForPath(filePath);
+  return mediaType && shownSize({ mediaType, data: await contentFiles.readBytes(filePath) });
+});
 
 async function findModel(spaceRoot: string, src: string, canvasPath: string): Promise<CanvasLayerModel | undefined> {
   const target = layerAddress(src, canvasPath)?.target;
@@ -460,7 +488,7 @@ async function findModel(spaceRoot: string, src: string, canvasPath: string): Pr
     const stats = isModelFile(filePath) ? contentFiles.lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
     if (!stats?.isFile()) return undefined;
     const found = { path: formatRootedPath(rooted), version: fileVersion(stats), bytes: stats.size };
-    return stats.size > MAX_MODEL_BYTES ? found : { ...found, digest: await modelDigest(filePath, found.version) };
+    return stats.size > MAX_MODEL_BYTES ? found : { ...found, digest: await contentDigest(filePath, found.version) };
   } catch {
     return undefined;
   }

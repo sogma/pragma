@@ -1,5 +1,9 @@
-/* A 3D object's glyph, a cone, since the cube is a LUT's. Kept as icons.css
+/* A 3D object's glyph, a cone, since the cube is a LUT's, that of a flat layer
+   given depth, and an edge in section as each bevel cuts it. Kept as icons.css
    keeps every other. */
 :root {
   --icon-object: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.8 18.3 12.9 3.1a1 1 0 0 0-1.8 0L3.2 18.3'/%3E%3Cellipse cx='12' cy='18.7' rx='8.9' ry='2.8'/%3E%3C/svg%3E");
+  --icon-extrusion: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9.5' cy='14.5' r='6.75'/%3E%3Cpath d='M4.73 9.73l5-5a6.75 6.75 0 0 1 9.54 9.54l-5 5'/%3E%3C/svg%3E");
+  --icon-bevel-round: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 4.5H8A12 12 0 0 1 20 16.5V20.5H3.5z' fill='black' fill-opacity='0.3' stroke='none'/%3E%3Cpath d='M3.5 4.5H8A12 12 0 0 1 20 16.5V20.5'/%3E%3C/svg%3E");
+  --icon-bevel-flat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 4.5H8L20 16.5V20.5H3.5z' fill='black' fill-opacity='0.3' stroke='none'/%3E%3Cpath d='M3.5 4.5H8L20 16.5V20.5'/%3E%3C/svg%3E");
 }

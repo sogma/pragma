@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasGroup, CanvasLayer, CanvasObjectLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
-import { brokenLocks, type CanvasContent, compareCanvases, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
+import {
+  brokenLocks,
+  type CanvasContent,
+  compareCanvases,
+  mergeCanvasChange,
+  objectsToDraw,
+} from "../../src/protocol/canvasMerge.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 
 const text = (id: string | undefined, name: string, extra: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
   kind: "text",
@@ -118,6 +125,54 @@ describe("an object in a merged change", () => {
     expect(holds({ view: { turn: 9, tilt: 0, lens: 50 } })).toBe(false);
     const inside = (snapshot: string) => [group("g", "Set", [{ ...chair, snapshot }], { locked: true })];
     expect(brokenLocks(inside("one.png"), inside("two.png"))).toEqual([]);
+  });
+});
+
+describe("a layer given depth in a merged change", () => {
+  const solid = text("t", "Title", { extrusion: EXTRUSION });
+  const box = image("b", "Birds", { extrusion: EXTRUSION });
+  const redrawn = { snapshot: "two.png", mark: "2", box: { left: 0, top: 0, width: 9, height: 9 } };
+  const land = <Layer extends CanvasLayer>(layer: Layer, theirs: Partial<Layer>, live: Partial<Layer>) =>
+    mergeCanvasChange(canvas([layer]), canvas([{ ...layer, ...theirs }]), canvas([{ ...layer, ...live }])).canvas
+      .layers[0];
+
+  it("keeps its picture beside the words, the type or the image it was drawn from", () => {
+    const retyped = { text: "Dusk", extrusion: { ...EXTRUSION, ...redrawn } };
+    expect(land(solid, { x: 40, opacity: 0.5 }, retyped)).toEqual({ ...solid, ...retyped, x: 40, opacity: 0.5 });
+    for (const change of [{ color: "#ffffff" }, { size: 60 }, { rotation: 30 }, { width: 200 }])
+      expect(land(solid, change, retyped)).toEqual({ ...solid, ...retyped });
+    const swapped = { src: "Gulls.png", extrusion: { ...EXTRUSION, ...redrawn } };
+    for (const change of [{ width: 9, height: 9 }, { rotation: 30 }, { extrusion: undefined }])
+      expect(land(box, change, swapped)).toEqual({ ...box, ...swapped });
+    // Made 3D since the read: other words would leave it out of date.
+    expect(land(title, { text: "Dusk", y: 7 }, { extrusion: EXTRUSION })).toEqual({ ...solid, y: 7 });
+  });
+
+  it("follows a new light while locked, its settings held", () => {
+    const locked = { ...solid, locked: true };
+    const holds = (change: Partial<CanvasTextLayer>) => brokenLocks([locked], [{ ...locked, ...change }]).length === 0;
+    expect(holds({ extrusion: { ...EXTRUSION, ...redrawn } })).toBe(true);
+    for (const change of [{ depth: 61 }, { hidden: true }, { view: { turn: 0, tilt: 0, lens: 50 } }])
+      expect(holds({ extrusion: { ...EXTRUSION, ...redrawn, ...change } })).toBe(false);
+    expect(holds({ extrusion: undefined })).toBe(false);
+    expect(brokenLocks([{ ...title, locked: true }], [locked])).toHaveLength(1);
+  });
+
+  it("takes a host that draws 3D for what its picture shows, and for nothing else", () => {
+    const off = { ...EXTRUSION, hidden: true };
+    const asks = (was: CanvasLayer[], now: CanvasLayer[]) => objectsToDraw(was, now).map(({ how }) => how);
+    expect(asks([], [solid])).toEqual(["added"]);
+    expect(asks([title, birds], [solid, box])).toEqual(["added", "added"]);
+    for (const change of [{ text: "Dusk" }, { color: "#ffffff" }, { extrusion: { ...EXTRUSION, depth: 9 } }])
+      expect(asks([solid], [{ ...solid, ...change }])).toEqual(["changed"]);
+    expect(asks([box], [{ ...box, src: "Gulls.png" } as CanvasLayer])).toEqual(["changed"]);
+    for (const change of [{ x: 5 }, { opacity: 0.5 }, { hidden: true }, { extrusion: undefined }, { extrusion: off }])
+      expect(asks([solid], [{ ...solid, ...change }])).toEqual([]);
+    // Off, it draws flat, whatever the words. On again, its picture may show others.
+    const flat = { ...solid, extrusion: off };
+    expect(asks([flat], [{ ...flat, text: "Dusk" }])).toEqual([]);
+    expect(asks([flat], [solid])).toEqual(["changed"]);
+    expect(asks([solid, chair], [chair])).toEqual([]);
   });
 });
 

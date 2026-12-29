@@ -20,6 +20,7 @@ import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeLayerSolids } from "../../../support/layerSolids.ts";
 import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
 import { FILL_MODELS, fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -118,6 +119,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     pickImage: vi.fn(),
     pickModel: vi.fn(),
     drawings: fakeObjectDrawings(),
+    solids: fakeLayerSolids(),
     expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill,

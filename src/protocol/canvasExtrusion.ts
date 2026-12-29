@@ -1,0 +1,245 @@
+// What gives a canvas's text or image depth, as its attributes hold it
+// (docs/protocol.md's "Canvas layers"), and the mark that says what its
+// snapshot was drawn from.
+import type {
+  CanvasImageLayer,
+  CanvasLayer,
+  CanvasObjectLayer,
+  CanvasPictureLayer,
+  CanvasTextLayer,
+} from "./canvasFile.ts";
+import {
+  colorWords,
+  type GroundShadow,
+  groundShadowValue,
+  lightInUse,
+  lightValue,
+  markOf,
+  type ObjectLight,
+  type ObjectView,
+  type OwnLight,
+  readColors,
+  shownGroundShadow,
+  switchedOff,
+  viewValue,
+  wordsOf,
+} from "./canvasObject.ts";
+
+/** How an edge is cut: `round` as a quarter circle, `flat` as a slope of 45
+ * degrees. */
+export const EXTRUSION_EDGES = ["round", "flat"] as const;
+export type ExtrusionEdge = (typeof EXTRUSION_EDGES)[number];
+
+/** In whole pixels but for the shine, in whole percent. */
+export const EXTRUSION_LIMITS = {
+  depth: { min: 1, max: 400 },
+  bevel: { min: 0, max: 40 },
+  shine: { min: 0, max: 100 },
+} as const;
+
+/** Where a snapshot lies, in whole pixels from the top left corner its layer
+ * has when it is flat. Both have one middle, so a layer that is turned turns
+ * its snapshot about the same point. */
+export interface SnapshotBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** A solid made of what its layer draws, half its `depth` before the flat
+ * layer and half behind. Every drawing shows the snapshot of it, a PNG the
+ * canvas owns, in the layer's place; only a host that draws 3D makes one. */
+export interface LayerExtrusion {
+  depth: number;
+  /** How wide its edges are cut, front and back. */
+  bevel: number;
+  edge: ExtrusionEdge;
+  shine: number;
+  /** The `#rrggbb` its sides have. Absent, they match the front. */
+  depthColor?: string;
+  /** The `#rrggbb` its bevel has, front and back. Absent, it shows the front's
+   * colors, or on the back the sides' own. */
+  bevelColor?: string;
+  view: ObjectView;
+  /** Used in place of the canvas's light, unless switched off. */
+  light?: OwnLight;
+  groundShadow?: GroundShadow;
+  /** The snapshot's path as the file writes it, read from the canvas's folder. */
+  snapshot: string;
+  /** What the snapshot was drawn from, as an object's says it. */
+  mark?: string;
+  box: SnapshotBox;
+  /** Switched off: its layer draws flat, its values kept. */
+  hidden?: boolean;
+}
+
+/** The kinds of layer that take depth. */
+export type SolidLayer = CanvasTextLayer | CanvasImageLayer;
+export type ExtrudedLayer = SolidLayer & { extrusion: LayerExtrusion };
+
+/** A layer drawn as a snapshot of it in 3D: an object, or a text or an image
+ * given depth. */
+export type SnapshotLayer = CanvasObjectLayer | ExtrudedLayer;
+
+const WHOLE = /^\d+$/;
+const INTEGER = /^-?\d+$/;
+
+type Written = Pick<LayerExtrusion, "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor" | "hidden">;
+
+/** `depth bevel edge shine`, then the sides' color and the bevel's, `none` for
+ * one without, then `hidden` for one switched off. A value out of range is
+ * refused. */
+export function parseExtrusion(text: string): Written | undefined {
+  const { words, off } = switchedOff(wordsOf(text));
+  const [depth, bevel, edge, shine, ...colors] = words;
+  if (!(EXTRUSION_EDGES as readonly string[]).includes(edge)) return undefined;
+  const own = readColors(colors);
+  if (!own) return undefined;
+  const [depthColor, bevelColor] = own;
+  const numbers = { depth: Number(depth), bevel: Number(bevel), shine: Number(shine) };
+  for (const key of ["depth", "bevel", "shine"] as const) {
+    const { min, max } = EXTRUSION_LIMITS[key];
+    if (!WHOLE.test({ depth, bevel, shine }[key]) || numbers[key] < min || numbers[key] > max) return undefined;
+  }
+  return {
+    ...numbers,
+    edge: edge as ExtrusionEdge,
+    ...(depthColor && { depthColor }),
+    ...(bevelColor && { bevelColor }),
+    ...off,
+  };
+}
+
+export function extrusionValue({ depth, bevel, edge, shine, depthColor, bevelColor, hidden }: Written): string {
+  return [depth, bevel, edge, shine, ...colorWords(depthColor, bevelColor), ...(hidden ? ["hidden"] : [])].join(" ");
+}
+
+/** `left top width height`. */
+export function parseSnapshotBox(text: string): SnapshotBox | undefined {
+  const words = wordsOf(text);
+  if (words.length !== 4 || !words.every((word) => INTEGER.test(word))) return undefined;
+  // Adding 0 reads "-0" as the 0 it is.
+  const [left, top, width, height] = words.map((word) => Number(word) + 0);
+  return width > 0 && height > 0 ? { left, top, width, height } : undefined;
+}
+
+export function snapshotBoxValue({ left, top, width, height }: SnapshotBox): string {
+  return [left, top, width, height].join(" ");
+}
+
+/** The box of a snapshot that reaches `across` and `down` from the middle of a
+ * flat layer of this size: grown to whole pixels, its middle kept. */
+export function snapshotBox(
+  flat: { width: number; height: number },
+  { across, down }: { across: number; down: number },
+): SnapshotBox {
+  // A side as odd or even as the flat layer's leaves both middles in one place.
+  const side = (length: number, reach: number) => {
+    const whole = Math.max(1, Math.round(length));
+    const wide = Math.max(1, Math.ceil(2 * reach - 1e-6));
+    const size = wide + ((wide + whole) % 2);
+    return { size, from: (whole - size) / 2 };
+  };
+  const [x, y] = [side(flat.width, across), side(flat.height, down)];
+  return { left: x.from, top: y.from, width: x.size, height: y.size };
+}
+
+/** Whether a layer is of a kind that takes depth. */
+export function takesExtrusion(layer: CanvasLayer): layer is SolidLayer {
+  return layer.kind === undefined || layer.kind === "image" || layer.kind === "text";
+}
+
+/** The extrusion a layer holds, switched on or off. */
+export function extrusionOf(layer: CanvasLayer): LayerExtrusion | undefined {
+  return takesExtrusion(layer) ? layer.extrusion : undefined;
+}
+
+/** The extrusion a layer is drawn with: none for one switched off. */
+export function shownExtrusion(layer: CanvasLayer): LayerExtrusion | undefined {
+  const extrusion = extrusionOf(layer);
+  return extrusion?.hidden ? undefined : extrusion;
+}
+
+export function drawsSnapshot(layer: CanvasLayer): layer is SnapshotLayer {
+  return layer.kind === "object" || shownExtrusion(layer) !== undefined;
+}
+
+/** What holds a layer's snapshot and the mark that goes with it: an object, or
+ * an extrusion, one switched off too. */
+export function snapshotOf(layer: CanvasLayer): Pick<LayerExtrusion, "snapshot" | "mark"> | undefined {
+  return layer.kind === "object" ? layer : extrusionOf(layer);
+}
+
+/** The size of the flat layer a snapshot in this box is of. */
+export function flatSize({ left, top, width, height }: SnapshotBox): { width: number; height: number } {
+  return { width: width + 2 * left, height: height + 2 * top };
+}
+
+/** The paths of the files these layers' extrusions are drawn from, as the
+ * canvas's file writes them: an image's own, and the font a text names. */
+export function extrudedPaths(layers: readonly CanvasLayer[]): string[] {
+  return layers.flatMap((layer) => {
+    if (layer.kind === "group") return extrudedPaths(layer.layers);
+    if (!takesExtrusion(layer) || !layer.extrusion) return [];
+    return (layer.kind === "text" ? layer.font : layer.src) ?? [];
+  });
+}
+
+/** Whether the canvas's light can fall on a layer: an object, or one that
+ * holds an extrusion, switched off or not. */
+export function takesLight(layer: CanvasLayer): boolean {
+  return layer.kind === "object" || extrusionOf(layer) !== undefined;
+}
+
+/** Whether a layer is drawn from a picture file: an image, an object, or a
+ * text or an image given depth. */
+export function drawsPicture(layer: CanvasLayer): layer is CanvasPictureLayer {
+  return layer.kind === "text"
+    ? shownExtrusion(layer) !== undefined
+    : layer.kind === undefined || layer.kind === "image" || layer.kind === "object";
+}
+
+/** The path of the picture a layer draws, as the file writes it. */
+export function pictureSrc(layer: CanvasPictureLayer): string {
+  if (layer.kind === "object") return layer.snapshot;
+  if (layer.kind === "text") return layer.extrusion.snapshot;
+  return shownExtrusion(layer)?.snapshot ?? layer.src;
+}
+
+/** What a snapshot was drawn from: its layer as it is flat, how it is made
+ * solid and how it is lit on a canvas lit by `global`. `flat` is the size an
+ * image is drawn at. `contents` is a digest of the image's file, or names what
+ * a text is set in: a digest of its font's file, or an installed family. */
+export function extrusionMark(
+  layer: ExtrudedLayer,
+  flat: { width: number; height: number } | undefined,
+  global: ObjectLight | undefined,
+  contents: string,
+): string {
+  const { extrusion } = layer;
+  const shadow = shownGroundShadow(extrusion);
+  const { width = 0, height = 0 } = flat ?? {};
+  const drawn =
+    layer.kind === "text"
+      ? [
+          JSON.stringify(layer.text),
+          layer.size,
+          layer.lineHeight,
+          layer.tracking ?? 0,
+          layer.width ?? "",
+          layer.color,
+          layer.align,
+        ]
+      : [width, height];
+  return markOf([
+    layer.kind ?? "image",
+    contents,
+    ...drawn,
+    extrusionValue({ ...extrusion, hidden: undefined }),
+    viewValue(extrusion.view),
+    lightValue(lightInUse(extrusion, global)),
+    shadow ? groundShadowValue(shadow) : "none",
+    layer.rotation ?? 0,
+  ]);
+}

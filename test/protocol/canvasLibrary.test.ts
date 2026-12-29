@@ -13,6 +13,7 @@ import {
   renderCanvas,
   UndrawableCanvas,
 } from "../../src/protocol/canvasLibrary.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 
 const path = "cards/poster.canvas.html";
 const image: CanvasImageLayer = {
@@ -134,6 +135,46 @@ describe("a host preparing a canvas", () => {
     expect(canvasSources(prepareCanvas(source, path)).images.map(({ layer }) => pictureSrc(layer))).toEqual([
       "old.png",
       "back.png",
+    ]);
+  });
+
+  it("draws a layer in 3D from its snapshot alone, at the snapshot's box, and lets no run change it", async () => {
+    const title: CanvasLayer = {
+      ...{ kind: "text", id: "title", name: "Title", opacity: 1, text: "Dawn", x: 10, y: 20, align: "left" },
+      ...{ size: 48, lineHeight: 1.2, color: "#000000", rotation: 30, extrusion: EXTRUSION },
+    };
+    const photograph = { ...image, replacementFit: "fit" as const, extrusion: EXTRUSION };
+    const source = canvas(title, photograph);
+    const run = prepareCanvas(source, path);
+    const reads = canvasSources(run);
+    expect(reads.texts).toEqual([]);
+    expect(reads.images.map(({ layer }) => pictureSrc(layer))).toEqual([EXTRUSION.snapshot, EXTRUSION.snapshot]);
+    const host = assets();
+    host.image.mockResolvedValue({ mediaType: "image/png", data: new Uint8Array() });
+    const drawn = { width: 670, height: 280, frame: undefined, rotation: 30 };
+    // Fit to 320 by 180, the photograph is 192 by 180 and starts 64 across.
+    expect((await compileCanvas(run, host)).layers).toMatchObject([
+      { picture: { mediaType: "image/png" }, x: -25, y: 0, ...drawn },
+      { picture: { mediaType: "image/png" }, x: 39, y: 0, ...drawn },
+    ]);
+    expect(host.fonts).not.toHaveBeenCalled();
+    const [words, picture] = [{ text: "Dusk" }, { image: { mediaType: "image/png", data: "AAAA" } }];
+    for (const change of [
+      { id: "title", name: "Title", ...words },
+      { ...photo, ...picture },
+    ])
+      expect(() => prepareCanvas(source, path, [change])).toThrow(
+        new RefusedReplacement(`"${change.name}" (${change.id}) is 3D in "${path}", so a Flow can't set it`),
+      );
+
+    const flat = canvas(
+      ...[title, photograph].map((layer) => ({ ...layer, extrusion: { ...EXTRUSION, hidden: true } }) as CanvasLayer),
+    );
+    const flatRun = prepareCanvas(flat, path, [{ id: "title", name: "Title", ...words }]);
+    expect(canvasSources(flatRun).images.map(({ layer }) => pictureSrc(layer))).toEqual(["old.png"]);
+    expect((await compileCanvas(flatRun, host)).layers).toMatchObject([
+      { kind: "text", text: "Dusk", x: 10, y: 20 },
+      { x: 10, y: 20, frame: { fit: "fit" } },
     ]);
   });
 

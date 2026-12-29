@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  asImage,
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasObjectLayer,
@@ -14,10 +15,10 @@ import {
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
 import {
-  asImage,
   DEFAULT_LIGHT,
   DEFAULT_VIEW,
   lightInUse,
+  parseLight,
   shownGroundShadow,
   snapshotMark,
 } from "../../src/protocol/canvasObject.ts";
@@ -163,7 +164,26 @@ describe("an object layer", () => {
     expect(turned).toBe(same.html.replace('data-view="  0   0 50 "', 'data-view="90 0 50"'));
   });
 
+  it("holds a light's own colors, and only as many as it has", () => {
+    const [keyColor, fillColor] = ["#ff2020", "#0189d2"];
+    for (const [colors, written] of [
+      [{ keyColor }, " #ff2020"],
+      [{ fillColor }, " none #0189d2"],
+      [{ keyColor, fillColor }, " #ff2020 #0189d2"],
+      [{}, ""],
+    ] as const) {
+      const light = { ...SUNSET, ...colors };
+      const canvas = made([{ ...CHAIR, light: { ...light, hidden: true } }], { light });
+      expect(flatTags(canvas.html)).toContain(`data-light="sunset -48 34 130 140${written}"`);
+      expect(flatTags(canvas.html)).toContain(`data-light="sunset -48 34 130 140${written} hidden"`);
+      expect([canvas.light, objectOf(canvas).light]).toEqual([light, { ...light, hidden: true }]);
+    }
+    expect(parseLight("studio 0 0 100 100 none NONE")).toBeUndefined();
+    expect(parseLight("studio 0 0 100 100 #ABCDEF none")).toEqual(parseLight("studio 0 0 100 100 #abcdef"));
+  });
+
   it("opens read-only for a value it can't draw, never a clamped one", () => {
+    const COLORED = ["red", "none none none", "#ff0000 #ff00"].map((colors) => `studio 0 0 100 100 ${colors}`);
     expect(read(page(NEEDED)).readOnly).toBeUndefined();
     for (const [name, values] of Object.entries({
       "data-view": [
@@ -171,7 +191,7 @@ describe("an object layer", () => {
         "0 0",
         "181 0 50",
         "0 -91 50",
-        "0 0 17",
+        "0 0 7",
         "0 0 201",
         "1.5 0 50",
         "0 0 50 hidden",
@@ -179,7 +199,7 @@ describe("an object layer", () => {
         "0 0 50 1.5",
         "0 0 50 1 1",
       ],
-      "data-light": ["", "dusk 0 0 100 100", "studio 91 0 100 100", "studio 0 0 201 100", "studio 0 0 100"],
+      "data-light": ["", "dusk 0 0 100 100", "studio 91 0 100 100", "studio 0 0 201 100", "studio 0 0 100", ...COLORED],
       "data-ground-shadow": ["", "101 0", "50", "50 -1", "50 50 off"],
       "data-snapshot-mark": ["", "a b", "é", "a".repeat(65)],
     })) {
@@ -225,7 +245,7 @@ describe("an object made into an image", () => {
       { light: SUNSET },
     );
     const before = objectOf(canvas);
-    const image = asImage(before);
+    const image = asImage(before, SIZE);
     const html = writeCanvas(canvas, { ...SIZE, layers: [image] }, PATH);
     const after = read(html);
     expect(after.readOnly).toBeUndefined();

@@ -8,6 +8,7 @@ import {
   type ObjectFieldValues,
   spotOf,
 } from "../../../web/lib/canvasObjectFields.ts";
+import { LOGO_COLORS } from "../../../web/lib/logoColors.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
 
 afterEach(() => document.body.replaceChildren());
@@ -62,6 +63,27 @@ describe("the fields", () => {
     expect(change).toHaveBeenLastCalledWith({ view: { turn: -32, tilt: 30, lens: 50 } });
     enter("Roll", "190");
     expect(change).toHaveBeenLastCalledWith({ view: { turn: -32, tilt: 14, lens: 50, roll: -170 } });
+  });
+
+  it("gives the key and the fill a color of their own, or none, each on its slider's line", () => {
+    const pick = (name: string) =>
+      document.querySelector<HTMLElement>(`.color-picker-swatch[aria-label="${name}"]`)?.click();
+    const { find, change, fields } = setup();
+    find("Key light color: none").click();
+    pick("Red");
+    expect(change).toHaveBeenLastCalledWith({ light: { ...DEFAULT_LIGHT, keyColor: LOGO_COLORS.red } });
+    const light = { ...DEFAULT_LIGHT, keyColor: LOGO_COLORS.red, fillColor: LOGO_COLORS.blue };
+    fields.show({ ...VALUES, light }, true);
+    const ball = find("Light direction").style;
+    expect(ball.getPropertyValue("--light-key")).toBe(LOGO_COLORS.red);
+    expect(ball.getPropertyValue("--light-room")).toContain(LOGO_COLORS.blue);
+    const fill = find(`Fill light color: ${LOGO_COLORS.blue}`);
+    expect(fill.closest(".canvas-slider-line")?.querySelector('input[aria-label="Fill light"]')).not.toBeNull();
+    fill.click();
+    pick("No color");
+    expect(change).toHaveBeenLastCalledWith({ light: { ...light, fillColor: undefined } });
+    fields.show({ ...VALUES, light }, false);
+    expect((find(`Fill light color: ${LOGO_COLORS.blue}`) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("offers the views by name, with a check on the one it has", () => {

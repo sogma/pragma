@@ -182,13 +182,19 @@ export function paintedThumb(image: PaintedImage): HTMLCanvasElement {
   return canvas;
 }
 
-/** The image as a PNG of its frame. */
-export function encodePainted(image: PaintedImage): Promise<Blob> {
+/** The pixels of the image's frame, as a new element. */
+export function paintedCanvas(image: PaintedImage): HTMLCanvasElement {
   const { frame } = image;
   const canvas = el("canvas");
   canvas.width = boxWidth(frame);
   canvas.height = boxHeight(frame);
   write(canvas, image, frame, frame);
+  return canvas;
+}
+
+/** The image as a PNG of its frame. */
+export function encodePainted(image: PaintedImage): Promise<Blob> {
+  const canvas = paintedCanvas(image);
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The painted layer couldn't be saved."))));
   });

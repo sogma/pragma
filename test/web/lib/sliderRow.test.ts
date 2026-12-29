@@ -47,6 +47,28 @@ describe("a slider row", () => {
   });
 });
 
+describe("a double click on a slider", () => {
+  it("goes back to its first value, or to the one it has by then, held at the ends", () => {
+    const back = (slider: HTMLInputElement) => slider.dispatchEvent(new MouseEvent("dblclick"));
+    const plain = setup({ reset: -10 });
+    plain.row.show(5);
+    back(plain.slider);
+    expect(plain.change).toHaveBeenLastCalledWith(-10);
+    let side = 8;
+    const asked = setup({ reset: () => side });
+    asked.row.show(5);
+    side = 20;
+    back(asked.slider);
+    expect(asked.change).toHaveBeenLastCalledWith(20);
+    side = 900;
+    back(asked.slider);
+    expect(asked.change).toHaveBeenLastCalledWith(24);
+    asked.row.setDisabled(true);
+    back(asked.slider);
+    expect(asked.change).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("a logarithmic slider", () => {
   function setup() {
     const calls = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };

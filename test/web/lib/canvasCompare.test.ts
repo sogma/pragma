@@ -2,8 +2,9 @@
 // What the original side of a compared canvas leaves out, and where its line
 // lies as the view moves.
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { CanvasGroup, CanvasLayer } from "../../../src/protocol/canvasFile.ts";
+import type { CanvasGroup, CanvasLayer, CanvasTextLayer } from "../../../src/protocol/canvasFile.ts";
 import { createCompareLine, layersWithout } from "../../../web/lib/canvasCompare.ts";
+import { EXTRUSION } from "../../support/extrusion.ts";
 
 const layer = (name: string, over: object = {}) =>
   ({ name, src: `${name}.png`, x: 0, y: 0, opacity: 1, ...over }) as CanvasLayer;
@@ -44,6 +45,15 @@ describe("the original of a layer", () => {
     expect(layersWithout([sky], [0], { adjust: 0 })).toEqual([{ ...sky, adjustments: [LOOKS[1]] }]);
     expect(layersWithout([sky], [0], { effect: "blur" })).toEqual([{ ...sky, blur: undefined }]);
     expect(layersWithout([sky], [0], "mask")).toEqual([{ ...sky, mask: undefined }]);
+  });
+
+  it("is the flat layer, for one in 3D", () => {
+    const title = layer("title", { kind: "text", text: "Harbor", extrusion: EXTRUSION });
+    const { extrusion: _, ...flat } = title as CanvasTextLayer;
+    expect(layersWithout([title, under], [0])).toEqual([flat, under]);
+    const blurred = { ...title, blur: BLUR } as CanvasLayer;
+    expect(layersWithout([blurred], [0], { effect: "extrusion" })).toEqual([{ ...flat, blur: BLUR }]);
+    expect(layersWithout([blurred], [0], { effect: "blur" })).toEqual([title]);
   });
 
   it("changes none of the layers it is given", () => {

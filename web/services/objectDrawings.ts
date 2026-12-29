@@ -1,14 +1,17 @@
-// This window's drawing of 3D objects: the one stage every canvas shares and
-// the models open on it. The 3D code loads with the first model, and a stage
-// whose context the browser takes away is made anew at the next use.
+// This window's 3D drawing: the one stage every canvas shares, and the models
+// and the solids open on it. The 3D code loads with the first of them, and a
+// stage whose context the browser takes away is made anew at the next use.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { CanvasLayerModel } from "../../src/protocol/api.ts";
+import type { SnapshotBox } from "../../src/protocol/canvasExtrusion.ts";
 import { MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { rawFileUrl } from "../core/apiClient.ts";
 import { UnreadableModel } from "../lib/modelFile.ts";
-import type { ObjectLook, ObjectModel, ObjectStage } from "../lib/objectStage.ts";
+import type { ObjectLook, ObjectModel, ObjectStage, SolidLook, SolidModel } from "../lib/objectStage.ts";
+import type { SolidShape } from "../lib/solidBody.ts";
+import { TooDetailed } from "../lib/solidLimits.ts";
 import type { DrawnPicture } from "./paintedImages.ts";
 
 export const NO_3D = "3D isn't available in this browser.";
@@ -19,6 +22,32 @@ export class No3D extends Error {}
  * the browser took the graphics card away. Asking anew can open it. */
 export class ModelClosed extends Error {}
 
+type Size = SolidLook["flat"];
+
+/** A layer's shape as it was read, and the size its flat layer had. */
+export interface ReadSolid {
+  shape: SolidShape;
+  flat: Size;
+}
+
+/** What a layer is made solid from. */
+export interface SolidSource {
+  /** Changes with its shape and with what covers it. */
+  key: string;
+  /** Alike for sources that differ in size alone, one of which stands in for
+   * another till that one is read. */
+  like: string;
+  /** The layer's name, for what can't be drawn. */
+  name: string;
+  /** The size its flat layer has. A text's is only known once it is read, and
+   * goes with the size of its letters. */
+  flat: Size | { letters: number };
+  read(): Promise<ReadSolid>;
+}
+
+/** A solid with no picture so far has only this look. */
+export type FormedLook = Omit<SolidLook, "flat">;
+
 export interface ObjectDrawings {
   /** Opens the model's file, once for each version of it. Rejects with an
    * `UnreadableModel` whose message names the file, a `ModelClosed` or a
@@ -28,6 +57,20 @@ export interface ObjectDrawings {
   draw(target: HTMLCanvasElement, model: CanvasLayerModel, look: ObjectLook, side: number): boolean;
   /** A picture of the open model, ready to show. */
   picture(model: CanvasLayerModel, look: ObjectLook, side: number): Promise<DrawnPicture>;
+  /** Reads the source and makes it solid. Rejects with an `UnreadableModel`
+   * whose message names the layer, or a `No3D`. */
+  openSolid(source: SolidSource): Promise<void>;
+  /** Draws the solid in this frame, with this many pixels to one of the
+   * canvas's, and answers the box it takes. `exact` is false for one that only
+   * stands in for it. Undefined while neither is open. */
+  drawSolid(
+    target: HTMLCanvasElement,
+    source: SolidSource,
+    look: FormedLook,
+    scale: number,
+  ): { box: SnapshotBox; exact: boolean } | undefined;
+  /** A picture of the open solid, ready to show, and the box it takes. */
+  pictureSolid(source: SolidSource, look: FormedLook): Promise<{ picture: DrawnPicture; box: SnapshotBox }>;
   /** Gives back what the graphics card held for drawing. */
   rest(): void;
   /** Whether 3D has turned out not to be available here. */
@@ -40,18 +83,24 @@ export interface ObjectDrawingsDeps {
   /** The picture as an element the page can show without a wait. */
   decode(url: string): Promise<HTMLImageElement>;
   maxBytes?: number;
+  maxSolids?: number;
 }
 
 // What the open models' files may take together. The one unused longest goes
 // first, and is read again when it is next needed.
 const MAX_BYTES = 256 * 1024 * 1024;
+// How many solids stay open. Each is made in a moment, but for the one a drag
+// is on.
+const MAX_SOLIDS = 12;
 
 const digestOf = (bytes: ArrayBuffer): string => bytesToHex(sha256(new Uint8Array(bytes))).slice(0, 32);
 
 export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
-  const { maxBytes = MAX_BYTES } = deps;
+  const { maxBytes = MAX_BYTES, maxSolids = MAX_SOLIDS } = deps;
   // Least recently used first, by digest.
   const models = new Map<string, { model: ObjectModel; bytes: number }>();
+  // The same, by key.
+  const solids = new Map<string, { solid: SolidModel; source: SolidSource; flat: Size }>();
   const opening = new Map<string, Promise<void>>();
   let stage: Promise<ObjectStage> | undefined;
   let ready: ObjectStage | undefined;
@@ -61,6 +110,7 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
     if (ready?.lost()) {
       ready.dispose();
       models.clear();
+      solids.clear();
       stage = ready = undefined;
     }
     stage ??= deps.loadStage().then((create) => {
@@ -95,6 +145,54 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
       bytes -= held.bytes;
       held.model.dispose();
       models.delete(digest);
+    }
+  }
+
+  // The solid itself, or else the last one like it that was used.
+  function usedSolid({ key, like }: SolidSource) {
+    if (ready?.lost()) return undefined;
+    const at = solids.has(key) ? key : [...solids.keys()].findLast((held) => solids.get(held)?.source.like === like);
+    const held = at === undefined ? undefined : solids.get(at);
+    if (at === undefined || !held) return undefined;
+    solids.delete(at);
+    solids.set(at, held);
+    return held;
+  }
+
+  // The size the flat layer has now, from the one it had when it was read.
+  function flatNow({ flat }: SolidSource, held: { source: SolidSource; flat: Size }): Size {
+    if ("width" in flat) return flat;
+    const by = "letters" in held.source.flat ? flat.letters / held.source.flat.letters : 1;
+    return { width: held.flat.width * by, height: held.flat.height * by };
+  }
+
+  async function readSolid(source: SolidSource): Promise<void> {
+    const at = await stageNow();
+    const refused = (why: string) => new UnreadableModel(`“${source.name}” ${why}`);
+    const { shape, flat } = await source.read().catch(() => {
+      throw refused("couldn't be read.");
+    });
+    let solid: SolidModel;
+    try {
+      solid = at.solid(shape);
+    } catch (error) {
+      throw error instanceof TooDetailed ? refused("has too much detail to draw in 3D.") : error;
+    }
+    solids.set(source.key, { solid, source, flat });
+    for (const [key, held] of solids) {
+      if (solids.size <= maxSolids) return;
+      held.solid.dispose();
+      solids.delete(key);
+    }
+  }
+
+  async function shown(blob: Blob, size: Size): Promise<DrawnPicture> {
+    const url = URL.createObjectURL(blob);
+    try {
+      return { blob, url, ...size, image: await deps.decode(url) };
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
     }
   }
 
@@ -134,13 +232,32 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
       const blob = await at.picture(open, look, side).catch((error: unknown) => {
         throw at.lost() ? new ModelClosed(`“${basenameOf(model.path)}” isn't open.`) : error;
       });
-      const url = URL.createObjectURL(blob);
-      try {
-        return { blob, url, side, image: await deps.decode(url) };
-      } catch (error) {
-        URL.revokeObjectURL(url);
-        throw error;
-      }
+      return shown(blob, { width: side, height: side });
+    },
+    async openSolid(source) {
+      if (solids.has(source.key) && !ready?.lost()) return;
+      const at = `solid ${source.key}`;
+      const under = opening.get(at) ?? readSolid(source).finally(() => opening.delete(at));
+      opening.set(at, under);
+      await under;
+    },
+    drawSolid(target, source, look, scale) {
+      const held = usedSolid(source);
+      if (!held || !ready) return undefined;
+      const box = ready.drawSolid(target, held.solid, { ...look, flat: flatNow(source, held) }, scale);
+      return ready.lost() ? undefined : { box, exact: held.source.key === source.key };
+    },
+    async pictureSolid(source, look) {
+      const held = usedSolid(source);
+      const closed = () => new ModelClosed(`“${source.name}” isn't open.`);
+      if (held?.source.key !== source.key || !ready) throw closed();
+      const at = ready;
+      const { blob, box } = await at
+        .pictureSolid(held.solid, { ...look, flat: flatNow(source, held) })
+        .catch((error: unknown) => {
+          throw at.lost() ? closed() : error;
+        });
+      return { picture: await shown(blob, { width: box.width, height: box.height }), box };
     },
     rest: () => ready?.rest(),
     unavailable: () => refused,

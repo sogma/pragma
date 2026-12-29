@@ -35,6 +35,7 @@ import type {
 } from "../../protocol/api.ts";
 import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
 import { contentHashFor, parseAppletFile } from "../../protocol/appletFile.ts";
+import { extrudedPaths } from "../../protocol/canvasExtrusion.ts";
 import { canvasPaths, parseCanvasFile } from "../../protocol/canvasFile.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { flowActions } from "../../protocol/flowActions.ts";
@@ -816,7 +817,10 @@ export function mountFileRoutes(
       // 3D models are now.
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
-        const files = await layerFiles(spaceRoot, resolved, canvas ? canvasPaths(canvas) : [], text);
+        const files = await layerFiles(spaceRoot, resolved, canvas ? canvasPaths(canvas) : [], {
+          content: text,
+          extruded: extrudedPaths(canvas?.layers ?? []),
+        });
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,

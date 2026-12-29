@@ -182,6 +182,10 @@
   mask: var(--glyph) center / contain no-repeat;
 }
 
+.canvas-layer-part-glyph.extrusion {
+  --glyph: var(--icon-extrusion);
+}
+
 .canvas-layer-part-glyph.blur {
   --glyph: var(--icon-blur);
 }

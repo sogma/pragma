@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CanvasExportSettings } from "../../src/protocol/canvasExports.ts";
 import {
+  asImage,
   BLEND_MODES,
   type CanvasCurvesLayer,
   type CanvasImageLayer,
@@ -13,11 +14,12 @@ import {
   type CanvasLevelsLayer,
   type CanvasLutLayer,
   type CanvasObjectLayer,
+  type CanvasPictureLayer,
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
-import { asImage, MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
+import { MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import {
   canvasCopy,
   canvasExport,
@@ -34,6 +36,7 @@ import { type Asked, installImageProcessor } from "../../src/server/imageProcess
 import { resolveHeldPath } from "../../src/server/rootedFiles.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const solid = (background: string, width = 4, height = 4) =>
@@ -482,7 +485,7 @@ describe("a canvas's 3D objects", () => {
       looks.map(async (look, at) => {
         const object = { ...CHAIR, ...look };
         const drawn = await pixelsOf(`${at}.canvas.html`, [object, under]);
-        expect(drawn.equals(await pixelsOf(`${at}-image.canvas.html`, [asImage(object), under]))).toBe(true);
+        expect(drawn.equals(await pixelsOf(`${at}-image.canvas.html`, [asImage(object, SIZE), under]))).toBe(true);
         expect(drawn.equals(bare)).toBe(false);
       }),
     );
@@ -504,6 +507,33 @@ describe("a canvas's 3D objects", () => {
     expect((await pixelsOf("b.canvas.html", [{ ...CHAIR, snapshot: "gone.png" }])).some((byte) => byte > 0)).toBe(
       false,
     );
+  });
+
+  it("ask a reader for the picture alone of a text and an image in 3D, and draw it as an image of it draws", async () => {
+    await put("poster.canvas/one.png", await picture());
+    await put("photo.png", await solid("#40a0e0", 4, 2));
+    const extrusion = {
+      ...EXTRUSION,
+      snapshot: "poster.canvas/one.png",
+      box: { left: -1, top: 0, width: 6, height: 4 },
+    };
+    const { model: _model, view: _view, snapshot: _snapshot, groundShadow: _shadow, ...shared } = CHAIR;
+    const title: CanvasTextLayer = {
+      ...{ ...shared, kind: "text", text: "Hi", size: 4, lineHeight: 1, color: "#000000", align: "left", width: 4 },
+      ...{ rotation: 30, stroke: { width: 1, color: "#ff0000", position: "outside" }, extrusion },
+    };
+    const photo: CanvasImageLayer = { ...shared, kind: "image", src: "photo.png", width: 4, height: 2, extrusion };
+    for (const [at, each] of [title, photo].entries()) {
+      const name = `${at}.canvas.html`;
+      const drawn = await pixelsOf(name, [each]);
+      expect(drawn.some((byte) => byte > 0)).toBe(true);
+      expect(drawn.equals(await pixelsOf(`${at}-image.canvas.html`, [asImage(each as CanvasPictureLayer, SIZE)]))).toBe(
+        true,
+      );
+      const found = await findCanvas(root, name, path.join(root, name));
+      if (!found) throw new Error("no canvas");
+      expect(canvasLayerReads(root, found).map((read) => read.path)).toEqual(["space:poster.canvas/one.png"]);
+    }
   });
 
   it("say where a model is, with a digest that only its contents change", async () => {
@@ -691,6 +721,15 @@ describe("the export of one layer of a canvas", () => {
     expect(await exported([corner], [0], { ...opaque, trimmed: true })).toEqual(cut);
     const jpeg = await exported([corner], [0], { type: "jpeg", quality: 100, trimmed: true });
     expect(jpeg).toMatchObject({ size: "1x2" });
+  });
+
+  it("is the picture of a text or an image in 3D, past its own box", async () => {
+    const extrusion = { ...EXTRUSION, snapshot: "blue.png", box: { left: -1, top: -1, width: 4, height: 4 } };
+    const blue = { size: "3x3", pixels: Array(9).fill([0, 0, 255, 255]) };
+    const set = { font: "gone.woff2", size: 1, lineHeight: 1, color: "#ff0000", align: "left" } as const;
+    const place = { x: 2, y: 2, opacity: 1, extrusion };
+    expect(await exported([{ kind: "text", name: "Title", text: "Hi", ...set, ...place }], [0])).toEqual(blue);
+    expect(await exported([layer("gone.png", { width: 2, height: 2, ...place })], [0])).toEqual(blue);
   });
 
   it("says why there is none, and is nothing at a place the canvas doesn't have", async () => {

@@ -359,6 +359,26 @@ function cases() {
   object("turned 90", { rotation: 90 });
   object("mask", { mask: masks["part turned soft"] });
   object("effects", { adjustments: [LOOKS.sepia, LOOKS.film], ...outlined("outside", 5), ...effects });
+  // A text and an image in 3D, by a picture that reaches past their own box.
+  const reach = (snapshot, side) => ({ snapshot, box: { left: -30, top: -40, width: side, height: side } });
+  const extrusion = {
+    ...{ depth: 60, bevel: 4, edge: "round", shine: 40, view: { turn: -32, tilt: 14, lens: 50 } },
+    ...reach("art.png", ART),
+  };
+  const solids = {
+    text: { kind: "text", text: "Art", font: "art.woff2", size: 40, lineHeight: 1, color: "#e08030", align: "left" },
+    image: { src: "flat.png", width: 80, height: 60 },
+  };
+  for (const [kind, layer] of Object.entries(solids)) {
+    const extruded = (name, fields) =>
+      over(`3D ${kind} ${name}`, { ...layer, name, x: 60, y: 70, opacity: 1, extrusion, ...fields });
+    extruded("plain", {});
+    for (const blend of BLEND_MODES) extruded(blend, { blend, opacity: 0.8 });
+    extruded("scaled", { extrusion: { ...extrusion, ...reach("flat.png", 120) } });
+    extruded("turned 90", { rotation: 90 });
+    extruded("mask", { mask: masks["part turned soft"] });
+    extruded("effects", { adjustments: [LOOKS.sepia, LOOKS.film], ...outlined("outside", 5), ...effects });
+  }
   own("mask inside keep", { mask: masks.soft, ...outlined("inside", 9), blur: { radius: 6, edges: "keep" } });
   // Off the canvas, where a stroke would follow a mask that stopped there.
   own("mask at the edge", { x: -50, y: 90, mask: { ...whole, src: "white.png" }, ...outlined("inside", 9) });

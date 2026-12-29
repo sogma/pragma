@@ -2,7 +2,7 @@
 // side leaves out, and the line between the two.
 import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
 import { isFillLayer, type LayerPath, layerAtPath, removeAt, replaceAt } from "../core/canvasLayerTree.ts";
-import { type EffectKey, effectKeys } from "./canvasEffects.ts";
+import { type EffectKey, effectKeys, effectOf } from "./canvasEffects.ts";
 import { el } from "./dom.ts";
 
 /** What is selected of a layer, when that isn't the layer itself. */
@@ -22,7 +22,7 @@ export function layersWithout(layers: readonly CanvasLayer[], at: LayerPath, par
     const rest = layer.adjustments?.filter((_, index) => index !== part.adjust);
     return change({ adjustments: rest?.length ? rest : undefined });
   }
-  const effects = effectKeys(layer).filter((key) => layer[key] !== undefined);
+  const effects = effectKeys(layer).filter((key) => effectOf(layer, key) !== undefined);
   if (!layer.adjustments?.length && !effects.length) return removeAt(layers, at);
   return change({ adjustments: undefined, ...Object.fromEntries(effects.map((key) => [key, undefined])) });
 }

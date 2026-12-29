@@ -1620,9 +1620,16 @@ export async function getCanvasProblem(path: string): Promise<string> {
 }
 
 // Where each layer path in `srcs` lands, read from the canvas at `path`: an
-// image or a font file.
-export async function fetchCanvasImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse> {
-  const query = srcs.map((src) => `&src=${encodeURIComponent(src)}`).join("");
+// image, a font file, a LUT file or a 3D model. Those also in `extruded` come
+// with a digest of their contents.
+export async function fetchCanvasImages(
+  path: string,
+  srcs: readonly string[],
+  extruded: readonly string[] = [],
+): Promise<CanvasImagesResponse> {
+  const listed = (name: string, paths: readonly string[]) =>
+    paths.map((src) => `&${name}=${encodeURIComponent(src)}`).join("");
+  const query = listed("src", srcs) + listed("digest", extruded);
   return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
     fallback: "Failed to find the canvas's images",
   });

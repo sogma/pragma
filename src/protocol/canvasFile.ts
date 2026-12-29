@@ -9,6 +9,19 @@
 // stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import {
+  drawsPicture,
+  extrusionValue,
+  type LayerExtrusion,
+  parseExtrusion,
+  parseSnapshotBox,
+  pictureSrc,
+  type SolidLayer,
+  shownExtrusion,
+  snapshotBoxValue,
+  snapshotOf,
+  takesLight,
+} from "./canvasExtrusion.ts";
 import { filmValue, type LayerFilm, parseFilm } from "./canvasFilm.ts";
 import { gradientText, type LayerGradient, parseGradient } from "./canvasGradient.ts";
 import {
@@ -34,10 +47,8 @@ import {
   shownMask,
 } from "./canvasMask.ts";
 import {
-  asImage,
   DEFAULT_LIGHT,
   DEFAULT_VIEW,
-  drawsPicture,
   type GroundShadow,
   groundShadowValue,
   isSnapshotMark,
@@ -50,7 +61,6 @@ import {
   parseLight,
   parseOwnLight,
   parseView,
-  pictureSrc,
   viewValue,
 } from "./canvasObject.ts";
 import { parsePath, pathText } from "./canvasPath.ts";
@@ -256,6 +266,8 @@ export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjust
   /** Infinite bounds depend on the drawing. Keep the reference size fixed
    * so refitting the canvas cannot recursively resize the image. */
   scaleCanvas?: Size;
+  /** What makes it a box, or a plate cut to the picture's own outline. */
+  extrusion?: LayerExtrusion;
 }
 
 /** Layers drawn as one. A pass-through group's layers blend with what lies
@@ -295,6 +307,8 @@ export interface CanvasTextLayer extends LayerFields, LayerEffects, LayerAdjustm
   /** `#rrggbb`. */
   color: string;
   align: TextAlign;
+  /** What makes its letters solid. */
+  extrusion?: LayerExtrusion;
 }
 
 /** What a text layer's file leaves out takes. */
@@ -336,8 +350,12 @@ export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjus
   groundShadow?: GroundShadow;
 }
 
-/** A layer that draws a picture file: an image's own, or an object's. */
-export type CanvasPictureLayer = CanvasImageLayer | CanvasObjectLayer;
+/** A text layer drawn as its snapshot. */
+export type CanvasSolidText = CanvasTextLayer & { extrusion: LayerExtrusion };
+
+/** A layer that draws a picture file: an image's own, or a snapshot of an
+ * object or of a text or an image given depth. */
+export type CanvasPictureLayer = CanvasImageLayer | CanvasObjectLayer | CanvasSolidText;
 
 /** A gradient over the whole canvas. It has no box: it follows the canvas's
  * size, and never sets an infinite one's. */
@@ -501,7 +519,8 @@ export interface CanvasFile {
   ppi?: number;
   /** Its size follows what its layers draw, which every save refits. */
   infinite?: true;
-  /** What lights its objects. Absent is `DEFAULT_LIGHT`. */
+  /** What lights its objects and the layers given depth. Absent is
+   * `DEFAULT_LIGHT`. */
   light?: ObjectLight;
   /** Top layer first. */
   layers: CanvasLayer[];
@@ -519,8 +538,8 @@ export interface CanvasEdit {
    * caller hands it the size and layers an infinite canvas's bounds give. */
   infinite?: boolean;
   /** Left out keeps the file's light. The file holds one only while a layer
-   * is an object, so a canvas without any stays open to hosts that know
-   * none. */
+   * is an object or has depth, so a canvas without any stays open to hosts
+   * that know none. */
   light?: ObjectLight;
   layers: readonly CanvasLayer[];
 }
@@ -541,6 +560,15 @@ export const CANVAS_STYLESHEET = [
 const KINDS = new Set(["image", "text", "shape", "object", "gradient", "solid", "adjustment", "group"]);
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent", "data-light"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
+// What `data-extrusion` needs or takes beside it, read with it alone.
+const EXTRUSION_ATTRIBUTES = [
+  "data-view",
+  "data-light",
+  "data-ground-shadow",
+  "data-snapshot",
+  "data-snapshot-mark",
+  "data-snapshot-box",
+];
 const LAYER_ATTRIBUTES = new Set([
   "data-id",
   "data-kind",
@@ -561,6 +589,8 @@ const LAYER_ATTRIBUTES = new Set([
   "data-lock",
   "data-label-color",
   "data-blend",
+  "data-extrusion",
+  ...EXTRUSION_ATTRIBUTES,
   "data-blur",
   "data-stroke",
   "data-inner-glow",
@@ -589,6 +619,8 @@ const TEXT_ATTRIBUTES = new Set([
   "data-tracking",
   "data-color",
   "data-align",
+  "data-extrusion",
+  ...EXTRUSION_ATTRIBUTES,
   "data-blur",
   "data-stroke",
   "data-inner-glow",
@@ -1077,6 +1109,8 @@ function readKind(
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
   if ("problem" in adjustments) return refuse(adjustments.problem);
+  const depth = group ? {} : readExtrusion(tag, label);
+  if ("problem" in depth) return refuse(depth.problem);
   const fields = {
     name,
     opacity: Number(opacity),
@@ -1125,6 +1159,7 @@ function readKind(
     ...(scaleY ? { scaleY: Number(scaleY) } : {}),
     ...(scaleCanvas ? { scaleCanvas: { width: scaleCanvas[0], height: scaleCanvas[1] } } : {}),
     ...size,
+    ...depth,
   };
 }
 
@@ -1194,6 +1229,8 @@ function readText(
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
   if ("problem" in adjustments) return refuse(adjustments.problem);
+  const depth = readExtrusion(tag, label);
+  if ("problem" in depth) return refuse(depth.problem);
   const font = value(tag, "data-font")?.trim();
   const fontFamily = value(tag, "data-font-family")?.trim();
   const blend = fields["data-blend"];
@@ -1219,6 +1256,7 @@ function readText(
     ...(tracking ? { tracking } : {}),
     color: fields["data-color"].toLowerCase(),
     align: fields["data-align"] as TextAlign,
+    ...depth,
     ...adjustments,
     ...effects,
   };
@@ -1399,15 +1437,8 @@ function readObject(
   const [x, y] = [written("data-x") ?? "0", written("data-y") ?? "0"];
   if (!INTEGER.test(x)) return cant("data-x");
   if (!INTEGER.test(y)) return cant("data-y");
-  const mark = written("data-snapshot-mark");
-  if (mark !== undefined && !isSnapshotMark(mark)) return cant("data-snapshot-mark");
-  const [seen, lit, shade] = [written("data-view"), written("data-light"), written("data-ground-shadow")];
-  const view = seen === undefined ? DEFAULT_VIEW : parseView(seen);
-  if (!view) return cant("data-view");
-  const light = lit === undefined ? undefined : parseOwnLight(lit);
-  if (lit !== undefined && !light) return cant("data-light");
-  const groundShadow = shade === undefined ? undefined : parseGroundShadow(shade);
-  if (shade !== undefined && !groundShadow) return cant("data-ground-shadow");
+  const drawn = readDrawnIn3D(tag);
+  if (typeof drawn === "string") return cant(drawn);
   const effects = readEffects(tag, label);
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
@@ -1417,18 +1448,60 @@ function readObject(
     ...fields,
     model,
     snapshot,
-    ...(mark === undefined ? {} : { mark }),
     x: Number(x),
     y: Number(y),
     width: Number(width),
     height: Number(height),
     ...(read.rotation ? { rotation: read.rotation } : {}),
-    view,
-    ...(light ? { light } : {}),
-    ...(groundShadow ? { groundShadow } : {}),
+    ...drawn,
     ...adjustments,
     ...effects,
   };
+}
+
+type DrawnIn3D = Pick<CanvasObjectLayer, "view" | "light" | "groundShadow" | "mark">;
+
+// How a snapshot shows what it is of, or the attribute the host can't draw.
+function readDrawnIn3D(tag: StartTag): DrawnIn3D | string {
+  const written = (attribute: string) => value(tag, attribute)?.trim();
+  const mark = written("data-snapshot-mark");
+  if (mark !== undefined && !isSnapshotMark(mark)) return "data-snapshot-mark";
+  const [seen, lit, shade] = [written("data-view"), written("data-light"), written("data-ground-shadow")];
+  const view = seen === undefined ? DEFAULT_VIEW : parseView(seen);
+  if (!view) return "data-view";
+  const light = lit === undefined ? undefined : parseOwnLight(lit);
+  if (lit !== undefined && !light) return "data-light";
+  const groundShadow = shade === undefined ? undefined : parseGroundShadow(shade);
+  if (shade !== undefined && !groundShadow) return "data-ground-shadow";
+  return {
+    ...(mark === undefined ? {} : { mark }),
+    view,
+    ...(light ? { light } : {}),
+    ...(groundShadow ? { groundShadow } : {}),
+  };
+}
+
+// What gives a text's or an image's element depth, nothing for a flat one, or
+// why the host can't draw it. One switched off names its snapshot too, so
+// switching it on needs no 3D drawing.
+function readExtrusion(tag: StartTag, label: string): { extrusion?: LayerExtrusion } | { problem: string } {
+  const cant = (attribute: string) => ({
+    problem: `${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`,
+  });
+  const written = value(tag, "data-extrusion");
+  if (written === undefined) {
+    const stray = EXTRUSION_ATTRIBUTES.find((attribute) => value(tag, attribute) !== undefined);
+    if (!stray) return {};
+    return { problem: `${label} sets ${stray} without data-extrusion, which this version of Pragma can't draw.` };
+  }
+  const extruded = parseExtrusion(written);
+  if (!extruded) return cant("data-extrusion");
+  const [snapshot, placed] = [value(tag, "data-snapshot")?.trim(), value(tag, "data-snapshot-box")];
+  if (!snapshot || placed === undefined) return { problem: `${label} names no picture of itself in 3D.` };
+  const box = parseSnapshotBox(placed);
+  if (!box) return cant("data-snapshot-box");
+  const drawn = readDrawnIn3D(tag);
+  return typeof drawn === "string" ? cant(drawn) : { extrusion: { ...extruded, ...drawn, snapshot, box } };
 }
 
 const isDefaultLight = (light: ObjectLight) => lightValue(light) === lightValue(DEFAULT_LIGHT);
@@ -1893,10 +1966,16 @@ export function drawnImages(layers: readonly CanvasLayer[]): CanvasPictureLayer[
   return drawnLeaves(layers).filter(drawsPicture);
 }
 
-/** The pictures a layer names, as the file writes their paths: the one it
- * draws, then its mask's. An object's model is no picture. */
+/** The pictures a layer names, as the file writes their paths: an image's own,
+ * a snapshot, one it shows only once its depth is switched on included, then
+ * its mask's. An object's model is no picture. */
 export function layerPictures(layer: CanvasLayer): string[] {
-  return [...(drawsPicture(layer) ? [pictureSrc(layer)] : []), ...(layer.mask ? [layer.mask.src] : [])];
+  const snapshot = snapshotOf(layer)?.snapshot;
+  return [
+    ...(isImageLayer(layer) ? [layer.src] : []),
+    ...(snapshot === undefined ? [] : [snapshot]),
+    ...(layer.mask ? [layer.mask.src] : []),
+  ];
 }
 
 export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
@@ -1924,11 +2003,11 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
   );
 }
 
-/** The layers with each path they hold, an image's, a mask's, an object's
- * model and picture, a font file's and a LUT file's, in groups too, passed
- * through `next`. A LUT path keeps what it
- * says when `next` names a file that isn't a LUT, which the layer couldn't
- * hold: the canvas would read as read-only. */
+/** The layers with each path they hold, an image's, a mask's, a snapshot's, an
+ * object's model, a font file's and a LUT file's, in groups too, passed
+ * through `next`. A LUT path keeps what it says when `next` names a file that
+ * isn't a LUT, which the layer couldn't hold: the canvas would read as
+ * read-only. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
   const nextLut = <Look extends AdjustmentLook>(look: Look): Look => {
     const lut = look.filter === "lut" && isLutPath(look.lut) ? next(look.lut) : undefined;
@@ -1939,16 +2018,20 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
     ...(layer.adjustments ? { adjustments: layer.adjustments.map(nextLut) } : {}),
     ...masked(layer),
   });
+  const solid = ({ extrusion }: SolidLayer) =>
+    extrusion ? { extrusion: { ...extrusion, snapshot: next(extrusion.snapshot) } } : {};
   return layers.map((layer) => {
     if (layer.kind === "adjustment") return { ...nextLut(layer), ...masked(layer) };
     if (isFillLayer(layer)) return { ...layer, ...masked(layer) };
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
-    if (layer.kind === "text")
-      return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
+    if (layer.kind === "text") {
+      const font = layer.font === undefined ? {} : { font: next(layer.font) };
+      return { ...layer, ...own(layer), ...solid(layer), ...font };
+    }
     if (layer.kind === "shape") return { ...layer, ...own(layer) };
     if (layer.kind === "object")
       return { ...layer, ...own(layer), model: next(layer.model), snapshot: next(layer.snapshot) };
-    return { ...layer, ...own(layer), src: next(layer.src) };
+    return { ...layer, ...own(layer), ...solid(layer), src: next(layer.src) };
   });
 }
 
@@ -2160,8 +2243,8 @@ function turnStyles(layer: CanvasLayer, canvas: Size): { forth: string[]; back: 
   if (layer.kind === "group" || !takesEffects(layer) || !layer.rotation) return { forth: [], back: [] };
   const { rotation } = layer;
   const turned = [`transform: rotate(-${rotation}deg)`];
-  if (layer.kind === "text") return { forth: [`transform: rotate(${rotation}deg)`], back: turned };
-  const drawn = isImageLayer(layer) ? imageDrawing(layer, canvas) : layer;
+  const drawn = drawsPicture(layer) ? pictureDrawing(layer, canvas) : layer;
+  if (drawn.kind === "text") return { forth: [`transform: rotate(${rotation}deg)`], back: turned };
   const forth = imageTransform(drawn);
   if (rotation !== 90 && rotation !== 270) return { forth, back: turned };
   if (drawn.width !== undefined && drawn.height !== undefined) {
@@ -2216,7 +2299,7 @@ function groupReach(group: CanvasGroup): number {
 function boxCorner(layer: CanvasLayer, canvas: Size): { x: number; y: number } | undefined {
   if (!takesEffects(layer)) return undefined;
   if (layer.kind === "group") return { x: 0, y: 0 };
-  const { x, y } = isImageLayer(layer) ? imageDrawing(layer, canvas) : layer;
+  const { x, y } = drawsPicture(layer) ? pictureDrawing(layer, canvas) : layer;
   return { x, y };
 }
 
@@ -2330,10 +2413,12 @@ export function rgbOf(color: string): [number, number, number] {
 }
 
 // Whether the stroke draws through a filter in the filters block: every
-// stroke but a shape's and a text layer's outside or centered one.
+// stroke but a shape's and the outside or centered one of a text layer that
+// draws its words.
 function filtersStroke(layer: CanvasLayer): LayerStroke | undefined {
   if (!takesEffects(layer) || layer.kind === "shape" || !layer.stroke || layer.stroke.hidden) return undefined;
-  return layer.kind === "text" && layer.stroke.position !== "inside" ? undefined : layer.stroke;
+  const outlined = layer.kind === "text" && !shownExtrusion(layer);
+  return outlined && layer.stroke.position !== "inside" ? undefined : layer.stroke;
 }
 
 // Named by what it draws, as an adjustment's filter is.
@@ -2903,11 +2988,11 @@ function fileMasks(
   }));
 }
 
-// The light a canvas of `layers` writes: none without an object among them to
-// light, or at the default.
+// The light a canvas of `layers` writes: none at the default, or without a
+// layer among them for it to light, one whose depth is switched off counted.
 function listLight(layers: readonly CanvasLayer[], light: ObjectLight | undefined): string | undefined {
-  const lights = light && !isDefaultLight(light) && everyLayer(layers).some((layer) => layer.kind === "object");
-  return lights ? lightValue(light) : undefined;
+  if (!light || isDefaultLight(light)) return undefined;
+  return everyLayer(layers).some(takesLight) ? lightValue(light) : undefined;
 }
 
 /** The file after `edit`, patched into the text `parsed` was read from, or
@@ -3044,8 +3129,16 @@ export function withInlinedFiles(
       edits.push(...pictureEdits(html, from, layer, src));
       continue;
     }
-    const drawn = imageDrawing(layer, parsed);
-    const url = imageUrl(layer, src);
+    if (layer.kind === "text") {
+      const context = { stacks, masks, canvasPath, size: parsed };
+      const text = patchTag(html, from.tag, [["style", fileTextStyle(context, layer, src), true]]);
+      edits.push({ start: from.tag.start, end: from.tag.end, text });
+      const boxes = from.boxes && boxesHtml(context, layer, src);
+      if (from.boxes && boxes) edits.push({ ...from.boxes.open, text: boxes });
+      continue;
+    }
+    const drawn = pictureDrawing(layer, parsed);
+    const url = imageUrl(drawn, src);
     if (layer.replacementFit) {
       const text = patchTag(html, from.tag, [["style", layerStyle(drawn, stacks.get(layer) ?? 1), true]]);
       edits.push({ start: from.tag.start, end: from.tag.end, text });
@@ -3109,7 +3202,7 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "object") throw new Error(`Layer ${layer.key} isn't an object`);
     return patchObject(writing, from, was, layer);
   }
-  if (!drawsPicture(was)) throw new Error(`Layer ${layer.key} is ${was.kind}`);
+  if (!isImageLayer(was) && was.kind !== "object") throw new Error(`Layer ${layer.key} is ${was.kind}`);
   return patchLayer(writing, from, was, layer);
 }
 
@@ -3195,12 +3288,18 @@ function maskAttributes(layer: LayerFields, was?: LayerFields): [string, string 
 }
 
 // The start tags of the two boxes a layer draws its content in, none without
-// a mask that shows.
-function boxesHtml({ masks, size }: Pick<NewLayers, "masks" | "size">, layer: CanvasLayer): string | undefined {
+// a mask that shows. `url` is as in fileTextStyle.
+function boxesHtml(
+  { masks, size, canvasPath }: Pick<NewLayers, "masks" | "size" | "canvasPath">,
+  layer: CanvasLayer,
+  url?: string,
+): string | undefined {
   const mask = masks.get(layer);
   if (!mask || !takesEffects(layer)) return undefined;
   const { outer, inner } = maskBoxStyles(layer, mask, size);
-  return `<div data-role="mask" style="${escapeHtml(outer)}"><div${inner ? ` style="${escapeHtml(inner)}"` : ""}>`;
+  const picture = layer.kind === "text" && drawsPicture(layer) ? snapshotStyle(layer, canvasPath, url) : "";
+  const styles = [inner, picture].filter(Boolean).join("; ");
+  return `<div data-role="mask" style="${escapeHtml(outer)}"><div${styles ? ` style="${escapeHtml(styles)}"` : ""}>`;
 }
 
 const BOXES_END = "</div></div>";
@@ -3279,23 +3378,25 @@ function patchElement(
   );
 }
 
-// An object made into an image stays the same element, so it keeps its id.
-const OBJECT_ALONE = [
-  "data-kind",
-  "data-view",
-  "data-light",
-  "data-ground-shadow",
-  "data-snapshot",
-  "data-snapshot-mark",
-];
-
-function patchLayer(writing: Writing, from: LayerSource, before: CanvasPictureLayer, layer: CanvasImageLayer): string {
+// An object made into an image stays the same element, so it keeps its id, and
+// loses what an image without depth has no use for.
+function patchLayer(
+  writing: Writing,
+  from: LayerSource,
+  before: CanvasImageLayer | CanvasObjectLayer,
+  layer: CanvasImageLayer,
+): string {
   const { html } = writing;
   const made = before.kind === "object";
-  const was = made ? asImage(before) : before;
-  const drawn = imageDrawing(layer, writing.size);
+  const was = made ? asImage(before, writing.size) : before;
+  const drawn = pictureDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
-    ...(made ? OBJECT_ALONE : []).map((name): [string, undefined, boolean] => [name, undefined, true]),
+    ["data-kind", undefined, made],
+    ...extrusionAttributes(layer, was).map(([name, written, changed]): [string, string | undefined, boolean] => [
+      name,
+      written,
+      made || changed,
+    ]),
     ...drawingAttributes(layer, was),
     ["data-src", layer.src, made || layer.src !== was.src],
     ["data-x", String(layer.x), layer.x !== was.x],
@@ -3316,7 +3417,7 @@ function patchLayer(writing: Writing, from: LayerSource, before: CanvasPictureLa
     ...maskAttributes(layer, was),
     ["style", layerStyle(drawn, writing.stacks.get(layer) ?? 1), true],
   ]);
-  const src = imageUrl(layer, derivedSrc(layer.src, writing.canvasPath));
+  const src = imageUrl(drawn, derivedSrc(drawn.src, writing.canvasPath));
   const scaled = !!layer.replacementFit || !!was.replacementFit;
   return patchElement(writing, from, layer, tag, pictureEdits(html, from, drawn, src, scaled));
 }
@@ -3326,7 +3427,7 @@ function patchLayer(writing: Writing, from: LayerSource, before: CanvasPictureLa
 function pictureEdits(
   html: string,
   from: LayerSource,
-  drawn: CanvasPictureLayer,
+  drawn: CanvasImageLayer | CanvasObjectLayer,
   src: string | undefined,
   styled = false,
 ): { start: number; end: number; text: string }[] {
@@ -3365,13 +3466,36 @@ function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string,
   ];
 }
 
+// A text layer's inline `style` in the file: one given depth takes the place of
+// its snapshot and draws it, as its mask's inner box does while it has one.
+// `url` is the snapshot's where its own path won't do.
+function fileTextStyle(
+  { stacks, masks, canvasPath, size }: Omit<NewLayers, "newId">,
+  layer: CanvasTextLayer,
+  url?: string,
+): string {
+  const stack = stacks.get(layer) ?? 1;
+  if (!drawsPicture(layer)) return textStyle(layer, stack, fileFontFamily(layer));
+  const placed = layerStyle(pictureDrawing(layer, size), stack);
+  return masks.has(layer) ? placed : `${placed}; ${snapshotStyle(layer, canvasPath, url)}`;
+}
+
+// The words stay the element's content, so they are set at no size.
+function snapshotStyle({ extrusion }: CanvasSolidText, canvasPath: string, url?: string): string {
+  const { snapshot, box } = extrusion;
+  const src = url ?? derivedSrc(snapshot, canvasPath);
+  const picture = src === undefined ? [] : [`background: url(${cssString(src)}) 0 0 / 100% 100% no-repeat`];
+  return [`width: ${box.width}px`, `height: ${box.height}px`, "font-size: 0", ...picture].join("; ");
+}
+
 function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, layer: CanvasTextLayer): string {
   const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
     ...typeAttributes(layer, was),
+    ...extrusionAttributes(layer, was),
     ...effectAttributes(layer, was),
     ...maskAttributes(layer, was),
-    ["style", textStyle(layer, writing.stacks.get(layer) ?? 1, fileFontFamily(layer)), true],
+    ["style", fileTextStyle(writing, layer), true],
   ]);
   const said = layer.text !== was.text && from.text;
   return patchElement(writing, from, layer, tag, said ? [{ ...said, text: escapeText(layer.text) }] : []);
@@ -3425,16 +3549,44 @@ function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, 
   return patchElement(writing, from, layer, tag, drawnEdits(from, shapeHtml(layer)));
 }
 
-// What an object layer's element says about its object, its place and its
-// picture, as typeAttributes says a text's type. Its own light is written at
-// the default too: left out, the object would take the canvas's.
-function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [string, string | undefined, boolean][] {
-  const view = (of: CanvasObjectLayer) => {
-    const written = viewValue(of.view);
-    return written === viewValue(DEFAULT_VIEW) ? undefined : written;
+// What an element says about its snapshot, as drawingAttributes says it. A
+// light of the layer's own is written at the default too: left out, the layer
+// would take the canvas's.
+function snapshotAttributes(
+  layer?: DrawnIn3D & { snapshot: string },
+  was?: DrawnIn3D & { snapshot: string },
+): [string, string | undefined, boolean][] {
+  const values = (of: typeof layer) => {
+    const view = of && viewValue(of.view);
+    return {
+      "data-view": view === viewValue(DEFAULT_VIEW) ? undefined : view,
+      "data-light": of?.light && ownLightValue(of.light),
+      "data-ground-shadow": of?.groundShadow && groundShadowValue(of.groundShadow),
+      "data-snapshot": of?.snapshot,
+      "data-snapshot-mark": of?.mark,
+    };
   };
-  const light = (of?: CanvasObjectLayer) => of?.light && ownLightValue(of.light);
-  const shadow = (of?: CanvasObjectLayer) => of?.groundShadow && groundShadowValue(of.groundShadow);
+  const [now, before] = [values(layer), values(was)];
+  return (Object.keys(now) as (keyof typeof now)[]).map((name) => [name, now[name], now[name] !== before[name]]);
+}
+
+// What a text's or an image's element says about its depth, the same way.
+function extrusionAttributes(
+  { extrusion }: SolidLayer,
+  { extrusion: was }: Pick<SolidLayer, "extrusion"> = {},
+): [string, string | undefined, boolean][] {
+  const [value, before] = [extrusion && extrusionValue(extrusion), was && extrusionValue(was)];
+  const [box, held] = [extrusion && snapshotBoxValue(extrusion.box), was && snapshotBoxValue(was.box)];
+  return [
+    ["data-extrusion", value, value !== before],
+    ...snapshotAttributes(extrusion, was),
+    ["data-snapshot-box", box, box !== held],
+  ];
+}
+
+// What an object layer's element says about its object, its place and its
+// picture, as typeAttributes says a text's type.
+function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [string, string | undefined, boolean][] {
   return [
     ["data-src", layer.model, layer.model !== was?.model],
     ["data-x", String(layer.x), layer.x !== was?.x],
@@ -3442,11 +3594,7 @@ function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [s
     ["data-width", String(layer.width), layer.width !== was?.width],
     ["data-height", String(layer.height), layer.height !== was?.height],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
-    ["data-view", view(layer), view(layer) !== (was && view(was))],
-    ["data-light", light(layer), light(layer) !== light(was)],
-    ["data-ground-shadow", shadow(layer), shadow(layer) !== shadow(was)],
-    ["data-snapshot", layer.snapshot, layer.snapshot !== was?.snapshot],
-    ["data-snapshot-mark", layer.mark, layer.mark !== was?.mark],
+    ...snapshotAttributes(layer, was),
   ];
 }
 
@@ -3648,6 +3796,35 @@ export function imageDrawing(layer: CanvasImageLayer, canvas: Size, native?: Siz
   return { ...layer, x: box.x + layer.x, y: box.y + layer.y, width: box.width, height: box.height };
 }
 
+/** The image layer a layer's picture draws as, with everything the two kinds
+ * share: an image itself, or a snapshot in its box. `native` is the size of an
+ * image's file where the layer's own won't do. */
+export function asImage(layer: CanvasPictureLayer, canvas: Size, native?: Size): CanvasImageLayer {
+  if (layer.kind === "object") {
+    const { kind: _k, model: _m, mark: _r, view: _v, light: _l, groundShadow: _g, snapshot, ...shared } = layer;
+    return { ...shared, src: snapshot };
+  }
+  if (layer.kind === "text") {
+    const { kind: _k, text: _t, font: _f, fontFamily: _n, size: _s, lineHeight: _h, ...placed } = layer;
+    const { tracking: _g, color: _c, align: _a, extrusion, ...shared } = placed;
+    return { ...shared, ...snapshotPlace(layer, extrusion) };
+  }
+  const extrusion = shownExtrusion(layer);
+  if (!extrusion) return layer;
+  const { extrusion: _e, replacementFit: _f, replacementAlign: _a, scaleX: _x, scaleY: _y, ...placed } = layer;
+  const { scaleCanvas: _c, ...shared } = placed;
+  return { ...shared, ...snapshotPlace(imageDrawing(layer, canvas, native), extrusion) };
+}
+
+function snapshotPlace({ x, y }: { x: number; y: number }, { snapshot, box }: LayerExtrusion) {
+  return { src: snapshot, x: x + box.left, y: y + box.top, width: box.width, height: box.height };
+}
+
+/** The image a layer's picture draws as, at the size and place it draws at. */
+export function pictureDrawing(layer: CanvasPictureLayer, canvas: Size, native?: Size): CanvasImageLayer {
+  return imageDrawing(asImage(layer, canvas, native), canvas, native);
+}
+
 export function imageUrl(layer: CanvasImageLayer, src: string | undefined): string | undefined {
   // An SVG's viewBox can keep its aspect ratio inside a stretched element.
   const stretch = layer.replacementFit === "stretch" || (layer.scaleX ?? 100) !== (layer.scaleY ?? 100);
@@ -3658,10 +3835,10 @@ export function imageUrl(layer: CanvasImageLayer, src: string | undefined): stri
 
 // The stylesheet's rule for an image reaches only one straight inside its
 // layer's element.
-const boxedImageStyle = (layer: CanvasPictureLayer) => (shownMask(layer) ? BOXED_IMAGE : undefined);
+const boxedImageStyle = (layer: LayerFields) => (shownMask(layer) ? BOXED_IMAGE : undefined);
 const BOXED_IMAGE = "display: block; max-width: none";
 
-function imageHtml(src: string | undefined, layer: CanvasPictureLayer): string {
+function imageHtml(src: string | undefined, layer: CanvasImageLayer | CanvasObjectLayer): string {
   const size = imageSize(layer);
   const attributes = [
     ...(src === undefined ? [] : [`src="${escapeHtml(src)}"`]),
@@ -3722,14 +3899,15 @@ function newLayerHtml(
     const reference = scaleCanvasValue(layer);
     if (reference) attributes.push(["data-scale-canvas", reference]);
     if (layer.rotation) attributes.push(["data-rotation", String(layer.rotation)]);
+    attributes.push(...writtenPairs(extrusionAttributes(layer)));
   }
   attributes.push(...drawingPairs(layer));
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);
   attributes.push(...statePairs(layer), ...newEffectAttributes(layer));
   if (layer.kind !== "group") {
-    const drawn = imageDrawing(layer, context.size);
+    const drawn = pictureDrawing(layer, context.size);
     attributes.push(["style", layerStyle(drawn, stacks.get(layer) ?? 1)]);
-    const src = imageUrl(layer, derivedSrc(layer.src, canvasPath));
+    const src = imageUrl(drawn, derivedSrc(drawn.src, canvasPath));
     return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), imageHtml(src, drawn))}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer), context.size);
@@ -3786,14 +3964,13 @@ function newFillHtml(layer: CanvasFillLayer, context: NewLayers, indent: string)
 }
 
 function newTextHtml(layer: CanvasTextLayer, context: NewLayers, indent: string): string {
-  const { stacks, newId } = context;
   const attributes: [string, string][] = [
-    ["data-id", newId()],
+    ["data-id", context.newId()],
     ["data-kind", "text"],
     ["data-name", layer.name],
   ];
-  attributes.push(...placedPairs(layer, typeAttributes(layer)));
-  attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
+  attributes.push(...placedPairs(layer, [...typeAttributes(layer), ...extrusionAttributes(layer)]));
+  attributes.push(["style", fileTextStyle(context, layer)]);
   return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), escapeText(layer.text))}</li>`;
 }
 

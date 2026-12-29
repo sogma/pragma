@@ -1,7 +1,7 @@
+import { drawsPicture } from "../../src/protocol/canvasExtrusion.ts";
 import type { CanvasImageLayer, CanvasLayer, LayerAdjustment } from "../../src/protocol/canvasFile.ts";
 import { filmValue, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { shownMask } from "../../src/protocol/canvasMask.ts";
-import { asImage, drawsPicture } from "../../src/protocol/canvasObject.ts";
 import { applyFilm, drawsFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
@@ -55,6 +55,7 @@ export function afterFilm(layer: CanvasImageLayer, format: Format): CanvasImageL
  * vectors still visible outside that coverage need a choice of preview. */
 export function stagePixels(
   layers: readonly CanvasLayer[],
+  canvas: { width: number; height: number },
   format: Format,
   nativePixels: (image: CanvasImageLayer) => boolean,
 ) {
@@ -85,7 +86,7 @@ export function stagePixels(
       if (layer.kind === "group") {
         if (walk(layer.layers) && !format.isIsolated(layer)) return true;
       } else if (drawsPicture(layer)) {
-        const image = asImage(layer);
+        const image = format.asImage(layer, canvas);
         if (imageMediaTypeForPath(image.src) === "image/svg+xml") vector ||= !own;
         else sampled ||= !!image.rotation || !nativePixels(image);
       } else if (layer.kind !== "solid") vector = true;

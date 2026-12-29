@@ -1,8 +1,24 @@
-// What is wrong with a 3D object's files or its picture, as its row, its
-// settings and an export say it.
-import type { CanvasLayerModel } from "../../src/protocol/api.ts";
-import type { CanvasObjectLayer } from "../../src/protocol/canvasFile.ts";
-import { type ObjectLight, snapshotMark } from "../../src/protocol/canvasObject.ts";
+// What the layers of a canvas that are drawn in 3D share: how each stands and is
+// lit, and what is wrong with its file or its picture, as its row, its settings
+// and an export say it.
+import { extrusionOf, type LayerExtrusion } from "../../src/protocol/canvasExtrusion.ts";
+import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
+
+type HeldIn3D = Pick<LayerExtrusion, "view" | "light" | "groundShadow">;
+
+/** How a layer stands in 3D and is lit, which an object holds itself and a text
+ * or an image in its depth, one switched off too. */
+export const heldIn3D = (layer: CanvasLayer): HeldIn3D | undefined =>
+  layer.kind === "object" ? layer : extrusionOf(layer);
+
+/** The fields of a layer that give it another view, light or ground shadow. */
+export function setIn3D(
+  layer: CanvasLayer,
+  change: Partial<HeldIn3D>,
+): Partial<HeldIn3D> | { extrusion: LayerExtrusion } {
+  const extrusion = extrusionOf(layer);
+  return extrusion ? { extrusion: { ...extrusion, ...change } } : change;
+}
 
 export type ObjectTrouble = "missing" | "missing picture" | "out of date";
 
@@ -12,23 +28,17 @@ export const OBJECT_TROUBLES: Record<ObjectTrouble, string> = {
   "out of date": "Out of date",
 };
 
-/** Whether the object's picture was drawn from what the canvas and its model
- * hold now. A model with no digest can't be drawn, so it puts nothing out of
- * date. */
-export function isOutOfDate(
-  layer: CanvasObjectLayer,
-  light: ObjectLight | undefined,
-  model: Pick<CanvasLayerModel, "digest"> | undefined,
-): boolean {
-  return model?.digest !== undefined && layer.mark !== snapshotMark(layer, light, model.digest);
-}
+/** Whether a picture with this mark was drawn from anything else than one drawn
+ * now, which gets the mark `now`. With no file to read there is none, and
+ * nothing is out of date. */
+export const isOutOfDate = (mark: string | undefined, now: string | undefined): boolean =>
+  now !== undefined && mark !== now;
 
 export function objectTrouble(
-  layer: CanvasObjectLayer,
-  light: ObjectLight | undefined,
-  files: { model: CanvasLayerModel | undefined; hasPicture: boolean },
+  { mark }: { mark?: string },
+  now: { hasFile: boolean; hasPicture: boolean; mark: string | undefined },
 ): ObjectTrouble | undefined {
-  if (!files.model) return "missing";
-  if (!files.hasPicture) return "missing picture";
-  return isOutOfDate(layer, light, files.model) ? "out of date" : undefined;
+  if (!now.hasFile) return "missing";
+  if (!now.hasPicture) return "missing picture";
+  return isOutOfDate(mark, now.mark) ? "out of date" : undefined;
 }

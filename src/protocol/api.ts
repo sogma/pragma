@@ -1264,27 +1264,34 @@ export interface CanvasLayerLut {
 }
 
 /** Where a text layer's font path lands: the font file's rooted path, and
- * its version, which changes with its bytes. */
+ * its version, which changes with its bytes. The digest of its contents is
+ * there for one a text is drawn in 3D from. */
 export interface CanvasLayerFont {
   path: string;
   version: string;
+  digest?: string;
 }
 
 /** Where a layer's path lands: the image's rooted path, and its version,
- * which changes with its bytes. */
+ * which changes with its bytes. The digest of its contents is there for one
+ * that is drawn in 3D. */
 export interface CanvasLayerImage {
   path: string;
   version: string;
+  digest?: string;
   /** The canvas reading the image owns this file in its verified companion. */
   owned?: true;
   /** A vector image's own size, which a browser can't be trusted to give for
-   * an SVG that sets none. */
+   * an SVG that sets none, and the size of one drawn in 3D, whose file the
+   * page never loads. */
   size?: { width: number; height: number };
 }
 
 // GET /api/canvas/images — where each `src` asked for lands, read from the
 // canvas at `path`, as an image, a font file, a LUT file or a 3D model; one
-// naming nothing that is there is absent.
+// naming nothing that is there is absent. An image or a font asked for as a
+// `digest` too comes with its contents' digest, as every model does, and an
+// image with its size.
 export interface CanvasImagesResponse {
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;

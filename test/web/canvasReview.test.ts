@@ -16,6 +16,7 @@ import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvas
 import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
 import { canvasDrawing } from "../../web/canvasReview.ts";
 import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 
 const MASK = { src: "poster.canvas/m.png", x: 0, y: 0, width: 480, height: 320 };
 const canvas = (layers: CanvasLayer[], over: Partial<CanvasContent> = {}): CanvasContent => ({
@@ -259,14 +260,48 @@ describe("what changed in a layer, in words", () => {
       object("a"),
       object("a", {
         ...{ model: "b.glb", view: { turn: -32, tilt: 14, lens: 85 }, width: 50, height: 50 },
-        ...{ light: { ...DEFAULT_LIGHT, setup: "neon" }, groundShadow: { amount: 45, softness: 40 } },
+        ...{
+          light: { ...DEFAULT_LIGHT, setup: "neon", fillColor: "#0189d2" },
+          groundShadow: { amount: 45, softness: 40 },
+        },
       }),
       [
         "3D file: a.glb → b.glb",
         "View: 0°, 0°, 50 mm → -32°, 14°, 85 mm",
-        "Light: Global light → Neon, -40°, 45°, 100%, 100%",
+        "Light: Global light → Neon, -40°, 45°, 100%, 100% #0189d2",
         "Ground shadow: Off → 45%, softness 40%",
         "Size: 100 × 100 → 50 × 50",
+      ],
+    ],
+    ["3D added", text("a"), text("a", { extrusion: EXTRUSION }), ["3D: Added"]],
+    ["3D removed", image("a", { extrusion: EXTRUSION }), image("a"), ["3D: Removed"]],
+    [
+      "3D switched off",
+      text("a", { extrusion: EXTRUSION }),
+      text("a", { extrusion: { ...EXTRUSION, hidden: true } }),
+      ["3D: On → Off"],
+    ],
+    [
+      "each setting of 3D, its picture unsaid",
+      text("a", { extrusion: EXTRUSION }),
+      text("a", {
+        extrusion: {
+          ...{ depth: 90, bevel: 0, edge: "flat", shine: 10, light: DEFAULT_LIGHT },
+          ...{ depthColor: "#22305c", bevelColor: "#f2c14e" },
+          ...{ view: { turn: 0, tilt: 0, lens: 85 }, snapshot: "poster.canvas/b.png", mark: "b" },
+          box: { left: 0, top: 0, width: 9, height: 9 },
+        },
+      }),
+      [
+        "3D depth: 60 px → 90 px",
+        "3D depth color: None → #22305c",
+        "3D bevel: 4 px → 0 px",
+        "3D bevel's shape: Round → Flat",
+        "3D bevel color: None → #f2c14e",
+        "3D shine: 40% → 10%",
+        "3D view: -32°, 14°, 50 mm → 0°, 0°, 85 mm",
+        "3D light: Global light → Studio, -40°, 45°, 100%, 100%",
+        "3D ground shadow: 45%, softness 40% → Off",
       ],
     ],
     ["a font", text("a"), text("a", { fontFamily: "Lora" }), ["Font: Inter → Lora"]],
@@ -487,6 +522,11 @@ describe("what changed in a layer, in words", () => {
       c: [{ label: "Order", to: "Moved up" }],
       b: [{ label: "Group", from: "None", to: "g" }],
     });
+  });
+
+  it("says nothing of a picture in 3D drawn anew", () => {
+    const again = { ...EXTRUSION, snapshot: "poster.canvas/b.png", mark: "b" };
+    expect(saidOf(text("a", { extrusion: EXTRUSION }), text("a", { extrusion: again }))).toBeUndefined();
   });
 
   it("names a setting it has no words for", () => {

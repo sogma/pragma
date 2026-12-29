@@ -14,8 +14,9 @@ export interface SliderRowOptions {
   /** The ends, in the row's unit. A typed value past one is held at it. */
   min: number;
   max: number;
-  /** The value a double click on the slider returns to. */
-  reset: number;
+  /** The value a double click on the slider returns to, asked for at the
+   * click where it depends on what is shown. */
+  reset: number | (() => number);
   /** What a value moves by, 1 by default: 0.1 keeps one decimal. */
   step?: number;
   /** Written after the number: "%" by default, "°", or "" for none. */
@@ -46,7 +47,8 @@ export interface SliderRow {
 const LOG_STEPS = 1000;
 
 export function createSliderRow(options: SliderRowOptions): SliderRow {
-  const { label, min, max, reset, step = 1, unit = "%", logarithmic = false, track } = options;
+  const { label, min, max, step = 1, unit = "%", logarithmic = false, track } = options;
+  const reset = () => (typeof options.reset === "number" ? options.reset : options.reset());
   const decimals = String(step).split(".")[1]?.length ?? 0;
   const round = (value: number) => Number((Math.round(value / step) * step).toFixed(decimals));
   // Below zero with a minus sign, which typing takes as a hyphen does.
@@ -58,7 +60,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   const growth = Math.log(max / min);
   const placeOf = (value: number) => (logarithmic ? (LOG_STEPS * Math.log(value / min)) / growth : value);
   const valueAt = (place: number) => (logarithmic ? clamp(min * Math.exp((growth * place) / LOG_STEPS)) : place);
-  let value = reset;
+  let value = typeof options.reset === "number" ? options.reset : min;
   // Text typed since the value was last shown, until it is applied.
   let typed = false;
 
@@ -152,7 +154,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
     apply(clamp(value + by * step));
   });
   slider.addEventListener("dblclick", () => {
-    if (!slider.disabled) apply(reset);
+    if (!slider.disabled) apply(clamp(reset()));
   });
 
   return {

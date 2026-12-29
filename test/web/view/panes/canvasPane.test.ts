@@ -59,6 +59,7 @@ import {
 } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeLayerSolids } from "../../../support/layerSolids.ts";
 import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { canvasLoaded } from "../../support/canvasLoaded.ts";
@@ -227,6 +228,7 @@ function setup(
     pickImage: vi.fn(),
     pickModel: vi.fn(),
     drawings: fakeObjectDrawings(),
+    solids: fakeLayerSolids(),
     expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
@@ -4732,7 +4734,8 @@ describe("a layer's menu", () => {
   });
 
   it("adds an adjustment or an effect to the layer from Add Adjustment and Add Effect, opened selected, one of each", async () => {
-    const setUp = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    const under4 = { ...UNDER, width: 4, height: 4 };
+    const setUp = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, under4] }, PATH), BOTH);
     await setUp.open();
     const { pane, deps } = setUp;
     const flyout = (label: string): Row[] => {
@@ -6125,7 +6128,7 @@ describe("layer effects", () => {
 
   it("adds an effect from the layer's menu, one of each, listed under its layer and opened selected", async () => {
     const { open, pane, deps, saved, stage } = setup(
-      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      newCanvasHtml({ width: 4, height: 4, layers: [{ ...TOP, width: 4, height: 4 }, UNDER] }, PATH),
       BOTH,
     );
     await open();
@@ -6142,6 +6145,7 @@ describe("layer effects", () => {
     expect(sectionNames(pane)).toEqual(["Stroke"]);
     expect(layerControl<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
+      ["3D", false],
       ["Blur", false],
       ["Stroke", true],
       ["Inner glow", false],

@@ -1,6 +1,7 @@
-// A canvas layer's effects: a blur, a stroke, an inner and an outer glow and
-// a shadow, one of each. Each is listed under its layer, and has its fields in
-// a section under the layer's settings.
+// A canvas layer's effects: 3D, a blur, a stroke, an inner and an outer glow
+// and a shadow, one of each. Each is listed under its layer, and has its fields
+// in a section under the layer's settings.
+import { extrusionOf, takesExtrusion } from "../../src/protocol/canvasExtrusion.ts";
 import type {
   BlurEdges,
   CanvasLayer,
@@ -11,22 +12,33 @@ import type {
   LayerStroke,
   StrokePosition,
 } from "../../src/protocol/canvasFile.ts";
+import type { MenuItem } from "../services/menus.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { createNumberBox, type NumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { createSegmented, type SegmentedOption } from "./segmented.ts";
 
-export type EffectKey = keyof LayerEffects;
+type DrawnEffect = keyof LayerEffects;
+export type EffectKey = DrawnEffect | "extrusion";
 
-/** Each effect in the order the list and the add menu show it. */
-export const EFFECT_ORDER: readonly EffectKey[] = ["blur", "stroke", "innerGlow", "outerGlow", "shadow"];
+/** Each effect in the order the list and the add menu show it. 3D comes first:
+ * the others are drawn on its picture. */
+export const EFFECT_ORDER: readonly EffectKey[] = ["extrusion", "blur", "stroke", "innerGlow", "outerGlow", "shadow"];
 
 /** The effects a layer's list and add menu hold. A shape's stroke is set beside
  * its color instead, so it is never both a setting and an effect there. */
-export const effectKeys = (layer: Pick<CanvasLayer, "kind">): readonly EffectKey[] =>
-  layer.kind === "shape" ? EFFECT_ORDER.filter((key) => key !== "stroke") : EFFECT_ORDER;
+export const effectKeys = (layer: CanvasLayer): readonly EffectKey[] =>
+  EFFECT_ORDER.filter((key) => {
+    if (key === "extrusion") return takesExtrusion(layer);
+    return key !== "stroke" || layer.kind !== "shape";
+  });
+
+/** The effect a layer has by this name, switched off or not. */
+export const effectOf = (layer: CanvasLayer, key: EffectKey): { hidden?: boolean } | undefined =>
+  key === "extrusion" ? extrusionOf(layer) : (layer as LayerEffects)[key];
 
 export const EFFECT_NAMES: Record<EffectKey, string> = {
+  extrusion: "3D",
   blur: "Blur",
   stroke: "Stroke",
   innerGlow: "Inner glow",
@@ -48,22 +60,23 @@ const NEW_EFFECTS: Required<LayerEffects> = {
   shadow: NEW_SHADOW,
 };
 
-/** The add menu's rows: each of `keys`, unavailable once the layer has it. A
- * blur on a layer covering the canvas starts keeping its edges, since soft
- * ones would turn the canvas's border see-through. */
+/** The add menu's rows: each effect `layer` takes, unavailable once it has it.
+ * `extrude` is what 3D's does, which has a picture to draw first. A blur on a
+ * layer covering the canvas starts keeping its edges, since soft ones would turn
+ * the canvas's border see-through. */
 export function addEffectItems(
-  keys: readonly EffectKey[],
-  effects: () => LayerEffects,
+  layer: CanvasLayer,
   coversCanvas: () => boolean,
   add: (key: EffectKey, effect: LayerEffects) => void,
-) {
-  const start = (key: EffectKey): LayerEffects =>
+  extrude: Pick<MenuItem, "disabled" | "tooltip" | "run">,
+): MenuItem[] {
+  const start = (key: DrawnEffect): LayerEffects =>
     key === "blur" && coversCanvas() ? { blur: { ...NEW_BLUR, edges: "keep" } } : { [key]: { ...NEW_EFFECTS[key] } };
-  return keys.map((key) => ({
-    label: EFFECT_NAMES[key],
-    disabled: () => effects()[key] !== undefined,
-    run: () => add(key, start(key)),
-  }));
+  return effectKeys(layer).map((key) => {
+    const label = EFFECT_NAMES[key];
+    if (key === "extrusion") return { label, ...extrude };
+    return { label, disabled: () => effectOf(layer, key) !== undefined, run: () => add(key, start(key)) };
+  });
 }
 
 /** The names of `keys`, joined for a sentence: "Stroke and Shadow". */
@@ -168,7 +181,7 @@ export interface EffectFields {
 
 /** The fields of one effect, which change no other. */
 export function createEffectFields(
-  key: EffectKey,
+  key: DrawnEffect,
   { limits, preview, change, cancel }: EffectFieldsOptions,
 ): EffectFields {
   if (key === "stroke") {

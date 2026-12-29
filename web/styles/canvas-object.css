@@ -1,6 +1,6 @@
-/* A 3D object on the canvas: the ball that turns it (web/lib/objectBall.ts),
-   the live drawing while it changes, and its settings
-   (web/lib/canvasObjectFields.ts). */
+/* What a canvas draws in 3D, an object or a layer given depth: the ball that
+   turns it (web/lib/objectBall.ts), the live drawing while it changes, and its
+   settings (web/lib/canvasObjectFields.ts, web/lib/canvasExtrusionFields.ts). */
 
 /* The rotate handle's mirror: below the outline, on a stem. */
 .canvas-object-ball {
@@ -89,6 +89,32 @@
 
 :is(.canvas-object-link, .canvas-object-trouble):empty {
   display: none;
+}
+
+.canvas-extrusion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-slider-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.canvas-slider-line > .canvas-text-swatch {
+  width: 28px;
+}
+
+.canvas-bevel-round {
+  --segmented-icon: var(--icon-bevel-round);
+}
+
+.canvas-bevel-flat {
+  --segmented-icon: var(--icon-bevel-flat);
 }
 
 .canvas-light-global {

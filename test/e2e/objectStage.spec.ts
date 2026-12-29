@@ -188,7 +188,7 @@ test("every turn stays inside the box, and a long shadow fades out at its edge",
       }),
     );
   for (const turn of [0, 45, 90]) {
-    const view = { turn, tilt: 20, lens: 18 };
+    const view = { turn, tilt: 20, lens: 8 };
     const low = lit({ right: -80, up: 8 });
     const seen = await picture(page, {
       model,
@@ -239,4 +239,133 @@ test("the light stays put on the canvas as the layer turns", async ({ page }) =>
   expect(brightness(upright, 0.6)).toBeGreaterThan(brightness(upright, 0.4) + 40);
   // Upside down, its own left is the canvas's right.
   expect(brightness(turned, 0.4)).toBeGreaterThan(brightness(turned, 0.6) + 40);
+});
+
+test("a key and a fill of another color light the object in it, the fill in place of its setup's own colors", async ({
+  page,
+}) => {
+  const model = glb([{ color: [0.8, 0.8, 0.8, 1] }]);
+  // One side faces the key and the other the fill alone.
+  const view = { turn: 45, tilt: 0, lens: 50 };
+  const sides = async (change: Partial<ObjectLight>) => {
+    const light = lit({ setup: "neon", right: 90, up: 0, ...change });
+    const seen = await picture(page, { model, look: { view, light }, side: 200 });
+    return { shaded: at(seen, 0.4, 0.5), lit: at(seen, 0.6, 0.5) };
+  };
+  const [red, green] = ["#ff0000", "#00ff00"];
+  const own = await sides({});
+  const filled = await sides({ fillColor: green });
+  // Neon's own fill is pink on that side.
+  expect(own.shaded[0]).toBeGreaterThan(own.shaded[1]);
+  expect(filled.shaded[1]).toBeGreaterThan(2 * Math.max(filled.shaded[0], filled.shaded[2]));
+  const keyed = await sides({ keyColor: red, fillColor: green, fill: 20 });
+  expect(keyed.lit[0]).toBeGreaterThan(2 * Math.max(keyed.lit[1], keyed.lit[2]));
+  expect(keyed.shaded[1]).toBeGreaterThan(2 * keyed.shaded[0]);
+});
+
+interface SolidPicture {
+  data: Buffer;
+  width: number;
+  height: number;
+  /** The color at a point of the flat layer, as shares of its size. */
+  over(x: number, y: number): number[];
+}
+
+/** Rectangles of these sizes made solid, all drawn in the page on one stage. */
+async function solidPictures(page: Page, looks: Omit<Stage.SolidLook, "light">[]): Promise<SolidPicture[]> {
+  const drawn = await page.evaluate(
+    async (looks) => {
+      const { createObjectStage } = (await import(`${location.origin}/lib/objectStage.ts`)) as typeof Stage;
+      const stage = createObjectStage();
+      const made: { png: string; box: { left: number; top: number; width: number; height: number } }[] = [];
+      try {
+        for (const look of looks) {
+          const { width, height } = look.flat;
+          const [x, y] = [width / 2, height / 2];
+          const corners = [
+            [-x, -y],
+            [-x, y],
+            [x, y],
+            [x, -y],
+          ];
+          const solid = stage.solid({ loops: [corners.map(([x, y]) => ({ x, y }))], width, height });
+          const { blob, box } = await stage.pictureSolid(solid, look);
+          solid.dispose();
+          const held = new Uint8Array(await blob.arrayBuffer());
+          made.push({ png: btoa(Array.from(held, (byte) => String.fromCharCode(byte)).join("")), box });
+        }
+        return made;
+      } finally {
+        stage.dispose();
+      }
+    },
+    looks.map((look) => ({ ...look, light: lit() })),
+  );
+  return Promise.all(
+    drawn.map(async ({ png, box }, index) => {
+      const { flat } = looks[index];
+      const { data, info } = await sharp(Buffer.from(png, "base64"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return {
+        ...{ data, width: info.width, height: info.height },
+        over(x: number, y: number) {
+          const across = Math.round(((x * flat.width - box.left) * info.width) / box.width);
+          const down = Math.round(((y * flat.height - box.top) * info.height) / box.height);
+          const from = (down * info.width + across) * 4;
+          return [...data.subarray(from, from + 4)];
+        },
+      };
+    }),
+  );
+}
+
+const PLATE = { depth: 100, bevel: 40, edge: "flat", shine: 0, color: "#d01010" } as const;
+
+test("a solid's sides and its bevel take colors of their own, or match what they stand beside", async ({ page }) => {
+  const flat = { width: 200, height: 200 };
+  const named = ([r, g, b]: number[]) => (r > 2 * Math.max(g, b) ? "red" : g > 2 * Math.max(r, b) ? "green" : "blue");
+  const [depthColor, bevelColor] = ["#1020d0", "#10a010"];
+  const colors = [{}, { depthColor }, { bevelColor }, { depthColor, bevelColor }];
+  // From the front, from behind, and from above, where the wall between the
+  // bevels is all there is.
+  const turns = [
+    { turn: 0, tilt: 0 },
+    { turn: 180, tilt: 0 },
+    { turn: 0, tilt: 90 },
+  ];
+  const drawn = await solidPictures(
+    page,
+    colors.flatMap((own) => turns.map((turn) => ({ ...PLATE, ...own, flat, view: { ...turn, lens: 200 } }))),
+  );
+  const seen = colors.map((_, at) => {
+    const [front, back, above] = drawn.slice(3 * at);
+    // The bevel's left part and the middle.
+    return [
+      ...[front.over(0.1, 0.5), front.over(0.5, 0.5)],
+      ...[back.over(0.1, 0.5), back.over(0.5, 0.5), above.over(0.5, 0.5)],
+    ].map(named);
+  });
+  expect(seen).toEqual([
+    ["red", "red", "red", "red", "red"],
+    ["red", "red", "blue", "red", "blue"],
+    ["green", "red", "green", "red", "red"],
+    ["green", "red", "green", "red", "blue"],
+  ]);
+});
+
+test("the widest lens cuts nothing off a solid turned to a near corner", async ({ page }) => {
+  const look = { ...PLATE, depth: 4, bevel: 0, flat: { width: 400, height: 20 } };
+  const turns = [35, 52, 65, 90];
+  const drawn = await solidPictures(
+    page,
+    turns.map((turn) => ({ ...look, view: { turn, tilt: 0, lens: 8 } })),
+  );
+  for (const { data, width, height } of drawn) {
+    const alpha = (x: number, y: number) => data[(y * width + x) * 4 + 3];
+    const rows = Array.from({ length: height }, (_, y) => Math.max(alpha(0, y), alpha(width - 1, y)));
+    const columns = Array.from({ length: width }, (_, x) => Math.max(alpha(x, 0), alpha(x, height - 1)));
+    expect(Math.max(...rows, ...columns)).toBe(0);
+  }
 });

@@ -22,6 +22,22 @@ import type {
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import { areaBox } from "../../../src/protocol/canvasArea.ts";
 import { type CanvasExportSettings, canvasExportQuery } from "../../../src/protocol/canvasExports.ts";
+import {
+  drawsPicture,
+  drawsSnapshot,
+  type ExtrudedLayer,
+  extrudedPaths,
+  extrusionOf,
+  flatSize,
+  type LayerExtrusion,
+  pictureSrc,
+  type SnapshotBox,
+  type SnapshotLayer,
+  type SolidLayer,
+  shownExtrusion,
+  snapshotOf,
+  takesExtrusion,
+} from "../../../src/protocol/canvasExtrusion.ts";
 import type {
   AdjustmentLook,
   BlendMode,
@@ -61,15 +77,7 @@ import {
   shownMask,
 } from "../../../src/protocol/canvasMask.ts";
 import { matchLayers } from "../../../src/protocol/canvasMerge.ts";
-import {
-  asImage,
-  drawsPicture,
-  lightInUse,
-  type ObjectLight,
-  type ObjectView,
-  pictureSrc,
-  viewValue,
-} from "../../../src/protocol/canvasObject.ts";
+import { lightInUse, type ObjectLight, viewValue } from "../../../src/protocol/canvasObject.ts";
 import type { PathLine } from "../../../src/protocol/canvasPath.ts";
 import {
   type CornerRadii,
@@ -100,7 +108,14 @@ import {
 } from "../../../src/protocol/types.ts";
 import type { VignetteFrame } from "../../../src/protocol/vignette.ts";
 import { type CanvasFillDeps, createCanvasFill, type FillLanding } from "../../canvasFill.ts";
-import { createObjectEdits, type ObjectScene, sceneLight } from "../../canvasObjectEdits.ts";
+import {
+  createObjectEdits,
+  type LayerSolid,
+  type LiveDrawing,
+  type ObjectChange,
+  type ObjectScene,
+  sceneLight,
+} from "../../canvasObjectEdits.ts";
 import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
 import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
@@ -146,7 +161,7 @@ import {
   showsAlone,
 } from "../../core/canvasLayerTree.ts";
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
-import { OBJECT_TROUBLES, type ObjectTrouble, objectTrouble } from "../../core/canvasObjects.ts";
+import { heldIn3D, OBJECT_TROUBLES, type ObjectTrouble, objectTrouble, setIn3D } from "../../core/canvasObjects.ts";
 import { libraryIds, libraryRowOf, onLibraryRows } from "../../core/libraries.ts";
 import { carriesDesktopFiles, desktopFiles, isReadOnlyTab, linkDropEffect, stripExtension } from "../../core/paths.ts";
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
@@ -181,9 +196,11 @@ import {
   type EffectKey,
   effectKeys,
   effectList,
+  effectOf,
   joinNames,
   NEW_STROKE,
 } from "../../lib/canvasEffects.ts";
+import { createExtrusionFields, type ExtrusionForm, newExtrusion } from "../../lib/canvasExtrusionFields.ts";
 import { addStop, createGradientEditor, type GradientEditor, gradientAs, moveStop } from "../../lib/canvasGradient.ts";
 import {
   alongLine,
@@ -227,8 +244,8 @@ import { createCanvasMasks, type ShownMask } from "../../lib/canvasMasks.ts";
 import {
   createObjectFields,
   NEW_GROUND_SHADOW,
+  NEW_VIEW,
   type ObjectFieldChange,
-  VIEW_PRESETS,
 } from "../../lib/canvasObjectFields.ts";
 import { createPartSections, keepPinned, type PartFields } from "../../lib/canvasPartSections.ts";
 import { areaIn, boxAround, isOnPath, isPath, lineOf, type PathLayer } from "../../lib/canvasPath.ts";
@@ -333,6 +350,7 @@ import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../se
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
+import { type LayerSolids, layerSolids } from "../../services/layerSolids.ts";
 import { createLinkedFrom, type LinkedFromDeps } from "../../services/linkedFrom.ts";
 import { createLutPicker } from "../../services/lutPicker.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
@@ -446,6 +464,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasFilmLayer, "film">> &
   Partial<Pick<CanvasVignetteLayer, "vignette">> &
   Partial<Pick<CanvasObjectLayer, "model" | "view" | "light" | "groundShadow">> &
+  Partial<Pick<CanvasTextLayer, "extrusion">> &
   LayerAdjustments &
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
@@ -467,13 +486,13 @@ interface HandleTarget<Layer extends PlacedLayer> {
 
 const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
   layer !== undefined && (layer.kind === undefined || layer.kind === "image");
-// A layer drawn from a picture file: an image, or an object by the picture
+// A layer whose box is its picture's: an image, or an object by the snapshot
 // the canvas keeps of it.
-const isPicture = (layer: CanvasLayer | undefined): layer is CanvasPictureLayer =>
-  layer !== undefined && drawsPicture(layer);
+type BoxedPicture = CanvasImageLayer | CanvasObjectLayer;
+const isPicture = (layer: CanvasLayer | undefined): layer is BoxedPicture => isImage(layer) || layer?.kind === "object";
 
 // A layer drawn by its own pixels, placed by its offset.
-type PlacedLayer = CanvasPictureLayer | CanvasTextLayer | CanvasShapeLayer;
+type PlacedLayer = BoxedPicture | CanvasTextLayer | CanvasShapeLayer;
 const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer =>
   isPicture(layer) || layer?.kind === "text" || layer?.kind === "shape";
 // A layer that takes adjustments and effects of its own: every kind but those
@@ -578,19 +597,21 @@ const SIZE_PRESETS = [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 2
 const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
-// The settings of a 3D object that its picture shows.
-const REDRAWS: ReadonlySet<string> = new Set([
-  "model",
-  "view",
-  "light",
-  "groundShadow",
-  "width",
-  "height",
-  "rotation",
-] satisfies (keyof CanvasObjectLayer)[]);
-// Where a new 3D object stands, and how much of the canvas's shorter side it
-// takes.
-const NEW_VIEW: ObjectView = { turn: VIEW_PRESETS[0].turn, tilt: VIEW_PRESETS[0].tilt, lens: 50 };
+// The settings of each kind of layer that a picture of it in 3D shows, besides
+// those of its depth.
+const settingNames = (...names: (keyof LayerChange)[]): ReadonlySet<string> => new Set(names);
+const REDRAWS: Record<SnapshotLayer["kind"] & string, ReadonlySet<string>> = {
+  object: settingNames("model", "view", "light", "groundShadow", "width", "height", "rotation"),
+  text: settingNames(
+    ...(["text", "font", "fontFamily", "size", "lineHeight", "tracking", "width", "color", "align"] as const),
+    "rotation",
+  ),
+  image: settingNames(
+    ...(["src", "width", "height", "replacementFit", "scaleX", "scaleY", "scaleCanvas"] as const),
+    "rotation",
+  ),
+};
+// How much of the canvas's shorter side a new 3D object takes.
 const NEW_OBJECT_SHARE = 0.75;
 // What stands in for that side on an infinite canvas with nothing on it.
 const DEFAULT_OBJECT_SIDE = 1024;
@@ -685,10 +706,20 @@ function carryFolds(nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>): void {
 }
 
 // Whether `now` is still the layer `asked` was: every value alike but its
-// place among the file's elements, which a layer added above it moves.
+// place among the file's elements, which a layer added above it moves, and the
+// picture of it in 3D, which lands by itself.
+const LANDS_APART = ["key", "snapshot", "mark", "box"];
 function sameLayer(now: CanvasLayer, asked: CanvasLayer): boolean {
-  const values = (layer: CanvasLayer) => JSON.stringify(layer, (name, value) => (name === "key" ? undefined : value));
+  const values = (layer: CanvasLayer) =>
+    JSON.stringify(layer, (name, value) => (LANDS_APART.includes(name) ? undefined : value));
   return values(now) === values(asked);
+}
+
+// The values of `next` that differ from those of `was`, but for its picture.
+function differing(was: LayerExtrusion, next: LayerExtrusion): Partial<LayerExtrusion> {
+  const now = Object.entries(next).filter(([name]) => !LANDS_APART.includes(name));
+  const before = was as unknown as Record<string, unknown>;
+  return Object.fromEntries(now.filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(before[name])));
 }
 
 /** The size `width` × `height` prints at, at `ppi`, in centimeters. */
@@ -699,7 +730,8 @@ function printSize(width: number, height: number, ppi: number): string {
 
 export interface CanvasPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
-  fetchImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse>;
+  /** Where each of `srcs` lands, those in `extruded` with a digest too. */
+  fetchImages(path: string, srcs: readonly string[], extruded?: readonly string[]): Promise<CanvasImagesResponse>;
   importImage: typeof postCanvasImport;
   mergeLayers: typeof postCanvasMerge;
   writeImport: SaveQueue["writeImport"];
@@ -758,8 +790,10 @@ export interface CanvasPaneDeps {
   drags: ImageDrag;
   /** The images painted in this window. */
   painted: PaintedImages;
-  /** What draws 3D objects while they change, in every group. */
+  /** What draws the layers in 3D while they change, in every group, and what
+   * makes a text or an image solid for it. */
   drawings: ObjectDrawings;
+  solids: LayerSolids;
   /** An edit of `path` is on its way, which its next save waits for. */
   expectEdit(path: string, made: Promise<unknown>): void;
   /** How the Brush and the Eraser are set, in every group. */
@@ -1059,6 +1093,7 @@ export function canvasPane(
         drags: wiring.treeActions,
         painted: paintedImages,
         drawings: objectDrawings,
+        solids: layerSolids,
         expectEdit: saveQueue.expect,
         brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
         selectionBrush: canvasSelectionBrush,
@@ -1151,8 +1186,12 @@ interface StageSide {
 
 const isObject = (layer: CanvasLayer): layer is CanvasObjectLayer => layer.kind === "object";
 
-const objectPictures = (layers: readonly CanvasLayer[]): Set<string> =>
-  new Set(layerNodes(layers).flatMap(({ layer }) => (isObject(layer) ? [layer.snapshot] : [])));
+/** The box a text's or an image's solid takes in its element, and whether that
+ * tells the size its layer has flat. */
+type SolidBox = Pick<LiveDrawing, "sized"> & { box: SnapshotBox };
+
+const snapshotsOf = (layers: readonly CanvasLayer[]): Set<string> =>
+  new Set(layerNodes(layers).flatMap(({ layer }) => snapshotOf(layer)?.snapshot ?? []));
 
 export function createCanvasPane(
   group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showControls" | "fileWork">,
@@ -1252,27 +1291,29 @@ export function createCanvasPane(
     area: area.selected(),
     pen: pen.shown(),
   });
-  // The changes to 3D objects whose new pictures are still being drawn, and a
-  // light for the whole canvas while it is tried out.
+  // The changes to what is drawn in 3D whose new pictures are still being
+  // drawn, and a light for the whole canvas while it is tried out.
   const objects = createObjectEdits({
     drawings: deps.drawings,
     painted: deps.painted,
     scene: () => (path && canEdit() && !deps.reviews.owner(path) ? { path, ...savedScene() } : undefined),
     model: (src) => models[src],
-    hasPicture: (layer) => imageAt(layer.snapshot) !== undefined,
-    lookUp: findModels,
+    solid: solidOf,
+    flat: flatSizeOf,
+    hasPicture: (snapshot) => imageAt(snapshot) !== undefined,
+    lookUp: findFiles,
     folder: ownFolder,
-    async still(adding) {
+    async still(waits) {
       while (dragging || dropDrawn || pressing) await new Promise((resolve) => window.setTimeout(resolve, 30));
-      if (adding) stopTyping();
+      if (waits) stopTyping();
     },
-    land(next) {
-      const change = prepareChange(next.layers, canvasSize(), { light: next.light });
+    land({ layers: next, light, width, height, ppi, infinite }) {
+      const change = prepareChange(next, { width, height }, { light, ppi, infinite });
       if (!change) return false;
-      const was = objectPictures(layers);
+      const was = snapshotsOf(layers);
       change.apply();
       // Its file goes with this save: one that comes back is a new one.
-      const kept = objectPictures(layers);
+      const kept = snapshotsOf(layers);
       for (const src of was) if (!kept.has(src) && deps.painted.picture(src)) delete images[src];
       return true;
     },
@@ -1284,12 +1325,15 @@ export function createCanvasPane(
     changed(tried) {
       if (dragging) stepAgain?.();
       drawStage(tried ? staged : undefined);
-      if (selectedLayer()?.kind === "object") drawSettings();
+      // A field in use shows what it tries, which only a computer that can't
+      // draw 3D takes back.
+      const layer = selectedLayer();
+      if (layer && drawsSnapshot(layer) && (!tried || deps.drawings.unavailable())) drawSettings();
     },
     announce: (text) => void group.announce(text),
   });
   let lightTried: ObjectLight | undefined;
-  const savedScene = (): ObjectScene => ({ layers, light: sceneLight(parsed?.light) });
+  const savedScene = (): ObjectScene => ({ ...canvasSize(), layers, light: sceneLight(parsed?.light) });
   // The layers as the last change asked for them, landed or not.
   const shownLayers = (): readonly CanvasLayer[] => (standIn ? layers : objects.shown(savedScene()).layers);
   const shownLight = (): ObjectLight => (standIn ? savedScene() : objects.shown(savedScene())).light;
@@ -1356,12 +1400,14 @@ export function createCanvasPane(
     press: turnFrom,
     preview(view) {
       const layer = selected && layerAtPath(shownLayers(), selected);
-      if (!selected || layer?.kind !== "object") return;
-      drawStage(replaceAt(shownLayers(), selected, { ...layer, view }));
-      if (layerPanel?.fields === "object") layerPanel.show({ ...layer, view });
+      if (!selected || !layer || !drawsSnapshot(layer)) return;
+      const turned = { ...layer, ...setIn3D(layer, { view }) };
+      drawStage(replaceAt(shownLayers(), selected, turned));
+      showIn3D(turned);
     },
     end(view, keep) {
-      if (keep && selected) changeLayer(selected, { view });
+      const layer = keep && selected ? layerAtPath(shownLayers(), selected) : undefined;
+      if (selected && layer) changeLayer(selected, setIn3D(layer, { view }));
       else {
         drawStage();
         drawSettings();
@@ -1766,8 +1812,15 @@ export function createCanvasPane(
   // It opens and shuts beside the names over the canvas.
   resizes.observe(toolColumn.element);
 
+  // The file of a layer's own picture, an object's snapshot.
   function imageOf(layer: CanvasLayer): ShownImage | undefined {
-    return isPicture(layer) ? imageAt(pictureSrc(layer)) : undefined;
+    return isPicture(layer) ? imageAt(layer.kind === "object" ? layer.snapshot : layer.src) : undefined;
+  }
+
+  // The file a layer is drawn from, which for a text or an image with depth is
+  // its snapshot.
+  function drawnFileOf(layer: CanvasLayer): ShownImage | undefined {
+    return drawsPicture(layer) ? imageAt(pictureSrc(layer)) : undefined;
   }
 
   // The file a layer's or a mask's path names, painted here or on disk.
@@ -1778,12 +1831,12 @@ export function createCanvasPane(
     const name = basenameOf(src);
     const size = image
       ? { width: boxWidth(image.frame), height: boxHeight(image.frame) }
-      : { width: drawn?.side ?? 0, height: drawn?.side ?? 0 };
+      : { width: drawn?.width ?? 0, height: drawn?.height ?? 0 };
     return { path: `${companionOf(path)}/${name}`, version: name, owned: true, size, drawn };
   }
 
-  // The picture of a 3D object drawn in this window, under a path of this
-  // canvas's own.
+  // The snapshot of a layer drawn in this window, under a path of this canvas's
+  // own.
   function drawnAt(src: string): DrawnPicture | undefined {
     const picture = deps.painted.picture(src);
     return picture && isOwn(src) ? picture : undefined;
@@ -1810,6 +1863,37 @@ export function createCanvasPane(
 
   function fontOf(layer: CanvasTextLayer): CanvasLayerFont | undefined {
     return layer.font === undefined ? undefined : fonts[layer.font];
+  }
+
+  // What a text or an image is made solid from, and what names its file's
+  // contents in the mark of its snapshot.
+  function solidOf(layer: ExtrudedLayer, canvas: Size): LayerSolid | undefined {
+    if (!path) return undefined;
+    if (layer.kind === "text") {
+      const font = fontOf(layer);
+      const contents = layer.font === undefined ? (layer.fontFamily ?? "") : font?.digest;
+      return { source: deps.solids.text(path, layer, font), contents };
+    }
+    const image = imageOf(layer);
+    const flat = flatSizeOf(layer, canvas);
+    if (!image || !flat) return undefined;
+    const shown = {
+      version: `${image.path}\0${image.version}`,
+      from: paintedAt(layer.src) ?? stillOf(image),
+      vector: rasterImageMediaTypeForPath(image.path) ? undefined : image.size,
+    };
+    // Both edges of a thin box meet in its middle.
+    const { depth, bevel } = layer.extrusion;
+    return {
+      source: deps.solids.image(layer.name, shown, flat, Math.min(bevel, depth / 2)),
+      contents: images[layer.src]?.digest,
+    };
+  }
+
+  // The size an image is drawn at on a canvas of this size, flat.
+  function flatSizeOf(layer: ExtrudedLayer, canvas: Size): Size | undefined {
+    if (!format || layer.kind === "text") return undefined;
+    return drawnSize(format.imageDrawing(layer, canvas, ownSize(layer)));
   }
 
   function listFamilies(): Promise<string[]> {
@@ -1855,7 +1939,6 @@ export function createCanvasPane(
     at: LayerPath,
     stack: number,
     side = edited,
-    visible = true,
   ): void {
     if (!format) return;
     if (isFillLayer(layer)) {
@@ -1872,9 +1955,11 @@ export function createCanvasPane(
       if (frame) frameVignettes(item, layer, frame, side);
       return;
     }
-    if (layer.kind !== "text") {
-      const drawing = imageDrawing(layer);
-      if (layer.kind === "object") showObject(item, layer, drawing, at, side);
+    const live = liveIn(item, layer, side);
+    const shows = asDrawn(item, layer);
+    if (drawsPicture(shows)) {
+      const drawing = stagePicture(shows);
+      if (drawsSnapshot(shows)) showSnapshot(item, drawing, live, at, side);
       if (dragging) content.querySelector(".canvas-resampled")?.remove();
       const canvas = content.querySelector<HTMLCanvasElement>("canvas.canvas-film-render");
       if (canvas && drawing.width && drawing.height) {
@@ -1882,10 +1967,24 @@ export function createCanvasPane(
         canvas.style.height = `${drawing.height}px`;
       }
       item.setAttribute("style", format.layerStyle(canvas ? afterFilm(drawing, format) : drawing, stack));
-      if (rasterImageMediaTypeForPath(drawing.src)) placeBitmap(item, drawing);
-      return;
-    }
+      if (live || rasterImageMediaTypeForPath(drawing.src)) placeBitmap(item, drawing);
+    } else if (layer.kind === "text") placeText(item, layer, at, stack, side);
+  }
+
+  // A text layer in its own letters.
+  function placeText(
+    item: HTMLElement,
+    layer: CanvasTextLayer,
+    at: LayerPath,
+    stack: number,
+    side: StageSide,
+    visible = true,
+  ): void {
+    if (!format) return;
+    const content = contentOf(item);
     const typed = item === editing?.item;
+    // The picture it may have shown was held to the screen's own pixels.
+    item.classList.remove("canvas-raster", "canvas-pixel-grid");
     item.setAttribute(
       "style",
       format.textStyle(typed ? { ...layer, mask: undefined } : layer, stack, stageFamily(layer)),
@@ -1899,34 +1998,58 @@ export function createCanvasPane(
     }
   }
 
-  // Each object's picture, for its element to go back to after a live drawing.
+  // How each text or image with depth lies in its element.
+  const solids = new WeakMap<HTMLElement, SolidBox>();
+
+  // The key of the text in 3D typed in last on the stage, which keeps its
+  // letters there till they are solid: its last picture says something else.
+  let lettered: number | undefined;
+
+  // The live drawing of a layer in 3D in `item`, none at rest, and the box it
+  // takes there noted for what lies on it. A text being typed in shows its
+  // letters, and one with no picture of its depth so far shows flat.
+  function liveIn(item: HTMLElement, layer: PlacedLayer, side: StageSide, visible = true) {
+    const solid = item !== editing?.item && drawsSnapshot(layer);
+    const sharpness = view.zoom * (window.devicePixelRatio || 1);
+    const live = solid && visible ? objects.live(layer, lightTried ?? shownLight(), side.masks, sharpness) : undefined;
+    const typed = lettered !== undefined && layer.key === lettered;
+    if (typed && solid && visible && (!live || live.canvas)) lettered = undefined;
+    const extrusion = solid && !(typed && lettered !== undefined) ? shownExtrusion(layer) : undefined;
+    const box = live?.box ?? (extrusion?.snapshot ? extrusion.box : undefined);
+    if (extrusion && box) solids.set(item, { box, sized: live?.sized ?? true });
+    else solids.delete(item);
+    return live?.canvas;
+  }
+
+  // `layer` as `item` draws it. While its picture is drawn anew, that is ahead
+  // of the box its file has.
+  function asDrawn<Layer extends CanvasLayer>(item: HTMLElement | undefined, layer: Layer): Layer {
+    const extrusion = shownExtrusion(layer);
+    const box = item && solids.get(item)?.box;
+    if (!extrusion || box === extrusion.box) return layer;
+    return { ...layer, extrusion: box && { ...extrusion, box } };
+  }
+
+  // Each snapshot's element, for its layer to go back to after a live drawing.
   const restingPictures = new WeakMap<HTMLElement, HTMLImageElement>();
 
-  // An object placed anew in the element it has: drawn live while it is
-  // changed, else by its picture, through a Film of its own either way.
-  function showObject(
+  // A layer in 3D placed anew in the element it has: drawn live while it is
+  // changed, else by its snapshot, through a Film of its own either way.
+  function showSnapshot(
     item: HTMLElement,
-    layer: CanvasObjectLayer,
     drawing: CanvasImageLayer,
+    live: HTMLCanvasElement | undefined,
     at: LayerPath,
     side: StageSide,
   ): void {
     const content = contentOf(item);
-    const held = content.querySelector(":scope > :is(img, canvas)");
-    const live = liveObject(layer, side);
-    // Its old picture stays till the model is open.
-    if (!live && held instanceof HTMLImageElement) return;
-    const image = imageOf(layer);
-    const picture = live ?? restingPictures.get(item) ?? (image && sized(pictureOf(image, 0, side), layer));
+    const image = imageAt(drawing.src);
+    const resting = restingPictures.get(item) ?? (image && pictureOf(image, 0, side));
+    const picture = live ?? (resting && sized(resting, drawing));
     if (!picture || !format) return;
     const next = side.film.draw(pathKey(at), drawing, picture, format) ?? picture;
-    if (held === next) return;
-    if (held) held.replaceWith(next);
-    else content.prepend(next);
+    if (content.firstChild !== next) content.replaceChildren(next);
   }
-
-  const liveObject = (layer: CanvasObjectLayer, side: StageSide): HTMLCanvasElement | undefined =>
-    objects.live(layer, lightTried ?? shownLight(), side.masks, view.zoom * (window.devicePixelRatio || 1));
 
   // Swaps the vignettes in `item`'s filter for ones that name their frame, and
   // adds the filters a frame new to the stage needs. A filter read back from a
@@ -1989,11 +2112,17 @@ export function createCanvasPane(
       return;
     }
     masks.fit(view.zoom);
-    const drawn = format.layerMasks(tree, canvasSize(), maskPicture, side === edited ? reach : undefined);
+    const itemAt = (at: LayerPath) => side.items.get(pathKey(at));
+    const shown = nodes.reduce((all, { layer, path: at }) => {
+      const now = asDrawn(itemAt(at), layer);
+      return now === layer ? all : replaceAt(all, at, now);
+    }, tree);
+    const drawn = format.layerMasks(shown, canvasSize(), maskPicture, side === edited ? reach : undefined);
     const held: ShownMask[] = [];
-    for (const { layer, path: at } of nodes) {
+    for (const { path: at } of nodes) {
+      const layer = layerAtPath(shown, at) as CanvasLayer;
       const mask = drawn.get(layer);
-      const item = side.items.get(pathKey(at));
+      const item = itemAt(at);
       if (!mask || !item || item === editing?.item) continue;
       held.push({ owner: maskOwner(side.masks, layer, at), mask });
       maskItem(item, layer, mask, side);
@@ -2009,8 +2138,8 @@ export function createCanvasPane(
     if (!format) return;
     let content = contentOf(item);
     const masked =
-      isPicture(layer) && content.querySelector("canvas.canvas-film-render")
-        ? afterFilm(asImage(layer), format)
+      drawsPicture(layer) && content.querySelector("canvas.canvas-film-render")
+        ? afterFilm(format.asImage(layer, canvasSize(), ownSize(layer)), format)
         : layer;
     const styles = format.maskBoxStyles(masked, mask, canvasSize());
     if (content === item) {
@@ -2046,11 +2175,12 @@ export function createCanvasPane(
     const canvas = canvasSize();
     const adjusted = item.querySelector<HTMLCanvasElement>(":scope > canvas[data-backdrop]");
     if (adjusted) return adjustedDrawing(adjusted, canvas);
-    const size = isPicture(layer) && sizeOf(layer);
+    const shows = asDrawn(item, layer);
+    const drawn = drawsPicture(shows) ? stagePicture(shows) : undefined;
+    const size = drawn && drawnSize(drawn);
     if (size) {
-      const { x, y } = placed(layer);
-      const { rotation = 0 } = layer;
-      const box = { x, y, ...size, rotation, offset: offsetOf(layer, size) };
+      const { x, y, rotation = 0 } = drawn;
+      const box = { x, y, ...size, rotation, offset: offsetOf(drawn, size) };
       const picture = pictureDrawing(contentOf(item), box);
       if (picture) return picture;
     }
@@ -2135,12 +2265,12 @@ export function createCanvasPane(
     if (!landed.size) return;
     const fresh = [...landed.values()].some(Boolean);
     const rebuild = pictureNodes().some(({ layer }) => {
-      const image = imageOf(layer);
+      const image = drawnFileOf(layer);
       if (!image) return false;
       const url = stillOf(image);
       if (!landed.has(url)) return false;
       if (
-        (rasterImageMediaTypeForPath(image.path) && !nativePixels(imageDrawing(layer))) ||
+        (rasterImageMediaTypeForPath(image.path) && !nativePixels(stagePicture(layer))) ||
         layer.adjustments?.some((look) => look.filter === "film" && !look.hidden)
       )
         return true;
@@ -2149,6 +2279,7 @@ export function createCanvasPane(
         landed.get(url) &&
         !image.size &&
         isImage(layer) &&
+        !shownExtrusion(layer) &&
         layer.replacementFit &&
         (layer.width !== size?.width || layer.height !== size?.height)
       );
@@ -2193,8 +2324,8 @@ export function createCanvasPane(
     side.pictures.set(url, held);
     const kept = held[nth];
     if (kept) return kept;
-    // One just drawn comes decoded, so the object never blinks as its picture
-    // takes the place of the live drawing.
+    // One just drawn comes decoded, so its layer never blinks as it takes the
+    // place of the live drawing.
     const made = side === edited && nth === 0 && !image.drawn?.image.isConnected ? image.drawn?.image : undefined;
     const img = made ?? el("img");
     img.alt = "";
@@ -2215,12 +2346,21 @@ export function createCanvasPane(
     return img;
   }
 
-  function imageDrawing(layer: CanvasPictureLayer): CanvasImageLayer {
-    const image = asImage(layer);
-    return format?.imageDrawing(image, canvasSize(), ownSize(layer)) ?? image;
+  // Where the box of an image or an object lies. One given depth keeps the box
+  // it has flat, for its selection, its settings and a press.
+  function imageDrawing(layer: BoxedPicture): CanvasImageLayer {
+    const { imageDrawing: boxed, asImage } = format as CanvasFormat;
+    const canvas = canvasSize();
+    return boxed(layer.kind === "object" ? asImage(layer, canvas) : layer, canvas, ownSize(layer));
   }
 
-  type Drawn<Layer> = Layer extends CanvasPictureLayer ? CanvasImageLayer : Layer;
+  // The image the stage draws a layer as: its own, or its snapshot in the box
+  // of its solid.
+  function stagePicture(layer: CanvasPictureLayer): CanvasImageLayer {
+    return (format as CanvasFormat).pictureDrawing(layer, canvasSize(), ownSize(layer));
+  }
+
+  type Drawn<Layer> = Layer extends BoxedPicture ? CanvasImageLayer : Layer;
   function placed<Layer extends PlacedLayer>(layer: Layer): Drawn<Layer> {
     return (isPicture(layer) ? imageDrawing(layer) : layer) as Drawn<Layer>;
   }
@@ -2259,14 +2399,19 @@ export function createCanvasPane(
   function sizeOf(layer: CanvasLayer, at?: LayerPath): Size | undefined {
     if (layer.kind === "text") {
       const item = at && stageItems.get(pathKey(at));
-      return item && textBox(item, layer.rotation);
+      const solid = item && shownExtrusion(layer) && solids.get(item);
+      if (!solid) return item && textBox(item, layer.rotation);
+      const flat = flatSize(solid.box);
+      return solid.sized ? flat : (measureText(layer) ?? flat);
     }
     if (layer.kind === "shape") return { width: layer.width, height: layer.height };
-    if (isPicture(layer)) {
-      const { width, height } = imageDrawing(layer);
-      if (width !== undefined && height !== undefined) return { width, height };
-    }
-    return ownSize(layer);
+    return isPicture(layer) ? drawnSize(imageDrawing(layer)) : undefined;
+  }
+
+  // An image as it is drawn sets its size, or has its file's own.
+  function drawnSize(drawing: CanvasImageLayer): Size | undefined {
+    const { width, height } = drawing;
+    return width !== undefined && height !== undefined ? { width, height } : ownSize(drawing);
   }
 
   function setPixelView(on: boolean): void {
@@ -2291,7 +2436,9 @@ export function createCanvasPane(
     if (!format || parsed?.readOnly) return false;
     if (filmStage.reduced()) return true;
     if (split) return false;
-    const { film, vector, sampled } = stagePixels(layers, format, (layer) => nativePixels(imageDrawing(layer)));
+    const { film, vector, sampled } = stagePixels(layers, canvasSize(), format, (layer) =>
+      nativePixels(imageDrawing(layer)),
+    );
     if (film && (!vector || view.zoom * (window.devicePixelRatio || 1) <= 1)) return true;
     return vector ? pixelView : sampled && view.zoom > 1;
   }
@@ -2437,8 +2584,10 @@ export function createCanvasPane(
         const needed =
           (shown && !layer.hidden) ||
           (inspecting && (sampling || isPicture(layer) || (layer.kind === "text" && !!layer.mask)));
+        // The element typed in stays, so the caret and the typing do.
+        const typed = side === edited && editing && samePath(editing.at, at) ? editing.item : undefined;
         // A press on a layer drags it, so the pan leaves it alone.
-        const item = el("li", canEdit() ? "nopan" : undefined);
+        const item = typed ?? el("li", canEdit() ? "nopan" : undefined);
         item.dataset.name = layer.name;
         side.items.set(pathKey(at), item);
         if (layer.kind === "group") {
@@ -2461,16 +2610,6 @@ export function createCanvasPane(
             item.style.mixBlendMode = layer.blend;
           return item;
         }
-        if (layer.kind === "text") {
-          // The element typed in stays, so the caret and the typing do.
-          const typed = side === edited && editing && samePath(editing.at, at) ? editing.item : undefined;
-          const text = typed ?? el("li", canEdit() ? "nopan" : undefined);
-          text.dataset.name = layer.name;
-          text.dataset.kind = "text";
-          placeLayer(text, layer, at, stacks.get(layer) ?? 1, side, needed);
-          side.items.set(pathKey(at), text);
-          return text;
-        }
         if (layer.kind === "shape" || isFillLayer(layer)) {
           item.dataset.kind = layer.kind;
           // A fill covers the canvas but takes no press, as an adjustment.
@@ -2478,32 +2617,38 @@ export function createCanvasPane(
           placeLayer(item, layer, at, stacks.get(layer) ?? 1, side);
           return item;
         }
-        if (layer.kind === "object") item.dataset.kind = "object";
-        let placed = imageDrawing(layer);
-        const image = imageOf(layer);
-        const pixels = repairPreview?.layer === layer ? repairPreview.image : paintedAt(pictureSrc(layer));
-        const live = needed && layer.kind === "object" ? liveObject(layer, side) : undefined;
+        if (layer.kind === "object" || layer.kind === "text") item.dataset.kind = layer.kind;
+        const live = liveIn(item, layer, side, needed);
+        const shows = asDrawn(item, layer);
+        if (!drawsPicture(shows)) {
+          if (layer.kind === "text") placeText(item, layer, at, stacks.get(layer) ?? 1, side, needed);
+          return item;
+        }
+        let placed = stagePicture(shows);
+        const image = drawnFileOf(shows);
+        const pixels = repairPreview?.layer === layer ? repairPreview.image : paintedAt(pictureSrc(shows));
         if (live) {
           const canvas = shown ? side.film.draw(pathKey(at), placed, live, drawn) : undefined;
           if (canvas) placed = afterFilm(placed, drawn);
           item.append(canvas ?? live);
         } else if (needed && pixels) {
-          const painting = paintingOf(layer, pixels, paintings, side);
+          const painting = paintingOf(layer, placed, pixels, paintings, side);
           paintings.push(painting);
           item.append(painting.view.element);
         } else if (needed && image) {
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
-          const img = sized(pictureOf(image, nth, side), layer);
+          const img = sized(pictureOf(image, nth, side), placed);
           restingPictures.set(item, img);
           const canvas = shown ? side.film.draw(pathKey(at), placed, img, drawn) : undefined;
           if (canvas) placed = afterFilm(placed, drawn);
           item.append(canvas ?? img);
         }
         item.setAttribute("style", drawn.layerStyle(placed, stacks.get(layer) ?? 1));
-        if (needed && image && rasterImageMediaTypeForPath(image.path) && !placeBitmap(item, placed) && !live) {
-          const size = sizeOf(layer);
+        const raster = live || (image && rasterImageMediaTypeForPath(image.path));
+        if (needed && raster && !placeBitmap(item, placed) && !live) {
+          const size = drawnSize(placed);
           if (size)
             side.resample.set(pathKey(at), () =>
               magnifyBitmap(contentOf(item), size.width, size.height, layer.rotation),
@@ -2530,7 +2675,8 @@ export function createCanvasPane(
   // The element drawing `pixels`, one `taken` doesn't hold: the one that
   // shows them already, else the layer's own.
   function paintingOf(
-    layer: CanvasPictureLayer,
+    layer: CanvasLayer,
+    { width, height }: CanvasImageLayer,
     pixels: PaintedImage,
     taken: StageSide["paintings"],
     { paintings }: StageSide,
@@ -2540,23 +2686,21 @@ export function createCanvasPane(
     const painting =
       (free.find((each) => each.view.shown === pixels) ?? free.find((each) => each.key === key))?.view ??
       createPaintView();
-    const { width, height } = imageDrawing(layer);
     painting.size({ width: width ?? boxWidth(pixels.frame), height: height ?? boxHeight(pixels.frame) });
     painting.fit(view.zoom);
     painting.show(pixels);
     return { key, view: painting };
   }
 
-  function showPicture(img: HTMLImageElement, layer: CanvasPictureLayer, image: ShownImage): void {
-    if (!format) return;
-    const src = format.imageUrl(asImage(layer), stillOf(image));
+  function showPicture(img: HTMLImageElement, drawing: CanvasImageLayer, image: ShownImage): void {
+    const src = format?.imageUrl(drawing, stillOf(image));
     if (src && img.getAttribute("src") !== src) img.setAttribute("src", src);
   }
 
-  function sized(img: HTMLImageElement, layer: CanvasPictureLayer): HTMLImageElement {
-    const image = imageOf(layer);
-    if (image) showPicture(img, layer, image);
-    const size = format?.imageSize(imageDrawing(layer));
+  function sized(img: HTMLImageElement, drawing: CanvasImageLayer): HTMLImageElement {
+    const image = imageAt(drawing.src);
+    if (image) showPicture(img, drawing, image);
+    const size = format?.imageSize(drawing);
     for (const side of ["width", "height"] as const) {
       if (size) img.setAttribute(side, size[side]);
       else img.removeAttribute(side);
@@ -2607,12 +2751,18 @@ export function createCanvasPane(
   // says, so the first key replaces it.
   function startTyping(at: LayerPath, all = false): void {
     if (editing) stopTyping();
-    const layer = layerAtPath(layers, at);
+    const layer = layerAtPath(shownLayers(), at);
     const item = stageItems.get(pathKey(at));
     if (layer?.kind !== "text" || !item || !canEdit() || loading.active()) return;
+    const hold = shownExtrusion(layer) && holdOn3D(layer);
+    if (hold) {
+      group.announce(hold);
+      return;
+    }
     editing = { at, item };
     proof.clear();
-    if (shownMask(layer)) placeLayer(item, layer, at, format?.stackPositions(layers).get(layer) ?? 1);
+    if (shownMask(layer) || shownExtrusion(layer))
+      placeLayer(item, layer, at, format?.stackPositions(shownLayers()).get(layer) ?? 1);
     item.textContent = layer.text;
     item.style.width = layer.width === undefined ? "max-content" : `${layer.width}px`;
     item.style.removeProperty("height");
@@ -2640,14 +2790,30 @@ export function createCanvasPane(
     typed.item.removeAttribute("contenteditable");
     typed.item.classList.remove("editing");
     if (focused) stage.focus({ preventScroll: true });
-    const layer = layerAtPath(layers, typed.at);
+    const layer = layerAtPath(shownLayers(), typed.at);
     const text = typedText(typed.item);
     if (layer?.kind !== "text" || text === layer.text) {
       drawStage();
       drawReadout();
       return;
     }
-    changeLayer(typed.at, { text, ...renamedFor(layer, text) });
+    if (shownExtrusion(layer)) lettered = layer.key;
+    changeWords(typed.at, layer, text);
+    drawReadout();
+  }
+
+  // Words that can't be made solid, as too many of them can't, hide the 3D of
+  // their layer: what was typed is never lost.
+  function changeWords(at: LayerPath, layer: CanvasTextLayer, text: string): void {
+    const words = { text, ...renamedFor(layer, text) };
+    const flatten = (why: string) => {
+      const where = layer.id === undefined ? at : nodeOf(layer.id)?.path;
+      const now = where && layerAtPath(layers, where);
+      if (now?.kind !== "text" || !now.extrusion) return;
+      changeLayer(where as LayerPath, { ...words, extrusion: { ...now.extrusion, hidden: true } });
+      group.announce(`${why} Its 3D is hidden.`);
+    };
+    changeLayer(at, words, shownExtrusion(layer) && flatten);
   }
 
   // Text being typed is saved as it goes, so a reload or a closed window
@@ -2753,13 +2919,9 @@ export function createCanvasPane(
     return layerNodes(layers).filter((node): node is LayerNode & { layer: PlacedLayer } => drawn.has(node.layer));
   }
 
-  // Each picture the layers draw from, a mask's too, as they write it.
+  // Each picture the layers name, a mask's too, as they write it.
   function picturePaths(): string[] {
-    const named = layerNodes(layers).flatMap(({ layer }) => [
-      ...(isPicture(layer) ? [pictureSrc(layer)] : []),
-      ...(layer.mask ? [layer.mask.src] : []),
-    ]);
-    return [...new Set(named)];
+    return [...new Set(layerNodes(layers).flatMap(({ layer }) => format?.layerPictures(layer) ?? []))];
   }
 
   // The selected layer's mask, while it is picked in place of the layer.
@@ -2774,10 +2936,10 @@ export function createCanvasPane(
     return currentMask() !== undefined && !!layer?.mask && (layer.mask.unlinked === true || !takesEffects(layer));
   }
 
-  // Every image and object layer, in groups too, top first.
+  // Every layer drawn from a picture, in groups too, top first.
   function pictureNodes(): (LayerNode & { layer: CanvasPictureLayer })[] {
     return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasPictureLayer } =>
-      isPicture(node.layer),
+      drawsPicture(node.layer),
     );
   }
 
@@ -2803,7 +2965,7 @@ export function createCanvasPane(
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
     if (isFillLayer(layer)) return !layer.hidden;
     const filled = layer.kind === "shape" && layer.shape === "rectangle" && isFilled(layer) && !layer.cornerRadii;
-    return (isImage(layer) || filled) && reachesEdges(boundsOf(layer, where));
+    return ((isImage(layer) && !shownExtrusion(layer)) || filled) && reachesEdges(boundsOf(layer, where));
   }
 
   function reachesEdges(box: DOMRect | undefined): boolean {
@@ -2851,7 +3013,7 @@ export function createCanvasPane(
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
     if (dragging && preview && reach) reachOver(reach);
     if (dragging && preview && selected) maskPreview(selected, preview);
-    showTint(shown ? layer : undefined, rect);
+    showTint(shown ? layer : undefined, (layer && selected && solidRect(layer, selected)) || rect);
     scrollbars.setContent(contentBox(reach));
     showGradientLine(shown && canEditLayer(selected) ? layer : undefined);
     pen.redraw();
@@ -2870,8 +3032,7 @@ export function createCanvasPane(
     }
     const held = isPlaced(layer) && !mask && canEditLayer(selected);
     const line = held && isLine(layer) ? layer : undefined;
-    const object = layer.kind === "object" ? layer : undefined;
-    const scalable = held && !line && (!object || (!!selected && canRedraw(selected, object)));
+    const scalable = held && !line && !!selected && canReshape(selected, layer);
     outline.classList.toggle("is-line", line !== undefined);
     lineHandles.show(line, rect);
     const rotation = (mask ?? (isPlaced(layer) ? layer : undefined))?.rotation ?? 0;
@@ -2886,7 +3047,7 @@ export function createCanvasPane(
       handle.style.cursor = cursor(0);
     }
     rotateHandle.hidden = !scalable;
-    objectBall.show(scalable ? object?.view : undefined);
+    objectBall.show(scalable && drawsSnapshot(layer) ? heldIn3D(layer)?.view : undefined);
     Object.assign(outline.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
@@ -2898,6 +3059,14 @@ export function createCanvasPane(
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
+  }
+
+  // Where the solid of a text or an image is drawn, before its turn.
+  function solidRect(layer: CanvasLayer, at: LayerPath): DOMRect | undefined {
+    const item = stageItems.get(pathKey(at));
+    if (!shownExtrusion(layer) || !item || !solids.has(item)) return undefined;
+    const shows = asDrawn(item, layer);
+    return drawsPicture(shows) ? DOMRect.fromRect(stagePicture(shows)) : undefined;
   }
 
   // ---- The selected layer compared with the canvas without it ----
@@ -3054,8 +3223,8 @@ export function createCanvasPane(
     return mark && (mark.was ? "edit" : PENDING_LOOK[mark.kind]);
   }
 
-  // Text as it was, which nothing on the stage draws, measured as the browser
-  // sets it.
+  // Text in no letters of its own on the stage, measured as the browser sets
+  // it.
   function measureText(layer: CanvasTextLayer): Size | undefined {
     if (!format) return undefined;
     const item = el("li");
@@ -3094,7 +3263,9 @@ export function createCanvasPane(
       const now = boxOf(layer, size);
       const mark = picked ? standIn?.marks.get(layer) : undefined;
       const was = isPlaced(mark?.was) ? mark.was : undefined;
-      const wasSize = was && (was.kind === "text" ? measureText(was) : sizeOf(was));
+      const wasSolid = was && shownExtrusion(was);
+      const wasSize =
+        was?.kind === "text" ? (wasSolid ? flatSize(wasSolid.box) : measureText(was)) : was && sizeOf(was);
       const box = was && wasSize && boxOf(was, wasSize);
       if (box && (Object.keys(box) as (keyof MarkBox)[]).some((side) => Math.abs(box[side] - now[side]) >= 1)) {
         before = box;
@@ -3183,7 +3354,8 @@ export function createCanvasPane(
   // Whether `layer`, at `at` in the tree, is drawn at the pointer, in canvas
   // pixels.
   function covers(layer: PlacedLayer, at: LayerPath, event: MouseEvent): boolean {
-    if (isPicture(layer) && !imageOf(layer)) return false;
+    const item = stageItems.get(pathKey(at));
+    if (!item || (drawsPicture(asDrawn(item, layer)) && !contentOf(item).firstChild)) return false;
     const size = sizeOf(layer, at);
     if (!size) return false;
     const slack = LINE_SLACK / view.zoom;
@@ -3311,7 +3483,8 @@ export function createCanvasPane(
     const next = { ...kept, x: kept.x + dx, y: kept.y + dy };
     const item = previewAt && stageItems.get(pathKey(previewAt));
     if (item) {
-      const { x, y } = placed(next);
+      const shows = asDrawn(item, next);
+      const { x, y } = drawsPicture(shows) ? stagePicture(shows) : shows;
       item.style.left = `${x}px`;
       item.style.top = `${y}px`;
       alignBitmap(item);
@@ -3689,9 +3862,10 @@ export function createCanvasPane(
   }
 
   // Whether the brush can change the layer's own image: one the canvas owns,
-  // of pixels, and no larger than a painted image may be.
+  // of pixels, and no larger than a painted image may be. One in 3D shows a
+  // picture of its image, which no brush reaches.
   function ownsPixels(layer: CanvasLayer | undefined): layer is CanvasImageLayer {
-    if (!isImage(layer)) return false;
+    if (!isImage(layer) || shownExtrusion(layer)) return false;
     const image = imageOf(layer);
     const size = ownSize(layer);
     if (!image?.owned || imageMediaTypeForPath(image.path) === "image/svg+xml") return false;
@@ -3747,7 +3921,10 @@ export function createCanvasPane(
       if (!isImage(layer) || !imageOf(layer)) return "The eraser works on painted layers.";
       if (!imageOf(layer)?.owned) return `“${layer.name}” is linked. The eraser can't change it.`;
       const vector = imageMediaTypeForPath(imageOf(layer)?.path ?? "") === "image/svg+xml";
-      return vector ? "The eraser works on painted layers." : `“${layer.name}” is too large to erase.`;
+      if (vector) return "The eraser works on painted layers.";
+      return shownExtrusion(layer)
+        ? `Hide the 3D of “${layer.name}” to erase on it.`
+        : `“${layer.name}” is too large to erase.`;
     }
     for (let depth = 1; depth <= (own ? at.length : at.length - 1); depth++) {
       const holder = layerAtPath(layers, at.slice(0, depth));
@@ -4403,7 +4580,7 @@ export function createCanvasPane(
         const raw = (layer.rotation ?? 0) + ((angle(move) - start) * 180) / Math.PI;
         rotation = normalizeRotation(move.shiftKey ? Math.round(raw / 15) * 15 : raw);
         const preview = changed(at, layer, { rotation });
-        if (layer.kind === "text") item.style.transform = rotation ? `rotate(${rotation}deg)` : "";
+        if (layer.kind === "text" && !solids.has(item)) item.style.transform = rotation ? `rotate(${rotation}deg)` : "";
         else placeLayer(item, preview, at, stack);
         drawSelection(preview);
         rotationField?.show(rotation);
@@ -4418,14 +4595,15 @@ export function createCanvasPane(
     );
   }
 
-  // A drag on the ball turns a 3D object as if its surface were pulled along.
+  // A drag on the ball turns what is drawn in 3D as if its surface were pulled
+  // along.
   function turnFrom(event: PointerEvent): void {
     if (event.button !== 0) return;
     const target = handleTarget();
-    if (target?.layer.kind !== "object") return;
-    const { at, item, stack } = target;
-    const { layer } = target;
-    let turned = layer.view;
+    const from = target && drawsSnapshot(target.layer) ? heldIn3D(target.layer)?.view : undefined;
+    if (!target || !from) return;
+    const { at, layer, item, stack } = target;
+    let turned = from;
     // For the arrow keys to go on from here. Focus after a key was pressed
     // elsewhere would bring the ball's tooltip up over the drag.
     objectBall.elements[0].focus({ preventScroll: true, focusVisible: false });
@@ -4434,14 +4612,14 @@ export function createCanvasPane(
       event,
       (by, move) => {
         const pulled = { x: by.x * view.zoom, y: by.y * view.zoom };
-        turned = draggedView(layer.view, pulled, layer.rotation ?? 0, move.shiftKey);
-        const preview = { ...layer, view: turned };
+        turned = draggedView(from, pulled, layer.rotation ?? 0, move.shiftKey);
+        const preview = { ...layer, ...setIn3D(layer, { view: turned }) } as PlacedLayer;
         placeLayer(item, preview, at, stack);
         drawSelection(preview);
-        if (layerPanel?.fields === "object") layerPanel.show(preview);
+        showIn3D(preview);
       },
       (keep) => {
-        if (keep && viewValue(turned) !== viewValue(layer.view)) changeLater(at, layer, { view: turned });
+        if (keep && viewValue(turned) !== viewValue(from)) changeLater(at, layer, setIn3D(layer, { view: turned }));
         else {
           drawStage();
           drawSettings();
@@ -4499,7 +4677,7 @@ export function createCanvasPane(
       return;
     }
     const { at, item, from, stack } = target;
-    const img = item.querySelector("img");
+    const img = isPicture(layer) && !drawsSnapshot(layer) ? item.querySelector("img") : null;
     const resize = resizeFrom(target, corner);
     const before = placed(layer);
     const fitted = isImage(layer) && layer.replacementFit ? layer : undefined;
@@ -4531,7 +4709,7 @@ export function createCanvasPane(
               };
         const preview = changed(at, layer, next ?? {});
         placeLayer(item, preview, at, stack);
-        if (img && isPicture(preview)) sized(img, preview);
+        if (img && isPicture(preview)) sized(img, imageDrawing(preview));
         drawSelection(preview);
       },
       (keep) => {
@@ -4561,8 +4739,9 @@ export function createCanvasPane(
         const size = Math.max(1, Math.min(MAX_TEXT_SIZE, Math.round(layer.size * scale)));
         const width = layer.width === undefined ? undefined : layerSide(Math.ceil((layer.width * size) / layer.size));
         // Its height is what its lines take, known once they are set.
-        placeLayer(item, { ...layer, size, width }, at, stack);
-        const now = textBox(item, layer.rotation);
+        const scaled = { ...layer, size, width };
+        placeLayer(item, scaled, at, stack);
+        const now = sizeOf(scaled, at) ?? target.from;
         next = { ...resize.position(now), size, width };
         // Its box scales with its size, so the mask on it does too.
         if (layer.mask && !layer.mask.unlinked) {
@@ -4595,8 +4774,9 @@ export function createCanvasPane(
       event,
       (by) => {
         const width = layerSide(resize.grow(by).width);
-        placeLayer(item, { ...layer, width }, at, stack);
-        next = { ...resize.position(textBox(item, layer.rotation)), width };
+        const widened = { ...layer, width };
+        placeLayer(item, widened, at, stack);
+        next = { ...resize.position(sizeOf(widened, at) ?? target.from), width };
         const preview = { ...layer, ...next };
         placeLayer(item, preview, at, stack);
         drawSelection(preview);
@@ -4786,7 +4966,7 @@ export function createCanvasPane(
     }: {
       ppi?: number | null;
       infinite?: boolean;
-      /** The light its 3D objects share. Left out, the file keeps its own. */
+      /** The light its layers in 3D share. Left out, the file keeps its own. */
       light?: ObjectLight;
       imported?: CanvasImageLayer;
       source?: SaveSource;
@@ -5016,7 +5196,7 @@ export function createCanvasPane(
       else if (selected) deleteLayers([selected]);
       return;
     }
-    // The change of a 3D object still being drawn is the step to take back.
+    // The change in 3D still being drawn is the step to take back.
     if (objects.busy()) {
       const opened = path;
       void objects.settled().then((landed) => {
@@ -5088,14 +5268,19 @@ export function createCanvasPane(
     const walk = (list: readonly CanvasLayer[], parent: LayerPath): void => {
       list.forEach((layer, index) => {
         const at = [...parent, index];
-        if (layer.hidden || (isImage(layer) && layer !== imported && !imageOf(layer)) || !takesEffects(layer)) return;
+        if (layer.hidden || !takesEffects(layer)) return;
         if (layer.kind === "group") {
           walk(layer.layers, at);
           return;
         }
-        const size = sizeOf(layer, at);
+        // Depth reaches past the box its layer has flat.
+        const solid = shownExtrusion(layer)?.snapshot && drawsPicture(layer) ? layer : undefined;
+        if ((isImage(layer) || solid) && layer !== imported && !drawnFileOf(layer)) return;
+        const drawing = solid && stagePicture(solid);
+        const size = drawing ? drawnSize(drawing) : sizeOf(layer, at);
         if (!size) unknown = true;
-        else if (size.width > 0 && size.height > 0) rects.push(DOMRect.fromRect(extent(placed(layer), size)));
+        else if (size.width > 0 && size.height > 0)
+          rects.push(DOMRect.fromRect(extent(drawing ?? placed(layer), size)));
       });
     };
     walk(next, []);
@@ -5217,44 +5402,75 @@ export function createCanvasPane(
   }
 
   // A locked layer takes a change to its name, visibility, lock or label
-  // color alone, whichever control asks for more.
-  function changeLayer(at: LayerPath, change: LayerChange): void {
+  // color alone, whichever control asks for more. `refused` hears why the
+  // picture of it in 3D can't be drawn, in place of the user.
+  function changeLayer(at: LayerPath, change: LayerChange, refused?: (why: string) => void): void {
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
-    if (layer.kind === "object") {
-      changeObject(at, layer, change);
+    if (layer.kind === "object" || (takesExtrusion(layer) && (layer.extrusion || change.extrusion))) {
+      changeIn3D(at, layer, change, refused);
       return;
     }
     commit(replaceAt(layers, at, changed(at, layer, change)));
     noteLook(layer, at);
   }
 
-  // An object is moved by as much as it was on the stage, which can be ahead
-  // of the file: a change of its size that is still being drawn moves it too.
-  function changeObject(at: LayerPath, layer: CanvasObjectLayer, change: LayerChange): void {
+  // A layer in 3D is moved by as much as it was on the stage, which can be
+  // ahead of the file: a change of its size that is still being drawn moves it
+  // too. Its depth changes value by value, for the same reason.
+  function changeIn3D(
+    at: LayerPath,
+    layer: SolidLayer | CanvasObjectLayer,
+    change: LayerChange,
+    refused?: (why: string) => void,
+  ): void {
+    const kind = layer.kind ?? "image";
+    const isIts = (each: CanvasLayer | undefined): each is SolidLayer | CanvasObjectLayer =>
+      each !== undefined && (each.kind ?? "image") === kind;
     const shown = layerAtPath(shownLayers(), at);
-    const from = shown?.kind === "object" ? shown : layer;
-    const by = { x: (change.x ?? from.x) - from.x, y: (change.y ?? from.y) - from.y };
-    const moves = by.x !== 0 || by.y !== 0;
+    const from = isIts(shown) ? shown : layer;
+    const { x = from.x, y = from.y, extrusion, ...rest } = change;
+    const by = { x: x - from.x, y: y - from.y };
+    const held = extrusionOf(from);
+    const values = extrusion && held ? differing(held, extrusion) : extrusion;
     const { id } = layer;
-    const apply = (scene: ObjectScene): ObjectScene | undefined => {
+    const made = (tree: readonly CanvasLayer[]) => {
       const node =
         id === undefined
-          ? { path: at, layer: layerAtPath(scene.layers, at) }
-          : layerNodes(scene.layers).find((each) => each.layer.id === id);
-      if (node?.layer?.kind !== "object") return undefined;
-      const { x, y } = node.layer;
-      const next = changed(node.path, node.layer, { ...change, ...(moves && { x: x + by.x, y: y + by.y }) });
-      return { ...scene, layers: replaceAt(scene.layers, node.path, next) };
+          ? { path: at, layer: layerAtPath(tree, at) }
+          : layerNodes(tree).find((each) => each.layer.id === id);
+      const now = node?.layer;
+      const own = now && extrusionOf(now);
+      // One whose depth was taken away meanwhile has none left to change.
+      if (!node || !isIts(now) || (values && held && !own)) return undefined;
+      const solid = "extrusion" in change && { extrusion: values && ({ ...own, ...values } as LayerExtrusion) };
+      const next = { ...rest, x: now.x + by.x, y: now.y + by.y, ...solid };
+      return { path: node.path, layer: changed(node.path, now, next) };
     };
-    const settings = Object.keys(change).filter((key) => REDRAWS.has(key));
-    // A move adds up, so only what replaces an earlier value can take its place.
-    if (settings.length)
-      void objects.land({ key: moves ? undefined : [id ?? pathKey(at), ...settings.sort()].join(), apply });
-    else {
-      const next = apply(savedScene());
-      if (next) commit(next.layers);
-    }
+
+    const next = made(layers);
+    if (!next) return;
+    const redraws = [
+      ...Object.keys(rest).filter((name) => REDRAWS[kind].has(name)),
+      ...("extrusion" in change ? Object.keys(values ?? { extrusion }) : []),
+    ].sort();
+    const draws = redraws.length > 0 && drawsSnapshot(next.layer);
+    const hold = draws ? holdOn3D(layer) : undefined;
+    // Shown again by the picture it has, while no other can be drawn.
+    const keeps = hold !== undefined && redraws.join() === "hidden" && !!snapshotOf(next.layer)?.snapshot;
+    if (!redraws.length || (!objects.busy() && (!draws || keeps))) commit(replaceAt(layers, next.path, next.layer));
+    else if (hold) (refused ?? ((why: string) => group.announce(why)))(hold);
+    else
+      void objects.land({
+        // A move adds up, so only what replaces an earlier value can take its
+        // place.
+        key: by.x || by.y ? undefined : [id ?? pathKey(at), ...redraws].join(),
+        apply(scene) {
+          const now = made(scene.layers);
+          return now && { ...scene, layers: replaceAt(scene.layers, now.path, now.layer) };
+        },
+        refused,
+      });
   }
 
   // The next line or path starts like the one that was restyled.
@@ -5528,6 +5744,7 @@ export function createCanvasPane(
       !at ||
       !opened ||
       !isImage(source) ||
+      shownExtrusion(source) ||
       currentMask() ||
       currentPart() ||
       !drawnSelection(source) ||
@@ -5755,7 +5972,7 @@ export function createCanvasPane(
     };
     let at = above();
     void objects.land({
-      adds: true,
+      waits: true,
       apply(scene) {
         at = above();
         return { ...scene, layers: insertAt(scene.layers, at, layer) };
@@ -5777,27 +5994,65 @@ export function createCanvasPane(
       group.announce("A canvas in a library can only link 3D objects in that library.");
       return undefined;
     }
-    await findModels([src]).catch(() => undefined);
+    await findFiles([src]).catch(() => undefined);
     if (load !== loads) return undefined;
     if (models[src]) return src;
     group.announce(`${basenameOf(target)} isn't a 3D object Pragma can read.`);
     return undefined;
   }
 
-  async function findModels(srcs: readonly string[]): Promise<void> {
+  // Takes these files as they are now, with what names their contents, for the
+  // pictures drawn from them.
+  async function findFiles(srcs: readonly string[]): Promise<void> {
     if (!path || !srcs.length) return;
     const load = loads;
-    const found = await deps.fetchImages(path, srcs);
+    const was = { images, fonts };
+    const found = await deps.fetchImages(path, srcs, srcs);
+    if (load !== loads || !takeFiles(srcs, found)) return;
+    if (was.images !== images || was.fonts !== fonts) drawStage(staged);
+    drawLanded(true);
+  }
+
+  // Runs `go` once the server can tell the file of an image: at once, but for
+  // one painted in this window, which a save has to write first. That can't
+  // wait for a change's turn, as the save waits for every change.
+  async function whenWritten(layer: CanvasLayer, go: () => void): Promise<void> {
+    if (!path || !isImage(layer) || !paintedAt(layer.src) || images[layer.src]?.digest !== undefined) return go();
+    const load = loads;
+    const written = await deps.flush(path);
+    if (written && load === loads) await findFiles([layer.src]).catch(() => undefined);
     if (load !== loads) return;
-    let fresh = false;
-    for (const src of srcs) {
-      const [was, now] = [models[src], found.models[src]];
-      if (was?.path === now?.path && was?.version === now?.version) continue;
-      fresh = true;
-      models = { ...models, [src]: now };
-      if (!now) delete models[src];
-    }
-    if (fresh) drawLanded(true);
+    if (images[layer.src]?.digest !== undefined) go();
+    else group.announce(`The canvas isn't saved yet, so “${layer.name}” can't be drawn in 3D.`);
+  }
+
+  // Gives a layer depth once a picture of it is drawn, as nothing half made is
+  // ever saved. Meanwhile the stage draws it live.
+  function extrude(at: LayerPath, layer: SolidLayer): void {
+    const size = sizeOf(layer, at);
+    if (!size) return;
+    // Worked out once: the size on the stage is soon that of the solid.
+    const extrusion = newExtrusion(size);
+    const { id } = layer;
+    let where = at;
+    const change: ObjectChange = {
+      apply(scene) {
+        const node =
+          id === undefined
+            ? { path: at, layer: layerAtPath(scene.layers, at) }
+            : layerNodes(scene.layers).find((each) => each.layer.id === id);
+        if (!node?.layer || !takesExtrusion(node.layer) || node.layer.extrusion) return undefined;
+        where = node.path;
+        return { ...scene, layers: replaceAt(scene.layers, where, { ...node.layer, extrusion } as CanvasLayer) };
+      },
+      landed() {
+        const now = layerAtPath(layers, where);
+        if (now) setFxFolded(now, false);
+        if (samePath(selected, where)) pick(where, { effect: "extrusion" });
+        else drawList();
+      },
+    };
+    void whenWritten(layer, () => void objects.land(change));
   }
 
   // A layer of the picture as it is, which nothing draws in 3D again.
@@ -5807,8 +6062,8 @@ export function createCanvasPane(
     await objects.settled();
     const node = id === undefined ? { path: at, layer: layerAtPath(layers, at) } : nodeOf(id);
     if (load !== loads || node?.layer?.kind !== "object" || !canEditLayer(node.path)) return;
-    if (!imageOf(node.layer)) return;
-    commit(replaceAt(layers, node.path, asImage(node.layer)));
+    if (!format || !imageOf(node.layer)) return;
+    commit(replaceAt(layers, node.path, format.asImage(node.layer, canvasSize())));
     if (samePath(node.path, selected)) select(node.path);
   }
 
@@ -5872,7 +6127,7 @@ export function createCanvasPane(
     const range = format.mergeRange(layers, first, paths.length);
     if (typeof range === "string") return range;
     for (const layer of format.everyLayer(range)) {
-      if (layer.kind === "object" && troubleOf(layer)) return `Update the picture of “${layer.name}” before merging.`;
+      if (drawsSnapshot(layer) && troubleOf(layer)) return `Update the picture of “${layer.name}” before merging.`;
     }
     return undefined;
   }
@@ -5996,7 +6251,7 @@ export function createCanvasPane(
       if (!layer) return;
       bar.classList.toggle("concealed", isShut(layer, part));
       paintPart(glyph, layer, part);
-      remove.setAttribute("aria-label", `Remove the ${partNoun(layer, part)}`);
+      remove.setAttribute("aria-label", `Remove ${partNoun(layer, part)}`);
       remove.disabled = !canEditLayer(at);
       showEye(eye, at, layer, part);
     },
@@ -6179,18 +6434,25 @@ export function createCanvasPane(
     );
   }
 
-  function effectRows(target: EffectsTarget): MenuItem[] {
+  function effectRows({ at, layer }: EffectsTarget): MenuItem[] {
     return addEffectItems(
-      effectKeys(target.layer),
-      () => target.layer,
-      () => coversCanvas(target.layer, target.at),
+      layer,
+      () => coversCanvas(layer, at),
       (key, effect) => {
-        setFxFolded(target.layer, false);
-        selectedPart = { at: target.at, part: { effect: key } };
-        changeLayer(target.at, effect);
-        pick(target.at, { effect: key });
+        setFxFolded(layer, false);
+        selectedPart = { at, part: { effect: key } };
+        changeLayer(at, effect);
+        pick(at, { effect: key });
       },
+      extrudeRow(at, layer),
     );
+  }
+
+  function extrudeRow(at: LayerPath, layer: CanvasLayer): Pick<MenuItem, "disabled" | "tooltip" | "run"> {
+    if (!takesExtrusion(layer) || layer.extrusion) return { disabled: () => true };
+    const hold = holdOn3D(layer, "adding 3D");
+    const draws = hasSource(layer) && sizeOf(layer, at) !== undefined;
+    return { tooltip: hold, disabled: () => !!hold || !draws, run: () => extrude(at, layer) };
   }
 
   // Removing the picked adjustment or effect picks its layer. Another one
@@ -6211,13 +6473,19 @@ export function createCanvasPane(
     select(at, kept);
   }
 
-  function troubleOf(layer: CanvasObjectLayer): ObjectTrouble | undefined {
-    return objectTrouble(layer, parsed?.light, { model: models[layer.model], hasPicture: !!imageOf(layer) });
+  // As the file has the canvas: a light being tried out puts nothing out of
+  // date.
+  function troubleOf(layer: SnapshotLayer): ObjectTrouble | undefined {
+    return objectTrouble(snapshotOf(layer) ?? {}, {
+      hasFile: hasSource(layer),
+      hasPicture: drawnFileOf(layer) !== undefined,
+      mark: objects.markOf(layer, savedScene()),
+    });
   }
 
   function detailOf(layer: CanvasLayer): string {
     if (isImage(layer) && !imageOf(layer)) return "Missing";
-    if (layer.kind === "object") {
+    if (drawsSnapshot(layer)) {
       const wrong = troubleOf(layer);
       if (wrong) return OBJECT_TROUBLES[wrong];
     }
@@ -6280,7 +6548,8 @@ export function createCanvasPane(
     const names = joinNames(looks.map((look) => lookItem(look.filter).label));
     button.dataset.tooltip = [names, effectList(keys)].filter(Boolean).join("\n");
     button.setAttribute("aria-expanded", String(open));
-    button.classList.toggle("off", keys.every((key) => layer[key]?.hidden) && !format.drawsAdjustments(layer));
+    const off = keys.every((key) => effectOf(layer, key)?.hidden) && !format.drawsAdjustments(layer);
+    button.classList.toggle("off", off);
     button.append(el("span", "canvas-layer-fx-glyph"));
     if (looks.length) button.append(el("span", "canvas-layer-fx-adjust"));
     if (keys.length) button.append("fx");
@@ -6289,7 +6558,7 @@ export function createCanvasPane(
   }
 
   function effectsOf(layer: CanvasLayer): EffectKey[] {
-    return takesEffects(layer) ? effectKeys(layer).filter((key) => layer[key] !== undefined) : [];
+    return takesEffects(layer) ? effectKeys(layer).filter((key) => effectOf(layer, key) !== undefined) : [];
   }
 
   function partsOf(layer: CanvasLayer): LayerPart[] {
@@ -6394,10 +6663,11 @@ export function createCanvasPane(
     return look ? lookItem(look.filter).label : "";
   }
 
-  // The same after "the": "Remove the film", "Hide the LUT".
+  // The same in a sentence: "Remove the film", "Hide the LUT", "Show 3D".
   function partNoun(layer: CanvasLayer, part: LayerPart): string {
     const name = partName(layer, part);
-    return name === "LUT" ? name : name.toLowerCase();
+    if ("effect" in part && part.effect === "extrusion") return name;
+    return `the ${name === "LUT" ? name : name.toLowerCase()}`;
   }
 
   function createEye(press: () => void): HTMLButtonElement {
@@ -6422,7 +6692,7 @@ export function createCanvasPane(
       eye.disabled = !canEdit();
       return;
     }
-    const label = `${action} the ${partNoun(layer, part)}`;
+    const label = `${action} ${partNoun(layer, part)}`;
     eye.setAttribute("aria-label", label);
     eye.dataset.tooltip = layer.hidden ? `${label} when the layer is visible` : "Toggle visibility";
     eye.disabled = !canEditLayer(at);
@@ -6431,7 +6701,7 @@ export function createCanvasPane(
   function isHidden(layer: CanvasLayer, part?: LayerPart): boolean {
     if (!part) return layer.hidden === true;
     if (!takesEffects(layer)) return false;
-    return ("effect" in part ? layer[part.effect] : layer.adjustments?.[part.adjust])?.hidden === true;
+    return ("effect" in part ? effectOf(layer, part.effect) : layer.adjustments?.[part.adjust])?.hidden === true;
   }
 
   // A part's eye is shut with its layer's too, but a press on it changes only
@@ -6445,8 +6715,15 @@ export function createCanvasPane(
     if (!layer) return;
     if (!part) changeLayer(at, { hidden: !layer.hidden });
     else if (!takesEffects(layer)) return;
-    else if ("effect" in part) {
-      const effect = layer[part.effect];
+    else if ("effect" in part && part.effect === "extrusion") {
+      const asked = layerAtPath(shownLayers(), at);
+      const held = asked && extrusionOf(asked);
+      if (!held) return;
+      const show = () => changeLater(at, asked, { extrusion: { ...held, hidden: held.hidden ? undefined : true } });
+      if (held.hidden) void whenWritten(asked, show);
+      else show();
+    } else if ("effect" in part) {
+      const effect = effectOf(layer, part.effect);
       if (effect) changeLayer(at, { [part.effect]: { ...effect, hidden: !effect.hidden } });
     } else {
       const adjustments = layer.adjustments?.map((each, index) => {
@@ -6638,11 +6915,11 @@ export function createCanvasPane(
       thumb.append(canvas);
       return thumb;
     }
-    const image = imageOf(layer);
+    const image = drawnFileOf(layer);
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
     const canvas = miniature();
     thumb.append(canvas);
-    if (!image?.owned || layer.kind === "object") {
+    if (!imageOf(layer)?.owned || layer.kind === "object") {
       const link = el("span", "canvas-layer-link");
       link.append(el("span", "canvas-layer-link-glyph"));
       thumb.append(link);
@@ -6651,28 +6928,28 @@ export function createCanvasPane(
       canvas.append(el("span", "canvas-layer-missing-glyph"));
       return thumb;
     }
-    const pixels = paintedAt(pictureSrc(layer));
+    const drawing = stagePicture(layer);
+    const pixels = paintedAt(drawing.src);
     const picture = pixels ? paintedThumb(pixels) : el("img");
     if (picture instanceof HTMLImageElement) {
       picture.alt = "";
       picture.draggable = false;
       picture.loading = "lazy";
       picture.fetchPriority = "low";
-      showPicture(picture, layer, image);
+      showPicture(picture, drawing, image);
     }
     const { width, height } = canvasSize();
     const place = (drawn: Size) => {
       if (!width || !height) return;
       const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
       picture.classList.add("placed");
-      const offset = offsetOf(layer, drawn);
-      const { x, y } = imageDrawing(layer);
-      picture.style.left = percent(x + offset.x, width);
-      picture.style.top = percent(y + offset.y, height);
+      const offset = offsetOf(drawing, drawn);
+      picture.style.left = percent(drawing.x + offset.x, width);
+      picture.style.top = percent(drawing.y + offset.y, height);
       picture.style.width = percent(drawn.width, width);
       picture.style.height = percent(drawn.height, height);
     };
-    const drawn = sizeOf(layer);
+    const drawn = drawnSize(drawing);
     if (drawn) place(drawn);
     else if (picture instanceof HTMLImageElement)
       picture.addEventListener("load", () => place({ width: picture.naturalWidth, height: picture.naturalHeight }));
@@ -6754,13 +7031,11 @@ export function createCanvasPane(
         if (layer.kind === "group") {
           row.classList.add("group");
           row.setAttribute("aria-expanded", String(!isFolded(layer)));
-        } else if (isImage(layer)) {
-          row.classList.toggle("missing", !imageOf(layer));
-          row.dataset.tooltip = imageOf(layer) ? layer.src : `${layer.src}, missing`;
-        } else if (layer.kind === "object") {
-          row.classList.toggle("missing", !imageOf(layer) || !models[layer.model]);
-          row.dataset.tooltip = models[layer.model] ? layer.model : `${layer.model}, missing`;
-        }
+        } else if (isImage(layer) || layer.kind === "object") {
+          const src = layer.kind === "object" ? layer.model : layer.src;
+          row.classList.toggle("missing", !drawnFileOf(layer) || !hasSource(layer));
+          row.dataset.tooltip = hasSource(layer) ? src : `${src}, missing`;
+        } else if (drawsSnapshot(layer)) row.classList.toggle("missing", !drawnFileOf(layer));
         // A detail is drawn only with text: an empty one would take a gap of
         // its own between the icons on either side.
         const detail = detailOf(layer);
@@ -7271,12 +7546,13 @@ export function createCanvasPane(
 
   // Width and height follow scaling. Preserve fractional percentages
   // across changes of canvas size and round only the drawn rectangle.
-  function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
+  function placeFields(at: LayerPath, layer: CanvasImageLayer): { element: HTMLElement; show(): void } {
     const size = sizeOf(layer, at);
     const native = ownSize(layer);
     const drawn = imageDrawing(layer);
     const base = layer.replacementFit ? imageDrawing({ ...layer, scaleX: undefined, scaleY: undefined }) : native;
-    const disabled = !canEditLayer(at);
+    const disabled = !canReshape(at, layer);
+    const boxes: (() => void)[] = [];
     const number = (
       label: string,
       letter: string,
@@ -7290,7 +7566,11 @@ export function createCanvasPane(
         mark: { letter },
         ...range,
         step: 1,
-        preview: (next) => drawStage(replaceAt(layers, at, changed(at, layer, set(next)))),
+        // Of the layer as it is by then: its picture in 3D can land first.
+        preview(next) {
+          const now = layerAtPath(shownLayers(), at);
+          if (isImage(now)) drawStage(replaceAt(shownLayers(), at, changed(at, now, set(next))));
+        },
         change(next) {
           if (next === undefined) return;
           const focused = box.element.contains(document.activeElement);
@@ -7299,6 +7579,7 @@ export function createCanvasPane(
         },
         cancel: () => drawStage(),
       });
+      boxes.push(() => box.show(value));
       box.show(value);
       box.setDisabled(!enabled || value === undefined);
       return box.element;
@@ -7349,7 +7630,12 @@ export function createCanvasPane(
       else if (native) changeLayer(at, native);
     });
     row.append(x, y, dimension("width", "W"), lock.element, dimension("height", "H"), reset);
-    return row;
+    return {
+      element: row,
+      show() {
+        for (const show of boxes) show();
+      },
+    };
   }
 
   function imageFitting(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
@@ -7373,7 +7659,7 @@ export function createCanvasPane(
       });
     };
     const button = pickerButton();
-    button.disabled = !canEditLayer(at) || !size;
+    button.disabled = !canReshape(at, layer) || !size;
     button.dataset.tooltip = "How the image scales to the canvas before Width and Height apply";
     const choices = format.REPLACEMENT_FITS.map((value) => ({
       value,
@@ -7448,7 +7734,7 @@ export function createCanvasPane(
     return {
       element,
       show(layer: PlacedLayer) {
-        const enabled = canPlace(at, layer) && (layer.kind !== "object" || canRedraw(at, layer));
+        const enabled = canPlace(at, layer) && canReshape(at, layer);
         angle.show(layer.rotation ?? 0);
         angle.setDisabled(!enabled);
         reset.disabled = !enabled || !layer.rotation;
@@ -7781,11 +8067,12 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (!item || !takesEffects(layer)) return;
     const copy = copyDrawn(item, copyToFill);
-    const rendered = isPicture(layer) && contentOf(copy).querySelector("canvas.canvas-film-render");
+    const drawing = drawsPicture(layer) ? stagePicture(layer) : undefined;
+    const rendered = drawing && contentOf(copy).querySelector("canvas.canvas-film-render");
     let adjustments = layer.adjustments?.slice(0, index);
-    if (rendered && isPicture(layer) && adjustments) {
-      const baked = (layer.adjustments?.length ?? 0) - (afterFilm(asImage(layer), format).adjustments?.length ?? 0);
-      if (adjustments.length < baked) rendered.replaceWith(sized(el("img"), layer));
+    if (rendered && adjustments) {
+      const baked = (layer.adjustments?.length ?? 0) - (afterFilm(drawing, format).adjustments?.length ?? 0);
+      if (adjustments.length < baked) rendered.replaceWith(sized(el("img"), drawing));
       else adjustments = adjustments.slice(baked);
     }
     const frame = format.vignetteFrame(layer, { width, height });
@@ -8099,6 +8386,7 @@ export function createCanvasPane(
   // What a section holds: an adjustment's settings, or an effect's, its Blend
   // and Opacity first where it has them.
   function partFields(kind: PartKind, placed: () => PlacedPart): PartFields {
+    if (kind === "extrusion") return extrusionSettings(() => placed().at);
     const element = el("div", "canvas-layer-settings-body");
     if (isEffectKind(kind)) {
       const mix = kind === "blur" ? createStrip(() => blurMix(placed().at), EFFECT_NAMES.blur) : undefined;
@@ -8147,6 +8435,120 @@ export function createCanvasPane(
       show() {
         const look = lookNow();
         if (look) show(look);
+      },
+    };
+  }
+
+  // How a layer is seen and lit in 3D, which the settings of an object end with
+  // as a text's or an image's 3D does, and what is wrong with its picture.
+  function settingsIn3D(at: () => LayerPath) {
+    const current = () => layerAtPath(shownLayers(), at());
+    const held = () => {
+      const layer = current();
+      return layer && heldIn3D(layer);
+    };
+    const usesGlobal = () => {
+      const light = held()?.light;
+      return !light || !!light.hidden;
+    };
+    // The light a field sets is the one the layer uses.
+    const asked = ({ light, ...rest }: ObjectFieldChange): LayerChange => {
+      const layer = current();
+      return layer ? (setIn3D(layer, light ? { ...rest, light } : rest) as LayerChange) : {};
+    };
+    const fields = createObjectFields({
+      contextMenu: deps.contextMenu,
+      preview(change) {
+        if (change.light && usesGlobal()) {
+          lightTried = change.light;
+          drawStage();
+        } else tryChange(at(), asked(change));
+      },
+      change(change) {
+        const { light } = change;
+        lightTried = undefined;
+        if (light && usesGlobal()) void objects.land({ key: "light", apply: (scene) => ({ ...scene, light }) });
+        else changeLayer(at(), asked(change));
+      },
+      cancel() {
+        lightTried = undefined;
+        drawStage();
+      },
+      // Its own light starts as a copy of the canvas's, so nothing jumps.
+      useGlobal(on) {
+        const { hidden: _hidden, ...own } = held()?.light ?? { ...shownLight(), hidden: undefined };
+        const layer = current();
+        if (layer) changeLayer(at(), setIn3D(layer, { light: on ? { ...own, hidden: true } : own }) as LayerChange);
+      },
+    });
+    const trouble = el("div", "canvas-object-trouble");
+    let said: string | undefined;
+    return {
+      trouble,
+      elements: fields.elements,
+      show(layer: SnapshotLayer | SolidLayer, editable: boolean) {
+        const saved = layerAtPath(layers, at());
+        const wrong = saved && drawsSnapshot(saved) ? troubleSaid(at(), saved) : undefined;
+        if (wrong?.key !== said) trouble.replaceChildren(...(wrong?.nodes() ?? []));
+        said = wrong?.key;
+        const own = heldIn3D(layer);
+        if (!own) return;
+        const { view, light, groundShadow } = own;
+        fields.show(
+          { view, light: lightInUse(own, shownLight()), global: !light || !!light.hidden, groundShadow },
+          editable,
+        );
+      },
+    };
+  }
+
+  // A change to the layer drawn on the stage, and kept nowhere.
+  function tryChange(at: LayerPath, change: LayerChange): void {
+    const layer = layerAtPath(shownLayers(), at);
+    if (layer) drawStage(replaceAt(shownLayers(), at, { ...layer, ...change } as CanvasLayer));
+  }
+
+  // The layer as the ball turns it, for the 3D section to follow.
+  let turnedIn3D: CanvasLayer | undefined;
+  function showIn3D(turned: CanvasLayer): void {
+    if (turned.kind === "object") {
+      layerPanel?.show(turned);
+      return;
+    }
+    turnedIn3D = turned;
+    partSections.update("extrusion");
+    turnedIn3D = undefined;
+  }
+
+  function extrusionSettings(at: () => LayerPath): PartFields {
+    const element = el("div", "canvas-layer-settings-body");
+    const current = () => {
+      const layer = layerAtPath(shownLayers(), at());
+      return layer && takesExtrusion(layer) ? layer : undefined;
+    };
+    const formed = (change: Partial<ExtrusionForm>): LayerChange => {
+      const held = current()?.extrusion;
+      return held ? { extrusion: { ...held, ...change } } : {};
+    };
+    const form = createExtrusionFields({
+      start() {
+        const layer = current();
+        return newExtrusion((layer && sizeOf(layer, at())) || { width: 0, height: 0 });
+      },
+      preview: (change) => tryChange(at(), formed(change)),
+      change: (change) => changeLayer(at(), formed(change)),
+      cancel: () => drawStage(),
+    });
+    const seen = settingsIn3D(at);
+    element.append(seen.trouble, form.element, ...seen.elements);
+    return {
+      element,
+      show() {
+        const layer = turnedIn3D && takesExtrusion(turnedIn3D) ? turnedIn3D : current();
+        if (!layer?.extrusion) return;
+        const editable = canRedraw(at(), layer);
+        form.show(layer.extrusion, editable);
+        seen.show(layer, editable);
       },
     };
   }
@@ -8507,7 +8909,7 @@ export function createCanvasPane(
   }
 
   function objectSettings(at: LayerPath): LayerPanel {
-    const { current, preview, number, x, y } = panelParts(at, isObject);
+    const { current, number, x, y } = panelParts(at, isObject);
     const range = { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px", compact: true };
     // Its box is square, so either side sets both.
     const side = (name: "width" | "height", letter: string) =>
@@ -8529,44 +8931,12 @@ export function createCanvasPane(
     place.append(x.element, y.element, width.element, lock.element, height.element, reset);
     const rotation = rotationSetting(at);
     const linked = el("div", "canvas-object-link");
-    const trouble = el("div", "canvas-object-trouble");
-    // The light a field sets is the one the object uses.
-    const asked = ({ light, ...rest }: ObjectFieldChange): LayerChange => (light ? { ...rest, light } : rest);
-    const usesGlobal = () => {
-      const light = current()?.light;
-      return !light || !!light.hidden;
-    };
-    const fields = createObjectFields({
-      contextMenu: deps.contextMenu,
-      preview(change) {
-        if (change.light && usesGlobal()) {
-          lightTried = change.light;
-          drawStage();
-        } else preview(asked(change));
-      },
-      change(change) {
-        const { light } = change;
-        lightTried = undefined;
-        if (light && usesGlobal()) void objects.land({ key: "light", apply: (scene) => ({ ...scene, light }) });
-        else changeLayer(at, asked(change));
-      },
-      cancel() {
-        lightTried = undefined;
-        drawStage();
-      },
-      // Its own light starts as a copy of the canvas's, so nothing jumps.
-      useGlobal(on) {
-        const light = current()?.light;
-        const { hidden: _hidden, ...own } = light ?? { ...shownLight(), hidden: undefined };
-        changeLayer(at, { light: on ? { ...own, hidden: true } : own });
-      },
-    });
+    const seen = settingsIn3D(() => at);
     let linkedTo: string | undefined;
-    let said: string | undefined;
     return {
       at,
       fields: "object",
-      nodes: [place, field("Rotation", rotation.element), linked, trouble, ...fields.elements],
+      nodes: [place, field("Rotation", rotation.element), linked, seen.trouble, ...seen.elements],
       show(tried) {
         const layer = tried && isObject(tried) ? tried : current();
         if (!layer) return;
@@ -8584,13 +8954,7 @@ export function createCanvasPane(
         const file = models[layer.model]?.path;
         if (file !== linkedTo) linked.replaceChildren(...(file === undefined ? [] : [linkedFileField(file)]));
         linkedTo = file;
-        const saved = layerAtPath(layers, at);
-        const wrong = saved && isObject(saved) ? objectWarning(at, saved) : undefined;
-        if (wrong?.key !== said) trouble.replaceChildren(...(wrong?.nodes() ?? []));
-        said = wrong?.key;
-        const light = lightInUse(layer, shownLight());
-        const { view, groundShadow } = layer;
-        fields.show({ view, light, global: !layer.light || !!layer.light.hidden, groundShadow }, redraws);
+        seen.show(layer, redraws);
       },
     };
   }
@@ -8600,31 +8964,55 @@ export function createCanvasPane(
     return layerSide(Math.round((Math.min(width, height) || DEFAULT_OBJECT_SIDE) * NEW_OBJECT_SHARE));
   };
 
-  // Why nothing that would redraw an object can change now.
-  function objectHold(): string | undefined {
-    if (path && deps.reviews.owner(path)) return `${REVIEW_FIRST} changing this object.`;
+  // Why nothing a layer's picture in 3D shows can change now.
+  function holdOn3D(
+    layer: CanvasLayer,
+    doing = `changing this ${layer.kind === "object" ? "object" : "layer"}`,
+  ): string | undefined {
+    if (path && deps.reviews.owner(path)) return `${REVIEW_FIRST} ${doing}.`;
     return deps.drawings.unavailable() ? NO_3D : undefined;
   }
 
-  function canRedraw(at: LayerPath, layer: CanvasObjectLayer): boolean {
-    return canEditLayer(at) && models[layer.model] !== undefined && objectHold() === undefined;
+  // Whether the file a layer in 3D is made of is there. A text needs none.
+  function hasSource(layer: SnapshotLayer | SolidLayer): boolean {
+    if (layer.kind === "object") return models[layer.model] !== undefined;
+    return layer.kind === "text" || imageOf(layer) !== undefined;
   }
 
-  // What is wrong with an object, and the button that puts it right. Redraw
-  // covers every object on the canvas that needs it, a locked one too.
-  function objectWarning(at: LayerPath, layer: CanvasObjectLayer): { key: string; nodes(): HTMLElement[] } | undefined {
-    const hold = canEdit() ? objectHold() : undefined;
-    const wrong = troubleOf(layer);
+  function canRedraw(at: LayerPath, layer: SnapshotLayer | SolidLayer): boolean {
+    return canEditLayer(at) && hasSource(layer) && holdOn3D(layer) === undefined;
+  }
+
+  // Whether what a layer looks like by itself can change: its size, its turn or
+  // its words. One in 3D needs a new picture for that.
+  function canReshape(at: LayerPath, layer: PlacedLayer): boolean {
+    return drawsSnapshot(layer) ? canRedraw(at, layer) : canEditLayer(at);
+  }
+
+  // What is wrong with the picture of a layer in 3D, in the user's words. A
+  // missing image has a warning of its own.
+  function troubleText(layer: SnapshotLayer, wrong: ObjectTrouble | undefined): string | undefined {
+    if (layer.kind !== "object") {
+      if (wrong === "missing picture") return "The 3D picture of this layer is missing. The canvas draws without it.";
+      if (wrong !== "out of date") return undefined;
+      const made = layer.kind === "text" ? "The text, its font or its settings" : "The image or its settings";
+      return `This 3D picture is out of date. ${made} have changed since.`;
+    }
     const file = `“${basenameOf(layer.model)}”`;
-    const text =
-      hold ??
-      (wrong === "missing"
-        ? imageOf(layer)
-          ? `${file} is missing. The canvas keeps its last picture of the object.`
-          : `${file} and its picture are missing. The canvas draws without this object.`
-        : wrong === "missing picture"
-          ? "The picture of this object is missing. The canvas draws without it."
-          : wrong && "This picture is out of date. The 3D file or the settings have changed since.");
+    if (wrong === "missing")
+      return imageOf(layer)
+        ? `${file} is missing. The canvas keeps its last picture of the object.`
+        : `${file} and its picture are missing. The canvas draws without this object.`;
+    if (wrong === "missing picture") return "The picture of this object is missing. The canvas draws without it.";
+    return wrong && "This picture is out of date. The 3D file or the settings have changed since.";
+  }
+
+  // The same, with the button that puts it right. Redraw covers everything in
+  // 3D on the canvas that needs it, a locked layer too.
+  function troubleSaid(at: LayerPath, layer: SnapshotLayer): { key: string; nodes(): HTMLElement[] } | undefined {
+    const hold = canEdit() ? holdOn3D(layer) : undefined;
+    const wrong = troubleOf(layer);
+    const text = hold ?? troubleText(layer, wrong);
     if (!text) return undefined;
     const relinks = wrong === "missing";
     const enabled = !hold && (relinks ? canEditLayer(at) : canEdit());
@@ -8673,7 +9061,7 @@ export function createCanvasPane(
     });
     text.addEventListener("change", () => {
       const layer = current();
-      if (layer) changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) });
+      if (layer) changeWords(at, layer, text.value);
     });
 
     const fontButton = fontPicker(at, current);
@@ -8745,7 +9133,7 @@ export function createCanvasPane(
       show() {
         const layer = current();
         if (!layer) return;
-        const disabled = !canEditLayer(at);
+        const disabled = !canReshape(at, layer);
         const name = fontName(layer);
         setPickerName(fontButton, name);
         fontButton.setAttribute("aria-label", `Font: ${name}`);
@@ -8762,7 +9150,7 @@ export function createCanvasPane(
           [width, layer.width],
         ] as const) {
           box.show(value);
-          box.setDisabled(disabled);
+          box.setDisabled(box === x || box === y ? !canEditLayer(at) : disabled);
         }
         align.select(layer.align);
         for (const button of align.element.querySelectorAll("button")) button.disabled = disabled;
@@ -8866,11 +9254,30 @@ export function createCanvasPane(
       drawLook(at, layer);
       return;
     }
-    if (!format) return;
-    const fitting = imageFitting(at, layer, format);
+    const shown = layerAtPath(shownLayers(), at);
+    if (format && isImage(shown)) drawImageSettings(at, shown, format);
+  }
+
+  // An image's settings, built anew when anything they show has changed. A
+  // picture of it in 3D that lands is no such change: the field in use would
+  // lose its focus to it.
+  let imagePanel: { shows: string; nodes: HTMLElement[]; show?(layer: CanvasImageLayer): void } | undefined;
+  function drawImageSettings(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): void {
     const image = imageOf(layer);
+    const kept = image === undefined && shownExtrusion(layer) !== undefined && drawnFileOf(layer) !== undefined;
+    const shows = JSON.stringify([
+      ...[path, at, { ...layer, key: undefined, extrusion: undefined }, canvasSize(), isInfinite(), layerLock],
+      ...[image?.path, image?.version, image?.owned, ownSize(layer), kept],
+      ...[canEditLayer(at), canReshape(at, layer), canPlace(at, layer)],
+    ]);
+    if (shows === imagePanel?.shows && settingsBody.firstChild === imagePanel.nodes[0]) {
+      imagePanel.show?.(layer);
+      return;
+    }
+    const fitting = imageFitting(at, layer, format);
     if (!image) {
-      const warning = el("div", "inline-warning", `${layer.src} isn't in the space. The canvas draws without it.`);
+      const without = kept ? "The canvas keeps its last picture in 3D." : "The canvas draws without it.";
+      const warning = el("div", "inline-warning", `${layer.src} isn't in the space. ${without}`);
       const button = el("button", "btn", "Relink…");
       button.type = "button";
       button.disabled = !canEditLayer(at);
@@ -8878,17 +9285,27 @@ export function createCanvasPane(
         if (!path) return;
         deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
       });
-      settingsBody.replaceChildren(warning, button, fitting);
+      imagePanel = { shows, nodes: [warning, button, fitting] };
+      settingsBody.replaceChildren(...imagePanel.nodes);
       return;
     }
+    const place = placeFields(at, layer);
     const rotation = rotationSetting(at);
     rotation.show(layer);
-    settingsBody.replaceChildren(
-      placeFields(at, layer),
-      field("Rotation", rotation.element),
-      ...(image.owned ? [] : [linkedFileField(image.path)]),
-      fitting,
-    );
+    imagePanel = {
+      shows,
+      nodes: [
+        place.element,
+        field("Rotation", rotation.element),
+        ...(image.owned ? [] : [linkedFileField(image.path)]),
+        fitting,
+      ],
+      show(now) {
+        place.show();
+        rotation.show(now);
+      },
+    };
+    settingsBody.replaceChildren(...imagePanel.nodes);
   }
 
   // A mask goes by its layer's name, as its type.
@@ -9075,9 +9492,35 @@ export function createCanvasPane(
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
     if (!format) return;
-    commit(shiftLayers(layers, dx, dy, next), next, ppi, infinite);
-    deps.lastSize.set(next);
-    if (fitted) fitCanvas();
+    const shifted = (tree: readonly CanvasLayer[]) => shiftLayers(tree, dx, dy, next);
+    const done = () => {
+      deps.lastSize.set(next);
+      if (fitted) fitCanvas();
+    };
+    const land = () => {
+      commit(shifted(layers), next, ppi, infinite);
+      done();
+    };
+    // An image scaled to the canvas is another solid at another size.
+    const nodes = layerNodes(shifted(layers));
+    const redraws = layerNodes(layers).some(({ layer }, index) => {
+      const now = nodes[index].layer;
+      if (!isImage(layer) || !isImage(now) || !drawsSnapshot(layer) || !drawsSnapshot(now)) return false;
+      return JSON.stringify(flatSizeOf(layer, was)) !== JSON.stringify(flatSizeOf(now, next));
+    });
+    if (!redraws || deps.reviews.owner(path ?? "") || deps.drawings.unavailable()) {
+      land();
+      return;
+    }
+    void objects.land({
+      waits: true,
+      apply: (scene) => ({ ...scene, ...next, ppi, infinite, layers: shifted(scene.layers) }),
+      landed: done,
+      refused(why) {
+        land();
+        group.announce(`${why} Its picture in 3D is out of date.`);
+      },
+    });
   }
 
   function showCanvasSettings(focus = true): void {
@@ -9467,6 +9910,37 @@ export function createCanvasPane(
     });
   }
 
+  // Takes where these paths lead now, and says whether that changed anything. A
+  // file is told apart by its version, and by its digest where that was asked
+  // for.
+  function takeFiles(srcs: readonly string[], found: CanvasImagesResponse): boolean {
+    type Found = Pick<CanvasLayerFont, "path" | "version" | "digest"> & { owned?: boolean };
+    const sameFile = (was: Found | undefined, now: Found | undefined) =>
+      was?.path === now?.path && was?.version === now?.version;
+    const renewed = <File extends Found>(held: Record<string, File>, now: Record<string, File>) => {
+      const next = { ...held };
+      let fresh = false;
+      for (const src of srcs) {
+        const [was, is] = [held[src], now[src]];
+        const told = is?.digest === undefined || is.digest === was?.digest;
+        if (sameFile(was, is) && was?.owned === is?.owned && told) continue;
+        fresh = true;
+        if (is) next[src] = is;
+        else delete next[src];
+      }
+      return fresh ? next : held;
+    };
+    // A painted file written by anything else shows as it is on disk now.
+    for (const src of srcs)
+      if (images[src] && found.images[src] && !sameFile(images[src], found.images[src])) deps.painted.outdate(src);
+    const was = [images, fonts, luts, models];
+    images = renewed(images, found.images);
+    fonts = renewed(fonts, found.fonts);
+    luts = renewed(luts, found.luts);
+    models = renewed(models, found.models);
+    return [images, fonts, luts, models].some((held, index) => held !== was[index]);
+  }
+
   let imageRequest = 0;
   // Each layer's image, font, LUT file and 3D model where it lands now: one replaced
   // since, or put back, draws again.
@@ -9475,35 +9949,10 @@ export function createCanvasPane(
     const request = ++imageRequest;
     const load = loads;
     const at = path;
-    const srcs = picturePaths();
-    const fontSrcs = [
-      ...new Set(layerNodes(layers).flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []))),
-    ];
-    const lutSrcs = [...new Set(lutPaths())];
-    const modelSrcs = [...new Set(modelPaths())];
-    const found = await deps.fetchImages(at, [...srcs, ...fontSrcs, ...lutSrcs, ...modelSrcs]).catch(() => undefined);
-    if (!found || load !== loads || request !== imageRequest) return;
-    const same = (a: CanvasLayerFont | undefined, b: CanvasLayerFont | undefined) =>
-      a?.path === b?.path && a?.version === b?.version;
-    // A painted file written by anything else shows as it is on disk now.
-    for (const src of srcs)
-      if (images[src] && found.images[src] && !same(images[src], found.images[src])) deps.painted.outdate(src);
-    if (
-      srcs.every((src) => same(images[src], found.images[src]) && images[src]?.owned === found.images[src]?.owned) &&
-      fontSrcs.every((src) => same(fonts[src], found.fonts[src])) &&
-      lutSrcs.every((src) => same(luts[src], found.luts[src])) &&
-      modelSrcs.every((src) => same(models[src], found.models[src]))
-    ) {
-      return;
-    }
-    images = { ...images, ...Object.fromEntries(srcs.map((src) => [src, found.images[src]])) };
-    for (const src of srcs) if (!found.images[src]) delete images[src];
-    fonts = { ...fonts, ...Object.fromEntries(fontSrcs.map((src) => [src, found.fonts[src]])) };
-    for (const src of fontSrcs) if (!found.fonts[src]) delete fonts[src];
-    luts = { ...luts, ...Object.fromEntries(lutSrcs.map((src) => [src, found.luts[src]])) };
-    for (const src of lutSrcs) if (!found.luts[src]) delete luts[src];
-    models = { ...models, ...Object.fromEntries(modelSrcs.map((src) => [src, found.models[src]])) };
-    for (const src of modelSrcs) if (!found.models[src]) delete models[src];
+    const fontSrcs = layerNodes(layers).flatMap(({ layer }) => (layer.kind === "text" && layer.font) || []);
+    const srcs = [...new Set([...picturePaths(), ...fontSrcs, ...lutPaths(), ...modelPaths()])];
+    const found = await deps.fetchImages(at, srcs, extrudedPaths(layers)).catch(() => undefined);
+    if (!found || load !== loads || request !== imageRequest || !takeFiles(srcs, found)) return;
     stopTyping();
     loading.dropTile();
     draw();
@@ -9523,13 +9972,13 @@ export function createCanvasPane(
     );
     return [
       ...(format?.drawnImages(own) ?? [])
-        .filter((layer) => !imageOf(layer))
+        .filter((layer) => !drawnFileOf(layer))
         .map((layer) => ({
           name: layer.name,
-          why: layer.kind === "object" ? ("missing picture" as const) : ("missing" as const),
+          why: drawsSnapshot(layer) ? ("missing picture" as const) : ("missing" as const),
         })),
       ...drawnMasks(own)
-        .filter(({ layer, mask }) => !imageAt(mask.src) && (!isPicture(layer) || imageOf(layer)))
+        .filter(({ layer, mask }) => !imageAt(mask.src) && (!drawsPicture(layer) || drawnFileOf(layer)))
         .map(({ layer }) => ({ name: layer.name, why: "missing mask" as const })),
       ...lutsLeftOut.flat(),
       ...undrawn.map((name) => ({ name, why: "undrawn" as const })),
@@ -9538,7 +9987,7 @@ export function createCanvasPane(
 
   // What a layer draws nothing without, where that isn't in the space.
   function missingPart(layer: CanvasLayer): "image" | "picture" | "mask" | undefined {
-    if (isPicture(layer) && !imageOf(layer)) return layer.kind === "object" ? "picture" : "image";
+    if (drawsPicture(layer) && !drawnFileOf(layer)) return drawsSnapshot(layer) ? "picture" : "image";
     const mask = shownMask(layer);
     return mask && !imageAt(mask.src) ? "mask" : undefined;
   }
@@ -9583,7 +10032,7 @@ export function createCanvasPane(
     const left = await leftOut(own, undrawn);
     if (path !== opened) return;
     const outOfDate = (format?.drawnImages(own) ?? []).flatMap((layer) =>
-      layer.kind === "object" && troubleOf(layer) === "out of date" ? [layer.name] : [],
+      drawsSnapshot(layer) && troubleOf(layer) === "out of date" ? [layer.name] : [],
     );
     let canvas: ParsedCanvas | undefined;
     const exported = await exportCanvas(
@@ -9698,7 +10147,7 @@ export function createCanvasPane(
     // A decode can settle before the frame that places its image.
     drawPictures();
     const pictures = (format?.drawnImages(staged) ?? []).flatMap((layer) => {
-      const image = imageOf(layer);
+      const image = drawnFileOf(layer);
       return (image && edited.pictures.get(stillOf(image))) ?? [];
     });
     const looks = drawnLuts(staged).flatMap(({ lut }) => {

@@ -36,13 +36,13 @@
   gap: 8px;
 }
 
-:is(.canvas-film, .canvas-section) .slider-row-label {
+:is(.canvas-film, .canvas-section, .canvas-extrusion) .slider-row-label {
   font-size: var(--control-font-size);
   color: var(--text-secondary);
 }
 
 .canvas-section .settings-select:disabled,
-:is(.canvas-film, .canvas-section) .slider-row:has(:disabled) {
+:is(.canvas-film, .canvas-section, .canvas-extrusion) .slider-row:has(:disabled) {
   opacity: 0.45;
 }
 

@@ -42,9 +42,9 @@ State an answer to each of these with the design, and quote the
   so it can blend with its own layer. Only a whole layer can blend with the
   layers beneath. An effect that must, such as a shadow in Multiply, has no
   place in the file as it stands.
-- **Where does it fall in the order?** A layer's adjustments draw first, then
-  blur, its mask, inner glow, stroke, outer glow and shadow. Each works on the
-  result of the ones before.
+- **Where does it fall in the order?** 3D draws first, then a layer's
+  adjustments, blur, its mask, inner glow, stroke, outer glow and shadow. Each
+  works on the result of the ones before.
 - **Which kinds take it?** Decide for image, object, text, shape,
   gradient, solid, group and adjustment. A group's effects and adjustments isolate it. A
   gradient, a solid layer and an adjustment cover the canvas, so none takes a
@@ -92,6 +92,12 @@ All in `src/protocol/canvasFile.ts`:
 - An object is drawn as an image of the snapshot the canvas keeps of it. A
   setting its snapshot shows, such as the view, belongs in `snapshotMark`
   (`src/protocol/canvasObject.ts`), or no change to it reads as out of date.
+- A text or an image made 3D is drawn the same way. Any setting that changes
+  how a text or an image looks by itself, before its adjustments and effects,
+  belongs in `extrusionMark` (`src/protocol/canvasExtrusion.ts`), in `COUPLED`
+  (`src/protocol/canvasMerge.ts`) and in `REDRAWS`
+  (`web/view/panes/canvasPane.ts`). It reaches the solid through
+  `web/services/layerSolids.ts`.
 - CSS masks an element after its `filter`. A masked layer's adjustments and
   blur therefore draw in a box inside it, and its other effects on the `<li>`.
   The editor draws the same boxes, with mask pictures of its own

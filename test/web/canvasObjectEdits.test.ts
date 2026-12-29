@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
-// How a change to a canvas's 3D objects lands: every picture it needs drawn
+// How a change to what a canvas draws in 3D lands: every picture it needs drawn
 // first, then one edit, or nothing.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasLayerModel } from "../../src/protocol/api.ts";
-import type { CanvasLayer, CanvasObjectLayer } from "../../src/protocol/canvasFile.ts";
+import { type ExtrudedLayer, extrusionMark, type LayerExtrusion } from "../../src/protocol/canvasExtrusion.ts";
+import type {
+  CanvasImageLayer,
+  CanvasLayer,
+  CanvasObjectLayer,
+  CanvasTextLayer,
+} from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_LIGHT, type ObjectLight, type OwnLight, snapshotMark } from "../../src/protocol/canvasObject.ts";
 import { createObjectEdits, type ObjectChange, type ObjectScene } from "../../web/canvasObjectEdits.ts";
 import { UnreadableModel } from "../../web/lib/modelFile.ts";
 import { ModelClosed, No3D } from "../../web/services/objectDrawings.ts";
 import { createPaintedImages } from "../../web/services/paintedImages.ts";
-import { fakeObjectDrawings } from "../support/objectDrawings.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
+import { fakeObjectDrawings, solidBox } from "../support/objectDrawings.ts";
 
 const model = (name: string, version = "1"): CanvasLayerModel => ({
   ...{ path: `models/${name}.glb`, version, bytes: 100 },
@@ -29,14 +36,41 @@ function object(name: string, over: Partial<CanvasObjectLayer> = {}): CanvasObje
   return { mark: snapshotMark(layer, DEFAULT_LIGHT, model(name).digest ?? ""), ...layer };
 }
 
+// The same for a text or an image given depth, by default one that is there.
+const solid = <Layer extends ExtrudedLayer>(layer: Layer, contents: string): Layer => {
+  const flat = layer.kind === "text" ? undefined : { width: layer.width ?? 0, height: layer.height ?? 0 };
+  const mark = extrusionMark(layer, flat, DEFAULT_LIGHT, contents);
+  return { ...layer, extrusion: { ...layer.extrusion, mark } };
+};
+const text = (name: string, over: Partial<LayerExtrusion> = {}) =>
+  solid<CanvasTextLayer & { extrusion: LayerExtrusion }>(
+    {
+      ...{ kind: "text", key: ++keys, name, text: name, x: 0, y: 0, opacity: 1, size: 100, lineHeight: 1.2 },
+      ...{ color: "#f6e3c2", align: "left", font: "Anton.ttf" },
+      extrusion: { ...EXTRUSION, snapshot: `poster.canvas/${name}.png`, ...over },
+    },
+    "Anton.ttf-1",
+  );
+const photo = (name: string, over: Partial<LayerExtrusion> = {}) =>
+  solid<CanvasImageLayer & { extrusion: LayerExtrusion }>(
+    {
+      ...{ key: ++keys, name, src: `${name}.jpg`, x: 0, y: 0, width: 600, height: 400, opacity: 1 },
+      extrusion: { ...EXTRUSION, snapshot: `poster.canvas/${name}.png`, ...over },
+    },
+    `${name}.jpg-1`,
+  );
+
 function setup(...layers: CanvasLayer[]) {
-  let scene: ObjectScene | undefined = { layers, light: DEFAULT_LIGHT };
+  let scene: ObjectScene | undefined = { width: 1000, height: 800, layers, light: DEFAULT_LIGHT };
   const models: Record<string, CanvasLayerModel | undefined> = Object.fromEntries(
     layers.flatMap((layer) => (layer.kind === "object" ? [[layer.model, model(layer.name)]] : [])),
   );
   const painted = createPaintedImages({ encode: vi.fn(), send: vi.fn(async () => undefined) });
   const drawings = fakeObjectDrawings();
   const gone = new Set<string>();
+  // What the server told of each file, by its path: a missing one is null.
+  const contents = new Map<string, string | null | undefined>();
+  const told = (src: string) => (contents.has(src) ? contents.get(src) : `${src}-1`);
   const land = vi.fn((next: ObjectScene) => {
     scene = next;
     return true;
@@ -50,12 +84,25 @@ function setup(...layers: CanvasLayer[]) {
     ...{ drawings, painted, lookUp, land, changed, announce },
     scene: () => scene && { path: "poster.canvas.html", ...scene },
     model: (src) => models[src],
-    hasPicture: (layer) => !gone.has(layer.snapshot),
+    solid(layer) {
+      const src = layer.kind === "text" ? layer.font : layer.src;
+      const held = src === undefined ? "" : told(src);
+      if (held === null && layer.kind !== "text") return undefined;
+      const words = layer.kind === "text" ? `${layer.text}/${layer.size}/${layer.width}` : `${layer.width}`;
+      const flat = layer.kind === "text" ? { letters: layer.size } : { width: layer.width ?? 0, height: 400 };
+      const like = `${src}/${layer.kind === "text" ? layer.text : ""}`;
+      return {
+        source: { key: `${src}/${held}/${words}`, like, name: layer.name, flat, read: vi.fn() },
+        contents: held ?? undefined,
+      };
+    },
+    flat: (layer) => (layer.kind === "text" ? undefined : { width: layer.width ?? 0, height: layer.height ?? 0 }),
+    hasPicture: (snapshot) => !gone.has(snapshot),
     folder: () => "poster.canvas",
     still: () => press.over,
     expect: expectEdit,
   });
-  const change = (at: number, patch: Partial<CanvasObjectLayer>, key?: string): ObjectChange => ({
+  const change = (at: number, patch: object, key?: string): ObjectChange => ({
     key,
     apply: (now) => ({
       ...now,
@@ -63,10 +110,11 @@ function setup(...layers: CanvasLayer[]) {
     }),
   });
   return {
-    ...{ edits, drawings, land, lookUp, announce, changed, models, gone, expectEdit, press, painted, change },
+    ...{ edits, drawings, land, lookUp, announce, changed, models, gone, contents, expectEdit, press, painted, change },
     light: (light: ObjectLight): ObjectChange => ({ key: "light", apply: (now) => ({ ...now, light }) }),
     now: () => scene as ObjectScene,
     objects: () => (scene as ObjectScene).layers as CanvasObjectLayer[],
+    solids: () => (scene as ObjectScene).layers as ExtrudedLayer[],
     set: (next: ObjectScene | undefined) => {
       scene = next;
     },
@@ -99,7 +147,7 @@ describe("a change to one object", () => {
     const [chair] = objects();
     expect(chair).toMatchObject({ view, mark: snapshotMark(chair, DEFAULT_LIGHT, "chair-1") });
     expect(chair.snapshot).toMatch(/^poster\.canvas\/[0-9a-f]{32}\.png$/);
-    expect(painted.picture(chair.snapshot)?.side).toBe(300);
+    expect(painted.picture(chair.snapshot)).toMatchObject({ width: 300, height: 300 });
     expect(drawings.rest).toHaveBeenCalled();
     expect(edits.busy()).toBe(false);
   });
@@ -349,7 +397,7 @@ describe("the live drawing", () => {
 
   it("opens the model once for a whole drag, then draws at the size on screen", async () => {
     const { edits, objects, drawings, changed } = setup(object("chair"));
-    const live = (scale: number) => edits.live(turned(objects()[0]), DEFAULT_LIGHT, "stage", scale);
+    const live = (scale: number) => edits.live(turned(objects()[0]), DEFAULT_LIGHT, "stage", scale)?.canvas;
     expect(live(1)).toBeUndefined();
     expect(live(1)).toBeUndefined();
     await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(true));
@@ -383,5 +431,265 @@ describe("the live drawing", () => {
     live();
     live();
     expect(drawings.open).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a text or an image given depth", () => {
+  const deep = (layer: ExtrudedLayer, over: Partial<LayerExtrusion>) => ({
+    extrusion: { ...layer.extrusion, ...over },
+  });
+
+  it("lands its new picture with the picture's box and mark, as one edit", async () => {
+    const { edits, land, solids, change, painted, lookUp } = setup(text("HARBOR"));
+    expect(await edits.land(change(0, deep(solids()[0], { depth: 90 })))).toBe(true);
+    expect(land).toHaveBeenCalledTimes(1);
+    const [title] = solids();
+    const box = solidBox({ flat: { letters: 100 } });
+    expect(title.extrusion).toMatchObject({
+      ...{ depth: 90, box, mark: extrusionMark(title, undefined, DEFAULT_LIGHT, "Anton.ttf-1") },
+    });
+    expect(title.extrusion.snapshot).toMatch(/^poster\.canvas\/[0-9a-f]{32}\.png$/);
+    expect(painted.picture(title.extrusion.snapshot)).toMatchObject({ width: box.width, height: box.height });
+    // Its font is looked at again before anything lands.
+    expect(lookUp).toHaveBeenCalledWith(["Anton.ttf"]);
+  });
+
+  it("needs a new picture for what it says and how it is set, not for its place or opacity", async () => {
+    const { edits, change, drawings, solids } = setup(text("HARBOR"));
+    void edits.land(change(0, { x: 50, y: 20, opacity: 0.5, name: "Sign" }));
+    expect(solids()[0]).toMatchObject({ x: 50, name: "Sign" });
+    expect(drawings.pictureSolid).not.toHaveBeenCalled();
+    const said = [{ text: "PIER" }, { size: 120 }, { color: "#ff0000" }, { rotation: 12 }, { tracking: 40 }];
+    for (const each of said) expect(await edits.land(change(0, each))).toBe(true);
+    expect(drawings.pictureSolid).toHaveBeenCalledTimes(said.length);
+  });
+
+  it("is given depth in one edit, its picture drawn first", async () => {
+    const { extrusion, ...flat } = photo("harbor");
+    const { edits, change, solids, land, now, drawings } = setup(flat);
+    drawings.held = true;
+    const made = edits.land(change(0, { extrusion: { ...extrusion, snapshot: "", mark: undefined } }));
+    await vi.waitFor(() => expect(drawings.pending).toHaveLength(1));
+    expect(land).not.toHaveBeenCalled();
+    expect(edits.shown(now()).layers[0]).toMatchObject({ extrusion: { snapshot: "" } });
+    drawings.pending[0].done();
+    expect(await made).toBe(true);
+    expect(solids()[0].extrusion.mark).toBe(
+      extrusionMark(solids()[0], { width: 600, height: 400 }, DEFAULT_LIGHT, "harbor.jpg-1"),
+    );
+  });
+
+  it("asks what its file holds before it marks a picture", async () => {
+    const { edits, change, solids, contents, lookUp, drawings } = setup(photo("harbor"));
+    contents.set("harbor.jpg", undefined);
+    lookUp.mockImplementation(async () => {
+      contents.set("harbor.jpg", "harbor.jpg-1");
+      return undefined;
+    });
+    expect(await edits.land(change(0, deep(solids()[0], { depth: 90 })))).toBe(true);
+    expect(drawings.pictureSolid).toHaveBeenCalledTimes(1);
+    expect(solids()[0].extrusion.mark).toBe(
+      extrusionMark(solids()[0], { width: 600, height: 400 }, DEFAULT_LIGHT, "harbor.jpg-1"),
+    );
+  });
+
+  it("is left as it is when its image is missing or can't be read", async () => {
+    const { edits, change, solids, contents, land, announce } = setup(photo("harbor"));
+    contents.set("harbor.jpg", null);
+    expect(await edits.land(change(0, deep(solids()[0], { depth: 90 })))).toBe(false);
+    expect(announce).toHaveBeenLastCalledWith("“harbor.jpg” is missing.");
+    contents.set("harbor.jpg", undefined);
+    expect(await edits.land(change(0, deep(solids()[0], { depth: 90 })))).toBe(false);
+    expect(announce).toHaveBeenLastCalledWith("“harbor.jpg” couldn't be read.");
+    expect(land).not.toHaveBeenCalled();
+  });
+
+  it("is set in the default font once the server has none of its own, and marked so", async () => {
+    const { edits, change, solids, contents } = setup(text("HARBOR"));
+    contents.set("Anton.ttf", null);
+    expect(edits.markOf(solids()[0] as never, { width: 1000, height: 800, light: DEFAULT_LIGHT })).toBeUndefined();
+    expect(await edits.land(change(0, { text: "PIER" }))).toBe(true);
+    expect(solids()[0].extrusion.mark).toBe(extrusionMark(solids()[0], undefined, DEFAULT_LIGHT, ""));
+  });
+
+  it("says when it has too much detail, and changes nothing", async () => {
+    const { edits, change, drawings, land, announce } = setup(text("HARBOR"));
+    drawings.openSolid.mockRejectedValueOnce(new UnreadableModel("“HARBOR” has too much detail to draw in 3D."));
+    expect(await edits.land(change(0, { text: "A long story" }))).toBe(false);
+    expect(land).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenCalledWith("“HARBOR” has too much detail to draw in 3D.");
+  });
+
+  it("hands what can't be drawn back to who asked, the canvas already without it", async () => {
+    const { edits, change, solids, drawings, contents, land, announce, changed, now } = setup(
+      ...[text("HARBOR"), photo("harbor")],
+    );
+    const story = "A long story";
+    const kept = (why: string) => {
+      expect(edits.busy()).toBe(false);
+      expect(edits.shown(now()).layers[0]).toMatchObject({ text: "HARBOR" });
+      told.push(why);
+      void edits.land(change(0, { text: story, ...deep(solids()[0], { hidden: true }) }));
+    };
+    const told: string[] = [];
+    drawings.openSolid.mockRejectedValueOnce(new UnreadableModel("“HARBOR” has too much detail to draw in 3D."));
+    expect(await edits.land({ ...change(0, { text: story }), refused: kept })).toBe(false);
+    expect(told).toEqual(["“HARBOR” has too much detail to draw in 3D."]);
+    expect(land).toHaveBeenCalledTimes(1);
+    expect(solids()[0]).toMatchObject({ text: story, extrusion: { hidden: true } });
+    // One known at once not to be drawable, and one that turns out so.
+    const refused = vi.fn();
+    contents.set("harbor.jpg", null);
+    changed.mockClear();
+    expect(await edits.land({ ...change(1, deep(solids()[1], { depth: 90 })), refused })).toBe(false);
+    expect(refused).toHaveBeenLastCalledWith("“harbor.jpg” is missing.");
+    // For the settings, which show the value typed, to go back.
+    expect(changed).toHaveBeenCalledWith(false);
+    contents.delete("harbor.jpg");
+    drawings.pictureSolid.mockRejectedValueOnce(new Error("out of memory"));
+    expect(await edits.land({ ...change(1, deep(solids()[1], { depth: 90 })), refused })).toBe(false);
+    expect(refused).toHaveBeenLastCalledWith("“harbor” couldn't be drawn.");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("follows the canvas's light unless it is switched off, whose picture is drawn once it's back on", async () => {
+    const { edits, light, change, solids, drawings } = setup(text("HARBOR"), photo("harbor"), text("PIER"));
+    void edits.land(change(2, deep(solids()[2], { hidden: true })));
+    expect(drawings.pictureSolid).not.toHaveBeenCalled();
+    const off = solids()[2];
+    expect(await edits.land(light(SUNSET))).toBe(true);
+    expect(drawings.pictureSolid).toHaveBeenCalledTimes(2);
+    expect(solids()[2]).toBe(off);
+    expect(solids()[1].extrusion.mark).toBe(
+      extrusionMark(solids()[1], { width: 600, height: 400 }, SUNSET, "harbor.jpg-1"),
+    );
+    expect(await edits.land(change(2, deep(off, { hidden: undefined })))).toBe(true);
+    expect(drawings.pictureSolid).toHaveBeenCalledTimes(3);
+  });
+
+  it("is switched back on at once while its picture still shows it as it is", () => {
+    const { edits, change, solids, drawings, land } = setup(text("HARBOR", { hidden: true }));
+    void edits.land(change(0, deep(solids()[0], { hidden: undefined })));
+    expect(land).toHaveBeenCalledTimes(1);
+    expect(drawings.pictureSolid).not.toHaveBeenCalled();
+  });
+
+  it("is drawn anew with what else a new size of the canvas sets", async () => {
+    const { edits, solids, land, now } = setup(photo("harbor"));
+    const made = edits.land({
+      waits: true,
+      apply: (scene) => ({
+        ...{ ...scene, width: 500, height: 400, ppi: 300, infinite: false },
+        layers: [{ ...solids()[0], width: 300, height: 200 }],
+      }),
+    });
+    // Till then the canvas shows as it was.
+    expect(edits.shown(now()).width).toBe(1000);
+    expect(await made).toBe(true);
+    expect(land.mock.lastCall?.[0]).toMatchObject({ width: 500, height: 400, ppi: 300, infinite: false });
+  });
+
+  describe("live", () => {
+    const live = (edits: ReturnType<typeof setup>["edits"], layer: ExtrudedLayer, scale = 1) =>
+      edits.live(layer, DEFAULT_LIGHT, "stage", scale);
+
+    it("is none at rest, and has the box it takes while it is changed", async () => {
+      const { edits, solids, changed } = setup(text("HARBOR"));
+      expect(live(edits, solids()[0])).toBeUndefined();
+      const tried = { ...solids()[0], ...deep(solids()[0], { depth: 90 }) } as ExtrudedLayer;
+      expect(live(edits, tried)?.canvas).toBeUndefined();
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(true));
+      const box = solidBox({ flat: { letters: 100 } });
+      const drawn = live(edits, tried, 4);
+      expect(drawn).toMatchObject({ box, sized: true });
+      // Never finer than its picture, one pixel to one of the canvas's.
+      expect(drawn?.canvas?.width).toBe(box.width);
+      expect(drawn?.canvas?.style.width).toBe(`${box.width}px`);
+    });
+
+    it("grows its last picture with its layer till what it is made of is open", () => {
+      const { edits, solids } = setup(text("HARBOR"), photo("harbor"), text("PIER", { snapshot: "" }));
+      const [title, picture, bare] = solids();
+      const grown = { box: { left: -70, top: -40, width: 1340, height: 560 }, sized: true };
+      expect(live(edits, { ...title, size: 200 } as ExtrudedLayer)).toEqual(grown);
+      expect(live(edits, { ...picture, width: 1200, height: 800 } as ExtrudedLayer)).toEqual(grown);
+      // Other words, or lines that break elsewhere, have a size of their own.
+      const said = { ...title, text: "HARBORS" } as ExtrudedLayer;
+      expect(live(edits, said)).toEqual({ box: title.extrusion.box, sized: false });
+      expect(live(edits, { ...bare, size: 200 } as ExtrudedLayer)).toBeUndefined();
+    });
+
+    it("has nothing to show of a layer just given depth till it is open", async () => {
+      const { edits, solids, set, now, changed } = setup(text("HARBOR"));
+      const [given] = solids();
+      set({ ...now(), layers: [{ ...given, extrusion: undefined }] });
+      expect(live(edits, given)).toBeUndefined();
+      await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+      expect(live(edits, given)).toMatchObject({ canvas: expect.any(HTMLCanvasElement), sized: true });
+    });
+
+    it("keeps its last drawing while new words are made solid, one after another", async () => {
+      const { edits, solids, changed, drawings } = setup(text("HARBOR"));
+      const says = (said: string) => ({ ...solids()[0], text: said }) as ExtrudedLayer;
+      live(edits, says("P"));
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+      const first = live(edits, says("P"));
+      expect(first?.sized).toBe(true);
+      const pressed = Promise.withResolvers<void>();
+      drawings.openSolid.mockImplementationOnce(() => pressed.promise);
+      expect(live(edits, says("PI"))).toEqual({ ...first, sized: false });
+      expect(live(edits, says("PIE"))).toEqual({ ...first, sized: false });
+      expect(drawings.openSolid).toHaveBeenCalledTimes(2);
+      pressed.resolve();
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+      live(edits, says("PIE"));
+      expect(drawings.openSolid).toHaveBeenCalledTimes(3);
+    });
+
+    it("draws another size from the one it has, and reads its own once it keeps still", async () => {
+      vi.useFakeTimers();
+      try {
+        const { edits, solids, changed, drawings } = setup(text("HARBOR"));
+        const sized = (size: number) => ({ ...solids()[0], size }) as ExtrudedLayer;
+        live(edits, sized(110));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+        for (const size of [120, 130, 140]) {
+          expect(live(edits, sized(size))).toMatchObject({ box: solidBox({ flat: { letters: size } }), sized: true });
+          vi.advanceTimersByTime(100);
+        }
+        expect(drawings.openSolid).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(100);
+        expect(drawings.openSolid).toHaveBeenCalledTimes(2);
+        expect(drawings.openSolid.mock.lastCall?.[0].flat).toEqual({ letters: 140 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("tells the size of a text whose lines break anew only once its own solid is read", async () => {
+      vi.useFakeTimers();
+      try {
+        const { edits, solids, changed } = setup(text("HARBOR"));
+        // The solids drawn here are three times as wide as their letters are high.
+        const wide = (width: number) => ({ ...solids()[0], width }) as ExtrudedLayer;
+        live(edits, wide(300));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+        expect(live(edits, wide(300))?.sized).toBe(true);
+        expect(live(edits, wide(200))?.sized).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("forgets a drawing once its layer is at rest again", async () => {
+      const { edits, solids, changed } = setup(text("HARBOR"));
+      const tried = (depth: number) => ({ ...solids()[0], ...deep(solids()[0], { depth }) }) as ExtrudedLayer;
+      live(edits, tried(90));
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+      expect(live(edits, tried(90))).toBeDefined();
+      live(edits, solids()[0]);
+      // Other words, not open: nothing of the last try shows.
+      expect(live(edits, { ...solids()[0], text: "PIER" } as ExtrudedLayer)?.canvas).toBeUndefined();
+    });
   });
 });

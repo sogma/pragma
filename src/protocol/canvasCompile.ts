@@ -2,9 +2,11 @@
 // Only compilation asks the host for bytes. The saved layers stay untouched
 // so another run can use the same parsed canvas.
 import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
+import { drawsPicture, shownExtrusion } from "./canvasExtrusion.ts";
 import {
   type AdjustmentLook,
   adjustmentChange,
+  asImage,
   type BlendMode,
   type CanvasFile,
   type CanvasImageLayer,
@@ -25,7 +27,6 @@ import {
   takesEffects,
 } from "./canvasFile.ts";
 import { type LayerMask, maskBlur, shownMask } from "./canvasMask.ts";
-import { asImage, drawsPicture } from "./canvasObject.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
@@ -97,6 +98,9 @@ export function prepareCanvas(
           : `${named} isn't a layer of "${canvasPath}" now`,
       );
     }
+    // Its snapshot shows the saved value, and only an editor draws another.
+    if (shownExtrusion(layer))
+      throw new RefusedReplacement(`${named} is 3D in "${canvasPath}", so a Flow can't set it`);
     if (image !== undefined) {
       if (!isImageLayer(layer)) throw new RefusedReplacement(`${named} isn't an image layer of "${canvasPath}"`);
       replaced.set(layer, { picture: replacementPicture(image, named) });
@@ -152,8 +156,9 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
       }
       if (layer.mask) sources.masks.push({ layer, mask: layer.mask, drawn: drawn && !layer.mask.hidden });
       if (layer.kind === "group") visit(layer.layers, drawn);
-      else if (layer.kind === "text") sources.texts.push({ layer, drawn });
-      else if (drawsPicture(layer) && !replaced.has(layer)) sources.images.push({ layer, drawn });
+      else if (drawsPicture(layer)) {
+        if (!replaced.has(layer)) sources.images.push({ layer, drawn });
+      } else if (layer.kind === "text") sources.texts.push({ layer, drawn });
     }
   }
   visit(canvas.layers, true);
@@ -267,8 +272,9 @@ async function stackOf(
       continue;
     }
     const swap = replaced.get(layer);
-    const { x, y, rotation } = layer;
-    if (layer.kind === "text") {
+    const { rotation } = layer;
+    if (layer.kind === "text" && !drawsPicture(layer)) {
+      const { x, y } = layer;
       const text = swap && "text" in swap ? swap.text : layer.text;
       const setting = textSetting({ ...layer, text }, await assets.fonts(layer));
       const changes = await changesOf(layer, assets);
@@ -276,7 +282,7 @@ async function stackOf(
       continue;
     }
     if (layer.kind === "shape") {
-      const { shape, width, height, color, gradient } = layer;
+      const { shape, x, y, width, height, color, gradient } = layer;
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
       const settings = Object.fromEntries(SHAPE_SETTINGS[shape].map((setting) => [setting, layer[setting]]));
       const drawn = { shape, width, height, color, gradient, ...settings };
@@ -288,7 +294,8 @@ async function stackOf(
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
     if (!source) continue;
     const { mediaType } = source;
-    const image = asImage(layer);
+    const image = asImage(layer, canvas);
+    const { x, y } = image;
     const frame = imageScaling(image, canvas);
     const sized =
       image.width !== undefined && image.height !== undefined

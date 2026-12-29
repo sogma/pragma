@@ -1,7 +1,7 @@
 // The files a canvas draws from outside itself, for its Links tab: every
 // image, mask, 3D model, font and LUT file its layers name. An image or a mask
-// the canvas owns is part of the canvas, so it is no link, and nor is an
-// object's picture.
+// the canvas owns is part of the canvas, so it is no link, and nor is a layer's
+// picture in 3D.
 import type { CanvasLayerFont, CanvasLayerImage, CanvasLayerLut, CanvasLayerModel } from "../../src/protocol/api.ts";
 import type { AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { isLutFile } from "../../src/protocol/types.ts";

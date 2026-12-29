@@ -1,12 +1,12 @@
 // What a change does to a canvas, in the words its settings use: each value
 // that differs, as it was and as it is.
+import { extrusionOf, type LayerExtrusion } from "../../src/protocol/canvasExtrusion.ts";
 import type {
   AdjustmentLook,
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
   CanvasTextLayer,
-  LayerEffects,
 } from "../../src/protocol/canvasFile.ts";
 import { FILM_EMULSIONS, FILM_SCALE, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradient.ts";
@@ -26,7 +26,7 @@ import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
 import { blendName } from "../core/canvasLayerTree.ts";
 import { shortValue } from "../editProposal.ts";
-import { EFFECT_NAMES, EFFECT_ORDER } from "./canvasEffects.ts";
+import { EFFECT_NAMES, EFFECT_ORDER, effectOf } from "./canvasEffects.ts";
 import type { Stops } from "./canvasGradient.ts";
 import {
   ARROWHEAD_NAMES,
@@ -167,9 +167,34 @@ const EFFECT_WORDS: Record<string, (value: unknown) => string> = {
   blend: (value) => blendName(value as Parameters<typeof blendName>[0]),
 };
 
+// Its snapshot, and the box and the mark that go with it, are no values a user
+// set.
+const extrusionWords = (of: LayerExtrusion): Record<string, string> => ({
+  depth: `${of.depth} px`,
+  "depth color": color(of.depthColor),
+  bevel: `${of.bevel} px`,
+  "bevel's shape": word(of.edge),
+  "bevel color": color(of.bevelColor),
+  shine: `${of.shine}%`,
+  view: viewWords(of.view),
+  light: ownLightWords(of.light),
+  "ground shadow": shadowWords(of.groundShadow),
+});
+
+function sayExtrusion(was: LayerExtrusion | undefined, now: LayerExtrusion | undefined): SaidChange[] {
+  const label = EFFECT_NAMES.extrusion;
+  if (!was || !now) return came(label, was, now);
+  const before = extrusionWords(was);
+  return [
+    ...switched(label, was, now),
+    ...Object.entries(extrusionWords(now)).flatMap(([key, after]) => between(`${label} ${key}`, before[key], after)),
+  ];
+}
+
 function sayEffects(was: CanvasLayer, now: CanvasLayer, keys: readonly string[]): SaidChange[] {
   return EFFECT_ORDER.filter((key) => keys.includes(key)).flatMap((key) => {
-    const [from, to] = [was, now].map((layer) => (layer as LayerEffects)[key]);
+    if (key === "extrusion") return sayExtrusion(extrusionOf(was), extrusionOf(now));
+    const [from, to] = [was, now].map((layer) => effectOf(layer, key));
     const label = EFFECT_NAMES[key];
     if (!from || !to) return came(label, from, to);
     const [before, after] = [valuesOf(from), valuesOf(to)];
@@ -317,8 +342,10 @@ const cornersOf = (radii: CornerRadii | undefined): string => {
 
 const viewWords = ({ turn, tilt, lens, roll }: ObjectView): string =>
   `${turn}°, ${tilt}°, ${lens} mm${roll ? `, roll ${roll}°` : ""}`;
-const lightWords = ({ setup, right, up, key, fill }: ObjectLight): string =>
-  `${SETUP_NAMES[setup]}, ${right}°, ${up}°, ${key}%, ${fill}%`;
+const lightWords = ({ setup, right, up, key, fill, keyColor, fillColor }: ObjectLight): string => {
+  const lit = (amount: number, own: string | undefined) => `${amount}%${own ? ` ${own}` : ""}`;
+  return `${SETUP_NAMES[setup]}, ${right}°, ${up}°, ${lit(key, keyColor)}, ${lit(fill, fillColor)}`;
+};
 const ownLightWords = (light: OwnLight | undefined): string =>
   !light || light.hidden ? "Global light" : lightWords(light);
 const shadowWords = (shadow: GroundShadow | undefined): string =>

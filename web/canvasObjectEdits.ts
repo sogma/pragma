@@ -1,8 +1,20 @@
-// The changes to a canvas's 3D objects that need new pictures. Each waits
-// here, shown live on the stage, till every picture it needs is drawn, and
-// then lands as one edit: one Undo step and one save, or none at all.
+// The changes to a canvas's 3D objects, and to the texts and images it gives
+// depth, that need new pictures. Each waits here, shown live on the stage, till
+// every picture it needs is drawn, and then lands as one edit: one Undo step
+// and one save, or none at all.
 import type { CanvasLayerModel } from "../src/protocol/api.ts";
-import type { CanvasLayer, CanvasObjectLayer } from "../src/protocol/canvasFile.ts";
+import {
+  drawsSnapshot,
+  type ExtrudedLayer,
+  extrudedPaths,
+  extrusionMark,
+  flatSize,
+  type SnapshotBox,
+  type SnapshotLayer,
+  shownExtrusion,
+  snapshotOf,
+} from "../src/protocol/canvasExtrusion.ts";
+import type { CanvasLayer, CanvasObjectLayer, CanvasTextLayer } from "../src/protocol/canvasFile.ts";
 import {
   DEFAULT_LIGHT,
   lightInUse,
@@ -17,13 +29,25 @@ import { isOutOfDate } from "./core/canvasObjects.ts";
 import { el } from "./lib/dom.ts";
 import { UnreadableModel } from "./lib/modelFile.ts";
 import type { ObjectLook } from "./lib/objectStage.ts";
-import { ModelClosed, No3D, type ObjectDrawings } from "./services/objectDrawings.ts";
+import {
+  type FormedLook,
+  ModelClosed,
+  No3D,
+  type ObjectDrawings,
+  type SolidSource,
+} from "./services/objectDrawings.ts";
 import type { DrawnPicture, PaintedImages } from "./services/paintedImages.ts";
 
-/** What a picture is drawn from: a canvas's layers and its light. */
-export interface ObjectScene {
+type Size = { width: number; height: number };
+
+/** What pictures are drawn from: a canvas's size, its layers and its light. */
+export interface ObjectScene extends Size {
   layers: readonly CanvasLayer[];
   light: ObjectLight;
+  /** What a change of the canvas's size gives it besides. Left out, it keeps
+   * its own. */
+  ppi?: number | null;
+  infinite?: boolean;
 }
 
 export interface ObjectChange {
@@ -35,10 +59,22 @@ export interface ObjectChange {
   apply(scene: ObjectScene): ObjectScene | undefined;
   /** Draws what is out of date or has no picture. */
   redraws?: boolean;
-  /** Adds an object, which shows only once it has its picture. */
-  adds?: boolean;
+  /** Shows only once it lands: an object with no picture of it so far, or
+   * another size of the canvas. */
+  waits?: boolean;
   /** Hears that the change has landed. */
   landed?(): void;
+  /** Hears why its pictures can't be drawn, in place of the user: the change
+   * is dropped by then. */
+  refused?(why: string): void;
+}
+
+/** What a text or an image is made solid from. */
+export interface LayerSolid {
+  source: SolidSource;
+  /** What names its file's contents in a mark. Undefined until the server has
+   * told them. */
+  contents?: string;
 }
 
 export interface ObjectEditsDeps {
@@ -47,14 +83,18 @@ export interface ObjectEditsDeps {
   /** The open canvas as its file has it, or none that takes a change. */
   scene(): (ObjectScene & { path: string }) | undefined;
   model(src: string): CanvasLayerModel | undefined;
-  hasPicture(layer: CanvasObjectLayer): boolean;
-  /** Asks the server for these models' files as they are now. */
+  /** Undefined where the image isn't there. */
+  solid(layer: ExtrudedLayer, canvas: Size): LayerSolid | undefined;
+  /** The size an image is drawn at on a canvas of this size. */
+  flat(layer: ExtrudedLayer, canvas: Size): Size | undefined;
+  hasPicture(snapshot: string): boolean;
+  /** Asks the server for these files as they are now. */
   lookUp(srcs: readonly string[]): Promise<void>;
   /** The folder of the images the canvas owns, as a layer writes it. */
   folder(): string | undefined;
   /** Resolves once no press is under way, which a redraw would cut off. With
-   * `adding`, text being typed in is kept first: a new layer moves its place. */
-  still(adding: boolean): Promise<void>;
+   * `waits`, text being typed in is kept first: its layer may move. */
+  still(waits: boolean): Promise<void>;
   /** Makes one edit of it, or says it couldn't. */
   land(next: ObjectScene): boolean;
   /** An edit is on its way, which a save has to wait for. */
@@ -65,6 +105,17 @@ export interface ObjectEditsDeps {
   announce(text: string): void;
 }
 
+/** A layer as it is drawn while it is changed. */
+export interface LiveDrawing {
+  /** None while what it is made of opens: its last picture stands in. */
+  canvas?: HTMLCanvasElement;
+  /** The box the drawing of a text or an image takes, or its picture. */
+  box?: SnapshotBox;
+  /** False where the box is that of other words or lines, which tells nothing
+   * of the size its layer has flat. */
+  sized: boolean;
+}
+
 export interface ObjectEdits {
   /** Lands a change, after those before it. */
   land(change: ObjectChange): Promise<boolean>;
@@ -73,9 +124,12 @@ export interface ObjectEdits {
   /** `tree`, an edit of the canvas's layers being tried out, with every change
    * still on its way. */
   over(tree: readonly CanvasLayer[]): readonly CanvasLayer[];
-  /** The object drawn in 3D as `layer` has it, while its picture shows it
-   * otherwise. None at rest, and none till its model is open. */
-  live(layer: CanvasObjectLayer, light: ObjectLight, owner: string, scale: number): HTMLCanvasElement | undefined;
+  /** The layer drawn in 3D as `layer` has it, while its picture shows it
+   * otherwise. None at rest, and none till what it is made of is open. */
+  live(layer: CanvasLayer, light: ObjectLight, owner: string, scale: number): LiveDrawing | undefined;
+  /** What a picture of the layer drawn now is marked with. Undefined where no
+   * one can say, as with a file that isn't there. */
+  markOf(layer: SnapshotLayer, scene: Omit<ObjectScene, "layers">): string | undefined;
   busy(): boolean;
   /** Resolves once nothing is on its way: whether the last of it landed. */
   settled(): Promise<boolean>;
@@ -86,30 +140,61 @@ export interface ObjectEdits {
 // The new pictures of one change, together: what the server takes for one
 // painted image.
 const MAX_CHANGE_BYTES = 192 * 1024 * 1024;
+const TOO_LARGE = "The new pictures would take more than 192 MB.";
 // The side of the largest square a painted image may be, 40 megapixels.
 const MAX_SIDE = 6324;
-// How often a change is drawn again because a model's file changed meanwhile.
+// How often a change is drawn again because a file it draws from changed
+// meanwhile.
 const MAX_ROUNDS = 5;
+// How long a layer keeps still before the solid that stood in for its own is
+// made anew, in milliseconds: each step of a drag has another size.
+const QUIET = 150;
 
-type ObjectNode = LayerNode & { layer: CanvasObjectLayer };
+type SnapshotNode = LayerNode & { layer: SnapshotLayer };
 
-const objectNodes = (layers: readonly CanvasLayer[]): ObjectNode[] =>
-  layerNodes(layers).filter((node): node is ObjectNode => node.layer.kind === "object");
+const snapshotNodes = (layers: readonly CanvasLayer[]): SnapshotNode[] =>
+  layerNodes(layers).filter((node): node is SnapshotNode => drawsSnapshot(node.layer));
 
 const pictureSide = (width: number): number => Math.max(1, Math.min(MAX_SIDE, Math.round(width)));
 
-const lookOf = (layer: CanvasObjectLayer, light: ObjectLight): ObjectLook => ({
-  view: layer.view,
-  light: lightInUse(layer, light),
-  groundShadow: shownGroundShadow(layer),
-  rotation: layer.rotation,
-});
+const lookOf = (layer: SnapshotLayer, light: ObjectLight): ObjectLook => {
+  const held = layer.kind === "object" ? layer : layer.extrusion;
+  return {
+    view: held.view,
+    light: lightInUse(held, light),
+    groundShadow: shownGroundShadow(held),
+    rotation: layer.rotation,
+  };
+};
 
-// All a picture is drawn from but the model's contents, which only a digest
-// says.
-const drawnFrom = (layer: CanvasObjectLayer, light: ObjectLight): string => snapshotMark(layer, light, layer.model);
+const formOf = (layer: ExtrudedLayer, light: ObjectLight): FormedLook => {
+  const { depth, bevel, edge, shine, depthColor, bevelColor } = layer.extrusion;
+  const color = layer.kind === "text" ? layer.color : "#ffffff";
+  return { ...lookOf(layer, light), depth, bevel, edge, shine, depthColor, bevelColor, color };
+};
 
 const versionOf = ({ path, version }: CanvasLayerModel): string => `${path}\0${version}`;
+
+/** The file a layer in 3D is made of, as the canvas's file writes it: none for
+ * a text in a font of the computer. */
+const filesOf = (layer: SnapshotLayer): string[] => (layer.kind === "object" ? [layer.model] : extrudedPaths([layer]));
+
+interface Drawn {
+  picture: DrawnPicture;
+  box?: SnapshotBox;
+}
+
+/** How one layer is drawn, from the files as they are now. */
+interface Drawer {
+  /** Names what it is drawn from, for what can't be opened. */
+  version: string;
+  /** What a picture of it is marked with, once that is known. */
+  mark: string | undefined;
+  open(): Promise<void>;
+  /** `exact` is false for a drawing of another size that stands in for it. */
+  draw(target: HTMLCanvasElement, scale: number): { size: Size; box?: SnapshotBox; exact: boolean } | undefined;
+  picture(): Promise<Drawn>;
+}
 
 export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
   const { drawings } = deps;
@@ -121,153 +206,274 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
   let canvas = 0;
   let version = 0;
   let memo: { scene: ObjectScene; version: number; shown: ObjectScene } | undefined;
-  const canvases = new Map<string, HTMLCanvasElement>();
+  const canvases = new Map<string, LiveDrawing>();
   let serial = 0;
-  // The models asked for since the canvas opened, so a drag asks for each one
+  // What was asked for since the canvas opened, so a drag asks for each file
   // once: how often it turned out to have changed, or that it can't be opened.
   const asked = new Map<string, "opening" | "refused" | number>();
+  // The live drawings waiting for a solid of their own, each for one at a time.
+  const opening = new Set<string>();
+  const quiet = new Map<string, { version: string; timer: number }>();
 
   function changed(): void {
     version++;
     deps.changed(false);
   }
 
-  // Opens a model for a live drawing, looked up anew if its file has changed.
-  function open(src: string, model: CanvasLayerModel): void {
-    const key = versionOf(model);
+  // All a picture is drawn from but the contents of its file, which only a
+  // digest says.
+  function drawnFrom(layer: CanvasLayer, scene: Omit<ObjectScene, "layers">): string | undefined {
+    if (!drawsSnapshot(layer)) return undefined;
+    if (layer.kind === "object") return snapshotMark(layer, scene.light, layer.model);
+    const named = layer.kind === "text" ? (layer.font ?? layer.fontFamily ?? "") : layer.src;
+    return extrusionMark(layer, deps.flat(layer, scene), scene.light, named);
+  }
+
+  // Undefined where the file it is made of isn't there. The server has been
+  // asked for the files in `told`: a text whose font isn't among them is set in
+  // the default one.
+  function drawerOf(
+    layer: SnapshotLayer,
+    scene: Omit<ObjectScene, "layers">,
+    told?: ReadonlySet<string>,
+  ): Drawer | undefined {
+    const { light } = scene;
+    if (layer.kind === "object") {
+      const model = deps.model(layer.model);
+      if (!model) return undefined;
+      const look = lookOf(layer, light);
+      const side = pictureSide(layer.width);
+      return {
+        version: versionOf(model),
+        mark: model.digest === undefined ? undefined : snapshotMark(layer, light, model.digest),
+        open: () => drawings.open(model),
+        draw(target, scale) {
+          // Never finer than the picture will be.
+          const pixels = Math.max(1, Math.min(side, Math.ceil(layer.width * scale)));
+          const drawn = drawings.draw(target, model, look, pixels);
+          return drawn ? { size: { width: layer.width, height: layer.width }, exact: true } : undefined;
+        },
+        picture: async () => ({ picture: await drawings.picture(model, look, side) }),
+      };
+    }
+    const solid = deps.solid(layer, scene);
+    if (!solid) return undefined;
+    const { source } = solid;
+    const look = formOf(layer, light);
+    const lost = layer.kind === "text" && filesOf(layer).some((src) => told?.has(src));
+    const contents = solid.contents ?? (lost ? "" : undefined);
+    return {
+      version: source.key,
+      mark: contents === undefined ? undefined : extrusionMark(layer, deps.flat(layer, scene), light, contents),
+      open: () => drawings.openSolid(source),
+      draw(target, scale) {
+        const drawn = drawings.drawSolid(target, source, look, Math.min(1, scale));
+        return drawn && { size: drawn.box, ...drawn };
+      },
+      picture: () => drawings.pictureSolid(source, look),
+    };
+  }
+
+  // Opens what a live drawing needs, its file looked up anew if it has changed.
+  function open(at: string, layer: SnapshotLayer, drawer: Drawer): void {
+    const key = drawer.version;
     const tries = asked.get(key) ?? 0;
-    if (typeof tries !== "number" || tries >= MAX_ROUNDS) return;
+    if (opening.has(at) || typeof tries !== "number" || tries >= MAX_ROUNDS) return;
     const opened = canvas;
     asked.set(key, "opening");
+    opening.add(at);
     const done = (state: "refused" | number) => {
       if (opened !== canvas) return;
       asked.set(key, state);
+      opening.delete(at);
       deps.changed(true);
     };
-    drawings.open(model).then(
+    drawer.open().then(
       () => done(0),
       async (error: unknown) => {
         if (!(error instanceof ModelClosed)) return done("refused");
-        await deps.lookUp([src]).catch(() => undefined);
+        await deps.lookUp(filesOf(layer)).catch(() => undefined);
         done(tries + 1);
       },
     );
   }
 
-  // The object of the file that `layer`, of an edit not yet made, comes from.
-  function savedOf(layer: CanvasObjectLayer): CanvasObjectLayer | undefined {
+  // The same once the layer has kept still for a moment.
+  function openSoon(at: string, layer: SnapshotLayer, drawer: Drawer): void {
+    const held = quiet.get(at);
+    if (held?.version === drawer.version) return;
+    window.clearTimeout(held?.timer);
+    const opened = canvas;
+    const timer = window.setTimeout(() => {
+      quiet.delete(at);
+      if (opened === canvas) open(at, layer, drawer);
+    }, QUIET);
+    quiet.set(at, { version: drawer.version, timer });
+  }
+
+  // The layer of the file that `layer`, of an edit not yet made, comes from.
+  function savedOf(layer: CanvasLayer): CanvasLayer | undefined {
     const { key } = layer;
     const layers = deps.scene()?.layers;
     if (key === undefined || !layers) return undefined;
-    return objectNodes(layers).find((node) => node.layer.key === key)?.layer;
+    return layerNodes(layers).find((node) => node.layer.key === key)?.layer;
+  }
+
+  // The last picture of a text or an image, grown with its layer.
+  function standIn(layer: ExtrudedLayer, saved: CanvasLayer, scene: ObjectScene): LiveDrawing | undefined {
+    const held = shownExtrusion(saved);
+    if (!held?.snapshot || layer.kind !== saved.kind) return undefined;
+    let by = { x: 1, y: 1 };
+    let alike = true;
+    if (layer.kind === "text" && saved.kind === "text") {
+      by = { x: layer.size / saved.size, y: layer.size / saved.size };
+      alike = wordsOf(layer) === wordsOf(saved);
+    } else {
+      const [now, before] = [deps.flat(layer, scene), deps.flat(saved as ExtrudedLayer, scene)];
+      if (now && before) by = { x: now.width / before.width, y: now.height / before.height };
+    }
+    const { left, top, width, height } = held.box;
+    const box = { left: left * by.x, top: top * by.y, width: width * by.x, height: height * by.y };
+    return { box, sized: alike && keepsLines(layer, box) };
   }
 
   interface Due {
     path: LayerPath;
-    layer: CanvasObjectLayer;
-    light: ObjectLight;
-    model: CanvasLayerModel;
-    mark: string;
+    layer: SnapshotLayer;
+    drawer: Drawer;
   }
 
   interface Plan {
     next: ObjectScene;
     due: Due[];
-    /** Why each object left out, which keeps the picture it has, can't be
+    /** Why each layer left out, which keeps the picture it has, can't be
      * drawn. */
     left: string[];
   }
 
-  // The objects `change` needs a new picture of, on the canvas as it is now.
-  // `skip` says what is wrong with each model that couldn't be opened.
-  function planOf(change: ObjectChange, skip: ReadonlyMap<string, string>): Plan | undefined {
+  // The layers `change` needs a new picture of, on the canvas as it is now.
+  // `skip` says what is wrong with each one that couldn't be opened.
+  function planOf(
+    change: ObjectChange,
+    skip: ReadonlyMap<string, string>,
+    told?: ReadonlySet<string>,
+  ): Plan | undefined {
     const now = deps.scene();
     const next = now && change.apply(now);
     if (!now || !next) return undefined;
     const left: string[] = [];
-    const due = objectNodes(next.layers).flatMap(({ layer, path }): Due[] => {
+    const due = snapshotNodes(next.layers).flatMap(({ layer, path }): Due[] => {
       const saved = savedOf(layer);
-      const model = deps.model(layer.model);
-      const pictured = saved !== undefined && deps.hasPicture(saved);
-      const differs = !saved || drawnFrom(layer, next.light) !== drawnFrom(saved, now.light);
-      const redraws = change.redraws && (!pictured || isOutOfDate(layer, next.light, model));
+      const held = saved && snapshotOf(saved);
+      const drawer = drawerOf(layer, next, told);
+      const pictured = held !== undefined && deps.hasPicture(held.snapshot);
+      const mark = snapshotOf(layer)?.mark;
+      const differs = !saved || drawnFrom(layer, next) !== drawnFrom(saved, now);
+      const redraws = change.redraws && (!pictured || isOutOfDate(mark, drawer?.mark));
       if (!differs && !redraws) return [];
-      const why = model ? skip.get(versionOf(model)) : `“${basenameOf(layer.model)}” is missing.`;
-      if (!model || why !== undefined) {
+      const why = drawer ? skip.get(drawer.version) : `“${basenameOf(filesOf(layer)[0])}” is missing.`;
+      if (!drawer || why !== undefined) {
         left.push(why as string);
         return [];
       }
-      const mark = snapshotMark(layer, next.light, model.digest ?? "");
-      return pictured && mark === layer.mark ? [] : [{ path, layer, light: next.light, model, mark }];
+      return pictured && mark !== undefined && drawer.mark === mark ? [] : [{ path, layer, drawer }];
     });
     return { next, due, left };
   }
 
-  // Whether every object the change is for was left out. A new light for the
+  // Whether every layer the change is for was left out. A new light for the
   // whole canvas is a change all the same.
   function isLeftOut({ next, due, left }: Plan): boolean {
     const now = deps.scene();
     return !!left.length && !due.length && lightValue(next.light) === lightValue(now?.light ?? next.light);
   }
 
+  // Dropped before anyone hears why, so what is done about it finds the canvas
+  // without it.
+  function refuse(change: ObjectChange, why: string, said = why): false {
+    waiting = waiting.filter((each) => each !== change);
+    version++;
+    if (change.refused) change.refused(why);
+    else deps.announce(said);
+    return false;
+  }
+
   // Draws whatever the first change still needs, until what is drawn is what
   // the canvas and its files ask for, and lands it.
   async function makeFirst(): Promise<boolean> {
     const opened = canvas;
-    const made = new Map<string, DrawnPicture>();
+    const made = new Map<string, Drawn>();
     const skip = new Map<string, string>();
+    const told = new Set<string>();
     let drawing: string | undefined;
-    const drop = (why?: string) => {
-      for (const { url } of made.values()) URL.revokeObjectURL(url);
-      if (why !== undefined && opened === canvas) deps.announce(why);
+    const drop = () => {
+      for (const { picture } of made.values()) URL.revokeObjectURL(picture.url);
       return false;
     };
+    const refused = (why: string, said?: string) => {
+      drop();
+      return opened === canvas && refuse(started ?? waiting[0], why, said);
+    };
+    const undrawn = () =>
+      refused(`“${drawing}” couldn't be drawn.`, `“${drawing}” couldn't be drawn, so nothing changed.`);
     try {
       for (let round = 0; round < MAX_ROUNDS; round++) {
         // Till the press ends, so its next frames aren't held up either.
-        await deps.still(!!waiting[0]?.adds);
+        await deps.still(!!waiting[0]?.waits);
         if (opened !== canvas) return drop();
         const [change] = waiting;
         started = change;
-        if (!deps.scene()) return drop("The canvas can't be changed now, so nothing changed.");
-        const plan = planOf(change, skip);
+        if (!deps.scene()) {
+          deps.announce("The canvas can't be changed now, so nothing changed.");
+          return drop();
+        }
+        const plan = planOf(change, skip, told);
         if (!plan) return drop();
-        const missing = plan.due.filter(({ mark }) => !made.has(mark));
-        if (!missing.length) return isLeftOut(plan) ? drop(plan.left[0]) : finish(change, plan, made);
-        for (const { layer, light, model, mark } of missing) {
-          if (made.has(mark)) continue;
+        const missing = plan.due.filter(({ drawer: { mark } }) => mark === undefined || !made.has(mark));
+        if (!missing.length) return isLeftOut(plan) ? refused(plan.left[0]) : finish(change, plan, made);
+        for (const { layer, drawer } of missing) {
+          const { mark } = drawer;
+          if (mark !== undefined && made.has(mark)) continue;
           drawing = layer.name;
           try {
-            await drawings.open(model);
-            made.set(mark, await drawings.picture(model, lookOf(layer, light), pictureSide(layer.width)));
+            await drawer.open();
+            if (mark !== undefined) made.set(mark, await drawer.picture());
+            // Asked for and still not told: the file is there, and can't be read.
+            else if (filesOf(layer).some((src) => told.has(src)))
+              throw new UnreadableModel(`“${basenameOf(filesOf(layer)[0])}” couldn't be read.`);
           } catch (error) {
             // One whose file changed is asked for again before anything lands.
-            if (error instanceof UnreadableModel) skip.set(versionOf(model), error.message);
+            if (error instanceof UnreadableModel) skip.set(drawer.version, error.message);
             else if (!(error instanceof ModelClosed)) throw error;
           }
           if (opened !== canvas) return drop();
         }
-        if (sum([...made.values()].map(({ blob }) => blob.size)) > MAX_CHANGE_BYTES)
-          return drop("The new pictures would take more than 192 MB, so nothing changed.");
-        await deps.lookUp([...new Set(plan.due.map(({ layer }) => layer.model))]);
+        if (sum([...made.values()].map(({ picture }) => picture.blob.size)) > MAX_CHANGE_BYTES)
+          return refused(TOO_LARGE, `${TOO_LARGE.slice(0, -1)}, so nothing changed.`);
+        const files = new Set(plan.due.flatMap(({ layer }) => filesOf(layer)));
+        if (files.size) await deps.lookUp([...files]);
+        for (const src of files) told.add(src);
       }
-      return drop(`“${drawing}” couldn't be drawn, so nothing changed.`);
+      return undrawn();
     } catch (error) {
-      return drop(error instanceof No3D ? error.message : `“${drawing}” couldn't be drawn, so nothing changed.`);
+      return error instanceof No3D ? refused(error.message) : undrawn();
     }
   }
 
-  function finish(change: ObjectChange, { next, due }: Plan, made: ReadonlyMap<string, DrawnPicture>): boolean {
+  function finish(change: ObjectChange, { next, due }: Plan, made: ReadonlyMap<string, Drawn>): boolean {
     const folder = deps.folder();
     if (due.length && folder === undefined) return false;
     const names = new Map<string, string>();
     let { layers } = next;
-    for (const { path, layer, mark } of due) {
-      const name = names.get(mark) ?? deps.painted.addPicture(made.get(mark) as DrawnPicture);
+    for (const { path, layer, drawer } of due) {
+      const mark = drawer.mark as string;
+      const { picture, box } = made.get(mark) as Drawn;
+      const name = names.get(mark) ?? deps.painted.addPicture(picture);
       names.set(mark, name);
-      layers = replaceAt(layers, path, { ...layer, snapshot: `${folder}/${name}`, mark });
+      const drawn = { snapshot: `${folder}/${name}`, mark };
+      layers = replaceAt(layers, path, withSnapshot(layer, drawn, box));
     }
-    for (const [mark, { url }] of made) if (!names.has(mark)) URL.revokeObjectURL(url);
+    for (const [mark, { picture }] of made) if (!names.has(mark)) URL.revokeObjectURL(picture.url);
     // No longer on its way, or the stage would draw it twice over.
     waiting = waiting.filter((each) => each !== change);
     version++;
@@ -293,9 +499,9 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
 
   function shown(scene: ObjectScene): ObjectScene {
     if (!waiting.length) return scene;
-    if (memo?.version === version && memo.scene.layers === scene.layers && memo.scene.light === scene.light)
-      return memo.shown;
-    const all = waiting.reduce((now, change) => (change.adds ? now : (change.apply(now) ?? now)), scene);
+    const alike = (["width", "height", "layers", "light"] as const).every((key) => memo?.scene[key] === scene[key]);
+    if (memo?.version === version && alike) return memo.shown;
+    const all = waiting.reduce((now, change) => (change.waits ? now : (change.apply(now) ?? now)), scene);
     memo = { scene, version, shown: all };
     return all;
   }
@@ -308,7 +514,9 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
         if (!plan) return Promise.resolve(false);
         if (!plan.due.length) {
           if (!isLeftOut(plan)) return Promise.resolve(finish(change, plan, new Map()));
-          deps.announce(plan.left[0]);
+          refuse(change, plan.left[0]);
+          // Settings that show the value refused go back.
+          changed();
           return Promise.resolve(false);
         }
       }
@@ -326,39 +534,51 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     over(tree) {
       const scene = deps.scene();
       if (!waiting.length || !scene) return tree;
-      const pending = objectNodes(shown(scene).layers);
-      return objectNodes(tree).reduce((all, { layer, path }) => {
-        const saved = savedOf(layer);
+      const pending = layerNodes(shown(scene).layers);
+      return layerNodes(tree).reduce((all, { layer, path }) => {
+        // What changes in a group is on the layers in it.
+        const saved = layer.kind === "group" ? undefined : savedOf(layer);
         const next = pending.find((node) => node.layer.key === layer.key)?.layer;
         if (!saved || !next || next === saved) return all;
         const tried = Object.entries(layer).filter(([name, value]) => value !== saved[name as keyof typeof saved]);
-        return replaceAt(all, path, { ...next, ...Object.fromEntries(tried) });
+        return replaceAt(all, path, { ...next, ...Object.fromEntries(tried) } as CanvasLayer);
       }, tree);
     },
     live(layer, light, owner, scale) {
       const scene = deps.scene();
       const saved = savedOf(layer);
-      if (!scene || !saved || drawnFrom(layer, light) === drawnFrom(saved, scene.light)) return undefined;
-      const model = deps.model(layer.model);
-      if (!model?.digest) return undefined;
-      const key = `${owner}/${layer.key}`;
-      let target = canvases.get(key);
+      if (!scene || !saved || !drawsSnapshot(layer)) return undefined;
+      const at = `${owner}/${layer.key}`;
+      if (drawnFrom(layer, { ...scene, light }) === drawnFrom(saved, scene)) {
+        canvases.delete(at);
+        return undefined;
+      }
+      const drawer = drawerOf(layer, { ...scene, light });
+      if (!drawer) return undefined;
+      let target = canvases.get(at)?.canvas;
       if (!target) {
         target = el("canvas", "canvas-object-live");
         target.setAttribute("aria-hidden", "true");
       }
-      // As it shows on screen, and never finer than the picture will be.
-      const side = Math.max(1, Math.min(pictureSide(layer.width), Math.ceil(layer.width * scale)));
-      if (!drawings.draw(target, model, lookOf(layer, light), side)) {
-        open(layer.model, model);
-        return undefined;
+      const drawn = drawer.draw(target, scale);
+      if (!drawn?.exact) (drawn ? openSoon : open)(at, layer, drawer);
+      if (!drawn) {
+        if (layer.kind === "object") return undefined;
+        // Its last drawing stays while new words are made solid.
+        const last = canvases.get(at);
+        return last ? { ...last, sized: false } : standIn(layer, saved, scene);
       }
-      canvases.set(key, target);
-      target.style.width = target.style.height = `${layer.width}px`;
+      const { box, exact } = drawn;
+      const sized = exact || layer.kind === "object" || !box || keepsLines(layer, box);
+      const live = { canvas: target, box, sized };
+      canvases.set(at, live);
+      target.style.width = `${drawn.size.width}px`;
+      target.style.height = `${drawn.size.height}px`;
       // What copies the stage hears of new pixels by an attribute alone.
       target.dataset.drawn = String(++serial);
-      return target;
+      return live;
     },
+    markOf: (layer, scene) => drawerOf(layer, scene)?.mark,
     busy: () => waiting.length > 0,
     settled: () => running ?? Promise.resolve(true),
     drop() {
@@ -366,10 +586,31 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
       waiting = [];
       canvases.clear();
       asked.clear();
+      opening.clear();
+      for (const { timer } of quiet.values()) window.clearTimeout(timer);
+      quiet.clear();
       memo = undefined;
     },
   };
 }
+
+function withSnapshot(
+  layer: SnapshotLayer,
+  drawn: Pick<CanvasObjectLayer, "snapshot" | "mark">,
+  box: SnapshotBox | undefined,
+): CanvasLayer {
+  if (layer.kind === "object") return { ...layer, ...drawn };
+  return { ...layer, extrusion: { ...layer.extrusion, ...drawn, ...(box ? { box } : {}) } };
+}
+
+// What a text says and how it is set, but for its size and its box's width.
+const wordsOf = ({ text, font, fontFamily, lineHeight, tracking, width }: CanvasTextLayer): string =>
+  JSON.stringify([text, font, fontFamily, lineHeight, tracking, width === undefined]);
+
+// Whether the lines of a text break as they do in a solid with this box, one of
+// the same words.
+const keepsLines = (layer: ExtrudedLayer, box: SnapshotBox): boolean =>
+  layer.kind !== "text" || layer.width === undefined || Math.abs(flatSize(box).width - layer.width) <= 1;
 
 const sum = (numbers: readonly number[]): number => numbers.reduce((all, each) => all + each, 0);
 

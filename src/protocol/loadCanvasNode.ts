@@ -4,6 +4,7 @@
 // adds pins beside the ones a saved wire names.
 import { pictureSource } from "./adjustmentNodes.ts";
 import type { CanvasLayerRead } from "./api.ts";
+import { shownExtrusion } from "./canvasExtrusion.ts";
 import type { CanvasLayer } from "./canvasFile.ts";
 import { type FlowGraph, type FlowPort, imageMediaTypeForPath } from "./types.ts";
 
@@ -100,22 +101,29 @@ export function goneCanvasPinName(config: Record<string, unknown>, portId: strin
 }
 
 // Image and text layers, in groups too, top first.
-function pinnable(layers: readonly CanvasLayer[]): CanvasLayer[] {
+function contentLayers(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) =>
     layer.kind === "group"
-      ? pinnable(layer.layers)
+      ? contentLayers(layer.layers)
       : layer.kind === "text" || layer.kind === "image" || layer.kind === undefined
         ? [layer]
         : [],
   );
 }
 
+// Those a run can set: one drawn as its snapshot would go on showing its old
+// words or image.
+function pinnable(layers: readonly CanvasLayer[]): CanvasLayer[] {
+  return contentLayers(layers).filter((layer) => !shownExtrusion(layer));
+}
+
 function settingOf(layer: CanvasLayer): CanvasPinSetting {
   return layer.kind === "text" ? "text" : "image";
 }
 
-/** The layers a canvas gives pins for: each image or text layer whose id no
- * other layer has. An id two layers share names neither, as a run reads it. */
+/** The layers a canvas gives pins for: each image or text layer that isn't 3D
+ * and whose id no other layer has. An id two layers share names neither, as a
+ * run reads it. */
 export function canvasPinLayers(layers: readonly CanvasLayer[]): CanvasPinLayer[] {
   const counts = idCounts(layers);
   return pinnable(layers).flatMap((layer) =>
@@ -137,9 +145,15 @@ function idCounts(layers: readonly CanvasLayer[]): Map<string, number> {
   return counts;
 }
 
-/** The names of the image and text layers that give no pin: those without
- * an id, and those sharing one. */
-export function pinlessLayers(layers: readonly CanvasLayer[]): { unnamed: string[]; shared: string[] } {
+/** The names of the image and text layers that give no pin: those drawn in
+ * 3D, those without an id, and those sharing one. */
+export interface PinlessLayers {
+  solid: string[];
+  unnamed: string[];
+  shared: string[];
+}
+
+export function pinlessLayers(layers: readonly CanvasLayer[]): PinlessLayers {
   const counts = idCounts(layers);
   const unnamed: string[] = [];
   const shared: string[] = [];
@@ -147,7 +161,8 @@ export function pinlessLayers(layers: readonly CanvasLayer[]): { unnamed: string
     if (layer.id === undefined) unnamed.push(layer.name);
     else if (counts.get(layer.id) !== 1) shared.push(layer.name);
   }
-  return { unnamed, shared };
+  const solid = contentLayers(layers).flatMap((layer) => (shownExtrusion(layer) ? [layer.name] : []));
+  return { solid, unnamed, shared };
 }
 
 /** The layers to record now: the canvas's, then each recorded one it lost
@@ -210,8 +225,10 @@ export function canvasReadsForRun(
 }
 
 /** What the card says of the layers that give no pin, or nothing. */
-export function describePinlessLayers({ unnamed, shared }: { unnamed: string[]; shared: string[] }): string {
+export function describePinlessLayers({ solid, unnamed, shared }: PinlessLayers): string {
   const lines: string[] = [];
+  if (solid.length === 1) lines.push(`${solid[0]} is 3D, so it has no pin.`);
+  else if (solid.length > 1) lines.push(`${listed(solid)} are 3D, so they have no pins.`);
   if (unnamed.length === 1) lines.push(`${unnamed[0]} has no id, so it has no pin.`);
   else if (unnamed.length > 1) lines.push(`${listed(unnamed)} have no id, so they have no pins.`);
   if (shared.length > 0) lines.push(`${listed(shared)} share an id, so they have no pins.`);

@@ -7,6 +7,7 @@ import {
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
 import { checkCanvas } from "../../src/server/canvasChange.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 
 const PATH = "posters/dawn.canvas.html";
 const title: CanvasTextLayer = {
@@ -143,6 +144,62 @@ describe("a canvas the assistant writes", () => {
         expect(asked).not.toBe(lit);
         expect((await check(asked)).problems).toEqual([expect.stringContaining("data-light on the layer list")]);
       }
+    });
+  });
+
+  describe("with a text and an image in 3D", () => {
+    const light = { ...DEFAULT_LIGHT, setup: "neon" } as const;
+    const extrusion = { ...EXTRUSION, snapshot: "dawn.canvas/a.png" };
+    const sky = { name: "Sky", opacity: 1, src: "sky.png", x: 0, y: 0, extrusion };
+    const lit = newCanvasHtml(
+      { name: "Dawn", width: 480, height: 320, light, layers: [{ ...title, extrusion }, sky] },
+      PATH,
+    );
+    const check = (asked: string, before = lit) => checkCanvas(asked, PATH, before, there);
+
+    it("moves, names and blends one, draws it flat or takes its depth away", async () => {
+      const asked = lit
+        .replace('data-x="40"', 'data-x="60"')
+        .replace('data-name="Sky"', 'data-name="Air" data-blend="multiply"');
+      const moved = await check(asked);
+      expect(moved.problems).toEqual([]);
+      expect(parseCanvasFile(moved.content)?.layers).toMatchObject([
+        { x: 60, extrusion },
+        { name: "Air", blend: "multiply", extrusion },
+      ]);
+      // Flat, its words are the assistant's to change.
+      const off = lit.replace('round 40"', 'round 40 hidden"').replace("Morning light", "Evening light");
+      const flat = await check(off);
+      expect(flat.problems).toEqual([]);
+      expect(flat.content).toContain("font-size: 44px");
+      const { extrusion: _solid, ...bare } = (parseCanvasFile(lit)?.layers ?? [])[0] as CanvasTextLayer;
+      const gone = newCanvasHtml({ name: "Dawn", width: 480, height: 320, light, layers: [bare] }, PATH);
+      const id = /data-id="[^"]*"/;
+      expect((await check(gone.replace(id, id.exec(lit)?.[0] ?? ""))).problems).toEqual([]);
+    });
+
+    it.each([
+      ["words", "Morning light<", "Evening light<", "Title"],
+      ["size", 'data-size="44"', 'data-size="56"', "Title"],
+      ["depth", 'data-extrusion="60', 'data-extrusion="80', "Title"],
+      ["image", 'data-src="sky.png"', 'data-src="sea.png"', "Sky"],
+    ])("refuses other %s, and says who can change it", async (_what, from, to, name) => {
+      expect(lit).toContain(from);
+      expect((await check(lit.replace(from, to))).problems).toEqual([
+        expect.stringMatching(new RegExp(`^"${name}" is 3D, and only the editor can draw`)),
+      ]);
+    });
+
+    it("refuses to make one 3D and to change the light they share", async () => {
+      const flat = newCanvasHtml({ name: "Dawn", width: 480, height: 320, layers: [title] }, PATH);
+      const [attributes] = /data-extrusion[\s\S]*?data-snapshot-box="[^"]*"/.exec(lit) ?? [""];
+      const solid = flat.replace("data-size", `${attributes} data-size`);
+      expect((await check(solid, flat)).problems).toEqual([
+        expect.stringMatching(/^"Title" is made 3D by data-extrusion, which only the editor can do\./),
+      ]);
+      expect((await check(lit.replace('data-light="neon', 'data-light="sunset'))).problems).toEqual([
+        expect.stringContaining("data-light on the layer list"),
+      ]);
     });
   });
 

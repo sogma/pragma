@@ -2,6 +2,7 @@
 // writes one: `data-*` says what a layer is, and everything derived from it
 // is Pragma's to fill in, so the model never has to get it right. An edit is
 // laid over the text it was made from, which keeps every other byte.
+import { takesLight } from "../protocol/canvasExtrusion.ts";
 import {
   type CanvasLayer,
   canvasPaths,
@@ -44,7 +45,10 @@ export const CANVAS_GUIDE =
   "can draw. Move, name, order, blend, hide, mask or adjust one as you would any layer, or delete it, but leave its " +
   "`data-src`, `data-view`, `data-light`, `data-ground-shadow`, `data-width`, `data-height`, `data-rotation`, " +
   "`data-snapshot` and `data-snapshot-mark` as they are, and `data-light` on the list. To change those, or to add an " +
-  "object, ask the user to do it in the editor. The list's `data-width` and `data-height` are " +
+  "object, ask the user to do it in the editor. `data-extrusion` makes a text or an image layer 3D, shown the same way: " +
+  "leave it and what draws the layer as they are, its text, type, color, file, size and rotation, or write `hidden` as " +
+  "`data-extrusion`'s last word to draw the layer flat, when those can change. The list's `data-width` and " +
+  "`data-height` are " +
   "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
   "section; an attribute it doesn't define is refused.";
 
@@ -83,9 +87,9 @@ export async function checkCanvas(
   const locked = was ? brokenLocks(was.layers, wants.layers) : [];
   if (locked.length) return refuse(...locked.map(lockedProblem));
   const objects = objectsToDraw(was?.layers ?? [], wants.layers).map(objectProblem);
-  if (was && lightOf(was) !== lightOf(wants) && everyLayer(wants.layers).some(({ kind }) => kind === "object"))
+  if (was && lightOf(was) !== lightOf(wants) && everyLayer(wants.layers).some(takesLight))
     objects.push(
-      "The light of the canvas's 3D objects, data-light on the layer list, can only be changed in the editor. " +
+      "The light of everything 3D on the canvas, data-light on the layer list, can only be changed in the editor. " +
         "Leave it as it was, or ask the user to change it there.",
     );
   if (objects.length) return refuse(...objects);
@@ -101,6 +105,14 @@ const lightOf = ({ light }: { light?: ObjectLight }): string => lightValue(light
 
 function objectProblem({ layer, how }: ObjectToDraw): string {
   const { name } = layer;
+  if (layer.kind !== "object" && how !== "converted") {
+    if (how === "added")
+      return `"${name}" is made 3D by data-extrusion, which only the editor can do. Leave it out, or ask the user to add 3D to the layer.`;
+    return (
+      `"${name}" is 3D, and only the editor can draw a new picture of it. Leave its text, type, color, file, size, ` +
+      "rotation, data-extrusion and picture as they were, or ask the user to change them there."
+    );
+  }
   if (how === "added") return `"${name}" is a new 3D object. Only the editor can add one, so ask the user to add it.`;
   if (how === "converted")
     return `"${name}" is a 3D object, and only the editor can convert it to an image. Leave it as it was, or ask the user to convert it.`;

@@ -27,6 +27,7 @@ import { revisionOf } from "../../../src/server/spaceFiles.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
 import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts";
 import { createDiskWaveformStore } from "../../../src/server/waveformStore.ts";
+import { EXTRUSION } from "../../support/extrusion.ts";
 import { glb } from "../../support/glb.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 
@@ -1100,6 +1101,45 @@ describe("an open canvas", () => {
     expect(models).toEqual({ [src]: said });
     const asked = `/api/canvas/images?path=${encodeURIComponent(canvasPath)}&src=${encodeURIComponent(src)}`;
     expect(await (await app.request(asked)).json()).toEqual({ images: {}, fonts: {}, luts: {}, models });
+  });
+
+  it("gives the digest of each file a layer is drawn in 3D from, an image's size too, and of no other", async () => {
+    const canvasPath = "projects/poster.canvas.html";
+    await put("art/beach.png", await solid("#ff0000"));
+    await put("art/copy.png", await solid("#ff0000"));
+    await put("art/dune.png", await solid("#00ff00"));
+    await put("fonts/Face.woff2", "face");
+    const images = ["beach", "copy", "dune"].map(
+      (name): CanvasLayer => ({
+        ...{ kind: "image", name, src: `../art/${name}.png`, x: 0, y: 0, width: 4, height: 4, opacity: 1 },
+        ...(name === "dune" ? {} : { extrusion: EXTRUSION }),
+      }),
+    );
+    const title: CanvasLayer = {
+      ...{ kind: "text", name: "Title", text: "Hi", font: "../fonts/Face.woff2", x: 0, y: 0, size: 4, lineHeight: 1 },
+      ...{ color: "#000000", align: "left" as const, opacity: 1, extrusion: { ...EXTRUSION, hidden: true } },
+    };
+    const group: CanvasLayer = { kind: "group", name: "Beach", opacity: 1, isolation: "isolate", layers: images };
+    await put(canvasPath, newCanvasHtml({ width: 4, height: 4, layers: [title, group] }, canvasPath));
+    const file = (await (
+      await app.request(`/api/file?path=${encodeURIComponent(canvasPath)}`)
+    ).json()) as CanvasFileResponse;
+    const digestOf = (name: string) => file.images[`../art/${name}.png`].digest;
+    expect(digestOf("beach")).toMatch(/^[0-9a-f]{32}$/);
+    expect(digestOf("copy")).toBe(digestOf("beach"));
+    expect(file.images["../art/beach.png"].size).toEqual({ width: 4, height: 4 });
+    expect(file.images["../art/dune.png"]).not.toHaveProperty("digest");
+    expect(file.images["../art/dune.png"]).not.toHaveProperty("size");
+    expect(file.fonts["../fonts/Face.woff2"].digest).toMatch(/^[0-9a-f]{32}$/);
+
+    const query = ["src=../art/beach.png", "src=../art/dune.png", "digest=../art/dune.png", "digest=../gone.png"];
+    const found = (await (
+      await app.request(`/api/canvas/images?path=${encodeURIComponent(canvasPath)}&${query.join("&")}`)
+    ).json()) as CanvasImagesResponse;
+    expect(found.images["../art/beach.png"]).not.toHaveProperty("digest");
+    expect(found.images["../art/dune.png"].digest).toMatch(/^[0-9a-f]{32}$/);
+    expect(found.images["../art/dune.png"].size).toEqual({ width: 4, height: 4 });
+    expect(found.images["../art/dune.png"].digest).not.toBe(digestOf("beach"));
   });
 
   it("lists the font families installed where its picture is drawn", async () => {

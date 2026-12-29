@@ -15,6 +15,7 @@ export {
   renderCanvas,
   UndrawableCanvas,
 } from "./canvasCompile.ts";
+export { type LayerExtrusion, pictureSrc } from "./canvasExtrusion.ts";
 export {
   type CanvasEdit,
   type CanvasFile,
@@ -32,7 +33,6 @@ export {
   writeCanvas,
 } from "./canvasFile.ts";
 export type { LayerMask } from "./canvasMask.ts";
-export { pictureSrc } from "./canvasObject.ts";
 export { type Lut, readLutFile } from "./lutFile.ts";
 export type {
   CanvasRenderer,
