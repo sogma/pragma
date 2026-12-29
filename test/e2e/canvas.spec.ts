@@ -2009,6 +2009,7 @@ test("reads only the selected layer with the Magic wand, whatever lies over it",
   const parts = canvasPath.split("/");
   for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
   await (await treeRow(page, canvasPath)).click();
+  await expect(page.locator(".editor-canvas .canvas-box > li")).toHaveCount(layers.length);
   const rows = await canvasPanels(page);
   const readout = page.locator(".editor-statusbar-wordcount").first();
   const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
