@@ -1,7 +1,6 @@
 /* A canvas layer's adjustments and effects (web/lib/canvasEffects.ts): the
-   mark that folds them in its row, a labeled list of each under it, and the
-   selected effect's fields, each labeled inside its box as a text layer's
-   are. */
+   mark that folds them in its row, a labeled list of each under it, and an
+   effect's fields, each labeled inside its box as a text layer's are. */
 .canvas-effect-remove-glyph {
   width: 16px;
   height: 16px;
@@ -215,6 +214,7 @@
 }
 
 .canvas-layer-part.concealed
-  :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail, .canvas-layer-opacity) {
+  :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail, .canvas-layer-opacity),
+.canvas-part-head.concealed :is(.canvas-part-name, .canvas-layer-part-glyph) {
   opacity: 0.45;
 }

@@ -416,6 +416,18 @@ describe("a mask's controls", () => {
     expect(find(".canvas-settings-type").textContent).not.toBe("Mask");
   });
 
+  it("has the tab to itself: its layer's effects have sections only while the layer is picked", async () => {
+    const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+    const { pickMask, press, panels } = await setup([image("sky", { mask: MASK, shadow })]);
+    const sections = () => panels.querySelectorAll(".canvas-part-section").length;
+    press("sky");
+    expect(sections()).toBe(1);
+    pickMask("sky");
+    expect(sections()).toBe(0);
+    press("sky");
+    expect(sections()).toBe(1);
+  });
+
   it("deletes from the mask's own menu", async () => {
     const { row, menuOf, contextMenu, layer } = await setup([image("sky", { mask: MASK })]);
     menuOf(row("sky").querySelector(".canvas-layer-mask") as Element);

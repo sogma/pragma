@@ -4777,6 +4777,99 @@ test("heads the settings with the layer picked and brings its row up, and works 
   await expect(page.locator(".editor-group")).toHaveCount(1);
 });
 
+test("sets a layer's adjustments and effects in sections under its settings, the one read headed at the tab's top", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/looks.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#c04030", CELL, CELL));
+  await put(root, `${folder}/plan.md`, "The plan.\n");
+  const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+  const adjustments: LayerAdjustment[] = [
+    { filter: "sepia", amount: 40 },
+    {
+      filter: "curves",
+      curves: {
+        rgb: [
+          [0, 0],
+          [255, 255],
+        ],
+      },
+    },
+    { filter: "film", film: DEFAULT_FILM },
+  ];
+  const layers: CanvasLayer[] = [
+    { name: "Photo", src: "red.png", x: 0, y: 0, opacity: 1, adjustments, shadow },
+    { name: "Plain", src: "red.png", x: 0, y: 0, opacity: 1, shadow },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: CELL, height: CELL, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await canvasPanels(page);
+  const tab = page.locator("#inspector-controls .canvas-controls");
+  const head = (name: string) => tab.getByRole("group", { name, exact: true }).locator(".canvas-part-head");
+  const fold = (name: string) => head(name).getByRole("button", { name, exact: true });
+  const part = (name: string) => page.locator(".canvas-view .canvas-layer-part", { hasText: name }).first();
+  // How far a section's heading lies below the layer's, which is at the tab's
+  // top, and how far once it is pinned there.
+  const PINNED = 8;
+  const gap = async (name: string) => {
+    const [own, above] = await Promise.all([
+      head(name).boundingBox(),
+      tab.locator(".canvas-layer-settings-head").boundingBox(),
+    ]);
+    return own && above ? Math.round(own.y - above.y - above.height) : Number.NaN;
+  };
+  await rows.locator(".canvas-layer-name", { hasText: "Photo" }).click();
+  await expect(tab.locator(".canvas-part-name")).toHaveText(["Sepia", "Curves", "Film", "Shadow"]);
+  await expect(tab.locator(".canvas-settings-type")).toHaveText("Image");
+  expect(await gap("Film")).toBeGreaterThan(200);
+
+  // Read on and folded, its heading stays where the pointer finds it.
+  const scrolled = () => tab.evaluate((element) => Math.round(element.scrollTop));
+  const readOn = async () => {
+    const from = await scrolled();
+    await tab.hover();
+    await page.mouse.wheel(0, 120);
+    await expect.poll(scrolled).toBe(from + 120);
+  };
+  await part("Curves").click();
+  await expect.poll(() => gap("Curves")).toBe(PINNED);
+  await readOn();
+  expect(await gap("Curves")).toBe(PINNED);
+  await fold("Curves").click();
+  await expect(fold("Curves")).toHaveAttribute("aria-expanded", "false");
+  expect(await gap("Curves")).toBe(PINNED);
+  await part("Film").click();
+  await expect.poll(() => gap("Film")).toBe(PINNED);
+  await readOn();
+
+  // A note beside the canvas has the sidebar while it is focused.
+  const read = await scrolled();
+  await railSpace(page).click();
+  await (await treeRow(page, `${folder}/plan.md`)).click({ modifiers: ["ControlOrMeta", "Alt"] });
+  await expect(page.locator(".editor-group")).toHaveCount(2);
+  await expect(tab).toHaveCount(0);
+  const groups = page.locator("#header-tabs > .editor-group-tabs");
+  await groups.first().locator(".editor-tab", { hasText: "looks" }).click();
+  await expect.poll(scrolled).toBe(read);
+  await groups.nth(1).locator(".editor-tab-close").click();
+  await expect(page.locator(".editor-group")).toHaveCount(1);
+
+  // Another layer is read from the top, what was folded on the last one folded.
+  await railApp(page).click();
+  await part("Shadow").click();
+  await fold("Shadow").click();
+  await rows.locator(".canvas-layer-name", { hasText: "Plain" }).click();
+  await expect(tab.locator(".canvas-part-name")).toHaveText(["Shadow"]);
+  await expect(fold("Shadow")).toHaveAttribute("aria-expanded", "false");
+  expect(await scrolled()).toBe(0);
+});
+
 test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");

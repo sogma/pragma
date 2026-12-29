@@ -1,6 +1,6 @@
 // A canvas layer's effects: a blur, a stroke, an inner and an outer glow and
-// a shadow, one of each. Each is listed under its layer, and the one selected
-// there shows its fields in place of the layer's settings.
+// a shadow, one of each. Each is listed under its layer, and has its fields in
+// a section under the layer's settings.
 import type {
   BlurEdges,
   CanvasLayer,
@@ -151,39 +151,44 @@ export interface EffectFieldsOptions {
   /** The widest stroke, largest blur and glow and farthest shadow the file
    * takes. */
   limits: { strokeWidth: number; blur: number; distance: number; glow: number };
-  /** Draw the layer with these effects, keep nothing. */
-  preview(effects: LayerEffects): void;
-  /** Keep these effects. */
-  change(effects: LayerEffects): void;
+  /** Draw the layer with this in place of the effect it has, keep nothing. */
+  preview(effect: LayerEffects): void;
+  /** Keep it. */
+  change(effect: LayerEffects): void;
   /** A preview ended with nothing kept. */
   cancel(): void;
 }
 
 export interface EffectFields {
   element: HTMLElement;
-  /** Shows one of a layer's effects, the fields keeping their focus and
+  /** Shows the effect as the layer has it, the fields keeping their focus and
    * typing. */
-  show(key: EffectKey, layer: LayerEffects, editable: boolean): void;
+  show(layer: LayerEffects, editable: boolean): void;
 }
 
-export function createEffectFields(options: EffectFieldsOptions): EffectFields {
-  const { limits } = options;
-  let effects: LayerEffects = {};
-  const preview = (next: LayerEffects) => options.preview({ ...effects, ...next });
-  const change = (next: LayerEffects) => options.change({ ...effects, ...next });
+/** The fields of one effect, which change no other. */
+export function createEffectFields(
+  key: EffectKey,
+  { limits, preview, change, cancel }: EffectFieldsOptions,
+): EffectFields {
+  if (key === "stroke") {
+    const fields = createStrokeFields({
+      maxWidth: limits.strokeWidth,
+      preview: (stroke) => preview({ stroke }),
+      change: (stroke) => change({ stroke }),
+      cancel,
+    });
+    return { element: fields.element, show: ({ stroke }, editable) => fields.show(stroke, editable) };
+  }
+
+  const element = el("div", "canvas-effect-fields");
   const swatch = (label: string, set: (color: string) => LayerEffects) =>
     createCanvasSwatch({
       label,
       preview: (color) => preview(set(color)),
       change: (color) => change(set(color)),
-      cancel: () => options.cancel(),
+      cancel,
     });
-  const blurred = (next: Partial<LayerBlur>): LayerEffects =>
-    effects.blur ? { blur: { ...effects.blur, ...next } } : {};
-  const shadowed = (next: Partial<LayerShadow>): LayerEffects =>
-    effects.shadow ? { shadow: { ...effects.shadow, ...next } } : {};
-  const element = el("div", "canvas-effect-panel");
-
   const number = (
     shape: Pick<NumberBoxOptions, "label" | "mark" | "min" | "max" | "reset" | "unit">,
     set: (value: number) => LayerEffects,
@@ -195,186 +200,172 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
       change: (value) => {
         if (value !== undefined) change(set(value));
       },
-      cancel: () => options.cancel(),
+      cancel,
     });
-  const grid = (kind: string) => el("div", `canvas-effect-fields canvas-effect-${kind}`);
+  const showNumbers = (fields: readonly (readonly [NumberBox, number])[], editable: boolean) => {
+    for (const [field, value] of fields) {
+      field.show(value);
+      field.setDisabled(!editable);
+    }
+  };
 
   // The blur: its radius and what it does at the layer's edge.
-  const blurFields = grid("blur");
-  const radius = number(
-    {
-      label: "Blur radius",
-      min: 1,
-      max: limits.blur,
-      reset: NEW_BLUR.radius,
-      unit: " px",
-      mark: { glyph: "var(--icon-blur)" },
-    },
-    (value) => blurred({ radius: value }),
-  );
-  const edges = createSegmented("Blur edges", EDGES, (value) => change(blurred({ edges: value })));
-  edges.element.dataset.tooltip = "Blur edges";
-  blurFields.append(radius.element, edges.element);
-
-  const stroke = createStrokeFields({
-    maxWidth: limits.strokeWidth,
-    preview: (stroke) => preview({ stroke }),
-    change: (stroke) => change({ stroke }),
-    cancel: () => options.cancel(),
-  });
-
-  // A glow: its color, opacity and size, then its spread.
-  const glowFields = (key: "innerGlow" | "outerGlow") => {
-    const name = EFFECT_NAMES[key];
-    const fresh = NEW_EFFECTS[key];
-    const glowed = (next: Partial<LayerGlow>): LayerEffects => {
-      const was = effects[key];
-      return was ? { [key]: { ...was, ...next } } : {};
-    };
-    const fields = grid("glow");
-    const color = swatch(`${name} color`, (color) => glowed({ color }));
-    const glowOpacity = number(
+  if (key === "blur") {
+    let current = NEW_BLUR;
+    const blurred = (next: Partial<LayerBlur>): LayerEffects => ({ blur: { ...current, ...next } });
+    element.classList.add("canvas-effect-blur");
+    const radius = number(
       {
-        label: `${name} opacity`,
-        min: 0,
-        max: 100,
-        reset: fresh.opacity * 100,
-        unit: "%",
-        mark: { glyph: "var(--icon-opacity)" },
-      },
-      (value) => glowed({ opacity: value / 100 }),
-    );
-    const size = number(
-      {
-        label: `${name} size`,
+        label: "Blur radius",
         min: 1,
-        max: limits.glow,
-        reset: fresh.size,
+        max: limits.blur,
+        reset: NEW_BLUR.radius,
         unit: " px",
         mark: { glyph: "var(--icon-blur)" },
       },
-      (value) => glowed({ size: value }),
+      (value) => blurred({ radius: value }),
     );
-    const spread = number(
-      {
-        label: `${name} spread`,
-        min: 0,
-        max: 100,
-        reset: fresh.spread,
-        unit: "%",
-        mark: { glyph: "var(--icon-spread)" },
-      },
-      (value) => glowed({ spread: value }),
-    );
-    fields.append(color.element, glowOpacity.element, size.element, el("span"), spread.element);
+    const edges = createSegmented("Blur edges", EDGES, (value) => change(blurred({ edges: value })));
+    edges.element.dataset.tooltip = "Blur edges";
+    element.append(radius.element, edges.element);
     return {
-      element: fields,
-      show(glow: LayerGlow, editable: boolean) {
-        color.show(glow.color, editable);
-        for (const [field, value] of [
-          [glowOpacity, Math.round(glow.opacity * 100)],
-          [size, glow.size],
-          [spread, glow.spread],
-        ] as const) {
-          field.show(value);
-          field.setDisabled(!editable);
-        }
+      element,
+      show({ blur }, editable) {
+        if (!blur) return;
+        current = blur;
+        showNumbers([[radius, blur.radius]], editable);
+        edges.select(blur.edges);
+        for (const button of edges.element.querySelectorAll("button")) button.disabled = !editable;
       },
     };
-  };
-  const innerGlow = glowFields("innerGlow");
-  const outerGlow = glowFields("outerGlow");
+  }
 
   // The shadow: its color, opacity and blur, then where it falls.
-  const shadow = grid("shadow");
-  const shadowColor = swatch("Shadow color", (color) => shadowed({ color }));
+  if (key === "shadow") {
+    let current = NEW_SHADOW;
+    const shadowed = (next: Partial<LayerShadow>): LayerEffects => ({ shadow: { ...current, ...next } });
+    element.classList.add("canvas-effect-shadow");
+    const color = swatch("Shadow color", (color) => shadowed({ color }));
+    const opacity = number(
+      {
+        label: "Shadow opacity",
+        min: 0,
+        max: 100,
+        reset: NEW_SHADOW.opacity * 100,
+        unit: "%",
+        mark: { glyph: "var(--icon-opacity)" },
+      },
+      (value) => shadowed({ opacity: value / 100 }),
+    );
+    const blur = number(
+      {
+        label: "Shadow blur",
+        min: 0,
+        max: limits.blur,
+        reset: NEW_SHADOW.blur,
+        unit: " px",
+        mark: { glyph: "var(--icon-blur)" },
+      },
+      (value) => shadowed({ blur: value }),
+    );
+    const angle = number(
+      {
+        label: "Shadow angle",
+        min: 0,
+        max: 359,
+        reset: NEW_SHADOW.angle,
+        unit: "°",
+        mark: { glyph: "var(--icon-angle)" },
+      },
+      (value) => shadowed({ angle: value }),
+    );
+    const distance = number(
+      {
+        label: "Shadow distance",
+        min: 0,
+        max: limits.distance,
+        reset: NEW_SHADOW.distance,
+        unit: " px",
+        mark: { glyph: "var(--icon-distance)" },
+      },
+      (value) => shadowed({ distance: value }),
+    );
+    element.append(color.element, opacity.element, blur.element, el("span"), angle.element, distance.element);
+    return {
+      element,
+      show({ shadow }, editable) {
+        if (!shadow) return;
+        current = shadow;
+        color.show(shadow.color, editable);
+        showNumbers(
+          [
+            [opacity, Math.round(shadow.opacity * 100)],
+            [blur, shadow.blur],
+            [angle, shadow.angle],
+            [distance, shadow.distance],
+          ],
+          editable,
+        );
+      },
+    };
+  }
+
+  // A glow: its color, opacity and size, then its spread.
+  const name = EFFECT_NAMES[key];
+  const fresh = NEW_EFFECTS[key];
+  let current = fresh;
+  const glowed = (next: Partial<LayerGlow>): LayerEffects => ({ [key]: { ...current, ...next } });
+  element.classList.add("canvas-effect-glow");
+  const color = swatch(`${name} color`, (color) => glowed({ color }));
   const opacity = number(
     {
-      label: "Shadow opacity",
+      label: `${name} opacity`,
       min: 0,
       max: 100,
-      reset: NEW_SHADOW.opacity * 100,
+      reset: fresh.opacity * 100,
       unit: "%",
       mark: { glyph: "var(--icon-opacity)" },
     },
-    (value) => shadowed({ opacity: value / 100 }),
+    (value) => glowed({ opacity: value / 100 }),
   );
-  const blur = number(
+  const size = number(
     {
-      label: "Shadow blur",
-      min: 0,
-      max: limits.blur,
-      reset: NEW_SHADOW.blur,
+      label: `${name} size`,
+      min: 1,
+      max: limits.glow,
+      reset: fresh.size,
       unit: " px",
       mark: { glyph: "var(--icon-blur)" },
     },
-    (value) => shadowed({ blur: value }),
+    (value) => glowed({ size: value }),
   );
-  const angle = number(
+  const spread = number(
     {
-      label: "Shadow angle",
+      label: `${name} spread`,
       min: 0,
-      max: 359,
-      reset: NEW_SHADOW.angle,
-      unit: "°",
-      mark: { glyph: "var(--icon-angle)" },
+      max: 100,
+      reset: fresh.spread,
+      unit: "%",
+      mark: { glyph: "var(--icon-spread)" },
     },
-    (value) => shadowed({ angle: value }),
+    (value) => glowed({ spread: value }),
   );
-  const distance = number(
-    {
-      label: "Shadow distance",
-      min: 0,
-      max: limits.distance,
-      reset: NEW_SHADOW.distance,
-      unit: " px",
-      mark: { glyph: "var(--icon-distance)" },
-    },
-    (value) => shadowed({ distance: value }),
-  );
-  shadow.append(shadowColor.element, opacity.element, blur.element, el("span"), angle.element, distance.element);
-
-  const grids: Record<EffectKey, HTMLElement> = {
-    blur: blurFields,
-    stroke: stroke.element,
-    innerGlow: innerGlow.element,
-    outerGlow: outerGlow.element,
-    shadow,
-  };
-  element.append(blurFields, stroke.element, innerGlow.element, outerGlow.element, shadow);
-
+  element.append(color.element, opacity.element, size.element, el("span"), spread.element);
   return {
     element,
-    show(key, layer, editable) {
-      effects = {
-        blur: layer.blur,
-        stroke: layer.stroke,
-        innerGlow: layer.innerGlow,
-        outerGlow: layer.outerGlow,
-        shadow: layer.shadow,
-      };
-      for (const each of EFFECT_ORDER) grids[each].hidden = each !== key;
-      if (key === "blur" && effects.blur) {
-        radius.show(effects.blur.radius);
-        radius.setDisabled(!editable);
-        edges.select(effects.blur.edges);
-        for (const button of edges.element.querySelectorAll("button")) button.disabled = !editable;
-      }
-      if (key === "stroke" && effects.stroke) stroke.show(effects.stroke, editable);
-      if (key === "innerGlow" && effects.innerGlow) innerGlow.show(effects.innerGlow, editable);
-      if (key === "outerGlow" && effects.outerGlow) outerGlow.show(effects.outerGlow, editable);
-      if (key === "shadow" && effects.shadow) {
-        shadowColor.show(effects.shadow.color, editable);
-        for (const [field, value] of [
-          [opacity, Math.round(effects.shadow.opacity * 100)],
-          [blur, effects.shadow.blur],
-          [angle, effects.shadow.angle],
-          [distance, effects.shadow.distance],
-        ] as const) {
-          field.show(value);
-          field.setDisabled(!editable);
-        }
-      }
+    show(layer, editable) {
+      const glow = layer[key];
+      if (!glow) return;
+      current = glow;
+      color.show(glow.color, editable);
+      showNumbers(
+        [
+          [opacity, Math.round(glow.opacity * 100)],
+          [size, glow.size],
+          [spread, glow.spread],
+        ],
+        editable,
+      );
     },
   };
 }

@@ -55,7 +55,7 @@
   /* Leave the channel selector and coordinates in view as the inspector
      shrinks. Below a usable point spacing, let the panel scroll. */
   align-self: center;
-  width: min(100% - 28px, max(156px, 100cqh - 132px));
+  width: min(100% - 28px, max(156px, 100cqh - 132px - var(--canvas-part-room, 0px)));
   aspect-ratio: 1;
   margin: 8px 8px 20px 20px;
   box-shadow: 0 0 0 1px var(--border-input);

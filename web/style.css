@@ -96,6 +96,7 @@
 @import "./styles/canvas-levels.css" layer(components);
 @import "./styles/canvas-film.css" layer(components);
 @import "./styles/canvas-effects.css" layer(components);
+@import "./styles/canvas-part-sections.css" layer(components);
 @import "./styles/canvas-gradient.css" layer(components);
 @import "./styles/canvas-line.css" layer(components);
 @import "./styles/canvas-pen.css" layer(components);

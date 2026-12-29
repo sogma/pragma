@@ -27,7 +27,7 @@
 .canvas-levels-group > svg {
   margin: 0 7px -5px;
   width: calc(100% - 14px);
-  height: clamp(40px, 100cqh - 295px, min(31cqw, 90px));
+  height: clamp(40px, 100cqh - 295px - var(--canvas-part-room, 0px), min(31cqw, 90px));
   background:
     linear-gradient(90deg, var(--border-muted) 1px, transparent 1px) 0 0 / 25% 100%,
     var(--bg-primary);

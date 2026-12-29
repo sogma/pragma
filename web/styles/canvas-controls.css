@@ -96,7 +96,7 @@
   color: var(--text-muted);
 }
 
-.canvas-layer-settings-head .canvas-layer-eye {
+:is(.canvas-layer-settings-head, .canvas-part-head) > .canvas-layer-eye {
   margin-inline-start: 2px;
   color: var(--text-muted);
 }

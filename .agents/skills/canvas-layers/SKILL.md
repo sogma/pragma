@@ -123,8 +123,10 @@ Follow the [UI controls skill](../ui-controls/SKILL.md) for every control.
 The canvas adds these rules:
 
 - Blend and Opacity always come first, on the one line the layer's own use.
-  Extend `selectedMix` in `web/view/panes/canvasPane.ts` instead of adding a
-  second pair of fields.
+  Give `createStrip` in `web/view/panes/canvasPane.ts` the new setting's `Mix`
+  instead of adding another pair of fields.
+- Each adjustment and effect of a layer has a section of its own under the
+  layer's settings, folded by kind. `createPartSections` draws them.
 - The row of a layer, or of a part with a Blend and an Opacity, shows the
   blend icon while either is off its default. `opacityMark` draws it.
 - An adjustment's row shows its name and no values. Settings show fields and

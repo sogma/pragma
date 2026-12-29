@@ -485,6 +485,27 @@ describe("a change to the open canvas waiting for an answer", () => {
     expect(eye?.hidden).toBe(true);
   });
 
+  it("has no effects' sections for a layer it takes out, and locks those of the layers it shows", async () => {
+    const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+    const before = changed(WAS, (layers) => layers.map((layer) => ({ ...layer, shadow }) as CanvasLayer));
+    const newContent = changed(before, (layers) => layers.filter(({ name }) => name !== "Birds"));
+    const { pane, open, press, show } = setup(before);
+    await open();
+    pane.propose({ ...edit, before, newContent }, vi.fn(), false, vi.fn());
+    // Whether the shadow can be taken off, where the picked layer has its section.
+    const removable = () =>
+      [...(pane.controls?.querySelectorAll<HTMLButtonElement>(".canvas-part-section .canvas-part-remove") ?? [])].map(
+        (button) => !button.disabled,
+      );
+    press("Birds");
+    expect(removable()).toEqual([]);
+    press("Title");
+    expect(removable()).toEqual([false]);
+    show("original");
+    press("Birds");
+    expect(removable()).toEqual([false]);
+  });
+
   it("lands on Accept as the assistant's save, in one step Undo takes back", async () => {
     const { pane, bar, rows, saves, settled } = await proposed();
     expect(pane.decideProposal(PATH, true)).toBe(true);

@@ -442,6 +442,28 @@ function enter(input: HTMLInputElement, value: string): void {
 const heading = (pane: { controls?: HTMLElement }) =>
   pane.controls?.querySelector(".canvas-settings-type")?.textContent;
 
+// The sections under the layer's settings, one for each of its adjustments
+// and effects.
+const partSections = (pane: { controls?: HTMLElement }) => [
+  ...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-part-section") ?? []),
+];
+const sectionNames = (pane: { controls?: HTMLElement }) =>
+  partSections(pane).map((section) => section.getAttribute("aria-label"));
+
+function sectionOf(pane: { controls?: HTMLElement }, name: string) {
+  const element = partSections(pane).find((section) => section.getAttribute("aria-label") === name);
+  if (!element) throw new Error(`no ${name} section`);
+  const button = (of: string) =>
+    element.querySelector<HTMLButtonElement>(`.canvas-part-head ${of}`) as HTMLButtonElement;
+  return {
+    element,
+    head: element.querySelector<HTMLElement>(".canvas-part-head") as HTMLElement,
+    toggle: button(".canvas-section-toggle"),
+    trash: button(".canvas-part-remove"),
+    eye: button(".canvas-layer-eye"),
+  };
+}
+
 const numberField = (pane: { controls?: HTMLElement }, label: string) =>
   pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
@@ -2143,7 +2165,7 @@ describe("groups and blend modes", () => {
     await open();
     const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     const settingsBody = pane.controls?.querySelector(".canvas-layer-settings-body");
-    expect(strip?.previousElementSibling?.classList.contains("canvas-layer-settings-head")).toBe(true);
+    expect(strip?.previousElementSibling?.querySelector(".canvas-layer-settings-head")).not.toBeNull();
     expect(strip?.nextElementSibling).toBe(settingsBody);
     expect(strip?.hidden).toBe(false);
     expect(strip?.querySelector('button.picker[aria-label="Blend mode: Normal"]')).not.toBeNull();
@@ -5436,13 +5458,13 @@ describe("the heading of a canvas's settings", () => {
     return { ...setUp, heading: () => [at("name"), at("type")], show };
   };
 
-  it("names the layer first, then its type, an effect by its layer's name, and the canvas with none picked", async () => {
+  it("names the layer first, then its type, an effect of it picked too, and the canvas with none picked", async () => {
     const { pane, heading } = await open();
     expect(heading()).toEqual(["Top", "Image"]);
     pane.layers.element
       .querySelector(".canvas-layer-part")
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
-    expect(heading()).toEqual(["Top", "Shadow"]);
+    expect(heading()).toEqual(["Top", "Image"]);
     pressRow(pane, 1);
     expect(heading()).toEqual(["Look", "Adjustment"]);
     pressRow(pane, 2);
@@ -5530,7 +5552,7 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(selectedEffect(pane)).toBe("Stroke");
     expect(pane.layers.element.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("false");
-    expect(heading(pane)).toBe("Stroke");
+    expect(sectionNames(pane)).toEqual(["Stroke"]);
     expect(layerControl<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
       ["Blur", false],
@@ -5542,7 +5564,7 @@ describe("layer effects", () => {
     add(pane, deps, "Shadow");
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
     expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
-    expect(heading(pane)).toBe("Shadow");
+    expect(selectedEffect(pane)).toBe("Shadow");
     expect(fx(pane)?.textContent).toBe("fx");
     expect(fx(pane)?.dataset.tooltip).toBe("Stroke and Shadow");
     add(pane, deps, "Outer glow");
@@ -5552,8 +5574,9 @@ describe("layer effects", () => {
     expect(saved()).toContain('data-inner-glow="6 0 #ffe680 0.75"');
     expect(listed(pane)).toEqual(["Stroke", "Inner glow", "Outer glow", "Shadow"]);
     expect(fx(pane)?.dataset.tooltip).toBe("Stroke, Inner glow, Outer glow and Shadow");
+    expect(sectionNames(pane)).toEqual(listed(pane));
     pressEffect(pane, "Outer glow");
-    expect(heading(pane)).toBe("Outer glow");
+    expect(selectedEffect(pane)).toBe("Outer glow");
     enter(layerControl<HTMLInputElement>(pane, "Outer glow spread"), "50");
     enter(layerControl<HTMLInputElement>(pane, "Outer glow size"), "20");
     expect(saved()).toContain('data-outer-glow="20 50 #ffe680 0.75"');
@@ -5580,7 +5603,7 @@ describe("layer effects", () => {
     blurAt(0);
     expect(blurs()).toEqual(["8 soft"]);
     expect(stage()[0].getAttribute("style")).toContain("filter: blur(8px)");
-    expect(heading(pane)).toBe("Blur");
+    expect(selectedEffect(pane)).toBe("Blur");
     blurAt(1);
     blurAt(2);
     expect(blurs()).toEqual(["8 soft", "8 keep", "8 keep"]);
@@ -5596,7 +5619,7 @@ describe("layer effects", () => {
     expect(edges[0].getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("opens a blur's settings with the layer's own Blend and Opacity line, set to the blur's", async () => {
+  it("opens a blur's section with a Blend and Opacity line of its own, apart from the layer's", async () => {
     const top = { ...TOP, blur: { radius: 8, edges: "keep" as const }, shadow: SHADOW };
     const { open, pane, deps, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH),
@@ -5604,19 +5627,21 @@ describe("layer effects", () => {
     );
     await open();
     pressRow(pane, 0);
-    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const strip = sectionOf(pane, "Blur").element.querySelector(".canvas-layer-strip");
+    const own = () => [
+      pane.controls?.querySelector(".canvas-layer-strip button.picker")?.getAttribute("aria-label"),
+      layerControl<HTMLInputElement>(pane, "Opacity").value,
+    ];
     const blend = () => strip?.querySelector("button.picker")?.getAttribute("aria-label");
-    const opacity = () => layerControl<HTMLInputElement>(pane, "Opacity");
+    const opacity = () => layerControl<HTMLInputElement>(pane, "Blur opacity");
     const blur = () => saved()?.match(/data-blur="([^"]*)"/)?.[1];
-    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "80%"]);
-    pressEffect(pane, "Blur");
-    expect(strip?.hidden).toBe(false);
+    expect(own()).toEqual(["Blend mode: Normal", "80%"]);
     expect(strip?.nextElementSibling?.contains(layerControl(pane, "Blur radius"))).toBe(true);
-    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "100%"]);
+    expect([blend(), opacity().value]).toEqual(["Blur blend mode: Normal", "100%"]);
     enter(opacity(), "60");
     expect(blur()).toBe("8 keep 0.6 normal");
     expect(saved()).toContain('data-opacity="0.8"');
-    const modes = menu(deps, picker(pane, "Blend mode"));
+    const modes = menu(deps, picker(pane, "Blur blend mode"));
     expect(modes.map((each) => each.label)).toContain("Linear dodge (Add)");
     const screen = modes.find((each) => each.label === "Screen");
     screen?.preview?.show();
@@ -5631,14 +5656,12 @@ describe("layer effects", () => {
     enter(layerControl<HTMLInputElement>(pane, "Blur radius"), "20");
     expect(blur()).toBe("20 keep 0.6 screen");
     enter(opacity(), "100");
-    menu(deps, picker(pane, "Blend mode"))
+    expect(own()).toEqual(["Blend mode: Normal", "80%"]);
+    menu(deps, picker(pane, "Blur blend mode"))
       .find((each) => each.label === "Normal")
       ?.run();
     expect(blur()).toBe("20 keep");
-    pressRow(pane, 0);
-    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "80%"]);
-    pressEffect(pane, "Shadow");
-    expect(strip?.hidden).toBe(true);
+    expect(sectionOf(pane, "Shadow").element.querySelector(".canvas-layer-strip")).toBeNull();
   });
 
   it("marks a blur's row while its mode or opacity is off its default, a click opening the line that sets them", async () => {
@@ -5667,12 +5690,11 @@ describe("layer effects", () => {
     expect(marks()[0]?.nextElementSibling?.classList.contains("canvas-layer-eye")).toBe(true);
     pressRow(pane, 1);
     marks()[0]?.click();
-    expect(heading(pane)).toBe("Blur");
     expect(selectedEffect(pane)).toBe("Blur");
-    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const strip = sectionOf(pane, "Blur").element.querySelector(".canvas-layer-strip");
     expect(strip?.classList.contains("flash")).toBe(true);
-    expect(layerControl<HTMLInputElement>(pane, "Opacity").value).toBe("60%");
-    enter(layerControl<HTMLInputElement>(pane, "Opacity"), "100");
+    expect(layerControl<HTMLInputElement>(pane, "Blur opacity").value).toBe("60%");
+    enter(layerControl<HTMLInputElement>(pane, "Blur opacity"), "100");
     expect(marks()[0]?.getAttribute("aria-label")).toBe("Blend mode: Screen");
   });
 
@@ -5708,18 +5730,22 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual([]);
   });
 
-  it("keeps the layer's Blend and Opacity out of view while one of its effects is selected", async () => {
+  it("keeps the layer's settings over the section of the effect picked, which opens and flashes", async () => {
     const stroked = { ...TOP, stroke: STROKE };
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [stroked, UNDER] }, PATH), BOTH);
     await open();
     const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     pressRow(pane, 0);
-    expect(strip?.hidden).toBe(false);
+    const { element, head, toggle } = sectionOf(pane, "Stroke");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(element.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(true);
     pressEffect(pane, "Stroke");
-    expect(heading(pane)).toBe("Stroke");
-    expect(strip?.hidden).toBe(true);
-    pressRow(pane, 0);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(element.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
+    expect(head.classList.contains("flash")).toBe(true);
     expect(strip?.hidden).toBe(false);
+    expect(numberField(pane, "X")).not.toBeNull();
   });
 
   const headEye = (pane: Pane) => {
@@ -5729,7 +5755,7 @@ describe("layer effects", () => {
   };
   const headShut = (pane: Pane) => headEye(pane).parentElement?.classList.contains("concealed");
 
-  it("hides the selected layer from the settings' heading, or the selected effect alone", async () => {
+  it("hides the selected layer from the settings' heading, and an effect alone from its section's", async () => {
     const both = { ...TOP, stroke: STROKE, shadow: SHADOW };
     const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [both, UNDER] }, PATH), BOTH);
     await open();
@@ -5738,23 +5764,28 @@ describe("layer effects", () => {
     expect(eye.parentElement?.lastElementChild).toBe(eye);
     expect([eye.hidden, eye.getAttribute("aria-label"), headShut(pane)]).toEqual([false, "Hide Top", false]);
     pressEffect(pane, "Shadow");
-    expect(eye.getAttribute("aria-label")).toBe("Hide the shadow");
-    eye.click();
+    expect(eye.getAttribute("aria-label")).toBe("Hide Top");
+    const shadow = sectionOf(pane, "Shadow");
+    expect(shadow.eye.getAttribute("aria-label")).toBe("Hide the shadow");
+    shadow.eye.click();
     expect(saved()).toMatch(/data-shadow="[^"]* hidden"/);
     expect(saved()).not.toMatch(/data-stroke="[^"]* hidden"/);
     expect(saved()).not.toContain("data-visibility");
-    expect([eye.getAttribute("aria-label"), headShut(pane)]).toEqual(["Show the shadow", true]);
+    expect([shadow.eye.getAttribute("aria-label"), shadow.head.classList.contains("concealed")]).toEqual([
+      "Show the shadow",
+      true,
+    ]);
+    expect(headShut(pane)).toBe(false);
 
     pressRow(pane, 0);
-    expect(headShut(pane)).toBe(false);
     eye.focus();
     eye.click();
     expect(saved()).toMatch(/data-name="Top"[^>]*data-visibility="hidden"/);
     expect([eye.getAttribute("aria-label"), headShut(pane)]).toEqual(["Show Top", true]);
     expect(document.activeElement).toBe(eye);
-    pressEffect(pane, "Stroke");
-    expect(headShut(pane)).toBe(true);
-    expect(eye.dataset.tooltip).toBe("Hide the stroke when the layer is visible");
+    const stroke = sectionOf(pane, "Stroke");
+    expect(stroke.head.classList.contains("concealed")).toBe(true);
+    expect(stroke.eye.dataset.tooltip).toBe("Hide the stroke when the layer is visible");
   });
 
   it("has no eye over the canvas's own settings, and on a locked layer works for the layer alone", async () => {
@@ -5764,9 +5795,12 @@ describe("layer effects", () => {
     pane.showCanvasSettings();
     expect(headEye(pane).hidden).toBe(true);
     pressEffect(pane, "Stroke");
-    expect([headEye(pane).hidden, headEye(pane).disabled]).toEqual([false, true]);
-    pressRow(pane, 0);
-    expect(headEye(pane).disabled).toBe(false);
+    const { element, toggle, trash, eye } = sectionOf(pane, "Stroke");
+    expect([toggle.disabled, trash.disabled, eye.disabled]).toEqual([false, true, true]);
+    const fields = [...element.querySelectorAll<HTMLInputElement>(".canvas-layer-settings-body input")];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.every((field) => field.disabled)).toBe(true);
+    expect([headEye(pane).hidden, headEye(pane).disabled]).toEqual([false, false]);
     headEye(pane).click();
     expect(saved()).toMatch(/data-name="Top"[^>]*data-visibility="hidden"/);
   });
@@ -5879,7 +5913,7 @@ describe("layer effects", () => {
     expect(rows()[1]).toEqual(["Things", "Isolated"]);
     pressEffect(pane, "Shadow");
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings")?.hidden).toBe(false);
-    expect(heading(pane)).toBe("Shadow");
+    expect([heading(pane), sectionNames(pane)]).toEqual(["Group", ["Shadow"]]);
   });
 });
 
@@ -5958,12 +5992,13 @@ describe("a layer's own adjustments", () => {
     expect(stage()[0].getAttribute("style")).toContain("filter: sepia(100%)");
     expect(listed(pane)).toEqual(["[Adjustments]", "Sepia"]);
     expect(chosen(pane)).toBe("Sepia");
-    expect(heading(pane)).toBe("Sepia");
-    enter(layerControl<HTMLInputElement>(pane, "Sepia"), "40");
+    expect(sectionNames(pane)).toEqual(["Sepia"]);
+    enterNumber(pane, "Sepia", "40");
     expect(saved()).toContain('data-adjust="sepia(40%)"');
     add(pane, deps, "Brightness/Contrast");
     expect(saved()).toContain('data-adjust="sepia(40%); brightness(100%) contrast(100%)"');
     expect(listed(pane)).toEqual(["[Adjustments]", "Sepia", "Brightness/Contrast"]);
+    expect([chosen(pane), sectionNames(pane)]).toEqual(["Brightness/Contrast", ["Sepia", "Brightness/Contrast"]]);
     expect(
       adjustMenu(pane, deps)
         .filter((item) => item.disabled?.())
@@ -5983,7 +6018,7 @@ describe("a layer's own adjustments", () => {
     await open();
     pressRow(pane, 0);
     add(pane, deps, "Film");
-    expect(heading(pane)).toBe("Film");
+    expect(chosen(pane)).toBe("Film");
     expect(
       adjustMenu(pane, deps)
         .find((item) => item.label === "Film")
@@ -6161,11 +6196,10 @@ describe("a layer's own adjustments", () => {
       ["Delete", "var(--icon-trash)", false],
     ]);
     expect(chosen(pane)).toBe("Shadow");
-    expect(heading(pane)).toBe("Shadow");
     items[0].run?.();
     expect(saved()).not.toContain("data-shadow");
     expect(saved()).toContain('data-adjust="invert(100%)"');
-    expect(heading(pane)).toBe("Image");
+    expect(chosen(pane)).toBeUndefined();
     menuOn(pane, deps, "Invert")[0].run?.();
     expect(saved()).not.toContain("data-adjust");
     expect(saved()).toContain("Top");
@@ -6211,7 +6245,7 @@ describe("a layer's own adjustments", () => {
     add(pane, deps, "Invert");
     add(pane, deps, "Levels");
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(0 1 255 0 255))"');
-    expect(heading(pane)).toBe("Levels");
+    expect(chosen(pane)).toBe("Levels");
     const levels = adjustMenu(pane, deps).find((item) => item.label === "Levels");
     expect(levels?.disabled?.()).toBe(true);
     const black = pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
@@ -6246,12 +6280,12 @@ describe("a layer's own adjustments", () => {
       await open();
       pressRow(pane, 0);
       add(pane, deps, "Curves");
-      expect(heading(pane)).toBe("Curves");
+      expect(chosen(pane)).toBe("Curves");
       expect(pane.controls?.querySelector(".canvas-curves-graph")).not.toBeNull();
       expect(saved()).toContain('data-adjust="curves(rgb(0 0, 255 255))"');
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves"]);
       add(pane, deps, "LUT");
-      expect(heading(pane)).toBe("LUT");
+      expect(chosen(pane)).toBe("LUT");
       pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.click();
       const looks: (Row & { preview?: { show(): void; end(): void } })[] =
         deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -6261,7 +6295,8 @@ describe("a layer's own adjustments", () => {
       await vi.waitFor(() => expect(saved()).toContain("curves(rgb(0 0, 255 255)); lut(looks/warm.cube)"));
       expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves", "LUT"]);
-      expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
+      const { element } = sectionOf(pane, "LUT");
+      expect(element.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
     } finally {
       setPresets({ folders: [] });
     }
@@ -6304,8 +6339,8 @@ describe("a layer's own adjustments", () => {
     expect(heading(pane)).toBe("Group");
     expect(strip?.hidden).toBe(false);
     pressPart(pane, "Hue/Saturation");
-    expect(heading(pane)).toBe("Hue/Saturation");
-    expect(strip?.hidden).toBe(true);
+    expect([heading(pane), sectionNames(pane)]).toEqual(["Group", ["Hue/Saturation"]]);
+    expect(strip?.hidden).toBe(false);
     const looks = adjustMenu(pane, deps).map((item) => [item.label, item.glyph, item.group]);
     pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: (Row & { submenu?: Row[] })[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -6314,6 +6349,199 @@ describe("a layer's own adjustments", () => {
       looks.filter(([label]) => label !== "Solid color"),
     );
     expect(submenu.every((item) => item.disabled === undefined)).toBe(true);
+  });
+});
+
+describe("the sections under a layer's settings", () => {
+  const PHOTO = {
+    ...TOP,
+    adjustments: [
+      { filter: "sepia", amount: 40 },
+      { filter: "invert", amount: 100 },
+      { filter: "grayscale", amount: 20 },
+    ] satisfies LayerAdjustment[],
+    blur: { radius: 8, edges: "soft" as const },
+    shadow: SHADOW,
+  };
+  const partRow = ({ pane }: SetUp, name: string) => {
+    const row = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-part")].find(
+      (each) => each.querySelector(".canvas-layer-part-name")?.textContent === name,
+    );
+    if (!row) throw new Error(`no row ${name}`);
+    return row;
+  };
+  const pressPart = (setUp: SetUp, name: string) =>
+    partRow(setUp, name).dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true, cancelable: true }),
+    );
+  const chosen = ({ pane }: SetUp) =>
+    pane.layers.element.querySelector('.canvas-layer-part[aria-selected="true"] .canvas-layer-part-name')?.textContent;
+  const isOpen = ({ pane }: SetUp, name: string) =>
+    sectionOf(pane, name).toggle.getAttribute("aria-expanded") === "true";
+  // Where the tab was scrolled to, which a page not laid out never is.
+  const scrolls = ({ pane }: SetUp) => {
+    const scrollTo = vi.fn<(to: ScrollToOptions) => void>();
+    Object.assign(pane.controls as HTMLElement, { scrollTo });
+    return () => {
+      const seen = scrollTo.mock.calls.map(([{ top }]) => top);
+      scrollTo.mockClear();
+      return seen;
+    };
+  };
+
+  it("has one for each adjustment and effect, in the list's order, and none where a layer has neither", async () => {
+    const setUp = await openLayers([PHOTO, WARM, UNDER]);
+    const { pane } = setUp;
+    pressRow(pane, 0);
+    expect(sectionNames(pane)).toEqual(["Sepia", "Invert", "Grayscale", "Blur", "Shadow"]);
+    expect(numberField(pane, "Sepia")?.value).toBe("40%");
+    expect(numberField(pane, "Shadow distance")?.value).toBe("4 px");
+    pressRow(pane, 1);
+    expect(sectionNames(pane)).toEqual([]);
+    expect(numberField(pane, "Sepia")?.value).toBe("50%");
+    pressRow(pane, 2);
+    expect(sectionNames(pane)).toEqual([]);
+    pressRow(pane, 0);
+    pane.showCanvasSettings();
+    expect(sectionNames(pane)).toEqual([]);
+  });
+
+  it("folds a kind on every layer, and opens it once its row is picked", async () => {
+    const setUp = await openLayers([PHOTO, { ...UNDER, shadow: SHADOW }]);
+    const { pane } = setUp;
+    pressRow(pane, 0);
+    sectionOf(pane, "Shadow").toggle.click();
+    expect([isOpen(setUp, "Shadow"), isOpen(setUp, "Blur")]).toEqual([false, true]);
+    pressRow(pane, 1);
+    expect(isOpen(setUp, "Shadow")).toBe(false);
+    // Folded, it still switches off and is taken off.
+    sectionOf(pane, "Shadow").eye.click();
+    expect(setUp.saved()).toMatch(/data-name="Under"[^>]*data-shadow="[^"]* hidden"/);
+    pressRow(pane, 0);
+    pressPart(setUp, "Shadow");
+    expect(isOpen(setUp, "Shadow")).toBe(true);
+    expect(numberField(pane, "Shadow distance")?.value).toBe("4 px");
+    pressRow(pane, 1);
+    expect(isOpen(setUp, "Shadow")).toBe(true);
+  });
+
+  it("keeps another part picked, and the keys, as one is taken off from its section", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane, saved } = setUp;
+    pressPart(setUp, "Grayscale");
+    const grayscale = numberField(pane, "Grayscale");
+    sectionOf(pane, "Sepia").trash.click();
+    expect(sectionNames(pane)).toEqual(["Invert", "Grayscale", "Blur", "Shadow"]);
+    expect(chosen(setUp)).toBe("Grayscale");
+    expect(document.activeElement).toBe(sectionOf(pane, "Invert").toggle);
+    // Its field edits it where it is now.
+    expect(numberField(pane, "Grayscale")).toBe(grayscale);
+    enterNumber(pane, "Grayscale", "60");
+    expect(saved()).toContain('data-adjust="invert(100%); grayscale(60%)"');
+    sectionOf(pane, "Shadow").trash.click();
+    expect(document.activeElement).toBe(sectionOf(pane, "Blur").toggle);
+    sectionOf(pane, "Grayscale").trash.click();
+    expect(chosen(setUp)).toBeUndefined();
+    expect(rowNamed(setUp, "Top").getAttribute("aria-selected")).toBe("true");
+    sectionOf(pane, "Invert").trash.click();
+    sectionOf(pane, "Blur").trash.click();
+    expect(sectionNames(pane)).toEqual([]);
+    expect(document.activeElement).toBe(pane.controls?.querySelector(".canvas-layer-settings-head button"));
+  });
+
+  it("keeps the same part picked through Undo and Redo, one they take off and bring back included", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane } = setUp;
+    pressPart(setUp, "Grayscale");
+    sectionOf(pane, "Sepia").trash.click();
+    pane.keyEdit("undo");
+    expect([sectionNames(pane)[0], chosen(setUp)]).toEqual(["Sepia", "Grayscale"]);
+    pane.keyEdit("redo");
+    expect([sectionNames(pane)[0], chosen(setUp)]).toEqual(["Invert", "Grayscale"]);
+    pane.keyEdit("undo");
+
+    pressPart(setUp, "Shadow");
+    pane.layers.element.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
+    pane.keyEdit("delete");
+    pressPart(setUp, "Blur");
+    pane.keyEdit("undo");
+    expect(chosen(setUp)).toBe("Blur");
+    pressPart(setUp, "Shadow");
+    pane.keyEdit("redo");
+    expect(chosen(setUp)).toBeUndefined();
+    pane.keyEdit("undo");
+    expect(chosen(setUp)).toBe("Shadow");
+  });
+
+  it("leaves a field being typed in alone while another section changes the layer", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane, saved } = setUp;
+    pressRow(pane, 0);
+    const distance = numberField(pane, "Shadow distance") as HTMLInputElement;
+    distance.focus();
+    distance.value = "12";
+    distance.dispatchEvent(new Event("input"));
+    sectionOf(pane, "Invert").eye.click();
+    expect(saved()).toContain("invert(100%) hidden");
+    expect(numberField(pane, "Shadow distance")).toBe(distance);
+    expect([document.activeElement, distance.value]).toEqual([distance, "12"]);
+  });
+
+  it("scrolls to the part picked, to the top for another layer, and stays put as a layer changes", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane } = setUp;
+    const seen = scrolls(setUp);
+    pressRow(pane, 1);
+    expect(seen()).toContain(0);
+    pressRow(pane, 0);
+    seen();
+    const section = sectionOf(pane, "Blur").element;
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 640, 300, 90));
+    pressPart(setUp, "Blur");
+    expect(seen()).toEqual([640]);
+    enterNumber(pane, "Blur radius", "12");
+    sectionOf(pane, "Shadow").eye.click();
+    expect(seen()).toEqual([]);
+    pane.showCanvasSettings();
+    expect(seen()).toEqual([0]);
+  });
+
+  it("starts another layer's sections afresh, the channel picked in the last one's Levels left behind", async () => {
+    const channel = { black: 0, gamma: 1, white: 255, outBlack: 0, outWhite: 255 };
+    const adjustments: LayerAdjustment[] = [{ filter: "levels", levels: { rgb: { ...channel, black: 12 } } }];
+    const setUp = await openLayers([
+      { ...TOP, adjustments },
+      { ...UNDER, adjustments },
+    ]);
+    const { pane } = setUp;
+    const channels = () => [...sectionOf(pane, "Levels").element.querySelectorAll<HTMLButtonElement>("button")];
+    const pressed = () =>
+      channels()
+        .filter((button) => button.getAttribute("aria-pressed") === "true")
+        .map((button) => button.textContent);
+    pressRow(pane, 0);
+    channels()
+      .find((button) => button.textContent === "G")
+      ?.click();
+    expect(pressed()).toEqual(["G"]);
+    sectionOf(pane, "Levels").eye.click();
+    expect(pressed()).toEqual(["G"]);
+    pressRow(pane, 1);
+    expect(pressed()).toEqual(["RGB"]);
+  });
+
+  it("brings a picked tool's own settings to the top, and leaves the tab for one that has none", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane } = setUp;
+    pressPart(setUp, "Shadow");
+    const seen = scrolls(setUp);
+    pane.pickTool("brush");
+    expect(pane.controls?.firstElementChild?.className).toBe("canvas-brush-section");
+    expect(seen()).toEqual([0]);
+    pane.pickTool("eraser");
+    expect(seen()).toEqual([0]);
+    pane.pickTool("move");
+    expect(seen()).toEqual([]);
   });
 });
 

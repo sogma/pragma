@@ -1,0 +1,138 @@
+/* The sections under a layer's settings in a canvas's Controls tab, one for
+   each of its adjustments and effects (web/lib/canvasPartSections.ts), and
+   the headings pinned at the tab's top while it scrolls: the layer's, then
+   the one of the section being read. */
+.canvas-pinned-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  container-type: scroll-state;
+  margin-block: -4px;
+  padding-block: 4px;
+}
+
+.canvas-part-section > .canvas-pinned-head {
+  top: 32px;
+  z-index: 3;
+  margin-block: 0;
+}
+
+/* The fill hides what scrolls under it, the tab's side padding included. On
+   the heading itself it would lie over a label color. */
+.canvas-pinned-head::before {
+  content: "";
+  position: absolute;
+  inset: 0 -2px 0 -10px;
+  z-index: -1;
+  background: var(--bg-panel);
+}
+
+.canvas-part-section > .canvas-pinned-head::after {
+  content: "";
+  position: absolute;
+  inset: 100% -2px auto -10px;
+  height: 18px;
+  background: linear-gradient(
+    rgb(0 0 0 / var(--frost-header-shadow)),
+    rgb(0 0 0 / calc(var(--frost-header-shadow) * 0.25)) 50%,
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+@container scroll-state(stuck: top) {
+  .canvas-part-section > .canvas-pinned-head::after {
+    opacity: 1;
+  }
+}
+
+/* The pinned headings fade with the rest at the tab's foot. */
+.canvas-controls::after {
+  z-index: 5;
+}
+
+/* What is brought into view stops clear of the headings pinned over it: a
+   field the keyboard reaches, and the layer's Blend and Opacity line. Scroll
+   padding on the tab would do the same to the headings' own buttons, and
+   scroll the fields at each step from one to the next. */
+.canvas-layer-settings > .canvas-layer-strip,
+.canvas-controls :is(.canvas-layer-strip, .canvas-layer-settings-body) :is(button, input, textarea, [tabindex]) {
+  scroll-margin-top: 32px;
+}
+
+.canvas-part-section > .canvas-layer-settings-body :is(button, input, textarea, [tabindex]) {
+  scroll-margin-top: 68px;
+}
+
+.canvas-part-sections {
+  margin-top: 6px;
+}
+
+.canvas-part-sections:empty {
+  display: none;
+}
+
+/* The layer's own settings folded, the sections follow its heading. */
+.canvas-layer-settings-body[hidden] + .canvas-part-sections {
+  margin-top: -4px;
+}
+
+.canvas-part-section {
+  padding-bottom: 14px;
+}
+
+.canvas-part-section:is(.folded, :last-child) {
+  padding-bottom: 0;
+}
+
+/* Closer together, by the room below alone: the bar stays under the pointer
+   that folds it. */
+.canvas-part-section.folded > .canvas-pinned-head {
+  padding-bottom: 0;
+}
+
+/* Curves' graph and Levels' histogram shrink to keep their fields in view,
+   which here share the tab's height with a second heading. */
+.canvas-part-section > .canvas-layer-settings-body {
+  --canvas-part-room: 32px;
+  padding-top: 4px;
+}
+
+/* It reaches 2px past the fields, as the layer's heading does. */
+.canvas-part-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin-inline: -2px;
+  padding-inline: 2px;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-panel));
+}
+
+.canvas-part-head:hover {
+  background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-panel));
+}
+
+.canvas-part-head > .icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+.canvas-part-head .canvas-layer-part-glyph {
+  margin-inline: 1px 3px;
+}
+
+/* The chevron and the icon set their own colors, so they take the flash's
+   while it lasts: left alone they stay light on its yellow in a dark theme. */
+.canvas-part-head.flash :is(.disclosure, .canvas-layer-part-glyph:not(.solid-color)) {
+  background-color: currentColor;
+}
+
+.canvas-part-remove {
+  visibility: hidden;
+}
+
+.canvas-part-section > .canvas-pinned-head:is(:hover, :focus-within) .canvas-part-remove {
+  visibility: visible;
+}
