@@ -43,7 +43,7 @@
 }
 
 /* The frame's own media, never a picture inside a previewed note. */
-.file-preview-frame > :is(img, video) {
+.file-preview-frame > :is(img, video, canvas) {
   max-width: 100cqw;
   max-height: 100cqh;
   pointer-events: auto;
@@ -57,7 +57,7 @@
    A scroller's least width is nothing, so a frame that shrinks would fit
    the stage's content box, its mat inside it. Unshrinking, the mat lies on
    the stage's padding, as when fitted. */
-.file-preview-frame.is-zoomable > img {
+.file-preview-frame.is-zoomable > :is(img, canvas) {
   cursor: zoom-in;
 }
 
@@ -72,13 +72,13 @@
   cursor: zoom-out;
 }
 
-.file-preview-frame.is-zoomed > img {
+.file-preview-frame.is-zoomed > :is(img, canvas) {
   max-width: none;
   max-height: none;
   transform-origin: 0 0;
 }
 
-.file-preview-frame.is-zoomed > img.is-unsized {
+.file-preview-frame.is-zoomed > .is-unsized {
   width: var(--still-width);
 }
 
@@ -121,7 +121,7 @@
 }
 
 .file-preview-frame:has(> .file-preview-problem:not(.is-over)) {
-  & > img {
+  & > :is(img, canvas, .video-player) {
     display: none;
   }
 
@@ -134,11 +134,11 @@
    which reaches into each. The media is fitted short of the stage by both
    reaches, so nothing moves as they open; the mat's own width lies on the
    stage's padding. */
-.file-preview-frame.has-bands:not(.is-zoomed, :fullscreen) > :is(img, video) {
+.file-preview-frame.has-bands:not(.is-zoomed, :fullscreen) > :is(img, video, canvas) {
   max-height: calc(100cqh - 2 * var(--band-reach));
 }
 
-.file-preview-frame.has-bands:not(.is-zoomed, :fullscreen) > img.is-unsized {
+.file-preview-frame.has-bands:not(.is-zoomed, :fullscreen) > .is-unsized {
   width: min(var(--still-width), 100cqw, (100cqh - 2 * var(--band-reach)) * var(--still-ratio));
 }
 

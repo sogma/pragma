@@ -24,12 +24,13 @@ import { el } from "../lib/dom.ts";
 import { samplePixels } from "../lib/lutStage.ts";
 import type { PickerMenus } from "../lib/picker.ts";
 import { createLutPicker } from "../services/lutPicker.ts";
-import { createCardMedia, type MediaCard } from "./cardMedia.ts";
+import { cardPreview, createCardMedia, type MediaCard } from "./cardMedia.ts";
 import { livePicture } from "./livePictures.ts";
-import type { LutFilePicker } from "./pickers.ts";
+import type { LutFilePicker, PickerDeps } from "./pickers.ts";
 
 export interface AdjustmentCardDeps {
   contextMenu: PickerMenus;
+  previewResult: PickerDeps["previewResult"];
   editable: boolean;
   persistGraph(): void;
   /** What the card gives may have changed with no refresh, for the cards
@@ -53,7 +54,7 @@ export function createAdjustmentCard(
   let file: Media | undefined;
 
   const wrap = el("div", "flow-adjustment");
-  const shown = createCardMedia();
+  const shown = createCardMedia({ preview: cardPreview(node, deps.previewResult) });
   const settings = el("div", "canvas-layer-settings-body adjustment nodrag");
   wrap.append(settings, shown.el, shown.problem);
 

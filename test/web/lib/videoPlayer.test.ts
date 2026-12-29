@@ -58,7 +58,7 @@ function setup(
     guides?: GuidesChoice;
     lut?: LutChoice;
     rangeKey?: string;
-    pictureClick?: () => void;
+    pictureClick?: (() => void) | false;
     moreOptions?: (anchor: HTMLElement, frame?: () => FrameGrab) => void;
   } = {},
 ) {
@@ -363,6 +363,18 @@ describe("createVideoPlayer", () => {
     expect(video.play).toHaveBeenCalled();
     button("full-screen").click();
     expect(frame.requestFullscreen).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an interactive picture's clicks to its surface, keeping the player controls", () => {
+    const { video, button } = setup("pill", { pictureClick: false });
+    const frame = video.parentElement as HTMLElement;
+    frame.requestFullscreen = vi.fn(async () => undefined);
+    video.click();
+    video.dispatchEvent(new MouseEvent("dblclick"));
+    expect(video.play).not.toHaveBeenCalled();
+    expect(frame.requestFullscreen).not.toHaveBeenCalled();
+    button("play").click();
+    expect(video.play).toHaveBeenCalledOnce();
   });
 
   // One choice for every player: on in the preview, on in the tab.

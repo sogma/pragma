@@ -169,7 +169,7 @@ export interface FrameZoom {
  * `measured` runs as each zoom settles. */
 export function frameZoom(
   frame: HTMLElement,
-  img: HTMLImageElement,
+  img: HTMLImageElement | HTMLCanvasElement,
   measured: () => void,
   riders: readonly HTMLElement[] = [],
 ): FrameZoom {

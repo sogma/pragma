@@ -76,8 +76,9 @@ export interface VideoPlayerOptions {
   rangeKey?: string;
   /** What a click on the picture does, in place of play and pause, where
    * the picture opens the clip somewhere bigger. Its double-click then goes
-   * nowhere, the click having acted already; the buttons still play. */
-  pictureClick?: () => void;
+   * nowhere, the click having acted already. False leaves the click to
+   * the surface's own button outside full screen. */
+  pictureClick?: (() => void) | false;
   /** Opens the More options menu under its button, or closes it there, or
    * at `at`, a right-click on the media. `frame` takes the frame on screen;
    * absent until one is decoded. Without it there is no such button, as on
@@ -536,8 +537,12 @@ export function createVideoPlayer(
 
   if (picture && options.pictureClick) on(screen, "click", options.pictureClick);
   else if (picture) {
-    on(screen, "click", toggle);
-    on(screen, "dblclick", toggleFullScreen);
+    on(screen, "click", () => {
+      if (options.pictureClick !== false || inFullScreen()) toggle();
+    });
+    on(screen, "dblclick", () => {
+      if (options.pictureClick !== false || inFullScreen()) toggleFullScreen();
+    });
   }
   // Played again from where a range stopped it, the range starts over.
   on(video, "play", () => {

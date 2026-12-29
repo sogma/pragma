@@ -1,13 +1,16 @@
 // What a node's card shows of its media: a picture drawn live, a clip drawn
 // the same way under the player every clip has, or a sound's waveform over
 // that player. App mode's tiles show media by it too.
+import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { kindOf, soundSteps, stepsOf } from "../../src/protocol/mediaSteps.ts";
 import { type Media, ownFile } from "../../src/protocol/mediaValue.ts";
+import type { FlowNodeInstance } from "../../src/protocol/types.ts";
 import { volumeOf } from "../../src/protocol/volume.ts";
 import type { Waveform } from "../../src/protocol/waveform.ts";
 import { treePath } from "../core/paths.ts";
+import type { PreviewDrawing } from "../filePreview.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { el } from "../lib/dom.ts";
+import { actionable, el } from "../lib/dom.ts";
 import { putOnCard } from "../lib/pictureDrawer.ts";
 import { type SoundSteps, waveformThrough } from "../lib/soundThrough.ts";
 import { createVideoPlayer, type VideoPlayerOptions } from "../lib/videoPlayer.ts";
@@ -49,9 +52,29 @@ export interface MediaCard {
   dispose(): void;
 }
 
-/** `fileMenu` gives the ⋮ of a file nothing was done to, by its tree path. */
-export function createCardMedia(fileMenu?: (path: string) => VideoPlayerOptions["moreOptions"]): CardMedia {
-  let shown: string | undefined;
+export interface MediaResult {
+  name: string;
+  media: Media;
+}
+
+export function cardPreview(node: FlowNodeInstance, open: (result: MediaResult) => void) {
+  return (picture: HTMLElement, current: () => Media | undefined) => {
+    picture.classList.add("is-previewable");
+    picture.setAttribute("aria-label", `Preview ${nodeLabel(node)}`);
+    actionable(picture, () => {
+      const media = current();
+      if (media && document.fullscreenElement !== picture.parentElement) open({ name: nodeLabel(node), media });
+    });
+  };
+}
+
+interface CardMediaOptions {
+  fileMenu?(path: string): VideoPlayerOptions["moreOptions"];
+  preview?: ReturnType<typeof cardPreview>;
+}
+
+export function createCardMedia({ fileMenu, preview }: CardMediaOptions = {}): CardMedia {
+  let shown: Media | undefined;
   let playing: Playing | undefined;
   const problem = el("p", "flow-node-detail");
   const frame = el("div", "flow-card-media media-frame");
@@ -59,6 +82,7 @@ export function createCardMedia(fileMenu?: (path: string) => VideoPlayerOptions[
     if (failed !== undefined) fail(failed);
   });
   picture.el.classList.add("flow-card-picture");
+  preview?.(picture.el, () => shown);
   frame.append(picture.el);
   frame.hidden = problem.hidden = true;
 
@@ -78,11 +102,12 @@ export function createCardMedia(fileMenu?: (path: string) => VideoPlayerOptions[
   }
 
   function show(media: Media | undefined): void {
-    if (media && media.id === shown) {
+    const same = media && media.id === shown?.id;
+    shown = media;
+    if (same) {
       if (!picture.el.hidden) picture.show(media);
       return;
     }
-    shown = media?.id;
     problem.hidden = true;
     frame.hidden = !media;
     const chain = media && stepsOf(media);
@@ -91,14 +116,18 @@ export function createCardMedia(fileMenu?: (path: string) => VideoPlayerOptions[
     const kind = kindOf(media);
     const sound = kind === "audio";
     // A press on the controls plays; in the graph it would drag the node.
-    frame.classList.toggle("nodrag", kind !== "image");
+    frame.classList.toggle("nodrag", kind !== "image" || !!preview);
     frame.classList.toggle("flow-card-sound", sound);
     frame.classList.toggle("media-frame", !sound);
     picture.el.hidden = sound;
     if (!sound) picture.show(media);
     if (kind === "image") return;
-    playing ??= createPlaying(media, chain.source, frame, sound ? undefined : picture.el, fail, fileMenu);
-    playing.through(soundSteps(chain.steps).flatMap((step) => volumeOf(step) ?? []));
+    playing ??= createPlaying(media, chain.source, frame, sound ? undefined : picture.el, {
+      pictureClick: preview ? false : undefined,
+      fileMenu,
+      fail,
+    });
+    playing.through(volumeSteps(chain));
   }
 
   return {
@@ -117,7 +146,36 @@ export function createCardMedia(fileMenu?: (path: string) => VideoPlayerOptions[
 interface Playing {
   source: string;
   through(steps: SoundSteps): void;
+  pause(): void;
   dispose(): void;
+}
+
+const volumeSteps = ({ steps }: ReturnType<typeof stepsOf>) =>
+  soundSteps(steps).flatMap((step) => volumeOf(step) ?? []);
+
+/** Draw at the preview's size and follow the card's playback. The file at
+ * the start of the chain has neither the adjusted pixels nor its sound. */
+export function mediaDrawing(media: Media): PreviewDrawing {
+  const draw: PreviewDrawing["draw"] = (settled) => {
+    const picture = livePicture(settled);
+    picture.show(media);
+    return picture.el;
+  };
+  if (kindOf(media) !== "video") return { draw };
+  return {
+    draw,
+    play(frame, canvas, guides) {
+      const chain = stepsOf(media);
+      const playing = createPlaying(media, chain.source, frame, canvas, { guides });
+      playing.through(volumeSteps(chain));
+      return playing;
+    },
+  };
+}
+
+interface PlaybackOptions extends Pick<VideoPlayerOptions, "pictureClick" | "guides"> {
+  fileMenu?: CardMediaOptions["fileMenu"];
+  fail?(message: string): void;
 }
 
 // A clip's player over `canvas`, or a sound's waveform and its player under
@@ -128,8 +186,7 @@ function createPlaying(
   source: string,
   frame: HTMLElement,
   canvas: HTMLCanvasElement | undefined,
-  fail: (message: string) => void,
-  fileMenu?: (path: string) => VideoPlayerOptions["moreOptions"],
+  { fail, fileMenu, pictureClick, guides }: PlaybackOptions,
 ): Playing {
   const file = media.files.find(({ id }) => id === source);
   const path = file && treePath(file.path);
@@ -149,6 +206,8 @@ function createPlaying(
       volume: videoVolume,
       turn,
       shownOn: canvas,
+      pictureClick,
+      guides,
       moreOptions: path && ownFile(media) ? fileMenu?.(path) : undefined,
     });
     if (!canvas) {
@@ -160,7 +219,7 @@ function createPlaying(
       draw = () => wave.show(typeof waveform === "object" ? waveformThrough(waveform, steps) : waveform);
       draw();
       frame.append(wave.element);
-      built.add(listen(element, "error", () => fail(`Couldn't play ${mediaName(media, source)}`)));
+      built.add(listen(element, "error", () => fail?.(`Couldn't play ${mediaName(media, source)}`)));
       built.add(() => wave.element.remove());
       built.add(wave);
     }
@@ -181,6 +240,7 @@ function createPlaying(
   }
   return {
     source,
+    pause: () => part.element.pause(),
     through(next) {
       steps = next;
       part.through(next);
@@ -205,9 +265,9 @@ export interface PictureBox {
   dispose(): void;
 }
 
-export function createPictureBox(layoutChanged: () => void): PictureBox {
+export function createPictureBox(layoutChanged: () => void, preview: ReturnType<typeof cardPreview>): PictureBox {
   let received: Media | undefined;
-  const picture = createCardMedia();
+  const picture = createCardMedia({ preview });
   const box = el("div", "flow-picture-box");
   box.hidden = true;
   box.append(picture.el, picture.problem);

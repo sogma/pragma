@@ -226,8 +226,7 @@
   object-fit: contain;
 }
 
-/* A Generate node's result, picture or clip, previews its file on a click. */
-.flow-app-output-value > img.is-previewable,
+.flow-app-output-value > .is-previewable,
 .flow-app-clip > video {
   cursor: pointer;
 }

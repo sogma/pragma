@@ -8,6 +8,7 @@
 // id alone, so an App mode copy would silently overwrite the card's entry and
 // break its widget visibility on the next edge change.
 
+import { isAdjustmentNode } from "../../src/protocol/adjustmentNodes.ts";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { clipFile, isMediaValue, type PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
@@ -43,7 +44,7 @@ import { createSwitch } from "../lib/toggleRow.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { type AppletFrame, type AppletFrameDeps, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { combinedTileSize, createAppModeGrid, TILE_SIZES } from "./appModeGrid.ts";
-import { type CardMedia, createCardMedia } from "./cardMedia.ts";
+import { type CardMedia, cardPreview, createCardMedia } from "./cardMedia.ts";
 import {
   createConfigLabel,
   createConfigRow,
@@ -249,6 +250,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     nodeId: string;
     port: FlowPort;
     canvas?: ReturnType<typeof createCanvasPreview>;
+    preview?: ReturnType<typeof cardPreview>;
     error?: HTMLElement;
   };
   const appModeOutputEls = new Map<string, OutputField>();
@@ -321,6 +323,9 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     return wrap;
   }
 
+  const adjustmentPreview = (node: FlowNodeInstance) =>
+    isAdjustmentNode(node.type) ? cardPreview(node, deps.previewResult) : undefined;
+
   // One output field — an output port's produced value, read-only until
   // Run populates it (appModeOutputEls, read back by run()'s own result
   // loop below). Registered under `${nodeId}:${port.id}`, the same keying
@@ -349,7 +354,8 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const generate = buildAppModeGenerate(node, port);
     if (generate) wrap.append(generate);
     const canvas = node.type === LOAD_CANVAS_NODE_TYPE && port.type === "image" ? createCanvasPreview() : undefined;
-    appModeOutputEls.set(`${node.id}:${port.id}`, { el: value, nodeId: node.id, port, canvas });
+    const preview = adjustmentPreview(node);
+    appModeOutputEls.set(`${node.id}:${port.id}`, { el: value, nodeId: node.id, port, canvas, preview });
     return wrap;
   }
 
@@ -389,7 +395,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     appModeClipViews.set(node.id, {
       value,
       clip: createResultClip("flow-app-clip", deps.previewResult, deps.contextMenu, deps.viewContext),
-      media: createCardMedia(),
+      media: createCardMedia({ preview: adjustmentPreview(node) }),
       port: port.id,
     });
     showAppModeClip(node.id, undefined);
@@ -1078,7 +1084,8 @@ export function createAppMode(deps: AppModeDeps): AppMode {
         el.replaceChildren(createInlineError({ message: "Couldn't load that image." }));
       });
       const drawn = canvas && picture instanceof HTMLImageElement ? picture : undefined;
-      if (file) {
+      if (entry.preview) entry.preview(picture, () => value);
+      else if (file) {
         const preview = drawn ? canvasResult(file, drawn.src) : resultTreePath(deps.flowPath(), file);
         picture.classList.add("is-previewable");
         picture.addEventListener("click", () => deps.previewResult(preview));

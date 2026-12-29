@@ -117,7 +117,7 @@ import { createAdjustmentCard } from "./adjustmentCard.ts";
 import { type AppletFrame, type AppletFrameDeps, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { placeExposedNode } from "./appMode.ts";
 import { createButtonEditor } from "./buttonEditor.ts";
-import { createPictureBox, type MediaCard, type PictureBox } from "./cardMedia.ts";
+import { cardPreview, createPictureBox, type MediaCard, type PictureBox } from "./cardMedia.ts";
 import {
   appendSelectOptions,
   applyNodeColor,
@@ -782,6 +782,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const card = isAdjustmentNode(node.type)
       ? createAdjustmentCard(node, node.type, {
           ...common,
+          previewResult: deps.previewResult,
           contextMenu: deps.contextMenu,
           lutFile: (found) => pickers.createLutFilePicker(node, found),
         })
@@ -806,7 +807,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   function createSaveBox(node: FlowNodeInstance): HTMLElement {
     const before = saveBoxes.get(node.id);
     before?.dispose();
-    const box = createPictureBox(() => deps.onLayoutChange(node.id));
+    const box = createPictureBox(() => deps.onLayoutChange(node.id), cardPreview(node, deps.previewResult));
     saveBoxes.set(node.id, box);
     if (before && wiresAt(node.id, SAVED_PORT, "target").length > 0) box.goOnFrom(before);
     return box.el;

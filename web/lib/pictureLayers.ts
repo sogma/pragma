@@ -21,12 +21,16 @@ export interface PictureLayerChoices {
   type?: string;
 }
 
-export function createPictureLayers(img: HTMLImageElement, choices: PictureLayerChoices): PictureLayers {
+export function createPictureLayers(
+  img: HTMLImageElement | HTMLCanvasElement,
+  choices: PictureLayerChoices,
+): PictureLayers {
   const element = document.createElement("div");
   element.className = "picture-layers";
   element.setAttribute("aria-hidden", "true");
   const guides = createGuidesOverlay(choices.guides);
-  const look = choices.lut === undefined ? undefined : createLutLayer(img, choices.lut, choices.type);
+  const look =
+    choices.lut && img instanceof HTMLImageElement ? createLutLayer(img, choices.lut, choices.type) : undefined;
   if (look) element.append(look.element);
   element.append(guides.element);
   return {

@@ -141,7 +141,7 @@
    they do: while the picture, a video's controls or the bars' own are under
    the pointer, and while a menu opened in the frame is open, so they stay up
    while frames are picked. */
-.media-frame:has(> :is(img, video):hover, > .media-hud:hover, [aria-expanded="true"]) .video-guides-names,
+.media-frame:has(> :is(img, video, canvas):hover, > .media-hud:hover, [aria-expanded="true"]) .video-guides-names,
 .media-frame:has(> .video-player):hover .video-guides-names {
   opacity: 1;
 }

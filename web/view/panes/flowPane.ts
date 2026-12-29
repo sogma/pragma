@@ -20,6 +20,7 @@ import {
   type SelectedSection,
   servedPreviewSources,
 } from "../../filePreview.ts";
+import { type MediaResult, mediaDrawing } from "../../flow/cardMedia.ts";
 import { createFlowElements } from "../../flow/flowElements.ts";
 import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
@@ -165,11 +166,8 @@ export function flowPane({ tabs, saveQueue, ...deps }: FlowPaneWiring): EditorPa
 
 type ResultPreviewDeps = Omit<FilePreviewDeps, "host" | "refocus" | "count" | "fileAt" | "openInPlace" | "shown">;
 
-// A Generate node's result, or a file the Tools tab's jobs saved, over the
-// whole pane, graph or App mode, with the gallery's preview: the arrows
-// step through the files it was shown with, and a double-click or Enter
-// opens nothing. While it shows, the pane's box holds focus for its keys,
-// off the graph, whose own keys would act on the node behind it.
+// The pane holds focus for a result preview's keys, off the graph, whose
+// own keys would act on the node behind it.
 function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
   let files: readonly PreviewFile[] = [];
   // Where focus was as the preview opened, given back as it closes.
@@ -185,14 +183,17 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
     },
   });
   return {
-    show(results: readonly (string | LocalPicture)[], index: number) {
+    show(results: readonly (string | LocalPicture | MediaResult)[], index: number) {
       const focused = document.activeElement;
       opener = focused instanceof HTMLElement && focused !== host ? focused : undefined;
-      files = results.map((result) =>
-        typeof result === "string"
-          ? { path: result, name: basenameOf(result) }
-          : { path: result.name, name: result.name, pictureUrl: result.url },
-      );
+      files = results.map((result) => {
+        if (typeof result === "string") return { path: result, name: basenameOf(result) };
+        if ("media" in result) {
+          const { width, height } = result.media;
+          return { path: "", name: result.name, width, height, drawing: mediaDrawing(result.media) };
+        }
+        return { path: result.name, name: result.name, pictureUrl: result.url };
+      });
       preview.show(index);
       host.focus({ preventScroll: true });
     },
@@ -200,7 +201,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
     shownPath: () => {
       const index = preview.shownIndex();
       const file = index === undefined ? undefined : files[index];
-      return file?.pictureUrl ? undefined : file?.path;
+      return file?.pictureUrl || file?.drawing ? undefined : file?.path;
     },
     close(refocus?: boolean) {
       preview.close(refocus);

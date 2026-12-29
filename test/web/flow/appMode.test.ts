@@ -250,11 +250,23 @@ describe("appMode", () => {
     expect(value.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
   });
 
+  it("previews an exposed adjustment's image from the run", () => {
+    const { appMode, deps, elements } = setup([node("invert", {}, ["media"])]);
+    appMode.setActive(true);
+    const media = adjustMedia(inlineMedia("image/png", "AAAA"), { filter: "invert", amount: 100 });
+    const result = { type: "image" as const, ...media };
+    appMode.showResults({ outputs: new Map([["invert-1", { media: result }]]), errors: new Map() });
+    const picture = elements.appModePane.querySelector(".flow-app-output-value > canvas") as HTMLCanvasElement;
+    picture.click();
+    expect(deps.previewResult).toHaveBeenCalledWith({ name: "Invert", media: result });
+    appMode.setActive(false);
+  });
+
   it("plays a clip or a sound a node changed as its card does, and a file's own clip as a result", () => {
     fakePlayers();
     const clip = fileMedia("space:clips/a.mp4", "a".repeat(64), "video/mp4", { width: 1280, height: 720 });
     const song = fileMedia("space:song.wav", "b".repeat(64), "audio/wav", { duration: 12 });
-    const { appMode, elements } = setup([
+    const { appMode, elements, deps } = setup([
       node("sepia", { mediaKind: "video" }, ["media"]),
       node("volume", { gain: "-6" }, ["media"]),
     ]);
@@ -276,6 +288,8 @@ describe("appMode", () => {
     show(brown, changeVolume(song, { gain: -6, fadeIn: 0, fadeOut: 0 }));
     expect(shownOn(tile("sepia"))).toBe(brown.id);
     expect(tile("sepia").querySelector(".video-player")).not.toBeNull();
+    tile("sepia").querySelector<HTMLCanvasElement>(".flow-card-picture")?.click();
+    expect(deps.previewResult).toHaveBeenCalledWith({ name: "Sepia", media: { type: "video", ...brown } });
     expect(tile("volume").querySelector(".flow-card-sound > .audio-track")).not.toBeNull();
 
     show(clip, song);

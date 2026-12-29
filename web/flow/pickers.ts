@@ -70,7 +70,7 @@ import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
 import { moreOptionsMenu } from "../services/videoMenu.ts";
-import { createCardMedia } from "./cardMedia.ts";
+import { createCardMedia, type MediaResult } from "./cardMedia.ts";
 import {
   appendSelectOptions,
   createConfigRow,
@@ -137,8 +137,8 @@ export interface PickerDeps {
   // A loader's chip or stat line changed height, moving the pins beside and
   // below it: the card is measured again, or a wire ends where its pin was.
   layoutChanged(nodeId: string): void;
-  // A file by tree path, or the exact picture a run made without saving.
-  previewResult(result: string | LocalPicture): void;
+  // A file by tree path, a rendered still or a node's unsaved media.
+  previewResult(result: string | LocalPicture | MediaResult): void;
   // Where a result clip's More options menu opens, and the context the
   // Flow's tab is seen in, which Save frame there offers its folder for.
   contextMenu: ContextMenuService;
@@ -1237,9 +1237,10 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   function createAudioPicker(node: FlowNodeInstance): ClipPicker {
-    const sound = createCardMedia((path) =>
-      moreOptionsMenu(deps.contextMenu, path, { looks: false, guides: false, context: deps.viewContext }),
-    );
+    const sound = createCardMedia({
+      fileMenu: (path) =>
+        moreOptionsMenu(deps.contextMenu, path, { looks: false, guides: false, context: deps.viewContext }),
+    });
     return createPlayedPicker(node, SOUND_FILE, {
       elements: [sound.el, sound.problem],
       show: () => sound.show(undefined),

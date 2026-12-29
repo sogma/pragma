@@ -41,7 +41,7 @@ export async function readSvgStandInSize(
 
 /** Lays `img` out at `size`, whatever the size of the picture in it: for one
  * that sets none, or a small copy standing in for a large one. */
-export function layOutAt(img: HTMLImageElement, { width, height }: SvgSize): void {
+export function layOutAt(img: HTMLImageElement | HTMLCanvasElement, { width, height }: SvgSize): void {
   img.classList.add("is-unsized");
   img.style.setProperty("--still-width", `${width}px`);
   img.style.setProperty("--still-ratio", String(width / height));

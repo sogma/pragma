@@ -29,17 +29,19 @@ export interface LivePicture {
   show(media: Media | undefined): void;
 }
 
+export type PictureSettled = (problem?: string, size?: { width: number; height: number }) => void;
+
 export interface MediaRenderer {
   /** A canvas that shows the media it is given while it is on screen, as sharp
    * as its place on the page. `settled` hears each time that is drawn, or why
    * it can't be. It needs no closing: one that left the page is let go. */
-  livePicture(settled?: (problem?: string) => void): LivePicture;
+  livePicture(settled?: PictureSettled): LivePicture;
 }
 
 interface Card {
   el: HTMLCanvasElement;
   media?: Media;
-  settled?: (problem?: string) => void;
+  settled?: PictureSettled;
   /** What it last drew, or couldn't. */
   drawn?: { id: string; frame: number; place: string; draft: boolean };
 }
@@ -337,7 +339,7 @@ export function createMediaRenderer(
           const shown = Math.min(scale, room(card, picture));
           if (!drawing.show(drawn, card.el, size(width, shown), size(height, shown))) continue;
           card.drawn = { id: media.id, frame, place, draft };
-          card.settled?.();
+          card.settled?.(undefined, picture);
         }
         // The page itself waited, as it does without a GPU, and would in a drag.
         if (!frame && performance.now() - loaded > SLOW_MS) slow = true;

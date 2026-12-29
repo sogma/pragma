@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
 import type { AdjustmentLayerLook } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, FILM_EMULSIONS } from "../../src/protocol/canvasFilm.ts";
@@ -143,6 +143,13 @@ test("a live picture is the one the server draws, to 2 of 255", async ({ page })
 
 const cardOf = (page: Page, id: string) => page.locator(`.flow-node[data-node-id="${id}"]:visible`);
 
+// The center pixel in tens, allowing for rounding and video compression.
+const middle = (picture: Locator) =>
+  picture.evaluate((canvas: HTMLCanvasElement) => {
+    const pixel = canvas.getContext("2d")?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data ?? [];
+    return [...pixel].slice(0, 3).map((value) => Math.round(value / 10));
+  });
+
 // Opens a Flow over a file it reads, and allows the read it asks for.
 async function openOver(page: Page, request: APIRequestContext, name: string, bytes: Buffer, graph: FlowGraph) {
   const flow = `${name}.flow.html`;
@@ -154,6 +161,53 @@ async function openOver(page: Page, request: APIRequestContext, name: string, by
   await (await treeRow(page, flow)).click();
   await page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" }).click();
 }
+
+test("an adjustment previews the chain at a larger size without file actions", async ({ page, request }) => {
+  const image = await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#2080e0" } })
+    .png()
+    .toBuffer();
+  const name = `colors-${Date.now()}.png`;
+  await openOver(page, request, name, image, {
+    nodes: [
+      { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: name } },
+      {
+        id: "dim",
+        type: "brightnessContrast",
+        position: { x: 270, y: 0 },
+        config: { adjust: "brightness(50%) contrast(100%)" },
+      },
+      { id: "invert", type: "invert", position: { x: 540, y: 0 }, config: {} },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "image", target: "dim", targetPort: "media" },
+      { id: "e2", source: "dim", sourcePort: "media", target: "invert", targetPort: "media" },
+    ],
+    viewport: { x: 60, y: 90, zoom: 0.7 },
+  });
+  const card = cardOf(page, "invert").locator(".flow-card-picture");
+  const preview = page.locator(".file-preview:visible");
+  const picture = preview.locator(".file-preview-frame > canvas");
+  const pixels = (locator: Locator) => locator.evaluate((canvas: HTMLCanvasElement) => canvas.width);
+  await expect.poll(() => middle(card)).toEqual([24, 19, 14]);
+  const width = await pixels(card);
+  await card.click();
+  await expect(picture).toBeVisible();
+  await expect.poll(() => middle(picture)).toEqual([24, 19, 14]);
+  await expect.poll(() => pixels(picture)).toBeGreaterThan(width);
+  const percent = await picture.evaluate((canvas) => Math.round((canvas.clientWidth / 1600) * 100));
+  await expect(preview.locator(".media-hud-bar").first()).toContainText(`${percent}%`);
+  await expect(preview.locator(".media-hud-more")).toHaveCount(0);
+  await picture.click();
+  await expect(picture).toHaveCSS("width", "1600px");
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await card.press("Enter");
+  await expect(picture).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(card).toBeFocused();
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
 
 // Every card of a chain is one clip: played, paused and sought anywhere, all
 // of them show its frame, each through the steps before it.
@@ -187,18 +241,8 @@ test("a clip's cards show one frame, each through its own steps", async ({ page,
     viewport: { x: 60, y: 90, zoom: 0.6 },
   });
 
-  // The middle of each card's picture, in tens.
-  const shown = () =>
-    page.evaluate(
-      (ids) =>
-        ids.map((id) => {
-          const canvas = document.querySelector<HTMLCanvasElement>(`[data-node-id="${id}"] .flow-card-picture`);
-          if (!canvas?.width) return undefined;
-          const middle = canvas.getContext("2d")?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data ?? [];
-          return [...middle].slice(0, 3).map((value) => Math.round(value / 10));
-        }),
-      ["invert", "volume", "gray"],
-    );
+  const picture = (id: string) => cardOf(page, id).locator(".flow-card-picture");
+  const shown = () => Promise.all(["invert", "volume", "gray"].map((id) => middle(picture(id))));
   const ofRed = [
     [6, 22, 22],
     [6, 22, 22],
@@ -226,6 +270,20 @@ test("a clip's cards show one frame, each through its own steps", async ({ page,
     .getByRole("slider", { name: "Seek" })
     .click({ position: { x: 1, y: 2 } });
   await expect.poll(shown).toEqual(ofRed);
+
+  await picture("invert").click({ position: { x: 12, y: 12 } });
+  const preview = page.locator(".file-preview:visible");
+  const frame = preview.locator(".file-preview-frame > canvas");
+  await expect(frame).toBeVisible();
+  await expect.poll(() => middle(frame)).toEqual(ofRed[0]);
+  await expect(preview.locator(".video-player-more")).toHaveCount(0);
+  await preview.locator(".video-player-play").click();
+  await expect(play("invert")).toHaveAccessibleName("Pause");
+  await expect.poll(() => middle(frame)).toEqual(ofBlue[0]);
+  await expect.poll(shown).toEqual(ofBlue);
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(clipOf).toHaveJSProperty("paused", true);
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 
@@ -389,11 +447,6 @@ test("Save writes the picture its card shows, in full, under the next free name"
   const allow = () => permissions.getByRole("button", { name: "Allow" }).click();
   // Load Image asks for the photo as the Flow opens, and Save for its folder.
   await allow();
-  await expect(card.locator(".flow-card-picture")).toBeVisible();
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(permissions).toContainText(folder);
-  await allow();
-  await expect(card).toContainText("Saved as sky.png.");
   const read = async (path: string) => {
     const file = await request.get(`/api/file/raw?path=${encodeURIComponent(path)}`);
     expect(file.ok()).toBe(true);
@@ -403,6 +456,23 @@ test("Save writes the picture its card shows, in full, under the next free name"
       .toBuffer({ resolveWithObject: true });
   };
   const source = await read(photo);
+  const { width, height, channels } = source.info;
+  const red = source.data[(Math.floor(height / 2) * width + Math.floor(width / 2)) * channels];
+  const preview = async (expectedRed: number) => {
+    await card.locator(".flow-card-picture").click();
+    const picture = page.locator(".file-preview:visible .file-preview-frame > canvas");
+    await expect(picture).toBeVisible();
+    await expect.poll(async () => Math.abs((await middle(picture))[0] * 10 - expectedRed)).toBeLessThanOrEqual(6);
+    await expect(permissions).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(picture).toBeHidden();
+    await expect(card).not.toContainText("Saved as");
+  };
+  await preview(255 - red);
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(permissions).toContainText(folder);
+  await allow();
+  await expect(card).toContainText("Saved as sky.png.");
   // How far the file is from the photo, `inverted` or not, at its worst pixel.
   const apart = async (name: string, inverted: boolean) => {
     const { data, info } = await read(`${folder}/${name}`);
@@ -420,6 +490,7 @@ test("Save writes the picture its card shows, in full, under the next free name"
   await invert.fill("0");
   await invert.press("Enter");
   await expect(card).not.toContainText("Saved as");
+  await preview(red);
   await card.getByRole("button", { name: "Save", exact: true }).click();
   await expect(card).toContainText("Saved as sky_001.png.");
   expect(await apart("sky_001.png", false)).toBeLessThanOrEqual(1);

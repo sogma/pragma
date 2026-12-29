@@ -164,6 +164,24 @@ describe("a Save Image card's settings", () => {
 });
 
 describe("a Save Image card's picture", () => {
+  it("previews the picture on its wire without saving or following an earlier save's path", () => {
+    const { cards, card, deps, outputs } = saving();
+    const picture = card("save").querySelector(".flow-card-picture") as HTMLCanvasElement;
+    const saved = { save: { path: { type: "text", value: "/shots/kite.png" } as PortValue } };
+    cards.showRunResult({ outputs: outputs(PHOTO, saved), errors: new Map() });
+    expect(picture.getAttribute("aria-label")).toBe("Preview Save Image");
+    expect(picture.closest(".nodrag")).not.toBeNull();
+    drag(card("bright"), "Brightness", 150);
+    picture.click();
+    expect(deps.previewResult).toHaveBeenCalledWith({ name: "Save Image", media: adjustMedia(PHOTO, bright(150)) });
+
+    cards.showBrought("save", undefined);
+    picture.click();
+    expect(deps.previewResult).toHaveBeenCalledOnce();
+    expect(deps.generate).not.toHaveBeenCalled();
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+  });
+
   it("is what its wire brings, with none until something does", () => {
     const { cards, card, shows, outputs } = saving();
     expect((card("save").querySelector(".flow-picture-box") as HTMLElement).hidden).toBe(true);

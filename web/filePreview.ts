@@ -72,6 +72,7 @@ import {
   mediaMenuOn,
   showTransparency,
 } from "./lib/mediaHud.ts";
+import type { PictureSettled } from "./lib/mediaRenderer.ts";
 import { type MoreOptionsButton, moreOptionsButton } from "./lib/moreOptionsButton.ts";
 import { type OpenPlace, openPlaceOf } from "./lib/openPlace.ts";
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
@@ -79,7 +80,7 @@ import { createPictureLayers, type PictureLayers } from "./lib/pictureLayers.ts"
 import { frameZoom, shownPercent } from "./lib/pictureZoom.ts";
 import { createRegionLayer, type RegionEditing, type RegionLayer } from "./lib/regionLayer.ts";
 import { describeLoaded, layOutAt, readSvgStandInSize } from "./lib/svgSize.ts";
-import { toggleGuides } from "./lib/videoGuides.ts";
+import { type GuidesChoice, toggleGuides } from "./lib/videoGuides.ts";
 import { toggleLook } from "./lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "./lib/videoPlayer.ts";
 import { createWaveformView, type WaveformView } from "./lib/waveformView.ts";
@@ -108,6 +109,18 @@ export function previewKind(path: string): PreviewKind | undefined {
 
 const isPageKind = (kind: PreviewKind): kind is PageKind => kind === "note" || kind === "table" || kind === "editor";
 
+/** A live picture with no file to act on. A clip shares playback with
+ * its source, so closing the preview pauses it without unloading it. */
+export interface PreviewDrawing {
+  draw(settled: PictureSettled): HTMLCanvasElement;
+  play?(frame: HTMLElement, canvas: HTMLCanvasElement, guides: GuidesChoice): DrawingPlayer;
+}
+
+interface DrawingPlayer {
+  pause(): void;
+  dispose(): void;
+}
+
 /** A file to preview, with what a listing already knows of it. */
 export interface PreviewFile {
   path: string;
@@ -115,6 +128,7 @@ export interface PreviewFile {
   /** A picture held in memory. Its path supplies a file type only, never
    * an entry to read, select, drag or act on. */
   pictureUrl?: string;
+  drawing?: PreviewDrawing;
   /** Bytes. */
   size?: number;
   width?: number;
@@ -380,6 +394,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       zoomPreview = () => false;
       described = undefined;
       deps.details?.show(undefined);
+      drawnPlayer?.pause();
       for (const media of previewStage.querySelectorAll<HTMLMediaElement>("video, audio")) media.pause();
     },
     refocus: () => deps.refocus(),
@@ -390,6 +405,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   const view = createViewBinding(deps.views);
   const previewBadgeMenus = badgeMenus(deps.contextMenu, view.context, deps.views);
   let previewPlayer: VideoPlayer | undefined;
+  let drawnPlayer: DrawingPlayer | undefined;
   let previewWave: WaveformView | undefined;
   let previewLook: LookBadge | undefined;
   let previewGuides: GuidesSwitch | undefined;
@@ -423,6 +439,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   // The file at `index`, when it is one a preview shows.
   function previewableAt(index: number): { file: PreviewFile; kind: PreviewKind } | undefined {
     const file = deps.fileAt(index);
+    if (file?.drawing) return { file, kind: file.drawing.play ? "video" : "image" };
     const kind = file && previewKind(file.path);
     return file && kind ? { file, kind } : undefined;
   }
@@ -432,6 +449,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     zoomPreview = () => false;
     previewPlayer?.dispose();
     previewPlayer = undefined;
+    drawnPlayer?.dispose();
+    drawnPlayer = undefined;
     previewWave?.dispose();
     previewWave = undefined;
     previewLook?.dispose();
@@ -469,7 +488,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   function describe(file: PreviewFile): Learn {
     const details = deps.details;
     if (!details) return () => undefined;
-    if (file.pictureUrl) {
+    if (file.pictureUrl || file.drawing) {
       described = undefined;
       details.show(undefined);
       return () => undefined;
@@ -508,7 +527,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     name.textContent = file.name;
     const controls = [
       select,
-      deps.outsideRoots || file.pictureUrl ? undefined : fileMoreOptions(file.path, MEDIA_MENU),
+      deps.outsideRoots || file.pictureUrl || file.drawing ? undefined : fileMoreOptions(file.path, MEDIA_MENU),
     ];
     return [name, ...controls.filter((control) => control !== undefined)];
   }
@@ -554,6 +573,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   // A clip's header stands in, in the Info section, for one never decoded.
   function mediaPreview(file: PreviewFile, kind: PreviewKind, learn: Learn, regions?: RegionEditing): HTMLElement {
     const isVideo = kind === "video";
+    const { drawing } = file;
     const rasterType = rasterImageMediaTypeForPath(file.path);
     const canvas = kind === "canvas";
     const { width: ownWidth, height: ownHeight } = file;
@@ -563,17 +583,17 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         ? createRegionLayer(regions, () => deps.host.focus({ preventScroll: true }))
         : undefined;
     const [dimensions, scale] = hudCells(2);
-    previewLook = isVideo || rasterType ? lookBadge(view.look, previewBadgeMenus.looks) : undefined;
+    previewLook = !drawing && (isVideo || rasterType) ? lookBadge(view.look, previewBadgeMenus.looks) : undefined;
     previewGuides = guidesSwitch(view.guides, previewBadgeMenus.guides);
     const top = [dimensions, hudBadges(previewGuides.element, previewLook?.element), scale];
-    const hud = hudRoot(top, isVideo ? clipBar(file, learn) : stillBar(file, previewRegions?.toggle));
+    const hud = hudRoot(top, isVideo && !drawing ? clipBar(file, learn) : stillBar(file, previewRegions?.toggle));
     const fill = (width = 0, height = 0) => {
       if (width <= 0 || height <= 0) return;
       dimensions.textContent = formatDimensions(width, height, "");
     };
     fill(file.width, file.height);
 
-    let media: HTMLImageElement | HTMLVideoElement;
+    let media: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement;
     let layers: PictureLayers | undefined;
     let decoded = false;
     // The media's own width, which its scale is told against, and the width
@@ -586,7 +606,30 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       waiting = false;
       fitPreview();
     };
-    if (isVideo) {
+    if (drawing) {
+      const picture = drawing.draw((problem, size) => {
+        if (!picture.isConnected) return;
+        if (problem) {
+          drawnPlayer?.pause();
+          showPreviewError(frame, problem);
+          return;
+        }
+        if (!size || decoded) return;
+        decoded = true;
+        fullWidth = size.width;
+        fill(size.width, size.height);
+        layOutAt(picture, size);
+        layers?.setSize(size.width, size.height);
+        fitPreview();
+      });
+      picture.setAttribute("aria-label", file.name);
+      if (ownWidth && ownHeight) layOutAt(picture, { width: ownWidth, height: ownHeight });
+      if (!isVideo) {
+        picture.classList.add("shows-transparency");
+        layers = previewLayers = createPictureLayers(picture, { guides: view.guides });
+      }
+      media = picture;
+    } else if (isVideo) {
       const video = document.createElement("video");
       video.autoplay = true;
       video.preload = "metadata";
@@ -640,8 +683,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       });
       media = img;
     }
-    // The overlay follows the media: `:is(img, video):hover + .media-hud`.
-    // Its bars lie in bands of the mat (media-bands.css).
+    // The overlay follows the media so its bars can follow the hover.
     const frame = mediaFrame(media, hud, "file-preview-frame has-bands has-mat");
     if (copies?.standIn && media instanceof HTMLImageElement) {
       const { picture, standIn } = copies;
@@ -655,7 +697,9 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     const focus = previewFocus;
     if (layers) frame.append(layers.element);
     if (previewRegions) frame.append(previewRegions.element);
-    if (media instanceof HTMLVideoElement) {
+    if (drawing?.play && media instanceof HTMLCanvasElement) {
+      drawnPlayer = drawing.play(frame, media, view.guides);
+    } else if (media instanceof HTMLVideoElement) {
       previewPlayer = createVideoPlayer(media, {
         layout: "pill",
         loop: deps.videoLoop,
@@ -669,7 +713,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       previewMenuAt = (at) => player.openMenuAt(at);
     }
     const zoom =
-      media instanceof HTMLImageElement
+      media instanceof HTMLImageElement || (media instanceof HTMLCanvasElement && !drawing?.play)
         ? frameZoom(
             frame,
             media,
@@ -693,7 +737,9 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     };
     fitPreview = () => {
       if (!decoded || !media.isConnected) return;
-      const shown = media.getBoundingClientRect();
+      // A live picture can finish during the opening scale animation.
+      // Measure its layout so the temporary scale doesn't stick in the bar.
+      const shown = drawing ? { width: media.clientWidth, height: media.clientHeight } : media.getBoundingClientRect();
       if (fullWidth > 0 && shown.width > 0) scale.textContent = `${shownPercent(shown.width, fullWidth)}%`;
       fitHud(hud, shown.width, shown.height);
       if (!waiting) zoom?.fit(shown.width, zoomWidth ?? fullWidth);
@@ -701,7 +747,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     // Measured again as the overlay is about to show, so a layout change no
     // observer saw can't leave it on a picture too small for it.
     media.addEventListener("pointerenter", () => fitPreview());
-    if (focus) return frame;
+    if (focus || media instanceof HTMLCanvasElement) return frame;
     if (copies) media.addEventListener("load", arrived, { once: true });
     const own = canvas ? (copies?.picture ?? deps.canvasPictureUrl(file.path)) : deps.rawFileUrl(file.path);
     media.src = file.pictureUrl ?? own;
@@ -713,6 +759,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   // showing.
   async function showProblem(frame: HTMLElement, path: string, over = false): Promise<void> {
     const message = await deps.canvasProblem(path).catch(() => "The canvas couldn't be drawn.");
+    showPreviewError(frame, message, over);
+  }
+
+  function showPreviewError(frame: HTMLElement, message: string, over = false): void {
     if (!frame.isConnected || frame.querySelector(".file-preview-problem")) return;
     const problem = document.createElement("div");
     problem.className = "file-preview-problem";
@@ -850,7 +900,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     }
     if (pressedInPreview && zoomPreview(target, event)) return;
     const onPage = target.closest(".file-preview-page") !== null;
-    if (event.detail > 1 || onPage || !(target === preview || target instanceof HTMLImageElement)) return;
+    const still = target instanceof HTMLImageElement || (target instanceof HTMLCanvasElement && !drawnPlayer);
+    if (event.detail > 1 || onPage || !(target === preview || still)) return;
     overlay.close();
     swallowRest();
   });
@@ -874,6 +925,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       const target = event.target;
       const pressable =
         target instanceof HTMLVideoElement ||
+        (target instanceof HTMLCanvasElement && drawnPlayer) ||
         (target instanceof Element &&
           target.closest(".video-player, .media-hud-badge, .media-hud-guides, .media-hud-more") !== null);
       if (pressable && event.detail > 1 && !pressedInPreview) event.stopPropagation();
@@ -916,7 +968,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       else if (key === " ") overlay.close();
       else if (key === "Enter" && deps.openInPlace) deps.openInPlace(index);
       else if ((key === "d" || key === "D") && previewLook) toggleLook(view.look);
-      else if ((key === "g" || key === "G") && (previewPlayer || previewLayers)) toggleGuides(view.guides);
+      else if ((key === "g" || key === "G") && (previewPlayer || drawnPlayer || previewLayers))
+        toggleGuides(view.guides);
       else if (previewRegions?.key(key)) return true;
       else return scrollPage(key);
       return true;

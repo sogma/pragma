@@ -102,7 +102,7 @@
    checkered and an opaque picture hides it (web/lib/mediaHud.ts). Its look
    covers it whole, so the look's canvas carries the board under its clear
    parts. */
-.media-frame > img.shows-transparency,
+.media-frame > :is(img, canvas).shows-transparency,
 .media-frame > img.shows-transparency ~ .picture-layers > .video-lut {
   background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 20px 20px;
 }
@@ -155,7 +155,7 @@
   pointer-events: none;
 }
 
-.media-frame > :is(img, video):hover + .media-hud {
+.media-frame > :is(img, video, canvas):hover + .media-hud {
   --hud-shown: 1;
 }
 

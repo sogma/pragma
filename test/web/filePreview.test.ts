@@ -9,6 +9,7 @@ import {
   type PreviewFile,
 } from "../../web/filePreview.ts";
 import { dateTimeLabel } from "../../web/lib/dateText.ts";
+import type { PictureSettled } from "../../web/lib/mediaRenderer.ts";
 import type { RegionEditing } from "../../web/lib/regionLayer.ts";
 import { createDialogService } from "../../web/services/dialog.ts";
 import { createFormats } from "../../web/services/formats.ts";
@@ -133,6 +134,33 @@ function setup({
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("a live preview", () => {
+  it("pauses a shared player on close and releases it after the fade, without looking up a file", () => {
+    const player = { pause: vi.fn(), dispose: vi.fn() };
+    const drawing = { draw: () => document.createElement("canvas"), play: () => player };
+    const { preview, read, overlay } = setup({ files: ["Clip"], details: true, listed: { drawing } });
+    preview.show(0);
+    expect(read.fileInfo).not.toHaveBeenCalled();
+    expect(read.videoFormat).not.toHaveBeenCalled();
+    expect(overlay.querySelector(".media-hud-more")).toBeNull();
+    preview.close();
+    expect(player.pause).toHaveBeenCalledOnce();
+    expect(player.dispose).not.toHaveBeenCalled();
+    preview.dispose();
+    expect(player.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("shows a drawing error in the preview without asking for a file", () => {
+    const draw = vi.fn((_settled: PictureSettled) => document.createElement("canvas"));
+    const { preview, read, overlay } = setup({ files: ["Proof"], listed: { drawing: { draw } } });
+    preview.show(0);
+    draw.mock.calls[0][0]("Couldn't load the LUT");
+    expect(overlay.querySelector(".file-preview-problem")?.textContent).toContain("Couldn't load the LUT");
+    expect(read.canvasProblem).not.toHaveBeenCalled();
+    preview.dispose();
+  });
+});
 
 // A canvas previews as the picture it flattens to, which regions are drawn on
 // as on any still.

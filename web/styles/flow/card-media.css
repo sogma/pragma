@@ -21,6 +21,7 @@
   border-radius: inherit;
 }
 
+.flow-card-picture.is-previewable,
 .flow-card-picture:has(~ .video-player) {
   cursor: pointer;
 }

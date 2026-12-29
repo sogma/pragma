@@ -80,6 +80,31 @@ function release(el: HTMLElement, label: string): void {
 }
 
 describe("an adjustment card's picture", () => {
+  it("previews the changes up to the chosen card, including a drag not yet saved", () => {
+    const first = node("brightnessContrast");
+    const second = node("grayscale", {}, { label: "Proof" });
+    const { card, cards, deps, results } = chain(first, second);
+    const picture = (id: string) => card(id).querySelector(".flow-card-picture") as HTMLCanvasElement;
+    const proof = picture(second.id);
+    proof.click();
+    expect(deps.previewResult).not.toHaveBeenCalled();
+
+    results(PHOTO, PHOTO, adjustMedia(PHOTO, gray(100)));
+    drag(card(first.id), "Brightness", 150);
+    const brighter = adjustMedia(PHOTO, bright(150));
+    picture(first.id).click();
+    expect(deps.previewResult).toHaveBeenCalledWith(expect.objectContaining({ media: brighter }));
+    expect(proof.closest(".nodrag")).not.toBeNull();
+    expect(proof.getAttribute("aria-label")).toBe("Preview Proof");
+    proof.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(deps.previewResult).toHaveBeenLastCalledWith({ name: "Proof", media: adjustMedia(brighter, gray(100)) });
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+
+    cards.emptyResults([second.id]);
+    proof.click();
+    expect(deps.previewResult).toHaveBeenCalledTimes(2);
+  });
+
   it("sits under the settings, a LUT's file and field included", () => {
     const { card } = chain(node("curves"), node("lut"));
     for (const id of ["curves-1", "lut-1"]) {
