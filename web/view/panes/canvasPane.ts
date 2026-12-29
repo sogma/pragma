@@ -7850,7 +7850,7 @@ export function createCanvasPane(
 
   let rotationField: ReturnType<typeof createNumberBox> | undefined;
 
-  function rotationSetting(at: LayerPath) {
+  function rotationSetting(at: LayerPath, { showReset = true } = {}) {
     const element = el("div", "canvas-slider canvas-rotation");
     const angle = createNumberBox({
       label: "Rotation",
@@ -7874,17 +7874,20 @@ export function createCanvasPane(
       },
       cancel: () => drawStage(),
     });
-    const reset = iconButton("canvas-slider-reset", "Reset rotation");
-    reset.append(el("span", "canvas-slider-reset-glyph"));
-    reset.addEventListener("click", () => changeLayer(at, { rotation: undefined }));
-    element.append(angle.element, reset);
+    element.append(angle.element);
+    const reset = showReset ? iconButton("canvas-slider-reset", "Reset rotation") : undefined;
+    if (reset) {
+      reset.append(el("span", "canvas-slider-reset-glyph"));
+      reset.addEventListener("click", () => changeLayer(at, { rotation: undefined }));
+      element.append(reset);
+    }
     return {
       element,
       show(layer: PlacedLayer) {
         const enabled = canPlace(at, layer) && canReshape(at, layer);
         angle.show(layer.rotation ?? 0);
         angle.setDisabled(!enabled);
-        reset.disabled = !enabled || !layer.rotation;
+        if (reset) reset.disabled = !enabled || !layer.rotation;
         rotationField = angle;
       },
     };
@@ -9031,7 +9034,7 @@ export function createCanvasPane(
     const lock = ratioLock();
     const place = el("div", "canvas-place-fields");
     place.append(x.element, y.element, width.element, lock.element, height.element);
-    const rotation = rotationSetting(at);
+    const rotation = rotationSetting(at, { showReset: shape !== "star" });
     const corners = shape === "rectangle" ? cornerFields(at, current, preview) : undefined;
     const points = shape === "path" ? pathFields(at) : undefined;
     // A value at its default stays out of the file.
@@ -9047,18 +9050,23 @@ export function createCanvasPane(
       return [{ setting, label, box }];
     });
 
+    const nodes = [...paint.rows, place];
+    if (shape === "star") {
+      const fields = el("div", "canvas-star-fields");
+      fields.append(rotation.element, ...own.map(({ box }) => box.element));
+      nodes.push(fields);
+    } else {
+      nodes.push(field("Rotation", rotation.element));
+      if (corners) nodes.push(corners.element);
+      for (const { label, box } of own) nodes.push(field(label, box.element));
+      for (const [label, element] of points?.rows ?? []) nodes.push(field(label, element));
+    }
+
     return {
       at,
       fields: shape,
       stops: paint.stops,
-      nodes: [
-        ...paint.rows,
-        place,
-        field("Rotation", rotation.element),
-        ...(corners ? [corners.element] : []),
-        ...own.map(({ label, box }) => field(label, box.element)),
-        ...(points?.rows.map(([label, element]) => field(label, element)) ?? []),
-      ],
+      nodes,
       show() {
         const layer = current();
         if (!layer) return;

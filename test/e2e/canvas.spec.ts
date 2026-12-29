@@ -3169,6 +3169,28 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   await noteTabs(page);
   expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-name", { hasText: "star" }).first().click();
+  const fields = page.locator("#inspector-controls .canvas-star-fields");
+  await expect(fields).toHaveText("");
+  const marks = fields.locator(".field-mark");
+  const labels = await marks.evaluateAll((marks) => {
+    const lines = Map.groupBy(marks, (mark) => mark.getBoundingClientRect().top);
+    return [...lines.values()].map((line) => line.map((mark) => mark.getAttribute("data-tooltip")));
+  });
+  expect(labels).toEqual([
+    ["Rotation", "Points"],
+    ["Inner radius", "Corner radius"],
+  ]);
+
+  const angle = fields.getByRole("textbox", { name: "Rotation" });
+  await angle.fill("45");
+  await angle.press("Enter");
+  await expect(angle).toHaveValue("45");
+  await expect(page.getByRole("button", { name: "Reset rotation" })).toHaveCount(0);
+  await marks.first().dblclick();
+  await expect(angle).toHaveValue("0");
 });
 
 test("previews Film on an image, keeps its grain edits across formats and draws the halo in all three pictures", async ({

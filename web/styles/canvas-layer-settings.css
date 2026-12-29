@@ -193,6 +193,26 @@
   }
 }
 
+.canvas-star-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 6px;
+}
+
+.canvas-star-fields > :last-child .number-box-input {
+  width: 7ch;
+}
+
+@media (forced-colors: active) {
+  .canvas-star-fields .field-mark-glyph {
+    forced-color-adjust: preserve-parent-color;
+  }
+
+  .canvas-star-fields .number-box:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
+
 /* A rectangle's corners, each box where its corner is, its glyph on the outer
    side and turned from the top left's to its own. */
 .canvas-corner-fields {
