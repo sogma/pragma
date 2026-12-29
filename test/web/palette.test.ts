@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 const stylesDir = fileURLToPath(new URL("../../web/styles", import.meta.url));
 // Led by a newline, so a block that opens the file is found like any other.
 const css = `\n${readFileSync(path.join(stylesDir, "tokens.css"), "utf8")}`;
+const controlsCss = `\n${readFileSync(path.join(stylesDir, "control-tokens.css"), "utf8")}`;
 const themesCss = `\n${readFileSync(path.join(stylesDir, "themes.css"), "utf8")}`;
 const SURFACES = ["--bg-primary", "--bg-secondary", "--bg-hover", "--bg-panel", "--bg-menu"];
 const PALETTE = ["green", "cyan", "blue", "yellow", "orange", "red", "crimson"];
@@ -21,8 +22,9 @@ function tokenBlock(opening: string, source = css): Map<string, string> {
   return new Map([...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));
 }
 
-const light = tokenBlock(":root");
-const dark = new Map([...light, ...tokenBlock('html[data-theme="dark"]')]);
+const DARK = 'html[data-theme="dark"]';
+const light = new Map([...tokenBlock(":root"), ...tokenBlock(":root", controlsCss)]);
+const dark = new Map([...light, ...tokenBlock(DARK), ...tokenBlock(DARK, controlsCss)]);
 // A theme may leave out either part.
 function part(scheme: string, theme: string): Map<string, string> {
   const opening = `html[data-theme="${scheme}"][data-color-theme="${theme}"]`;
@@ -104,6 +106,21 @@ describe("the pragma palette", () => {
         .map((ink) => ({ ...ink, ratio: contrast(hexOf(tokens, ink.name), hexOf(tokens, "--tooltip-bg")) }))
         .filter(({ ratio, least }) => ratio < least)
         .map(({ name, ratio }) => `${name} in ${theme}: ${ratio.toFixed(2)}`),
+    );
+    expect(short).toEqual([]);
+  });
+
+  // On is the state a switch must not leave in doubt, in any theme. Off is
+  // held to it in the dark ones, where the knob is a grey on a grey.
+  it("clears 3:1 with a switch's knob on its track", () => {
+    const short = Object.entries(themes).flatMap(([theme, tokens]) =>
+      [
+        { knob: "--toggle-knob-on", track: "--toggle-track-on" },
+        ...(theme.endsWith("dark") ? [{ knob: "--toggle-knob", track: "--border-input" }] : []),
+      ]
+        .map(({ knob, track }) => ({ knob, ratio: contrast(hexOf(tokens, knob), hexOf(tokens, track)) }))
+        .filter(({ ratio }) => ratio < 3)
+        .map(({ knob, ratio }) => `${knob} in ${theme}: ${ratio.toFixed(2)}`),
     );
     expect(short).toEqual([]);
   });

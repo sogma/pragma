@@ -237,11 +237,11 @@
   width: 180px;
 }
 
-/* The track fills with the accent up to the knob, which takes the switch's
-   colour. Firefox draws that part itself (::-moz-range-progress). Chromium
-   has no such part, so the knob is a view timeline and the input's animation
-   turns where it sits into --slider-fill, 0 to 1, where the track's gradient
-   changes colour. A value set from code moves the fill with no extra step.
+/* The track fills with a switch's on color up to the knob. Firefox draws
+   that part itself (::-moz-range-progress). Chromium has no such part, so
+   the knob is a view timeline and the input's animation turns where it sits
+   into --slider-fill, 0 to 1, where the track's gradient changes colour. A
+   value set from code moves the fill with no extra step.
 
    overflow: hidden makes the input the scroller the knob is measured in, and
    it clips, so the box holds the knob and its shadow. Negative margins lay it
@@ -286,7 +286,7 @@
   border-radius: var(--pill-radius);
   background: linear-gradient(
     90deg,
-    var(--color-accent) calc(var(--slider-knob-width) / 2 + (100% - var(--slider-knob-width)) * var(--slider-fill)),
+    var(--toggle-track-on) calc(var(--slider-knob-width) / 2 + (100% - var(--slider-knob-width)) * var(--slider-fill)),
     var(--border-input) 0
   );
 }
@@ -298,7 +298,7 @@
   margin-top: calc((var(--slider-track-height) - var(--slider-knob-height)) / 2);
   border: 1px solid var(--slider-knob-border);
   border-radius: var(--pill-radius);
-  background: var(--toggle-knob);
+  background: var(--slider-knob-bg);
   box-shadow: var(--shadow-button);
   cursor: pointer;
   appearance: none;
@@ -314,7 +314,7 @@
 .settings-slider::-moz-range-progress {
   height: var(--slider-track-height);
   border-radius: var(--pill-radius);
-  background: var(--color-accent);
+  background: var(--toggle-track-on);
 }
 
 .settings-slider::-moz-range-thumb {
@@ -323,7 +323,7 @@
   height: var(--slider-knob-height);
   border: 1px solid var(--slider-knob-border);
   border-radius: var(--pill-radius);
-  background: var(--toggle-knob);
+  background: var(--slider-knob-bg);
   box-shadow: var(--shadow-button);
   cursor: pointer;
 }

@@ -20,7 +20,7 @@
 .color-wheel-knob {
   position: absolute;
   translate: -50% -50%;
-  border: 2px solid var(--toggle-knob);
+  border: 2px solid var(--slider-knob-bg);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.55),
     0 1px 3px rgba(0, 0, 0, 0.35);

@@ -91,7 +91,6 @@ html[data-theme="dark"] [data-color-theme="paper"] {
   --color-primary: #fff;
   --color-primary-hover: #e4e4e4;
   --text-on-primary: #000;
-  --toggle-knob-on: #000;
   --bg-primary: #000;
   --bg-secondary: #0a0a0a;
   --bg-panel: var(--bg-primary);

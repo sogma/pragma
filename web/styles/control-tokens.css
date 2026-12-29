@@ -1,0 +1,25 @@
+/* The colors of a switch and a slider, in the same scopes as tokens.css,
+   whose tokens they read, so a theme's values reach them. */
+:root,
+[data-color-theme] {
+  /* A switch's knob, off then on, and the track it turns on, which a slider
+     fills with too. */
+  --toggle-knob: #fff;
+  --toggle-knob-on: var(--toggle-knob);
+  --toggle-track-on: var(--color-accent);
+  /* The knob of a slider and of the color wheel, white in every theme: a
+     switch's dark knob would be lost on a dark card. The border edges a
+     slider's on light surfaces; dark leaves it bare. */
+  --slider-knob-bg: #fff;
+  --slider-knob-border: var(--border-input);
+}
+
+/* The dark themes fill a switch with colors nearly as light as a white knob,
+   so its knob there is the page's own dark, and a grey while off. */
+html[data-theme="dark"],
+html[data-theme="dark"] [data-color-theme] {
+  --toggle-knob: var(--text-secondary);
+  --toggle-knob-on: var(--bg-primary);
+  --toggle-track-on: var(--color-primary);
+  --slider-knob-border: transparent;
+}
