@@ -8,6 +8,7 @@ import { mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TrashEntry } from "../protocol/api.ts";
 import { copyName, entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
+import { compareEntryNames } from "../protocol/folderSort.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
@@ -300,8 +301,8 @@ export function isTrashedCanvas(folder: string) {
   );
 }
 
-/** The top level of a root's `.trash/`, folders first then by name, as the
- * tree orders a folder. A dot-prefixed entry stays hidden, as everywhere. */
+/** The top level of a root's `.trash/`, in a folder's name order. A
+ * dot-prefixed entry stays hidden, as everywhere. */
 export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
   const trashDir = trashFolder(rootDir);
   if (!contentFiles.exists(trashDir)) return [];
@@ -314,7 +315,7 @@ export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
         type: entry.isDirectory() && !isTrashedCanvas(contentFiles.path(trashDir, entry.name)) ? "directory" : "file",
       }),
     )
-    .sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : a.name.localeCompare(b.name)));
+    .sort(compareEntryNames);
 }
 
 /** One entry of `.trash/`, by a bare name, never a path: only an entry the

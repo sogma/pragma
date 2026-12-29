@@ -80,6 +80,17 @@ function release(el: HTMLElement, label: string): void {
 }
 
 describe("an adjustment card's picture", () => {
+  it("sits under the settings, a LUT's file and field included", () => {
+    const { card } = chain(node("curves"), node("lut"));
+    for (const id of ["curves-1", "lut-1"]) {
+      const parts = [...(card(id).querySelector(".flow-adjustment") as HTMLElement).children];
+      expect(parts.map((part) => part.classList[0]).slice(0, 2)).toEqual([
+        "canvas-layer-settings-body",
+        "flow-card-media",
+      ]);
+    }
+  });
+
   it("shows a drag down the whole chain at once, and keeps only where it is let go", () => {
     const first = node("brightnessContrast");
     const { cards, deps, card, shows, results } = chain(first, node("grayscale"), node("sepia"));
@@ -229,6 +240,14 @@ describe("the LUT node's card", () => {
     const rows = () => (made.opened.at(-1)?.items ?? []) as MenuItem[];
     return { ...made, lut, el, after, shows, reads, results, rows };
   }
+
+  // Under the field, it would cover the picture its rows are drawn on.
+  it("opens its menu beside the card", () => {
+    const { el, opened } = lutChain();
+    picker(el).click();
+    expect(opened.at(-1)?.clearOf).toBe(el.closest(".flow-node"));
+    expect(el.closest(".flow-node")).not.toBeNull();
+  });
 
   it("draws a file once it is read, and the cards after it", async () => {
     const { el, after, lut, shows, results, deps } = lutChain();

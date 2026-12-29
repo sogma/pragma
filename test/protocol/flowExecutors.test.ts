@@ -2236,6 +2236,41 @@ describe("a Load node's path", () => {
     expect((await NODE_EXECUTORS.loadImage(loader("loadImage"), {}, context({ pickedImages }))).path).toEqual(text(""));
   });
 
+  // A Flow stores a path as a link writes it, and the file's own name is
+  // what goes into a prompt or another file's name.
+  it("comes with the file's own name, never the encoding its path is stored in", async () => {
+    const said = async (type: string, config: Record<string, unknown>, port = "name") => {
+      const outputs = await NODE_EXECUTORS[type](loader(type, config), {}, inFilm());
+      return [outputs[port], outputs.path];
+    };
+    const images: [string, Record<string, unknown>][] = [
+      ["loadImage", { imagePath: "art/rain%20%231.png" }],
+      ["loadFolderImage", { folderPath: "art/", imagePath: "art/rain%20%231.png" }],
+    ];
+    for (const [type, config] of images) {
+      expect(await said(type, config), type).toEqual([text("rain #1"), text("/film/art/rain #1.png")]);
+    }
+    expect(await said("loadCanvas", { canvasPath: "art/rain%20one.canvas.html" })).toEqual([
+      text("rain one"),
+      text("/film/art/rain one.canvas.html"),
+    ]);
+    const facts = { digest: "0".repeat(64), size: 9, width: null, height: null, duration: 2, frameRate: null };
+    for (const [kind, type, key, extension] of [
+      ["video", "loadVideo", "videoPath", "mp4"],
+      ["audio", "loadAudio", "audioPath", "mp3"],
+    ]) {
+      requestFlowRead.mockResolvedValue({ kind, mediaType: `${kind}/${extension}`, ...facts });
+      const named = [text("rain one"), text(`/film/rain one.${extension}`)];
+      expect(await said(type, { [key]: `rain%20one.${extension}` }), type).toEqual(named);
+    }
+    // A note with no title of its own is titled by its file.
+    requestFlowRead.mockResolvedValue({ kind: "text", content: "Wet streets." });
+    const note = [text("rain one"), text("/film/scenes/rain one.md")];
+    expect(await said("loadNote", { notePath: "scenes/rain%20one.md" }, "title")).toEqual(note);
+    const inFolder = { folderPath: "scenes/", notePath: "scenes/rain%20one.md" };
+    expect(await said("loadFolderNote", inFolder, "title")).toEqual(note);
+  });
+
   it("names the Table its rows came from, and none before one is chosen", async () => {
     requestFlowRead.mockResolvedValue({
       kind: "table",

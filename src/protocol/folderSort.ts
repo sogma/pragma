@@ -3,6 +3,8 @@
 // shows a folder by the same choices, so one shape serves the rule a folder
 // keeps, the sort one install shows it in, and the wire between them.
 
+import { splitDocumentName } from "./types.ts";
+
 export type SortOrder = "asc" | "desc";
 
 /** One way to list a folder. Any but manual can be a folder's `sort`;
@@ -79,15 +81,23 @@ export function toSortValue(raw: unknown): SortValue | undefined {
 
 const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Name order: folders first, then names in natural order ("take 2" before
- * "take 10"), ignoring case. Names equal but for case still order one way,
- * so a listing never takes the filesystem's order. */
+/** Two files' names in natural order ("take 2" before "take 10"), ignoring
+ * case, by the name without its extension first: `_`, `-` and a space sort
+ * before the `.`, so whole names would put `image_001.png` above `image.png`. */
+export function compareFileNames(a: string, b: string): number {
+  return NATURAL.compare(splitDocumentName(a).stem, splitDocumentName(b).stem) || NATURAL.compare(a, b);
+}
+
+/** Name order: folders first, by their whole names, then files. Names equal
+ * but for case still order one way, so a listing never takes the
+ * filesystem's order. */
 export function compareEntryNames(
   a: { name: string; type: "file" | "directory" },
   b: { name: string; type: "file" | "directory" },
 ): number {
   if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
-  return NATURAL.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const byName = a.type === "directory" ? NATURAL.compare(a.name, b.name) : compareFileNames(a.name, b.name);
+  return byName || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
 
 /** Numbers before text; text in natural order ("post 2" before "post 10"),

@@ -1129,6 +1129,107 @@ describe("flowRun For Each zones", () => {
     expect(lastView(deps)?.shown).toBe(0);
   });
 
+  // A Generate in the zone runs one item, so the label stays the last loop's.
+  describe("the label's arrows after a node's Generate", () => {
+    // A run through all three rows, answered "one", "two" and "three".
+    async function allRows() {
+      rows();
+      const { replies } = heldReplies();
+      const made = setUp(summaries());
+      const { flowRun, deps } = made;
+      const running = flowRun.run();
+      await vi.waitFor(() => expect(replies).toHaveLength(1));
+      replies[0]("one");
+      await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+      lastView(deps)?.ask?.answer(true);
+      await vi.waitFor(() => expect(replies).toHaveLength(3));
+      replies[1]("two");
+      replies[2]("three");
+      await running;
+      // The row the label shows, the cards drawn for it and the reply on them.
+      const step = (index: number) => {
+        vi.mocked(deps.cards.showRunResult).mockClear();
+        lastView(deps)?.step(index);
+        const [shown, ids] = vi.mocked(deps.cards.showRunResult).mock.calls[0] ?? [];
+        return [lastView(deps)?.shown, ids, shown?.outputs.get("gen-4")?.text];
+      };
+      return { ...made, replies, step };
+    }
+    const all = ["field-3", "ask-7", "gen-4"];
+    const text = (value: string) => ({ type: "text", value });
+
+    it("step through the run's rows, the last with its new take", async () => {
+      const { flowRun, replies, step } = await allRows();
+      const again = flowRun.generate("gen-4");
+      await vi.waitFor(() => expect(replies).toHaveLength(4));
+      replies[3]("three again");
+      await again;
+      expect(step(0)).toEqual([0, all, text("one")]);
+      expect(step(2)).toEqual([2, all, text("three again")]);
+      const last = flowRun.generate("gen-4");
+      await vi.waitFor(() => expect(replies).toHaveLength(5));
+      replies[4]("three, once more");
+      await last;
+      expect(step(1)).toEqual([1, all, text("two")]);
+      expect(step(2)).toEqual([2, all, text("three, once more")]);
+    });
+
+    it("step while it goes, leaving the cards of the nodes it is in to it", async () => {
+      const { flowRun, deps, replies, step } = await allRows();
+      const again = flowRun.generate("gen-4");
+      await vi.waitFor(() => expect(replies).toHaveLength(4));
+      expect(step(0)).toEqual([0, [], text("one")]);
+      replies[3]("three again");
+      await again;
+      expect(shownReplies(deps.cards.showRunResult, "gen-4")).toEqual(["three again"]);
+      expect(step(2)).toEqual([2, all, text("three again")]);
+    });
+
+    it("bring the take that landed while another Flow showed", async () => {
+      const { flowRun, open, replies, step } = await allRows();
+      const again = flowRun.generate("gen-4");
+      await vi.waitFor(() => expect(replies).toHaveLength(4));
+      open(promptToText("elsewhere"), "flows/b.flow.html");
+      replies[3]("three again");
+      await again;
+      open(summaries(), "flows/a.flow.html");
+      expect(step(0)).toEqual([0, all, text("one")]);
+      expect(step(2)).toEqual([2, all, text("three again")]);
+    });
+
+    it("leave a run waiting at the zone to wait for its answer", async () => {
+      const { flowRun, deps, replies } = await allRows();
+      const second = flowRun.run();
+      await vi.waitFor(() => expect(replies).toHaveLength(4));
+      replies[3]("one, second run");
+      await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+      const again = flowRun.generate("gen-4");
+      await vi.waitFor(() => expect(replies).toHaveLength(5));
+      replies[4]("three again");
+      await again;
+      lastView(deps)?.ask?.answer(true);
+      await vi.waitFor(() => expect(replies).toHaveLength(7));
+      replies[5]("two, second run");
+      replies[6]("three, second run");
+      await second;
+      const done = lastView(deps);
+      expect([done?.settled, done?.running, done?.ask]).toEqual([3, false, undefined]);
+    });
+
+    it("go back to the run before one that was cancelled", async () => {
+      const { flowRun, deps, lastRuns, replies, step } = await allRows();
+      const second = flowRun.run();
+      await vi.waitFor(() => expect(replies).toHaveLength(4));
+      replies[3]("one, second run");
+      await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+      lastRuns()[0]?.cancel();
+      await second;
+      const shown = lastView(deps);
+      expect([shown?.settled, shown?.running, shown?.ask]).toEqual([3, false, undefined]);
+      expect(step(0)).toEqual([0, all, text("one")]);
+    });
+  });
+
   it("asks above App mode's results when App mode shows, and goes on with the answer", async () => {
     rows();
     const { replies } = heldReplies();
@@ -1434,6 +1535,9 @@ describe("a Save Image's own Save", () => {
       expect(handed(deps)).toEqual([]);
       await press();
       expect(saved()).toEqual([["space:flows/shots/dawn.png", madeOf("dawn")]]);
+      view()?.step(1);
+      await press();
+      expect(saved().at(-1)).toEqual(["space:flows/shots/dusk.png", madeOf("dusk again")]);
     });
 
     it("goes by the row the label shows, once a first Generate ran them all", async () => {
@@ -1465,7 +1569,12 @@ describe("a Save Image's own Save", () => {
       vi.mocked(requestFlowGenerateImage).mockResolvedValue(take("a new frame"));
       await flowRun.generate("frame-10");
       await press();
-      expect(saved()).toEqual([["space:flows/shots/dawn.png", madeOf("a new frame")]]);
+      view()?.step(1);
+      await press();
+      expect(saved()).toEqual([
+        ["space:flows/shots/dawn.png", madeOf("a new frame")],
+        ["space:flows/shots/dusk.png", madeOf("a new frame")],
+      ]);
     });
   });
 });

@@ -79,6 +79,9 @@ describe("the portable Class library", () => {
     const ten = shot("Take 10", {});
     const other = { ...two, path: "lib:archive/project/shots/night/Take 2.md" };
     expect(classMembers(plan, [ten, two, { ...two }, other])).toEqual([two, ten]);
+    // As a folder lists its files: the extension counts only between equals.
+    const [plain, copy] = [shot("Take", {}), shot("Take_2", {}, "shots/night")];
+    expect(classMembers(plan, [copy, plain])).toEqual([plain, copy]);
     const library = prepareClass(emptyClass(), { folder: "lib:archive", scope: "lib:archive" });
     expect(classMembers(library, [two, other])).toEqual([other]);
   });

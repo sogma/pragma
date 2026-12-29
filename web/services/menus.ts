@@ -231,6 +231,9 @@ export interface MenuOpenOptions {
   // …or left of, its first row level with the anchor: a column's menu,
   // which under the anchor would cover the buttons below it.
   beside?: boolean;
+  // …or level with it beside this element, right of it first, for a menu whose
+  // rows preview on a picture there that it would cover under the anchor.
+  clearOf?: HTMLElement;
   ariaLabel?: string;
   // Shown when nothing resolves.
   empty?: string;

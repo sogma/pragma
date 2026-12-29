@@ -1,6 +1,6 @@
-// An adjustment node's card: its picture or its clip, drawn live, over the
-// settings a canvas shows for the same adjustment. It keeps what it was last
-// given, so a setting being dragged is drawn at once, before any refresh.
+// An adjustment node's card: the settings a canvas shows for the same
+// adjustment, over its picture or its clip, drawn live. It keeps what it was
+// last given, so a setting being dragged is drawn at once, before any refresh.
 import {
   ADJUST_KEY,
   ADJUSTMENT_NODES,
@@ -55,7 +55,7 @@ export function createAdjustmentCard(
   const wrap = el("div", "flow-adjustment");
   const shown = createCardMedia();
   const settings = el("div", "canvas-layer-settings-body adjustment nodrag");
-  wrap.append(shown.el, shown.problem, settings);
+  wrap.append(settings, shown.el, shown.problem);
 
   // Nothing while its LUT file is still to be read.
   function gives(): Media | undefined {
@@ -111,6 +111,9 @@ export function createAdjustmentCard(
       },
       get missing() {
         return files.missing();
+      },
+      get clearOf() {
+        return wrap.closest<HTMLElement>(".flow-node") ?? wrap;
       },
       written: (row) => row.path,
       preview: (lut) => attempt(lut === "" || isBuiltInLook(lut) ? changed({ lut }) : files.pointed(lut)),

@@ -16,7 +16,7 @@ import {
   planSave,
   prepareRun,
 } from "../../src/protocol/flowCompile.ts";
-import { type NodeExecutionContext, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
+import { type NodeExecutionContext, type PortValue, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, moveOnAfterRun } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runFailures, runPrepared } from "../../src/protocol/flowRuntime.ts";
@@ -141,8 +141,10 @@ interface RunState {
   // How many of this run's nodes are running, by node id.
   running: Map<string, number>;
   labels: Map<string, string>;
-  // The nodes it has reached, by their key in the claims.
+  // The nodes it has reached, by their key in the claims, and the zones it
+  // loops over, by their For Each's.
   claimed: string[];
+  looped: string[];
   controller: AbortController;
   cancelled: boolean;
   // Its spinner on the status bar, which stops when the run counts as over.
@@ -151,6 +153,22 @@ interface RunState {
   generating?: string;
   // Each zone it waits at for the user's go on the rest, by For Each id.
   asking: Map<string, (go: boolean) => void>;
+}
+
+// What a node's Generate made of a zone it didn't loop over: its nodes'
+// results for the item its For Each was given, or for every item where the
+// node sits outside the zone.
+interface Retake {
+  item: Record<string, PortValue> | undefined;
+  outputs: RunResult["outputs"];
+  reports: ReadonlyMap<string, string[]>;
+}
+
+// A run that looped over a zone, as the zone's label holds it.
+interface LabelRun {
+  id: number;
+  show(): void;
+  retaken(take: Retake): void;
 }
 
 // Every node `from` feeds, however far: what waits on a zone's End.
@@ -186,6 +204,10 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
   // run never replaces a newer run's result. By Flow, the newest run whose
   // outputs are remembered.
   const claims = new Map<string, number[]>();
+  // By Flow and For Each, the runs whose items the zone's label steps through,
+  // kept as the claims are. Apart from them: a Generate in the zone claims its
+  // nodes but runs one item, so the label stays the last loop's.
+  const labelRuns = new Map<string, LabelRun[]>();
   const newestRecorded = new Map<string, number>();
   const nodeKey = (flowPath: string, id: string) => `${flowPath}\n${id}`;
   // By Flow and node, the run a node's Generate started, while it goes, and
@@ -238,6 +260,10 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
 
   function release(run: RunState, keep: (id: number) => boolean): void {
     for (const key of run.claimed) claims.set(key, (claims.get(key) ?? []).filter(keep));
+    for (const key of run.looped) {
+      const left = (labelRuns.get(key) ?? []).filter(({ id }) => keep(id));
+      labelRuns.set(key, left);
+    }
   }
 
   // A job it has yet to hear of is cancelled as it hears of it.
@@ -480,6 +506,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       running: new Map(),
       labels: new Map(),
       claimed: [],
+      looped: [],
       controller: new AbortController(),
       cancelled: false,
       work: deps.fileWork.start("Running", flow.file.path),
@@ -585,10 +612,10 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         openToSide: beside?.openToSide ?? deps.openToSide,
         // On the zone's label, where its first item's results already show;
         // App mode keeps the graph out of sight, so it asks above its results.
-        // A run a newer one took the zone from stops as Stop would: the label
+        // A run a newer one took the label from stops as Stop would: the label
         // and App mode's results show the newer run, so it could ask nowhere.
         confirmRest: (ask) =>
-          !owns(ask.forEach)
+          !labels(ask.forEach)
             ? Promise.resolve(false)
             : deps.appMode.isActive()
               ? askInAppMode(ask)
@@ -648,12 +675,23 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       const held = new Set(target.nodes.map((node) => node.id));
       const beyond = (forEach: string) =>
         [...(analysis.zones.get(forEach)?.members ?? [])].filter((id) => !held.has(id) && !analysis.leftOut.has(id));
-      // Whether this run is the newest to hold a node of the Flow, shown or not:
-      // a label waits for the user to come back to its Flow.
+      // Whether this run is the newest to hold a node of the Flow, and a zone's
+      // label, shown or not: a label waits for the user to come back to its Flow.
       const owns = (id: string) => !state.cancelled && claims.get(nodeKey(state.flowPath, id))?.at(-1) === state.id;
+      const labels = (forEach: string) =>
+        !state.cancelled && labelRuns.get(nodeKey(state.flowPath, forEach))?.at(-1)?.id === state.id;
+      // What later Generates made of each zone, oldest first: one made again
+      // for the same item takes the older one's place.
+      const retakes = new Map<string, Retake[]>();
+      const retaken = (forEach: string, take: Retake) => {
+        const kept = (retakes.get(forEach) ?? []).filter(
+          (each) => each.item !== take.item || [...each.outputs.keys()].some((id) => !take.outputs.has(id)),
+        );
+        retakes.set(forEach, [...kept, take]);
+      };
       const showZones = (progress: RunResult | undefined) => {
         for (const [forEach, zone] of progress?.zones ?? []) {
-          if (!owns(forEach)) continue;
+          if (!labels(forEach)) continue;
           const ask = asking.get(forEach);
           deps.zones.show(state.flowPath, forEach, {
             total: zone.items.length,
@@ -666,19 +704,33 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           });
         }
       };
-      // The stepper: the zone's cards show the picked item's results, and stay
-      // on it while later items land.
+      // Whether another run is still in a node: its card shows that one's result
+      // once it is there.
+      const elsewhere = (id: string) => {
+        const last = claims.get(nodeKey(state.flowPath, id))?.at(-1);
+        return [...active].some((run) => run !== state && run.id === last);
+      };
+      // The stepper: the zone's cards show the picked item's results, with what
+      // a Generate has made of it since, and stay on it while later items land.
       const stepTo = (forEach: string, index: number) => {
         const item = latest?.zones?.get(forEach)?.items[index];
-        if (!latest || !item || !owns(forEach)) return;
+        if (!latest || !item || !labels(forEach)) return;
         pinned.set(forEach, index);
         const members = [...(zones.get(forEach)?.members ?? [])];
-        const outputs = itemOutputs(latest, forEach, index);
+        const given = item.outputs.get(forEach);
+        const since = (retakes.get(forEach) ?? []).filter((take) => take.item === undefined || take.item === given);
+        const made = new Map(since.flatMap((take) => [...take.outputs]));
+        const outputs = new Map([...itemOutputs(latest, forEach, index), ...made]);
         showsItem([...members, ...beyond(forEach)], outputs);
         if (showing(state.flowPath)) {
           const none = { needs: new Map(), fingerprints: new Map(), skipped: new Map() };
-          const said = reportsFor(forEach, index);
-          deps.cards.showRunResult({ outputs, errors: item.errors, ...none, reports: said }, members);
+          const errors = new Map([...item.errors].filter(([id]) => !made.has(id)));
+          const said = new Map([...reportsFor(forEach, index)].filter(([id]) => !made.has(id)));
+          for (const take of since) for (const [id, lines] of take.reports) said.set(id, lines);
+          deps.cards.showRunResult(
+            { outputs, errors, ...none, reports: said },
+            members.filter((id) => !elsewhere(id)),
+          );
           deps.cards.handOn(outputs, beyond(forEach));
         }
         showZones(latest);
@@ -689,22 +741,26 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         waiting(afterZone.get(forEach), undefined);
         const last = progress.zones?.get(forEach)?.items.findLastIndex((item) => item !== undefined) ?? -1;
         if (last !== -1) latestItem.set(forEach, last);
-        const members = [...(zones.get(forEach)?.members ?? [])];
-        if (pinned.has(forEach) || !owns(forEach)) return;
+        if (pinned.has(forEach) || !labels(forEach)) return;
+        // A Generate that reached some of its nodes since shows there.
+        const members = [...(zones.get(forEach)?.members ?? [])].filter(owns);
         const outputs = itemOutputs(progress, forEach, last);
         showsItem([...members, ...beyond(forEach)], outputs);
-        if (!newest(forEach)) return;
+        if (!showing(state.flowPath)) return;
         const said = last === -1 ? reports : reportsFor(forEach, last);
         deps.cards.showRunResult({ ...progress, reports: said }, members);
         deps.cards.handOn(outputs, beyond(forEach));
       };
-      // A Generate's take, handed to the cards of a zone it didn't loop over:
-      // those showing the item it ran on, or all of them where the node sits
-      // outside the zone and gives every item the same.
-      const handTake = (outputs: RunResult["outputs"]) => {
+      // A Generate's take, handed to a zone it didn't loop over: to the runs its
+      // label steps through, and to the cards showing the item it ran on, or
+      // all of them where the node sits outside the zone and gives every item
+      // the same.
+      const handTake = ({ outputs }: RunResult) => {
         for (const forEach of analysis.zones.keys()) {
           if (prepared.loops.has(forEach)) continue;
           const item = known.get(forEach);
+          const take = { item, outputs: new Map(outputs), reports: new Map(reports) };
+          for (const run of labelRuns.get(nodeKey(state.flowPath, forEach)) ?? []) run.retaken(take);
           const shows = (id: string) => shownItems.get(nodeKey(state.flowPath, id));
           const after = beyond(forEach).filter((id) => {
             const each = shows(id)?.get(forEach);
@@ -714,7 +770,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           if (first === undefined) continue;
           const now = new Map([...(shows(first) ?? []), ...outputs]);
           showsItem(after, now);
-          deps.cards.handOn(now, after);
+          if (showing(state.flowPath)) deps.cards.handOn(now, after);
         }
       };
       const askInDialog = confirmRestDialog(deps.dialog);
@@ -779,13 +835,19 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         claims.set(key, [...(claims.get(key) ?? []), state.id]);
         state.claimed.push(key);
       }
-      // Another run of this Flow waiting at a zone this run now holds stops
-      // there, as Stop would: its label and App mode's results show this run
-      // from here on, so its question could never be answered.
+      for (const forEach of prepared.loops.keys()) {
+        const key = nodeKey(state.flowPath, forEach);
+        const run = { id: state.id, show: () => showZones(latest), retaken: (take: Retake) => retaken(forEach, take) };
+        labelRuns.set(key, [...(labelRuns.get(key) ?? []), run]);
+        state.looped.push(key);
+      }
+      // Another run of this Flow waiting at a zone this run now loops over
+      // stops there, as Stop would: its label and App mode's results show this
+      // run from here on, so its question could never be answered.
       for (const other of active) {
         if (other === state || other.flowPath !== state.flowPath) continue;
         for (const [forEach, answer] of other.asking) {
-          if (!held.has(forEach)) continue;
+          if (!prepared.loops.has(forEach)) continue;
           answer(false);
           deps.zones.show(state.flowPath, forEach, undefined);
         }
@@ -834,8 +896,9 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           if (lands) {
             show({ ...given, reports: said }, [id]);
             deps.appMode.showResults(progress, [id]);
-            if (id === prepared.regenerating && progress.outputs.has(id)) handTake(progress.outputs);
           }
+          // Shown or not, as the zone's label is there when the user comes back.
+          if (id === prepared.regenerating && progress.outputs.has(id) && owns(id)) handTake(progress);
           // At once, not at the run's end, so the next Run gets the next value.
           if (deps.flow() === flow && progress.outputs.has(id)) moveOnAfter(id);
           // An AI node's fresh result lands with the sweep. Last, on the card as
@@ -877,11 +940,11 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       letGo(state);
       for (const id of state.running.keys()) glow(id);
       for (const ids of afterZone.values()) waiting(ids, undefined);
-      // A cancelled run's labels go back to rest where no run holds the zone.
-      for (const forEach of zones.keys()) {
-        if (state.cancelled && !claims.get(nodeKey(state.flowPath, forEach))?.length) {
-          deps.zones.show(state.flowPath, forEach, undefined);
-        }
+      // A cancelled run's labels go back to the run before it, or to rest.
+      for (const forEach of state.cancelled ? prepared.loops.keys() : []) {
+        const before = labelRuns.get(nodeKey(state.flowPath, forEach))?.at(-1);
+        if (before) before.show();
+        else deps.zones.show(state.flowPath, forEach, undefined);
       }
       report();
     }

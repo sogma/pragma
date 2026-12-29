@@ -998,8 +998,9 @@ describe("API contract — trash", () => {
   it("lists what Delete moved there, folders first, dot entries hidden", async () => {
     await writeFile(path.join(testServer.spaceRoot, "b-note.md"), "b");
     await writeFile(path.join(testServer.spaceRoot, "a-note.md"), "a");
+    await writeFile(path.join(testServer.spaceRoot, "a-note_2.md"), "a2");
     await mkdir(path.join(testServer.spaceRoot, "z-folder"));
-    for (const entry of ["b-note.md", "a-note.md", "z-folder"]) {
+    for (const entry of ["b-note.md", "a-note_2.md", "a-note.md", "z-folder"]) {
       expect((await post("/api/space/delete", { path: entry })).status).toBe(200);
     }
     await writeFile(path.join(trashDir, ".DS_Store"), "");
@@ -1007,11 +1008,13 @@ describe("API contract — trash", () => {
     expect(await listTrash()).toEqual([
       { name: "z-folder", type: "directory" },
       { name: "a-note.md", type: "file" },
+      { name: "a-note_2.md", type: "file" },
       { name: "b-note.md", type: "file" },
     ]);
   });
 
   it("deletes one entry for good, by its bare name", async () => {
+    expect((await post("/api/space/trash/delete", { name: "a-note_2.md" })).status).toBe(204);
     expect((await post("/api/space/trash/delete", { name: "a-note.md" })).status).toBe(204);
     expect(existsSync(path.join(trashDir, "a-note.md"))).toBe(false);
     expect((await listTrash()).map((entry) => entry.name)).toEqual(["z-folder", "b-note.md"]);

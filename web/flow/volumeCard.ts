@@ -1,5 +1,5 @@
-// A Volume node's card: its sound or its clip, heard as the node leaves it,
-// over the gain and the fades. As an adjustment's does, it keeps what it was
+// A Volume node's card: the gain and the fades, over its sound or its clip,
+// heard as the node leaves it. As an adjustment's does, it keeps what it was
 // last given, so a slider being dragged is heard at once.
 import type { Media } from "../../src/protocol/mediaValue.ts";
 import type { FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -35,7 +35,7 @@ export function createVolumeCard(node: FlowNodeInstance, deps: VolumeCardDeps): 
   const wrap = el("div", "flow-adjustment");
   const shown = createCardMedia();
   const panel = el("div", "canvas-layer-settings-body adjustment nodrag");
-  wrap.append(shown.el, shown.problem, panel);
+  wrap.append(panel, shown.el, shown.problem);
 
   function gives(): Media | undefined {
     const now = tried ?? settings;

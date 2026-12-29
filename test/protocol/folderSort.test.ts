@@ -25,6 +25,26 @@ describe("compareEntryNames", () => {
       "take 10.md",
     ]);
   });
+
+  it("compares a file's name without its extension first, and a folder's name whole", () => {
+    const sorted = (type: "file" | "directory", names: string[]) =>
+      names
+        .map((name) => ({ name, type }))
+        .sort(compareEntryNames)
+        .map((entry) => entry.name);
+    // Whole names would list `image.png` after every one of its copies.
+    expect(
+      sorted("file", ["images.png", "image_002.png", "image-3.png", "image.png", "image 2.png", "image_001.png"]),
+    ).toEqual(["image.png", "image 2.png", "image_001.png", "image_002.png", "image-3.png", "images.png"]);
+    // A document's whole ending is its extension, and it settles a tie.
+    expect(sorted("file", ["shots_2.table.html", "shots.table.html", "shots.md", "shots.canvas.html"])).toEqual([
+      "shots.canvas.html",
+      "shots.md",
+      "shots.table.html",
+      "shots_2.table.html",
+    ]);
+    expect(sorted("directory", ["v1.10", "v1.2", "v1"])).toEqual(["v1", "v1.2", "v1.10"]);
+  });
 });
 
 describe("parseSortChoice", () => {

@@ -103,6 +103,33 @@ describe("contextMenu", () => {
     expect([menu()?.style.left, menu()?.style.top]).toEqual(["4px", "152px"]);
   });
 
+  // The card holds the anchor and the picture the menu's rows draw on.
+  it("opens level with its anchor beside a card it keeps clear of, on the side with room", () => {
+    const { contextMenu } = setup();
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    const [card, anchor] = [document.createElement("div"), document.createElement("button")];
+    card.append(anchor);
+    document.body.append(card);
+    const placed = (left: number, width: number) => {
+      card.getBoundingClientRect = () => new DOMRect(left, 80, width, 300);
+      anchor.getBoundingClientRect = () => new DOMRect(left + 100, 120, 100, 28);
+      contextMenu.open({ menu: "tree", anchor, clearOf: card });
+      const { style, classList } = menu() as HTMLElement;
+      return [style.left, style.top, classList.contains("opens-left")];
+    };
+    expect(placed(300, 240)).toEqual(["544px", "120px", false]);
+    expect(placed(700, 240)).toEqual(["496px", "120px", true]);
+    // A row's flyout goes the way the menu went, away from the card.
+    const row = menu()?.querySelector<HTMLElement>(":scope > .has-submenu") as HTMLElement;
+    row.getBoundingClientRect = () => new DOMRect(500, 145, 190, 25);
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+    expect(row.classList.contains("opens-left")).toBe(true);
+    // Under the anchor where the card fills the window.
+    expect(placed(100, 800)).toEqual(["200px", "152px", false]);
+    vi.restoreAllMocks();
+  });
+
   // A right-click on media opens its ⋮'s menu at the pointer: the point
   // places it, and the anchor still stands for it.
   it("opens at a point given with an anchor, the anchor marked open", () => {

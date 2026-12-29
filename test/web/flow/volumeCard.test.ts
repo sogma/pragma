@@ -90,6 +90,8 @@ describe("a Volume card", () => {
       [...frame().children].filter((part) => !(part as HTMLElement).hidden).map((part) => part.classList[0]),
     ).toEqual(["audio-track", "video-player"]);
     expect(frame().querySelector(".video-player-more")).toBeNull();
+    // Under the gain and the fades.
+    expect(frame().previousElementSibling?.querySelectorAll(".slider-row")).toHaveLength(3);
     // A press there plays; elsewhere on the card it drags the node.
     expect(frame().classList.contains("nodrag")).toBe(true);
   });

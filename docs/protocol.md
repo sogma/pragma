@@ -201,7 +201,7 @@ A directory's children are listed in exactly one order, chosen by the directory 
 | Order | When | Rule |
 |---|---|---|
 | **Manual** | no `sort`, and a `_structure.json` | that file's order; entries it doesn't list follow in name order |
-| **Name** | `"by": "name"`, or no `sort` and no `_structure.json` | folders first, then by name in natural order, ignoring case |
+| **Name** | `"by": "name"`, or no `sort` and no `_structure.json` | folders first, then by name in natural order, ignoring case, extensions compared last |
 | **Created**, **Modified** | `"by": "created"`, `"by": "modified"` | folders first, then by when each entry was made or last changed |
 | **Size** | `"by": "size"` | folders first, then files by size in bytes; folders by name |
 | **Property** | `"by": "property"`, with `"property": "<key>"` | by that frontmatter key's value |
@@ -701,7 +701,7 @@ A writer leaves out the list layout and the ascending order. A view shows its ro
 
 - **A row leads with its title.** A card is composed as a [Table card](#table-views) is, with the row's title for its title: the first `media` field the view shows is its picture, the first `select` its badge, and every other field a line. A media row is its own picture.
 - **A sort compares values as [Folder order](#folder-order)'s property order does**, rows with no value after the rest in either direction and ties in name order.
-- **With no sort**, a Class reading one folder, the one its Folder rule names or its whole root, shows its rows in the order the host shows that folder, its subfolders' depth-first as a tree lists them. Rows from several folders are in name order: natural, ignoring case.
+- **With no sort**, a Class reading one folder, the one its Folder rule names or its whole root, shows its rows in the order the host shows that folder, its subfolders' depth-first as a tree does. Rows from several folders are in name order.
 - **Groups keep the view's order inside each**, and come in natural order of their values, a `select` field's options first in their own order. The rows with no value come last, and a list value groups as all its items together.
 
 #### Class row cards

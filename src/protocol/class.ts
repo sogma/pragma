@@ -2,7 +2,7 @@
 // view that shows them, so the two agree on which notes are its rows and how
 // a value reads.
 import { isNamed } from "./entryName.ts";
-import { compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
+import { compareFileNames, compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
 import { groupInOrder } from "./groupOrder.ts";
 import { metadataProperties } from "./metadata.ts";
 import { hasFixedType, type PropertyTypes } from "./propertyTypes.ts";
@@ -568,9 +568,9 @@ export function matchesRules(row: ClassRow, rules: readonly ClassRule[], place?:
   return prepareRules(rules, place)(row);
 }
 
-/** Name order across rows: natural, ignoring case, as folder order's is. */
+/** Name order across rows, as folder order's is across files. */
 export function compareRowNames(a: ClassRow, b: ClassRow): number {
-  return compareSortValues(a.name, b.name) || a.path.localeCompare(b.path);
+  return compareFileNames(a.name, b.name) || a.path.localeCompare(b.path);
 }
 
 /** A view's rows: the ones its filter keeps, sorted by its property as

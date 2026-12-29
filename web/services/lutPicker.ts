@@ -19,6 +19,9 @@ export interface LutChoice {
   readonly lut: string;
   /** Whether that look's file is gone. */
   readonly missing?: boolean;
+  /** What the menu opens beside, where the picture it draws on is right under
+   * the field. */
+  readonly clearOf?: HTMLElement;
   /** A row's look as the owner writes it, or undefined where it can't. */
   written(row: PresetRow): string | undefined;
   /** The menu is about to open. */
@@ -87,6 +90,7 @@ export function createLutPicker(contextMenu: PickerMenus, choice: LutChoice): Lu
       items: (query) => lutItems(choice, query),
       search: "Search LUTs",
       ariaLabel: "LUT",
+      clearOf: choice.clearOf,
     });
   });
   show();

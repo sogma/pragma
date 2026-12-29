@@ -19,6 +19,8 @@ export interface PickerMenu {
   search?: string;
   ariaLabel: string;
   align?: "start" | "end";
+  // What the menu opens beside, in place of under the button.
+  clearOf?: HTMLElement;
   // Added to the menu, for a picker's own sizes and rows.
   className?: string;
   // What the menu says with no rows at all.
@@ -41,6 +43,7 @@ export function openPickerMenu(
       menu.search === undefined ? undefined : { placeholder: menu.search, filter: (typed) => menu.items(typed), query },
     anchor: button,
     align: menu.align,
+    clearOf: menu.clearOf,
     ariaLabel: menu.ariaLabel,
     className: menu.className ? `picker-menu ${menu.className}` : "picker-menu",
     empty: menu.empty,

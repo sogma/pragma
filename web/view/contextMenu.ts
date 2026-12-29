@@ -693,6 +693,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   function place(element: HTMLElement, options: MenuOpenOptions): void {
     let left: number;
     let top: number;
+    // How far right a search's wider matches may grow it.
+    let edge = window.innerWidth - VIEWPORT_MARGIN;
     if (options.at === "top") {
       left = (window.innerWidth - element.offsetWidth) / 2;
       top = topPlace();
@@ -720,10 +722,24 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       left = options.align === "end" ? rect.right - element.offsetWidth : rect.left;
       // Under the anchor after all where there's no room on its left.
       const besideLeft = rect.left - VIEWPORT_MARGIN - element.offsetWidth;
-      if (options.beside && besideLeft >= VIEWPORT_MARGIN) {
+      const level = () => {
         const firstRow = element.querySelector<HTMLElement>("button, .context-menu-item");
+        return rect.top - (firstRow ? firstRow.getBoundingClientRect().top - element.getBoundingClientRect().top : 0);
+      };
+      if (options.beside && besideLeft >= VIEWPORT_MARGIN) {
         left = besideLeft;
-        top = rect.top - (firstRow ? firstRow.getBoundingClientRect().top - element.getBoundingClientRect().top : 0);
+        top = level();
+      }
+      // Under it too where what it keeps clear of has no room on either side.
+      const clear = options.clearOf?.getBoundingClientRect();
+      if (clear && clear.right + VIEWPORT_MARGIN + element.offsetWidth <= edge) {
+        left = clear.right + VIEWPORT_MARGIN;
+        top = level();
+      } else if (clear && clear.left - 2 * VIEWPORT_MARGIN >= element.offsetWidth) {
+        edge = clear.left - VIEWPORT_MARGIN;
+        left = edge - element.offsetWidth;
+        top = level();
+        element.classList.add("opens-left");
       }
     } else {
       left = options.at?.x ?? 0;
@@ -736,7 +752,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
     if (element.classList.contains("has-search")) {
-      keepSearchWidth(element, element.offsetWidth, window.innerWidth - left - VIEWPORT_MARGIN);
+      keepSearchWidth(element, element.offsetWidth, edge - left);
     }
   }
 
@@ -753,7 +769,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     const height = flyout.offsetHeight;
     const box = row.getBoundingClientRect();
     const room = { left: box.left - VIEWPORT_MARGIN, right: window.innerWidth - VIEWPORT_MARGIN - box.right };
-    const leftward = row.parentElement?.closest(".has-submenu")?.classList.contains("opens-left") ?? false;
+    const list = row.parentElement?.closest(".has-submenu, .context-menu.opens-left");
+    const leftward = list?.classList.contains("opens-left") ?? false;
     const fits = (left: boolean) => width <= (left ? room.left : room.right);
     const opensLeft = fits(leftward) ? leftward : fits(!leftward) ? !leftward : room.left > room.right;
     row.classList.toggle("opens-left", opensLeft);

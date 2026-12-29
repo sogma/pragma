@@ -538,12 +538,13 @@ export type NodeExecutor = (
   wired?: ReadonlySet<string>,
 ) => Promise<Record<string, PortValue>>;
 
-// A stored path's file name, without the `space:` or `lib:` its root is
-// written with: `space:notes.md` is a note named "notes".
-function fileNameOf(storedPath: string): string {
-  let within = storedPath;
+// An address's file name, without the `space:` or `lib:` its root is written
+// with: `space:notes.md` is a note named "notes". Only for a path the host
+// gave: one a Flow stores is link-encoded, and is named by what it resolves to.
+function fileNameOf(address: string): string {
+  let within = address;
   try {
-    within = parseRootedPath(storedPath).path;
+    within = parseRootedPath(address).path;
   } catch {
     // Named as stored: the read that follows is what refuses a bad path.
   }
@@ -1448,17 +1449,18 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
   };
 };
 
-// The four outputs a note read produces. Malformed YAML gives an empty
-// `properties` rather than failing the node: a graph that only reads `raw`
-// must not start failing over a block it never uses.
-function noteOutputs(notePath: string, content: string): Record<string, PortValue> {
+// The four outputs a note read produces, titled `name` where it has no title
+// of its own. Malformed YAML gives an empty `properties` rather than failing
+// the node: a graph that only reads `raw` must not start failing over a block
+// it never uses.
+function noteOutputs(name: string, content: string): Record<string, PortValue> {
   let properties: Record<string, unknown> = {};
   try {
     properties = parseFrontmatter(content).data;
   } catch {}
   const { title, body } = splitNoteTitle(content);
   return {
-    title: { type: "text", value: title ?? splitDocumentName(fileNameOf(notePath)).stem },
+    title: { type: "text", value: title ?? name },
     properties: { type: "object", value: properties },
     body: { type: "text", value: body },
     raw: { type: "text", value: content },
@@ -1485,7 +1487,7 @@ const loadNote: NodeExecutor = async (node, inputs, context) => {
   if (!granted) throw new Error(`Permission denied to read "${notePath}"`);
   const result = await context.access.read("flow", context.flowPath, notePath);
   if (result.kind !== "text") throw new Error(`"${notePath}" is no longer readable as text`);
-  return { ...noteOutputs(notePath, result.content), path: outputPath(context, notePath) };
+  return { ...noteOutputs(loadedName(context, notePath), result.content), path: outputPath(context, notePath) };
 };
 
 // loadNote's read, but the capability checked is the *folder*, not the
@@ -1501,16 +1503,22 @@ const loadFolderNote: NodeExecutor = async (node, _inputs, context) => {
   if (!granted) throw new Error(`Permission denied to read notes in "${folderPath}"`);
   const result = await context.access.read("flow", context.flowPath, notePath);
   if (result.kind !== "text") throw new Error(`"${notePath}" is no longer readable as text`);
-  return { ...noteOutputs(notePath, result.content), path: outputPath(context, notePath) };
+  return { ...noteOutputs(loadedName(context, notePath), result.content), path: outputPath(context, notePath) };
 };
 
-// Load Image's "name" and a Generate node's "file_name": the file's name
+// A loader's "name" and a Generate node's "file_name": the file's name
 // without its extension, a canvas's whole `.canvas.html`, so a text chain
 // built off it (e.g. feeding a prompt) doesn't carry a stray ".png" along.
 // Not a claim the file actually has an extension; a dot-less name passes
 // through unchanged.
 function stripExtension(filename: string): string {
   return splitDocumentName(filename).stem;
+}
+
+// Read from the resolved path, as the loader's `path` is: a Flow stores
+// "rain one.jpg" as `rain%20one.jpg`.
+function loadedName(context: NodeExecutionContext, declared: string): string {
+  return stripExtension(basenameOf(resolveDeclaredPath(dirnameOf(context.flowPath), declared).path));
 }
 
 // A tree drag persists `imagePath`, re-read on every Run. Its declaration
@@ -1540,7 +1548,7 @@ const loadImage: NodeExecutor = async (node, inputs, context) => {
     const result = await context.access.read("flow", context.flowPath, imagePath);
     if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
     image = imageRead(context, imagePath, result);
-    name = stripExtension(fileNameOf(imagePath));
+    name = loadedName(context, imagePath);
   } else {
     if (wired) throw new Error("Nothing reached its path input");
     if (!picked) throw new NeedsUserError(`No image picked for node "${node.id}"`);
@@ -1653,7 +1661,7 @@ const loadCanvas: NodeExecutor = async (node, inputs, context) => {
   const from = [...(result.from ?? []), ...broughtFrom(inputs)];
   const picture = inlineMedia(result.mediaType, result.data, { from });
   return {
-    ...(await imageOutputs(context, picture, stripExtension(fileNameOf(canvasPath)))),
+    ...(await imageOutputs(context, picture, loadedName(context, canvasPath))),
     path: readPath(context, canvasPath),
     properties: { type: "object", value: metadataProperties(result.metadata) },
   };
@@ -1743,7 +1751,7 @@ const loadVideo: NodeExecutor = async (node, inputs, context): Promise<Record<st
   const { width, height, duration, frameRate } = read;
   return {
     video: { type: "video", ...timedMedia(context, declared, read) },
-    name: { type: "text", value: stripExtension(fileNameOf(declared)) },
+    name: { type: "text", value: loadedName(context, declared) },
     ...numberOutputs({ width, height, duration, fps: frameRate }),
     ...(width !== null && height !== null
       ? { aspect_ratio: { type: "text", value: formatAspectRatio(width, height) } }
@@ -1758,7 +1766,7 @@ const loadAudio: NodeExecutor = async (node, inputs, context): Promise<Record<st
   const { declared, read } = loaded;
   return {
     audio: { type: "audio", ...timedMedia(context, declared, read) },
-    name: { type: "text", value: stripExtension(fileNameOf(declared)) },
+    name: { type: "text", value: loadedName(context, declared) },
     ...numberOutputs({ duration: read.duration }),
     path: outputPath(context, declared),
   };
@@ -1778,7 +1786,7 @@ const loadFolderImage: NodeExecutor = async (node, _inputs, context) => {
   if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
   const image = imageRead(context, imagePath, result);
   return {
-    ...(await imageOutputs(context, image, stripExtension(fileNameOf(imagePath)))),
+    ...(await imageOutputs(context, image, loadedName(context, imagePath))),
     path: outputPath(context, imagePath),
   };
 };
@@ -2506,7 +2514,7 @@ const currentDocument: NodeExecutor = async (node, _inputs, context) => {
   }
   const { content, selection } = document.read();
   return {
-    ...noteOutputs(document.path, content),
+    ...noteOutputs(stripExtension(fileNameOf(document.path)), content),
     path: { type: "text", value: formatRootPath(parseRootedPath(document.path)) },
     selection: { type: "text", value: selection },
     has_selection: { type: "boolean", value: selection !== "" },
