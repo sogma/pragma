@@ -32,6 +32,8 @@ export interface RowSelection<Row> {
   /** Ticks every row shown, or none once every one is. */
   toggleAll(): void;
   clear(): void;
+  /** Restore the same rows and the anchor of an in-progress Shift range. */
+  checkpoint(): () => void;
   /** Ticks exactly `rows`, a range starting afresh: for rows a fresh read
    * handed in place of the ones ticked. */
   replace(rows: readonly Row[]): void;
@@ -130,6 +132,10 @@ export function createRowSelection<Row>(options: RowSelectionOptions<Row>): RowS
     },
     clear() {
       if (ticked.size > 0) set([], undefined, []);
+    },
+    checkpoint() {
+      const saved = { ticked, anchor, base };
+      return () => set(saved.ticked, saved.anchor, saved.base);
     },
     replace(rows) {
       set(

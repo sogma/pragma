@@ -1184,6 +1184,15 @@ export interface CanvasImportResponse {
   size: { width: number; height: number };
 }
 
+// POST /api/canvas/merge stages a PNG of consecutive siblings starting at
+// `at`, top first. Only the save that uses its import token changes the canvas.
+export interface CanvasMergeLayersRequestBody {
+  path: string;
+  revision: string;
+  at: readonly number[];
+  count: number;
+}
+
 // POST /api/canvas/fill — the area of the canvas at `path` painted anew from a
 // prompt, for a layer above the one at `above`, or an empty canvas's first.
 // `area` is in the canvas's pixels and `revision` the saved text it lies on.

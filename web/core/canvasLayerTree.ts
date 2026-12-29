@@ -101,9 +101,14 @@ function changeList(
   return next;
 }
 
-export function replaceAt(layers: readonly CanvasLayer[], path: LayerPath, layer: CanvasLayer): CanvasLayer[] {
+export function replaceAt(
+  layers: readonly CanvasLayer[],
+  path: LayerPath,
+  layer: CanvasLayer,
+  count = 1,
+): CanvasLayer[] {
   return changeList(layers, path.slice(0, -1), (list) => {
-    list[path[path.length - 1]] = layer;
+    list.splice(path[path.length - 1], count, layer);
   });
 }
 

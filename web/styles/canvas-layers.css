@@ -30,6 +30,51 @@
   margin-inline-end: calc(var(--canvas-layer-row-end, 6px) - 2px);
 }
 
+.canvas-layers-merge {
+  height: 22px;
+  gap: 5px;
+  padding: 0 8px;
+  margin-inline-end: 4px;
+  border-radius: var(--control-radius);
+  font-size: var(--small-font-size);
+  white-space: nowrap;
+}
+
+.canvas-layers-merge:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.canvas-layers-merge-glyph {
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--icon-layers) center / contain no-repeat;
+}
+
+@container (width < 270px) {
+  .canvas-layers-merge-glyph {
+    display: none;
+  }
+}
+
+@container (width < 250px) {
+  .section-header:has(.canvas-layers-merge:not([hidden])) .section-glyph {
+    display: none;
+  }
+}
+
+@container (width < 235px) {
+  .canvas-layers-merge:not([hidden]) ~ .canvas-layers-add {
+    display: none;
+  }
+
+  .canvas-layers-merge {
+    padding-inline: 5px;
+    margin-inline-end: 0;
+  }
+}
+
 .canvas-layers-add,
 .canvas-layers-compare,
 .canvas-layers-tint {

@@ -1200,6 +1200,78 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("side");
 });
 
+test("merges a range from Layers in one undo step and merges a toggled selection from its menu", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/poster.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 32, 32));
+  await put(root, `${folder}/green.png`, await solid("#00ff00", 32, 32));
+  const layers: CanvasLayer[] = [
+    { name: "Tint", src: "green.png", x: 0, y: 0, opacity: 0.5 },
+    { name: "Left", src: "red.png", x: 16, y: 0, opacity: 1 },
+    { name: "Right", src: "red.png", x: 64, y: 0, opacity: 1 },
+    { kind: "solid", name: "Paper", color: "#0000ff", opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 96, height: 32, layers }, canvasPath));
+  const points = [8, 24, 40, 56, 80].map((x) => [x / 96, 0.5] as const);
+  const wanted: Rgb[] = [[0, 128, 128], HALF_GREEN_ON_RED, RED, BLUE, RED];
+  await page.addLocatorHandler(page.getByRole("button", { name: "Don't trust" }), (button) => button.click());
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, 4), wanted, "the original");
+  const rows = await canvasPanels(page);
+  const names = rows.locator(".canvas-layer-name");
+  const chosen = page.locator('.canvas-view .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const merge = page.getByRole("button", { name: "Merge layers", exact: true });
+  const text = fileText(root, canvasPath);
+  const before = await text();
+
+  await names.first().click();
+  await expect(merge).toBeHidden();
+  await names.nth(2).click({ modifiers: ["Shift"] });
+  await expect(chosen).toHaveText(["Tint", "Left", "Right"]);
+  await merge.click();
+  await expect(names).toHaveText(["Merged layer", "Paper"]);
+  await expect(chosen).toHaveText("Merged layer");
+  await expect(merge).toBeHidden();
+  await expect.poll(text).toContain("poster.canvas/");
+  const merged = await text();
+  // Paper must still show through the gap between the two red squares.
+  expect((await sharp(path.join(root, folder, importedSrc(merged))).stats()).isOpaque).toBe(false);
+  expectNear(await fromDisk(page, path.join(root, canvasPath), points), wanted, "the file from disk");
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(names).toHaveText(["Tint", "Left", "Right", "Paper"]);
+  await expect.poll(text).toBe(before);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toBe(merged);
+  await page.reload();
+  expectNear(await inEditor(page, canvasPath, points), wanted, "the reopened editor");
+
+  await canvasPanels(page);
+  await names.first().click();
+  await names.last().click({ modifiers: ["ControlOrMeta"] });
+  await names.first().click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Selected layers" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(chosen).toHaveText(["Merged layer", "Paper"]);
+  await names.first().click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Merge layers", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await expect.poll(text).not.toContain('data-name="Paper"');
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG after the second merge");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toBe(merged);
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG after undoing the second merge");
+});
+
 test("selects no layer from empty stage, deletes the one clicked with Delete, and takes that back with Undo and Redo", async ({
   page,
   request,

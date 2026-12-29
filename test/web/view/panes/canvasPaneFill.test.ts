@@ -98,6 +98,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
       const name = `${++imports}.png`;
       return { name, src: `poster.canvas/${name}`, size: { width: 512, height: 512 }, token: name };
     }),
+    mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async (path, html) => void files.set(path, html)),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
     noteRevision: vi.fn(),

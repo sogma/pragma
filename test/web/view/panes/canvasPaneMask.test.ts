@@ -101,6 +101,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
   const deps = {
     loadFile: vi.fn(async () => file),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
+    mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
     noteRevision: vi.fn(),

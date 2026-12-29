@@ -72,6 +72,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
   const deps = {
     loadFile: vi.fn(async () => file),
     importImage: vi.fn(),
+    mergeLayers: vi.fn(),
     writeImport: vi.fn(),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
     noteRevision: vi.fn(),

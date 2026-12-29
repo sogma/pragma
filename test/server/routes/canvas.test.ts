@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type {
   CanvasFileResponse,
   CanvasImagesResponse,
+  CanvasImportResponse,
+  CanvasMergeLayersRequestBody,
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
   FolderEntry,
@@ -16,7 +18,7 @@ import type {
   SpaceTreeNode,
   ThumbnailUsageResponse,
 } from "../../../src/protocol/api.ts";
-import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
+import { type CanvasLayer, newCanvasHtml, TEXT_DEFAULTS } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
@@ -279,6 +281,112 @@ describe("a live text layer's outlines", () => {
       expect((await request({ ...setting, ...change })).status).toBe(400);
     expect((await request({ ...setting, text: "a".repeat(65536) })).status).toBe(413);
     expect((await request({ ...setting, size: 4000, text: "W".repeat(64) })).status).toBe(422);
+  });
+});
+
+describe("merging canvas layers", () => {
+  const file = "poster.canvas.html";
+  const canvas = (...layers: CanvasLayer[]) => newCanvasHtml({ width: 4, height: 1, layers }, file);
+  const request = (content: string, change: Partial<CanvasMergeLayersRequestBody> = {}) =>
+    app.request("/api/canvas/merge", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: file, revision: revisionOf(content), at: [0], count: 2, ...change }),
+    });
+  const base = { name: "Paper", kind: "solid", opacity: 1, color: "#ffffff" } as const;
+  const image = { name: "Ink", src: "ink.png", opacity: 1, x: 0, y: 0 };
+
+  it("stages only the selected siblings over transparency and applies their parent's opacity once", async () => {
+    await put("ink.png", await solid("#0000ff", 2, 1));
+    const group = { kind: "group", name: "Art", isolation: "isolate", opacity: 0.5 } as const;
+    const outside = { ...image, src: "missing.png" };
+    const before = canvas({
+      ...group,
+      layers: [
+        outside,
+        { ...image, opacity: 0.5, adjustments: [{ filter: "solid-color" as const, color: "#ff0000" }] },
+        { ...image, x: 1 },
+        base,
+      ],
+    });
+    await put(file, before);
+    const response = await request(before, { at: [0, 1] });
+    expect(response.status).toBe(200);
+    const { src, size, token } = (await response.json()) as CanvasImportResponse;
+    expect(src).toMatch(/^poster\.canvas\/[a-f0-9]{32}\.png$/);
+    expect(size).toEqual({ width: 4, height: 1 });
+    expect(await readFile(path.join(space, file), "utf8")).toBe(before);
+    expect((await app.request(`/api/file/raw?path=${src}`)).status).toBe(404);
+    const content = canvas({ ...group, layers: [outside, { ...image, src }, base] });
+    const saved = await app.request(`/api/file?path=${file}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content, baseRevision: revisionOf(before), canvasImport: token }),
+    });
+    expect(saved.status).toBe(200);
+    const pixels = await sharp(path.join(space, src)).raw().toBuffer();
+    expect([...pixels]).toEqual([255, 0, 0, 128, 128, 0, 128, 255, 0, 0, 255, 255, 0, 0, 0, 0]);
+    expect(await topLeft(await pictureOf(file))).toEqual([255, 127, 127, 128]);
+  });
+
+  it("keeps a canvas-owned original in place if Undo cannot identify it", async () => {
+    const asset = "poster.canvas/ink.png";
+    const original = await solid("#0000ff");
+    await put(asset, original);
+    await put("poster.canvas/_manifest.json", JSON.stringify({ owner: file }));
+    const before = canvas({ ...image, src: asset }, base).replace(/ data-id="[^"]+"/, "");
+    await put(file, before);
+    const response = await request(before);
+    expect(response.status).toBe(200);
+    const { src, token } = (await response.json()) as CanvasImportResponse;
+    const saved = await app.request(`/api/file?path=${file}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        content: canvas({ ...image, src }),
+        baseRevision: revisionOf(before),
+        canvasImport: token,
+      }),
+    });
+    expect(saved.status).toBe(400);
+    expect(await saved.text()).toContain("restored");
+    expect(await readFile(path.join(space, file), "utf8")).toBe(before);
+    expect(await readFile(path.join(space, asset))).toEqual(original);
+  });
+
+  it("checks the path, saved revision and sibling range before rendering", async () => {
+    const content = canvas(base, base, { ...base, hidden: true }, { ...base, locked: true }, base);
+    await put(file, content);
+    await symlink(path.join(space, file), path.join(space, "link.canvas.html"));
+    for (const change of [{ path: "page.md" }, { count: 1 }, { at: [] }, { at: [-1] }, { at: [0.5] }])
+      expect((await request(content, change)).status).toBe(400);
+    expect((await request(content, { path: "link.canvas.html" })).status).toBe(403);
+    expect((await request(content, { revision: "stale" })).status).toBe(409);
+    for (const at of [[1], [3], [4], [0, 0]]) expect((await request(content, { at })).status).toBe(422);
+    expect(await readFile(path.join(space, file), "utf8")).toBe(content);
+    const readOnly = content.replace('data-kind="solid"', 'data-kind="solid" data-unknown="1"');
+    await put(file, readOnly);
+    expect((await request(readOnly)).status).toBe(422);
+  });
+
+  it("refuses to bake missing images, masks, fonts or LUTs into a merged image", async () => {
+    await put("broken.cube", "invalid");
+    const text = { ...TEXT_DEFAULTS, kind: "text", name: "Title", text: "Hi", x: 0, y: 0, opacity: 1 } as const;
+    const layers: CanvasLayer[] = [
+      image,
+      { ...base, mask: { src: "mask.png", x: 0, y: 0, width: 2, height: 2 } },
+      { ...text, font: "unknown.ttf" },
+      { ...text, fontFamily: "Missing family" },
+      { kind: "adjustment", name: "Look", filter: "lut", lut: "missing.cube", opacity: 1 },
+      { kind: "adjustment", name: "Look", filter: "lut", lut: "broken.cube", opacity: 1 },
+    ];
+    for (const layer of layers) {
+      const content = canvas(layer, base);
+      await put(file, content);
+      const response = await request(content);
+      expect(response.status).toBe(422);
+      expect(await response.text()).toContain("Missing or unreadable");
+    }
   });
 });
 

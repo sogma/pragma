@@ -24,6 +24,7 @@ import {
   layerStyle,
   layerWithId,
   mapLayerPaths,
+  mergeRange,
   type ParsedCanvas,
   parseCanvasFile,
   writeCanvas as patchCanvas,
@@ -388,6 +389,41 @@ const group = (layers: CanvasLayer[], fields: Partial<CanvasGroup> = {}): Canvas
   isolation: "pass-through",
   layers,
   ...fields,
+});
+
+describe("layers that can merge over transparency", () => {
+  const look: CanvasAdjustmentLayer = { kind: "adjustment", name: "Look", filter: "invert", amount: 1, opacity: 1 };
+
+  it("keeps the selected siblings in order and respects locks and visibility inside and outside a group", () => {
+    const layers = [group([BOTTLE, BEACH]), BOTTLE];
+    expect(mergeRange(layers, [0, 0], 2)).toEqual([BOTTLE, BEACH]);
+    expect(mergeRange([group([BOTTLE, BEACH], { locked: true })], [0, 0], 2)).toMatch(/unlock/i);
+    expect(mergeRange([group([{ ...BEACH, hidden: true }]), BOTTLE], [0], 2)).toMatch(/show/i);
+    expect(mergeRange([group([{ ...BEACH, locked: true }]), BOTTLE], [0], 2)).toMatch(/unlock/i);
+    expect(mergeRange([look, look], [0], 2)).toMatch(/picture/);
+  });
+
+  it("follows blends through pass-through groups up to the nearest isolated backdrop", () => {
+    const layers = [SHADE, BOTTLE];
+    expect(mergeRange([group(layers), BEACH], [0, 0], 2)).toMatch(/underneath/);
+    expect(mergeRange([group(layers, { isolation: "isolate" }), BEACH], [0, 0], 2)).toEqual(layers);
+    expect(mergeRange([group([look]), BOTTLE, BEACH], [0], 2)).toMatch(/underneath/);
+    expect(mergeRange([look, BOTTLE, BEACH], [0], 3)).toEqual([look, BOTTLE, BEACH]);
+    const paper = { kind: "solid", name: "Paper", color: "#ffffff", opacity: 1 } as const;
+    expect(mergeRange([look, paper, BEACH], [0], 2)).toEqual([look, paper]);
+    expect(mergeRange([look, { ...paper, opacity: 0.5 }, BEACH], [0], 2)).toMatch(/underneath/);
+  });
+
+  it("keeps off-canvas pixels available to a parent effect unless the group itself is merged", () => {
+    const blur: LayerBlur = { radius: 2, edges: "soft" };
+    const layers = [group([BOTTLE, BEACH], { blur }), BEACH];
+    expect(mergeRange(layers, [0, 0], 2)).toMatch(/whole group/);
+    expect(mergeRange(layers, [0], 2)).toEqual(layers);
+    expect(mergeRange([group([BOTTLE, BEACH], { blur: { ...blur, hidden: true } })], [0, 0], 2)).toEqual([
+      BOTTLE,
+      BEACH,
+    ]);
+  });
 });
 
 describe("groups and blend modes", () => {

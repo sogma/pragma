@@ -2,6 +2,7 @@
 // on the server and kept in the host's cache (canvasPicture.ts). A read of
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.
+import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -11,13 +12,14 @@ import type {
   CanvasFontsResponse,
   CanvasImagesResponse,
   CanvasLayersResponse,
+  CanvasMergeLayersRequestBody,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
   RecentCanvasesResponse,
 } from "../../protocol/api.ts";
 import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
-import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
+import { EFFECT_LIMITS, mergeRange, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { EXR_MEDIA_TYPE, isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
@@ -30,6 +32,7 @@ import {
   canvasTextOutlines,
   findCanvas,
   layerFiles,
+  pictureForMerge,
   pictureOfLayer,
   UndrawableCanvas,
 } from "../canvasPicture.ts";
@@ -38,15 +41,19 @@ import { revisionOf } from "../spaceFiles.ts";
 import { systemFonts } from "../systemFonts.ts";
 import { type RouteContext, sendTextError } from "./shared.ts";
 
+const canvasPathField = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((path) => !path.includes("\0"));
+const layerPath = z.array(z.number().int().nonnegative()).min(1).max(64);
+const savedRevision = z.string().min(1).max(256);
+
 // A live layer bypasses the saved canvas parser. Its colors go directly
 // into SVG attributes, and a preview must bound the work per request.
 const color = z.string().regex(/^#[\da-f]{6}$/i);
 const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
-  path: z
-    .string()
-    .min(1)
-    .max(4096)
-    .refine((path) => !path.includes("\0")),
+  path: canvasPathField,
   layer: z.object({
     text: z.string().max(4096),
     size: z.number().min(0.01).max(4000),
@@ -68,12 +75,19 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
   }),
 });
 
+const mergeRequest: z.ZodType<CanvasMergeLayersRequestBody> = z.object({
+  path: canvasPathField,
+  revision: savedRevision,
+  at: layerPath,
+  count: z.number().int().min(2),
+});
+
 const place = z.number().min(-1e6).max(1e6);
 const side = z.number().positive().max(1e6);
 const box = { x: place, y: place, width: side, height: side };
 const fillRequest: z.ZodType<CanvasFillRequestBody> = z.object({
   path: z.string().min(1).max(4096),
-  revision: z.string().min(1).max(256),
+  revision: savedRevision,
   area: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("rectangle"), ...box }),
     z.object({ kind: z.literal("ellipse"), ...box }),
@@ -96,7 +110,7 @@ const fillRequest: z.ZodType<CanvasFillRequestBody> = z.object({
         .min(1),
     }),
   ]),
-  above: z.array(z.number().int().nonnegative()).min(1).max(64),
+  above: layerPath,
   prompt: z.string().trim().min(1).max(20_000),
   model: z.string().max(512).optional(),
   references: z.array(z.string().min(1).max(4096)).max(16).optional(),
@@ -116,6 +130,31 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
       if (!path || !name || !baseRevision) return c.text("Expected a canvas, revision and image name", 400);
       const target = resolveRootedPath(spaceRoot, path, "write");
       return c.json(await stageCanvasImage(target, name, baseRevision, Buffer.from(await c.req.arrayBuffer())));
+    },
+  );
+  app.post(
+    "/api/canvas/merge",
+    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.text("Invalid canvas merge", 413) }),
+    async (c) => {
+      const request = mergeRequest.safeParse(await c.req.json().catch(() => undefined));
+      if (!request.success) return c.text("Invalid canvas merge", 400);
+      const { path, revision, at, count } = request.data;
+      const target = resolveRootedPath(spaceRoot, path, "write");
+      if (!isCanvasFile(target.filePath)) return c.text("Not a canvas", 400);
+      const found = await findCanvas(spaceRoot, formatWithinRoot(target, target.filePath), target.filePath);
+      if (!found || found.canvas.readOnly) return c.text("Open an editable canvas to merge layers.", 422);
+      if (revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed. Try again.", 409);
+      const layers = mergeRange(found.canvas.layers, at, count);
+      if (typeof layers === "string") return c.text(layers, 422);
+      try {
+        const data = await pictureForMerge(found, layers);
+        if (data.byteLength > MAX_IMPORT_BYTES) return c.text("The merged image exceeds 64 MiB.", 413);
+        const name = `${randomUUID().replaceAll("-", "")}.png`;
+        return c.json(await stageCanvasImage(target, name, revision, Buffer.from(data), "merge"));
+      } catch (error) {
+        if (error instanceof UndrawableCanvas) return c.text(error.message, 422);
+        throw error;
+      }
     },
   );
   // Holds a painted image until the save that names it in `canvasPixels`.

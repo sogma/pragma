@@ -29,6 +29,7 @@ import type {
   CanvasImportResponse,
   CanvasLayerRead,
   CanvasLayersResponse,
+  CanvasMergeLayersRequestBody,
   CanvasReplacement,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
@@ -1629,6 +1630,19 @@ export async function postCanvasImport(path: string, file: File, baseRevision: s
   const response = await spaceFetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
   return response.json() as Promise<CanvasImportResponse>;
+}
+
+export function postCanvasMerge(
+  path: string,
+  revision: string,
+  at: readonly number[],
+  count: number,
+): Promise<CanvasImportResponse> {
+  return request<CanvasImportResponse>("/api/canvas/merge", {
+    method: "POST",
+    body: { path, revision, at, count } satisfies CanvasMergeLayersRequestBody,
+    fallback: "Couldn't merge the selected layers",
+  });
 }
 
 // Holds a painted image on the host until the save that names it.

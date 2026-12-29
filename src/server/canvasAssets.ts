@@ -32,11 +32,14 @@ export const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 // The largest painted image, 40 megapixels, when nothing in it compresses.
 export const MAX_PAINTED_BYTES = 192 * 1024 * 1024;
 const STAGE_MS = 5 * 60 * 1000;
+const MAX_KEPT_BYTES = 2 * MAX_IMPORT_BYTES;
+const MAX_KEPT_IMAGES = 1024;
 interface Image {
   name: string;
   data: Buffer;
 }
 interface StagedImage extends Image {
+  source: "import" | "merge";
   filePath: string;
   revision: string;
   src: string;
@@ -58,14 +61,26 @@ const undo = new Map<string, Released>();
 // Every stroke releases the version before it. Kept with the rest, a few of
 // them would push out the photo the first stroke replaced.
 const undoPainted = new Map<string, Released>();
-function remember<T extends Image>(store: Map<string, T>, key: string, value: T, limit = 2 * MAX_IMPORT_BYTES) {
+function remember<T extends Image>(store: Map<string, T>, key: string, value: T, limit = MAX_KEPT_BYTES) {
   store.delete(key);
   store.set(key, value);
   let bytes = 0;
   let count = 0;
   for (const [id, item] of [...store].reverse()) {
     bytes += item.data.length;
-    if (bytes > limit || ++count > 1024) store.delete(id);
+    if (bytes > limit || ++count > MAX_KEPT_IMAGES) store.delete(id);
+  }
+}
+
+// A single merge can release several originals at once. Each Undo store
+// must be able to hold its whole share of the step, even without History.
+function checkMergeUndo(released: Released[]): void {
+  if (released.some((file) => !file.ids.length))
+    throw new WorkAreaError("invalid", "Can't merge layers whose original images can't be restored.");
+  for (const isPainted of [false, true]) {
+    const files = released.filter((file) => painted.has(file.name) === isPainted);
+    if (files.length > MAX_KEPT_IMAGES || files.reduce((sum, file) => sum + file.data.length, 0) > MAX_KEPT_BYTES)
+      throw new WorkAreaError("invalid", "Too many original images to keep for Undo. Merge fewer layers at a time.");
   }
 }
 
@@ -108,6 +123,7 @@ export async function stageCanvasImage(
   sent: string,
   revision: string,
   data: Buffer,
+  source: StagedImage["source"] = "import",
 ): Promise<CanvasImportResponse> {
   const { filePath } = target;
   const repaired = uploadedFileName(sent);
@@ -139,7 +155,7 @@ export async function stageCanvasImage(
     .catch(() => undefined);
   if (!size) throw new WorkAreaError("invalid", "This image could not be decoded.");
   const token = randomUUID();
-  remember(imports, token, { filePath, revision, name, data, src, expires: Date.now() + STAGE_MS });
+  remember(imports, token, { filePath, revision, name, data, src, source, expires: Date.now() + STAGE_MS });
   setTimeout(() => imports.delete(token), STAGE_MS).unref();
   return { name, src, token, size };
 }
@@ -339,8 +355,8 @@ export async function saveCanvas(
   }
   const next = parsed ? companionImages(filePath, parsed) : [];
   const wanted = new Set(next.map(({ name }) => entryNameKey(name)));
+  const staged = body.canvasImport === undefined ? undefined : imports.get(body.canvasImport);
   if (body.canvasImport !== undefined) {
-    const staged = imports.get(body.canvasImport);
     if (
       !staged ||
       staged.filePath !== filePath ||
@@ -407,6 +423,7 @@ export async function saveCanvas(
     }
   }
   if (add.length || released.length || (pair && parsed && !parsed.readOnly && !wanted.size)) {
+    if (staged?.source === "merge") checkMergeUndo(released);
     await releaseWarning(spaceRoot, target, body, dir, released, revision);
     for (const name of body.canvasPixels ?? []) painted.add(name);
     // A stroke's save keeps a version every few minutes, as typing does. One

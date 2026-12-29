@@ -1968,6 +1968,52 @@ export function isIsolated(
   );
 }
 
+/** Siblings to flatten over transparency, or why replacing them with one
+ * normal image would lose a layer or change how they blend. */
+export function mergeRange(
+  layers: readonly CanvasLayer[],
+  at: readonly number[],
+  count: number,
+): CanvasLayer[] | string {
+  const start = at.at(-1);
+  const invalid = "Select adjacent layers in the same group.";
+  if (start === undefined || start < 0 || count < 2) return invalid;
+  const locked = "Unlock the layers and their groups before merging.";
+  const hidden = "Show the layers and their groups before merging.";
+  let backdrop = false;
+  for (const index of at.slice(0, -1)) {
+    const group = layers[index];
+    if (group?.kind !== "group") return invalid;
+    if (group.locked) return locked;
+    if (group.hidden) return hidden;
+    if (groupReach(group) > 0) return "Select the whole group to preserve effects that read beyond the canvas.";
+    backdrop = !isIsolated(group) && (backdrop || layers.slice(index + 1).some((layer) => !layer.hidden));
+    layers = group.layers;
+  }
+  const range = layers.slice(start, start + count);
+  if (range.length !== count) return invalid;
+  const all = everyLayer(range);
+  if (all.some((layer) => layer.locked)) return locked;
+  if (all.some((layer) => layer.hidden)) return hidden;
+  if (!all.some((layer) => layer.kind !== "adjustment" && layer.kind !== "group"))
+    return "Include a layer with a picture to merge.";
+  if ((backdrop || layers.slice(start + count).some((layer) => !layer.hidden)) && needsBackdrop(range))
+    return "Include the layers underneath this blend or adjustment.";
+  return range;
+}
+
+// An opaque fill cuts off the backdrop. Only a pass-through group can
+// expose the adjustments and blends inside it to layers outside it.
+function needsBackdrop(layers: readonly CanvasLayer[]): boolean {
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i];
+    if (layer.kind === "adjustment" || (layer.blend ?? "normal") !== "normal") return true;
+    if (layer.kind === "group" && !isIsolated(layer) && needsBackdrop(layer.layers)) return true;
+    if (layer.kind === "solid" && layer.opacity === 1 && !shownMask(layer)) return false;
+  }
+  return false;
+}
+
 // A path's file name without its extension: a layer's name when it has none.
 function imageName(src: string): string {
   const file = src.split(/[/\\]/).at(-1) ?? src;
@@ -2150,17 +2196,19 @@ export function layerMasks(
         const around = reach + (takesEffects(layer) ? effectsRead({ ...layer, blur: undefined }) : 0);
         masks.set(layer, drawMask(mask, pictureOf(mask), area, around, at));
       }
-      if (layer.kind === "group") {
-        let inside = reach + effectsRead(layer);
-        for (const look of layer.adjustments ?? []) {
-          if (look.filter === "film" && !look.hidden) inside += filmReach(look.film);
-        }
-        walk(layer.layers, inside);
-      }
+      if (layer.kind === "group") walk(layer.layers, reach + groupReach(layer));
     }
   };
   walk(layers, 0);
   return masks;
+}
+
+function groupReach(group: CanvasGroup): number {
+  let reach = effectsRead(group);
+  for (const look of group.adjustments ?? []) {
+    if (look.filter === "film" && !look.hidden) reach += filmReach(look.film);
+  }
+  return reach;
 }
 
 // Where the element of a layer that draws in a mask's boxes starts, before

@@ -577,6 +577,12 @@ function layersBeneath(layers: readonly CanvasLayer[], [index, ...rest]: readonl
   return [{ kind: "group", name, hidden, opacity: 1, isolation, layers: inner }, ...layers.slice(index + 1)];
 }
 
+/** Composite siblings over transparency at canvas size. Their parent's
+ * settings will apply to the merged image, so leave them out here. */
+export function pictureForMerge(found: FoundCanvas, layers: CanvasLayer[]): Promise<Uint8Array> {
+  return flattenFound({ ...found, canvas: { ...found.canvas, layers } }, ON_SCREEN, "merge");
+}
+
 /** The layer at the path `at` as it shows with every other layer hidden, on
  * the whole canvas; undefined for a path the canvas doesn't have. Opacity and
  * blending are set aside, its groups' too: a faint layer's colors would read
@@ -617,7 +623,7 @@ async function drawPicture(
 
 // Cache font bytes and parsed lookup tables by resolved file for one draw.
 // Two different paths in a canvas can name the same file.
-async function flattenFound(found: FoundCanvas, asked: Asked, format?: DeepExport): Promise<Uint8Array> {
+async function flattenFound(found: FoundCanvas, asked: Asked, output?: DeepExport | "merge"): Promise<Uint8Array> {
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
   const masks = new Map(found.masks.flatMap(({ mask, image }) => (image ? [[mask, image] as const] : [])));
@@ -632,12 +638,23 @@ async function flattenFound(found: FoundCanvas, asked: Asked, format?: DeepExpor
   };
   const source = (image: FoundImage | undefined) =>
     image && { mediaType: image.mediaType, size: image.size, data: () => contentFiles.readBytes(image.filePath) };
+  // A merge replaces the layers. A missing file would leave a permanent
+  // gap where reconnecting its link could have restored the picture.
+  function required<T>(value: T | undefined, kind: string, name: string): T | undefined {
+    if (output === "merge" && !value) throw new UndrawableCanvas(`Missing or unreadable ${kind} “${name}”.`);
+    return value;
+  }
   const assets: CanvasAssets = {
-    image: async (layer) => source(images.get(layer)),
-    mask: async (mask) => source(masks.get(mask)),
-    fonts: (layer) => textFonts(texts.get(layer), bytes),
+    image: async (layer) => source(required(images.get(layer), "image", pictureSrc(layer))),
+    mask: async (mask) => source(required(masks.get(mask), "mask", mask.src)),
+    fonts(layer) {
+      const face = texts.get(layer);
+      if (layer.font) required(face?.font, "font", layer.font);
+      else if (layer.fontFamily) required(face?.installed, "font", layer.fontFamily);
+      return textFonts(face, bytes);
+    },
     async lut(path) {
-      const file = luts.get(path);
+      const file = required(luts.get(path), "LUT", path);
       if (!file) return undefined;
       const held =
         cubes.get(file.filePath) ??
@@ -649,15 +666,16 @@ async function flattenFound(found: FoundCanvas, asked: Asked, format?: DeepExpor
           () => undefined,
         );
       cubes.set(file.filePath, held);
-      return held;
+      return required(await held, "LUT", path);
     },
   };
   const processor = imageProcessor();
-  if (!format) return (await renderCanvas(found, assets, { flatten: (stack) => processor.flatten(stack, asked) })).data;
+  if (!output || output === "merge")
+    return (await renderCanvas(found, assets, { flatten: (stack) => processor.flatten(stack, asked) })).data;
   if (!processor.exportDeep) throw new UndrawableCanvas("This host can't export at that bit depth.");
   const stack = await compileCanvas(found, assets);
   try {
-    return await processor.exportDeep(stack, format, asked);
+    return await processor.exportDeep(stack, output, asked);
   } catch (error) {
     throw new UndrawableCanvas(error instanceof Error ? error.message : String(error));
   }

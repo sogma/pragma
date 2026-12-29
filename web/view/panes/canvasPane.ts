@@ -117,6 +117,7 @@ import {
   fetchFileRaw,
   getBacklinks,
   postCanvasImport,
+  postCanvasMerge,
   postUploadFile,
   rawFileUrl,
   stillFileUrl,
@@ -316,6 +317,7 @@ import {
   setPickerName,
   wireChoicePicker,
 } from "../../lib/picker.ts";
+import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import type { SelectionBrushSettings } from "../../lib/selectionBrushSettings.ts";
 import { createSliderRow } from "../../lib/sliderRow.ts";
@@ -699,6 +701,7 @@ export interface CanvasPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
   fetchImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse>;
   importImage: typeof postCanvasImport;
+  mergeLayers: typeof postCanvasMerge;
   writeImport: SaveQueue["writeImport"];
   noteRevision(path: string, revision: string): void;
   scheduleSave(path: string, content: string, written: () => void, source?: SaveSource): void;
@@ -1020,6 +1023,7 @@ export function canvasPane(
         loadFile: fetchFile,
         fetchImages: fetchCanvasImages,
         importImage: postCanvasImport,
+        mergeLayers: postCanvasMerge,
         writeImport: saveQueue.writeImport,
         pickImage: pickImage((path) => imageMediaTypeForPath(path) !== undefined),
         fill: {
@@ -1092,9 +1096,16 @@ interface SaveOptions {
   source?: SaveSource;
 }
 
+interface LayerSelection {
+  paths: readonly LayerPath[];
+  cursor: LayerPath;
+  restore(): void;
+}
+
 // What an Undo or Redo shows beside the text it restores.
 interface ShownEdit {
   selected: LayerPath | undefined;
+  multiple?: LayerSelection;
   onMask: boolean;
   origin: { x: number; y: number };
   area: SelectedArea | undefined;
@@ -1173,6 +1184,12 @@ export function createCanvasPane(
   let families: Promise<string[]> | undefined;
   let installed: Set<string> | undefined;
   let selected: LayerPath | undefined;
+  // A multi-selection leaves no single target for settings, handles or Delete.
+  let multiple: LayerSelection | undefined;
+  const pickedRows = createRowSelection<LayerPath>({
+    rows: () => layerNodes(layers, isFolded).map((node) => node.path),
+    key: pathKey,
+  });
   // The adjustment or effect selected in the list, which counts while its
   // layer is the one selected and still has it.
   let selectedPart: PlacedPart | undefined;
@@ -1222,6 +1239,7 @@ export function createCanvasPane(
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
   const shownNow = (): ShownEdit => ({
     selected,
+    multiple,
     onMask: currentMask() !== undefined,
     origin,
     area: area.selected(),
@@ -3263,7 +3281,7 @@ export function createCanvasPane(
     if ((event.target as Element).closest(".canvas-handle")) return;
     const at = layerAt(event);
     if (at) select(at);
-    else if (selected) select(undefined);
+    else if (selected || multiple) select(undefined);
   });
 
   // Groups have no position of their own. Move even hidden descendants
@@ -4788,6 +4806,13 @@ export function createCanvasPane(
       layers: read.layers,
       apply() {
         const due = !fit && loading.active() && (changed || unfitted === layers);
+        // A structural edit can leave a different layer at a selected path.
+        // The saved list gets fresh keys, so compare the ones from the edit.
+        if (
+          multiple &&
+          (selected || multiple.paths.some((at) => layerAtPath(next, at)?.key !== layerAtPath(layers, at)?.key))
+        )
+          multiple = undefined;
         parsed = read;
         layers = [...read.layers];
         unfitted = due && isInfinite() ? layers : undefined;
@@ -4881,6 +4906,11 @@ export function createCanvasPane(
     }
     area.set(shown.area);
     selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
+    multiple = shown.multiple;
+    if (multiple) {
+      for (const at of multiple.paths) openGroupsTo(at);
+      multiple.restore();
+    }
     maskPicked = shown.onMask ? selected : undefined;
     openGroupsTo(selected);
     pickKind(picked);
@@ -5097,8 +5127,14 @@ export function createCanvasPane(
     const layer = at && layerAtPath(layers, at);
     if (layer && part) setFxFolded(layer, false);
     selected = at;
+    multiple = undefined;
     selectedPart = at && part ? { at, part } : undefined;
     maskPicked = onMask ? at : undefined;
+    showPickedLayers();
+  }
+
+  function showPickedLayers(): void {
+    const layer = selectedLayer();
     readyBasis();
     if (layer && !drawnSelection(layer)) drawStage();
     drawList();
@@ -5109,6 +5145,29 @@ export function createCanvasPane(
     // The Gradient tool's says whether it redraws the selected layer's.
     drawReadout();
     fill.update();
+  }
+
+  function pickRow(at: LayerPath, event: MouseEvent | KeyboardEvent): void {
+    const toggle = event.ctrlKey || event.metaKey;
+    if (!event.shiftKey && !toggle) {
+      pick(at);
+      return;
+    }
+    if (!multiple) {
+      if (selected) pickedRows.pick(selected);
+      else pickedRows.clear();
+    }
+    pickedRows.pick(at, { range: event.shiftKey, toggle });
+    const paths = pickedRows.selected();
+    if (paths.length < 2) {
+      select(paths[0]);
+      return;
+    }
+    pen.reset();
+    selected = maskPicked = undefined;
+    selectedPart = undefined;
+    multiple = { paths, cursor: at, restore: pickedRows.checkpoint() };
+    showPickedLayers();
   }
 
   // Selects a row and scrolls the Controls tab to what it sets: a layer's own
@@ -5341,8 +5400,8 @@ export function createCanvasPane(
   // else why nothing was: a save still owed, a canvas edited meanwhile, or one
   // that can't take a change at all.
   async function importLayer(
-    file: File,
-    added: (staged: CanvasImportResponse) => { layer: CanvasImageLayer; layers: CanvasLayer[] },
+    stage: (path: string, revision: string) => Promise<CanvasImportResponse>,
+    added: (staged: CanvasImportResponse) => { layer: CanvasImageLayer; layers: CanvasLayer[] } | undefined,
     landed: (apply: () => void) => void,
   ): Promise<readonly CanvasLayer[] | "unsaved" | "changed" | "closed"> {
     const opened = path;
@@ -5353,10 +5412,12 @@ export function createCanvasPane(
     if (load !== loads || !canEdit()) return "closed";
     const revision = deps.settledRevision(opened);
     if (!saved || revision === undefined || original !== parsed) return "unsaved";
-    const staged = await deps.importImage(opened, file, revision);
+    const staged = await stage(opened, revision);
     if (load !== loads || !canEdit()) return "closed";
     if (original !== parsed || dropDrawn || dragging || editing) return "changed";
-    const { layer: imported, layers: next } = added(staged);
+    const addition = added(staged);
+    if (!addition) return "changed";
+    const { layer: imported, layers: next } = addition;
     const change = prepareChange(next, canvasSize(), { imported });
     if (!change) return "closed";
     writingImport = load;
@@ -5383,7 +5444,7 @@ export function createCanvasPane(
       const at = to && layers === among ? to : above();
       try {
         const done = await importLayer(
-          file,
+          (path, revision) => deps.importImage(path, file, revision),
           ({ src, size }) => {
             const layer = newImage(uploadedFileName(file.name), src, size);
             return { layer, layers: insertAt(layers, at, layer) };
@@ -5516,7 +5577,7 @@ export function createCanvasPane(
     if (path !== opened) return undefined;
     let at: LayerPath = [0];
     const written = await importLayer(
-      picture,
+      (path, revision) => deps.importImage(path, picture, revision),
       ({ src }) => {
         const layer: CanvasImageLayer = { name: freeName(name), src, ...place, opacity: 1 };
         if (shows) {
@@ -5743,11 +5804,18 @@ export function createCanvasPane(
     drawSelection();
     if (!comparing) dropOriginal();
   });
-  layersActions.append(compareButton, tintButton, addButton);
+  const mergeLabel = "Merge layers";
+  const mergeButton = el("button", "canvas-layers-merge toolbar-action primary-fill");
+  mergeButton.type = "button";
+  mergeButton.hidden = true;
+  mergeButton.append(el("span", "canvas-layers-merge-glyph"), mergeLabel);
+  mergeButton.addEventListener("click", () => void mergeSelected());
+  layersActions.append(mergeButton, compareButton, tintButton, addButton);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "Layers");
+  list.setAttribute("aria-multiselectable", "true");
   list.tabIndex = 0;
   const dropLine = el("div", "canvas-layer-drop");
   dropLine.hidden = true;
@@ -5761,6 +5829,76 @@ export function createCanvasPane(
   // happen in one of its rows.
   function showList(): void {
     for (const listener of listWanted) listener();
+  }
+
+  let merging: number | undefined;
+
+  function mergeProblem(): string | undefined {
+    if (!multiple || !format || !canEdit()) return "Select layers on an editable canvas.";
+    if (merging === loads) return "Merging layers…";
+    const { paths } = multiple;
+    const first = paths[0];
+    const parent = first.slice(0, -1);
+    const start = first[parent.length];
+    if (paths.some((at, i) => at.length !== first.length || !isWithin(at, parent) || at[parent.length] !== start + i))
+      return "Select adjacent layers in the same group.";
+    const range = format.mergeRange(layers, first, paths.length);
+    if (typeof range === "string") return range;
+    for (const layer of format.everyLayer(range)) {
+      if (layer.kind === "object" && troubleOf(layer)) return `Update the picture of “${layer.name}” before merging.`;
+    }
+    return undefined;
+  }
+
+  function showMerge(): void {
+    mergeButton.hidden = !multiple || !canEdit();
+    if (!multiple || mergeButton.hidden) return;
+    const problem = mergeProblem();
+    mergeButton.disabled = !!problem;
+    mergeButton.dataset.tooltip = problem ?? `Merge ${multiple.paths.length} layers into one image`;
+  }
+
+  async function mergeSelected(): Promise<void> {
+    if (!path || !multiple || mergeProblem()) return;
+    const selection = multiple;
+    const at = selection.paths[0];
+    const count = selection.paths.length;
+    const load = loads;
+    merging = load;
+    list.focus({ preventScroll: true });
+    showMerge();
+    const work = group.fileWork.start("Drawing", path);
+    try {
+      if (!(await objects.settled()) || load !== loads || multiple !== selection) return;
+      const done = await importLayer(
+        (path, revision) => deps.mergeLayers(path, revision, at, count),
+        ({ src, size }) => {
+          if (multiple !== selection) return undefined;
+          const layer = newImage(freeName("Merged layer"), src, size);
+          return { layer, layers: replaceAt(layers, at, layer, count) };
+        },
+        (apply) => {
+          history.begin();
+          multiple = undefined;
+          selected = at;
+          apply();
+          revealRow();
+        },
+      );
+      if (load !== loads) return;
+      if (done === "unsaved") group.announce("Save the canvas before merging layers.");
+      else if (done === "changed") group.announce("The canvas or selection changed. Merge the layers again.");
+    } catch (error) {
+      if (load === loads)
+        group.announce(error instanceof Error ? error.message : "Couldn't merge the selected layers.");
+    } finally {
+      work.end();
+      if (merging === load) merging = undefined;
+      if (load === loads) {
+        showMerge();
+        if (multiple) drawReadout();
+      }
+    }
   }
 
   // ---- The Controls tab ----
@@ -6391,7 +6529,8 @@ export function createCanvasPane(
   // Folding a group with the selection inside selects the group.
   function fold(at: LayerPath, group: CanvasGroup, folded: boolean): void {
     setFolded(group, folded);
-    if (folded && selected && selected.length > at.length && isWithin(selected, at)) select(at);
+    const inside = (path: LayerPath) => path.length > at.length && isWithin(path, at);
+    if (folded && ((selected && inside(selected)) || multiple?.paths.some(inside))) select(at);
     else drawList();
   }
 
@@ -6578,7 +6717,8 @@ export function createCanvasPane(
         const row = el("div", "canvas-layer-row");
         row.setAttribute("role", "treeitem");
         row.setAttribute("aria-level", String(depth + 1));
-        row.setAttribute("aria-selected", String(samePath(at, selected) && !currentPart()));
+        const chosen = multiple ? pickedRows.has(at) : samePath(at, selected) && !currentPart();
+        row.setAttribute("aria-selected", String(chosen));
         row.dataset.path = pathKey(at);
         row.style.setProperty("--indent", `${depth * INDENT}px`);
         row.classList.toggle("concealed", layer.hidden === true);
@@ -6596,7 +6736,7 @@ export function createCanvasPane(
         // its own between the icons on either side.
         const detail = detailOf(layer);
         const thumb = thumbOf(layer);
-        const layerPicked = samePath(at, selected) && !currentPart() && !currentMask();
+        const layerPicked = chosen && !currentMask();
         thumb.classList.toggle("picked", layer.mask !== undefined && layerPicked);
         const parts = [
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
@@ -6630,7 +6770,9 @@ export function createCanvasPane(
       }),
     );
     holdMasks("thumbs", thumbMasks);
-    tintButton.hidden = !layerNodes(layers).some(({ layer }) => layer.mask);
+    showMerge();
+    compareButton.hidden = !!multiple;
+    tintButton.hidden = !!multiple || !layerNodes(layers).some(({ layer }) => layer.mask);
     controlsPart.toggleAttribute("data-empty", !parsed);
     noLayers.hidden = layers.length > 0;
     addButton.disabled = !canEdit();
@@ -6689,7 +6831,7 @@ export function createCanvasPane(
       row.classList.remove("dragging");
       dropLine.hidden = true;
       if (!drop || stale()) return;
-      if (!dragging) pick(from);
+      if (!dragging) pickRow(from, event);
       else if (to) moveTo(from, to);
     };
     const up = () => end(true);
@@ -6777,13 +6919,35 @@ export function createCanvasPane(
     const at = rowPath(row);
     const point = { x: event.clientX, y: event.clientY };
     if (target.closest(".canvas-layer-mask")) return openMaskMenu(at, point);
-    if (!samePath(at, selected)) select(at);
+    const picked = multiple && pickedRows.has(at);
+    if (!picked && !samePath(at, selected)) select(at);
     const layer = layerAtPath(layers, at);
-    if (!isImage(layer)) return openLayerMenu(at, point);
-    const file = target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
-    if (file === undefined) openLayerMenu(at, point, false);
-    else openChipMenu(deps.contextMenu, point, { file });
+    const file = isImage(layer) && target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
+    if (file !== undefined) return openChipMenu(deps.contextMenu, point, { file });
+    if (picked) return openSelectionMenu(point);
+    openLayerMenu(at, point, !isImage(layer));
   });
+
+  function openSelectionMenu(point: { x: number; y: number }): void {
+    const held = multiple;
+    deps.contextMenu.open({
+      at: point,
+      ariaLabel: "Selected layers",
+      picker: true,
+      items: [
+        {
+          label: mergeLabel,
+          glyph: "var(--icon-layers)",
+          tooltip: mergeProblem(),
+          disabled: () => held !== multiple || !!mergeProblem(),
+          run: () => {
+            if (held === multiple) void mergeSelected();
+          },
+        },
+        { label: "Clear selection", glyph: "var(--icon-x)", run: () => select(undefined) },
+      ],
+    });
+  }
 
   // The layer's own rows where the canvas can change, and the file chips'
   // rows for the file it links where the space holds it, read-only or not.
@@ -6940,6 +7104,20 @@ export function createCanvasPane(
   // adjustment or effect to its layer, Right opens a group or steps into it.
   list.addEventListener("keydown", (event) => {
     const layer = selectedLayer();
+    if (multiple && event.key === "Escape") {
+      event.preventDefault();
+      select(undefined);
+      return;
+    }
+    if (multiple && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
+      event.preventDefault();
+      const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (row) {
+        const { left, bottom } = row.getBoundingClientRect();
+        openSelectionMenu({ x: left, y: bottom });
+      }
+      return;
+    }
     if (event.key === "ArrowLeft" && selected && currentPart()) {
       event.preventDefault();
       pick(selected);
@@ -6959,15 +7137,18 @@ export function createCanvasPane(
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = shownRows();
+    const rows = shownRows().filter((row) => !event.shiftKey || !row.part);
     if (rows.length === 0) return;
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const part = partKey(currentPart());
-    const current = rows.findIndex((row) => samePath(row.node.path, selected) && partKey(row.part) === part);
+    const part = partKey(event.shiftKey ? undefined : currentPart());
+    const current = rows.findIndex(
+      (row) => samePath(row.node.path, multiple?.cursor ?? selected) && partKey(row.part) === part,
+    );
     const next = current === -1 ? (step > 0 ? 0 : rows.length - 1) : current + step;
     const row = rows[Math.max(0, Math.min(rows.length - 1, next))];
-    pick(row.node.path, row.part);
+    if (event.shiftKey) pickRow(row.node.path, event);
+    else pick(row.node.path, row.part);
   });
 
   // ---- The selected layer's settings ----
@@ -8830,6 +9011,7 @@ export function createCanvasPane(
   function showCanvasSettings(focus = true): void {
     if (!parsed) return;
     selected = undefined;
+    multiple = undefined;
     sections.settings = true;
     applySections();
     group.showControls();
@@ -9071,6 +9253,10 @@ export function createCanvasPane(
       return;
     }
     const { width, height } = canvasSize();
+    if (multiple) {
+      group.reportReadout(mergeProblem() ?? `${multiple.paths.length} layers selected`);
+      return;
+    }
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
     const altName = currentPlatform() === "mac" ? "Option" : "Alt";
     const next = wand.reading() ? "Reading the layer…" : area.hint(altName);
@@ -9356,6 +9542,7 @@ export function createCanvasPane(
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];
+    multiple = undefined;
     if (!opened) carryMarks(was, layers);
     renaming = undefined;
     if (opened) {
@@ -9457,6 +9644,7 @@ export function createCanvasPane(
 
   // Selects `layer` where it lies now, drawing nothing.
   function selectLayer(layer: CanvasLayer | undefined): void {
+    multiple = undefined;
     const at = layer && layerNodes(layers).find((node) => node.layer === layer)?.path;
     selectedPart = selectedPart && at && samePath(selectedPart.at, selected) ? { ...selectedPart, at } : undefined;
     maskPicked = maskPicked && samePath(maskPicked, selected) ? at : undefined;
@@ -9598,6 +9786,7 @@ export function createCanvasPane(
       luts = {};
       models = {};
       selected = maskPicked = undefined;
+      multiple = undefined;
       renaming = undefined;
       dropOriginal();
       dropLiveMask();
