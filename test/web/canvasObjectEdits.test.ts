@@ -258,9 +258,9 @@ describe("a change to several objects", () => {
     const { edits, light, objects, models, drawings, now } = setup(...three());
     delete models["lamp.glb"];
     const opens = drawings.open.getMockImplementation();
-    drawings.open.mockImplementation(async (which) => {
+    drawings.open.mockImplementation(async (which, light) => {
       if (which.path.includes("vase")) throw new UnreadableModel("“vase.glb” isn't a 3D file.");
-      await opens?.(which);
+      await opens?.(which, light);
     });
     const [, lamp, vase] = objects();
     expect(await edits.land(light(SUNSET))).toBe(true);
@@ -460,7 +460,7 @@ describe("the live drawing", () => {
   it("reuses the same pixels and their mark only for the same view, light, scale, side and model", async () => {
     const chair = object("chair");
     const { edits, drawings, models } = setup(chair);
-    await drawings.open(model("chair"));
+    await drawings.open(model("chair"), DEFAULT_LIGHT);
     const tried = turned(chair);
     const live = (layer = tried, light = DEFAULT_LIGHT, scale = 1, side = "stage") =>
       edits.live(layer, light, side, scale)?.canvas;
@@ -482,7 +482,7 @@ describe("the live drawing", () => {
   it("redraws after a failed attempt, a lost context or another canvas opening", async () => {
     const chair = object("chair");
     const { edits, drawings } = setup(chair);
-    await drawings.open(model("chair"));
+    await drawings.open(model("chair"), DEFAULT_LIGHT);
     const live = (scale = 1) => edits.live(turned(chair), DEFAULT_LIGHT, "stage", scale)?.canvas;
     const first = live();
     if (!first) throw new Error("No live drawing");
@@ -504,7 +504,7 @@ describe("the live drawing", () => {
   it("keeps a menu preview through the click that chooses it and releases it on dismissal", async () => {
     const chair = object("chair");
     const { edits, drawings } = setup(chair);
-    await drawings.open(model("chair"));
+    await drawings.open(model("chair"), DEFAULT_LIGHT);
     const live = (layer: CanvasObjectLayer) => edits.live(layer, DEFAULT_LIGHT, "stage", 1);
     const preview = live(turned(chair));
     expect(live(chair)).toBeUndefined();

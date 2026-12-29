@@ -6,7 +6,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type SnapshotBox, snapshotBox, snapshotPixels } from "../../src/protocol/canvasExtrusion.ts";
 import type { GroundShadow, ObjectLight, ObjectView } from "../../src/protocol/canvasObject.ts";
-import { LIGHT_SETUPS, type LightSetup } from "./lightSetups.ts";
+import { createLightMaps } from "./lightMaps.ts";
+import { LIGHT_SETUPS } from "./lightSetups.ts";
 import { checkModel, MAX_TEXTURE_PIXELS, UnreadableModel } from "./modelFile.ts";
 import { createSolid, createSolidBody, type Solid, type SolidForm, type SolidShape } from "./solidBody.ts";
 
@@ -44,6 +45,9 @@ export interface ObjectRegion {
 }
 
 export interface ObjectStage {
+  /** Load the setup alongside its model, before the first synchronous frame. */
+  prepareLight(light: ObjectLight): Promise<void>;
+  lightReady(light: ObjectLight): boolean;
   /** Rejects with a sentence that names the file when it can't be opened. */
   load(bytes: ArrayBuffer, name: string): Promise<ObjectModel>;
   /** Draws into `target`, `side` pixels a side, in this frame. */
@@ -99,27 +103,6 @@ const OBJECTS = 1;
 // How many upright strips a model's outline is kept in: enough that the ground
 // it finds is off by less than the gap left under the object.
 const STRIPS = 2048;
-// The most rooms held at once: a drag through colors makes one for each.
-const ROOMS = 8;
-
-// With a color of its own the whole room has it, each part as bright as the
-// setup has it.
-function roomOf({ room, boxes }: LightSetup, own?: string): THREE.Scene {
-  const colorOf = (color: string, power: number) => {
-    const lit = new THREE.Color(color).multiplyScalar(power);
-    return own ? new THREE.Color(own).multiplyScalar(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b) : lit;
-  };
-  const scene = new THREE.Scene();
-  const walls = new THREE.MeshBasicMaterial({ color: colorOf(room, 1), side: THREE.BackSide });
-  scene.add(new THREE.Mesh(new THREE.BoxGeometry(14, 14, 14), walls));
-  for (const [color, power, at, size] of boxes) {
-    const lit = new THREE.MeshBasicMaterial({ color: colorOf(color, power) });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(...size), lit);
-    box.position.set(...at);
-    scene.add(box);
-  }
-  return scene;
-}
 
 interface Placed extends ObjectModel {
   /** Holds the model, its middle at the origin and its reach 1. */
@@ -257,8 +240,7 @@ export function createObjectStage({
   });
   const tile = Math.min(tileSide, renderer.capabilities.maxTextureSize);
 
-  const environments = new THREE.PMREMGenerator(renderer);
-  const rooms = new Map<string, THREE.WebGLRenderTarget>();
+  const lights = createLightMaps(renderer);
   const scene = new THREE.Scene();
   const key = new THREE.DirectionalLight();
   key.castShadow = true;
@@ -297,32 +279,12 @@ export function createObjectStage({
   scene.add(ground);
   const camera = new THREE.PerspectiveCamera();
 
-  // The one asked for last is the last in the map, so the first is the one
-  // longest unused.
-  function environmentOf({ setup, fillColor }: ObjectLight): THREE.Texture {
-    const name = `${setup} ${fillColor}`;
-    let made = rooms.get(name);
-    if (!made) {
-      const room = roomOf(LIGHT_SETUPS[setup], fillColor);
-      made = environments.fromScene(room, 0.03);
-      disposeOf(room);
-    }
-    rooms.delete(name);
-    rooms.set(name, made);
-    if (rooms.size > ROOMS) {
-      const [[oldest, unused]] = rooms;
-      unused.dispose();
-      rooms.delete(oldest);
-    }
-    return made.texture;
-  }
-
   const rollOf = ({ roll = 0 }: ObjectView) => roll * DEGREES;
 
   // The light is set as seen on the canvas, so it holds still while the
   // object, its camera or its layer turns.
   function light({ light, view, rotation = 0 }: ObjectLook): void {
-    scene.environment = environmentOf(light);
+    scene.environment = lights.environmentOf(light);
     scene.environmentIntensity = light.fill / 100;
     key.color.set(light.keyColor ?? LIGHT_SETUPS[light.setup].key);
     key.intensity = (light.key / 100) * KEY_POWER;
@@ -494,6 +456,8 @@ export function createObjectStage({
   }
 
   return {
+    prepareLight: lights.prepareLight,
+    lightReady: lights.lightReady,
     async load(bytes, name) {
       const { textures } = checkModel(bytes, name);
       const manager = new THREE.LoadingManager();
@@ -607,8 +571,7 @@ export function createObjectStage({
     rest: () => renderer.setSize(1, 1, false),
     lost: () => lost,
     dispose() {
-      for (const room of rooms.values()) room.dispose();
-      environments.dispose();
+      lights.dispose();
       shade.dispose();
       body.dispose();
       ground.geometry.dispose();

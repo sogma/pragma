@@ -1,0 +1,14 @@
+{
+  "three": "187",
+  "inputs": {
+    "scripts/bake-lights.mjs": "4e1319b43af9e0a8536fd00a394aa6d112172b3af25c8dd3bdcaaabc4e8cbc83",
+    "web/lib/lightRoom.ts": "c9ec959f8cd3ac7aaf6169e21733a69e322a884786e8be64dffbc96ede511072",
+    "web/lib/lightSetups.ts": "4e39c306ef0ed8968e5b88afc75497c71ebe7d8867a0afb5f3fa790f291aa09f"
+  },
+  "assets": {
+    "studio.bin": "cb887c2126c8e2691d1177d78b6a41cf1ab81f42378f46c5ee86c98a9f8c3c6c",
+    "daylight.bin": "fbb2759b82c7c3a4b51e62838e9800bd4d9b07664df6eec87e0fa6f192a5b09b",
+    "sunset.bin": "e4280338f92e2fe564593fbb7108dfafe28a164bf980b59d591718a617c70e80",
+    "neon.bin": "95b22c5bf47cd20526aa3025681f65df85a80e7990e205a650d155323d85dccc"
+  }
+}

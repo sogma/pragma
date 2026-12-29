@@ -21,7 +21,7 @@ function sourceOf(solid: FlowCanvasSolid): SolidSource {
 async function pictureOf(solid: FlowCanvasSolid, remaining: number, signal?: AbortSignal): Promise<FlowSolidPicture> {
   const source = sourceOf(solid);
   try {
-    await objectDrawings.openSolid(source);
+    await objectDrawings.openSolid(source, solid.look.light);
     signal?.throwIfAborted();
     const { picture, box } = await objectDrawings.pictureSolid(source, solid.look);
     try {

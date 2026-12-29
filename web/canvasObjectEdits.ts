@@ -251,7 +251,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
       return {
         version: versionOf(model),
         mark: model.digest === undefined ? undefined : snapshotMark(layer, light, model.digest),
-        open: () => drawings.open(model),
+        open: () => drawings.open(model, look.light),
         drawRegion: (region) => drawings.detail({ model, look }, region),
         draw(target, scale) {
           const pixels = Math.max(1, Math.ceil(layer.width * scale));
@@ -270,7 +270,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     return {
       version: source.key,
       mark: contents === undefined ? undefined : extrusionMark(layer, deps.flat(layer, scene), light, contents),
-      open: () => drawings.openSolid(source),
+      open: () => drawings.openSolid(source, look.light),
       drawRegion: (region) => drawings.detail({ source, look }, region),
       draw(target, scale) {
         const drawn = drawings.drawSolid(target, source, look, scale);
@@ -443,6 +443,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
           drawing = layer.name;
           try {
             await drawer.open();
+            if (opened !== canvas) return drop();
             if (mark !== undefined) made.set(mark, await drawer.picture());
             // Asked for and still not told: the file is there, and can't be read.
             else if (filesOf(layer).some((src) => told.has(src)))

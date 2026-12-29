@@ -19,6 +19,7 @@ interface Wanted {
   look: Stage.ObjectLook;
   side: number;
   tileSide?: number;
+  computeLight?: boolean;
   live?: boolean;
 }
 
@@ -27,14 +28,16 @@ type Drawn = { data: Buffer; side: number };
 /** Draws in the page, or answers why the model was refused. */
 async function drawn(page: Page, wanted: Wanted): Promise<Drawn | string> {
   const answer = await page.evaluate(
-    async ({ model, name, look, side, tileSide, live }) => {
+    async ({ model, name, look, side, tileSide, computeLight, live }) => {
       const { createObjectStage } = (await import(`${location.origin}/lib/objectStage.ts`)) as typeof Stage;
       const stage = createObjectStage({ tileSide });
       try {
         const bytes = Uint8Array.from(atob(model), (char) => char.charCodeAt(0));
         const loaded = await stage.load(bytes.buffer, name);
+        if (!computeLight) await stage.prepareLight(look.light);
         let png = await stage.picture(loaded, look, side);
         if (live) {
+          if (!computeLight) await stage.prepareLight(look.light);
           const target = document.createElement("canvas");
           stage.draw(target, loaded, look, side);
           png = await new Promise<Blob>((resolve) => target.toBlob((blob) => resolve(blob as Blob)));
@@ -53,6 +56,7 @@ async function drawn(page: Page, wanted: Wanted): Promise<Drawn | string> {
       look: wanted.look,
       side: wanted.side,
       tileSide: wanted.tileSide,
+      computeLight: wanted.computeLight,
       live: wanted.live,
     },
   );
@@ -241,9 +245,34 @@ test("the light stays put on the canvas as the layer turns", async ({ page }) =>
   expect(brightness(turned, 0.4)).toBeGreaterThan(brightness(turned, 0.6) + 40);
 });
 
-test("a key and a fill of another color light the object in it, the fill in place of its setup's own colors", async ({
-  page,
-}) => {
+test("a preset loads once and matches the browser's own lighting on matte and glossy faces", async ({ page }) => {
+  const rooms: string[] = [];
+  page.on("response", (response) => {
+    const { pathname } = new URL(response.url());
+    if (response.request().resourceType() === "fetch" && pathname.endsWith(".bin"))
+      rooms.push(`${response.status()} ${pathname}`);
+  });
+  const wanted = {
+    model: glb([{}, { size: [1, 0.4, 1], at: [0, 0.7, 0], metallic: 1, roughness: 0.12 }]),
+    look: { view: CORNER, light: lit({ setup: "sunset", key: 0 }) },
+    side: 200,
+  };
+  const drawnHere = await picture(page, { ...wanted, computeLight: true });
+  expect(rooms).toEqual([]);
+  const prepared = await picture(page, { ...wanted, live: true });
+  expect(rooms).toEqual(["200 /lib/lighting/sunset.bin"]);
+  const off = difference(prepared, drawnHere);
+  expect(off.mean).toBeLessThan(0.1);
+  expect(off.most).toBeLessThanOrEqual(2);
+});
+
+test("a missing room still lights the model and custom key and fill colors replace its own", async ({ page }) => {
+  const asked: string[] = [];
+  await page.route("**/lighting/*.bin*", (route) => {
+    if (route.request().resourceType() !== "fetch") return route.continue();
+    asked.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 404 });
+  });
   const model = glb([{ color: [0.8, 0.8, 0.8, 1] }]);
   // One side faces the key and the other the fill alone.
   const view = { turn: 45, tilt: 0, lens: 50 };
@@ -253,8 +282,10 @@ test("a key and a fill of another color light the object in it, the fill in plac
     return { shaded: at(seen, 0.4, 0.5), lit: at(seen, 0.6, 0.5) };
   };
   const [red, green] = ["#ff0000", "#00ff00"];
-  const own = await sides({});
   const filled = await sides({ fillColor: green });
+  expect(asked).toEqual([]);
+  const own = await sides({});
+  expect(asked).toEqual(["/lib/lighting/neon.bin"]);
   // Neon's own fill is pink on that side.
   expect(own.shaded[0]).toBeGreaterThan(own.shaded[1]);
   expect(filled.shaded[1]).toBeGreaterThan(2 * Math.max(filled.shaded[0], filled.shaded[2]));
@@ -289,6 +320,7 @@ async function solidPictures(page: Page, looks: Omit<Stage.SolidLook, "light">[]
             [x, -y],
           ];
           const solid = stage.solid({ loops: [corners.map(([x, y]) => ({ x, y }))], width, height });
+          await stage.prepareLight(look.light);
           const { blob, box } = await stage.pictureSolid(solid, look);
           solid.dispose();
           const held = new Uint8Array(await blob.arrayBuffer());
