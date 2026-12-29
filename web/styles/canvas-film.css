@@ -28,7 +28,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.canvas-film-softness {
+/* A slider with one control at its right. */
+.canvas-film-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;

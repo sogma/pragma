@@ -103,10 +103,13 @@ export function createFilmFields(options: {
     return eye.element;
   }
 
-  const softness = el("div", "canvas-film-softness");
-  number(softness, "softness", "softness", "Softness");
-  softness.append(eye("Softness", "softness"));
-  element.append(softness);
+  function line(parent: HTMLElement, part: Component, label: string, letter: string, beside: HTMLElement) {
+    const line = el("div", "canvas-film-line");
+    number(line, part, part, label, letter);
+    line.append(beside);
+    parent.append(line);
+  }
+  line(element, "softness", "Softness", "Softness", eye("Softness", "softness"));
   if (options.detail) element.append(options.detail);
 
   function number(
@@ -181,9 +184,11 @@ export function createFilmFields(options: {
     return button;
   }
 
-  function section(name: string, part: Part, extra?: HTMLElement) {
-    const section = createSettingsSection(name, [...(extra ? [extra] : []), presets(name, part), eye(name, part)]);
-    number(section.body, part, part, `${name} amount`, "Amount");
+  function section(name: string, part: Part, extra: { head?: HTMLElement; besideAmount?: HTMLElement } = {}) {
+    const { head, besideAmount } = extra;
+    const section = createSettingsSection(name, [...(head ? [head] : []), presets(name, part), eye(name, part)]);
+    if (besideAmount) line(section.body, part, `${name} amount`, "Amount", besideAmount);
+    else number(section.body, part, part, `${name} amount`, "Amount");
     const boxes = el("div", "canvas-section-numbers");
     section.body.append(boxes);
     element.append(section.element);
@@ -195,7 +200,7 @@ export function createFilmFields(options: {
   fields.push((value) => {
     dice.disabled = !editable || !!value.grainOff;
   });
-  const grain = section("Grain", "grain", dice);
+  const grain = section("Grain", "grain", { head: dice });
   number(grain, "grain", "size", "Grain size", "Size", "×", 0.3, 3);
   number(grain, "grain", "roughness", "Roughness");
   number(grain, "grain", "chroma", "Chroma");
@@ -209,7 +214,7 @@ export function createFilmFields(options: {
   });
   tint.element.dataset.tooltip = "Halation tint";
   fields.push((value) => tint.show(value.tint, editable && !value.halationOff));
-  const halation = section("Halation", "halation", tint.element);
+  const halation = section("Halation", "halation", { besideAmount: tint.element });
   number(halation, "halation", "radius", "Halation radius", "Radius", " px", 1, 80);
   number(halation, "halation", "threshold", "Halation threshold", "Threshold");
   const bloom = section("Bloom", "bloom");

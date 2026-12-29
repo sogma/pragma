@@ -78,6 +78,15 @@ describe("Film fields", () => {
     expect(limits("Seed")).toEqual(["0", "99999", "1"]);
   });
 
+  it("puts the halation tint at the right of its amount and switches it off with the section", () => {
+    const { button, range } = setup();
+    const tint = button(`Halation tint: ${DEFAULT_FILM.tint}`);
+    expect(tint.previousElementSibling).toBe(range("Halation amount").parentElement);
+    expect(tint.closest(".canvas-section-head")).toBeNull();
+    button("Halation enabled").click();
+    expect(tint.disabled).toBe(true);
+  });
+
   it("restores the fill after a canceled preview and saves one drag in 35 mm units", () => {
     const original: LayerFilm = { ...DEFAULT_FILM, format: 16 };
     const { input, range, preview, cancel, change, saved } = setup(original);
