@@ -233,7 +233,7 @@ const CASES: Record<string, CanvasTextLayer> = {
     x: 80,
     size: 90,
     stroke: { width: 8, color: "#000000", position: "outside" },
-    adjustments: [{ filter: "vignette", vignette: { amount: 100, size: 55, softness: 1 } }],
+    adjustments: [{ filter: "vignette", vignette: { color: "#ffffff", amount: 100, size: 55, softness: 1 } }],
   }),
   // Its letters are bars as wide as their weight.
   varied: text({ text: "IIIIII", font: "fonts/Bar.ttf", size: 80, weight: 650 }),

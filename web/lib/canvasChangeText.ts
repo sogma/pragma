@@ -131,11 +131,14 @@ function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidCh
     const [from, to] = [was, now].map((look) =>
       valuesOf(now.filter === "vignette" ? (valuesOf(look).vignette as object) : look),
     );
-    return SLIDERS[now.filter].flatMap((slider) => {
+    const sliders = SLIDERS[now.filter].flatMap((slider) => {
       const say = (value: unknown) => unit(slider.unit)(value ?? slider.neutral);
       const what = own && now.filter === "vignette" ? `${label} ${slider.label.toLowerCase()}` : slider.label;
       return between(what, say(from[slider.key]), say(to[slider.key]));
     });
+    return now.filter === "vignette"
+      ? [...between(own ? "Vignette color" : "Color", color(from.color), color(to.color)), ...sliders]
+      : sliders;
   }
   if ("amount" in now && "amount" in was) return between(own ? label : "Amount", `${was.amount}%`, `${now.amount}%`);
   if (now.filter === "solid-color" && was.filter === "solid-color") {

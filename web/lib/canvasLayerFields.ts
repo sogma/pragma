@@ -54,6 +54,7 @@ export const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter ===
 interface LookSlider {
   key: string;
   label: string;
+  glyph?: string;
   min: number;
   max: number;
   neutral: number;
@@ -71,10 +72,31 @@ export const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignett
     { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "", track: "black-white" },
   ],
   vignette: [
-    { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
-    { key: "size", label: "Size", ...VIGNETTE_LIMITS.size, neutral: VIGNETTE.size, unit: "%" },
-    { key: "roundness", label: "Roundness", ...VIGNETTE_LIMITS.roundness, neutral: 0, unit: "" },
-    { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
+    { key: "amount", label: "Amount", glyph: "var(--icon-vignette)", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "%" },
+    {
+      key: "size",
+      label: "Size",
+      glyph: "var(--icon-brush-size)",
+      ...VIGNETTE_LIMITS.size,
+      neutral: VIGNETTE.size,
+      unit: "%",
+    },
+    {
+      key: "roundness",
+      label: "Roundness",
+      glyph: "var(--icon-corner-radius)",
+      ...VIGNETTE_LIMITS.roundness,
+      neutral: 0,
+      unit: "",
+    },
+    {
+      key: "softness",
+      label: "Softness",
+      glyph: "var(--icon-blur)",
+      ...VIGNETTE_LIMITS.softness,
+      neutral: VIGNETTE.softness,
+      unit: "%",
+    },
   ],
 };
 

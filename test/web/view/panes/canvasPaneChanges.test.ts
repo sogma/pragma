@@ -363,6 +363,22 @@ describe("a canvas pending in the sandbox", () => {
     }
   });
 
+  it("names an image's vignette color and percentage separately", async () => {
+    const tinted = (color: string, amount: number) =>
+      changed(WAS, (layers) =>
+        layers.map((layer) =>
+          layer.name === "Sky"
+            ? { ...layer, adjustments: [{ filter: "vignette", vignette: { color, amount, size: 75, softness: 50 } }] }
+            : layer,
+        ),
+      );
+    spaceCopy.mockResolvedValue({ setId: "set", text: tinted("#000000", 50), outdated: false });
+    const { show, press, said } = await pending(tinted("#336699", 10));
+    show("changes");
+    press("Sky");
+    expect(said()).toEqual(["Vignette color", "#000000 → #336699", "Vignette amount", "50% → 10%"]);
+  });
+
   it("puts it under the layer, or in view where that is off the stage", async () => {
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
     const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);

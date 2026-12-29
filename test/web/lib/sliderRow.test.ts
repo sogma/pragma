@@ -18,6 +18,16 @@ function setup(options: Partial<SliderRowOptions> = {}) {
 }
 
 describe("a slider row", () => {
+  it("keeps a filled slider's name and double-click reset on an icon", () => {
+    const { row, typed, slider, change } = setup({ filled: true, glyph: "var(--icon-vignette)" });
+    row.show(-20);
+    const mark = row.element.querySelector<HTMLElement>(".field-mark");
+    expect(mark?.dataset.tooltip).toBe("Gain");
+    expect([typed, slider].map((input) => input.getAttribute("aria-label"))).toEqual(["Gain", "Gain"]);
+    mark?.querySelector(".field-mark-glyph")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(change).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
   it("keeps whole numbers by default", () => {
     const { row, typed, slider, change, press, type } = setup();
     row.show(-6.4);

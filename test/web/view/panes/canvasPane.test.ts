@@ -2667,7 +2667,7 @@ describe("scaling a text box", () => {
   });
 
   it("frames each of a text's vignettes by the box its layout names, scaled with the glyphs", async () => {
-    const look = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+    const look = { filter: "vignette", vignette: { color: "#1469ad", amount: 50, size: 75, softness: 50 } } as const;
     const adjustments = [look, { filter: "invert" as const, amount: 100 }, look, { ...look, hidden: true }];
     const { open, pane, deps, saved, stage } = setup(withSale({ adjustments }), BOTH);
     mockOutlines();
@@ -2675,14 +2675,13 @@ describe("scaling a text box", () => {
     await open();
     await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
     const framed = (id: string) => `url("#${id}") invert(100%) url("#${id}")`;
-    expect(stage()[0].style.filter).toBe(framed("vignette-m50-75-50--4_0_210_48"));
-    expect(pane.element.querySelectorAll('.canvas-filters filter[id="vignette-m50-75-50--4_0_210_48"]')).toHaveLength(
-      1,
-    );
+    const id = "vignette-1469ad-50-75-50";
+    expect(stage()[0].style.filter).toBe(framed(`${id}--4_0_210_48`));
+    expect(pane.element.querySelectorAll(`.canvas-filters filter[id="${id}--4_0_210_48"]`)).toHaveLength(1);
     drag(handle(pane, "bottom-right"), { x: 100, y: 0 });
-    expect(stage()[0].style.filter).toBe(framed("vignette-m50-75-50--6_0_315_72"));
+    expect(stage()[0].style.filter).toBe(framed(`${id}--6_0_315_72`));
     expect(saved()).not.toContain("--6_0_315_72");
-    expect(saved()).toContain("filter: url('#vignette-m50-75-50') invert(100%) url('#vignette-m50-75-50')");
+    expect(saved()).toContain(`filter: url('#${id}') invert(100%) url('#${id}')`);
     pane.dispose();
   });
 
@@ -3932,7 +3931,7 @@ describe("adjustment layers", () => {
     expect(file).not.toContain("data-adjust=");
   });
 
-  it("sets a vignette's Amount, Size and Softness on sliders, each change keeping the other two", async () => {
+  it("previews a vignette's color and keeps it through slider edits and resets", async () => {
     const { open, pane, deps, rows, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,
@@ -3940,7 +3939,7 @@ describe("adjustment layers", () => {
     await open();
     pressRow(pane, 1);
     addAdjustment(pane, deps, "Vignette").run();
-    expect(saved()).toContain('data-name="Vignette" data-vignette="-50 75 50"');
+    expect(saved()).toContain('data-name="Vignette" data-vignette="#000000 50 75 50"');
     expect(rows()[1]).toEqual(["Vignette", ""]);
     expect(pane.layers.element.querySelector(".canvas-layer-adjustment-glyph.vignette")).not.toBeNull();
     const slider = (label: string) => {
@@ -3950,33 +3949,53 @@ describe("adjustment layers", () => {
     };
     const ends = ["Amount", "Size", "Roundness", "Softness"].map((label) => [slider(label).min, slider(label).max]);
     expect(ends).toEqual([
-      ["-100", "100"],
+      ["0", "100"],
       ["0", "100"],
       ["-100", "100"],
       ["1", "100"],
     ]);
+    expect(control<HTMLInputElement>(pane, "Amount").value).toBe("50%");
     expect(control<HTMLInputElement>(pane, "Roundness").value).toBe("0");
+
+    const original = saved();
+    control<HTMLButtonElement>(pane, "Vignette color: #000000").click();
+    typeHex("#336699");
+    expect(stage()[1].getAttribute("style")).toContain("adjustment-vignette-336699-50-75-50-normal");
+    expect(saved()).toBe(original);
+    escapePicker();
+    expect(stage()[1].getAttribute("style")).toContain("adjustment-vignette-000000-50-75-50-normal");
+    control<HTMLButtonElement>(pane, "Vignette color: #000000").click();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
+    expect(saved()).toContain('data-vignette="#9751d7 50 75 50"');
+    pane.keyEdit("undo");
+    expect(saved()).toBe(original);
+    pane.keyEdit("redo");
+    expect(saved()).toContain('data-vignette="#9751d7 50 75 50"');
 
     const before = saved();
     slider("Amount").value = "30";
     slider("Amount").dispatchEvent(new Event("input"));
-    const id = "adjustment-vignette-30-75-50-normal";
+    const id = "adjustment-vignette-9751d7-30-75-50-normal";
     expect(stage()[1].getAttribute("style")).toContain(`backdrop-filter: url('#${id}')`);
     expect(pane.element.querySelector(`.canvas-filters svg filter#${id}`)).not.toBeNull();
     expect(saved()).toBe(before);
     slider("Amount").dispatchEvent(new Event("change"));
-    expect(saved()).toContain('data-vignette="30 75 50"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 75 50"');
     enter(control<HTMLInputElement>(pane, "Size"), "40");
     enter(control<HTMLInputElement>(pane, "Softness"), "0");
-    expect(saved()).toContain('data-vignette="30 40 1"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 40 1"');
     slider("Softness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-vignette="30 40 50"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 40 50"');
     enter(control<HTMLInputElement>(pane, "Roundness"), "-25");
-    expect(saved()).toContain('data-vignette="30 40 50 -25"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 40 50 -25"');
     enter(control<HTMLInputElement>(pane, "Size"), "60");
-    expect(saved()).toContain('data-vignette="30 60 50 -25"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 60 50 -25"');
     slider("Roundness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-vignette="30 60 50"');
+    expect(saved()).toContain('data-vignette="#9751d7 30 60 50"');
+    slider("Amount").parentElement?.querySelector(".field-mark")?.dispatchEvent(new MouseEvent("dblclick"));
+    expect(saved()).toContain('data-vignette="#9751d7 0 60 50"');
+    expect(control<HTMLInputElement>(pane, "Amount").value).toBe("0%");
+    expect(control<HTMLButtonElement>(pane, "Vignette color: #9751d7").disabled).toBe(false);
   });
 
   it("lists its own amounts for a filter that runs to 100%", async () => {

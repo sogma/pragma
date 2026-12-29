@@ -1,9 +1,11 @@
-/** Black (`amount` below 0) or white (above) laid over the pixels past an
- * oval in a frame. At `size` 100 the oval's middle line meets the frame's
- * corners; `softness` is how wide its edge is on the same scale. Below 0
- * `roundness` squares the oval off toward the frame, above it pulls the longer
- * axis in toward a circle; none is 0. */
+import { rgbOf } from "./canvasColor.ts";
+
+/** A color laid over the pixels past an oval at `amount` percent strength.
+ * At `size` 100 the oval's middle line meets the frame's corners. Softness
+ * sets the edge width on the same scale. Negative roundness squares the
+ * oval off toward the frame, positive pulls it toward a circle. */
 export interface Vignette {
+  color: string;
   amount: number;
   size: number;
   softness: number;
@@ -20,7 +22,7 @@ export interface VignetteFrame {
 
 /** The ends of a vignette's whole numbers. */
 export const VIGNETTE_LIMITS = {
-  amount: { min: -100, max: 100 },
+  amount: { min: 0, max: 100 },
   size: { min: 0, max: 100 },
   softness: { min: 1, max: 100 },
   roundness: { min: -100, max: 100 },
@@ -29,11 +31,10 @@ export const VIGNETTE_LIMITS = {
 const KEYS = ["amount", "size", "softness", "roundness"] as const;
 
 export function parseVignette(text: string): Vignette | undefined {
-  const found = /^\s*(-?\d+)\s+(\d+)\s+(\d+)(?:\s+(-?\d+))?\s*$/.exec(text);
+  const found = /^\s*(#[0-9a-f]{6})\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+(-?\d+))?\s*$/i.exec(text);
   if (!found) return undefined;
-  // Adding 0 reads "-0" as 0, so it writes back as 0.
-  const [amount, size, softness, roundness] = found.slice(1).map((each) => Number(each ?? 0) + 0);
-  const vignette = { amount, size, softness, roundness };
+  const [amount, size, softness, roundness] = found.slice(2).map((each) => Number(each ?? 0));
+  const vignette = { color: found[1].toLowerCase(), amount, size, softness, roundness };
   const within = KEYS.every((key) => {
     const { min, max } = VIGNETTE_LIMITS[key];
     return vignette[key] >= min && vignette[key] <= max;
@@ -41,8 +42,8 @@ export function parseVignette(text: string): Vignette | undefined {
   return within ? plainVignette(vignette) : undefined;
 }
 
-export function formatVignette({ amount, size, softness, roundness }: Vignette): string {
-  return `${amount} ${size} ${softness}${roundness ? ` ${roundness}` : ""}`;
+export function formatVignette({ color, amount, size, softness, roundness }: Vignette): string {
+  return `${color.toLowerCase()} ${amount} ${size} ${softness}${roundness ? ` ${roundness}` : ""}`;
 }
 
 /** The vignette without a roundness of 0, as a file is read. */
@@ -171,9 +172,9 @@ export function vignetteSteps(
       : `${images[0]}${filled} result="oval"/>${images[1]}${filled}/><feComposite in2="oval" operator="arithmetic" k1="0" k2="${parts[1]}" k3="${parts[0]}" k4="0"/>`;
   // Alpha runs from 0 where the edge starts to 1 where it ends.
   const slope = rounded(-whole / 3 / edge);
-  const color = `0 0 0 0 ${amount < 0 ? 0 : 1}`;
-  const matrix = `${color} ${color} ${color} ${slope} ${slope} ${slope} 0 ${rounded((whole - start) / edge)}`;
-  const amounts = Array.from({ length: STEPS + 1 }, (_, i) => rounded((eased(i / STEPS) * Math.abs(amount)) / 100));
+  const color = rgbOf(vignette.color).map((channel) => `0 0 0 0 ${rounded(channel / 255)}`);
+  const matrix = `${color.join(" ")} ${slope} ${slope} ${slope} 0 ${rounded((whole - start) / edge)}`;
+  const amounts = Array.from({ length: STEPS + 1 }, (_, i) => rounded((eased(i / STEPS) * amount) / 100));
   return [
     mixed,
     // Past the picture it still colors what the element paints out there.

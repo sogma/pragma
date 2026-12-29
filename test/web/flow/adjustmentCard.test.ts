@@ -224,6 +224,25 @@ describe("an adjustment card's picture", () => {
 });
 
 describe("an adjustment card's settings", () => {
+  it("saves the vignette color independently of its strength", () => {
+    const vignette = node("vignette");
+    const { card, rebuild, deps } = chain(vignette);
+    const swatch = () => card(vignette.id).querySelector<HTMLButtonElement>(".canvas-text-swatch");
+    expect(swatch()?.getAttribute("aria-label")).toBe("Vignette color: #000000");
+    swatch()?.click();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
+    expect(vignette.config.adjust).toBe("vignette(#9751d7 50 75 50)");
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+    slider(card(vignette.id), "Amount").dispatchEvent(new MouseEvent("dblclick"));
+    expect(vignette.config.adjust).toBe("vignette(#9751d7 0 75 50)");
+    rebuild(vignette.id);
+    expect(swatch()?.getAttribute("aria-label")).toBe("Vignette color: #9751d7");
+    expect(slider(card(vignette.id), "Amount").value).toBe("0");
+    swatch()?.click();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Default"]')?.click();
+    expect(vignette.config.adjust).toBe("vignette(#000000 0 75 50)");
+  });
+
   it("aren't offered where this version can't read them, which its foot says in amber", () => {
     const { cards, card } = chain(node("sepia", { adjust: "sepia(teal)" }));
     expect(card("sepia-1").querySelector(".canvas-layer-settings-body")?.children).toHaveLength(0);
@@ -241,6 +260,9 @@ describe("an adjustment card's settings", () => {
     made.deps.fileLocked = () => true;
     const el = made.cards.build(node("brightnessContrast"));
     expect(slider(el, "Brightness").disabled).toBe(true);
+    const vignette = made.cards.build(node("vignette"));
+    expect(vignette.querySelector<HTMLButtonElement>(".canvas-text-swatch")?.disabled).toBe(true);
+    expect(slider(vignette, "Amount").disabled).toBe(true);
     const lut = made.cards.build(node("lut"));
     expect(lut.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.disabled).toBe(true);
   });

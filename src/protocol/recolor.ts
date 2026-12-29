@@ -1,3 +1,4 @@
+import { rgbOf } from "./canvasColor.ts";
 import { type ChannelCurves, curveAt } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type { ColorChange } from "./pictureStack.ts";
@@ -22,7 +23,7 @@ export type Drawn = Float32Array | Uint8ClampedArray;
 type RecolorRow = (data: Drawn, at: number, y: number) => void;
 
 export function recolorFor(change: Recoloring, pixels: Rect, frame: Rect): RecolorRow {
-  if ("vignette" in change) return darkenEdges(change.vignette, pixels, frame);
+  if ("vignette" in change) return tintEdges(change.vignette, pixels, frame);
   const values = (pixels.right - pixels.left) * 4;
   if ("lut" in change) return lookUp(change.lut, values);
   if ("matrices" in change) return multiply(change.matrices, values);
@@ -66,19 +67,19 @@ function multiply(matrices: readonly (readonly (readonly number[])[])[], values:
 }
 
 // Each pixel's center is measured from the middle of `frame`.
-function darkenEdges(vignette: Vignette, pixels: Rect, frame: Rect): RecolorRow {
+function tintEdges(vignette: Vignette, pixels: Rect, frame: Rect): RecolorRow {
   const squares = (from: number, to: number, start: number, end: number) =>
     Float64Array.from({ length: to - from }, (_, i) => ((2 * (from + i + 0.5) - start - end) / (end - start)) ** 2);
   const size = { width: frame.right - frame.left, height: frame.bottom - frame.top };
   const across = squares(pixels.left, pixels.right, frame.left, frame.right);
   const down = squares(pixels.top, pixels.bottom, frame.top, frame.bottom);
-  const color = vignette.amount < 0 ? 0 : 255;
-  const amount = Math.abs(vignette.amount) / 100;
+  const color = rgbOf(vignette.color);
+  const amount = vignette.amount / 100;
   return (data, start, y) => {
     for (let x = 0, at = start; x < across.length; x++, at += 4) {
       if (data[at + 3] === 0) continue;
       const share = amount * vignetteShare(vignette, vignetteDistance(vignette, across[x], down[y], size));
-      for (let c = 0; c < 3; c++) data[at + c] = data[at + c] * (1 - share) + color * share;
+      for (let c = 0; c < 3; c++) data[at + c] = data[at + c] * (1 - share) + color[c] * share;
     }
   };
 }

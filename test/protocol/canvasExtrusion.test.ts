@@ -166,11 +166,11 @@ describe("layers given depth", () => {
   });
 
   it("frame a shape's vignette by the snapshot when shown, with or without a mask", () => {
-    const look = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+    const look = { filter: "vignette", vignette: { color: "#000000", amount: 50, size: 75, softness: 50 } } as const;
     for (const mask of [undefined, { src: "poster.canvas/mask.png", x: 0, y: 0, width: 600, height: 240 }]) {
       const canvas = made([{ ...STAR, mask, adjustments: [look] }]);
-      expect(canvas.html).toContain("filter: url('#vignette-m50-75-50')");
-      expect(canvas.html).toContain('<filter id="vignette-m50-75-50"');
+      expect(canvas.html).toContain("filter: url('#vignette-000000-50-75-50')");
+      expect(canvas.html).toContain('<filter id="vignette-000000-50-75-50"');
       expect(saved(canvas)).toBe(canvas.html);
     }
   });

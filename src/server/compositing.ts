@@ -11,7 +11,8 @@
 // A canvas is drawn in parts (stackDrawing.ts), so a step that reads the
 // pixels around its own says how far in `effectNeeds`, or a seam shows where
 // two parts meet.
-import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
+import { rgbOf } from "../protocol/canvasColor.ts";
+import { type BlendMode, glowParts, mixesBlur } from "../protocol/canvasFile.ts";
 import { gradientRows, type LayerGradient } from "../protocol/canvasGradient.ts";
 import { rotatePoint } from "../protocol/canvasTransform.ts";
 import { filmReach } from "../protocol/filmPixels.ts";

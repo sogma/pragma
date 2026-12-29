@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
 import {
   type AdjustmentFilter,
@@ -1007,6 +1007,14 @@ async function canvasPanels(page: Page) {
   const view = page.locator(".canvas-view");
   if (!(await view.isVisible())) await railApp(page).click();
   return view.locator(".canvas-layer-row");
+}
+
+async function iconFieldRows(fields: Locator) {
+  await expect(fields).toHaveText("");
+  return fields.locator(".field-mark").evaluateAll((marks) => {
+    const lines = Map.groupBy(marks, (mark) => mark.getBoundingClientRect().top);
+    return [...lines.values()].map((line) => line.map((mark) => mark.getAttribute("data-tooltip")));
+  });
 }
 
 const railApp = (page: Page) => page.locator("#rail").getByRole("button", { name: "Canvas", exact: true });
@@ -3173,13 +3181,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const rows = await canvasPanels(page);
   await rows.locator(".canvas-layer-name", { hasText: "star" }).first().click();
   const fields = page.locator("#inspector-controls .canvas-star-fields");
-  await expect(fields).toHaveText("");
-  const marks = fields.locator(".field-mark");
-  const labels = await marks.evaluateAll((marks) => {
-    const lines = Map.groupBy(marks, (mark) => mark.getBoundingClientRect().top);
-    return [...lines.values()].map((line) => line.map((mark) => mark.getAttribute("data-tooltip")));
-  });
-  expect(labels).toEqual([
+  expect(await iconFieldRows(fields)).toEqual([
     ["Rotation", "Points"],
     ["Inner radius", "Corner radius"],
   ]);
@@ -3189,7 +3191,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   await angle.press("Enter");
   await expect(angle).toHaveValue("45");
   await expect(page.getByRole("button", { name: "Reset rotation" })).toHaveCount(0);
-  await marks.first().dblclick();
+  await fields.locator(".field-mark").first().dblclick();
   await expect(angle).toHaveValue("0");
 });
 
@@ -3924,13 +3926,13 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     ]),
     // Hard ovals: the picture's own box puts its middle point past a small
     // one, and the canvas the group's past a large one.
-    square("warm.png", 115, [{ filter: "vignette", vignette: { amount: -50, size: 0, softness: 1 } }]),
+    square("warm.png", 115, [{ filter: "vignette", vignette: { color: "#287acd", amount: 50, size: 0, softness: 1 } }]),
     {
       kind: "group",
       name: "Darkened",
       opacity: 1,
       isolation: "pass-through",
-      adjustments: [{ filter: "vignette", vignette: { amount: -50, size: 50, softness: 1 } }],
+      adjustments: [{ filter: "vignette", vignette: { color: "#000000", amount: 50, size: 50, softness: 1 } }],
       layers: [square("red.png", 145, [])],
     },
     {
@@ -3957,7 +3959,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     [51, 102, 51],
     [188, 188, 188],
     [120, 120, 120],
-    [102, 51, 26],
+    [122, 112, 128],
     [0, 255, 255],
     [255, 255, 255],
     [128, 0, 0],
@@ -3967,6 +3969,24 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
   await noteTabs(page);
   expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+
+  const rows = await canvasPanels(page);
+  await rows.locator(".canvas-layer-name", { hasText: "warm.png 115" }).click();
+  const fields = page.locator("#inspector-controls .canvas-vignette-fields");
+  expect(await iconFieldRows(fields)).toEqual([
+    ["Amount", "Size"],
+    ["Roundness", "Softness"],
+  ]);
+  await fields.locator('.field-mark[data-tooltip="Softness"]').dblclick();
+  await expect(fields.getByRole("slider", { name: "Softness" })).toHaveValue("50");
+  const amount = fields.getByRole("textbox", { name: "Amount" });
+  await expect(amount).toHaveValue("50%");
+  await fields.getByRole("button", { name: "Vignette color: #287acd" }).click();
+  await page.getByRole("button", { name: "Purple", exact: true }).click();
+  await expect.poll(fileText(root, canvasPath)).toContain("vignette(#9751d7 50 0 50)");
+  await fields.locator('.field-mark[data-tooltip="Amount"]').dblclick();
+  await expect(amount).toHaveValue("0%");
+  await expect.poll(fileText(root, canvasPath)).toContain("vignette(#9751d7 0 0 50)");
 });
 
 test("draws every adjustment alike in the editor, from disk and as its PNG, as far as the nearest isolated group", async ({
@@ -4039,7 +4059,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     kind: "adjustment",
     name: "Vignette",
     filter: "vignette",
-    vignette: { amount: -100, size: 50, softness: 50 },
+    vignette: { color: "#000000", amount: 100, size: 50, softness: 50 },
     opacity: 1,
   };
   const cells = [
@@ -4072,8 +4092,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     pair(150, 50),
     tone(0, 100, -50),
     oval,
-    { ...oval, blend: "multiply" as const, opacity: 0.5 },
-    { ...oval, vignette: { amount: -100, size: 80, softness: 60, roundness: -60 } },
+    { ...oval, vignette: { ...oval.vignette, color: "#287acd" }, blend: "multiply" as const, opacity: 0.5 },
+    { ...oval, vignette: { ...oval.vignette, size: 80, softness: 60, roundness: -60 } },
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),

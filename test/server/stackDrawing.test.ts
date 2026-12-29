@@ -107,7 +107,7 @@ function stackOf(seed: number, deep = false): PixelNode[] {
   });
   const mask = () => ({ picture: noise(70, 300), x: between(0, 20), y: between(0, 90), blur: 8, opacity: 0.9 });
   const film = () => ({ film: { ...DEFAULT_FILM, seed: between(1, 99) } });
-  const vignette = { vignette: { amount: -70, size: 40, softness: 60 } };
+  const vignette = { vignette: { color: "#000000", amount: 70, size: 40, softness: 60 } };
   const points = {
     rgb: [
       [0, 20],

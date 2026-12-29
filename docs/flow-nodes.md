@@ -590,11 +590,11 @@ Works as [Adjustments](#adjustments) says. `lutPath` names a [LUT](protocol.md#l
 
 ### `vignette`
 
-**Vignette**: an image with its edges darkened or lightened.
+**Vignette**: an image with its edges tinted in a chosen color.
 
 - **Inputs:** `media: image`
 - **Outputs:** `media: image`
-- **Config:** `adjust` (`vignette(-50 75 50)` in a new node)
+- **Config:** `adjust` (`vignette(#000000 50 75 50)` in a new node)
 
 Works as [Adjustments](#adjustments) says.
 

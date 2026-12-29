@@ -1,8 +1,8 @@
-// A label and its value over a slider the row's width: Brightness/Contrast's
-// and Hue/Saturation's amounts. The value takes typing; a double click on the
-// slider puts back the value that changes nothing. The slider is the shared
-// .settings-slider, so it moves and looks as every other one does.
+// The track may use a logarithmic scale. Typing, arrow keys and dragging
+// the label always work in the displayed unit.
 import { el, selectOnFocus } from "./dom.ts";
+import { createFieldMark } from "./fieldMark.ts";
+import { showFieldFill } from "./numberBox.ts";
 
 /** The colors a slider's track can run through, each drawn by name in
  * slider-row.css. */
@@ -24,7 +24,11 @@ export interface SliderRowOptions {
   /** The same distance along the track multiplies the value by the same
    * amount, for ends far apart, both above zero. */
   logarithmic?: boolean;
-  /** Colors the track in place of the accent's fill. */
+  /** Put the track behind the label and value in a single field. */
+  filled?: boolean;
+  /** Use a glyph for a filled field's drag handle, keeping the label as its tooltip. */
+  glyph?: string;
+  /** Colors along the track. */
   track?: SliderTrack;
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;
@@ -64,24 +68,26 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   // Text typed since the value was last shown, until it is applied.
   let typed = false;
 
-  const element = el("div", "slider-row");
+  const { filled, glyph } = options;
+  const element = el("div", filled ? "slider-row number-box form-input filled" : "slider-row");
   const widest = Math.max(...[min, max].map((end) => valueText(end).length)) + (decimals && decimals + 1);
   element.style.setProperty("--slider-row-chars", String(widest));
-  const name = el("span", "slider-row-label", label);
-  name.setAttribute("aria-hidden", "true");
-  const input = el("input", "form-input quiet slider-row-value");
+  const input = el("input", filled ? "number-box-input slider-row-value" : "form-input quiet slider-row-value");
   input.type = "text";
   input.inputMode = decimals ? "decimal" : "numeric";
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("aria-label", label);
-  const slider = el("input", "settings-slider slider-row-slider");
+  const slider = el("input", filled ? "number-box-range slider-row-slider" : "settings-slider slider-row-slider");
   slider.type = "range";
   slider.min = String(logarithmic ? 0 : min);
   slider.max = String(logarithmic ? LOG_STEPS : max);
   slider.step = String(logarithmic ? 1 : step);
   slider.setAttribute("aria-label", label);
   if (track) slider.dataset.track = track;
+  const name = filled ? draggableLabel() : el("span", "", label);
+  name.classList.add("slider-row-label");
+  name.setAttribute("aria-hidden", "true");
   element.append(name, input, slider);
 
   // The number written, held to the ends, or undefined while it isn't one.
@@ -93,11 +99,43 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
     return text === "" || !Number.isFinite(number) ? undefined : clamp(number);
   }
 
+  function display(next: number): void {
+    if (!typed) input.value = valueText(next);
+    slider.setAttribute("aria-valuetext", valueText(next));
+    if (filled) showFieldFill(element, slider);
+  }
+
   function show(next: number): void {
     value = next;
-    if (!typed) input.value = valueText(next);
     slider.value = String(placeOf(next));
-    slider.setAttribute("aria-valuetext", valueText(next));
+    display(next);
+  }
+
+  function restore(): void {
+    if (!slider.disabled) apply(clamp(reset()));
+  }
+
+  function draggableLabel(): HTMLSpanElement {
+    let drawn: number;
+    return createFieldMark(label, glyph ? { glyph } : { letter: label }, {
+      start() {
+        if (slider.disabled) return;
+        slider.focus({ preventScroll: true });
+        return value;
+      },
+      move(from, steps) {
+        drawn = clamp(from + steps * step);
+        slider.value = String(placeOf(drawn));
+        display(drawn);
+        options.preview(drawn);
+      },
+      end: (kept) => apply(kept ? drawn : undefined),
+      click() {
+        input.focus();
+        input.select();
+      },
+      reset: restore,
+    });
   }
 
   function apply(next: number | undefined): void {
@@ -140,11 +178,11 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   slider.addEventListener("input", () => {
     typed = false;
     const next = valueAt(Number(slider.value));
-    input.value = valueText(next);
-    slider.setAttribute("aria-valuetext", valueText(next));
+    display(next);
     options.preview(next);
   });
   slider.addEventListener("change", () => apply(valueAt(Number(slider.value))));
+  slider.addEventListener("pointercancel", () => apply(undefined));
   // One step of a logarithmic track can be less than the value's own step,
   // which would round back to the value it left.
   slider.addEventListener("keydown", (event) => {
@@ -153,9 +191,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
     event.preventDefault();
     apply(clamp(value + by * step));
   });
-  slider.addEventListener("dblclick", () => {
-    if (!slider.disabled) apply(clamp(reset()));
-  });
+  slider.addEventListener("dblclick", restore);
 
   return {
     element,

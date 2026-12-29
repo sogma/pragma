@@ -26,7 +26,7 @@ const LOOKS: Record<AdjustmentLayerLook["filter"], AdjustmentLayerLook> = {
     },
   },
   lut: { filter: "lut", lut: "panchromatic" },
-  vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40 } },
+  vignette: { filter: "vignette", vignette: { color: "#205e91", amount: 80, size: 60, softness: 40 } },
   film: { filter: "film", film: { ...DEFAULT_FILM, seed: 7 } },
 };
 
@@ -63,7 +63,7 @@ describe("an adjustment as a step", () => {
         "levels(rgb(20 1.4 230 0 255)) 92c6be43fc66",
         "curves(rgb(0 0, 64 40, 255 255)) c7c36d776297",
         "lut(panchromatic) 54e0e62a784c",
-        "vignette(-80 60 40) 2f683a98505f",
+        "vignette(#205e91 80 60 40) 4f562d5a1b14",
         "film(unbacked 35 softness(22) grain(42 1.1 38 22 7) halation(68 18 65 #ff4821) bloom(23 40 73)) 2d67f97ec12c",
       ]
     `);
@@ -79,7 +79,7 @@ describe("an adjustment as a step", () => {
       { filter: "levels", levels: {} },
       { filter: "curves", curves: {} },
       { filter: "lut", lut: "" },
-      { filter: "vignette", vignette: { amount: 0, size: 60, softness: 40 } },
+      { filter: "vignette", vignette: { color: "#205e91", amount: 0, size: 60, softness: 40 } },
       { filter: "film", film: { ...DEFAULT_FILM, grain: 0, softness: 0, halation: 0, bloom: 0 } },
     ];
     for (const look of still) expect(adjustMedia(photo, look), look.filter).toBe(photo);
@@ -116,6 +116,7 @@ describe("an adjustment as a step", () => {
     ["a color, which no node lays on", mediaAfter("solid-color", "solid-color(#ff0000)", [photo])],
     ["settings of another step", mediaAfter("levels", "invert(100%)", [photo])],
     ["settings it can't read", mediaAfter("levels", "levels(sideways)", [photo])],
+    ["a vignette without a color", mediaAfter("vignette", "vignette(-80 60 40)", [photo])],
     ["two looks at once", mediaAfter("invert", "invert(100%); sepia(60%)", [photo])],
     ["a second source for a look of its own", mediaAfter("invert", "invert(100%)", [photo, photo])],
     ["a LUT file beside a look by name", mediaAfter("lut", "lut(panchromatic)", [photo, photo])],

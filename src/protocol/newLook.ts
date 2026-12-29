@@ -5,7 +5,7 @@ import { DEFAULT_FILM } from "./canvasFilm.ts";
 import type { Vignette } from "./vignette.ts";
 
 export const SOLID_COLOR = "#000000";
-export const VIGNETTE: Vignette = { amount: -50, size: 75, softness: 50 };
+export const VIGNETTE: Vignette = { color: "#000000", amount: 50, size: 75, softness: 50 };
 
 export function newLook(kind: AdjustmentLayerLook["filter"]): AdjustmentLayerLook;
 export function newLook(kind: AdjustmentLook["filter"]): AdjustmentLook;

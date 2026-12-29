@@ -171,7 +171,7 @@ describe("an adjustment", () => {
 
   // Black over white, each pixel by its place: 116 is the outer pixel's in a
   // row of four and 234 the inner's.
-  const oval = { vignette: { amount: -100, size: 50, softness: 100 } } as const;
+  const oval = { vignette: { color: "#000000", amount: 100, size: 50, softness: 100 } } as const;
   const reds = async (layers: Parameters<typeof composite>[2]) => {
     const data = await composite(4, 1, layers);
     return [0, 4, 8, 12].map((at) => (data[at + 3] ? data[at] : undefined));
@@ -192,7 +192,7 @@ describe("an adjustment", () => {
 
   it("rounds a vignette toward a circle or a rectangle in a frame that isn't square", async () => {
     const wide = async (roundness: number) => {
-      const change = { vignette: { amount: -100, size: 60, softness: 60, roundness } };
+      const change = { vignette: { color: "#000000", amount: 100, size: 60, softness: 60, roundness } };
       const layer = { ...image([255, 255, 255, 255]), pixels: solid([255, 255, 255, 255], 9, 3), changes: [change] };
       const data = await composite(9, 3, [layer]);
       // The outer pixel of the middle row, then of the middle column.
@@ -209,9 +209,16 @@ describe("an adjustment", () => {
     expect(await reds([white(4, { changes: [oval] })])).toEqual([116, 234, 234, 116]);
     const frame = { left: -2, top: 0, right: 2, bottom: 1 };
     expect(await reds([white(2, { changes: [oval], frame })])).toEqual([234, 116, undefined, undefined]);
-    const light = { vignette: { ...oval.vignette, amount: 100 } };
+    const light = { vignette: { ...oval.vignette, color: "#ffffff" } };
     const clear = image([0, 0, 0, 128], { changes: [light], frame: { left: 0, top: 0, right: 2, bottom: 2 } });
     expect(await pixel([clear])).toEqual([128, 128, 128, 128]);
+  });
+
+  it("mixes a vignette's color into each edge pixel without changing coverage", async () => {
+    const pixels = { width: 3, height: 1, data: Uint8Array.of(64, 64, 64, 128, 128, 128, 128, 255, 192, 192, 192, 0) };
+    const vignette = { color: "#2080e0", amount: 50, size: 20, softness: 1 };
+    const ramp = image([], { pixels, changes: [{ vignette }] });
+    expect([...(await composite(3, 1, [ramp]))]).toEqual([48, 96, 144, 128, 128, 128, 128, 255, 0, 0, 0, 0]);
   });
 
   it("holds brightness at white before contrast reads it", async () => {
@@ -273,7 +280,7 @@ describe("an adjustment", () => {
     const tenth = Float64Array.from({ length: 256 }, (_, i) => i / 10);
     // The dark corner of a far larger layer.
     const frame = { left: -2000, top: -2000, right: 256, bottom: 1 };
-    const vignette = { amount: -90, size: 0, softness: 1 };
+    const vignette = { color: "#000000", amount: 90, size: 0, softness: 1 };
     const innerGlow = { size: 4, spread: 100, color: "#000000", opacity: 0.9 };
     // Each leaves a tenth of every gray. Rounded, only 26 of the 256 would be
     // there to brighten again.

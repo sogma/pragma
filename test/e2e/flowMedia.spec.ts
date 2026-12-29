@@ -34,7 +34,7 @@ const LOOKS: Record<AdjustmentLayerLook["filter"], AdjustmentLayerLook> = {
   levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") ?? {} },
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") ?? {} },
   lut: { filter: "lut", lut: "panchromatic" },
-  vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40, roundness: 50 } },
+  vignette: { filter: "vignette", vignette: { color: "#2080e0", amount: 80, size: 60, softness: 40, roundness: 50 } },
   film: { filter: "film", film: DEFAULT_FILM },
 };
 const GENTLE: AdjustmentLayerLook[] = [
@@ -45,7 +45,7 @@ const GENTLE: AdjustmentLayerLook[] = [
   { filter: "grayscale", amount: 12 },
   { filter: "sepia", amount: 10 },
   { filter: "hue-saturation", hue: -8, saturation: -6, lightness: 3 },
-  { filter: "vignette", vignette: { amount: -25, size: 60, softness: 40 } },
+  { filter: "vignette", vignette: { color: "#000000", amount: 25, size: 60, softness: 40 } },
   { filter: "film", film: { emulsion: "fine", format: 35, seed: 47, ...FILM_EMULSIONS.fine.params } },
   { filter: "brightness-contrast", brightness: 98, contrast: 103 },
 ];

@@ -45,6 +45,7 @@ import {
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
+  takesEffects,
 } from "../protocol/canvasFile.ts";
 import type { LayerMask } from "../protocol/canvasMask.ts";
 import { MAX_MODEL_BYTES } from "../protocol/canvasObject.ts";
@@ -226,12 +227,20 @@ export async function findCanvasInText(
   }
   const luts = sources.luts.map((each) => ({ ...each, file: findLut(spaceRoot, each.lut, canvasPath) }));
   const masks = sources.masks.map((each) => ({ ...each, image: findImage(spaceRoot, each.mask.src, canvasPath) }));
-  // Its picture is kept under this. The word stands for how every canvas is
-  // drawn. One for a setting that older versions leave out goes beside it, on
-  // the canvases that have it, or two versions share one wrong picture.
+  // Readers that disagree on which layers to draw must not share a picture
+  // for the same file. Mark both omissions and settings another reader skips.
   const digest = createHash("sha256").update(text).update("\0floats:1");
-  if (everyLayer(canvas.layers).some((layer) => layer.kind === "shape" && layer.extrusion))
-    digest.update("\0shape-extrusion");
+  if (canvas.undrawn.length) digest.update("\0undrawn").update(JSON.stringify(canvas.undrawn));
+  const all = everyLayer(canvas.layers);
+  if (all.some((layer) => layer.kind === "shape" && layer.extrusion)) digest.update("\0shape-extrusion");
+  if (
+    all.some((layer) =>
+      layer.kind === "adjustment"
+        ? layer.filter === "vignette"
+        : takesEffects(layer) && layer.adjustments?.some((look) => look.filter === "vignette"),
+    )
+  )
+    digest.update("\0vignette-color");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { layer, font, installed } of texts) {
     const file = font ?? installed;

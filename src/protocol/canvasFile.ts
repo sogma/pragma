@@ -9,6 +9,7 @@
 // stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import { rgbOf } from "./canvasColor.ts";
 import {
   drawsPicture,
   extrusionValue,
@@ -2422,12 +2423,6 @@ function shadowColor(shadow: LayerShadow): string {
   return `rgb(${rgbOf(shadow.color).join(" ")} / ${formatNumber(shadow.opacity)})`;
 }
 
-/** A `#rrggbb` color's channels, 0 to 255. */
-export function rgbOf(color: string): [number, number, number] {
-  const n = Number.parseInt(color.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 // Whether the stroke draws through a filter in the filters block: every
 // stroke but a shape's and one along the letters of a text layer that draws
 // its words.
@@ -2687,7 +2682,7 @@ export function drawsVignette({ vignette }: VignetteLook, blend: BlendMode = "no
 }
 
 const vignetteId = (look: VignetteLook) =>
-  `vignette-${formatVignette(look.vignette).replace(/-/g, "m").replace(/ /g, "-")}`;
+  `vignette-${formatVignette(look.vignette).slice(1).replace(/-/g, "m").replace(/ /g, "-")}`;
 
 const hueSaturationKey = (look: HueSaturationLook) => hueSaturationValue(look).replace(/-/g, "m").replace(/ /g, "-");
 

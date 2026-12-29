@@ -1,6 +1,7 @@
 // Draws a chain's steps on the GPU. Each picture is kept in 16-bit floats, its
 // colors premultiplied and its first row first, and rounded once, onto a card.
 // The math is recolor.ts's and filmPixels.ts's, which the server draws by.
+import { rgbOf } from "../../src/protocol/canvasColor.ts";
 import type { FilmFrame } from "../../src/protocol/filmPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import type { ColorChange } from "../../src/protocol/pictureStack.ts";
@@ -77,6 +78,7 @@ vec3 changed(vec3 color) {
 // `shape` holds the amount, the size, the softness and the roundness.
 const VIGNETTE = recolored(`
 uniform vec4 shape;
+uniform vec3 tint;
 float far(vec2 squares) { return sqrt((squares.x + squares.y) / 2.0); }
 vec3 changed(vec3 color) {
   vec2 size = vec2(textureSize(source, 0));
@@ -91,8 +93,8 @@ vec3 changed(vec3 color) {
   }
   float start = (shape.y - shape.z / 2.0) / 100.0;
   float t = clamp((distance - start) * 100.0 / shape.z, 0.0, 1.0);
-  float share = abs(shape.x) / 100.0 * t * t * (3.0 - 2.0 * t);
-  return mix(color, vec3(shape.x < 0.0 ? 0.0 : 1.0), share);
+  float share = shape.x / 100.0 * t * t * (3.0 - 2.0 * t);
+  return mix(color, tint, share);
 }`);
 
 // Averages all that lies under a card's pixel, or a fine grain would show as
@@ -258,9 +260,11 @@ function build(gl: WebGL2RenderingContext, surface: OffscreenCanvas) {
       gl.uniform3fv(lookup?.location("domainMin") ?? null, domainMin);
       gl.uniform3fv(lookup?.location("domainMax") ?? null, domainMax);
     } else {
-      const { amount, size, softness, roundness = 0 }: Vignette = change.vignette;
+      const { color, amount, size, softness, roundness = 0 }: Vignette = change.vignette;
+      const [r, g, b] = rgbOf(color);
       gl.useProgram(vignette?.linked ?? null);
       gl.uniform4f(vignette?.location("shape") ?? null, amount, size, softness, roundness);
+      gl.uniform3f(vignette?.location("tint") ?? null, r / 255, g / 255, b / 255);
     }
   }
 

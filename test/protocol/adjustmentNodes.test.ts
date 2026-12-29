@@ -131,9 +131,12 @@ describe("an adjustment node", () => {
     expect(outputs.get("none")).toEqual({ media: outputs.get("load")?.image });
   });
 
-  it("fails on settings this version can't read, naming them", async () => {
-    const { errors } = await runFlow(chain(node("odd", "sepia", { adjust: "sepia(teal)" })), contextFor());
-    const problem = `This version of Pragma can't read the settings "sepia(teal)". It reads ones like "sepia(100%)".`;
+  it.each([
+    ["sepia", "sepia(teal)", "sepia(100%)"],
+    ["vignette", "vignette(-50 75 50)", "vignette(#000000 50 75 50)"],
+  ])("fails on %s settings this version can't read, naming them", async (type, adjust, sample) => {
+    const { errors } = await runFlow(chain(node("odd", type, { adjust })), contextFor());
+    const problem = `This version of Pragma can't read the settings "${adjust}". It reads ones like "${sample}".`;
     expect(errors.get("odd")).toBe(problem);
   });
 

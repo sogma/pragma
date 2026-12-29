@@ -127,15 +127,28 @@ export function createAdjustmentFields(
     };
   }
   if (filter === "brightness-contrast" || filter === "hue-saturation" || filter === "vignette") {
-    const element = el("div", "canvas-sliders");
+    const element = el("div", filter === "vignette" ? "canvas-vignette-fields" : "canvas-sliders");
     let shown: Vignette = VIGNETTE;
-    const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit, track }) => {
+    const swatch =
+      filter === "vignette"
+        ? createCanvasSwatch({
+            label: "Vignette color",
+            fallback: VIGNETTE.color,
+            preview: (color) => preview({ vignette: { ...shown, color } }),
+            change: (color) => change({ vignette: { ...shown, color } }),
+            cancel,
+          })
+        : undefined;
+    if (swatch) element.append(swatch.element);
+    const rows = SLIDERS[filter].map(({ key, label, glyph, min, max, neutral, unit, track }) => {
       const set = (value: number) =>
         (filter === "vignette"
           ? { vignette: plainVignette({ ...shown, [key]: value }) }
           : { [key]: value }) as LookChange;
       const row = createSliderRow({
+        filled: filter === "vignette",
         label,
+        glyph,
         min,
         max,
         reset: neutral,
@@ -152,7 +165,10 @@ export function createAdjustmentFields(
       element,
       show(look, editable) {
         if (look.filter !== filter) return;
-        if (look.filter === "vignette") shown = look.vignette;
+        if (look.filter === "vignette") {
+          shown = look.vignette;
+          swatch?.show(shown.color, editable);
+        }
         const values = look.filter === "vignette" ? look.vignette : look;
         for (const { key, row } of rows) {
           row.show((values as unknown as Record<string, number | undefined>)[key] ?? 0);

@@ -1329,7 +1329,10 @@ describe("a shape layer", () => {
   });
 
   it("frames a vignette of its own by its box, which a stroke draws past", () => {
-    const vignette: LayerAdjustment = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } };
+    const vignette: LayerAdjustment = {
+      filter: "vignette",
+      vignette: { color: "#125ec4", amount: 50, size: 75, softness: 50 },
+    };
     const filterOf = (layer: CanvasLayer) =>
       newCanvasHtml({ ...SIZE, layers: [layer] }, PATH).match(/<filter id="[^"]*"/)?.[0];
     const framed = filterOf({ ...SQUARE, adjustments: [vignette] });
@@ -1944,7 +1947,7 @@ describe("an adjustment layer", () => {
     }
   });
 
-  const OVAL = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+  const OVAL = { filter: "vignette", vignette: { color: "#125ec4", amount: 50, size: 75, softness: 50 } } as const;
 
   it("draws a vignette in the whole canvas for its own layer and a group, and in a picture's own box", () => {
     const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Edges", opacity: 1, ...OVAL };
@@ -1953,11 +1956,11 @@ describe("an adjustment layer", () => {
     const canvas = made([over, { ...group, adjustments: [OVAL] }]);
     expect(canvas.layers[0]).toEqual({ ...over, key: 0 });
     expect(canvas.layers[1]).toMatchObject({ adjustments: [OVAL], layers: [{ adjustments: image.adjustments }] });
-    expect(canvas.html).toContain('data-vignette="-50 75 50"');
-    expect(canvas.html).toContain('data-adjust="vignette(-50 75 50); vignette(-50 75 50) hidden"');
-    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-m50-75-50-normal')");
-    expect(canvas.html).toContain("filter: url('#vignette-m50-75-50')");
-    expect(canvas.html).toContain("filter: url('#vignette-m50-75-50-0_0_900_1200')");
+    expect(canvas.html).toContain('data-vignette="#125ec4 50 75 50"');
+    expect(canvas.html).toContain('data-adjust="vignette(#125ec4 50 75 50); vignette(#125ec4 50 75 50) hidden"');
+    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-125ec4-50-75-50-normal')");
+    expect(canvas.html).toContain("filter: url('#vignette-125ec4-50-75-50')");
+    expect(canvas.html).toContain("filter: url('#vignette-125ec4-50-75-50-0_0_900_1200')");
     expect(canvas.html.match(/<filter id=/g)).toHaveLength(3);
     expect(canvas.html).toContain('x="-900" y="-1200" width="2700" height="3600"');
     // Its bytes stay as they are in a save of another layer.
@@ -1968,23 +1971,34 @@ describe("an adjustment layer", () => {
     );
   });
 
+  it("shares a vignette's filter only when the colors agree too", () => {
+    const warm = { ...OVAL, vignette: { ...OVAL.vignette, color: "#eb9208" } };
+    const adjustments = [OVAL, warm, OVAL];
+    const { html, layers } = made([{ ...BEACH, adjustments }]);
+    expect(layers[0]).toMatchObject({ adjustments });
+    expect(html).toContain(
+      "filter: url('#vignette-125ec4-50-75-50') url('#vignette-eb9208-50-75-50') url('#vignette-125ec4-50-75-50')",
+    );
+    expect(html.match(/<filter id=/g)).toHaveLength(2);
+  });
+
   it("names a vignette's filter by its roundness, below 0 and above", () => {
     const round = (roundness: number) => ({ ...OVAL, vignette: { ...OVAL.vignette, roundness } });
     const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Edges", opacity: 1, ...round(-40) };
     const canvas = made([over, { ...BEACH, adjustments: [round(40), round(-40)] }]);
     expect(canvas.layers).toMatchObject([round(-40), { adjustments: [round(40), round(-40)] }]);
-    expect(canvas.html).toContain('data-vignette="-50 75 50 -40"');
-    expect(canvas.html).toContain('data-adjust="vignette(-50 75 50 40); vignette(-50 75 50 -40)"');
-    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-m50-75-50-m40-normal')");
-    expect(canvas.html).toContain("filter: url('#vignette-m50-75-50-40') url('#vignette-m50-75-50-m40')");
+    expect(canvas.html).toContain('data-vignette="#125ec4 50 75 50 -40"');
+    expect(canvas.html).toContain('data-adjust="vignette(#125ec4 50 75 50 40); vignette(#125ec4 50 75 50 -40)"');
+    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-125ec4-50-75-50-m40-normal')");
+    expect(canvas.html).toContain("filter: url('#vignette-125ec4-50-75-50-40') url('#vignette-125ec4-50-75-50-m40')");
   });
 
   it("frames a group's vignette again when the canvas takes another size", () => {
     const group: CanvasLayer = { kind: "group", name: "G", isolation: "isolate", opacity: 1, layers: [BEACH] };
     const canvas = made([{ ...group, adjustments: [OVAL] }]);
     const wider = writeCanvas(canvas, { ...canvas, width: 1000 }, PATH);
-    expect(wider).toContain("filter: url('#vignette-m50-75-50-0_0_1000_1200')");
-    expect(wider).toContain('<filter id="vignette-m50-75-50-0_0_1000_1200"');
+    expect(wider).toContain("filter: url('#vignette-125ec4-50-75-50-0_0_1000_1200')");
+    expect(wider).toContain('<filter id="vignette-125ec4-50-75-50-0_0_1000_1200"');
     expect(wider).not.toContain("0_0_900_1200");
   });
 
@@ -1992,18 +2006,33 @@ describe("an adjustment layer", () => {
     const none = { filter: "vignette", vignette: { ...OVAL.vignette, amount: 0 } } as const;
     const layer: CanvasAdjustmentLayer = { kind: "adjustment", name: "None", opacity: 1, ...none };
     const canvas = made([layer, { ...BEACH, adjustments: [none] }]);
-    expect(canvas.html).toContain('data-vignette="0 75 50"');
+    expect(canvas.html).toContain('data-vignette="#125ec4 0 75 50"');
+    expect(canvas.layers).toMatchObject([none, { adjustments: [none] }]);
     expect(canvas.html).not.toContain("<filter id=");
     expect(canvas.html).not.toContain("url('#");
-    expect(made([{ ...layer, blend: "multiply" }]).html).toContain('<filter id="adjustment-vignette-0-75-50-multiply"');
+    expect(made([{ ...layer, blend: "multiply" }]).html).toContain(
+      '<filter id="adjustment-vignette-125ec4-0-75-50-multiply"',
+    );
   });
 
   it("refuses a vignette out of range and a second adjustment beside one", () => {
     const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
-    for (const value of ["", "-50", "-50 75", "-101 75 50", "0 101 50", "0 75 0", "1.5 75 50", "0 75 50 101"]) {
+    for (const value of [
+      "",
+      "-50 75 50",
+      "50 75 50",
+      "0 75 50 40",
+      "#000 50 75 50",
+      "#000000 -50 75 50",
+      "#000000 101 75 50",
+      "#000000 0 101 50",
+      "#000000 0 75 0",
+      "#000000 1.5 75 50",
+      "#000000 0 75 50 101",
+    ]) {
       expect(read(`data-vignette="${value}"`)?.readOnly).toContain('Layer "A" sets data-vignette');
     }
-    expect(read('data-vignette="0 75 50" data-lut=""')?.readOnly).toContain('Layer "A" sets more than one');
+    expect(read('data-vignette="#125ec4 0 75 50" data-lut=""')?.readOnly).toContain('Layer "A" sets more than one');
   });
 
   const LEVELS: CanvasAdjustmentLayer = {
@@ -2550,9 +2579,12 @@ describe("a layer's own adjustments", () => {
       "saturate(120%)",
       "hue-saturation(0 0)",
       "hue-saturation(200 0 0)",
-      "vignette(-50 75)",
-      "vignette(0 75 0)",
-      "vignette(0 75 50 -101)",
+      "vignette(-50 75 50)",
+      "vignette(50 75 50) hidden",
+      "vignette(#000000 50 75)",
+      "vignette(#000000 -50 75 50)",
+      "vignette(#000000 0 75 0)",
+      "vignette(#000000 0 75 50 -101)",
     ]) {
       expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-adjust="${value}"></li>`))?.readOnly).toBe(
         `Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`,

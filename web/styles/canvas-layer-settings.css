@@ -193,23 +193,62 @@
   }
 }
 
-.canvas-star-fields {
+.canvas-star-fields,
+.canvas-vignette-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 6px;
+
+  @media (forced-colors: active) {
+    .field-mark-glyph {
+      forced-color-adjust: preserve-parent-color;
+    }
+
+    .number-box:focus-within {
+      outline: 2px solid Highlight;
+    }
+  }
 }
 
 .canvas-star-fields > :last-child .number-box-input {
   width: 7ch;
 }
 
+.canvas-vignette-fields {
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+}
+
+.canvas-vignette-fields > .canvas-text-swatch {
+  grid-row: 1 / 3;
+  align-self: start;
+  width: 26px;
+}
+
 @media (forced-colors: active) {
-  .canvas-star-fields .field-mark-glyph {
-    forced-color-adjust: preserve-parent-color;
+  .canvas-vignette-fields .canvas-text-swatch-fill {
+    forced-color-adjust: none;
+  }
+}
+
+@container layer-settings (width < 200px) {
+  .canvas-vignette-fields .number-box {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+}
+
+@container layer-settings (width < 170px) {
+  .canvas-vignette-fields {
+    column-gap: 3px;
   }
 
-  .canvas-star-fields .number-box:focus-within {
-    outline: 2px solid Highlight;
+  .canvas-vignette-fields > .canvas-text-swatch {
+    width: 20px;
+    margin-top: 2px;
+  }
+
+  .canvas-vignette-fields .number-box {
+    font-size: var(--small-font-size);
   }
 }
 

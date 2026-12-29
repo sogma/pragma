@@ -54,7 +54,7 @@ const LOOKS = {
   levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") },
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
   panchromatic: { filter: "lut", lut: "panchromatic" },
-  vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40 } },
+  vignette: { filter: "vignette", vignette: { color: "#000000", amount: 80, size: 60, softness: 40 } },
   film: { filter: "film", film: { ...DEFAULT_FILM, grainOff: true } },
 };
 
@@ -103,29 +103,39 @@ function cases() {
     ...looks,
     layers: [{ ...top, opacity: 0.6, blend: "multiply" }, ...rest],
   });
-  const oval = (amount, size, softness) => ({ filter: "vignette", vignette: { amount, size, softness } });
+  const oval = (color, amount, size, softness) => ({
+    filter: "vignette",
+    vignette: { color, amount, size, softness },
+  });
   const ovals = {
-    lighter: oval(70, 60, 40),
-    hard: oval(-100, 60, 1),
-    wide: oval(-80, 20, 100),
-    corners: oval(-100, 100, 60),
+    lighter: oval("#ffffff", 70, 60, 40),
+    color: oval("#287ace", 80, 60, 40),
+    hard: oval("#000000", 100, 60, 1),
+    wide: oval("#000000", 80, 20, 100),
+    corners: oval("#000000", 100, 100, 60),
   };
   for (const [name, look] of Object.entries(ovals)) {
     own(`own vignette ${name}`, { adjustments: [look] });
     over(`layer vignette ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
   }
   for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
-    over(`layer vignette in ${blend}`, { kind: "adjustment", name: "Oval", opacity: 1, blend, ...oval(-60, 50, 50) });
+    over(`layer vignette in ${blend}`, {
+      kind: "adjustment",
+      name: "Oval",
+      opacity: 1,
+      blend,
+      ...oval("#287ace", 60, 50, 50),
+    });
   // In frames that aren't square, where a circle is no oval.
   for (const roundness of [-100, -40, 50, 100]) {
-    const wide = oval(-90, 60, 40);
+    const wide = oval("#000000", 90, 60, 40);
     wide.vignette.roundness = roundness;
     own(`own vignette round ${roundness}`, { src: "wide.png", adjustments: [wide] });
     own(`own vignette round ${roundness} tall`, { src: "tall.png", adjustments: [wide] });
     over(`layer vignette round ${roundness}`, { kind: "adjustment", name: "Oval", opacity: 1, ...wide }, 110);
   }
-  own("own vignette cut", { x: -50, y: 90, adjustments: [oval(-90, 50, 50)] });
-  own("own vignette turned", { rotation: 90, adjustments: [oval(-90, 50, 50)] });
+  own("own vignette cut", { x: -50, y: 90, adjustments: [oval("#000000", 90, 50, 50)] });
+  own("own vignette turned", { rotation: 90, adjustments: [oval("#000000", 90, 50, 50)] });
   const shape = (name, fields) => {
     const box = { x: 40, y: 45, width: 121, height: 96 };
     over(`shape ${name}`, { kind: "shape", name, opacity: 1, ...box, color: "#e08030", ...fields });
@@ -396,7 +406,7 @@ function cases() {
   for (const position of STROKE_POSITIONS)
     shape(`own vignette stroke ${position}`, {
       shape: "rectangle",
-      adjustments: [oval(-90, 40, 60)],
+      adjustments: [oval("#000000", 90, 40, 60)],
       ...outlined(position, 12),
     });
   return all;

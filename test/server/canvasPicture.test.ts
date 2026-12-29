@@ -84,6 +84,40 @@ beforeEach(() => {
 });
 
 describe("a canvas's picture version", () => {
+  const unmarkedVersion = (file: string) =>
+    createHash("sha256").update(readFileSync(file)).update("\0floats:1").digest("hex").slice(0, 32);
+
+  async function expectDistinctVersion(layer: CanvasLayer) {
+    const file = await canvasAt("poster.canvas.html", [layer]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    expect(found?.version).toBeDefined();
+    expect(found?.version).not.toBe(unmarkedVersion(file));
+  }
+
+  it("doesn't reuse a picture that drew a vignette without a color", async () => {
+    const file = await put(
+      "poster.canvas.html",
+      '<html data-format="canvas"><ol data-role="layers" data-width="4" data-height="4">' +
+        '<li data-kind="adjustment" data-name="Edges" data-vignette="-50 75 50"></li></ol></html>',
+    );
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    expect(found?.canvas.undrawn).toEqual(["Edges"]);
+    expect(found?.version).not.toBe(unmarkedVersion(file));
+  });
+
+  it("distinguishes a colored vignette from a picture that omitted it, including one inside a group", async () => {
+    const look = { filter: "vignette", vignette: { color: "#2080e0", amount: 50, size: 75, softness: 50 } } as const;
+    await expectDistinctVersion({ kind: "adjustment", name: "Oval", opacity: 1, ...look });
+    const dot = { kind: "shape", name: "Dot", shape: "ellipse", x: 0, y: 0, width: 4, height: 4 } as const;
+    await expectDistinctVersion({
+      kind: "group",
+      name: "Inside",
+      isolation: "isolate",
+      opacity: 1,
+      layers: [{ ...dot, color: "#ffffff", opacity: 1, adjustments: [look] }],
+    });
+  });
+
   it("distinguishes a flat shape with 3D switched off from a picture that omitted it", async () => {
     const shape: CanvasShapeLayer = {
       kind: "shape",
@@ -97,11 +131,7 @@ describe("a canvas's picture version", () => {
       opacity: 1,
       extrusion: { ...EXTRUSION, hidden: true },
     };
-    const file = await canvasAt("poster.canvas.html", [shape]);
-    const omitted = createHash("sha256").update(readFileSync(file)).update("\0floats:1").digest("hex").slice(0, 32);
-    const found = await findCanvas(root, "poster.canvas.html", file);
-    expect(found?.version).toBeDefined();
-    expect(found?.version).not.toBe(omitted);
+    await expectDistinctVersion(shape);
   });
 
   it("isn't the one of a picture whose steps were rounded", async () => {
@@ -988,7 +1018,7 @@ describe("a canvas's solid colors", () => {
 
 describe("a canvas's vignettes", () => {
   // Half of one shows at the middle of its frame.
-  const vignette = { amount: 100, size: 0, softness: 1 };
+  const vignette = { color: "#ffffff", amount: 100, size: 0, softness: 1 };
 
   it("draws on an adjustment layer and on the image itself", async () => {
     await put("art.png", await solid("#c84600", 1, 1));

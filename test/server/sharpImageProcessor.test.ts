@@ -1305,7 +1305,7 @@ describe("ratchet: image library", () => {
 
   it("turns a vignette with its layer, and frames one the canvas cuts by the whole layer", async () => {
     const picture = { mediaType: "image/png" as const, data: await solid("#ffffff", 4, 2) };
-    const changes = [{ vignette: { amount: -100, size: 50, softness: 100 } }];
+    const changes = [{ vignette: { color: "#000000", amount: 100, size: 50, softness: 100 } }];
     const layer = { picture, x: 0, y: 0, opacity: 1, changes };
     const upright = await processor.flatten({ width: 4, height: 4, layers: [{ ...layer, y: 1, rotation: 90 }] });
     const down = await pixelsOf(upright.data);

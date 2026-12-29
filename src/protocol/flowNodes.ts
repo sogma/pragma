@@ -1415,7 +1415,7 @@ const ADJUSTMENTS = {
   ]),
   curves: adjustmentNode("curves", "Curves", "An image with its tones moved along curves.", ["tone", "contrast"]),
   lut,
-  vignette: adjustmentNode("vignette", "Vignette", "An image with its edges darkened or lightened.", [
+  vignette: adjustmentNode("vignette", "Vignette", "An image with its edges tinted in a chosen color.", [
     "corners",
     "frame",
   ]),

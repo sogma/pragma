@@ -56,6 +56,14 @@ export interface NumberBox {
   setDisabled(disabled: boolean): void;
 }
 
+/** Use the native track's position so the marker also follows a nonlinear scale. */
+export function showFieldFill(element: HTMLElement, range: HTMLInputElement): void {
+  const min = Number(range.min);
+  const max = Number(range.max);
+  const amount = max === min ? 0 : (range.valueAsNumber - min) / (max - min);
+  element.style.setProperty("--amount", String(amount));
+}
+
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const { min, max, step, empty, unit = "", compact = false } = options;
   const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
@@ -91,8 +99,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     if (!range) return;
     range.value = String(n ?? min);
     range.setAttribute("aria-valuetext", text(n));
-    const amount = max === min ? 0 : (range.valueAsNumber - min) / (max - min);
-    element.style.setProperty("--amount", String(amount));
+    showFieldFill(element, range);
   }
 
   // The whole number taking the short one's place drops the selection Tab
