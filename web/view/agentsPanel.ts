@@ -58,9 +58,14 @@ function setupMessage(result: AgentSetupResult, agent: SetupAgent) {
   return agent === "codex" ? "Preparing sign-in…" : `Finish signing in with ${agents[agent].name} in your browser.`;
 }
 
-function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus) {
+function agentDetails(agent: SetupAgent, { executable, state }: AgentStatus, { permissions = false } = {}) {
   const details = el("details", "agent-technical-details");
   const { element: facts, add } = createDialogDetails();
+  if (permissions) {
+    add("Computer", computerAccess(agents[agent].name));
+    add("Data", dataNotice(agent));
+    add("Cost", COST_NOTICE);
+  }
   add("Protocol", "Agent Client Protocol (ACP)");
   if (executable) add("Program", executable);
   if (state !== "managed") {
@@ -71,7 +76,7 @@ function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus)
     add(
       "Sign-in",
       agent === "antigravity"
-        ? "Antigravity CLI keeps a separate Google sign-in for this space, independent of the account in your terminal."
+        ? "Antigravity CLI keeps a separate Google sign-in for this space in a local file, independent of the account in your terminal."
         : "The command-line app manages your sign-in. Pragma doesn’t store your credentials.",
     );
     if (agent === "claude")
@@ -81,7 +86,7 @@ function technicalDetails(agent: SetupAgent, { executable, state }: AgentStatus)
       );
   }
   add("Network", "The app may make other network requests based on its settings.");
-  details.append(el("summary", "", "Technical details"), facts);
+  details.append(el("summary", "", permissions ? "Details" : "Technical details"), facts);
   return details;
 }
 
@@ -89,10 +94,11 @@ function computerAccess(name: string) {
   return `${name} can run commands on your computer and read or change files outside this space.`;
 }
 
-function usageNotice(agent: SetupAgent) {
-  const { provider } = agents[agent];
-  return `${provider} may receive prompts and file contents. Usage may cost extra, with no spending cap in Pragma.`;
+function dataNotice(agent: SetupAgent) {
+  return `${agents[agent].provider} may receive prompts and file contents.`;
 }
+
+const COST_NOTICE = "Usage may cost extra, with no spending cap in Pragma.";
 
 function billingFor(agent: SetupAgent, { state, connection }: AgentStatus) {
   if (state === "managed" && !connection) return;
@@ -113,16 +119,8 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
   const body = el("div", "dialog-body");
   body.append(
     el("div", "inline-warning", `${computerAccess(name)} Only edits made through Pragma’s tools wait for review.`),
-    el("p", "dialog-message", `You’ll use your ${billing}. ${usageNotice(agent)}`),
+    el("p", "dialog-message", `You’ll use your ${billing}. ${dataNotice(agent)} ${COST_NOTICE}`),
   );
-  if (agent === "antigravity")
-    body.append(
-      el(
-        "p",
-        "dialog-message",
-        "Antigravity CLI saves your sign-in credentials in a local file for this space. You can sign out when you disconnect.",
-      ),
-    );
   if (!sandbox)
     body.append(
       el(
@@ -136,7 +134,7 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
   const cancel = dialogButton("Cancel");
   const proceed = dialogButton("Trust and connect", { primary: true, danger: true });
   const actions = dialogActions(cancel, proceed);
-  body.append(technicalDetails(agent, settings.agents[agent]), actions);
+  body.append(agentDetails(agent, settings.agents[agent]), actions);
   const handle = deps.dialog().open({
     title: `Connect ${name}?`,
     content: body,
@@ -235,10 +233,10 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   const listMessage = createSettingsMessage(listStatus);
   const page = must<HTMLElement>('[data-settings-subpage="agent"]', root);
   const title = must<HTMLElement>("#agent-title", page);
+  const back = must<HTMLElement>(".settings-subpage-back", page);
+  const installationRow = must<HTMLElement>("#agent-installation-row", page);
   const installation = must<HTMLElement>("#agent-installation", page);
   const account = must<HTMLElement>("#agent-account", page);
-  const usage = must<HTMLElement>("#agent-usage", page);
-  const permissions = must<HTMLElement>("#agent-permissions", page);
   const details = must<HTMLElement>("#agent-details", page);
   const start = must<HTMLButtonElement>("#agents-connect", page);
   const revoke = must<HTMLButtonElement>("#agents-disconnect", page);
@@ -403,6 +401,9 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     title.textContent = name;
     const missing = state === "missing" || (state === "expired" && !approval);
     const managed = state === "managed";
+    const connected = state === "connected";
+    const hasAccess = connected || (managed && !!billing);
+    installationRow.hidden = connected;
     installation.textContent = detail ?? (missing ? "App not found." : managed ? "Managed at startup" : "Installed");
     if (missing) {
       const guide = markExternalLink(el("a", "", "Installation guide"));
@@ -418,21 +419,21 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       busy: "Setup in progress",
       expired: "Reconnect to renew access",
     }[state];
-    account.hidden = usage.hidden = !billing;
+    account.hidden = !billing;
     must("#agent-billing", page).replaceChildren(
       ...(billing ? [`${billing} · `, state === "expired" ? el("span", "provider-attention", access) : access] : []),
     );
-    usage.textContent = usageNotice(agent);
-    models.hidden = state !== "connected";
+    models.hidden = !connected;
     renderModels(status.modelList);
     start.hidden = !approval || (state !== "available" && state !== "expired");
     start.textContent = state === "expired" ? "Reconnect" : "Connect";
     start.setAttribute("aria-label", `${start.textContent} ${name}`);
-    revoke.hidden = state !== "connected" && state !== "expired";
+    revoke.hidden = !connected && state !== "expired";
     revoke.setAttribute("aria-label", `Disconnect ${name}`);
-    permissions.hidden = false;
-    must("#agent-access", page).textContent = computerAccess(name);
-    details.replaceChildren(technicalDetails(agent, status));
+    details.hidden = !hasAccess;
+    const fold = agentDetails(agent, status, { permissions: true });
+    fold.open = managed;
+    details.replaceChildren(fold);
   }
 
   start.addEventListener("click", () => {
@@ -477,8 +478,12 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       if (selected) {
         const focused = document.activeElement;
         show(settings, selected);
-        if ((focused === start && start.hidden) || (focused === revoke && revoke.hidden))
-          check.focus({ preventScroll: true });
+        if (
+          (focused === start && start.hidden) ||
+          (focused === revoke && revoke.hidden) ||
+          (focused === check && installationRow.hidden)
+        )
+          (installationRow.hidden ? back : check).focus({ preventScroll: true });
       }
     } catch (error) {
       current = undefined;
@@ -490,8 +495,9 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
         : "Couldn’t check the installed apps.";
       if (selected) {
         installation.textContent = "Status unavailable";
+        installationRow.hidden = false;
         if (document.activeElement === start || document.activeElement === revoke) check.focus();
-        models.hidden = account.hidden = usage.hidden = permissions.hidden = start.hidden = revoke.hidden = true;
+        models.hidden = account.hidden = details.hidden = start.hidden = revoke.hidden = true;
         modelRequest = undefined;
         message.show(reason, unavailable ? "warning" : "error");
       }

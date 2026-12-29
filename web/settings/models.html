@@ -41,7 +41,7 @@
   <div id="agents-status" role="status" hidden></div>
   <div class="settings-group">
     <div class="settings-card">
-      <div class="field-row">
+      <div id="agent-installation-row" class="field-row">
         <div class="field-row-text">
           <div class="field-row-title">Installation</div>
           <div id="agent-installation" class="field-row-description"></div>
@@ -56,7 +56,6 @@
         <button id="agents-connect" type="button" class="btn primary" hidden></button>
       </div>
     </div>
-    <p id="agent-usage" class="settings-group-note"></p>
   </div>
   <div id="agent-models" class="settings-group" hidden>
     <div class="settings-group-head">
@@ -77,16 +76,9 @@
       <div id="agent-models-list" class="providers-form-models-list settings-block"></div>
     </div>
   </div>
-  <div class="settings-group" id="agent-permissions">
-    <h4 class="section-label settings-group-title">Permissions</h4>
+  <div class="settings-group">
     <div class="settings-card">
-      <div class="field-row">
-        <div class="field-row-text">
-          <div class="field-row-title">Computer access</div>
-          <div id="agent-access" class="field-row-description"></div>
-        </div>
-      </div>
-      <div id="agent-details"></div>
+      <div id="agent-details" hidden></div>
     </div>
   </div>
   <div class="settings-group">

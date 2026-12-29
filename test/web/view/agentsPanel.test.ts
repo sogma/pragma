@@ -54,6 +54,10 @@ const row = (name: SetupAgent) => find(`#agents-list [data-agent="${name}"]`);
 const start = () => find("#agents-connect");
 const revoke = () => find("#agents-disconnect");
 const proceed = () => find(".dialog-primary");
+const back = () => find('[data-settings-subpage="agent"] .settings-subpage-back');
+const check = () => find("#agents-refresh");
+const installationRow = () => find("#agent-installation-row");
+const details = () => find("#agent-details");
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const modelPills = () => [...document.querySelectorAll<HTMLButtonElement>("#agent-models-list button")];
 const search = () => must<HTMLInputElement>("#agent-model-search");
@@ -249,6 +253,10 @@ describe("Settings → AI Models, local apps", () => {
     expect(find("#agent-installation").textContent).toContain("Configured on the command line.");
     expect(find("#agent-billing").textContent).toContain("API billing");
     expect(find("#agent-models").hidden).toBe(true);
+    expect(installationRow().hidden).toBe(false);
+    expect(details().hidden).toBe(false);
+    expect(details().querySelector("details")?.open).toBe(true);
+    expect(details().textContent).toContain("Claude Code can run commands on your computer");
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(true);
     expect(row("codex")).toBeNull();
@@ -318,25 +326,24 @@ describe("Settings → AI Models, local apps", () => {
 
   it("keeps focus on Check again and removes stale actions until the status is known", async () => {
     await panel("codex");
-    const check = find("#agents-refresh");
     const result = Promise.withResolvers<AgentSettings>();
     settings.mockReturnValueOnce(result.promise);
-    check.focus();
-    check.click();
-    check.click();
+    check().focus();
+    check().click();
+    check().click();
     expect(settings).toHaveBeenCalledTimes(2);
-    expect(check.getAttribute("aria-disabled")).toBe("true");
-    expect(check.disabled).toBe(false);
+    expect(check().getAttribute("aria-disabled")).toBe("true");
+    expect(check().disabled).toBe(false);
     result.reject(new Error("offline"));
     await tick();
     expect(find("#agents-status").hidden).toBe(false);
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(true);
-    expect(document.activeElement).toBe(check);
-    check.click();
+    expect(document.activeElement).toBe(check());
+    check().click();
     await tick();
-    expect(check.hasAttribute("aria-disabled")).toBe(false);
-    expect(document.activeElement).toBe(check);
+    expect(check().hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(check());
     expect(start().hidden).toBe(false);
     expect(start().ariaLabel).toBe("Connect Codex");
     expect(find("#agents-status").hidden).toBe(true);
@@ -370,7 +377,7 @@ describe("Settings → AI Models, local apps", () => {
     ["codex", "Codex", "ChatGPT account", "OpenAI"],
     ["antigravity", "Antigravity", "Google account", "Google"],
   ] as const)(
-    "keeps %s access and billing visible with technical details collapsed",
+    "warns about %s when connecting, and not on its page before that",
     async (key, name, account, provider) => {
       const { dialog, deps, addChoices } = await panel(key);
       expect(find("#agents-list button")).toBeNull();
@@ -383,11 +390,8 @@ describe("Settings → AI Models, local apps", () => {
       expect(find("#agent-title").textContent).toBe(name);
       expect(find("#agent-installation").textContent).toBe("Installed");
       expect(find("#agent-billing").textContent).toContain(account);
-      expect(find("#agent-usage").textContent).toContain(provider);
-      expect(find("#agent-access").textContent).toContain("outside this space");
-      expect(find("#agent-details details").textContent).toContain(available.agents[key].executable);
-      expect(find("#agent-details details").textContent).toContain("Agent Client Protocol");
-      expect(find("#agent-details details").hasAttribute("open")).toBe(false);
+      expect(installationRow().hidden).toBe(false);
+      expect(details().hidden).toBe(true);
       expect(setup).not.toHaveBeenCalled();
       expect(start().getAttribute("aria-label")).toBe(`Connect ${name}`);
       start().focus();
@@ -405,18 +409,23 @@ describe("Settings → AI Models, local apps", () => {
       expect(billing).toContain(`${provider} may receive prompts and file contents`);
       expect(billing).toContain("cost extra");
       expect(billing).toContain("no spending cap");
-      const details = modal.querySelector("details");
-      expect(details?.open).toBe(false);
+      expect(document.querySelectorAll(".dialog-body > .dialog-message")).toHaveLength(2);
+      const fold = modal.querySelector("details");
+      expect(fold?.open).toBe(false);
       expect(find('[role="dialog"] summary').textContent).toBe("Technical details");
       find('[role="dialog"] summary').click();
-      expect(details?.open).toBe(true);
-      expect(details?.textContent).toContain(available.agents[key].executable);
-      expect(details?.textContent).toContain("asks again if the program moves");
-      expect(details?.textContent).toContain(
-        key === "antigravity" ? "separate Google sign-in for this space" : "doesn’t store your credentials",
+      expect(fold?.open).toBe(true);
+      expect(fold?.textContent).toContain("Agent Client Protocol");
+      expect(fold?.textContent).toContain(available.agents[key].executable);
+      expect(fold?.textContent).toContain("asks again if the program moves");
+      expect(fold?.textContent).toContain(
+        key === "antigravity"
+          ? "separate Google sign-in for this space in a local file"
+          : "doesn’t store your credentials",
       );
-      expect(details?.textContent).toContain("other network requests");
-      expect(details?.textContent?.includes("Claude Agent SDK")).toBe(key === "claude");
+      expect(fold?.textContent).toContain("other network requests");
+      expect(fold?.textContent?.includes("Claude Agent SDK")).toBe(key === "claude");
+      expect(fold?.textContent).not.toContain("run commands on your computer");
       expect(modal.innerHTML).not.toContain(available.agents[key].approval);
       dialog.escape();
       await tick();
@@ -462,6 +471,8 @@ describe("Settings → AI Models, local apps", () => {
     expect(warned(row("claude"))).toBe("Installation required");
     expect(warned(row("codex"))).toBe("Reconnect required");
     expect(find("#agent-installation").textContent).toContain("Install Claude Code first.");
+    expect(installationRow().hidden).toBe(false);
+    expect(details().hidden).toBe(true);
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(false);
     expect(find('[aria-label="Claude Code installation guide"]').getAttribute("href")).toBe(
@@ -553,7 +564,6 @@ describe("Settings → AI Models, local apps", () => {
     const url = "https://accounts.google.com/o/oauth2/auth?state=private";
     setup.mockResolvedValueOnce({ phase: "signing-in", id: "google", challenge: { url } });
     start().click();
-    expect(find('[role="dialog"]').textContent).toContain("credentials in a local file for this space");
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledWith({
@@ -569,11 +579,25 @@ describe("Settings → AI Models, local apps", () => {
     settings.mockResolvedValueOnce({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, antigravity: { state: "connected", modelList } },
+      agents: { ...available.agents, antigravity: { ...available.agents.antigravity, state: "connected", modelList } },
     });
     await tick(1200);
     expect(row("antigravity").textContent).toContain("Connected in this space · Google account");
-    expect(find("#agent-usage").textContent).toContain("Google may receive prompts");
+    expect(installationRow().hidden).toBe(true);
+    expect(details().hidden).toBe(false);
+    expect(details().querySelector("details")?.open).toBe(false);
+    expect(details().querySelector("summary")?.textContent).toBe("Details");
+    const facts = Array.from(details().querySelectorAll("dt"), (term) => [
+      term.textContent,
+      term.nextElementSibling?.textContent,
+    ]);
+    expect(facts.slice(0, 5)).toEqual([
+      ["Computer", "Antigravity can run commands on your computer and read or change files outside this space."],
+      ["Data", "Google may receive prompts and file contents."],
+      ["Cost", "Usage may cost extra, with no spending cap in Pragma."],
+      ["Protocol", "Agent Client Protocol (ACP)"],
+      ["Program", available.agents.antigravity.executable],
+    ]);
     expect(modelPills().map((pill) => pill.textContent)).toEqual(["Fast", "Balanced"]);
   });
 
@@ -614,7 +638,7 @@ describe("Settings → AI Models, local apps", () => {
     await tick(1200);
     expect(find('[role="dialog"]')).toBeNull();
     expect(deps.refreshAgents).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).toBe(find("#agents-refresh"));
+    expect(document.activeElement).toBe(back());
     expect(revoke().hidden).toBe(false);
     expect(start().hidden).toBe(true);
     expect(revoke().textContent).toBe("Disconnect");
@@ -710,13 +734,49 @@ describe("Settings → AI Models, local apps", () => {
       .mockResolvedValue({ ...available, sandbox: true });
     const { addChoices } = await panel("codex");
     expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Antigravity" }]);
+    revoke().focus();
     revoke().click();
     proceed().click();
     await tick();
     expect(row("codex")).toBeNull();
     expect(find("#agent-models").hidden).toBe(true);
+    expect(installationRow().hidden).toBe(false);
+    expect(details().hidden).toBe(true);
+    expect(document.activeElement).toBe(check());
     expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Codex" }, { label: "Antigravity" }]);
     expect(find("#agents-status").textContent).toContain("Codex disconnected");
+  });
+
+  it("offers another check when the status is lost after disconnecting", async () => {
+    settings
+      .mockResolvedValueOnce({
+        ...available,
+        sandbox: true,
+        agents: { ...available.agents, codex: { state: "connected", modelList } },
+      })
+      .mockRejectedValueOnce(new Error("offline"));
+    await panel("codex");
+    revoke().focus();
+    revoke().click();
+    proceed().click();
+    await tick();
+    expect(installationRow().hidden).toBe(false);
+    expect(find("#agent-installation").textContent).toBe("Status unavailable");
+    expect(details().hidden).toBe(true);
+    expect(document.activeElement).toBe(check());
+  });
+
+  it("keeps keyboard focus on the page when Check again finds the app connected", async () => {
+    await panel("claude");
+    settings.mockResolvedValueOnce({
+      ...available,
+      agents: { ...available.agents, claude: { state: "connected", modelList } },
+    });
+    check().focus();
+    check().click();
+    await tick();
+    expect(installationRow().hidden).toBe(true);
+    expect(document.activeElement).toBe(back());
   });
 
   it.each([false, true])("disconnects Antigravity with sign-out set to %s only on confirmation", async (signOut) => {

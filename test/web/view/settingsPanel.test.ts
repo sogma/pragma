@@ -196,8 +196,7 @@ describe("Settings' categories", () => {
     const agent = section('.settings-subpage[data-settings-subpage="agent"][data-settings-parent="models"]');
     expect(agent.querySelector(".settings-subpage-head + [role=status]")).toBe(section("#agents-status"));
     expect(agent.contains(section("#agents-refresh"))).toBe(true);
-    const permissions = agent.querySelectorAll("#agent-permissions .field-row-title");
-    expect(Array.from(permissions, (title) => title.textContent)).toEqual(["Computer access"]);
+    expect(agent.contains(section("#agent-details"))).toBe(true);
     await settings.open("tools");
     const tools = section('.settings-category[data-settings-category="tools"]');
     expect(tools.contains(section("#mcp-server-list"))).toBe(true);

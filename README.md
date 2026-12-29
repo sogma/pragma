@@ -81,7 +81,7 @@ pragma start
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
-**Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
+**Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Choose **Connect**, review the permissions and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
 
 Antigravity requires [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) with ACP support. Sign in with Google in your browser. The CLI keeps credentials in a private local file for each space, separate from your terminal login. To switch accounts, choose **Disconnect**, select the option to sign out, then reconnect.
 
