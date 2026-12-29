@@ -719,6 +719,14 @@ describe("a column grant", () => {
     expect([...columnAddresses("flows/t.flow.html", "space:shots/s.table.html", file, "title")]).toEqual([
       "space:flows/x.md",
     ]);
+    // A cell is a link, and the text a column hands on is read as written.
+    file.rows = [{ values: { image: "50%2525%20%233.png", title: "50%25 #3.md" } }];
+    expect([...columnAddresses("flows/t.flow.html", "space:shots/s.table.html", file, "image")]).toEqual([
+      "space:shots/50%25 #3.png",
+    ]);
+    expect([...columnAddresses("flows/t.flow.html", "space:shots/s.table.html", file, "title")]).toEqual([
+      "space:flows/50%25 #3.md",
+    ]);
     expect(columnAddresses("t.flow.html", "space:s.table.html", file, "gone").size).toBe(0);
   });
 });

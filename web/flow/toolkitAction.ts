@@ -31,7 +31,7 @@ import type { ModelLists } from "../services/modelLists.ts";
 import type { PermissionSubject, Permissions } from "../services/permissions.ts";
 import { createAppletCalls } from "./appletCalls.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
-import { flowTreePath } from "./flowPaths.ts";
+import { resultTreePath } from "./flowPaths.ts";
 import {
   flowPromptCapabilities,
   promptCapability,
@@ -306,7 +306,7 @@ export async function runToolkitAction(
     confirmRest:
       ask &&
       (({ done, rest, word, files }) => {
-        const made = files.map((each) => flowTreePath(file.path, each));
+        const made = files.map((each) => resultTreePath(file.path, each));
         return ask({ title: `${word} ${done} done`, files: made, rest }, signal);
       }),
     generations: {

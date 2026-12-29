@@ -14,8 +14,8 @@ import {
 import { inlineMedia } from "../../src/protocol/mediaValue.ts";
 import type { FlowCapabilityDeclaration, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
-// A path on a wire is read as a link is, from the Flow's folder, and asked
-// for as the file it names: the executors resolve it, the host grants it.
+// A path on a wire is read as written, from the Flow's folder, and asked for
+// as the file it names: the executors resolve it, the host grants it.
 
 const requestFlowRead = vi.fn();
 const requestFlowWrite = vi.fn();
@@ -76,6 +76,22 @@ describe("a path wired into a loader", () => {
 
     expect(asked(ensureCapability)).toEqual([{ type: "readFile", path: "space:world/places.md", wired: true }]);
     expect(requestFlowRead).toHaveBeenCalledWith("flow", "tools/lyrics.flow.html", "space:world/places.md");
+  });
+
+  // The host and the grant read the address as a link, so it is spelled as one.
+  it("is the file's name as written, a # or a %25 in it included", async () => {
+    requestFlowRead.mockResolvedValue({ kind: "text", content: "Hello" });
+    const ensureCapability = vi.fn(async () => true);
+    const outputs = await NODE_EXECUTORS.loadNote(
+      node("loadNote"),
+      { path: text("/50%25 off #3.md") },
+      context({ ensureCapability }),
+    );
+
+    const address = "space:50%2525 off %233.md";
+    expect(asked(ensureCapability)).toEqual([{ type: "readFile", path: address, wired: true }]);
+    expect(requestFlowRead).toHaveBeenLastCalledWith("flow", "tools/lyrics.flow.html", address);
+    expect([outputs.path, outputs.title]).toEqual([text("/50%25 off #3.md"), text("50%25 off #3")]);
   });
 
   it("wins over the path the node holds from a drag", async () => {
@@ -395,6 +411,11 @@ describe("Resolve Path", () => {
     expect((await resolve({ base: text("drafts/a.md"), path: text("b.md") })).path).toEqual(text("/tools/drafts/b.md"));
   });
 
+  it("reads `path` as a link, and `base` as written", async () => {
+    const outputs = await resolve({ base: text("/takes #1/50%25.md"), path: text("Shot%20%233.md#notes") });
+    expect(outputs.path).toEqual(text("/takes #1/Shot #3.md"));
+  });
+
   it("takes a `base` ending in `/` as that folder itself", async () => {
     expect((await resolve({ base: text("/projects/test/"), path: text("x.md") })).path).toEqual(
       text("/projects/test/x.md"),
@@ -425,6 +446,13 @@ describe("Resolve Path", () => {
     expect((await resolve(inputs, {}, ["projects/test/shots"])).path).toEqual(
       text("/projects/test/renders/my%20shot.png"),
     );
+  });
+
+  it("reads `path` as written with `as_link`, so the link names the file a node handed on", async () => {
+    const inputs = { base: text("/notes/a.md"), path: text("/art/50%25 off #3.png"), as_link: asLink };
+    const { path } = await resolve(inputs);
+    expect(path).toEqual(text("../art/50%2525%20off%20%233.png"));
+    expect((await resolve({ base: inputs.base, path })).path).toEqual(inputs.path);
   });
 
   it("writes a link to a library file outright, and refuses one out of a library", async () => {
@@ -474,6 +502,7 @@ describe("Parent Folder", () => {
   it("reads a path as any wired path is, from this Flow's folder", async () => {
     expect(await parent(text("shots/a.md"))).toEqual(text("/tools/shots/"));
     expect(await parent(text("../world/places.md"))).toEqual(text("/world/"));
+    expect(await parent(text("/takes #1/50%25.png"))).toEqual(text("/takes #1/"));
   });
 
   it("gives a library's folder, its top one ending in `/` too", async () => {
@@ -1045,6 +1074,10 @@ describe("a path wired into a generation's context", () => {
 
     expect(asked(ensureCapability).at(-1)).toEqual({ type: "sendContext", path: "space:" });
     expect(generateOptions.mock.calls[0][2].context).toBe("space:tools/notes/a.md");
+
+    const inputs = { prompt: text("Two titles."), context: text("/Shot #3.md") };
+    await NODE_EXECUTORS.generateOptions(node("generateOptions"), inputs, run);
+    expect(generateOptions.mock.calls[1][2].context).toBe("space:Shot %233.md");
   });
 
   it("fails before asking for a scope when the wire brings no path or a library's", async () => {

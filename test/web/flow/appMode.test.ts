@@ -302,8 +302,8 @@ describe("appMode", () => {
     const picture = { type: "image", ...inlineMedia("image/png", "AAAA") } as const;
     appMode.showResults({
       outputs: new Map([
-        ["generateImage-1", { image: picture, path: { type: "text", value: "/art/a-0123456789ab.png" } }],
-        ["generateVideo-1", { path: { type: "text", value: "/clips/a.mp4" } }],
+        ["generateImage-1", { image: picture, path: { type: "text", value: "/art/take #3-0123456789ab.png" } }],
+        ["generateVideo-1", { path: { type: "text", value: "/clips/50%25.mp4" } }],
         ["loadImage-1", { image: picture }],
       ]),
       errors: new Map(),
@@ -311,11 +311,11 @@ describe("appMode", () => {
     const tile = (id: string) => elements.appModePane.querySelector(`[data-node-id="${id}"]`) as HTMLElement;
 
     (tile("generateImage-1").querySelector("img") as HTMLImageElement).click();
-    expect(deps.previewResult).toHaveBeenLastCalledWith("art/a-0123456789ab.png");
+    expect(deps.previewResult).toHaveBeenLastCalledWith("art/take #3-0123456789ab.png");
 
     media[1].mockClear();
     (tile("generateVideo-1").querySelector("video") as HTMLVideoElement).click();
-    expect(deps.previewResult).toHaveBeenLastCalledWith("clips/a.mp4");
+    expect(deps.previewResult).toHaveBeenLastCalledWith("clips/50%25.mp4");
     expect([media[1].mock.calls.length, media[2].mock.calls.length]).toEqual([1, 0]);
 
     const loaded = tile("loadImage-1").querySelector("img") as HTMLImageElement;
@@ -1193,19 +1193,19 @@ describe("App mode and a For Each zone", () => {
     const { appMode, deps, elements } = setup([node("prompt", { text: "hi" }, ["text"])]);
     appMode.setActive(true);
     const answer = vi.fn();
-    const ask = { flowPath: "story.flow.html", title: "Row 1 done", files: ["/clips/one.mp4"], rest: 11, answer };
+    const ask = { flowPath: "story.flow.html", title: "Row 1 done", files: ["/clips/one #1.mp4"], rest: 11, answer };
     const remove = appMode.showAsk(ask);
     const shown = elements.appModePane.firstElementChild as HTMLElement;
     expect(shown.className).toBe("flow-app-ask");
     expect([...shown.querySelectorAll("span, button")].map((part) => part.textContent)).toEqual([
       "Row 1 done",
-      "one.mp4",
+      "one #1.mp4",
       "Continue with 11 moreStop",
       "Continue with 11 more",
       "Stop",
     ]);
     (shown.querySelector(".flow-app-ask-file") as HTMLButtonElement).click();
-    expect(deps.previewResult).toHaveBeenCalledWith("clips/one.mp4");
+    expect(deps.previewResult).toHaveBeenCalledWith("clips/one #1.mp4");
     const [go, stop] = [...shown.querySelectorAll(".flow-app-ask-buttons button")] as HTMLButtonElement[];
     go.click();
     stop.click();

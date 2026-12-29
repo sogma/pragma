@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
-import { flowPickPath, flowStoredPath, flowTreePath } from "../../../web/flow/flowPaths.ts";
+import { flowPickPath, flowStoredPath, flowTreePath, resultTreePath } from "../../../web/flow/flowPaths.ts";
 
 // The folders the space's scopes open over, as the tree's listing has them.
 const listing = vi.hoisted(() => ({ scopes: new Set<string>() }));
@@ -48,6 +48,13 @@ describe("a Flow's stored paths", () => {
     expect(flowTreePath(flow, "lib:footage/a%20b.png")).toBe("lib:footage/a b.png");
     expect(flowTreePath(flow, "lib:footage/a b.png")).toBe("lib:footage/a b.png");
     expect(flowTreePath(flow, "../../../x.md")).toBe("../../../x.md");
+  });
+
+  it("reads a path a run gave as written", () => {
+    expect(resultTreePath(flow, "/art/50%25 off #3.png")).toBe("art/50%25 off #3.png");
+    expect(resultTreePath(flow, "lib:footage/a%20b.png")).toBe("lib:footage/a%20b.png");
+    expect(resultTreePath(flow, "log #1.table.html")).toBe("film/flows/log #1.table.html");
+    expect(resultTreePath(flow, "../../../x.md")).toBe("../../../x.md");
   });
 
   it("keeps a folder pick as stored while it names the same file", () => {

@@ -9,6 +9,7 @@ import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { localDay } from "../../src/protocol/localDay.ts";
+import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { flowCapabilityKey } from "../../src/protocol/types.ts";
 import { activitySince } from "../../src/server/activityLog.ts";
@@ -800,14 +801,45 @@ describe("a name with a # or a % in it", () => {
     expect(listed("takes #1")).toEqual(["take #3.png"]);
   });
 
-  it("is read from a wire that spells it as a link does", async () => {
-    writeFileSync(path.join(space, "Shot #3.md"), "third");
+  it("is read from a wire as written, typed or handed on by a node", async () => {
+    // Read as a link, the second name is the third's.
+    const names = ["Shot #3.md", "50%25 off.md", "50% off.md"];
+    for (const name of names) writeFileSync(path.join(space, name), `in ${name}`);
+    for (const name of names) {
+      const value = await run(
+        [node("say", "text", { text: name }), node("load", "loadNote"), node("again", "loadNote")],
+        [wire("say text", "load path"), wire("load path", "again path")],
+        [`readFile:space:${name}`],
+      );
+      expect([value("load path"), value("load raw")]).toEqual([`/${name}`, `in ${name}`]);
+      expect([value("again path"), value("again raw")]).toEqual([`/${name}`, `in ${name}`]);
+    }
+  });
+
+  it("is in the folder a wire hands on, and in the row a Table is given for what was saved there", async () => {
+    mkdirSync(path.join(space, "takes #1"));
+    const red = sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } });
+    writeFileSync(path.join(space, "takes #1", "photo.png"), await red.png().toBuffer());
+    const columns = [{ id: "frame", label: "Frame", type: "media" as const }];
+    writeFileSync(path.join(space, "log.table.html"), serializeTableFile({ version: "1.0", columns, rows: [] }));
     const value = await run(
-      [node("say", "text", { text: "Shot%20%233.md" }), node("load", "loadNote")],
-      [wire("say text", "load path")],
-      ["readFile:space:Shot #3.md"],
+      [
+        node("load", "loadImage", { imagePath: "takes%20%231/photo.png" }),
+        node("parent", "parentFolder"),
+        node("save", "saveImage", { name: "50%25 off" }),
+        node("row", "addRow", { tablePath: "log.table.html", columns }),
+      ],
+      [
+        wire("load path", "parent path"),
+        wire("load image", "save image"),
+        wire("parent folder", "save folder"),
+        wire("save path", "row frame"),
+      ],
+      ["readFile:space:takes #1/photo.png", "writeDocument:space:takes #1", "writeDocument:space:log.table.html"],
     );
-    expect(value("load raw")).toBe("third");
+    expect(value("save path")).toBe("/takes #1/50%25 off.png");
+    const log = parseTableFile(readFileSync(path.join(space, "log.table.html"), "utf8"));
+    expect(log?.rows.map((row) => row.values.frame)).toEqual(["takes%20%231/50%2525%20off.png"]);
   });
 
   it("is in the grant a Table's column hands its nodes", async () => {
@@ -816,9 +848,10 @@ describe("a name with a # or a % in it", () => {
       serializeTableFile({
         version: "1.0",
         columns: [{ id: "note", label: "Note", type: "path" }],
-        rows: [{ values: { note: "note.md" } }],
+        rows: [{ values: { note: "50%2525%20%233.md" } }],
       }),
     );
+    writeFileSync(path.join(space, "50%25 #3.md"), "the third");
     const value = await run(
       [
         node("table", "loadTableRows", { tablePath: "shots%20%231.table.html" }),
@@ -835,7 +868,7 @@ describe("a name with a # or a % in it", () => {
       ],
       ["readFile:space:shots #1.table.html", "readColumn:space:shots #1.table.html#note"],
     );
-    expect(value("load raw")).toBe("the note body");
+    expect(value("load raw")).toBe("the third");
   });
 });
 

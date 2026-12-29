@@ -3,7 +3,13 @@
 import type { FlowUpdateRowRequestBody } from "./api.ts";
 import { localDay } from "./localDay.ts";
 import { stampTableDates } from "./metadata.ts";
-import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
+import {
+  formatRootPath,
+  formatWrittenPath,
+  type PathForm,
+  readWrittenPath,
+  resolveWiredPath,
+} from "./relativeReference.ts";
 import type { RootedPath } from "./rootedPath.ts";
 import type { ScopeFolders } from "./scopes.ts";
 import type { PreparedTable } from "./tableCompile.ts";
@@ -31,8 +37,9 @@ export interface TableWriteContext {
   /** Original HTML for comparing whole writes byte for byte. An in-memory
    * host can omit it to compare the two serialized snapshots. */
   original?: string;
-  /** Supply both folders for values from another document. Without them
-   * the caller gives cells exactly as the Table stores them. */
+  /** Supply both folders for values a Flow gives, whose paths are read as
+   * written, as a wired path is. Without them the caller gives cells exactly
+   * as the Table stores them. */
   paths?: { sourceDir: string; tableDir: string; scopes: ScopeFolders };
 }
 
@@ -58,7 +65,7 @@ function written(column: TableColumn, given: string, paths: TableWriteContext["p
   const value = given.trim();
   let target: RootedPath;
   try {
-    target = resolveDeclaredPath(paths.sourceDir, value);
+    target = resolveWiredPath(paths.sourceDir, value);
   } catch (error) {
     throw new RefusedTableChange(error instanceof Error ? error.message : String(error));
   }
@@ -90,8 +97,8 @@ export function addRow(prepared: PreparedTable, values: Cells, context: TableWri
   return stamped({ ...table, rows: [...table.rows, row] }, context.now);
 }
 
-function entry(dir: string, value: string): string {
-  const read = readWrittenPath(dir, value.trim(), "markdown");
+function entry(dir: string, value: string, form: PathForm): string {
+  const read = readWrittenPath(dir, value.trim(), form);
   return read ? formatRootPath(read.target, read.folder) : value.trim();
 }
 
@@ -124,7 +131,7 @@ function rowToUpdate(prepared: PreparedTable, request: RowUpdate, context: Table
       const cell = tableCell(row.values, key) ?? "";
       const wanted = match[key];
       if (paths && holdsPath(columnsById.get(key)?.type ?? "text") && cell.trim() && wanted.trim()) {
-        return entry(paths.tableDir, cell) === entry(paths.sourceDir, wanted);
+        return entry(paths.tableDir, cell, "markdown") === entry(paths.sourceDir, wanted, "wikilink");
       }
       return cell === wanted;
     });

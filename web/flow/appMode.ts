@@ -56,7 +56,7 @@ import {
   nodeColor,
 } from "./controls.ts";
 import type { FlowElements } from "./flowElements.ts";
-import { flowTreePath } from "./flowPaths.ts";
+import { resultTreePath } from "./flowPaths.ts";
 import { pictureElement } from "./livePictures.ts";
 import { createNodeModelField, type ModelFields } from "./modelOptions.ts";
 import {
@@ -408,7 +408,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const file = result?.type === "video" ? clipFile(result) : undefined;
     const path = result?.type === "text" ? result.value : file?.path;
     const played = !path && isMediaValue(result) ? result : undefined;
-    clip.show(path ? flowTreePath(deps.flowPath(), path) : undefined);
+    clip.show(path ? resultTreePath(deps.flowPath(), path) : undefined);
     if (file) clip.share(file.digest);
     media.show(played);
     if (path || played) {
@@ -860,7 +860,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       link.className = "flow-app-ask-file";
       link.textContent = basenameOf(file);
       link.dataset.tooltip = file;
-      link.addEventListener("click", () => deps.previewResult(flowTreePath(deps.flowPath(), file)));
+      link.addEventListener("click", () => deps.previewResult(resultTreePath(deps.flowPath(), file)));
       ask.append(link);
     }
     const choice = (className: string, label: string, go: boolean) => {
@@ -1079,7 +1079,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       });
       const drawn = canvas && picture instanceof HTMLImageElement ? picture : undefined;
       if (file) {
-        const preview = drawn ? canvasResult(file, drawn.src) : flowTreePath(deps.flowPath(), file);
+        const preview = drawn ? canvasResult(file, drawn.src) : resultTreePath(deps.flowPath(), file);
         picture.classList.add("is-previewable");
         picture.addEventListener("click", () => deps.previewResult(preview));
       }

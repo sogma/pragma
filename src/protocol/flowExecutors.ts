@@ -110,6 +110,7 @@ import {
   formatWrittenPath,
   readWrittenPath,
   resolveDeclaredPath,
+  resolveWiredPath,
 } from "./relativeReference.ts";
 import {
   collectNoteMedia,
@@ -550,10 +551,10 @@ function configString(node: FlowNodeInstance, key: string): string {
 }
 
 /** The path a path-taking node works on: what is wired into its path pin,
- * else the one its config holds from a drag. A wire's text is read as a link
- * is, from the Flow's folder, into an address naming one file, spelled to be
- * read once more by the host and the grant. A connected "" is no path, not a
- * fall back to the config's, as a connected widget input's "" is no value. */
+ * else the one its config holds from a drag. A wire's text is read as
+ * written, from the Flow's folder, into an address the host and the grant
+ * read once more, as a link. A connected "" is no path, not a fall back to
+ * the config's, as a connected widget input's "" is no value. */
 function nodePath(
   node: FlowNodeInstance,
   inputs: Record<string, PortValue>,
@@ -565,7 +566,7 @@ function nodePath(
   if (wire?.type !== "text") return { path: configString(node, spec.configKey), wired: false };
   const text = wire.value.trim();
   if (!text) return { path: "", wired: true };
-  const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
+  const rooted = resolveWiredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root) && !spec.library)
     throw new Error(`"${text}" is in a library, which this node can't reach`);
   return { path: formatAddressLink(rooted), wired: true };
@@ -634,7 +635,7 @@ export function columnAddresses(
     const text = handOn(column.type, row.values[columnId] ?? "").trim();
     if (!text) continue;
     try {
-      addresses.add(formatDeclaredPath(resolveDeclaredPath(dirnameOf(flowPath), text)));
+      addresses.add(formatDeclaredPath(resolveWiredPath(dirnameOf(flowPath), text)));
     } catch {
       // A value that names nothing reaches nothing.
     }
@@ -1872,7 +1873,7 @@ async function wiredContext(
   if (wire?.type !== "text") return undefined;
   const text = wire.value.trim();
   if (!text) throw new Error(`${node.type} node has a context wired that carries no path`);
-  const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
+  const rooted = resolveWiredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root)) throw new Error(`"${text}" is in a library, which has no context to send`);
   const address = formatAddressLink(rooted);
   if (context.ensureContext) {
@@ -2472,19 +2473,19 @@ const templateVariables: NodeExecutor = async (node, inputs, context) => {
 };
 
 // Path math, so it reads nothing and asks for nothing. `base` names a
-// document whose folder the path is read from, as a link in it would be, or
-// with a trailing `/` that folder itself; a link is written for that folder.
+// document whose folder the path is read from, or with a trailing `/` that
+// folder itself. The node turns a link into a path, or with `as_link` a path
+// into a link, so what it reads `path` as follows from what it gives.
 const resolvePath: NodeExecutor = async (node, inputs, context) => {
   const reference = resolveTextInput(inputs, node, "path", context).trim();
   if (!reference) throw new Error("Resolve Path has no path to resolve");
   const baseText = resolveTextInput(inputs, node, "base", context).trim();
-  const base = baseText
-    ? formatRootedPath(resolveDeclaredPath(dirnameOf(context.flowPath), baseText))
-    : context.flowPath;
+  const base = baseText ? formatRootedPath(resolveWiredPath(dirnameOf(context.flowPath), baseText)) : context.flowPath;
   const baseDir = baseText.endsWith("/") ? base : dirnameOf(base);
-  const target = resolveDeclaredPath(baseDir, reference);
+  const asLink = resolveBooleanInput(inputs, node, "as_link");
+  const target = asLink ? resolveWiredPath(baseDir, reference) : resolveDeclaredPath(baseDir, reference);
   const folder = reference.endsWith("/");
-  if (!resolveBooleanInput(inputs, node, "as_link")) {
+  if (!asLink) {
     return { path: { type: "text", value: formatRootPath(target, folder) } };
   }
   const link = formatWrittenPath(baseDir, target, { form: "markdown", scopes: await context.scopes(baseDir), folder });
@@ -2497,7 +2498,7 @@ const resolvePath: NodeExecutor = async (node, inputs, context) => {
 const parentFolder: NodeExecutor = async (_node, inputs, context) => {
   const text = inputs.path?.type === "text" ? inputs.path.value.trim() : "";
   if (!text) throw new Error("Parent Folder has no path connected");
-  const target = resolveDeclaredPath(dirnameOf(context.flowPath), text);
+  const target = resolveWiredPath(dirnameOf(context.flowPath), text);
   if (target.path === "") throw new Error(`"${text}" is a top folder, with none above it`);
   return { folder: { type: "text", value: formatRootPath({ root: target.root, path: dirnameOf(target.path) }, true) } };
 };

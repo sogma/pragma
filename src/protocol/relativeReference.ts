@@ -19,7 +19,7 @@ import { type ScopeFolders, sameScope } from "./scopes.ts";
 
 /** How a path is written: `markdown` for a Markdown link or embed and every
  * path a document declares, percent-encoded as a URL is; `wikilink` for a
- * wikilink's target, read as written. */
+ * wikilink's target and a path on a Flow's wire, read as written. */
 export type PathForm = "markdown" | "wikilink";
 
 export interface WrittenPath {
@@ -209,11 +209,22 @@ export function isHiddenPath(relativePath: string): boolean {
  * document sits in. Throws, naming why, for a path that names nothing; the
  * file may still be absent. */
 export function resolveDeclaredPath(docDir: string, declared: string): RootedPath {
-  const result = read(docDir, declared, "markdown");
+  return named(docDir, declared, "markdown");
+}
+
+/** Where a path a Flow's wire brings leads, from the folder `docDir`. Read as
+ * written, as every node hands a path on: decoding it, or cutting it at a `#`
+ * as a link's is, would name another file. Throws as a declared path does. */
+export function resolveWiredPath(docDir: string, text: string): RootedPath {
+  return named(docDir, text, "wikilink");
+}
+
+function named(docDir: string, written: string, form: PathForm): RootedPath {
+  const result = read(docDir, written, form);
   if (result === "outside-library") {
-    throw new Error(`A library document names only files in its own library: "${declared}"`);
+    throw new Error(`A library document names only files in its own library: "${written}"`);
   }
-  if (typeof result === "string") throw new Error(`"${declared}" ${DECLARED_FAILURES[result]}`);
+  if (typeof result === "string") throw new Error(`"${written}" ${DECLARED_FAILURES[result]}`);
   return result.target;
 }
 

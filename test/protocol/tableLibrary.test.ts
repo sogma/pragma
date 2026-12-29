@@ -69,6 +69,16 @@ describe("the portable Table library", () => {
     expect(serializeTableFile(table)).toBe(before);
   });
 
+  it("reads a path a Flow gives as written, and a cell as the link it is", () => {
+    const table = shots();
+    const added = addRow(prepareTable(table), { shot: "C", frame: "/shots/50%25 off #3.png" }, context);
+    expect(added.rows[2].values.frame).toBe("50%2525%20off%20%233.png");
+    const request = { match: { frame: "/shots/50%25 off #3.png" }, values: { ready: "true" } };
+    expect(updateRow(prepareTable(added), request, context).rows[2].values.ready).toBe("true");
+    const asCell = { ...request, match: { frame: "50%2525%20off%20%233.png" } };
+    expect(() => updateRow(prepareTable(added), asCell, context)).toThrow(/^No row/);
+  });
+
   it("never redirects a missing, shared or stale row id to a matching row", () => {
     const table = shots();
     table.rows.push({ ...table.rows[0] });

@@ -1,7 +1,7 @@
 // The paths a Flow's nodes store, as the editor reads and writes them: read
 // from the Flow's folder as a run reads them, and an entry dropped on a node
 // written from there by the one writing rule every document follows.
-import { formatAddressLink, resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import { formatAddressLink, resolveDeclaredPath, resolveWiredPath } from "../../src/protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath, isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import { writePathFrom } from "../core/spaceTree.ts";
 
@@ -25,10 +25,21 @@ export function flowPickPath(flowPath: string, child: string, stored: string): s
  * and what a drop target's chip shows. A library path keeps its `lib:`; one
  * that names nothing shows as stored. */
 export function flowTreePath(flowPath: string, stored: string): string {
+  return treePath(flowPath, stored, resolveDeclaredPath);
+}
+
+/** A path a run of the Flow at `flowPath` gave, as the space tree spells it.
+ * Read as written, as a wire's is: read as a stored one, `take #3.png` would
+ * show another file. */
+export function resultTreePath(flowPath: string, given: string): string {
+  return treePath(flowPath, given, resolveWiredPath);
+}
+
+function treePath(flowPath: string, path: string, resolve: typeof resolveDeclaredPath): string {
   try {
-    const rooted = resolveDeclaredPath(dirnameOf(flowPath), stored);
+    const rooted = resolve(dirnameOf(flowPath), path);
     return isLibraryRoot(rooted.root) ? formatRootedPath(rooted) : rooted.path;
   } catch {
-    return stored;
+    return path;
   }
 }

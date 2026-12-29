@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   formatAddressLink,
+  formatRootPath,
   formatWrittenPath,
   isDeclaredAddress,
   isHiddenPath,
   readWrittenPath,
   resolveDeclaredPath,
   resolveFileReference,
+  resolveWiredPath,
 } from "../../src/protocol/relativeReference.ts";
 import { formatDeclaredPath, parseRootedPath, type RootedPath } from "../../src/protocol/rootedPath.ts";
 
@@ -141,6 +143,32 @@ describe("resolveDeclaredPath", () => {
     expect(read("lib:footage/shots", "../stills/a.png")).toBe("lib:footage/stills/a.png");
     expect(() => resolveDeclaredPath("lib:footage", "space:notes.md")).toThrow(/library document/);
     expect(() => resolveDeclaredPath("lib:footage", "lib:other/a.png")).toThrow(/library document/);
+  });
+});
+
+describe("resolveWiredPath", () => {
+  const read = (folder: string, text: string) => formatDeclaredPath(resolveWiredPath(folder, text));
+
+  it("reads a path from the folder as a declared one is, each name as written", () => {
+    expect(read("tools", "../art/take #3.png")).toBe("space:art/take #3.png");
+    expect(read("tools", "/50%25 off?.png")).toBe("space:50%25 off?.png");
+    expect(read("tools", " lib:footage/a%20b/ ")).toBe("lib:footage/a%20b");
+  });
+
+  it("reads back every path a node hands on", () => {
+    for (const name of ["take #3.png", "50%25 off.png", "what?.md", "a (1).png", "100%.md"]) {
+      for (const root of ["space" as const, { library: "footage" }]) {
+        const target = { root, path: `art #1/${name}` };
+        expect(resolveWiredPath("tools", formatRootPath(target)), name).toEqual(target);
+      }
+    }
+  });
+
+  it("refuses what a declared path is refused for", () => {
+    expect(() => resolveWiredPath("tools", "../../x.md")).toThrow(/climbs above its root/);
+    expect(() => resolveWiredPath("tools", ".env")).toThrow(/hidden entry/);
+    expect(() => resolveWiredPath("tools", "https://example.com/x.md")).toThrow(/isn't a path Pragma can read/);
+    expect(() => resolveWiredPath("lib:footage", "space:notes.md")).toThrow(/library document/);
   });
 });
 

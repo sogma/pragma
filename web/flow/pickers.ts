@@ -78,7 +78,7 @@ import {
   createSelectControl,
   fillPickSelect,
 } from "./controls.ts";
-import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { flowPickPath, flowStoredPath, flowTreePath, resultTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
 import { dataUrlOf, imageUrl, readUrl } from "./imageUrl.ts";
 import { inlineImageFile } from "./modelImages.ts";
@@ -2169,7 +2169,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       show(outputs, lines) {
         const image = outputs?.image?.type === "image" ? imageUrl(outputs.image) : undefined;
         const path = outputs?.path?.type === "text" && outputs.path.value ? outputs.path.value : undefined;
-        file = path && flowTreePath(deps.flowPath(), path);
+        file = path && resultTreePath(deps.flowPath(), path);
         if (clip) clip.show(file);
         picture.hidden = !image;
         if (image) picture.src = image;
