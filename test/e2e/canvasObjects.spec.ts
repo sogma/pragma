@@ -59,22 +59,29 @@ const image = (name: string, fields: Partial<CanvasImageLayer> = {}): CanvasImag
 const WHITE = { kind: "solid", name: "Ground", opacity: 1, color: "#ffffff" } as CanvasLayer;
 const look = (fields: object) => ({ kind: "adjustment", name: "Look", opacity: 1, ...fields }) as CanvasLayer;
 
-let left: { folder: string; page: Page } | undefined;
+let left: { folder: string; tab: Locator } | undefined;
+
+async function closeCanvas() {
+  const tab = left?.tab;
+  if (!tab || tab.page().isClosed() || !(await tab.count())) return;
+  await tab.locator(".editor-tab-close").click();
+  // Closing flushes pending snapshots, which still need the folder.
+  await tab.waitFor({ state: "detached" });
+}
 
 test.afterEach(async ({ request }) => {
   if (!left) return;
-  const { folder, page } = left;
+  await closeCanvas();
+  const { folder } = left;
   left = undefined;
-  // A test with a browser of its own has closed its tab and the browser.
-  if (!page.isClosed()) await page.locator(".editor-tab.active .editor-tab-close").click();
   expect((await request.post("/api/space/delete", { data: { path: folder } })).ok()).toBe(true);
 });
 
 async function open(page: Page, request: APIRequestContext, layers: CanvasLayer[], files: Record<string, Uint8Array>) {
   const { path: root } = (await (await request.get("/api/space/info")).json()) as { path: string };
   const folder = `objects-${Date.now()}`;
-  left = { folder, page };
   const canvasPath = `${folder}/poster.canvas.html`;
+  left = { folder, tab: page.locator(`.editor-tab[data-tooltip="${canvasPath}"]`) };
   const at = (name: string) => path.join(root, folder, name);
   await mkdir(at(""), { recursive: true });
   for (const [name, bytes] of Object.entries(files)) await writeFile(at(name), bytes);
@@ -300,9 +307,8 @@ test("keeps an object and an image at its own size in their frame through a drag
       expect(Math.hypot(drawn.x - frame.x, drawn.y - frame.y), `${name} beside its frame`).toBeLessThan(1);
       await page.mouse.up();
     }
-    await page.locator(".editor-tab.active .editor-tab-close").click();
   } finally {
-    await scaled.close();
+    await closeCanvas().finally(() => scaled.close());
   }
 });
 
@@ -586,8 +592,19 @@ test("Vector view refines visible models, text and images without changing the s
     "letters.woff2": await readFile(LETTERS),
   });
   await canvas.row("Box").click();
-  await page.getByRole("button", { name: "Redraw" }).click();
-  await expect.poll(async () => (await canvas.objects())[0].mark).not.toBe("none");
+  const [write] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "PUT" &&
+        url.pathname === "/api/file" &&
+        url.searchParams.get("path") === canvas.canvasPath
+      );
+    }),
+    page.getByRole("button", { name: "Redraw" }).click(),
+  ]);
+  expect(write.status()).toBe(200);
+  expect((await canvas.objects())[0].mark).not.toBe("none");
   const source = await canvas.text();
   const files = () => readdir(canvas.at("poster.canvas"));
   const saved = await files();
