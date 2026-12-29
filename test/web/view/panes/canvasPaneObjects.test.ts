@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // What an open canvas draws in 3D: objects added, turned, lit, redrawn and
-// converted, and texts and images given depth. How a change waits for its
+// converted, and layers given depth. How a change waits for its
 // pictures is canvasObjectEdits.test.ts's, and what draws them
 // objectStage.spec.ts's.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -10,11 +10,13 @@ import {
   extrudedPaths,
   extrusionMark,
   type LayerExtrusion,
+  type SolidLayer,
 } from "../../../../src/protocol/canvasExtrusion.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasObjectLayer,
+  type CanvasShapeLayer,
   type CanvasTextLayer,
   newCanvasHtml,
   parseCanvasFile,
@@ -80,14 +82,9 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-// A text and an image with depth, each with the snapshot drawn of it: right for
-// what it holds, unless `over` says otherwise.
+// A snapshot matches its layer unless `over` says otherwise.
 const FONT = "fonts/Anton.woff2";
-function solid<Layer extends CanvasTextLayer | CanvasImageLayer>(
-  layer: Layer,
-  over: Partial<LayerExtrusion> = {},
-  lit = DEFAULT_LIGHT,
-) {
+function solid<Layer extends SolidLayer>(layer: Layer, over: Partial<LayerExtrusion> = {}, lit = DEFAULT_LIGHT) {
   const extrusion = { ...EXTRUSION, snapshot: `poster.canvas/${layer.name}.png`, ...over };
   const extruded = { ...layer, extrusion } as Layer & ExtrudedLayer;
   extrusion.mark = over.mark ?? markOf(extruded, lit);
@@ -96,7 +93,9 @@ function solid<Layer extends CanvasTextLayer | CanvasImageLayer>(
 const markOf = (layer: ExtrudedLayer, lit = DEFAULT_LIGHT, version = "1"): string =>
   layer.kind === "text"
     ? extrusionMark(layer, undefined, lit, digest(FONT, version))
-    : extrusionMark(layer, { width: layer.width ?? 0, height: layer.height ?? 0 }, lit, digest(layer.src, version));
+    : layer.kind === "shape"
+      ? extrusionMark(layer, layer, lit, "")
+      : extrusionMark(layer, { width: layer.width ?? 0, height: layer.height ?? 0 }, lit, digest(layer.src, version));
 const text = (name: string, over: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
   ...{ kind: "text", name, text: name, font: FONT, x: 20, y: 10, size: 40, lineHeight: 1.2 },
   ...{ color: "#f6e3c2", align: "left", opacity: 1 },
@@ -104,6 +103,18 @@ const text = (name: string, over: Partial<CanvasTextLayer> = {}): CanvasTextLaye
 });
 const image = (name: string, over: Partial<CanvasImageLayer> = {}): CanvasImageLayer => ({
   ...{ name, src: `art/${name}.png`, x: 0, y: 0, width: 50, height: 50, opacity: 1 },
+  ...over,
+});
+const shape = (name: string, over: Partial<CanvasShapeLayer> = {}): CanvasShapeLayer => ({
+  kind: "shape",
+  shape: "rectangle",
+  name,
+  color: "#ff0000",
+  opacity: 1,
+  x: 0,
+  y: 0,
+  width: 100,
+  height: 80,
   ...over,
 });
 
@@ -605,7 +616,7 @@ describe("Convert to image", () => {
   });
 });
 
-describe("3D on a text or an image", () => {
+describe("3D on text, images and shapes", () => {
   type Pane = Awaited<ReturnType<typeof setup>>;
 
   // jsdom sets no text: an element is as wide as its style says, else half its
@@ -693,22 +704,66 @@ describe("3D on a text or an image", () => {
     });
 
     it("is offered once, and only for what can be drawn", async () => {
-      const box = { kind: "shape", shape: "rectangle", name: "box", color: "#ff0000", opacity: 1 } as const;
       const pane = await setup(
-        [solid(image("sky")), solid(text("Off"), { hidden: true }), image("gone"), text("Harbor")].concat([
-          { ...box, x: 0, y: 0, width: 9, height: 9 } as never,
-        ]),
+        [solid(image("sky")), solid(text("Off"), { hidden: true }), image("gone"), text("Harbor"), shape("box")],
         { missing: ["art/gone.png"] },
       );
       expect(["sky", "Off", "gone", "Harbor"].map((name) => extrudeRow(pane, name)?.disabled)).toEqual([
         ...[true, true, true, false],
       ]);
-      expect(extrudeRow(pane, "box")).toBeUndefined();
+      expect(extrudeRow(pane, "box")?.disabled).toBe(false);
       pane.drawings.unavailable.mockReturnValue(true);
       expect(extrudeRow(pane, "Harbor")).toMatchObject({
         disabled: true,
         tooltip: "3D isn't available in this browser.",
       });
+    });
+
+    it("keeps a shape editable and redraws its visible stroke once, without a source file", async () => {
+      const stroke = { position: "outside" as const, width: 4, color: "#112233" };
+      const pane = await setup([shape("Star", { shape: "star", points: 7, stroke })]);
+      const { press, enter, settled, solids, drawings, stage, deps } = pane;
+      press("Star");
+      extrudeRow(pane, "Star")?.run();
+      await settled(1);
+      const [star] = solids();
+      expect(star).toMatchObject({
+        kind: "shape",
+        shape: "star",
+        points: 7,
+        stroke,
+        extrusion: { mark: markOf(star) },
+      });
+      expect(deps.solids.shape).toHaveBeenCalledWith(expect.objectContaining({ shape: "star", stroke }), 2);
+      expect(deps.fetchImages).not.toHaveBeenCalled();
+      expect(stage()[0].querySelector("img")).not.toBeNull();
+      expect(stage()[0].querySelector("svg")).toBeNull();
+      expect(stage()[0].style.filter).toBe("");
+      press("Star");
+      enter("Stroke width", "8");
+      await settled(2);
+      const [wider] = solids();
+      expect(wider.extrusion.snapshot).not.toBe(star.extrusion.snapshot);
+      expect(wider).toMatchObject({ stroke: { width: 8 }, extrusion: { mark: markOf(wider) } });
+      enter("X", "27");
+      await settled(3);
+      expect(solids()[0]).toMatchObject({ x: 27, extrusion: wider.extrusion });
+      expect(drawings.pictureSolid).toHaveBeenCalledTimes(2);
+      expect(extrudeRow(pane, "Star")?.disabled).toBe(true);
+    });
+
+    it("turns a line in 3D and redraws it when an endpoint moves", async () => {
+      const pane = await setup([shape("Arrow", { shape: "line", height: 1, thickness: 5 })]);
+      pane.press("Arrow");
+      extrudeRow(pane, "Arrow")?.run();
+      await pane.settled(1);
+      expect(pane.ball().hidden).toBe(false);
+      pane.press("Arrow");
+      pane.enter("End X", "160");
+      await pane.settled(2);
+      const [arrow] = pane.solids();
+      expect(arrow).toMatchObject({ width: 160, height: 1, extrusion: { mark: markOf(arrow) } });
+      expect(pane.drawings.pictureSolid).toHaveBeenCalledTimes(2);
     });
 
     it("waits for a text's font when that was never asked for, and changes nothing it can't draw", async () => {

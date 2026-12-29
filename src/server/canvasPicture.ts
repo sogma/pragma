@@ -40,6 +40,7 @@ import {
   type CanvasLayer,
   type CanvasPictureLayer,
   type CanvasTextLayer,
+  everyLayer,
   isIsolated,
   layerAddress,
   type ParsedCanvas,
@@ -229,6 +230,8 @@ export async function findCanvasInText(
   // drawn. One for a setting that older versions leave out goes beside it, on
   // the canvases that have it, or two versions share one wrong picture.
   const digest = createHash("sha256").update(text).update("\0floats:1");
+  if (everyLayer(canvas.layers).some((layer) => layer.kind === "shape" && layer.extrusion))
+    digest.update("\0shape-extrusion");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { layer, font, installed } of texts) {
     const file = font ?? installed;

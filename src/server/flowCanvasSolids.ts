@@ -19,7 +19,7 @@ import {
   UndrawableCanvas,
 } from "../protocol/canvasCompile.ts";
 import { type ExtrudedLayer, extrusionLook, shownExtrusion, snapshotPixels } from "../protocol/canvasExtrusion.ts";
-import { drawnImages, imageDrawing } from "../protocol/canvasFile.ts";
+import { drawnImages, imageDrawing, isImageLayer } from "../protocol/canvasFile.ts";
 import { noSolidRenderer } from "../protocol/loadCanvasNode.ts";
 import { type FoundCanvas, outlinesForFace } from "./canvasPicture.ts";
 import { rasterTypeOf } from "./imageHeader.ts";
@@ -63,7 +63,7 @@ async function prepare(found: FoundCanvas, layer: ExtrudedLayer, id: string, rep
       .digest("hex");
     return { solid: { id, name, key, look, flat, size: layer.size, outlines }, native: undefined };
   }
-  if (layer.kind !== "text" && "picture" in replacement) {
+  if (isImageLayer(layer) && "picture" in replacement) {
     const { picture } = replacement;
     const { mediaType, data } = picture;
     if (4 * Math.ceil(data.byteLength / 3) > MAX_FLOW_SOLID_DATA)

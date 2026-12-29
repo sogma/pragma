@@ -9,7 +9,7 @@
 //
 // A layer is known by its id. One without an id of its own (none, or one
 // another layer repeats) is known by its kind and name, in order.
-import { extrusionOf } from "./canvasExtrusion.ts";
+import { extrusionOf, SHAPE_SOLID_FIELDS } from "./canvasExtrusion.ts";
 import type { CanvasFile, CanvasGroup, CanvasLayer } from "./canvasFile.ts";
 import { movedMask } from "./canvasMask.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
@@ -111,22 +111,31 @@ const OBJECT = ["model", "view", "light", "groundShadow", ...SIZE, "rotation", .
 const SCALING = [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"];
 const FONT = ["font", "fontFamily"];
 const TYPE = ["text", ...FONT, "weight", "thicken", "size", "lineHeight", "tracking", "width", "color", "align"];
+const SOLID_SHAPE = ["extrusion", "rotation", ...SHAPE_SOLID_FIELDS];
 // Values that mean something only together, merged as one.
 const COUPLED: Record<string, readonly (readonly string[])[]> = {
   image: [PLACE, SCALING],
   text: [PLACE, FONT],
-  // A snapshot beside settings it wasn't drawn from would show another object,
-  // other words or another image.
+  // A snapshot must stay with everything it shows.
   object: [PLACE, OBJECT],
   solidImage: [PLACE, ["extrusion", "src", "rotation", ...SCALING]],
   solidText: [PLACE, ["extrusion", "rotation", ...TYPE]],
+  solidShape: [PLACE, SOLID_SHAPE],
   shape: [PLACE, SIZE, ["shape", ...new Set(Object.values(SHAPE_SETTINGS).flat())]],
   // A line's ends or a path's points. Moving one moves the box around them
   // all, so half of each edit would put them where neither had them.
   drawn: [[...PLACE, ...SIZE, "shape", "direction", "path"]],
+  solidDrawn: [[...PLACE, ...SOLID_SHAPE]],
 };
 const isDrawn = (layer: CanvasLayer) => layer.kind === "shape" && (layer.shape === "line" || layer.shape === "path");
-const solidKind = (layer: CanvasLayer) => (layer.kind === "text" ? "solidText" : "solidImage");
+const solidKind = (layer: CanvasLayer) =>
+  layer.kind === "text" ? "solidText" : layer.kind === "shape" ? "solidShape" : "solidImage";
+
+function mergeKind(layers: readonly CanvasLayer[]): string {
+  const solid = layers.some(extrusionOf);
+  if (layers.some(isDrawn)) return solid ? "solidDrawn" : "drawn";
+  return solid ? solidKind(layers[0]) : kindOf(layers[0]);
+}
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
@@ -135,7 +144,7 @@ const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
 // adjustment's look is one value: another look has other keys.
 function units(layers: readonly CanvasLayer[]): string[][] {
   const keys = keysOf(layers).filter((key) => !OWN_KEYS.has(key));
-  const kind = layers.some(isDrawn) ? "drawn" : layers.some(extrusionOf) ? solidKind(layers[0]) : kindOf(layers[0]);
+  const kind = mergeKind(layers);
   const coupled = kind === "adjustment" ? [keys.filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
   const alone = keys.filter((key) => !coupled.some((unit) => unit.includes(key)));
   return [...coupled.map((unit) => [...unit]), ...alone.map((key) => [key])];

@@ -377,12 +377,16 @@ export function shapeElement(shape: CanvasShape, stroke?: ShapeStroke): string {
   return `<svg width="${width}" height="${height}" aria-hidden="true" style="display: block; overflow: visible">${shapeMarkup(shape, stroke)}</svg>`;
 }
 
-/** The shape as an SVG of its own, `shapeReach` larger than its frame on each
- * side. */
-export function shapeSvg(shape: CanvasShape, stroke?: ShapeStroke): string {
+/** The whole drawing, including strokes and arrowheads outside the box.
+ * Its center can differ from the layer's pivot. */
+export function shapeViewport(shape: CanvasShape, stroke?: ShapeStroke) {
   const by = shapeReach(shape, stroke);
-  const frame = shapeFrame(shape);
-  const width = frame.width + 2 * by;
-  const height = frame.height + 2 * by;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${frame.x - by} ${frame.y - by} ${width} ${height}">${shapeMarkup(shape, stroke)}</svg>`;
+  const { x, y, width, height } = shapeFrame(shape);
+  return { x: x - by, y: y - by, width: width + 2 * by, height: height + 2 * by };
+}
+
+/** The shape as an SVG of its own. */
+export function shapeSvg(shape: CanvasShape, stroke?: ShapeStroke): string {
+  const { x, y, width, height } = shapeViewport(shape, stroke);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}">${shapeMarkup(shape, stroke)}</svg>`;
 }

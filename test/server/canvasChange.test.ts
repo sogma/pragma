@@ -147,7 +147,7 @@ describe("a canvas the assistant writes", () => {
     });
   });
 
-  describe("with a text and an image in 3D", () => {
+  describe("with extruded layers", () => {
     const light = { ...DEFAULT_LIGHT, setup: "neon" } as const;
     const extrusion = { ...EXTRUSION, snapshot: "dawn.canvas/a.png" };
     const sky = { name: "Sky", opacity: 1, src: "sky.png", x: 0, y: 0, extrusion };
@@ -156,6 +156,31 @@ describe("a canvas the assistant writes", () => {
       PATH,
     );
     const check = (asked: string, before = lit) => checkCanvas(asked, PATH, before, there);
+
+    it("allows edits to a shape's stroke only with the extrusion off", async () => {
+      const star = {
+        kind: "shape",
+        shape: "star",
+        name: "Star",
+        x: 0,
+        y: 0,
+        width: 600,
+        height: 240,
+        color: "none",
+        opacity: 1,
+        stroke: { width: 4, color: "#223344", position: "outside" },
+        extrusion,
+      } as const;
+      const before = newCanvasHtml({ name: "Dawn", width: 640, height: 320, layers: [star] }, PATH);
+      const wider = before.replace('data-stroke="4 ', 'data-stroke="8 ');
+      expect((await check(wider, before)).problems).toEqual([expect.stringContaining("shape, fill, stroke")]);
+      const flat = await check(wider.replace('round 40"', 'round 40 hidden"'), before);
+      expect(flat.problems).toEqual([]);
+      expect(parseCanvasFile(flat.content)?.layers[0]).toMatchObject({
+        stroke: { width: 8 },
+        extrusion: { hidden: true },
+      });
+    });
 
     it("moves, names and blends one, draws it flat or takes its depth away", async () => {
       const asked = lit

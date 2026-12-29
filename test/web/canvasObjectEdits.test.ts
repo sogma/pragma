@@ -85,7 +85,7 @@ function setup(...layers: CanvasLayer[]) {
     scene: () => scene && { path: "poster.canvas.html", ...scene },
     model: (src) => models[src],
     solid(layer) {
-      const src = layer.kind === "text" ? layer.font : layer.src;
+      const src = layer.kind === "text" ? layer.font : layer.kind === "shape" ? undefined : layer.src;
       const held = src === undefined ? "" : told(src);
       if (held === null && layer.kind !== "text") return undefined;
       const words = layer.kind === "text" ? `${layer.text}/${layer.size}/${layer.width}` : `${layer.width}`;

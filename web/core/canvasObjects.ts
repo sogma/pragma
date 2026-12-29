@@ -6,8 +6,8 @@ import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
 
 type HeldIn3D = Pick<LayerExtrusion, "view" | "light" | "groundShadow">;
 
-/** How a layer stands in 3D and is lit, which an object holds itself and a text
- * or an image in its depth, one switched off too. */
+/** An object holds its view and lighting directly. A solid keeps both in its
+ * extrusion, even when switched off. */
 export const heldIn3D = (layer: CanvasLayer): HeldIn3D | undefined =>
   layer.kind === "object" ? layer : extrusionOf(layer);
 

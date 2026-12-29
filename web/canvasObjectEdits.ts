@@ -1,4 +1,4 @@
-// The changes to a canvas's 3D objects, and to the texts and images it gives
+// The changes to a canvas's 3D objects, and to the layers it gives
 // depth, that need new pictures. Each waits here, shown live on the stage, till
 // every picture it needs is drawn, and then lands as one edit: one Undo step
 // and one save, or none at all.
@@ -60,12 +60,14 @@ export interface ObjectChange {
   waits?: boolean;
   /** Hears that the change has landed. */
   landed?(): void;
+  /** A Pen edit changes the picked point between the two views Undo keeps. */
+  beforeApply?(): void;
   /** Hears why its pictures can't be drawn, in place of the user: the change
    * is dropped by then. */
   refused?(why: string): void;
 }
 
-/** What a text or an image is made solid from. */
+/** What a layer is made solid from. */
 export interface LayerSolid {
   source: SolidSource;
   /** What names its file's contents in a mark. Undefined until the server has
@@ -92,7 +94,7 @@ export interface ObjectEditsDeps {
    * `waits`, text being typed in is kept first: its layer may move. */
   still(waits: boolean): Promise<void>;
   /** Makes one edit of it, or says it couldn't. */
-  land(next: ObjectScene): boolean;
+  land(next: ObjectScene, beforeApply?: () => void): boolean;
   /** An edit is on its way, which a save has to wait for. */
   expect(path: string, made: Promise<unknown>): void;
   /** What `shown` answers has changed, or with `tried` only what `live` does,
@@ -105,7 +107,7 @@ export interface ObjectEditsDeps {
 export interface LiveDrawing {
   /** None while what it is made of opens: its last picture stands in. */
   canvas?: HTMLCanvasElement;
-  /** The box the drawing of a text or an image takes, or its picture. */
+  /** The box the solid or its picture takes. */
   box?: SnapshotBox;
   /** False where the box is that of other words or lines, which tells nothing
    * of the size its layer has flat. */
@@ -230,7 +232,8 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
   function drawnFrom(layer: CanvasLayer, scene: Omit<ObjectScene, "layers">): string | undefined {
     if (!drawsSnapshot(layer)) return undefined;
     if (layer.kind === "object") return snapshotMark(layer, scene.light, layer.model);
-    const named = layer.kind === "text" ? (layer.font ?? layer.fontFamily ?? "") : layer.src;
+    const named =
+      layer.kind === "text" ? (layer.font ?? layer.fontFamily ?? "") : layer.kind === "shape" ? "" : layer.src;
     return extrusionMark(layer, deps.flat(layer, scene), scene.light, named);
   }
 
@@ -325,7 +328,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     return layerNodes(layers).find((node) => node.layer.key === key)?.layer;
   }
 
-  // The last picture of a text or an image, grown with its layer.
+  // The last picture of a solid, grown with its layer.
   function standIn(layer: ExtrudedLayer, saved: CanvasLayer, scene: ObjectScene): LiveDrawing | undefined {
     const held = shownExtrusion(saved);
     if (!held?.snapshot || layer.kind !== saved.kind) return undefined;
@@ -484,7 +487,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     // No longer on its way, or the stage would draw it twice over.
     waiting = waiting.filter((each) => each !== change);
     version++;
-    const landed = deps.land({ ...next, layers });
+    const landed = deps.land({ ...next, layers }, change.beforeApply);
     if (landed) change.landed?.();
     return landed;
   }

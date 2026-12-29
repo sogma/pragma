@@ -1,7 +1,9 @@
-// What a canvas's texts and images are made solid from: a text's outlines, as
-// the host draws them, and the outline of what an image shows.
+// A text's solid follows the host's letters. An image or a shape is cut out
+// along the outline of what it shows.
 import type { CanvasLayerFont, CanvasTextOutlinesResponse } from "../../src/protocol/api.ts";
-import type { CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
+import { shapeAppearance } from "../../src/protocol/canvasExtrusion.ts";
+import type { CanvasShapeLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
+import { shapeSvg, shapeViewport } from "../../src/protocol/canvasShape.ts";
 import { fetchCanvasTextOutlines } from "../core/apiClient.ts";
 import { glyphLoops } from "../lib/glyphLoops.ts";
 import { cutImage, type ImageCut } from "../lib/imageCut.ts";
@@ -29,6 +31,8 @@ export interface LayerSolids {
   /** An image that its layer draws at the size `flat`, to be cut up to `bevel`
    * pixels wide. */
   image(name: string, image: SolidImage, flat: Size, bevel: number): SolidSource;
+  /** The shape's fill and visible stroke together, before its other effects. */
+  shape(layer: CanvasShapeLayer, bevel: number): SolidSource;
 }
 
 export interface LayerSolidsDeps {
@@ -45,6 +49,40 @@ const VECTOR_SIDE = 2048;
 // Images cut out last, which a new size of their layer needs again.
 const MAX_CUTS = 4;
 
+function detail({ width, height }: Size, bevel: number) {
+  const long = Math.max(width, height);
+  const fine = Math.max(IMAGE_UNITS.least, Math.min(IMAGE_UNITS.most, long));
+  const most = bevel > 0 ? (WIDEST_BEVEL * long) / bevel : Number.POSITIVE_INFINITY;
+  const units =
+    LADDER.findLast((step) => step >= fine && step <= most) ??
+    LADDER.find((step) => step <= most) ??
+    (LADDER.at(-1) as number);
+  return { units, by: units / long, side: long > VECTOR_SIDE ? 2 * VECTOR_SIDE : VECTOR_SIDE };
+}
+
+function placed(
+  { loops, cover }: ImageCut,
+  flat: Size,
+  by: number,
+  frame?: Size & { x: number; y: number },
+): ReadSolid {
+  const width = flat.width * by;
+  const height = flat.height * by;
+  // A stroke can overhang its box, and a single arrowhead can shift the
+  // drawing's middle. The pivot stays at the middle of the flat layer.
+  const coverBox = frame && {
+    x: (frame.x + (frame.width - flat.width) / 2) * by,
+    y: -(frame.y + (frame.height - flat.height) / 2) * by,
+    width: frame.width * by,
+    height: frame.height * by,
+  };
+  const box = coverBox ?? { x: 0, y: 0, width, height };
+  const across = box.width / cover.width;
+  const down = box.height / cover.height;
+  const outlines = loops.map((loop) => loop.map(({ x, y }) => ({ x: box.x + x * across, y: box.y + y * down })));
+  return { shape: { loops: outlines, width, height, cover, coverBox }, flat };
+}
+
 /** Keep the same mesh detail for a layer whether its outlines came from
  * the canvas or a Flow's granted read. */
 export function solidLetters(outlines: CanvasTextOutlinesResponse, flat: Size, size: number): ReadSolid {
@@ -56,8 +94,8 @@ export function solidLetters(outlines: CanvasTextOutlinesResponse, flat: Size, s
 export function createLayerSolids({ fetchOutlines, loadImage, cut = cutImage }: LayerSolidsDeps): LayerSolids {
   const cuts = new Map<string, Promise<ImageCut>>();
 
-  function cutOf(key: string, image: SolidImage, side: number): Promise<ImageCut> {
-    const made = cuts.get(key) ?? cutOut(image, side);
+  function cutOf(key: string, read: () => Promise<ImageCut>): Promise<ImageCut> {
+    const made = cuts.get(key) ?? read();
     // Used last, so it is let go last.
     cuts.delete(key);
     cuts.set(key, made);
@@ -96,23 +134,34 @@ export function createLayerSolids({ fetchOutlines, loadImage, cut = cutImage }: 
       };
     },
     image(name, image, flat, bevel) {
-      const long = Math.max(flat.width, flat.height);
-      const fine = Math.max(IMAGE_UNITS.least, Math.min(IMAGE_UNITS.most, long));
-      const most = bevel > 0 ? (WIDEST_BEVEL * long) / bevel : Number.POSITIVE_INFINITY;
-      const units =
-        LADDER.findLast((step) => step >= fine && step <= most) ??
-        LADDER.find((step) => step <= most) ??
-        (LADDER.at(-1) as number);
-      const side = image.vector ? (long > VECTOR_SIDE ? 2 * VECTOR_SIDE : VECTOR_SIDE) : 0;
-      const like = `${image.version}/${side}`;
-      const [width, height] = [(units * flat.width) / long, (units * flat.height) / long];
+      const { units, by, side } = detail(flat, bevel);
+      const like = `${image.version}/${image.vector ? side : 0}`;
       return {
         ...{ key: `${(flat.width / flat.height).toFixed(4)}/${units}/${like}`, like, name, flat },
         async read() {
-          const { loops, cover } = await cutOf(like, image, side);
-          const [across, down] = [width / cover.width, height / cover.height];
-          const placed = loops.map((loop) => loop.map(({ x, y }) => ({ x: x * across, y: y * down })));
-          return { shape: { loops: placed, width, height, cover }, flat };
+          return placed(await cutOf(like, () => cutOut(image, side)), flat, by);
+        },
+      };
+    },
+    shape(layer, bevel) {
+      const { name, width, height } = layer;
+      const flat = { width, height };
+      const stroke = layer.stroke?.hidden ? undefined : layer.stroke;
+      const frame = shapeViewport(layer, stroke);
+      const { units, by, side } = detail(frame, bevel);
+      const like = `shape/${shapeAppearance(layer)}`;
+      const version = `${like}/${width}x${height}`;
+      return {
+        key: `${version}/${units}`,
+        like,
+        name,
+        flat,
+        async read() {
+          const cut = await cutOf(version, () => {
+            const from = `data:image/svg+xml,${encodeURIComponent(shapeSvg(layer, stroke))}`;
+            return cutOut({ version, from, vector: frame }, side);
+          });
+          return placed(cut, flat, by, frame);
         },
       };
     },

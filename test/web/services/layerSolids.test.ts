@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-// What texts and images are made solid from, and when another size of one needs
+// What layers are made solid from, and when another size of one needs
 // its solid made anew.
 import { describe, expect, it, vi } from "vitest";
 import type { CanvasTextOutlinesResponse } from "../../../src/protocol/api.ts";
-import type { CanvasTextLayer } from "../../../src/protocol/canvasFile.ts";
+import type { CanvasShapeLayer, CanvasTextLayer } from "../../../src/protocol/canvasFile.ts";
+import { parseGradient } from "../../../src/protocol/canvasGradient.ts";
 import type { ImageCut } from "../../../web/lib/imageCut.ts";
+import { createSolid } from "../../../web/lib/solidBody.ts";
 import { createLayerSolids } from "../../../web/services/layerSolids.ts";
 
 const TITLE: CanvasTextLayer = {
@@ -21,7 +23,7 @@ const OUTLINES: NonNullable<CanvasTextOutlinesResponse> = {
 
 function setup() {
   const fetchOutlines = vi.fn(async (): Promise<CanvasTextOutlinesResponse> => OUTLINES);
-  const loadImage = vi.fn(async () => ({ naturalWidth: 1200, naturalHeight: 800 }) as HTMLImageElement);
+  const loadImage = vi.fn(async (_url: string) => ({ naturalWidth: 1200, naturalHeight: 800 }) as HTMLImageElement);
   const cut = vi.fn(
     (_source: unknown, width: number, height: number): ImageCut => ({
       loops: [[-1, -1, 1, 1].map((sign, i) => ({ x: (sign * width) / 2, y: ((i % 3 ? 1 : -1) * height) / 2 }))],
@@ -78,6 +80,97 @@ describe("a text", () => {
     const { shape, flat } = await solids.text("a.canvas.html", { ...TITLE, text: " " }, undefined).read();
     expect(shape.loops).toEqual([]);
     expect(flat).toEqual({ width: 1, height: 228 });
+  });
+});
+
+describe("a shape", () => {
+  const star: CanvasShapeLayer = {
+    kind: "shape",
+    shape: "star",
+    name: "Star",
+    x: 10,
+    y: 30,
+    width: 80,
+    height: 60,
+    opacity: 1,
+    color: "#abcdef",
+  };
+  const stroke = { width: 4, color: "#ff00ff", position: "outside" } as const;
+  const gradient = parseGradient("linear 0 0 100 100, #000000 1 0, #ff0000 0 100");
+
+  it("cuts the gradient and stroke together, with room for the star's points", async () => {
+    const { solids, cut, loadImage } = setup();
+    const layer = { ...star, stroke, gradient };
+    const { shape, flat } = await solids.shape(layer, 4).read();
+    const svg = decodeURIComponent(loadImage.mock.calls[0][0]);
+    expect(svg).toContain('viewBox="-16 -16 112 92"');
+    expect(svg).toContain("<linearGradient");
+    expect(svg).toContain('stroke="#ff00ff"');
+    expect(svg).not.toContain(star.color);
+    expect(flat).toEqual({ width: 80, height: 60 });
+    expect(shape.cover?.width).toBe(2048);
+    await solids.shape(layer, 40).read();
+    expect(cut).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the flat pivot and the cover's alignment on a line with one arrowhead", async () => {
+    const { solids } = setup();
+    const line: CanvasShapeLayer = {
+      ...star,
+      shape: "line",
+      thickness: 10,
+      direction: "down-right",
+      arrowheads: { start: "none", end: "triangle", size: 100 },
+    };
+    const { flat, shape } = await solids.shape(line, 40).read();
+    expect(flat).toEqual({ width: 80, height: 60 });
+    // The cut stands in for the entire SVG, from (-3,-4) to (80,60).
+    const points = shape.loops[0].map(({ x, y }) => [
+      Math.round((x * flat.width) / shape.width),
+      Math.round((y * flat.height) / shape.height),
+    ]);
+    expect(points).toEqual([
+      [-43, -30],
+      [-43, 34],
+      [40, 34],
+      [40, -30],
+    ]);
+    const solid = createSolid(shape, 1);
+    const uv = solid.front.getAttribute("uv");
+    const u = Array.from({ length: uv.count }, (_, i) => uv.getX(i));
+    const v = Array.from({ length: uv.count }, (_, i) => uv.getY(i));
+    for (const axis of [u, v]) {
+      expect(Math.min(...axis)).toBeCloseTo(0, 5);
+      expect(Math.max(...axis)).toBeCloseTo(1, 5);
+    }
+    solid.dispose();
+  });
+
+  it("includes paths beyond their box and omits a stroke when hidden", async () => {
+    const { solids, loadImage } = setup();
+    const path: CanvasShapeLayer = { ...star, shape: "path", path: "M-25 0 L100 50 L0 100 Z" };
+    await solids.shape({ ...path, stroke: { ...stroke, hidden: true } }, 4).read();
+    const svg = decodeURIComponent(loadImage.mock.calls[0][0]);
+    expect(svg).toContain('viewBox="-20 -20 120 100"');
+    expect(svg).not.toContain("stroke=");
+  });
+
+  it("reuses a solid when moved and stretches it while a resized shape is being cut", () => {
+    const { solids } = setup();
+    const source = (change: Partial<CanvasShapeLayer>) => solids.shape({ ...star, ...change }, 4);
+    const { key, like } = source({});
+    expect(source({ x: 120, opacity: 0.5, rotation: 20, stroke: { ...stroke, hidden: true } })).toMatchObject({
+      key,
+      like,
+    });
+    const resized = source({ width: 90 });
+    expect(resized.like).toBe(like);
+    expect(resized.key).not.toBe(key);
+    for (const change of [{ color: "#ff2233" }, { gradient }, { stroke }, { points: 8 }]) {
+      const next = source(change);
+      expect(next.key).not.toBe(key);
+      expect(next.like).not.toBe(like);
+    }
   });
 });
 

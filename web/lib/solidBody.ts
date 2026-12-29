@@ -1,4 +1,4 @@
-// A canvas's text or image made solid, for the stage that draws 3D objects:
+// A canvas layer made solid, for the stage that draws 3D objects:
 // its front, the same turned about for its back, and the wall between them.
 import * as THREE from "three";
 import type { ExtrusionEdge } from "../../src/protocol/canvasExtrusion.ts";
@@ -13,8 +13,11 @@ export interface SolidShape {
   /** That box, in the units the outlines are in. */
   width: number;
   height: number;
-  /** What covers it, over the whole box. Without one it has one color. */
+  /** What covers it. Without one it has one color. */
   cover?: HTMLCanvasElement;
+  /** The cover's center and size in outline units when it extends beyond
+   * the layer's flat box. */
+  coverBox?: { x: number; y: number; width: number; height: number };
 }
 
 /** How a solid is made, in the canvas's pixels. */
@@ -97,11 +100,12 @@ export function createSolid(shape: SolidShape, anisotropy: number): Solid {
     cover = new THREE.CanvasTexture(shape.cover);
     cover.colorSpace = THREE.SRGBColorSpace;
     cover.anisotropy = anisotropy;
+    const { x, y, width, height } = shape.coverBox ?? { x: 0, y: 0, width: shape.width, height: shape.height };
     const over = (points: Float32Array, size: number) => {
       const places = new Float32Array((points.length / size) * 2);
       for (let i = 0; i < places.length / 2; i++) {
-        places[2 * i] = (points[size * i] * mesh.unit) / shape.width + 0.5;
-        places[2 * i + 1] = (points[size * i + 1] * mesh.unit) / shape.height + 0.5;
+        places[2 * i] = (points[size * i] * mesh.unit - x) / width + 0.5;
+        places[2 * i + 1] = (points[size * i + 1] * mesh.unit - y) / height + 0.5;
       }
       return new THREE.BufferAttribute(places, 2);
     };

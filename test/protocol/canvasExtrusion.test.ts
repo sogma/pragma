@@ -14,6 +14,7 @@ import {
   type CanvasLayer,
   type CanvasObjectLayer,
   type CanvasPictureLayer,
+  type CanvasSolidShape,
   type CanvasSolidText,
   type CanvasTextLayer,
   canvasPaths,
@@ -26,6 +27,7 @@ import {
   withInlinedFiles,
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
+import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { DEFAULT_LIGHT, DEFAULT_VIEW } from "../../src/protocol/canvasObject.ts";
 import { flatTags, withoutIds } from "../support/canvasLayout.ts";
 import { EXTRUSION as SOLID } from "../support/extrusion.ts";
@@ -59,6 +61,22 @@ const PHOTO: CanvasImageLayer & { extrusion: LayerExtrusion } = {
   height: 240,
   extrusion: { ...SOLID, depthColor: "#334455" },
 };
+const STAR: CanvasSolidShape = {
+  kind: "shape",
+  id: "l_7be1c02f",
+  name: "Star",
+  opacity: 1,
+  x: 100,
+  y: 200,
+  width: 600,
+  height: 240,
+  shape: "star",
+  points: 7,
+  cornerRadius: 6,
+  color: "none",
+  stroke: { width: 4, color: "#ff0000", position: "outside" },
+  extrusion: SOLID,
+};
 
 const read = (html: string): ParsedCanvas => {
   const canvas = parseCanvasFile(html);
@@ -72,6 +90,7 @@ const page = (attributes: string, text = "") =>
   `<li data-name="L" ${attributes}>${text}</li></ol></body></html>`;
 const IMAGE = 'data-src="a.png"';
 const TEXT = 'data-kind="text"';
+const SHAPE = 'data-kind="shape" data-shape="ellipse" data-width="4" data-height="4"';
 const NEEDED = 'data-extrusion="60 4 round 40" data-snapshot="b.png" data-snapshot-box="0 0 4 4"';
 const saved = (canvas: ParsedCanvas, layers: CanvasLayer[] = canvas.layers) =>
   writeCanvas(canvas, { width: canvas.width, height: canvas.height, layers }, PATH);
@@ -80,10 +99,10 @@ const off = <Layer extends CanvasLayer>(layer: Layer & { extrusion: LayerExtrusi
   extrusion: { ...layer.extrusion, hidden: true },
 });
 
-describe("a text and an image given depth", () => {
+describe("layers given depth", () => {
   it("write their depth and their snapshot, and read back as written", () => {
     const own = { ...SOLID, light: SUNSET, view: { ...SOLID.view, roll: -20 } };
-    const layers = [{ ...HARBOR, extrusion: own, rotation: 12.5, blend: "multiply" as const }, PHOTO];
+    const layers = [{ ...HARBOR, extrusion: own, rotation: 12.5, blend: "multiply" as const }, PHOTO, STAR];
     const canvas = made(layers, { light: { ...SUNSET, setup: "neon" } });
     expect(canvas.readOnly).toBeUndefined();
     expect(canvas.layers).toEqual(layers.map((layer, key) => ({ ...layer, id: expect.any(String), key })));
@@ -109,21 +128,51 @@ describe("a text and an image given depth", () => {
   });
 
   it("draw flat while their depth is off, their values kept", () => {
-    const flat = ({ extrusion: _solid, ...layer }: typeof HARBOR | typeof PHOTO) => layer;
+    const flat = ({ extrusion: _solid, ...layer }: typeof HARBOR | typeof PHOTO | typeof STAR) => layer;
     const drawing = (html: string) => flatTags(html).replace(/ data-[\w-]+="[^"]*"/g, "");
-    const canvas = made([off(HARBOR), off(PHOTO)]);
-    expect(drawing(canvas.html)).toBe(drawing(made([flat(HARBOR), flat(PHOTO)]).html));
+    const layers = [HARBOR, PHOTO, STAR];
+    const canvas = made(layers.map(off));
+    expect(drawing(canvas.html)).toBe(drawing(made(layers.map(flat)).html));
     expect(canvas.html).toContain('data-extrusion="60 4 round 40 hidden"');
     expect(canvas.html).toContain('data-extrusion="60 4 round 40 #334455 hidden"');
-    expect(canvas.layers).toMatchObject([off(HARBOR), off(PHOTO)].map(({ id: _id, ...layer }) => layer));
+    expect(canvas.layers).toMatchObject(layers.map(off).map(({ id: _id, ...layer }) => layer));
     const shown = (from: ParsedCanvas, layers: CanvasLayer[]) =>
       saved(
         from,
         from.layers.map((layer, at) => ({ ...layers[at], id: layer.id, key: at }) as CanvasLayer),
       );
-    const on = shown(canvas, [HARBOR, PHOTO]);
-    expect(withoutIds(flatTags(on))).toBe(withoutIds(flatTags(made([HARBOR, PHOTO]).html)));
-    expect(shown(read(on), [off(HARBOR), off(PHOTO)])).toBe(canvas.html);
+    const on = shown(canvas, layers);
+    expect(withoutIds(flatTags(on))).toBe(withoutIds(flatTags(made(layers).html)));
+    expect(shown(read(on), layers.map(off))).toBe(canvas.html);
+  });
+
+  it("replace a shape's SVG with its snapshot, keeping the stroke in the solid alone", () => {
+    const { extrusion, ...flat } = STAR;
+    const canvas = made([flat]);
+    expect(canvas.html).not.toContain("data-extrusion");
+    const on = read(saved(canvas, [{ ...STAR, key: 0 }]));
+    expect(on.html).not.toContain("<svg");
+    expect(on.html).toContain('data-stroke="4 #ff0000 outside"');
+    expect(flatTags(on.html)).toContain(
+      'style="left: 65px; top: 180px; z-index: 1"><img src="poster.canvas/one.png" alt="" width="670" height="280"></li>',
+    );
+    expect(saved(on)).toBe(on.html);
+    const moved = saved(
+      on,
+      mapLayerPaths(on.layers, (src) => `../${src}`),
+    );
+    expect(moved).toBe(on.html.replaceAll(extrusion.snapshot, `../${extrusion.snapshot}`));
+    expect(saved(on, canvas.layers)).toBe(canvas.html);
+  });
+
+  it("frame a shape's vignette by the snapshot when shown, with or without a mask", () => {
+    const look = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+    for (const mask of [undefined, { src: "poster.canvas/mask.png", x: 0, y: 0, width: 600, height: 240 }]) {
+      const canvas = made([{ ...STAR, mask, adjustments: [look] }]);
+      expect(canvas.html).toContain("filter: url('#vignette-m50-75-50')");
+      expect(canvas.html).toContain('<filter id="vignette-m50-75-50"');
+      expect(saved(canvas)).toBe(canvas.html);
+    }
   });
 
   it("place an image the canvas scales by where it draws flat, and turn it about the same point", () => {
@@ -168,7 +217,7 @@ describe("a text and an image given depth", () => {
     );
   });
 
-  it("take every stroke through a filter, as an image does", () => {
+  it("draw a text layer's stroke through a filter, as an image does", () => {
     const stroke = { width: 4, color: "#ff0000", position: "outside" } as const;
     const flat = made([{ ...off(HARBOR), stroke }]).html;
     expect(flat).toContain("-webkit-text-stroke: 8px #ff0000");
@@ -179,7 +228,7 @@ describe("a text and an image given depth", () => {
   });
 
   it("keep the canvas's light in the file, switched off too", () => {
-    for (const layer of [HARBOR, PHOTO, off(HARBOR)])
+    for (const layer of [HARBOR, PHOTO, STAR, off(HARBOR), off(STAR)])
       expect(made([layer], { light: SUNSET }).html).toContain('data-light="sunset -48 34 130 140"');
     const { extrusion: _solid, ...flat } = HARBOR;
     expect(made([flat], { light: SUNSET }).html).not.toContain("data-light");
@@ -217,8 +266,8 @@ describe("a text and an image given depth", () => {
   });
 
   it("carry their snapshot through a move, and name it switched off too", () => {
-    const layers = [HARBOR, off(PHOTO)];
-    expect(canvasPaths(made(layers))).toEqual([SOLID.snapshot, PHOTO.src, SOLID.snapshot]);
+    const layers = [HARBOR, off(PHOTO), off(STAR)];
+    expect(canvasPaths(made(layers))).toEqual([SOLID.snapshot, PHOTO.src, SOLID.snapshot, SOLID.snapshot]);
     expect(mapLayerPaths(layers, (src) => `../${src}`)).toEqual([
       { ...HARBOR, extrusion: { ...SOLID, snapshot: `../${SOLID.snapshot}` } },
       {
@@ -226,18 +275,24 @@ describe("a text and an image given depth", () => {
         src: `../${PHOTO.src}`,
         extrusion: { ...PHOTO.extrusion, hidden: true, snapshot: `../${SOLID.snapshot}` },
       },
+      { ...STAR, extrusion: { ...SOLID, hidden: true, snapshot: `../${SOLID.snapshot}` } },
     ]);
-    expect(layers.map(layerPictures)).toEqual([[SOLID.snapshot], [PHOTO.src, SOLID.snapshot]]);
-    expect(drawnImages([HARBOR, off(HARBOR), PHOTO, { ...PHOTO, hidden: true }])).toEqual([HARBOR, PHOTO]);
+    expect(layers.map(layerPictures)).toEqual([[SOLID.snapshot], [PHOTO.src, SOLID.snapshot], [SOLID.snapshot]]);
+    expect(drawnImages([HARBOR, off(HARBOR), PHOTO, { ...PHOTO, hidden: true }, off(STAR), STAR])).toEqual([
+      HARBOR,
+      PHOTO,
+      STAR,
+    ]);
   });
 
   it("leave whole with their snapshot inlined, in a mask's boxes too", () => {
     const mask = { src: "poster.canvas/mask.png", x: 0, y: 0, width: 10, height: 10 };
     for (const layers of [
-      [HARBOR, PHOTO],
+      [HARBOR, PHOTO, STAR],
       [
         { ...HARBOR, mask },
         { ...PHOTO, mask },
+        { ...STAR, mask },
       ],
     ]) {
       const canvas = made(layers);
@@ -245,7 +300,7 @@ describe("a text and an image given depth", () => {
       expect(whole).toBe(
         canvas.html
           .replace("url('poster.canvas/one.png')", "url('data:image/png;x')")
-          .replace('<img src="poster.canvas/one.png"', '<img src="data:image/png;x"'),
+          .replaceAll('<img src="poster.canvas/one.png"', '<img src="data:image/png;x"'),
       );
       expect(whole).not.toBe(canvas.html);
     }
@@ -253,7 +308,7 @@ describe("a text and an image given depth", () => {
 
   it("open read-only for a value this version can't draw, never a clamped one", () => {
     const opened = (kind: string, attributes: string) => read(page(`${kind} ${attributes}`)).readOnly;
-    for (const kind of [IMAGE, TEXT]) {
+    for (const kind of [IMAGE, TEXT, SHAPE]) {
       expect(opened(kind, NEEDED)).toBeUndefined();
       for (const [name, was, values] of [
         [
@@ -294,8 +349,7 @@ describe("a text and an image given depth", () => {
       for (const alone of ['data-view="0 0 50"', 'data-snapshot="b.png"', 'data-snapshot-box="0 0 4 4"'])
         expect(opened(kind, alone)).toContain("without data-extrusion");
     }
-    for (const kind of ['data-kind="shape" data-shape="ellipse" data-width="4" data-height="4"', 'data-kind="group"'])
-      expect(opened(kind, NEEDED)).toContain("uses data-extrusion");
+    expect(opened('data-kind="group"', NEEDED)).toContain("uses data-extrusion");
   });
 
   it("can be what an object becomes in one save", () => {
@@ -378,6 +432,8 @@ describe("what a solid's snapshot was drawn from", () => {
     extrusionMark({ ...HARBOR, ...over }, undefined, SUNSET, contents);
   const imageMark = (over: Partial<typeof PHOTO> = {}, contents = "photo", size = flat) =>
     extrusionMark({ ...PHOTO, ...over }, size, SUNSET, contents);
+  const shapeMark = (over: Partial<CanvasSolidShape> = {}) =>
+    extrusionMark({ ...STAR, ...over }, undefined, SUNSET, "");
 
   it("is said by what the flat layer shows, how it is made solid, and how it is lit", () => {
     expect(textMark()).toMatch(/^[0-9a-f]{16}$/);
@@ -398,6 +454,7 @@ describe("what a solid's snapshot was drawn from", () => {
     for (const change of solids) {
       expect(textMark({ extrusion: { ...SOLID, ...change } })).not.toBe(textMark());
       expect(imageMark({ extrusion: { ...PHOTO.extrusion, ...change } })).not.toBe(imageMark());
+      expect(shapeMark({ extrusion: { ...SOLID, ...change } })).not.toBe(shapeMark());
     }
     const texts: Partial<CanvasSolidText>[] = [
       { text: "HARBOUR" },
@@ -417,6 +474,30 @@ describe("what a solid's snapshot was drawn from", () => {
     expect(imageMark({ rotation: 1 })).not.toBe(imageMark());
     expect(imageMark({}, "another")).not.toBe(imageMark());
     expect(imageMark({}, "photo", { width: 601, height: 240 })).not.toBe(imageMark());
+  });
+
+  it("tracks the shape's outline, paint and size, excluding settings the solid doesn't show", () => {
+    const gradient = parseGradient("linear 0 0 100 100, #ffffff 1 0, #000000 1 100");
+    const changes: Partial<CanvasSolidShape>[] = [
+      { width: 400 },
+      { height: 400 },
+      { rotation: 45 },
+      { points: 10 },
+      { cornerRadius: 0 },
+      { innerRadius: 50 },
+      { stroke: undefined },
+      { color: "#112233" },
+      { gradient },
+    ];
+    expect(new Set([shapeMark(), ...changes.map(shapeMark)]).size).toBe(changes.length + 1);
+    expect(shapeMark({ x: 82, opacity: 0.5, blend: "screen" })).toBe(shapeMark());
+    expect(shapeMark({ gradient, color: "#112233" })).toBe(shapeMark({ gradient }));
+    const line = { shape: "line", thickness: 8, lineStyle: "dotted" } as const;
+    const heads = { start: "none", end: "triangle", size: 100 } as const;
+    expect(shapeMark(line)).not.toBe(shapeMark({ ...line, arrowheads: heads }));
+    expect(shapeMark({ ...line, arrowheads: heads })).toBe(
+      shapeMark({ ...line, arrowheads: { size: 100, end: "triangle", start: "none" } }),
+    );
   });
 
   // A canvas saved by an earlier version holds this mark. Another for the same
@@ -442,7 +523,7 @@ describe("what a solid's snapshot was drawn from", () => {
   });
 
   it("keeps a layer it draws apart from every field the two kinds don't share", () => {
-    const layers: CanvasPictureLayer[] = [HARBOR, PHOTO];
+    const layers: CanvasPictureLayer[] = [HARBOR, PHOTO, STAR];
     for (const layer of layers) {
       const image = asImage(layer, SIZE);
       expect(Object.keys(image).sort()).toEqual(["height", "id", "name", "opacity", "src", "width", "x", "y"]);

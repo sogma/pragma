@@ -92,8 +92,8 @@ All in `src/protocol/canvasFile.ts`:
 - An object is drawn as an image of the snapshot the canvas keeps of it. A
   setting its snapshot shows, such as the view, belongs in `snapshotMark`
   (`src/protocol/canvasObject.ts`), or no change to it reads as out of date.
-- A text or an image made 3D is drawn the same way. Any setting that changes
-  how a text or an image looks by itself, before its adjustments and effects,
+- Text, images and shapes made 3D are drawn the same way. Any setting that
+  changes the flat drawing, including a shape's fill and stroke,
   belongs in `extrusionMark` (`src/protocol/canvasExtrusion.ts`), in `COUPLED`
   (`src/protocol/canvasMerge.ts`) and in `REDRAWS`
   (`web/view/panes/canvasPane.ts`). It reaches the solid through

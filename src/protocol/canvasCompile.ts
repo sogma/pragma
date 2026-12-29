@@ -2,13 +2,7 @@
 // Only compilation asks the host for bytes. The saved layers stay untouched
 // so another run can use the same parsed canvas.
 import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
-import {
-  drawsPicture,
-  type ExtrudedLayer,
-  type SnapshotBox,
-  shownExtrusion,
-  takesExtrusion,
-} from "./canvasExtrusion.ts";
+import { drawsPicture, type ExtrudedLayer, type SnapshotBox, shownExtrusion } from "./canvasExtrusion.ts";
 import {
   type AdjustmentLook,
   adjustmentChange,
@@ -285,7 +279,7 @@ async function stackOf(
     }
     const swap = replaced.get(layer);
     const { rotation } = layer;
-    if (swap && takesExtrusion(layer) && shownExtrusion(layer)) {
+    if (swap && (layer.kind === "text" || isImageLayer(layer)) && shownExtrusion(layer)) {
       if (!assets.solid) throw new RefusedReplacement(`This host can't draw "${layer.name}" in 3D`);
       const solid = await assets.solid(layer as ExtrudedLayer, swap);
       if (!solid) continue;
@@ -307,7 +301,7 @@ async function stackOf(
       stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend, changes, mask });
       continue;
     }
-    if (layer.kind === "shape") {
+    if (layer.kind === "shape" && !drawsPicture(layer)) {
       const { shape, x, y, width, height, color, gradient } = layer;
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
       const settings = Object.fromEntries(SHAPE_SETTINGS[shape].map((setting) => [setting, layer[setting]]));
@@ -334,7 +328,7 @@ async function stackOf(
     const picture = { mediaType, data };
     const { width, height } = size ?? (mediaType === "image/svg+xml" ? checkLayerSize(image, vectorSize(data)) : {});
     const changes = await changesOf(layer, assets);
-    const effects = drawnEffects(layer);
+    const effects = drawnEffects(image);
     stack.push({ picture, x, y, width, height, frame, rotation, opacity, blend, changes, mask, effects });
   }
   return stack;

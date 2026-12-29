@@ -1,4 +1,4 @@
-// What gives a canvas's text or image depth, as its attributes hold it
+// What gives a canvas layer depth, as its attributes hold it
 // (docs/protocol.md's "Canvas layers"), and the mark that says what its
 // snapshot was drawn from.
 import type {
@@ -6,8 +6,10 @@ import type {
   CanvasLayer,
   CanvasObjectLayer,
   CanvasPictureLayer,
+  CanvasShapeLayer,
   CanvasTextLayer,
 } from "./canvasFile.ts";
+import { gradientText } from "./canvasGradient.ts";
 import {
   colorWords,
   type GroundShadow,
@@ -24,6 +26,7 @@ import {
   viewValue,
   wordsOf,
 } from "./canvasObject.ts";
+import { arrowheadWords, SHAPE_DEFAULTS, SHAPE_SETTINGS } from "./canvasShape.ts";
 import { weightValue } from "./textWeight.ts";
 
 /** How an edge is cut: `round` as a quarter circle, `flat` as a slope of 45
@@ -83,7 +86,7 @@ export interface LayerExtrusion {
 }
 
 /** The kinds of layer that take depth. */
-export type SolidLayer = CanvasTextLayer | CanvasImageLayer;
+export type SolidLayer = CanvasTextLayer | CanvasImageLayer | CanvasShapeLayer;
 export type ExtrudedLayer = SolidLayer & { extrusion: LayerExtrusion };
 
 /** Both the editor and a run use the light falling on the rotated layer. */
@@ -104,8 +107,7 @@ export function extrusionLook(layer: ExtrudedLayer, global?: ObjectLight) {
   };
 }
 
-/** A layer drawn as a snapshot of it in 3D: an object, or a text or an image
- * given depth. */
+/** An object or a layer given depth. */
 export type SnapshotLayer = CanvasObjectLayer | ExtrudedLayer;
 
 const WHOLE = /^\d+$/;
@@ -173,7 +175,7 @@ export function snapshotBox(
 
 /** Whether a layer is of a kind that takes depth. */
 export function takesExtrusion(layer: CanvasLayer): layer is SolidLayer {
-  return layer.kind === undefined || layer.kind === "image" || layer.kind === "text";
+  return layer.kind === undefined || layer.kind === "image" || layer.kind === "text" || layer.kind === "shape";
 }
 
 /** The extrusion a layer holds, switched on or off. */
@@ -207,7 +209,7 @@ export function flatSize({ left, top, width, height }: SnapshotBox): { width: nu
 export function extrudedPaths(layers: readonly CanvasLayer[]): string[] {
   return layers.flatMap((layer) => {
     if (layer.kind === "group") return extrudedPaths(layer.layers);
-    if (!takesExtrusion(layer) || !layer.extrusion) return [];
+    if (!takesExtrusion(layer) || !layer.extrusion || layer.kind === "shape") return [];
     return (layer.kind === "text" ? layer.font : layer.src) ?? [];
   });
 }
@@ -218,19 +220,38 @@ export function takesLight(layer: CanvasLayer): boolean {
   return layer.kind === "object" || extrusionOf(layer) !== undefined;
 }
 
-/** Whether a layer is drawn from a picture file: an image, an object, or a
- * text or an image given depth. */
+/** Whether a layer draws a picture file of its own or a snapshot. */
 export function drawsPicture(layer: CanvasLayer): layer is CanvasPictureLayer {
-  return layer.kind === "text"
-    ? shownExtrusion(layer) !== undefined
-    : layer.kind === undefined || layer.kind === "image" || layer.kind === "object";
+  return layer.kind === undefined || layer.kind === "image" || drawsSnapshot(layer);
 }
 
 /** The path of the picture a layer draws, as the file writes it. */
 export function pictureSrc(layer: CanvasPictureLayer): string {
   if (layer.kind === "object") return layer.snapshot;
-  if (layer.kind === "text") return layer.extrusion.snapshot;
+  if (layer.kind === "text" || layer.kind === "shape") return layer.extrusion.snapshot;
   return shownExtrusion(layer)?.snapshot ?? layer.src;
+}
+
+/** These settings and the layer's rotation travel with a shape's snapshot. */
+export const SHAPE_SOLID_FIELDS = [
+  "shape",
+  "width",
+  "height",
+  "color",
+  "gradient",
+  "stroke",
+  ...new Set(Object.values(SHAPE_SETTINGS).flat()),
+] as const;
+
+/** What the solid shows apart from its dimensions. The fill under a gradient
+ * and a disabled stroke stay out of both the mesh key and the snapshot mark. */
+export function shapeAppearance(layer: CanvasShapeLayer): string {
+  const { shape, color, gradient, stroke } = layer;
+  const settings = SHAPE_SETTINGS[shape].map((key) =>
+    key === "arrowheads" ? arrowheadWords(layer[key] ?? SHAPE_DEFAULTS[key]) : (layer[key] ?? SHAPE_DEFAULTS[key]),
+  );
+  const outline = stroke && !stroke.hidden ? [stroke.width, stroke.color, stroke.position] : undefined;
+  return JSON.stringify([shape, ...settings, gradient ? gradientText(gradient) : color, outline]);
 }
 
 /** What a snapshot was drawn from: its layer as it is flat, how it is made
@@ -261,7 +282,9 @@ export function extrusionMark(
           // its snapshot has.
           ...(heavy === undefined ? [] : [heavy]),
         ]
-      : [width, height];
+      : layer.kind === "shape"
+        ? [layer.width, layer.height, shapeAppearance(layer)]
+        : [width, height];
   return markOf([
     layer.kind ?? "image",
     contents,

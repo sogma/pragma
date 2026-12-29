@@ -192,6 +192,28 @@ describe("a host preparing a canvas", () => {
     ]);
   });
 
+  it("draws a shape's 3D picture without a second stroke, and its SVG when switched off", async () => {
+    const stroke = { width: 3, color: "#ffaa55", position: "center" } as const;
+    const blur = { radius: 1, edges: "soft" } as const;
+    const line: CanvasLayer = {
+      ...{ kind: "shape", shape: "line", id: "line", name: "Line", color: "#111111", opacity: 1 },
+      ...{ x: 10, y: 25, width: 600, height: 1, thickness: 6, stroke, blur, extrusion: EXTRUSION },
+    };
+    const flat = { ...line, id: "copy", extrusion: { ...EXTRUSION, hidden: true } };
+    const run = prepareCanvas(canvas(line, flat), path);
+    expect(canvasSources(run).images).toEqual([{ layer: line, drawn: true }]);
+    const host = assets();
+    const picture = { mediaType: "image/png" as const, data: new Uint8Array() };
+    host.image.mockResolvedValue(picture);
+    const { layers } = await compileCanvas(run, host);
+    expect(layers).toMatchObject([
+      { picture, x: -25, y: 5, width: 670, height: 280 },
+      { kind: "shape", shape: "line", x: 10, y: 25, thickness: 6, effects: { stroke, blur } },
+    ]);
+    expect(layers[0]).toHaveProperty("effects", { blur });
+    expect(host.image).toHaveBeenCalledExactlyOnceWith(line);
+  });
+
   it("lists hidden sources for versioning without asking a host for their bytes", async () => {
     const run = prepareCanvas(
       canvas({

@@ -15,6 +15,7 @@ import {
   type CanvasLutLayer,
   type CanvasObjectLayer,
   type CanvasPictureLayer,
+  type CanvasShapeLayer,
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
@@ -83,6 +84,26 @@ beforeEach(() => {
 });
 
 describe("a canvas's picture version", () => {
+  it("distinguishes a flat shape with 3D switched off from a picture that omitted it", async () => {
+    const shape: CanvasShapeLayer = {
+      kind: "shape",
+      shape: "rectangle",
+      name: "Box",
+      width: 2,
+      height: 2,
+      color: "#ff0000",
+      x: 0,
+      y: 0,
+      opacity: 1,
+      extrusion: { ...EXTRUSION, hidden: true },
+    };
+    const file = await canvasAt("poster.canvas.html", [shape]);
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0floats:1").digest("hex").slice(0, 32);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    expect(found?.version).toBeDefined();
+    expect(found?.version).not.toBe(omitted);
+  });
+
   it("isn't the one of a picture whose steps were rounded", async () => {
     // A missing image is written as `\0-`, without which the two would differ
     // whatever else the version holds.
@@ -538,7 +559,7 @@ describe("a canvas's 3D objects", () => {
     );
   });
 
-  it("ask a reader for the picture alone of a text and an image in 3D, and draw it as an image of it draws", async () => {
+  it("read and draw only the snapshot of a layer in 3D", async () => {
     await put("poster.canvas/one.png", await picture());
     await put("photo.png", await solid("#40a0e0", 4, 2));
     const extrusion = {
@@ -552,7 +573,17 @@ describe("a canvas's 3D objects", () => {
       ...{ rotation: 30, stroke: { width: 1, color: "#ff0000", position: "outside" }, extrusion },
     };
     const photo: CanvasImageLayer = { ...shared, kind: "image", src: "photo.png", width: 4, height: 2, extrusion };
-    for (const [at, each] of [title, photo].entries()) {
+    const shape: CanvasShapeLayer = {
+      ...shared,
+      kind: "shape",
+      shape: "star",
+      width: 4,
+      height: 4,
+      color: "#123456",
+      stroke: title.stroke,
+      extrusion,
+    };
+    for (const [at, each] of [title, photo, shape].entries()) {
       const name = `${at}.canvas.html`;
       const drawn = await pixelsOf(name, [each]);
       expect(drawn.some((byte) => byte > 0)).toBe(true);
@@ -752,13 +783,15 @@ describe("the export of one layer of a canvas", () => {
     expect(jpeg).toMatchObject({ size: "1x2" });
   });
 
-  it("is the picture of a text or an image in 3D, past its own box", async () => {
+  it("is the picture of an extruded layer, past its own box", async () => {
     const extrusion = { ...EXTRUSION, snapshot: "blue.png", box: { left: -1, top: -1, width: 4, height: 4 } };
     const blue = { size: "3x3", pixels: Array(9).fill([0, 0, 255, 255]) };
     const set = { font: "gone.woff2", size: 1, lineHeight: 1, color: "#ff0000", align: "left" } as const;
     const place = { x: 2, y: 2, opacity: 1, extrusion };
     expect(await exported([{ kind: "text", name: "Title", text: "Hi", ...set, ...place }], [0])).toEqual(blue);
     expect(await exported([layer("gone.png", { width: 2, height: 2, ...place })], [0])).toEqual(blue);
+    const shape = { kind: "shape", name: "Dot", shape: "ellipse", color: "#ff0000", width: 2, height: 2 } as const;
+    expect(await exported([{ ...shape, ...place }], [0])).toEqual(blue);
   });
 
   it("says why there is none, and is nothing at a place the canvas doesn't have", async () => {

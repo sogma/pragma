@@ -8,20 +8,20 @@ import {
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasObjectLayer,
+  type CanvasShapeLayer,
   type CanvasTextLayer,
   newCanvasHtml,
   parseCanvasFile,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { LOGO_COLORS } from "../../web/lib/logoColors.ts";
 import { EXTRUSION } from "../support/extrusion.ts";
 import { glb } from "../support/glb.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
-// What an open canvas draws in 3D: its objects, and the texts and images given
-// depth. Pixel view shows the saved pictures, even on a screen that needs
-// more detail.
+// Pixel view shows the saved pictures, even on a screen that needs more detail.
 // Test browsers draw 3D in software, so a picture is read for its colors or
 // compared with itself, never with a stored one.
 
@@ -41,6 +41,8 @@ const isRed = ([r, g, b]: Rgb) => r > 90 && r > 2 * Math.max(g, b);
 const isBlue = ([r, g, b]: Rgb) => b > 90 && b > 2 * Math.max(r, g);
 const isGreen = ([r, g, b]: Rgb) => g > 90 && g > 2 * Math.max(r, b);
 const isWhite = (color: Rgb) => Math.min(...color) > 235;
+const colorName = (color: Rgb) =>
+  isRed(color) ? "red" : isBlue(color) ? "blue" : isGreen(color) ? "green" : isWhite(color) ? "ground" : "other";
 
 const object = (name: string, fields: Partial<CanvasObjectLayer> = {}): CanvasObjectLayer => ({
   ...{ kind: "object", name, model: "sides.glb", snapshot: "none.png", mark: "none" },
@@ -54,6 +56,10 @@ const text = (name: string, fields: Partial<CanvasTextLayer> = {}): CanvasTextLa
 });
 const image = (name: string, fields: Partial<CanvasImageLayer> = {}): CanvasImageLayer => ({
   ...{ name, src: `${name.toLowerCase()}.png`, x: 0, y: 0, opacity: 1 },
+  ...fields,
+});
+const shape = (name: string, fields: Partial<CanvasShapeLayer>): CanvasShapeLayer => ({
+  ...{ kind: "shape", name, shape: "ellipse", x: 50, y: 50, width: 100, height: 100, color: "#cc0505", opacity: 1 },
   ...fields,
 });
 const WHITE = { kind: "solid", name: "Ground", opacity: 1, color: "#ffffff" } as CanvasLayer;
@@ -99,7 +105,6 @@ async function open(page: Page, request: APIRequestContext, layers: CanvasLayer[
     (parseCanvasFile(await text())?.layers ?? []).filter((each) => each.kind === "object") as CanvasObjectLayer[];
   return {
     ...{ at, box, canvasPath, text, objects },
-    // The texts and images with depth, by name.
     solids: async () =>
       Object.fromEntries(
         (parseCanvasFile(await text())?.layers ?? []).flatMap((each) =>
@@ -461,7 +466,7 @@ test("converts an object to an image without a pixel changing, which the Brush t
   expect(parseCanvasFile(await canvas.text())?.layers.map((layer) => layer.name)).toEqual(["Box", "Ground"]);
 });
 
-test("draws the picture of a text and an image in 3D alike in the editor, from disk, as a PNG and in a download", async ({
+test("draws text, images and shapes in 3D alike in the editor, from disk, as a PNG and in a download", async ({
   page,
   request,
 }, testInfo) => {
@@ -480,6 +485,12 @@ test("draws the picture of a text and an image in 3D alike in the editor, from d
       ...{ x: 40, y: 140, rotation: 90, opacity: 0.5 },
       extrusion: { ...EXTRUSION, ...red, box: { left: -40, top: -10, width: 100, height: 40 } },
     }),
+    // The stroke is in the snapshot. It must not spread past it a second time.
+    shape("Disc", {
+      ...{ x: 170, y: 170, width: 20, height: 20, color: "#00ff00" },
+      stroke: { position: "outside", color: "#000000", width: 6 },
+      extrusion: { ...EXTRUSION, ...red, box: { left: -10, top: -10, width: 40, height: 40 } },
+    }),
     image("Flat", { ...{ x: 100, y: 100 }, extrusion: { ...EXTRUSION, ...red, hidden: true } }),
     { kind: "solid", name: "Ground", opacity: 1, color: "#00ff00" } as CanvasLayer,
   ];
@@ -497,6 +508,9 @@ test("draws the picture of a text and an image in 3D alike in the editor, from d
     { at: [0.25, 0.96], color: [128, 128, 0] },
     { at: [0.05, 0.75], color: [0, 255, 0] },
     { at: [0.75, 0.75], color: [0, 0, 255] },
+    { at: [0.78, 0.9], color: [0, 0, 255] },
+    { at: [0.82, 0.9], color: [255, 0, 0] },
+    { at: [0.9, 0.9], color: [255, 0, 0] },
   ];
   const points = wanted.map(({ at }) => at);
   const off = async (png: Buffer) =>
@@ -572,7 +586,7 @@ for (const ratio of [1.25, 1.5]) {
   });
 }
 
-test("Vector view refines visible models, text and images without changing the saved drawing", async ({
+test("Vector view refines visible models, text, shapes and images without changing the saved drawing", async ({
   page,
   request,
 }) => {
@@ -582,6 +596,13 @@ test("Vector view refines visible models, text and images without changing the s
   const layers = [
     object("Box", { rotation: 12, mask }),
     text("tag line", { text: "Just Do It!", x: 10, y: 86, size: 28, width: 180, extrusion }),
+    shape("Curve", {
+      shape: "path",
+      path: "M-15 20 C125 0 -15 100 115 80",
+      color: "none",
+      stroke: { position: "center", color: "#2266ff", width: 14 },
+      extrusion,
+    }),
     image("Photo", { x: 40, y: 40, width: 120, height: 120, extrusion }),
     WHITE,
   ];
@@ -613,12 +634,12 @@ test("Vector view refines visible models, text and images without changing the s
   await zoomTo(page, 100);
   await expect(details).toHaveCount(0);
   await zoomTo(page, 400);
-  await expect(details).toHaveCount(3);
+  await expect(details).toHaveCount(4);
   const sharp = () =>
     details.evaluateAll((all: HTMLCanvasElement[]) =>
       all.map((each) => Math.round(each.width / Number.parseFloat(each.style.width))),
     );
-  expect(await sharp()).toEqual([4, 4, 4]);
+  expect(await sharp()).toEqual([4, 4, 4, 4]);
   const frame = page.locator(".canvas-selection");
   const at = await boxOf(frame);
   const letter = canvas.box.locator('li[data-name="tag line"]');
@@ -631,9 +652,9 @@ test("Vector view refines visible models, text and images without changing the s
   expect(await boxOf(letter)).toEqual(before);
   await pixel.click();
   await expect(view).toHaveCount(0);
-  await expect(details).toHaveCount(3);
+  await expect(details).toHaveCount(4);
   await zoomTo(page, 1600);
-  await expect.poll(sharp).toEqual([16, 16, 16]);
+  await expect.poll(sharp).toEqual([16, 16, 16, 16]);
   const visible = await details.first().evaluate((c: HTMLCanvasElement) => ({ width: c.width, height: c.height }));
   expect(visible.width).toBeLessThan(SIDE * 16);
   expect(visible.height).toBeLessThan(SIDE * 16);
@@ -719,6 +740,60 @@ test("makes thickened letters solid as heavy as they lay flat", async ({ page, r
   expect(apart(flat, await inkOf(await exported(request, canvas.canvasPath)))).toBeLessThan(0.1);
 });
 
+test("makes a shape's gradient and stroke solid and redraws the snapshot as its stroke changes", async ({
+  page,
+  request,
+}) => {
+  const disc = shape("Disc", {
+    gradient: parseGradient("linear 0 50 100 50, #ff0000 1 50, #00ff00 1 50"),
+    stroke: { position: "outside", color: "#0000ff", width: 16 },
+  });
+  const canvas = await open(page, request, [disc, WHITE], {});
+  const item = canvas.box.locator('li[data-name="Disc"]');
+  const controls = page.locator("#inspector-controls");
+  const points: Point[] = [LEFT, RIGHT, [0.2, 0.5], [0.12, 0.5]];
+  const colors = async (png: Buffer) => (await sample(png, points)).map(colorName);
+  const stage = async () => colors(await canvas.box.screenshot());
+  const thin = ["red", "green", "blue", "ground"];
+  const thick = ["red", "green", "blue", "blue"];
+  await expect.poll(stage).toEqual(thin);
+  await canvas.extrude("Disc");
+  await canvas.enter("Depth", "4");
+  await canvas.look("Front");
+  await expect.poll(async () => (await canvas.solids()).Disc?.extrusion.view.turn).toBe(0);
+  await expect(item.locator("img")).toBeVisible();
+  await expect.poll(stage).toEqual(thin);
+  const before = (await canvas.solids()).Disc;
+  await canvas.enter("Stroke width", "32");
+  await expect.poll(async () => (await canvas.solids()).Disc.extrusion.snapshot).not.toBe(before.extrusion.snapshot);
+  await expect.poll(stage).toEqual(thick);
+  expect(await colors(await exported(request, canvas.canvasPath))).toEqual(thick);
+  const after = (await canvas.solids()).Disc;
+  expect(after.extrusion.mark).not.toBe(before.extrusion.mark);
+  await canvas.undo();
+  await expect.poll(async () => (await canvas.solids()).Disc).toEqual(before);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await canvas.solids()).Disc).toEqual(after);
+
+  await controls.getByRole("button", { name: "Hide 3D" }).click();
+  await expect(item.locator("svg")).toBeVisible();
+  await expect.poll(async () => (await canvas.solids()).Disc.extrusion.hidden).toBe(true);
+  await controls.getByRole("button", { name: "Show 3D" }).click();
+  await expect(item.locator("img")).toBeVisible();
+  await expect.poll(async () => (await canvas.solids()).Disc.extrusion.hidden).toBeUndefined();
+  await canvas.row("Disc").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await canvas.row("Disc 2").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Lock", exact: true }).click();
+  await expect.poll(async () => (await canvas.solids())["Disc 2"]?.locked).toBe(true);
+  await page.reload();
+  await expect(canvas.box.locator("li img")).toHaveCount(2);
+  await expect.poll(stage).toEqual(thick);
+  await canvas.row("Disc 2").click();
+  await expect(controls.getByRole("textbox", { name: "Depth", exact: true })).toBeDisabled();
+  await expect(controls.getByRole("textbox", { name: "Stroke width" })).toBeDisabled();
+});
+
 test("makes an image a box whose sides carry on its edge, or a plate cut to what it shows", async ({
   page,
   request,
@@ -737,9 +812,7 @@ test("makes an image a box whose sides carry on its edge, or a plate cut to what
   const layers = [image("Photo", { x: 10, y: 60 }), image("Disc", { x: 110, y: 60 }), WHITE];
   const canvas = await open(page, request, layers, { "photo.png": photo, "disc.png": disc });
   const colors = async (points: readonly Point[]) =>
-    (await sample(await canvas.box.screenshot(), points)).map((color) =>
-      isRed(color) ? "red" : isBlue(color) ? "blue" : isGreen(color) ? "green" : isWhite(color) ? "ground" : "other",
-    );
+    (await sample(await canvas.box.screenshot(), points)).map(colorName);
   const middles = (x: number, y = 0.5): Point[] => [
     [x - 0.1, y],
     [x + 0.1, y],
@@ -772,4 +845,25 @@ test("makes an image a box whose sides carry on its edge, or a plate cut to what
   await page.getByRole("button", { name: "Redraw" }).click();
   await expect.poll(() => colors(middles(0.25))).toEqual(["green", "green"]);
   await expect(canvas.row("Photo")).not.toContainText("Out of date");
+});
+
+test("closing a stroke-only path adds its last segment to the 3D picture", async ({ page, request }) => {
+  const corner = shape("Corner", {
+    shape: "path",
+    path: "M0 0 L100 0 L100 100",
+    color: "none",
+    stroke: { position: "center", color: "#cc0505", width: 14 },
+  });
+  const canvas = await open(page, request, [corner, WHITE], {});
+  await canvas.extrude("Corner");
+  await canvas.look("Front");
+  await expect.poll(async () => (await canvas.solids()).Corner?.extrusion.view.turn).toBe(0);
+  const before = (await canvas.solids()).Corner.extrusion;
+  const crosses = async (png: Buffer) => isRed((await sample(png))[0]);
+  expect(await crosses(await exported(request, canvas.canvasPath))).toBe(false);
+  await page.locator("#inspector-controls").getByRole("button", { name: "Closed", exact: true }).click();
+  await expect.poll(async () => (await canvas.solids()).Corner.extrusion.snapshot).not.toBe(before.snapshot);
+  await expect.poll(async () => crosses(await canvas.box.screenshot())).toBe(true);
+  expect(await crosses(await exported(request, canvas.canvasPath))).toBe(true);
+  await expect(canvas.row("Corner")).not.toContainText("Out of date");
 });

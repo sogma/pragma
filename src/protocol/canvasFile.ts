@@ -325,6 +325,8 @@ export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjust
   x: number;
   y: number;
   rotation?: number;
+  /** Its fill and visible stroke form one solid. */
+  extrusion?: LayerExtrusion;
 }
 
 /** A 3D model shown through a snapshot of it, a PNG the canvas owns. Every
@@ -354,9 +356,11 @@ export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjus
 /** A text layer drawn as its snapshot. */
 export type CanvasSolidText = CanvasTextLayer & { extrusion: LayerExtrusion };
 
-/** A layer that draws a picture file: an image's own, or a snapshot of an
- * object or of a text or an image given depth. */
-export type CanvasPictureLayer = CanvasImageLayer | CanvasObjectLayer | CanvasSolidText;
+/** A shape layer drawn as its snapshot. */
+export type CanvasSolidShape = CanvasShapeLayer & { extrusion: LayerExtrusion };
+
+/** A layer that draws a picture file: an image's own, or a snapshot. */
+export type CanvasPictureLayer = CanvasImageLayer | CanvasObjectLayer | CanvasSolidText | CanvasSolidShape;
 
 /** A gradient over the whole canvas. It has no box: it follows the canvas's
  * size, and never sets an infinite one's. */
@@ -648,6 +652,8 @@ const SHAPE_ATTRIBUTES = new Set([
   "data-lock",
   "data-label-color",
   "data-blend",
+  "data-extrusion",
+  ...EXTRUSION_ATTRIBUTES,
   "data-blur",
   "data-stroke",
   "data-inner-glow",
@@ -1298,8 +1304,7 @@ function arrowheadText(arrowheads: NonNullable<LineSettings["arrowheads"]>): str
   return start === usual.start && end === usual.end ? undefined : `${start} ${end}`;
 }
 
-// A shape layer's element as one, or why the host can't draw it. The `<svg>`
-// in it is derived, and never read.
+// A shape's drawing, an SVG or a snapshot, is derived and never read.
 function readShape(
   tag: StartTag,
   key: number,
@@ -1389,6 +1394,8 @@ function readShape(
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
   if ("problem" in adjustments) return refuse(adjustments.problem);
+  const depth = readExtrusion(tag, label);
+  if ("problem" in depth) return refuse(depth.problem);
   const blend = fields["data-blend"];
   return {
     kind: "shape",
@@ -1408,6 +1415,7 @@ function readShape(
     color: fields["data-color"].toLowerCase(),
     ...(gradient ? { gradient } : {}),
     ...set,
+    ...depth,
     ...adjustments,
     ...effects,
   };
@@ -2034,7 +2042,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
       const font = layer.font === undefined ? {} : { font: next(layer.font) };
       return { ...layer, ...own(layer), ...solid(layer), ...font };
     }
-    if (layer.kind === "shape") return { ...layer, ...own(layer) };
+    if (layer.kind === "shape") return { ...layer, ...own(layer), ...solid(layer) };
     if (layer.kind === "object")
       return { ...layer, ...own(layer), model: next(layer.model), snapshot: next(layer.snapshot) };
     return { ...layer, ...own(layer), ...solid(layer), src: next(layer.src) };
@@ -2740,7 +2748,7 @@ const boxFrame = ({ width, height }: Size): VignetteFrame => ({ x: 0, y: 0, widt
  * its frame for a shape, whose stroke may paint past it. */
 export function vignetteFrame(layer: CanvasLayer, canvas: Size): VignetteFrame | undefined {
   if (layer.kind === "group") return boxFrame(canvas);
-  return layer.kind === "shape" ? shapeFrame(layer) : undefined;
+  return layer.kind === "shape" && !shownExtrusion(layer) ? shapeFrame(layer) : undefined;
 }
 
 /** A layer's shown adjustments as its `filter` lists them, in order. `frame`
@@ -3133,8 +3141,8 @@ export function withInlinedFiles(
     const from = source.layers[layer.key];
     const src = from && srcOf(pictureSrc(layer));
     if (!from || src === undefined) continue;
-    if (layer.kind === "object") {
-      edits.push(...pictureEdits(html, from, layer, src));
+    if (layer.kind === "object" || layer.kind === "shape") {
+      edits.push(...pictureEdits(html, from, pictureDrawing(layer, parsed), src));
       continue;
     }
     if (layer.kind === "text") {
@@ -3439,7 +3447,7 @@ function pictureEdits(
   src: string | undefined,
   styled = false,
 ): { start: number; end: number; text: string }[] {
-  if (!from.image) return [{ start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, drawn) }];
+  if (!from.image) return drawnEdits(from, imageHtml(src, drawn), "image");
   const size = imageSize(drawn);
   const text = patchTag(html, from.image, [
     ["src", src, true],
@@ -3547,15 +3555,25 @@ function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [stri
   ];
 }
 
+function fileShape({ stacks, size, canvasPath }: NewLayers, layer: CanvasShapeLayer) {
+  const stack = stacks.get(layer) ?? 1;
+  if (!drawsPicture(layer)) return { style: shapeStyle(layer, stack), svg: shapeHtml(layer) };
+  const image = pictureDrawing(layer, size);
+  return { style: layerStyle(image, stack), image, src: derivedSrc(image.src, canvasPath) };
+}
+
 function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, layer: CanvasShapeLayer): string {
+  const drawn = fileShape(writing, layer);
   const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
     ...shapeAttributes(layer, was),
+    ...extrusionAttributes(layer, was),
     ...effectAttributes(layer, was),
     ...maskAttributes(layer, was),
-    ["style", shapeStyle(layer, writing.stacks.get(layer) ?? 1), true],
+    ["style", drawn.style, true],
   ]);
-  return patchElement(writing, from, layer, tag, drawnEdits(from, shapeHtml(layer)));
+  const edits = drawn.image ? pictureEdits(writing.html, from, drawn.image, drawn.src) : drawnEdits(from, drawn.svg);
+  return patchElement(writing, from, layer, tag, edits);
 }
 
 // What an element says about its snapshot, as drawingAttributes says it. A
@@ -3579,7 +3597,7 @@ function snapshotAttributes(
   return (Object.keys(now) as (keyof typeof now)[]).map((name) => [name, now[name], now[name] !== before[name]]);
 }
 
-// What a text's or an image's element says about its depth, the same way.
+// What a layer's element says about its depth, the same way.
 function extrusionAttributes(
   { extrusion }: SolidLayer,
   { extrusion: was }: Pick<SolidLayer, "extrusion"> = {},
@@ -3635,10 +3653,11 @@ function patchFill(writing: Writing, from: LayerSource, was: CanvasFillLayer, la
   return patchElement(writing, from, layer, tag, drawnEdits(from, fillHtml(layer, writing.size)));
 }
 
-// What puts `svg` in place of the `<svg>` a layer's element holds, or adds it
-// where it holds none.
-function drawnEdits(from: LayerSource, svg: string): { start: number; end: number; text: string }[] {
-  return [{ ...(from.svg ?? { start: from.contentEnd, end: from.contentEnd }), text: svg }];
+// A shape switches between its SVG and its snapshot in the same place.
+function drawnEdits(from: LayerSource, text: string, slot: "svg" | "image" = "svg") {
+  const held = from[slot] ?? (value(from.tag, "data-kind")?.trim() === "shape" ? (from.svg ?? from.image) : undefined);
+  const { start, end } = held ?? { start: from.contentEnd, end: from.contentEnd };
+  return [{ start, end, text }];
 }
 
 // Text as an element's content: what would start markup or a character
@@ -3818,6 +3837,11 @@ export function asImage(layer: CanvasPictureLayer, canvas: Size, native?: Size):
     const { size: _s, lineHeight: _h, tracking: _g, color: _c, align: _a, extrusion, ...shared } = sized;
     return { ...shared, ...snapshotPlace(layer, extrusion) };
   }
+  if (layer.kind === "shape") {
+    const { kind: _k, shape, color: _c, gradient: _g, stroke: _s, extrusion, ...shared } = layer;
+    for (const setting of SHAPE_SETTINGS[shape]) delete shared[setting];
+    return { ...shared, ...snapshotPlace(layer, extrusion) };
+  }
   const extrusion = shownExtrusion(layer);
   if (!extrusion) return layer;
   const { extrusion: _e, replacementFit: _f, replacementAlign: _a, scaleX: _x, scaleY: _y, ...placed } = layer;
@@ -3984,15 +4008,16 @@ function newTextHtml(layer: CanvasTextLayer, context: NewLayers, indent: string)
 }
 
 function newShapeHtml(layer: CanvasShapeLayer, context: NewLayers, indent: string): string {
-  const { stacks, newId } = context;
+  const drawn = fileShape(context, layer);
   const attributes: [string, string][] = [
-    ["data-id", newId()],
+    ["data-id", context.newId()],
     ["data-kind", "shape"],
     ["data-name", layer.name],
-    ...placedPairs(layer, shapeAttributes(layer)),
-    ["style", shapeStyle(layer, stacks.get(layer) ?? 1)],
+    ...placedPairs(layer, [...shapeAttributes(layer), ...extrusionAttributes(layer)]),
+    ["style", drawn.style],
   ];
-  return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), shapeHtml(layer))}</li>`;
+  const content = drawn.image ? imageHtml(drawn.src, drawn.image) : drawn.svg;
+  return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), content)}</li>`;
 }
 
 function newObjectHtml(layer: CanvasObjectLayer, context: NewLayers, indent: string): string {

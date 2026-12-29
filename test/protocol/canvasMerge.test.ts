@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { CanvasGroup, CanvasLayer, CanvasObjectLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
+import type {
+  CanvasGroup,
+  CanvasLayer,
+  CanvasObjectLayer,
+  CanvasShapeLayer,
+  CanvasTextLayer,
+} from "../../src/protocol/canvasFile.ts";
 import {
   brokenLocks,
   type CanvasContent,
@@ -153,6 +159,24 @@ describe("a layer given depth in a merged change", () => {
       expect(land(box, change, swapped)).toEqual({ ...box, ...swapped });
     // Made 3D since the read: other words would leave it out of date.
     expect(land(title, { text: "Dusk", y: 7 }, { extrusion: EXTRUSION })).toEqual({ ...solid, y: 7 });
+  });
+
+  it("keeps a shape's snapshot with its fill, stroke and outline, including both ends of a line", () => {
+    const star: CanvasShapeLayer = {
+      ...{ kind: "shape", shape: "star", id: "s", name: "Star", color: "#ffffff", opacity: 1 },
+      ...{ x: 10, y: 20, width: 60, height: 60, points: 8, extrusion: EXTRUSION },
+    };
+    const changed = { extrusion: { ...EXTRUSION, ...redrawn } };
+    const stroke = { width: 3, color: "#ffcc00", position: "center" } as const;
+    for (const change of [{ color: "none" }, { stroke }, { points: 5 }, { rotation: 9 }, { height: 42 }]) {
+      expect(land(star, { ...change, x: 5 }, changed)).toEqual({ ...star, ...changed, x: 5 });
+      expect(objectsToDraw([star], [{ ...star, ...change }])).toMatchObject([{ how: "changed" }]);
+    }
+    const line: CanvasShapeLayer = { ...star, shape: "line", points: undefined, height: 1 };
+    const pulled = { x: 15, width: 55, opacity: 0.6 };
+    expect(land(line, pulled, changed)).toEqual({ ...line, ...changed, opacity: 0.6 });
+    expect(objectsToDraw([line], [{ ...line, x: 0 }])).toEqual([]);
+    expect(objectsToDraw([line], [{ ...line, thickness: 9 }])).toMatchObject([{ how: "changed" }]);
   });
 
   it("follows a new light while locked, its settings held", () => {

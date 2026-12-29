@@ -359,7 +359,7 @@ function cases() {
   object("turned 90", { rotation: 90 });
   object("mask", { mask: masks["part turned soft"] });
   object("effects", { adjustments: [LOOKS.sepia, LOOKS.film], ...outlined("outside", 5), ...effects });
-  // A text and an image in 3D, by a picture that reaches past their own box.
+  // A snapshot reaches past its layer's box and includes a shape's stroke.
   const reach = (snapshot, side) => ({ snapshot, box: { left: -30, top: -40, width: side, height: side } });
   const extrusion = {
     ...{ depth: 60, bevel: 4, edge: "round", shine: 40, view: { turn: -32, tilt: 14, lens: 50 } },
@@ -368,7 +368,9 @@ function cases() {
   const solids = {
     text: { kind: "text", text: "Art", font: "art.woff2", size: 40, lineHeight: 1, color: "#e08030", align: "left" },
     image: { src: "flat.png", width: 80, height: 60 },
+    shape: { kind: "shape", shape: "star", width: 80, height: 60, color: "#e08030", ...outlined("outside") },
   };
+  shape("3D hidden", { ...solids.shape, extrusion: { ...extrusion, hidden: true } });
   for (const [kind, layer] of Object.entries(solids)) {
     const extruded = (name, fields) =>
       over(`3D ${kind} ${name}`, { ...layer, name, x: 60, y: 70, opacity: 1, extrusion, ...fields });

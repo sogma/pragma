@@ -60,6 +60,7 @@ import {
   createCanvasPane,
 } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+import { EXTRUSION } from "../../../support/extrusion.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
 import { fakeLayerSolids } from "../../../support/layerSolids.ts";
 import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
@@ -8594,6 +8595,7 @@ describe("a shape layer's settings", () => {
     list(".canvas-layer-row")[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const rows: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     expect(row(rows, "Add Effect").submenu?.map(({ label }) => label)).toEqual([
+      "3D",
       "Blur",
       "Inner glow",
       "Outer glow",
@@ -9071,6 +9073,25 @@ describe("a path", () => {
     pane.pickTool("pen");
     drag(pane, [100, 50], [80, 20]);
     expect(first(saved())).toMatchObject({ x: 80, y: 20, mask });
+  });
+
+  it("redraws a solid path under its mask and undoes the point and picture together", async () => {
+    const mask = { src: "poster.canvas/mask.png", x: 100, y: 50, width: 200, height: 100 };
+    const extrusion = { ...EXTRUSION, box: { left: -10, top: -10, width: 220, height: 120 } };
+    const { pane, saved, deps } = await opened([{ ...PATH_LAYER, mask, extrusion }]);
+    pane.pickTool("pen");
+    drag(pane, [100, 50], [80, 20]);
+    await vi.waitFor(() => expect(deps.scheduleSave).toHaveBeenCalledTimes(1));
+    const moved = first(saved());
+    expect(moved).toMatchObject({ x: 80, y: 20, mask });
+    expect(moved.extrusion?.snapshot).not.toBe(extrusion.snapshot);
+    expect(moved.extrusion?.mark).not.toBe(extrusion.mark);
+    expect(numberField(pane, "Point X")?.value).toBe("80");
+    pane.keyEdit("undo");
+    expect(first(saved())).toMatchObject({ ...PATH_LAYER, mask, extrusion });
+    pane.keyEdit("redo");
+    expect(first(saved())).toEqual(moved);
+    expect(numberField(pane, "Point X")?.value).toBe("80");
   });
 
   it("is left alone while it is locked: a press draws another", async () => {

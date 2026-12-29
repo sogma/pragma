@@ -31,6 +31,7 @@ import {
   flatSize,
   type LayerExtrusion,
   pictureSrc,
+  SHAPE_SOLID_FIELDS,
   type SnapshotBox,
   type SnapshotLayer,
   type SolidLayer,
@@ -465,7 +466,7 @@ type LayerChange = Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
   TextWeight &
-  Partial<Pick<CanvasShapeLayer, ShapeSetting | "gradient">> &
+  Partial<Pick<CanvasShapeLayer, ShapeSetting | "shape" | "gradient">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
   Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">> &
@@ -613,6 +614,7 @@ const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 10
 const settingNames = (...names: (keyof LayerChange)[]): ReadonlySet<string> => new Set(names);
 const REDRAWS: Record<SnapshotLayer["kind"] & string, ReadonlySet<string>> = {
   object: settingNames("model", "view", "light", "groundShadow", "width", "height", "rotation"),
+  shape: settingNames(...SHAPE_SOLID_FIELDS, "rotation"),
   text: settingNames(
     ...(["text", "font", "fontFamily", "weight", "thicken", "size", "lineHeight", "tracking"] as const),
     ...(["width", "color", "align", "rotation"] as const),
@@ -1200,7 +1202,7 @@ interface StageSide {
 
 const isObject = (layer: CanvasLayer): layer is CanvasObjectLayer => layer.kind === "object";
 
-/** The box a text's or an image's solid takes in its element, and whether that
+/** The box a solid takes in its element, and whether that
  * tells the size its layer has flat. */
 type SolidBox = Pick<LiveDrawing, "sized"> & { box: SnapshotBox };
 
@@ -1322,10 +1324,11 @@ export function createCanvasPane(
       while (dragging || dropDrawn || pressing) await new Promise((resolve) => window.setTimeout(resolve, 30));
       if (waits) stopTyping();
     },
-    land({ layers: next, light, width, height, ppi, infinite }) {
+    land({ layers: next, light, width, height, ppi, infinite }, beforeApply) {
       const change = prepareChange(next, { width, height }, { light, ppi, infinite });
       if (!change) return false;
       const was = snapshotsOf(layers);
+      beforeApply?.();
       change.apply();
       // Its file goes with this save: one that comes back is a new one.
       const kept = snapshotsOf(layers);
@@ -1872,8 +1875,7 @@ export function createCanvasPane(
     return isPicture(layer) ? imageAt(layer.kind === "object" ? layer.snapshot : layer.src) : undefined;
   }
 
-  // The file a layer is drawn from, which for a text or an image with depth is
-  // its snapshot.
+  // A layer given depth draws its snapshot in place of the flat layer.
   function drawnFileOf(layer: CanvasLayer): ShownImage | undefined {
     return drawsPicture(layer) ? imageAt(pictureSrc(layer)) : undefined;
   }
@@ -1920,8 +1922,7 @@ export function createCanvasPane(
     return layer.font === undefined ? undefined : fonts[layer.font];
   }
 
-  // What a text or an image is made solid from, and what names its file's
-  // contents in the mark of its snapshot.
+  // A shape has no source file. Its settings alone identify its drawing.
   function solidOf(layer: ExtrudedLayer, canvas: Size): LayerSolid | undefined {
     if (!path) return undefined;
     if (layer.kind === "text") {
@@ -1929,6 +1930,9 @@ export function createCanvasPane(
       const contents = layer.font === undefined ? (layer.fontFamily ?? "") : font?.digest;
       return { source: deps.solids.text(path, layer, font), contents };
     }
+    const { depth, bevel } = layer.extrusion;
+    const cut = Math.min(bevel, depth / 2);
+    if (layer.kind === "shape") return { source: deps.solids.shape(layer, cut), contents: "" };
     const image = imageOf(layer);
     const flat = flatSizeOf(layer, canvas);
     if (!image || !flat) return undefined;
@@ -1937,10 +1941,8 @@ export function createCanvasPane(
       from: paintedAt(layer.src) ?? stillOf(image),
       vector: rasterImageMediaTypeForPath(image.path) ? undefined : image.size,
     };
-    // Both edges of a thin box meet in its middle.
-    const { depth, bevel } = layer.extrusion;
     return {
-      source: deps.solids.image(layer.name, shown, flat, Math.min(bevel, depth / 2)),
+      source: deps.solids.image(layer.name, shown, flat, cut),
       contents: images[layer.src]?.digest,
     };
   }
@@ -1948,6 +1950,7 @@ export function createCanvasPane(
   // The size an image is drawn at on a canvas of this size, flat.
   function flatSizeOf(layer: ExtrudedLayer, canvas: Size): Size | undefined {
     if (!format || layer.kind === "text") return undefined;
+    if (layer.kind === "shape") return { width: layer.width, height: layer.height };
     return drawnSize(format.imageDrawing(layer, canvas, ownSize(layer)));
   }
 
@@ -2011,14 +2014,6 @@ export function createCanvasPane(
       return;
     }
     const content = contentOf(item);
-    if (layer.kind === "shape") {
-      item.setAttribute("style", format.shapeStyle(layer, stack));
-      // Built from the parsed numbers and colors, never from the file's text.
-      content.innerHTML = format.shapeHtml(layer);
-      const frame = format.vignetteFrame(layer, canvasSize());
-      if (frame) frameVignettes(item, layer, frame, side);
-      return;
-    }
     const live = liveIn(item, layer, side);
     const shows = asDrawn(item, layer);
     if (drawsPicture(shows)) {
@@ -2033,6 +2028,16 @@ export function createCanvasPane(
       item.setAttribute("style", format.layerStyle(canvas ? afterFilm(drawing, format) : drawing, stack));
       if (live || rasterImageMediaTypeForPath(drawing.src)) placeBitmap(item, drawing);
     } else if (layer.kind === "text") placeText(item, layer, at, stack, side);
+    else if (shows.kind === "shape") placeShape(item, shows, stack, side);
+  }
+
+  function placeShape(item: HTMLElement, layer: CanvasShapeLayer, stack: number, side: StageSide): void {
+    if (!format) return;
+    item.setAttribute("style", format.shapeStyle(layer, stack));
+    // Built from the parsed numbers and colors, never from the file's text.
+    contentOf(item).innerHTML = format.shapeHtml(layer);
+    const frame = format.vignetteFrame(layer, canvasSize());
+    if (frame) frameVignettes(item, layer, frame, side);
   }
 
   // A text layer in its own letters.
@@ -2062,7 +2067,7 @@ export function createCanvasPane(
     }
   }
 
-  // How each text or image with depth lies in its element.
+  // How each solid lies in its element.
   const solids = new WeakMap<HTMLElement, SolidBox>();
 
   // The key of the text in 3D typed in last on the stage, which keeps its
@@ -2697,18 +2702,19 @@ export function createCanvasPane(
             item.style.mixBlendMode = layer.blend;
           return item;
         }
-        if (layer.kind === "shape" || isFillLayer(layer)) {
+        if (isFillLayer(layer)) {
           item.dataset.kind = layer.kind;
           // A fill covers the canvas but takes no press, as an adjustment.
-          if (isFillLayer(layer)) item.classList.remove("nopan");
+          item.classList.remove("nopan");
           placeLayer(item, layer, at, stacks.get(layer) ?? 1, side);
           return item;
         }
-        if (layer.kind === "object" || layer.kind === "text") item.dataset.kind = layer.kind;
+        if (layer.kind === "object" || layer.kind === "text" || layer.kind === "shape") item.dataset.kind = layer.kind;
         const live = liveIn(item, layer, side, needed);
         const shows = asDrawn(item, layer);
         if (!drawsPicture(shows)) {
           if (layer.kind === "text") placeText(item, layer, at, stacks.get(layer) ?? 1, side, needed);
+          if (shows.kind === "shape") placeShape(item, shows, stacks.get(layer) ?? 1, side);
           return item;
         }
         let placed = stagePicture(shows);
@@ -3076,7 +3082,7 @@ export function createCanvasPane(
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
     if (isFillLayer(layer)) return !layer.hidden;
     const filled = layer.kind === "shape" && layer.shape === "rectangle" && isFilled(layer) && !layer.cornerRadii;
-    return ((isImage(layer) && !shownExtrusion(layer)) || filled) && reachesEdges(boundsOf(layer, where));
+    return (isImage(layer) || filled) && !shownExtrusion(layer) && reachesEdges(boundsOf(layer, where));
   }
 
   function reachesEdges(box: DOMRect | undefined): boolean {
@@ -3126,7 +3132,7 @@ export function createCanvasPane(
     if (dragging && preview && selected) maskPreview(selected, preview);
     showTint(shown ? layer : undefined, (layer && selected && solidRect(layer, selected)) || rect);
     scrollbars.setContent(contentBox(reach));
-    showGradientLine(shown && canEditLayer(selected) ? layer : undefined);
+    showGradientLine(shown && selected && canEditGradient(selected, layer) ? layer : undefined);
     pen.redraw();
     // The outline and its handles are Move's, and typing's: another tool's
     // press never reaches them.
@@ -3142,8 +3148,9 @@ export function createCanvasPane(
       return;
     }
     const held = isPlaced(layer) && !mask && canEditLayer(selected);
-    const line = held && isLine(layer) ? layer : undefined;
-    const scalable = held && !line && !!selected && canReshape(selected, layer);
+    const reshape = held && !!selected && canReshape(selected, layer);
+    const line = reshape && isLine(layer) ? layer : undefined;
+    const scalable = reshape && !line;
     outline.classList.toggle("is-line", line !== undefined);
     lineHandles.show(line, rect);
     const rotation = (mask ?? (isPlaced(layer) ? layer : undefined))?.rotation ?? 0;
@@ -3158,7 +3165,7 @@ export function createCanvasPane(
       handle.style.cursor = cursor(0);
     }
     rotateHandle.hidden = !scalable;
-    objectBall.show(scalable && drawsSnapshot(layer) ? heldIn3D(layer)?.view : undefined);
+    objectBall.show(reshape && drawsSnapshot(layer) ? heldIn3D(layer)?.view : undefined);
     Object.assign(outline.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
@@ -3172,7 +3179,7 @@ export function createCanvasPane(
     showSelectionName();
   }
 
-  // Where the solid of a text or an image is drawn, before its turn.
+  // Where the solid is drawn, before its turn.
   function solidRect(layer: CanvasLayer, at: LayerPath): DOMRect | undefined {
     const item = stageItems.get(pathKey(at));
     if (!shownExtrusion(layer) || !item || !solids.has(item)) return undefined;
@@ -3467,7 +3474,11 @@ export function createCanvasPane(
   // pixels.
   function covers(layer: PlacedLayer, at: LayerPath, event: MouseEvent): boolean {
     const item = stageItems.get(pathKey(at));
-    if (!item || (drawsPicture(asDrawn(item, layer)) && !contentOf(item).firstChild)) return false;
+    if (!item) return false;
+    const shows = asDrawn(item, layer);
+    if (drawsPicture(shows) && !contentOf(item).firstChild) return false;
+    // A turned line or path can lie entirely off its flat outline.
+    if ((isLine(shows) || isPath(shows)) && drawsPicture(shows)) layer = stagePicture(shows);
     const size = sizeOf(layer, at);
     if (!size) return false;
     const slack = LINE_SLACK / view.zoom;
@@ -3871,8 +3882,8 @@ export function createCanvasPane(
   // The path the Pen tools and the settings change: the selected layer's, as a
   // preview draws it with `drawn`.
   function penLine(drawn = false): PathLine | undefined {
-    const layer = selected && layerAtPath(drawn ? staged : layers, selected);
-    if (!layer || !isPath(layer) || !drawnSelection(layer) || currentMask() || !canEditLayer(selected))
+    const layer = selected && layerAtPath(drawn ? staged : shownLayers(), selected);
+    if (!selected || !isPath(layer) || !drawnSelection(layer) || currentMask() || !canReshape(selected, layer))
       return undefined;
     return lineOf(layer);
   }
@@ -3903,7 +3914,7 @@ export function createCanvasPane(
   function drawPath(line: PathLine, fresh: boolean): void {
     if (!pathDrawn) {
       const at = fresh ? above() : selected;
-      const was = at && (fresh ? newPath(line) : layerAtPath(layers, at));
+      const was = at && (fresh ? newPath(line) : layerAtPath(shownLayers(), at));
       if (!at || !was || !isPath(was)) return;
       const started = startDrawing(fresh ? insertAt(layers, at, was) : layers, at);
       if (!started) return;
@@ -3929,7 +3940,7 @@ export function createCanvasPane(
       endDrag(path);
     }
     const at = fresh ? above() : selected;
-    const was = at && layerAtPath(layers, at);
+    const was = at && layerAtPath(shownLayers(), at);
     if (!at || (!fresh && !isPath(was))) return;
     const layer = line && (fresh || !isPath(was) ? newPath(line) : pathAlong(was, line));
     if (layer && !fitsLayer(layer)) {
@@ -3937,13 +3948,24 @@ export function createCanvasPane(
       drawStage();
       return;
     }
+    const picking = pen.shown();
+    const beforeApply = () => {
+      if (!fresh && (!samePath(selected, at) || pen.shown() !== picking)) return;
+      then();
+      if (fresh) selected = at;
+      selectedPart = undefined;
+      maskPicked = undefined;
+    };
+    if (!fresh && layer && isPath(was) && shownExtrusion(was)) {
+      const { x, y, width, height, path } = layer;
+      // Moving points reshapes the path under its mask.
+      changeIn3D(at, was, { x, y, width, height, path, mask: was.mask }, { beforeApply });
+      return;
+    }
     const next = !layer ? removeAt(layers, at) : fresh ? insertAt(layers, at, layer) : replaceAt(layers, at, layer);
     const change = prepareChange(next, canvasSize(), {});
     if (!change) return;
-    then();
-    if (fresh) selected = at;
-    selectedPart = undefined;
-    maskPicked = undefined;
+    beforeApply();
     change.apply();
   }
 
@@ -4426,6 +4448,10 @@ export function createCanvasPane(
     );
   });
 
+  function canEditGradient(at: LayerPath, layer: CanvasLayer): boolean {
+    return layer.kind === "shape" ? canReshape(at, layer) : canEditLayer(at);
+  }
+
   // A drag redraws the selected layer's gradient along its line, or adds a
   // gradient layer above it where it has none; one from the line's own handles
   // moves an end or a stop. The tool stays picked for the next.
@@ -4454,6 +4480,7 @@ export function createCanvasPane(
       group.announce(`${locked ? "Unlock" : "Show"} “${held.name}” to change ${what}.`);
       return;
     }
+    if (!canEditGradient(at, holder)) return;
     const grip = gradientLine.gripAt(event.target);
     if (grip === "line") pullStop(event, at, holder);
     else if (grip && "stop" in grip) pullStop(event, at, holder, grip.stop);
@@ -5521,7 +5548,7 @@ export function createCanvasPane(
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
     if (layer.kind === "object" || (takesExtrusion(layer) && (layer.extrusion || change.extrusion))) {
-      changeIn3D(at, layer, change, refused);
+      changeIn3D(at, layer, change, { refused });
       return;
     }
     commit(replaceAt(layers, at, changed(at, layer, change)));
@@ -5535,7 +5562,7 @@ export function createCanvasPane(
     at: LayerPath,
     layer: SolidLayer | CanvasObjectLayer,
     change: LayerChange,
-    refused?: (why: string) => void,
+    { refused, beforeApply }: Pick<ObjectChange, "refused" | "beforeApply">,
   ): void {
     const kind = layer.kind ?? "image";
     const isIts = (each: CanvasLayer | undefined): each is SolidLayer | CanvasObjectLayer =>
@@ -5571,8 +5598,10 @@ export function createCanvasPane(
     const hold = draws ? holdOn3D(layer) : undefined;
     // Shown again by the picture it has, while no other can be drawn.
     const keeps = hold !== undefined && redraws.join() === "hidden" && !!snapshotOf(next.layer)?.snapshot;
-    if (!redraws.length || (!objects.busy() && (!draws || keeps))) commit(replaceAt(layers, next.path, next.layer));
-    else if (hold) (refused ?? ((why: string) => group.announce(why)))(hold);
+    if (!redraws.length || (!objects.busy() && (!draws || keeps))) {
+      commit(replaceAt(layers, next.path, next.layer));
+      noteLook(layer, next.path);
+    } else if (hold) (refused ?? ((why: string) => group.announce(why)))(hold);
     else
       void objects.land({
         // A move adds up, so only what replaces an earlier value can take its
@@ -5582,6 +5611,8 @@ export function createCanvasPane(
           const now = made(scene.layers);
           return now && { ...scene, layers: replaceAt(scene.layers, now.path, now.layer) };
         },
+        beforeApply,
+        landed: () => noteLook(layer, next.path),
         refused,
       });
   }
@@ -8582,7 +8613,7 @@ export function createCanvasPane(
   }
 
   // How a layer is seen and lit in 3D, which the settings of an object end with
-  // as a text's or an image's 3D does, and what is wrong with its picture.
+  // as a solid's 3D does, and what is wrong with its picture.
   function settingsIn3D(at: () => LayerPath) {
     const current = () => layerAtPath(shownLayers(), at());
     const held = () => {
@@ -8958,8 +8989,9 @@ export function createCanvasPane(
       show() {
         const layer = current();
         if (!layer) return;
-        paint.show(layer, !canEditLayer(at));
-        line.show(layer, canEditLayer(at));
+        const editable = canReshape(at, layer);
+        paint.show(layer, !editable);
+        line.show(layer, editable);
       },
     };
   }
@@ -9030,7 +9062,7 @@ export function createCanvasPane(
       show() {
         const layer = current();
         if (!layer) return;
-        const disabled = !canEditLayer(at);
+        const disabled = !canReshape(at, layer);
         paint.show(layer, disabled);
         for (const [box, value] of [
           [x, layer.x],
@@ -9040,7 +9072,7 @@ export function createCanvasPane(
           ...own.map(({ setting, box }) => [box, layer[setting] ?? SHAPE_DEFAULTS[setting]] as const),
         ] as const) {
           box.show(value);
-          box.setDisabled(disabled);
+          box.setDisabled(box === x || box === y ? !canEditLayer(at) : disabled);
         }
         lock.show(disabled);
         rotation.show(layer);
@@ -9115,10 +9147,10 @@ export function createCanvasPane(
     return deps.drawings.unavailable() ? NO_3D : undefined;
   }
 
-  // Whether the file a layer in 3D is made of is there. A text needs none.
+  // Text and shapes can be drawn without a source file.
   function hasSource(layer: SnapshotLayer | SolidLayer): boolean {
     if (layer.kind === "object") return models[layer.model] !== undefined;
-    return layer.kind === "text" || imageOf(layer) !== undefined;
+    return layer.kind === "text" || layer.kind === "shape" || imageOf(layer) !== undefined;
   }
 
   function canRedraw(at: LayerPath, layer: SnapshotLayer | SolidLayer): boolean {
@@ -9137,7 +9169,12 @@ export function createCanvasPane(
     if (layer.kind !== "object") {
       if (wrong === "missing picture") return "The 3D picture of this layer is missing. The canvas draws without it.";
       if (wrong !== "out of date") return undefined;
-      const made = layer.kind === "text" ? "The text, its font or its settings" : "The image or its settings";
+      const made =
+        layer.kind === "text"
+          ? "The text, its font or its settings"
+          : layer.kind === "shape"
+            ? "The shape or its settings"
+            : "The image or its settings";
       return `This 3D picture is out of date. ${made} have changed since.`;
     }
     const file = `“${basenameOf(layer.model)}”`;

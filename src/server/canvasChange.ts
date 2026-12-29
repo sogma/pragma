@@ -46,8 +46,8 @@ export const CANVAS_GUIDE =
   "can draw. Move, name, order, blend, hide, mask or adjust one as you would any layer, or delete it, but leave its " +
   "`data-src`, `data-view`, `data-light`, `data-ground-shadow`, `data-width`, `data-height`, `data-rotation`, " +
   "`data-snapshot` and `data-snapshot-mark` as they are, and `data-light` on the list. To change those, or to add an " +
-  "object, ask the user to do it in the editor. `data-extrusion` makes a text or an image layer 3D, shown the same way: " +
-  "leave it and what draws the layer as they are, its text, type, color, file, size and rotation, or write `hidden` as " +
+  "object, ask the user to do it in the editor. `data-extrusion` makes text, image and shape layers 3D. " +
+  "Leave it and the layer's text, type, file, shape, fill, shape stroke, size and rotation as they are, or write `hidden` as " +
   "`data-extrusion`'s last word to draw the layer flat, when those can change. The list's `data-width` and " +
   "`data-height` are " +
   "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
@@ -109,8 +109,9 @@ function objectProblem({ layer, how }: ObjectToDraw): string {
   if (layer.kind !== "object" && how !== "converted") {
     if (how === "added")
       return `"${name}" is made 3D by data-extrusion, which only the editor can do. Leave it out, or ask the user to add 3D to the layer.`;
+    const source = layer.kind === "shape" ? "shape, fill, stroke" : "text, type, color, file";
     return (
-      `"${name}" is 3D, and only the editor can draw a new picture of it. Leave its text, type, color, file, size, ` +
+      `"${name}" is 3D, and only the editor can draw a new picture of it. Leave its ${source}, size, ` +
       "rotation, data-extrusion and picture as they were, or ask the user to change them there."
     );
   }
