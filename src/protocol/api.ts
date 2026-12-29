@@ -1074,11 +1074,10 @@ export interface TextFileResponse {
   typedIn?: Record<string, string>;
 }
 
-// Why a Table, Class or Flow opens read-only: `newer-format` names a format
-// major this build doesn't write, `unreadable` is non-blank markup it couldn't
-// parse at all, sent as an empty document. Saving either back would drop
-// what wasn't read (docs/protocol.md's "Reading and write protection").
-export type DocumentLock = "newer-format" | "unreadable";
+// Saving a partial read can discard content. A file can be a newer major,
+// unreadable as a whole, or readable except for unsupported content such
+// as a layer (docs/protocol.md's "Reading and write protection").
+export type DocumentLock = "newer-format" | "unreadable" | "unsupported-content";
 
 export interface TableFileResponse {
   kind: "table";
@@ -1235,6 +1234,7 @@ export interface CanvasFileResponse {
   kind: "canvas";
   path: string;
   revision: string;
+  locked?: DocumentLock;
   // Its `<title>`, its display title.
   name?: string;
   content: string;

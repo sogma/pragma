@@ -173,6 +173,7 @@ async function setup(
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[], extruded?: readonly string[]) =>
       look(srcs, extruded),
     ),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((_path, next) => {

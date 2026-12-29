@@ -156,7 +156,7 @@ export function pillContent(tab: Tab): string {
   if (tab.kind === "empty") return "empty";
   const icon = tabIcon(tab);
   const key = tab.kind === "skill" ? tab.address : tab.kind === "trash" ? tab.name : tab.path;
-  return `${tab.kind}:${key}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}`;
+  return `${tab.kind}:${key}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}:${tabLockReason(tab) ?? ""}`;
 }
 
 const CLOSE_ICON =

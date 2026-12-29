@@ -16,7 +16,7 @@ import { isAppletFile, isFlowFile, isMarkdownFile } from "../src/protocol/types.
 import { type FileResponse, isCarriedTab, putFile, type Tab, tabCopyKey, tabPath } from "./core/apiClient.ts";
 import type { PaneSelection } from "./core/chatContext.ts";
 import { onDocumentLocks } from "./core/documentLocks.ts";
-import { onLibraryNames } from "./core/libraries.ts";
+import { onLibraryNames, onLibraryRows } from "./core/libraries.ts";
 import { displayName, extensionOf, isReadOnlyTab, OPEN_IN_NEW_TAB, removalLabel, trashedPath } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
 import { scopeOfTab } from "./core/tabContext.ts";
@@ -1375,17 +1375,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // A library's file list lands after its document is already showing,
   // and only then do that document's links resolve.
   spaceTree.onLibraryTreeLoaded(noteSpaceChanged);
-  // A renamed library keeps its paths, so its tab and its top folder's title
-  // are told rather than finding out from a tab change.
-  // A Table found locked, or no longer, as it is read.
-  onDocumentLocks(() => {
+  // A file's lock or its library's access can change without a tab switch.
+  const refreshStrips = () => {
     for (const group of workspace.groups()) renderStrip(group);
-  });
+  };
+  onDocumentLocks(refreshStrips);
+  onLibraryRows(refreshStrips);
   onLibraryNames(() => {
-    for (const group of workspace.groups()) {
-      renderStrip(group);
-      partsFor(group).chrome.refreshTitle();
-    }
+    for (const group of workspace.groups()) partsFor(group).chrome.refreshTitle();
   });
 
   return {

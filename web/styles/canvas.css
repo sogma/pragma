@@ -272,15 +272,6 @@
   pointer-events: none;
 }
 
-.canvas-notice {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
-  width: fit-content;
-  max-width: calc(100% - 24px);
-}
-
 /* Wears .stat-box for the box. In from the corner far enough to clear the
    scrollbar along the bottom (stage-scrollbars.css). */
 .canvas-stat {

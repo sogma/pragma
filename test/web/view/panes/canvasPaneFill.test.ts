@@ -102,6 +102,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async (path, html) => void files.set(path, html)),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((path, html) => void files.set(path, html)),

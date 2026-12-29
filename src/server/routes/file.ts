@@ -15,7 +15,6 @@ import type {
   ClipDetails,
   ClipFactsResponse,
   ClipHeaderResponse,
-  DocumentLock,
   FileDescriptionResponse,
   FileInfoResponse,
   FileSha256Response,
@@ -47,6 +46,7 @@ import { dirnameOf, formatRootedPath, hasPathScheme, isLibraryRoot, isWithin } f
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
+  documentLockFor,
   documentTypeFor,
   emptyClass,
   emptyTable,
@@ -55,7 +55,6 @@ import {
   isClassFile,
   isFlowFile,
   isMarkdownFile,
-  isNewerFormatVersion,
   isTableFile,
   mediaTypeForPath,
   rasterImageMediaTypeForPath,
@@ -169,11 +168,6 @@ async function toolkitsOf(
       return { classPath, path: flowPath, name: name ?? "", actions: flowActions(graph) };
     }),
   );
-}
-
-export function lockFor(parsed: { version: string } | undefined): DocumentLock | undefined {
-  if (!parsed) return "unreadable";
-  return isNewerFormatVersion(parsed.version) ? "newer-format" : undefined;
 }
 
 // A vector image opened as a page also loads nothing from elsewhere: a file
@@ -732,7 +726,7 @@ export function mountFileRoutes(
           ...(table.smallCard ? { smallCard: table.smallCard } : {}),
           ...(links.length > 0 ? { links } : {}),
           toolkits,
-          locked: lockFor(parsed),
+          locked: documentLockFor(parsed),
           ...(bytes === undefined ? { missing: true as const } : {}),
         });
       }
@@ -749,7 +743,7 @@ export function mountFileRoutes(
           ...file,
           fields: typedFields(file.fields, place().types),
           ...placed(),
-          locked: lockFor(parsed),
+          locked: documentLockFor(parsed),
         });
       }
 
@@ -806,7 +800,7 @@ export function mountFileRoutes(
           grantedCapabilities: await grantedCapabilities(spaceRoot, flowSubject),
           runsUnattended: unattended.allowed,
           unattendedUntil: unattended.until,
-          locked: lockFor(parsed),
+          locked: documentLockFor(parsed),
         });
       }
 
@@ -825,6 +819,7 @@ export function mountFileRoutes(
           kind: "canvas",
           path: relativePath,
           revision,
+          locked: documentLockFor(canvas),
           ...(canvas?.name ? { name: canvas.name } : {}),
           content: text,
           ...placed(),

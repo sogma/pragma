@@ -107,6 +107,7 @@ async function setup(path = "poster.canvas.html", lut = "") {
       ...{ images: {}, fonts: {}, models: {} },
       luts: Object.fromEntries(srcs.map((src): [string, CanvasLayerLut] => [src, { path: COPY, version: "1" }])),
     })),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((_path, next) => {

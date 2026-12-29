@@ -26,6 +26,7 @@ import { DEFAULT_FILM } from "../../../../src/protocol/canvasFilm.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import type { FontWeight } from "../../../../src/protocol/textWeight.ts";
 import { type SpaceTreeNode, stillFileUrl } from "../../../../web/core/apiClient.ts";
+import { documentLockOf, noteDocumentLock } from "../../../../web/core/documentLocks.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { noteDragInFlight, SELECTION_DRAG_TYPE, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
@@ -214,6 +215,7 @@ function setup(
       luts: Object.fromEntries(srcs.flatMap((src) => (luts[src] ? [[src, luts[src]]] : []))),
       models: Object.fromEntries(srcs.flatMap((src) => (models[src] ? [[src, models[src]]] : []))),
     })),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn(),
@@ -538,9 +540,11 @@ describe("an open canvas", () => {
       BOTH,
     );
     const queued = newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, PATH);
+    noteDocumentLock(PATH, "unreadable");
     deps.pendingContent.mockImplementation((path) => (path === PATH ? queued : undefined));
     await open();
 
+    expect(documentLockOf(PATH)).toBeUndefined();
     expect(stage().map((item) => item.dataset.name)).toEqual(["Under"]);
     expect(deps.noteRevision).not.toHaveBeenCalled();
     const opacity = pane.controls?.querySelector<HTMLInputElement>(
@@ -705,9 +709,9 @@ describe("an open canvas", () => {
   });
 
   it("reads a file that isn't a canvas as one it can't open, and edits nothing", async () => {
-    const { open, pane, group } = setup("<p>Not a canvas</p>");
+    const { open, pane, group, deps } = setup("<p>Not a canvas</p>");
     await open();
-    expect(pane.element.querySelector(".canvas-notice")?.textContent).toBe("This file isn't a canvas Pragma can read.");
+    expect(deps.reportProblems).toHaveBeenCalledWith(PATH, ["This file isn't a canvas Pragma can read."]);
     expect(pane.isOpen()).toBe(false);
     expect(pane.controls?.hasAttribute("data-empty")).toBe(true);
     expect(group.reportReadout).toHaveBeenLastCalledWith("");
@@ -1528,14 +1532,33 @@ describe("a canvas Pragma can't fully draw", () => {
     await open();
     expect(pane.isOpen()).toBe(true);
     expect(pane.canEdit()).toBe(false);
-    expect(pane.element.querySelector(".canvas-notice")?.textContent).toBe(
+    expect(pane.element.querySelector(".canvas-notice")).toBeNull();
+    expect(deps.reportProblems).toHaveBeenCalledWith(PATH, [
       'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
-    );
+    ]);
     expect(pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(true);
     expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.disabled).toBe(true);
     expect(info()).toContainEqual(["Layers", "1 image, 1 Pragma can't draw"]);
     pane.addImage();
     expect(deps.pickImage).not.toHaveBeenCalled();
+  });
+
+  it("reports every unreadable layer and clears the report when the file is fixed", async () => {
+    const { open, pane, deps } = setup(
+      multiply.replace('data-name="Under"', 'data-name="Under" data-kind="frame"'),
+      BOTH,
+    );
+    await open();
+    expect(documentLockOf(PATH)).toBe("unsupported-content");
+    expect(deps.reportProblems).toHaveBeenCalledWith(PATH, [
+      'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
+      'Layer "Under" is a frame layer, which this version of Pragma can\'t draw.',
+    ]);
+    deps.loadFile.mockResolvedValue(canvasFile(newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, PATH), BOTH));
+    await open();
+    expect(documentLockOf(PATH)).toBeUndefined();
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, []);
+    expect(pane.canEdit()).toBe(true);
   });
 
   it("leaves Add layer out of a read-only canvas's toolbar menu", async () => {

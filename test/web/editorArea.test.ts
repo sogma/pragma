@@ -419,6 +419,40 @@ describe("editor area", () => {
     expect(area.focusedDocumentPane()?.view.state.readOnly).toBe(true);
   });
 
+  it("updates the tab lock in every group when only the file's lock changes", async () => {
+    const { tabs, strips, notices } = await setup();
+    const { noteDocumentLock } = await import("../../web/core/documentLocks.ts");
+    await tabs.openEntry("a.md");
+    await tabs.split();
+    const pills = strips().map((strip) => strip.querySelector<HTMLElement>(".editor-tab.active"));
+    const reasons = () => pills.map((pill) => pill?.querySelector<HTMLElement>(".editor-tab-lock")?.dataset.tooltip);
+    notices.reportProblems("a.md", ["A warning that doesn't block saving"]);
+    expect(reasons()).toEqual([undefined, undefined]);
+    noteDocumentLock("a.md", "unsupported-content");
+    const reason = "Read only: this version of Pragma can't read all its content";
+    expect(reasons()).toEqual([reason, reason]);
+    noteDocumentLock("a.md", "newer-format");
+    expect(pills.map((pill) => pill?.getAttribute("aria-description"))).toEqual([
+      "Read only: saved in a newer format",
+      "Read only: saved in a newer format",
+    ]);
+    noteDocumentLock("a.md", undefined);
+    expect(reasons()).toEqual([undefined, undefined]);
+    expect(pills.every((pill) => !pill?.hasAttribute("aria-description"))).toBe(true);
+  });
+
+  it("follows library access on a tab even when the library keeps its name", async () => {
+    const { tabs, stripHost } = await setup();
+    const { setLibraryPermissions } = await import("../../web/core/libraries.ts");
+    const library = { id: "pool", label: "Pool", missing: false, assistant: "none" } as const;
+    setLibraryPermissions([{ ...library, access: "read-only" }]);
+    await tabs.openEntry("lib:pool/c.md");
+    const lock = () => stripHost.querySelector<HTMLElement>(".editor-tab-lock")?.dataset.tooltip;
+    expect(lock()).toBe("Read only: in a read-only library");
+    setLibraryPermissions([{ ...library, access: "read-write" }]);
+    expect(lock()).toBeUndefined();
+  });
+
   it("focuses the group a press lands in, and marks the other strip", async () => {
     const { tabs, workspace, columns, strips } = await setup();
     await tabs.openEntry("a.md");

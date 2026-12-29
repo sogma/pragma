@@ -937,9 +937,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   await page.goto("/");
   await noteTabs(page);
   await openCanvas(page, canvasPath);
-  await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
-    'This canvas is read-only. Layer "Dot" uses data-filter, which this version of Pragma can\'t draw.',
-  );
+  await expect(page.locator(".editor-statusbar-problems")).toHaveText("1 problem");
   await expect(page.getByRole("button", { name: "Pixel view" })).toBeDisabled();
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
@@ -954,6 +952,51 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
 
   const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
   expectNear(await sample(await exported.body()), [RED, RED, RED, BLUE], "the exported PNG");
+});
+
+test("lists a read-only canvas's problems in the Console and clears its tab lock after repair", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  const file = path.join(root, canvasPath);
+  const original = await readFile(file, "utf8");
+  await writeFile(
+    file,
+    original
+      .replace('data-name="Dot"', 'data-name="Dot" data-filter="blur(2px)"')
+      .replace('data-name="Side"', 'data-name="Side" data-blend="dissolve"'),
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await openCanvas(page, canvasPath);
+  const tab = page.locator(".editor-tab", { hasText: "poster" });
+  const lock = tab.locator(".editor-tab-lock");
+  const problems = page.locator(".editor-statusbar-problems");
+  await expect(lock).toBeVisible();
+  await expect(lock).toHaveAttribute("data-tooltip", /Read only/);
+  await expect(tab).toHaveAccessibleDescription(/Read only/);
+  await expect(page.locator(".editor-canvas .canvas-notice")).toBeHidden();
+  await expect(problems).toHaveText("2 problems");
+  await problems.click();
+  const entry = page.locator(".console-entry-level-warn", { hasText: canvasPath });
+  await expect(entry).toBeVisible();
+  await expect(entry).toContainText('Layer "Dot" uses data-filter');
+  await expect(entry).toContainText('Layer "Side" sets data-blend to "dissolve"');
+  await page.getByRole("button", { name: "Close Console" }).click();
+
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(page.locator(".editor-canvas")).toHaveCount(0);
+  await expect(lock).toBeVisible();
+  await expect(page.locator(".editor-tab.active .editor-tab-lock")).toHaveCount(0);
+  await expect(problems).toBeHidden();
+  await writeFile(file, original);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+  await expect(page.locator(".editor-canvas .canvas-box > li")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Pixel view" })).toBeEnabled();
+  await expect(lock).toHaveCount(0);
+  await expect(tab).not.toHaveAttribute("aria-description");
+  await expect(problems).toBeHidden();
 });
 
 test("resizes from ⋮ › Canvas size…, and the editor, the file from disk and the PNG agree", async ({

@@ -76,6 +76,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     mergeLayers: vi.fn(),
     writeImport: vi.fn(),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => `r${revision}`),
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((_path, html) => {

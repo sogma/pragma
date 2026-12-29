@@ -2,6 +2,7 @@
    so each group's bar stays attached to its own document, and an open
    console sits below both. */
 .editor-statusbar {
+  container: statusbar / inline-size;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -262,4 +263,37 @@
 
 .editor-statusbar-notices-icon {
   mask-image: var(--icon-info);
+}
+
+@container statusbar (width < 340px) {
+  .editor-statusbar-problems:not([hidden]) ~ .editor-statusbar-wordcount:has(> .editor-statusbar-readout) {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .editor-statusbar-readout {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+  }
+}
+
+/* In a thin split the navigation buttons alone can fill the bar. Keep the
+   Console reachable and let the noun wrap out of sight after the count. */
+@container statusbar (width < 190px) {
+  .editor-statusbar-errors,
+  .editor-statusbar-problems,
+  .editor-statusbar-notices {
+    order: -1;
+    max-width: 100%;
+  }
+
+  .editor-statusbar-errors-label,
+  .editor-statusbar-problems-label,
+  .editor-statusbar-notices-label {
+    white-space: normal;
+    max-height: 1em;
+    overflow: hidden;
+  }
 }

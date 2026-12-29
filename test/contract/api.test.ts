@@ -561,10 +561,8 @@ describe("API contract", () => {
     expect(body.rows).toBeUndefined();
   });
 
-  // docs/protocol.md's "Reading and write protection" rule, over the wire: the three
-  // formats pragma serializes tell the client when it must not save over a
-  // file, so the host locks the document instead. Read still succeeds either
-  // way — leniency is the point.
+  // Even a lock against saving must leave the file readable
+  // (docs/protocol.md's "Reading and write protection").
   it("GET /api/file locks a Table, Class or Flow whose format major is newer than this build writes", async () => {
     const cases = [
       [
@@ -615,6 +613,26 @@ describe("API contract", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.locked, name).toBe("unreadable");
+    }
+  });
+
+  it("GET /api/file reports a canvas's lock without losing the file's text", async () => {
+    const page = (layer: string, version = "1.0") =>
+      `<html data-format="canvas" data-format-version="${version}"><ol data-role="layers" data-width="4" data-height="4">${layer}</ol></html>`;
+    const cases = [
+      ["not a canvas", "unreadable"],
+      [page("", "99.0"), "newer-format"],
+      [page('<li data-kind="unknown"></li>'), "unsupported-content"],
+      [page(""), undefined],
+      ["", undefined],
+    ] as const;
+    for (const [text, lock] of cases) {
+      await writeFile(path.join(testServer.spaceRoot, "lock.canvas.html"), text);
+      const res = await fetch(`${testServer.baseUrl}/api/file?path=lock.canvas.html`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.content).toBe(text);
+      expect(body.locked, text).toBe(lock);
     }
   });
 

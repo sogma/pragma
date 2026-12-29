@@ -3,7 +3,7 @@
 // documents" section). Which buttons a document gets is a separate question,
 // answered from the Classes holding it by src/server/resolveToolkits.ts,
 // never by this.
-import type { EffortLevel } from "./api.ts";
+import type { DocumentLock, EffortLevel } from "./api.ts";
 import { basenameOf, type RootedPath } from "./rootedPath.ts";
 import type { GenerationMetrics } from "./tokenUsage.ts";
 
@@ -682,6 +682,13 @@ export const DOCUMENT_FORMAT_MAJOR = 1;
 export function isNewerFormatVersion(version: string): boolean {
   const major = Number.parseInt(version, 10);
   return Number.isInteger(major) && major > DOCUMENT_FORMAT_MAJOR;
+}
+
+/** A reader can recover part of a document but still refuse to save it. */
+export function documentLockFor(parsed: { version: string; readOnly?: string } | undefined): DocumentLock | undefined {
+  if (!parsed) return "unreadable";
+  if (isNewerFormatVersion(parsed.version)) return "newer-format";
+  return parsed.readOnly === undefined ? undefined : "unsupported-content";
 }
 
 // A kind's extension matches in any case, as entry names compare, so

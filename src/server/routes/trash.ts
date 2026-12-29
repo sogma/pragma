@@ -15,6 +15,7 @@ import type {
 } from "../../protocol/api.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
+  documentLockFor,
   documentTypeFor,
   emptyTable,
   isFountainFile,
@@ -36,7 +37,7 @@ import {
   trashEntryPath,
 } from "../spaceFiles.ts";
 import { writeKeptEntries } from "../workArea/editorSandbox.ts";
-import { answerPixelFormat, answerVideoFormat, lockFor, serveRawFile } from "./file.ts";
+import { answerPixelFormat, answerVideoFormat, serveRawFile } from "./file.ts";
 import type { RouteContext } from "./shared.ts";
 
 export function mountTrashRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
@@ -89,7 +90,7 @@ export function mountTrashRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     if (isTableFile(filePath)) {
       const parsed = parseTableFile(text);
       const table = parsed ?? emptyTable();
-      const locked = lockFor(parsed);
+      const locked = documentLockFor(parsed);
       return c.json<TrashFileResponse>({
         kind: "table",
         ...base,

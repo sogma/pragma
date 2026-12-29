@@ -90,7 +90,8 @@ describe("reading a canvas", () => {
   });
 
   it("reads blank text as a new canvas and other text as none", () => {
-    expect(parseCanvasFile("  \n")?.layers).toEqual([]);
+    expect(parseCanvasFile("  \n")).toMatchObject({ layers: [], problems: [] });
+    expect(parseCanvasFile('<html data-format="canvas"></html>')?.problems).toEqual(["It has no layer list."]);
     expect(parseCanvasFile("<html data-format='table'></html>")).toBeUndefined();
     expect(parseCanvasFile("just text")).toBeUndefined();
   });
@@ -139,6 +140,12 @@ describe("reading a canvas", () => {
     expect(canvas?.undrawn).toEqual(["Shadow", "Box", "logo"]);
     expect(canvas?.layers.map((layer) => layer.name)).toEqual(["sky"]);
     expect(canvas?.readOnly).toContain('Layer "Shadow"');
+    expect(canvas?.problems).toEqual([
+      canvas?.readOnly,
+      'Layer "Box" is a frame layer, which this version of Pragma can\'t draw.',
+      'Layer 3 sets data-blend to "dissolve", which this version of Pragma can\'t draw.',
+    ]);
+    expect(made([BEACH]).problems).toEqual([]);
     expect(made([BEACH]).undrawn).toEqual([]);
   });
 

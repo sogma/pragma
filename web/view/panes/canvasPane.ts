@@ -110,6 +110,7 @@ import {
   weightName,
 } from "../../../src/protocol/textWeight.ts";
 import {
+  documentLockFor,
   fontMediaTypeForPath,
   imageMediaTypeForPath,
   isLutFile,
@@ -174,6 +175,7 @@ import {
 } from "../../core/canvasLayerTree.ts";
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { heldIn3D, OBJECT_TROUBLES, type ObjectTrouble, objectTrouble, setIn3D } from "../../core/canvasObjects.ts";
+import { noteDocumentLock } from "../../core/documentLocks.ts";
 import { libraryIds, libraryRowOf, onLibraryRows } from "../../core/libraries.ts";
 import { carriesDesktopFiles, desktopFiles, isReadOnlyTab, linkDropEffect, stripExtension } from "../../core/paths.ts";
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
@@ -747,6 +749,7 @@ function printSize(width: number, height: number, ppi: number): string {
 
 export interface CanvasPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
+  reportProblems(path: string, problems: readonly string[]): void;
   /** Where each of `srcs` lands, those in `extruded` with a digest too. */
   fetchImages(path: string, srcs: readonly string[], extruded?: readonly string[]): Promise<CanvasImagesResponse>;
   importImage: typeof postCanvasImport;
@@ -932,6 +935,7 @@ export interface CanvasPaneWiring {
   >;
   dialog(): DialogService;
   reviews: CanvasPaneDeps["reviews"];
+  reportProblems: CanvasPaneDeps["reportProblems"];
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
   treeActions: ImageDrag;
@@ -1060,6 +1064,7 @@ export function canvasPane(
     chrome: CHROME,
     create: (group) =>
       createCanvasPane(group, {
+        reportProblems: wiring.reportProblems,
         noteRevision: saveQueue.noteRevision,
         scheduleSave: (path, content, written, source) => saveQueue.schedule(path, content, written, source),
         settledRevision: (path) => saveQueue.settledRevision(path),
@@ -1592,8 +1597,6 @@ export function createCanvasPane(
   });
   const hint = el("p", "canvas-hint", "Drop an image here from the desktop or the space, or add one with + in Layers.");
   hint.hidden = true;
-  const notice = el("div", "canvas-notice inline-warning");
-  notice.hidden = true;
   // Never `.fades-when-away`: it is read while a slider in the Right Sidebar
   // is dragged, with the pointer outside the group.
   const statsReadout = el("div", "stat-box canvas-stat");
@@ -1675,7 +1678,6 @@ export function createCanvasPane(
     masks.element,
     stage,
     hint,
-    notice,
     statsReadout,
     ...scrollbars.elements,
     zoom.element,
@@ -10068,12 +10070,6 @@ export function createCanvasPane(
     }
     if (selected?.length === 0) selected = undefined;
     drawnEditable = canEdit();
-    const problem =
-      path !== undefined && !parsed
-        ? "This file isn't a canvas Pragma can read."
-        : parsed?.readOnly && `This canvas is read-only. ${parsed.readOnly}`;
-    notice.hidden = !problem;
-    notice.textContent = problem || "";
     const unread = !parsed || !!parsed.readOnly;
     if (unread) setPixelView(false);
     showViewToggle();
@@ -10292,6 +10288,11 @@ export function createCanvasPane(
 
   function adopt(read: ParsedCanvas | undefined): void {
     parsed = shownCanvas(read);
+    if (!path) return;
+    // The queued copy can supersede the one whose lock came with the fetch.
+    noteDocumentLock(path, documentLockFor(read));
+    const problems = read?.problems.map((why, i) => (i === 0 ? `This canvas is read-only. ${why}` : why));
+    deps.reportProblems(path, problems ?? ["This file isn't a canvas Pragma can read."]);
   }
 
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
@@ -10591,7 +10592,6 @@ export function createCanvasPane(
       box.replaceChildren();
       filmStage.clear();
       lutStage.draw([]);
-      notice.hidden = true;
       hint.hidden = true;
       types = undefined;
       properties.clear();

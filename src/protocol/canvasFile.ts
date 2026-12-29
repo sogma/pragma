@@ -814,6 +814,8 @@ interface ListSource {
 /** A canvas as read, with what a save patches. */
 export interface ParsedCanvas extends CanvasFile {
   readonly html: string;
+  /** All reasons the canvas is read-only. The first is also in `readOnly`. */
+  readonly problems: readonly string[];
   /** The names of the layers this host can't draw, which a picture leaves
    * out and an export names. */
   readonly undrawn: readonly string[];
@@ -838,7 +840,8 @@ export interface ParsedCanvas extends CanvasFile {
  * a canvas is undefined, never an empty canvas, which a save would write
  * over it (docs/protocol.md's "Reading and write protection"). */
 export function parseCanvasFile(html: string): ParsedCanvas | undefined {
-  if (!html.trim()) return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html, undrawn: [] };
+  if (!html.trim())
+    return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html, problems: [], undrawn: [] };
   let root: HTMLElement;
   try {
     root = parse(html);
@@ -861,7 +864,18 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const list = root.querySelector('ol[data-role="layers"]');
   if (!list) {
     const readOnly = "It has no layer list.";
-    return { version, name, metadata, width: 0, height: 0, layers: [], readOnly, html, undrawn: [] };
+    return {
+      version,
+      name,
+      metadata,
+      width: 0,
+      height: 0,
+      layers: [],
+      readOnly,
+      html,
+      problems: [readOnly],
+      undrawn: [],
+    };
   }
 
   const listTag = readStartTag(html, list.range[0]);
@@ -904,6 +918,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     ...(light && !isDefaultLight(light) ? { light } : {}),
     layers: read.layers,
     readOnly: problems[0],
+    problems,
     html,
     undrawn,
     source: {

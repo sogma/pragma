@@ -414,6 +414,9 @@ export function lockMessage(lock: DocumentLock, version: string): string {
   if (lock === "unreadable") {
     return "This file's markup couldn't be read, so it's shown read-only: saving it here would erase it. Fix it in a text editor, then reopen it.";
   }
+  if (lock === "unsupported-content") {
+    return "This file is read-only because this version of Pragma can't read all its content.";
+  }
   return `This document uses ${formatVersionPhrase(version)}, so it's shown read-only: saving it here would drop anything this build can't read.`;
 }
 

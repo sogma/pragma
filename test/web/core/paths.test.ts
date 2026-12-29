@@ -137,22 +137,36 @@ describe("folderTitle", () => {
 });
 
 describe("tabLockReason", () => {
-  it("adds a Table, Class or Flow a read found locked to what can't be edited, saying which lock", () => {
+  it("shows a lock reported by any file reader until a later read lifts it", () => {
     noteDocumentLock("old.table.html", "newer-format");
     noteDocumentLock("broken.table.html", "unreadable");
     noteDocumentLock("old.flow.html", "newer-format");
     noteDocumentLock("broken.class.html", "unreadable");
+    noteDocumentLock("poster.canvas.html", "unsupported-content");
     noteDocumentLock("old.md", "newer-format");
     expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBe("Read only: saved in a newer format");
     expect(tabLockReason({ kind: "table", path: "broken.table.html" })).toBe("Read only: its markup couldn't be read");
     expect(tabLockReason({ kind: "table", path: "fine.table.html" })).toBeUndefined();
     expect(tabLockReason({ kind: "flow", path: "old.flow.html" })).toBe("Read only: saved in a newer format");
     expect(tabLockReason({ kind: "class", path: "broken.class.html" })).toBe("Read only: its markup couldn't be read");
-    // Only those kinds' reads say a lock; anything else's notes none.
-    expect(tabLockReason({ kind: "document", path: "old.md", documentType: "note" })).toBeUndefined();
+    expect(tabLockReason({ kind: "canvas", path: "poster.canvas.html" })).toBe(
+      "Read only: this version of Pragma can't read all its content",
+    );
+    expect(tabLockReason({ kind: "document", path: "old.md", documentType: "note" })).toBe(
+      "Read only: saved in a newer format",
+    );
     expect(tabLockReason({ kind: "trash", name: "a.md" })).toBe("Read only: in the trash");
     noteDocumentLock("old.table.html", undefined);
     expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBeUndefined();
+  });
+
+  it("keeps a file's lock off its versions and a folder at the same path", () => {
+    const path = "art.canvas.html";
+    noteDocumentLock(path, "unsupported-content");
+    const version = { id: "v1", time: Date.now(), source: "edit" } as const;
+    expect(tabLockReason({ kind: "version", path, version })).toBeUndefined();
+    expect(tabLockReason({ kind: "gallery", path })).toBeUndefined();
+    noteDocumentLock(path, undefined);
   });
 });
 

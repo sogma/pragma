@@ -105,6 +105,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => look(srcs)),
+    reportProblems: vi.fn(),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
     scheduleSave: vi.fn<CanvasPaneDeps["scheduleSave"]>((_path, next) => {

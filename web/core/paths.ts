@@ -2,7 +2,7 @@
 // icon, whether a tab is foreign or read-only, and what a dragged entry
 // carries.
 import { isUserSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
-import { type FolderEntry, TRASH_FOLDER } from "../../src/protocol/api.ts";
+import { type DocumentLock, type FolderEntry, TRASH_FOLDER } from "../../src/protocol/api.ts";
 import type { PragmaFileRole } from "../../src/protocol/pragmaFiles.ts";
 import {
   basenameOf,
@@ -35,7 +35,7 @@ import {
 } from "../../src/protocol/types.ts";
 import { countText } from "../lib/dom.ts";
 import type { PendingCreate } from "../lib/inlineEdit.ts";
-import { downloadFileUrl, type SpaceTreeNode, type Tab, tabPath } from "./apiClient.ts";
+import { downloadFileUrl, isCarriedTab, type SpaceTreeNode, type Tab, tabCopyKey, tabPath } from "./apiClient.ts";
 import { documentLockOf } from "./documentLocks.ts";
 import { isWritableRoot, libraryName } from "./libraries.ts";
 
@@ -429,15 +429,20 @@ export function isReadOnlyTab(tab: { kind: string; path?: string; address?: stri
   return readOnlyReason(tab) !== undefined;
 }
 
-/** What a tab's lock says: why its file can't be edited, or for a Table,
- * Class or Flow the last read found locked against saving, why it can't be
- * saved. */
+const LOCK_REASONS: Record<DocumentLock, string> = {
+  unreadable: "Read only: its markup couldn't be read",
+  "newer-format": "Read only: saved in a newer format",
+  "unsupported-content": "Read only: this version of Pragma can't read all its content",
+};
+
+/** A file's last read can prevent saving even when its root allows edits.
+ * A version or proposal at the same path carries its own copy. */
 export function tabLockReason(tab: Tab): string | undefined {
   const reason = readOnlyReason(tab);
-  if (reason !== undefined || (tab.kind !== "table" && tab.kind !== "class" && tab.kind !== "flow")) return reason;
-  const lock = documentLockOf(tab.path);
-  if (lock === "unreadable") return "Read only: its markup couldn't be read";
-  return lock === "newer-format" ? "Read only: saved in a newer format" : undefined;
+  if (reason !== undefined || isCarriedTab(tab) || tab.kind === "gallery") return reason;
+  const path = tabCopyKey(tab);
+  const lock = path === undefined ? undefined : documentLockOf(path);
+  return lock && LOCK_REASONS[lock];
 }
 
 /** The path of the sidebar row a tab's file has, for its highlight: a
