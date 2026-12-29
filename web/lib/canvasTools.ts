@@ -281,7 +281,7 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
   const buttons = CANVAS_TOOLS.map((entry) => {
     const grouped = entry.shapes.length > 1;
     const button = columnButton(
-      `canvas-tools-button icon-toggle${grouped ? " toolbar-column-menu" : ""}`,
+      `canvas-tools-button icon-choice${grouped ? " toolbar-column-menu" : ""}`,
       "",
       entry.shapes[0].glyph,
     );

@@ -1467,6 +1467,12 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await page.mouse.up();
   await expect(readout).toHaveText("Selection 12 × 18 · 20 × 40");
   expect((await box.boundingBox())?.x).toBe(at.x);
+  // The pointer is over the canvas: a tool not picked is as gray as ⋮.
+  const gray = await page
+    .locator('.editor-toolbar-box button[aria-label="More options"]')
+    .evaluate((button) => getComputedStyle(button).color);
+  await expect(tool("move")).toHaveCSS("color", gray);
+  await expect(tool("marquee")).not.toHaveCSS("color", gray);
   await expect(chosen).toHaveText("Dot");
   await page.keyboard.press("Escape");
   await expect(readout).toHaveText("2 layers · 20 × 40");

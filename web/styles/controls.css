@@ -169,10 +169,13 @@
   color: color-mix(in srgb, var(--text-muted) 50%, transparent);
 }
 
-/* Named with :hover too, so the fill shows under the pointer right after a
+/* .icon-choice is one of a set, such as a canvas's tools. Not picked is not
+   off, so it keeps the plain buttons' gray and only shares the fill.
+
+   Named with :hover too, so the fill shows under the pointer right after a
    click: .icon-button's hover rule above outweighs the bare selector. */
-.icon-toggle[aria-pressed="true"],
-.icon-toggle[aria-pressed="true"]:hover {
+:is(.icon-toggle, .icon-choice)[aria-pressed="true"],
+:is(.icon-toggle, .icon-choice)[aria-pressed="true"]:hover {
   background: var(--color-accent-bg);
   color: var(--color-accent);
 }
