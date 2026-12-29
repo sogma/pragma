@@ -32,7 +32,7 @@ class HostBinaryData {
   }
 }
 
-const blobUrl = (text) => URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+const blobUrl = (text, type = "text/javascript") => URL.createObjectURL(new Blob([text], { type }));
 
 // A classic worker that import()s PDF.js's worker module: Chromium refuses a
 // module worker from a blob in an opaque-origin frame, but runs the same
@@ -86,6 +86,8 @@ async function init(runtime) {
     linkService,
     findController,
     annotationMode: pdfjs.AnnotationMode.ENABLE,
+    // An icon's file name follows this and picks the icon (services/pdfIcons.ts).
+    imageResourcesPath: `${blobUrl(runtime.icons, "image/svg+xml")}#`,
   });
   linkService.setViewer(viewer);
   const { createPageColors } = await import(blobUrl(runtime.pageColors));

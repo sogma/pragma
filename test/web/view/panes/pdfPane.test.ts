@@ -12,6 +12,7 @@ const RUNTIME = {
   worker: "worker-source",
   css: "viewer-css",
   pageColors: "page-colors-source",
+  icons: "icons-source",
 };
 const PDF_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d];
 

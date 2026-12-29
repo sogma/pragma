@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
 import { drawnPdf, pdfOf, pictureObject, stream } from "../support/pdf.ts";
@@ -70,11 +71,15 @@ const themeColors = (page: Page): Promise<Color[]> =>
     return colors;
   });
 
-/** The color on screen at the middle of an element, whatever is over it. */
-async function middleOf(element: Locator): Promise<Color> {
-  const { data, info } = await sharp(await element.screenshot())
+/** An element's pixels as they show on screen, whatever is over it. */
+const pixelsOf = async (element: Locator) =>
+  sharp(await element.screenshot())
     .raw()
     .toBuffer({ resolveWithObject: true });
+
+/** The color on screen at the middle of an element. */
+async function middleOf(element: Locator): Promise<Color> {
+  const { data, info } = await pixelsOf(element);
   const at = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
   return [...data.subarray(at, at + 3)];
 }
@@ -163,4 +168,42 @@ test("opens one PDF right after another, however soon its file comes", async ({ 
     await expect(canvases(page, 1)).toBeVisible();
     await expect(page.locator(".editor-pdf-message")).toBeHidden();
   }
+});
+
+test("shows the icons of a PDF's comments and attached files", async ({ page, request }) => {
+  const note = (left: number, look: string) =>
+    `<< /Type /Annot /Subtype /Text /Contents (Read me) /Rect [${left} 600 ${left + 22} 622] ${look} >>`;
+  const attached = "/FS << /Type /Filespec /F (notes.txt) /EF << /F 8 0 R >> >>";
+  const objects = [
+    note(72, "/Name /Comment"),
+    note(172, "/Name /Unheard-of"),
+    note(272, "/AP << /N 7 0 R >>"),
+    `<< /Type /Annot /Subtype /FileAttachment /Name /Paperclip /Rect [372 600 394 622] ${attached} >>`,
+    stream("1 0 0 rg 0 0 22 22 re f", "/Type /XObject /Subtype /Form /BBox [0 0 22 22]"),
+    stream("Notes", "/Type /EmbeddedFile"),
+  ];
+  const bytes = drawnPdf([""], "/Annots [3 0 R 4 0 R 5 0 R 6 0 R]", objects);
+  const name = await upload(request, "comments", bytes);
+  await page.goto("/");
+  await (await treeRow(page, name)).click();
+
+  const icons = pdf(page).locator(".annotationLayer img");
+  await expect(icons).toHaveCount(4);
+  const shown = async () => {
+    await icons.evaluateAll((all: HTMLImageElement[]) => Promise.all(all.map((icon) => icon.decode())));
+    const pictures = await Promise.all((await icons.all()).map(pixelsOf));
+    return pictures.flatMap(({ data }) => [...data]);
+  };
+  const drawn = await shown();
+  // A name PDF.js has no icon for shows the note, and a comment the PDF draws
+  // itself has nothing over it.
+  const files = ["comment", "note", "noicon", "paperclip"].map((icon) =>
+    readFileSync(`node_modules/pdfjs-dist/web/images/annotation-${icon}.svg`, "utf8"),
+  );
+  await icons.evaluateAll((all: HTMLImageElement[], files) => {
+    for (const [at, icon] of all.entries()) icon.src = `data:image/svg+xml,${encodeURIComponent(files[at])}`;
+  }, files);
+  const own = await shown();
+  const farthest = Math.max(...drawn.map((channel, at) => Math.abs(channel - own[at])));
+  expect(farthest, "the most an icon differs from its own file's drawing").toBeLessThan(10);
 });
