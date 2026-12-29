@@ -143,6 +143,29 @@ test("a PDF in a dark theme's colors is sharp zoomed in, and shows what Find fin
   await expect.poll(corners).toEqual([dark[0], dark[0]]);
 });
 
+test("the right sidebar follows a drag over a PDF and stops on release", async ({ page, request }) => {
+  const name = await upload(request, "resize", pdfOf([["One"]]));
+  await page.goto("/");
+  await (await treeRow(page, name)).click();
+  await expect(canvases(page, 1)).toBeVisible();
+
+  const edge = () => page.locator("#right-sidebar").evaluate((sidebar) => sidebar.getBoundingClientRect().left);
+  const handle = await page.locator("#right-sidebar-resize-handle").boundingBox();
+  if (!handle) throw new Error("the right sidebar divider is not laid out");
+  const y = handle.y + handle.height / 2;
+  const target = Math.round(handle.x - 120);
+  await page.mouse.move(handle.x + handle.width / 2, y);
+  await page.mouse.down();
+  // Cross into the frame in one move, before the divider can follow.
+  await page.mouse.move(target, y);
+  await page.mouse.up();
+  expect(await edge()).toBe(target);
+
+  await page.mouse.move(handle.x, y);
+  expect(await edge()).toBe(target);
+  await pdf(page).locator(".page").first().click();
+});
+
 test("opens one PDF right after another, however soon its file comes", async ({ page, request }) => {
   const files = [
     await upload(request, "one-page", pdfOf([["One"]])),

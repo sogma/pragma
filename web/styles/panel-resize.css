@@ -15,6 +15,12 @@ html.resizing-ns * {
   cursor: ns-resize !important;
 }
 
+/* A drag can outrun its handle. Mouse moves and releases inside a frame
+   never reach the document tracking the drag. */
+html:is(.resizing-ew, .resizing-ns) iframe {
+  pointer-events: none;
+}
+
 /* The drag strip on a resizable panel edge. It takes no room on the drag
    axis, so the panels stay flush. */
 .resize-handle {
