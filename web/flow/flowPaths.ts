@@ -1,21 +1,15 @@
 // The paths a Flow's nodes store, as the editor reads and writes them: read
 // from the Flow's folder as a run reads them, and an entry dropped on a node
 // written from there by the one writing rule every document follows.
-import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
-import {
-  dirnameOf,
-  formatDeclaredPath,
-  formatRootedPath,
-  isLibraryRoot,
-  type RootedPath,
-} from "../../src/protocol/rootedPath.ts";
+import { formatAddressLink, resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import { dirnameOf, formatRootedPath, isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import { writePathFrom } from "../core/spaceTree.ts";
 
 /** How the Flow at `flowPath` stores an entry dropped on one of its nodes, as
  * any document writes a path to it. A Flow in a library can't name outside
  * it, so such a drop keeps the entry's address, which a run refuses by name. */
 export function flowStoredPath(flowPath: string, target: RootedPath, folder = false): string {
-  return writePathFrom(dirnameOf(flowPath), target, { folder }) ?? formatDeclaredPath(target);
+  return writePathFrom(dirnameOf(flowPath), target, { folder }) ?? formatAddressLink(target);
 }
 
 /** What a folder node of the Flow at `flowPath` stores for its pick `child`,

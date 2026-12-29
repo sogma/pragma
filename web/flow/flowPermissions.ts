@@ -3,8 +3,9 @@
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
 import type { PreparedRun } from "../../src/protocol/flowCompile.ts";
-import { flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
+import { capabilityToAsk, flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
 import { canvasReadsForRun, LOAD_CANVAS_NODE_TYPE, replacedImageLayers } from "../../src/protocol/loadCanvasNode.ts";
+import { formatAddressLink } from "../../src/protocol/relativeReference.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -101,8 +102,9 @@ export async function runTextModel(prepared: PreparedRun, lists: ModelLists) {
   return { needs, defaultTextModel };
 }
 
-/** Include each canvas's image, font and LUT scopes in the run's prompt.
- * A wired image saves a read of the original file alone. */
+/** A prepared run's needs, which it holds resolved, as its prompt asks for
+ * them, with each canvas's image, font and LUT scopes included. A wired
+ * image saves a read of the original file alone. */
 export async function withCanvasLayers(
   needs: readonly CapabilityNeed[],
   flowPath: string,
@@ -111,7 +113,8 @@ export async function withCanvasLayers(
 ): Promise<CapabilityNeed[]> {
   const asked = new Set<string>();
   const result: CapabilityNeed[] = [];
-  for (const need of needs) {
+  for (const { nodeId, capability } of needs) {
+    const need = { nodeId, capability: capabilityToAsk(capability) };
     result.push(need);
     if (need.capability.type !== "readFile" || need.capability.wired) continue;
     const canvasNode = graph?.nodes.some((node) => node.id === need.nodeId && node.type === LOAD_CANVAS_NODE_TYPE);
@@ -139,8 +142,8 @@ export async function canvasLayerCapabilities(
   const layers = canvasReadsForRun(read, replaced);
   return [...new Set(layers.map((layer) => layer.scope))].map((scope) => ({
     type: "readLayers",
-    path: scope,
-    layerOf: canvas,
+    path: formatAddressLink(parseRootedPath(scope)),
+    layerOf: formatAddressLink(parseRootedPath(canvas)),
   }));
 }
 

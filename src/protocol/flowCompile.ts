@@ -4,7 +4,15 @@
 // rules. Neither step reads a file, asks for a grant or starts a node.
 import { compileFlowDependencies, type FlowDependencies } from "./flowDependencies.ts";
 import type { PortValue } from "./flowExecutors.ts";
-import { definitionOf, nodesLeftOut, runRequirements, runUserNeeds, type UserNeed, wiredOutputs } from "./flowNodes.ts";
+import {
+  capabilityToAsk,
+  definitionOf,
+  nodesLeftOut,
+  runRequirements,
+  runUserNeeds,
+  type UserNeed,
+  wiredOutputs,
+} from "./flowNodes.ts";
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
 import { BUILT_IN_NODES, type FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
@@ -322,7 +330,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
   const shown = invocation.target.kind === "refresh" ? (invocation.target.shown ?? []) : [];
   const pathGrants = new Map<string, FlowCapabilityDeclaration>();
   for (const { nodeId, capability, indirect } of requirements.requests) {
-    if (indirect) pathGrants.set(nodeId, capability);
+    if (indirect) pathGrants.set(nodeId, capabilityToAsk(capability));
   }
 
   return {

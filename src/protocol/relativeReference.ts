@@ -217,6 +217,15 @@ export function resolveDeclaredPath(docDir: string, declared: string): RootedPat
   return result.target;
 }
 
+/** An entry's address, written to be read as a path a document declares.
+ * Only what that reading would take from a name is encoded: a `#`, a `?`, a
+ * `%XX` and a space at the end. A grant key holds the address itself, as
+ * `formatDeclaredPath` writes it, and reading that again names another file. */
+export function formatAddressLink(target: RootedPath): string {
+  const path = target.path.replace(/[#?]|%(?=[0-9A-Fa-f]{2})|\s$/g, (taken) => encodeURIComponent(taken));
+  return formatDeclaredPath({ root: target.root, path });
+}
+
 const DECLARED_FAILURES: Record<Exclude<Failure, "outside-library">, string> = {
   "above-root": "climbs above its root",
   hidden: "names a hidden entry, which no path reaches",

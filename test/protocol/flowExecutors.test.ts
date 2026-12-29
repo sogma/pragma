@@ -2891,6 +2891,29 @@ describe("the Generate Image node", () => {
     cost: { amount: 0.12, unit: "credits" },
   };
 
+  // The host answers with the folder as the node spells it, then the file's
+  // own name. Failing to read that back would lose a result already paid for.
+  it("names the file it made, whatever its folder and prefix hold", async () => {
+    const made = async (path: string, config: Record<string, unknown>, wired: Record<string, PortValue> = {}) => {
+      const access = { ...context().access, generateImage: vi.fn(async () => ({ ...answer, path })) };
+      const outputs = await NODE_EXECUTORS.generateImage(
+        imageNode(config),
+        { ...prompt, ...wired },
+        context({ access }),
+      );
+      return [outputs.path, outputs.file_name].map((value) => value.type === "text" && value.value);
+    };
+    expect(await made("takes%20%231/take #3_ab_1.png", { outputFolderPath: "takes%20%231" })).toEqual([
+      "/takes #1/take #3_ab_1.png",
+      "take #3_ab_1",
+    ]);
+    // A wire from the space's top folder.
+    expect(await made("space:/50%25_ab_1.png", {}, { folder: { type: "text", value: "/" } })).toEqual([
+      "/50%25_ab_1.png",
+      "50%25_ab_1",
+    ]);
+  });
+
   it("asks for its folder, sends the prompt, references, model, ratio and seed, and reports", async () => {
     const generateImage = vi.fn(async () => answer);
     const ensureCapability = vi.fn(async () => true);

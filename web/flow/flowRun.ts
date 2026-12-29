@@ -23,12 +23,7 @@ import { type RunHooks, type RunResult, runFailures, runPrepared } from "../../s
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
 import { nothingToSave, SAVE_IMAGE_NODE_TYPE } from "../../src/protocol/savedMedia.ts";
 import type { TokenUsage } from "../../src/protocol/tokenUsage.ts";
-import {
-  type FlowCapabilityDeclaration,
-  type FlowGraph,
-  type FlowNodeInstance,
-  flowCapabilityKey,
-} from "../../src/protocol/types.ts";
+import type { FlowCapabilityDeclaration, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { cancelJob, logRun } from "../core/apiClient.ts";
 import { formatVersionPhrase } from "../lib/dom.ts";
 import { randomId } from "../lib/randomId.ts";
@@ -41,7 +36,7 @@ import { createAppletCalls } from "./appletCalls.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
-import { runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
+import { promptCapability, runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import { createLiveRefresh, type LiveRefresh, type LiveRefreshDeps } from "./liveRefresh.ts";
 import type { NodeCards } from "./nodeCard.ts";
@@ -322,7 +317,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     const { allowed, asked } = await deps.ensureCapabilities(described);
     if (stopped()) return undefined;
     const keys = new Set(asked);
-    const refused = needs.filter((need) => !allowed && keys.has(flowCapabilityKey(need.capability)));
+    const refused = needs.filter((need) => !allowed && keys.has(promptCapability(need.capability, flowPath).key));
     return { allowed, refused: refused.map((need) => need.nodeId) };
   }
 

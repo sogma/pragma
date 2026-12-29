@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import sharp from "sharp";
@@ -729,6 +729,113 @@ describe("a headless run with a disabled node", () => {
 
     const outcome = await runFlowHeadless(space, FLOW_PATH, { everyNode: true });
     expect(outcome).toEqual({ outputs: [], errors: [], results: [] });
+  });
+});
+
+// A name may hold what a link reads as its anchor, its query or an encoded
+// character. A run names a file many times over, and each names the same one.
+describe("a name with a # or a % in it", () => {
+  const node = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const wire = (from: string, to: string) => {
+    const [source, sourcePort] = from.split(" ");
+    const [target, targetPort] = to.split(" ");
+    return { id: `${from}-${to}`, source, sourcePort, target, targetPort };
+  };
+  const listed = (folder: string) => readdirSync(path.join(space, folder)).sort();
+
+  async function run(
+    nodes: ReturnType<typeof node>[],
+    edges: ReturnType<typeof wire>[],
+    grants: string[],
+  ): Promise<(on: string) => unknown> {
+    const graph = { nodes, edges };
+    writeFileSync(path.join(space, FLOW_PATH), serializeFlowFile({ version: "1.0", name: "Names", graph }));
+    for (const key of grants) await grantOnDisk(key);
+    const outcome = await runFlowHeadless(space, FLOW_PATH, { everyNode: true });
+    expect(outcome.errors).toEqual([]);
+    return (on) => {
+      const [id, port] = on.split(" ");
+      const value = outcome.outputs.find((entry) => entry.nodeId === id)?.values[port];
+      return value && "value" in value ? value.value : undefined;
+    };
+  }
+
+  const hello = node("say", "text", { text: "Hello" });
+
+  it("is the name a note is written under, so Shot #3 and Shot #4 are two notes", async () => {
+    mkdirSync(path.join(space, "out"));
+    for (const name of ["Shot #3", "Shot #4", "50%25"]) {
+      const value = await run(
+        [hello, node("write", "writeFolderNote", { folderPath: "out", name })],
+        [wire("say text", "write text")],
+        ["writeDocument:space:out"],
+      );
+      expect(value("write path")).toBe(`/out/${name}.md`);
+    }
+    expect(listed("out")).toEqual(["50%25.md", "Shot #3.md", "Shot #4.md"]);
+  });
+
+  it("is the name an image is saved under, in a folder that has one too", async () => {
+    mkdirSync(path.join(space, "takes #1"));
+    writeFileSync(
+      path.join(space, "photo.png"),
+      await sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } })
+        .png()
+        .toBuffer(),
+    );
+    const value = await run(
+      [
+        node("load", "loadImage", { imagePath: "photo.png" }),
+        node("save", "saveImage", { folderPath: "takes%20%231", name: "take #3" }),
+      ],
+      [wire("load image", "save image")],
+      ["readFile:space:photo.png", "writeDocument:space:takes #1"],
+    );
+    expect(value("save path")).toBe("/takes #1/take #3.png");
+    expect(listed("takes #1")).toEqual(["take #3.png"]);
+  });
+
+  it("is read from a wire that spells it as a link does", async () => {
+    writeFileSync(path.join(space, "Shot #3.md"), "third");
+    const value = await run(
+      [node("say", "text", { text: "Shot%20%233.md" }), node("load", "loadNote")],
+      [wire("say text", "load path")],
+      ["readFile:space:Shot #3.md"],
+    );
+    expect(value("load raw")).toBe("third");
+  });
+
+  it("is in the grant a Table's column hands its nodes", async () => {
+    writeFileSync(
+      path.join(space, "shots #1.table.html"),
+      serializeTableFile({
+        version: "1.0",
+        columns: [{ id: "note", label: "Note", type: "path" }],
+        rows: [{ values: { note: "note.md" } }],
+      }),
+    );
+    const value = await run(
+      [
+        node("table", "loadTableRows", { tablePath: "shots%20%231.table.html" }),
+        node("each", "forEach"),
+        node("field", "getField", { field1Key: "note" }),
+        node("load", "loadNote"),
+        node("end", "forEachEnd", { forEach: "each" }),
+      ],
+      [
+        wire("table rows", "each list"),
+        wire("each item", "field object"),
+        wire("field field_1", "load path"),
+        wire("load raw", "end value_1"),
+      ],
+      ["readFile:space:shots #1.table.html", "readColumn:space:shots #1.table.html#note"],
+    );
+    expect(value("load raw")).toBe("the note body");
   });
 });
 

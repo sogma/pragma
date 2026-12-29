@@ -133,7 +133,7 @@ describe("a canvas a run reads", () => {
   it("asks for each scope its layers sit in after the canvas, once, by the node reading it", async () => {
     const needs = await withCanvasLayers(
       [
-        { nodeId: "load", capability: { type: "readFile", path: "../art/poster.canvas.html" } },
+        { nodeId: "load", capability: { type: "readFile", path: "space:art/poster.canvas.html" } },
         { nodeId: "cover", capability: { type: "readFile", path: "space:art/cover.canvas.html" } },
         { nodeId: "wired", capability: { type: "readFile", path: "space:art/poster.canvas.html", wired: true } },
       ],
@@ -141,7 +141,7 @@ describe("a canvas a run reads", () => {
     );
     const poster = "space:art/poster.canvas.html";
     expect(needs).toEqual([
-      { nodeId: "load", capability: { type: "readFile", path: "../art/poster.canvas.html" } },
+      { nodeId: "load", capability: { type: "readFile", path: "space:art/poster.canvas.html" } },
       { nodeId: "load", capability: { type: "readLayers", path: "space:art", layerOf: poster } },
       { nodeId: "load", capability: { type: "readLayers", path: "space:", layerOf: poster } },
       { nodeId: "cover", capability: { type: "readFile", path: "space:art/cover.canvas.html" } },
@@ -183,6 +183,29 @@ describe("a canvas a run reads", () => {
       { nodeId: "load", capability: { type: "readLayers", path: "space:art", layerOf: poster } },
       { nodeId: "image", capability: read },
       { nodeId: "image", capability: { type: "readLayers", path: "space:", layerOf: poster } },
+    ]);
+  });
+
+  // A run's needs come resolved, and the prompt resolves each once more.
+  it("asks for the file itself where its name holds a #", async () => {
+    layersOf.mockResolvedValue([{ name: "Sun", path: "space:art #2/sun.png", scope: "space:art #2" }]);
+    const needs = await withCanvasLayers(
+      [{ nodeId: "load", capability: { type: "readFile", path: "space:posters/take #3.canvas.html" } }],
+      FLOW,
+    );
+    expect(layersOf).toHaveBeenCalledWith("posters/take #3.canvas.html");
+    expect(needs.map(({ capability }) => promptCapability(capability, FLOW))).toEqual([
+      {
+        key: "readFile:space:posters/take #3.canvas.html",
+        type: "readFile",
+        path: "space:posters/take #3.canvas.html",
+      },
+      {
+        key: "readLayers:space:art #2",
+        type: "readLayers",
+        path: "space:art #2",
+        description: "layers of the take #3 canvas",
+      },
     ]);
   });
 

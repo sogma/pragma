@@ -20,8 +20,8 @@ import {
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
-import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
-import { dirnameOf, formatRootedPath } from "../../src/protocol/rootedPath.ts";
+import { formatAddressLink, resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import { dirnameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { usageOf } from "../../src/protocol/tokenUsage.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
@@ -272,7 +272,9 @@ export function createFlowContext(
     },
     ensureContext: async (address) => {
       const { scopes } = await requestFlowContextScopes("flow", context.flowPath, address, context.signal);
-      return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
+      return ensureCapabilities(
+        scopes.map((scope) => ({ type: "sendContext", path: formatAddressLink(parseRootedPath(scope)) })),
+      );
     },
     generated: (nodeId, generation) => recordGeneration(generations, nodeId, generation),
     computeApplet: (call) => applets.compute(call, context.signal),

@@ -104,7 +104,13 @@ import {
 import { metadataProperties } from "./metadata.ts";
 import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
-import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
+import {
+  formatAddressLink,
+  formatRootPath,
+  formatWrittenPath,
+  readWrittenPath,
+  resolveDeclaredPath,
+} from "./relativeReference.ts";
 import {
   collectNoteMedia,
   createMediaList,
@@ -280,10 +286,10 @@ export interface DocumentPort {
   readonly rows?: { columns: readonly TableColumn[]; rows: readonly TableRow[]; places?: readonly number[] };
 }
 
-/** The Table a run's Button rows come from, by its address: the document
- * the click was made in, when that is a Table. */
+/** The Table a run's Button rows come from, as a Flow would declare it: the
+ * document the click was made in, when that is a Table. */
 export function rowsTableOf(document: DocumentPort | undefined): string | undefined {
-  return document?.rows ? formatDeclaredPath(parseRootedPath(document.path)) : undefined;
+  return document?.rows ? formatAddressLink(parseRootedPath(document.path)) : undefined;
 }
 
 export type PortValue =
@@ -538,19 +544,6 @@ export type NodeExecutor = (
   wired?: ReadonlySet<string>,
 ) => Promise<Record<string, PortValue>>;
 
-// An address's file name, without the `space:` or `lib:` its root is written
-// with: `space:notes.md` is a note named "notes". Only for a path the host
-// gave: one a Flow stores is link-encoded, and is named by what it resolves to.
-function fileNameOf(address: string): string {
-  let within = address;
-  try {
-    within = parseRootedPath(address).path;
-  } catch {
-    // Named as stored: the read that follows is what refuses a bad path.
-  }
-  return basenameOf(within);
-}
-
 function configString(node: FlowNodeInstance, key: string): string {
   const value = node.config[key];
   return typeof value === "string" ? value : "";
@@ -558,9 +551,9 @@ function configString(node: FlowNodeInstance, key: string): string {
 
 /** The path a path-taking node works on: what is wired into its path pin,
  * else the one its config holds from a drag. A wire's text is read as a link
- * is, from the Flow's folder, and becomes an address, so the capability it
- * asks for names one file. A connected "" is no path, not a fall back to the
- * config's, as a connected widget input's "" is no value. */
+ * is, from the Flow's folder, into an address naming one file, spelled to be
+ * read once more by the host and the grant. A connected "" is no path, not a
+ * fall back to the config's, as a connected widget input's "" is no value. */
 function nodePath(
   node: FlowNodeInstance,
   inputs: Record<string, PortValue>,
@@ -575,7 +568,7 @@ function nodePath(
   const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root) && !spec.library)
     throw new Error(`"${text}" is in a library, which this node can't reach`);
-  return { path: formatDeclaredPath(rooted), wired: true };
+  return { path: formatAddressLink(rooted), wired: true };
 }
 
 // What a node hands on names its entry from the root, so the path means one
@@ -584,6 +577,17 @@ function nodePath(
  * `lib:<id>/…` in a library. */
 export function rootPathOf(flowPath: string, declared: string): string {
   return formatRootPath(resolveDeclaredPath(dirnameOf(flowPath), declared));
+}
+
+const fileIn = (folder: RootedPath, name: string): RootedPath => ({
+  root: folder.root,
+  path: folder.path ? `${folder.path}/${name}` : name,
+});
+
+// The file a generation saved in the folder its node names. The host answers
+// with that folder as the node spells it, then the file's name as it is.
+function resultFile(context: NodeExecutionContext, folder: string, path: string): RootedPath {
+  return fileIn(resolveDeclaredPath(dirnameOf(context.flowPath), folder), basenameOf(path));
 }
 
 function outputPath(context: NodeExecutionContext, declared: string): PortValue {
@@ -896,12 +900,13 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
     prefixTyped: typedPrefix(node, inputs),
   };
   const outputs = (result: GenerateImageResponse): Record<string, PortValue> => {
-    const path = outputPath(context, result.path);
-    const from = [addressOf(context, result.path), ...broughtFrom(inputs)];
+    const file = resultFile(context, folder, result.path);
+    const path = formatRootPath(file);
+    const from = [formatDeclaredPath(file), ...broughtFrom(inputs)];
     return {
       image: { type: "image", ...inlineMedia(result.image.mediaType, result.image.data, { from }) },
-      path,
-      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      path: { type: "text", value: path },
+      file_name: { type: "text", value: stripExtension(basenameOf(file.path)) },
       details: detailsOf({
         model: result.model,
         take: result.take,
@@ -911,7 +916,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
         reused: result.reused,
         cost: result.cost?.amount ?? null,
         cost_unit: result.cost?.unit ?? null,
-        path: path.type === "text" ? path.value : null,
+        path,
       }),
       folder: folderOutput(context, folder),
     };
@@ -1045,10 +1050,11 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   };
   if (Object.keys(modelSettings).length) request.modelSettings = modelSettings;
   const outputs = (result: GenerateVideoResponse): Record<string, PortValue> => {
-    const path = outputPath(context, result.path);
+    const file = resultFile(context, folder, result.path);
+    const path = formatRootPath(file);
     return {
-      path,
-      file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      path: { type: "text", value: path },
+      file_name: { type: "text", value: stripExtension(basenameOf(file.path)) },
       details: detailsOf({
         model: result.model,
         take: result.take,
@@ -1058,7 +1064,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
         reused: result.reused,
         cost: result.quote?.amount ?? null,
         cost_unit: result.quote?.unit ?? null,
-        path: path.type === "text" ? path.value : null,
+        path,
       }),
       folder: folderOutput(context, folder),
     };
@@ -1700,9 +1706,10 @@ async function ensureCanvasLayers(
 ): Promise<void> {
   const read = (await context.access.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
   const layers = canvasReadsForRun(read, replaced);
-  const layerOf = addressOf(context, canvasPath);
+  const layerOf = formatAddressLink(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
   for (const scope of new Set(layers.map((layer) => layer.scope))) {
-    if (!(await context.ensureCapability({ type: "readLayers", path: scope, layerOf }))) {
+    const path = formatAddressLink(parseRootedPath(scope));
+    if (!(await context.ensureCapability({ type: "readLayers", path, layerOf }))) {
       const names = layers.filter((layer) => layer.scope === scope).map((layer) => `"${layer.name}"`);
       throw new Error(`Permission denied to draw the layers ${names.join(", ")} of "${canvasPath}" from "${scope}"`);
     }
@@ -1867,7 +1874,7 @@ async function wiredContext(
   if (!text) throw new Error(`${node.type} node has a context wired that carries no path`);
   const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root)) throw new Error(`"${text}" is in a library, which has no context to send`);
-  const address = formatDeclaredPath(rooted);
+  const address = formatAddressLink(rooted);
   if (context.ensureContext) {
     if (!(await context.ensureContext(address))) {
       throw new Error(`Permission denied to send the context of "${formatRootPath(rooted)}"`);
@@ -1875,7 +1882,7 @@ async function wiredContext(
     return address;
   }
   const scope = { root: "space" as const, path: scopeOf(await context.scopes(""), rooted.path) };
-  const granted = await context.ensureCapability({ type: "sendContext", path: formatDeclaredPath(scope) });
+  const granted = await context.ensureCapability({ type: "sendContext", path: formatAddressLink(scope) });
   if (!granted) throw new Error(`Permission denied to send files from "${formatRootPath(scope, true)}"`);
   return address;
 }
@@ -2144,7 +2151,7 @@ const writeFolderNote: NodeExecutor = async (node, inputs, context) => {
   if (!granted) throw new Error(`Permission denied to write in "${folderPath}"`);
   const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
   const name = `${stem}.md`;
-  const notePath = formatDeclaredPath({ root: folder.root, path: folder.path ? `${folder.path}/${name}` : name });
+  const notePath = formatAddressLink(fileIn(folder, name));
   await context.access.write("flow", context.flowPath, notePath, text);
   return { path: outputPath(context, notePath) };
 };
@@ -2169,23 +2176,22 @@ const saveImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
   const name = savedImageName(typed, settings.type);
   if (!name) throw new Error(`"${typed}" can't name an image`);
   const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
-  const target = { root: folder.root, path: folder.path ? `${folder.path}/${name}` : name };
-  const targetPath = formatDeclaredPath(target);
+  const target = fileIn(folder, name);
   if (settings.ifNameTaken === "overwrite") {
-    const key = entryNameKey(targetPath);
+    const key = entryNameKey(formatDeclaredPath(target));
     if (madeFrom(image).some((path) => entryNameKey(path) === key)) {
       throw new Error(`Can't overwrite "${formatRootPath(target)}": the picture was made from it`);
     }
   }
   const granted = await context.ensureCapability(writeCapability(context, folderPath, wired));
   if (!granted) throw new Error(`Permission denied to write in "${folderPath}"`);
-  const request = { ...settings, targetPath, image: mediaGraph(image) };
+  const request = { ...settings, targetPath: formatAddressLink(target), image: mediaGraph(image) };
   const { path, kept } = await context.access.saveImage("flow", context.flowPath, request);
   const saved = parseRootedPath(path);
   const shown = basenameOf(saved.path);
   context.report?.(node.id, [kept ? `Kept ${shown}, which was already there.` : `Saved as ${shown}.`]);
   if (!kept) context.wrote?.(path);
-  return { path: outputPath(context, formatDeclaredPath(saved)) };
+  return { path: { type: "text", value: formatRootPath(saved) } };
 };
 
 const addToNote: NodeExecutor = async (node, inputs, context) => {
@@ -2306,7 +2312,7 @@ const writeTable: NodeExecutor = async (node, inputs, context) => {
   if (!granted) throw new Error(`Permission denied to write in "${folderPath}"`);
   const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
   const name = `${stem}${TABLE_EXTENSION}`;
-  const tablePath = formatDeclaredPath({ root: folder.root, path: folder.path ? `${folder.path}/${name}` : name });
+  const tablePath = formatAddressLink(fileIn(folder, name));
   const { path } = await context.access.writeTable("flow", context.flowPath, tablePath, shape, rows);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
@@ -2513,9 +2519,10 @@ const currentDocument: NodeExecutor = async (node, _inputs, context) => {
     throw new Error("Permission denied to read the open document");
   }
   const { content, selection } = document.read();
+  const file = parseRootedPath(document.path);
   return {
-    ...noteOutputs(stripExtension(fileNameOf(document.path)), content),
-    path: { type: "text", value: formatRootPath(parseRootedPath(document.path)) },
+    ...noteOutputs(stripExtension(basenameOf(file.path)), content),
+    path: { type: "text", value: formatRootPath(file) },
     selection: { type: "text", value: selection },
     has_selection: { type: "boolean", value: selection !== "" },
   };
@@ -2591,12 +2598,13 @@ const button: NodeExecutor = async (node, _inputs, context, wired) => {
   const table = rowsTableOf(document);
   if (ticked && table && reads("selected_rows")) {
     const value = documentValues(context.flowPath, table);
+    const address = addressOf(context, table);
     const handed = ticked.rows.map((row) =>
       Object.fromEntries(ticked.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
     );
     handed.forEach((row, index) => {
       const place = ticked.places?.[index];
-      if (place !== undefined && place >= 0) placeRow(row, table, place, ticked.rows[index]?.id);
+      if (place !== undefined && place >= 0) placeRow(row, address, place, ticked.rows[index]?.id);
     });
     outputs.selected_rows = { type: "object", value: handed };
   }

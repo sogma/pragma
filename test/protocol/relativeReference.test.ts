@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatAddressLink,
   formatWrittenPath,
   isDeclaredAddress,
   isHiddenPath,
@@ -140,6 +141,25 @@ describe("resolveDeclaredPath", () => {
     expect(read("lib:footage/shots", "../stills/a.png")).toBe("lib:footage/stills/a.png");
     expect(() => resolveDeclaredPath("lib:footage", "space:notes.md")).toThrow(/library document/);
     expect(() => resolveDeclaredPath("lib:footage", "lib:other/a.png")).toThrow(/library document/);
+  });
+});
+
+describe("formatAddressLink", () => {
+  const again = (address: string) =>
+    formatDeclaredPath(resolveDeclaredPath("tools", formatAddressLink(parseRootedPath(address))));
+
+  it("names the same entry once it is read as a declared path", () => {
+    for (const name of ["take #3.png", "50%25 off.png", "%%41.md", "%E9#.md", "what?.md", "50% off.png", "end "]) {
+      expect(again(`space:out #1/${name}`), name).toBe(`space:out #1/${name}`);
+      expect(again(`lib:stills/${name}`), name).toBe(`lib:stills/${name}`);
+    }
+    expect(again("space:")).toBe("space:");
+  });
+
+  it("leaves a name reading wouldn't change as it is", () => {
+    for (const address of ["space:art/rain one.png", "space:été (2)/100% wool.md", "lib:stills/a&b.png"]) {
+      expect(formatAddressLink(parseRootedPath(address))).toBe(address);
+    }
   });
 });
 

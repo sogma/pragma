@@ -946,6 +946,17 @@ describe("flowRun permissions", () => {
     );
   });
 
+  it("marks the node whose refused file has a # in its name", async () => {
+    const load = { id: "load", type: "loadNote", position: { x: 0, y: 0 }, config: { notePath: "Shot%20%233.md" } };
+    const { flowRun, deps } = setUp({ nodes: [load], edges: [] });
+    deps.ensureCapabilities.mockResolvedValueOnce({ allowed: false, asked: ["readFile:space:flows/Shot #3.md"] });
+    await flowRun.run();
+    const [outcome] = deps.cards.showRunResult.mock.calls.at(-1) ?? [];
+    expect((outcome as { errors: Map<string, string> }).errors).toEqual(
+      new Map([["load", "Permission denied, so nothing ran."]]),
+    );
+  });
+
   it("sends no prompt when an explicit Antigravity model lacks permission", async () => {
     const graph = promptToText("a kite");
     graph.nodes[1].config.model = agentModelRef("antigravity", "flash");

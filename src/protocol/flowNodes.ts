@@ -27,7 +27,7 @@ import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { MEDIA_KIND_KEY, MEDIA_PORT, type MediaKinds, mediaKindOf } from "./mediaPins.ts";
-import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
+import { formatAddressLink, isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import { MEDIA_FORMAT, RESOLVE_REFERENCES_NODE_TYPE, referenceKind, referenceSource } from "./resolveReferencesNode.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import { IF_NAME_TAKEN, SAVE_IMAGE_NODE_TYPE, saveImageSettings } from "./savedMedia.ts";
@@ -2454,6 +2454,13 @@ export function resolveFlowCapability(
 ): FlowCapabilityDeclaration {
   if (!("path" in capability)) return capability;
   return { ...capability, path: formatDeclaredPath(resolveDeclaredPath(dirnameOf(flowPath), capability.path)) };
+}
+
+/** A resolved capability as a run asks for it: whoever is asked resolves
+ * its path again, as the paths a Flow stores are. */
+export function capabilityToAsk(resolved: FlowCapabilityDeclaration): FlowCapabilityDeclaration {
+  if (!("path" in resolved)) return resolved;
+  return { ...resolved, path: formatAddressLink(parseRootedPath(resolved.path)) };
 }
 
 /** The nodes a run leaves out (docs/protocol.md, Execution): each disabled
