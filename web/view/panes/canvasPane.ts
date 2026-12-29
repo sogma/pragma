@@ -95,9 +95,12 @@ import {
 } from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
 import { entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
+import { isBuiltInLook } from "../../../src/protocol/looks.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { newLook, SOLID_COLOR } from "../../../src/protocol/newLook.ts";
-import { basenameOf, dirnameOf, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
+import { isPragmaLut } from "../../../src/protocol/presets.ts";
+import { resolveFileReference } from "../../../src/protocol/relativeReference.ts";
+import { basenameOf, dirnameOf, isLibraryPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
 import {
   DEFAULT_FONT_WEIGHTS,
@@ -137,10 +140,11 @@ import {
   fetchCanvasLayerPicture,
   fetchCanvasTextOutlines,
   fetchFile,
-  fetchFileRaw,
+  fetchLutRaw,
   getBacklinks,
   postCanvasImport,
   postCanvasMerge,
+  postCopyLut,
   postUploadFile,
   rawFileUrl,
   stillFileUrl,
@@ -784,6 +788,7 @@ export interface CanvasPaneDeps {
   fetchPicture(path: string, revision?: string, settings?: CanvasExportSettings, layer?: LayerPath): Promise<Blob>;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
   readLut(path: string): Promise<LutRead>;
+  copyLut: typeof postCopyLut;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
   download(name: string, picture: Blob): void;
   /** The size the last canvas was given, which a blank one opens at. */
@@ -1096,6 +1101,7 @@ export function canvasPane(
         fetchTextOutlines: fetchCanvasTextOutlines,
         fetchPicture,
         readLut,
+        copyLut: postCopyLut,
         upload: postUploadFile,
         download: downloadFile,
         lastSize: lastCanvasSize,
@@ -1122,7 +1128,7 @@ export function canvasPane(
 }
 
 async function readLut(path: string): Promise<LutRead> {
-  const response = await fetchFileRaw(path);
+  const response = await fetchLutRaw(path);
   if (!response.ok) return { problem: "Pragma couldn't read it." };
   return readLutFile(await response.text());
 }
@@ -8257,9 +8263,16 @@ export function createCanvasPane(
     return stageCopy([copy], width, height);
   }
 
-  // Where a LUT's file lands now; none for one of Pragma's looks, or none.
+  // Where a LUT's file lands now; none for a look by name, or none. One Pragma
+  // ships is only ever previewed, by its address, until the space has a copy.
   function lutFileOf(look: Pick<CanvasLutLayer, "lut">): CanvasLayerLut | undefined {
-    return luts[look.lut];
+    return isPragmaLut(look.lut) ? { path: look.lut, version: "" } : luts[look.lut];
+  }
+
+  // A LUT file's path out of the escapes a canvas writes it with, there or
+  // not; none for a look by name, or none.
+  function lutPathOf(look: Pick<CanvasLutLayer, "lut">): string | undefined {
+    return isLutFile(look.lut) ? resolveFileReference(dirnameOf(path ?? ""), look.lut) : undefined;
   }
 
   function isLutMissing(look: Pick<CanvasLutLayer, "lut">): boolean {
@@ -8477,11 +8490,14 @@ export function createCanvasPane(
 
   // How the canvas writes the path to the LUT file at `target`, and where
   // that lands; undefined once another canvas has opened meanwhile, whose
-  // folder the path doesn't start from.
-  async function linkLut(target: string): Promise<string | undefined> {
+  // folder the path doesn't start from. One Pragma ships is linked by the
+  // space's copy of it, which no canvas in a library can name.
+  async function linkLut(address: string): Promise<string | undefined> {
     const opened = path;
     if (!opened) return undefined;
-    const src = writePathFrom(dirnameOf(opened), parseRootedPath(target));
+    const target = isPragmaLut(address) && !isLibraryPath(opened) ? await copyLut(address) : address;
+    if (target === undefined || opened !== path) return undefined;
+    const src = isPragmaLut(target) ? undefined : writePathFrom(dirnameOf(opened), parseRootedPath(target));
     if (src === undefined) {
       group.announce("A canvas in a library can only link LUTs in that library.");
       return undefined;
@@ -8494,6 +8510,17 @@ export function createCanvasPane(
     }
     luts = { ...luts, [src]: found };
     return src;
+  }
+
+  async function copyLut(address: string): Promise<string | undefined> {
+    try {
+      const { path: copy, made } = await deps.copyLut(address);
+      if (made) group.announce(`Copied ${basenameOf(copy)} to ${dirnameOf(copy)}`);
+      return copy;
+    } catch (error) {
+      group.announce(error instanceof Error ? error.message : "Couldn't copy that LUT.");
+      return undefined;
+    }
   }
 
   // Where each LUT file the space lists lands, so pointing at its row in the
@@ -8517,7 +8544,8 @@ export function createCanvasPane(
   }
 
   // The look a Looks row names, as the layer writes it: one of Pragma's by
-  // name, a file by its path from the canvas's folder.
+  // name, a file by its path from the canvas's folder. A file Pragma ships
+  // goes by its address, only to be previewed.
   function writtenLook(row: PresetRow): string | undefined {
     if (row.pragma) return row.path;
     return path ? writePathFrom(dirnameOf(path), parseRootedPath(row.path)) : undefined;
@@ -8528,6 +8556,7 @@ export function createCanvasPane(
     const edits = lookEdits(() => target, "lut");
     const { element } = createLutPicker(deps.contextMenu, {
       lut: look.lut,
+      file: lutPathOf(look),
       get missing() {
         return isLutMissing(look);
       },
@@ -8536,7 +8565,7 @@ export function createCanvasPane(
       preview: (lut) => edits.preview({ lut }),
       cancel: () => drawStage(),
       pick(row) {
-        if (!row || row.pragma) return edits.change({ lut: row?.path ?? "" });
+        if (!row || isBuiltInLook(row.path)) return edits.change({ lut: row?.path ?? "" });
         const asked = layerAtPath(layers, target.at);
         void linkLut(row.path).then((lut) => {
           if (lut !== undefined && asked) edits.later(asked, { lut });
@@ -8549,12 +8578,13 @@ export function createCanvasPane(
 
   function lutSettings(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement[] {
     const picker = lutField(target, look);
+    const file = lutPathOf(look) ?? look.lut;
     if (isLutMissing(look)) {
-      return [picker, el("div", "inline-warning", `${look.lut} isn't in the space. The canvas draws without it.`)];
+      return [picker, el("div", "inline-warning", `${file} isn't in the space. The canvas draws without it.`)];
     }
     const read = cubeOf(look);
     if (typeof read === "object" && "problem" in read) {
-      return [picker, el("div", "inline-warning", `${basenameOf(look.lut)} can't be drawn. ${read.problem}`)];
+      return [picker, el("div", "inline-warning", `${basenameOf(file)} can't be drawn. ${read.problem}`)];
     }
     return [picker];
   }

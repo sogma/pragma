@@ -25,6 +25,7 @@ import { readTemplates, type TemplateSource } from "../protocol/templates.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { readLibraries, readLibrariesFile } from "./libraries.ts";
+import { markCopies } from "./pragmaLuts.ts";
 import { namedEntryPath, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 import { readSizeTree } from "./sizePresets.ts";
 import { changeEntryListFile } from "./spaceFiles.ts";
@@ -45,7 +46,7 @@ const PRESETS_FILE: EntryListFileKind = {
 
 /** The space's `_presets.json`, or why it lists nothing when it exists but
  * doesn't read. Missing lists nothing. */
-function readPresetsFile(spaceRoot: string): { file: Record<string, unknown> | undefined; problem?: string } {
+export function readPresetsFile(spaceRoot: string): { file: Record<string, unknown> | undefined; problem?: string } {
   return readEntryListFile(spaceRoot, PRESETS_FILE);
 }
 
@@ -123,9 +124,11 @@ export async function presetFolderView(spaceRoot: string, preset: PresetFolder):
   );
   const tree = rootedTree(nodes, resolved.rooted.root);
   view.path = formatRootedPath(resolved.rooted);
+  const onDisk = (at: string) => contentFiles.path(resolved.rootDir, parseRootedPath(at).path);
   if (preset.kind === "templates") view.templates = readTemplates(tree);
-  else if (preset.kind === "luts") view.luts = readLuts(tree);
-  else view.sizes = await readSizeTree(tree, (at) => contentFiles.path(resolved.rootDir, parseRootedPath(at).path));
+  // A copy is only ever made in the space, so a library's LUTs are its own.
+  else if (preset.kind === "luts") view.luts = inLibrary ? readLuts(tree) : await markCopies(readLuts(tree), onDisk);
+  else view.sizes = await readSizeTree(tree, onDisk);
   return view;
 }
 

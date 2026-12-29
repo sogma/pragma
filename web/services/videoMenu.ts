@@ -33,12 +33,12 @@ import type { CommandContext } from "./commands.ts";
 import { contextView } from "./contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
 import {
+  lutSources,
   managePresetsItem,
-  PRAGMA_LOOK_ROWS,
   type PresetRow,
   presetMenuItems,
   presetSearch,
-  presetSources,
+  withCopies,
 } from "./presetMenu.ts";
 import { audioChannels, type Setting } from "./settings.ts";
 
@@ -184,18 +184,17 @@ function guideTiles(guides: GuidesChoice): MenuTileSection[] {
  * where None forgets it. A vector image has no pixels to grade, so its menu
  * leaves the row out, as does a viewer with no badge. */
 export function lutsMenuItem(views: (context: string) => ContextView = contextView): MenuItem {
-  const sources = () => presetSources("luts", PRAGMA_LOOK_ROWS);
   const look = (arg: unknown) => views(menuContext(arg)).look;
   return {
     label: "Looks",
     group: "guides",
     glyph: "var(--icon-sliders)",
     when: (_, arg) => showsLooks(arg),
-    search: (_, arg) => presetSearch(sources(), "Search looks", lookLeaf(look(arg))),
+    search: (_, arg) => presetSearch(lutSources(), "Search looks", lookLeaf(look(arg))),
     submenu: (_, arg) => [
       noLook(look(arg)),
       ...missingLook(look(arg)),
-      ...presetMenuItems(sources(), lookLeaf(look(arg))),
+      ...presetMenuItems(lutSources(), lookLeaf(look(arg))),
       managePresetsItem("luts"),
     ],
   };
@@ -203,11 +202,11 @@ export function lutsMenuItem(views: (context: string) => ContextView = contextVi
 
 function lookLeaf(lut: LookChoice): (row: PresetRow) => MenuItem {
   const kept = () => lut.kept?.() ?? lut.get();
-  const isOn = (name: string) => kept().on && kept().lut === name;
+  const isOn = (row: PresetRow) => kept().on && withCopies(row).some(({ path }) => kept().lut === path);
   return (row) => ({
     label: row.label,
-    checked: () => isOn(row.path),
-    run: () => lut.set({ lut: row.path, on: !isOn(row.path) }),
+    checked: () => isOn(row),
+    run: () => lut.set({ lut: row.path, on: !isOn(row) }),
     preview: { show: () => lut.tryLook(row.path), end: () => lut.endTry() },
     ...(row.pragma ? {} : { tooltip: row.path }),
   });

@@ -1,20 +1,35 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustmentLayerLook } from "../../../src/protocol/canvasFile.ts";
 import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { adjustMedia, throughLutFile } from "../../../src/protocol/mediaSteps.ts";
 import { fileMedia, type Media } from "../../../src/protocol/mediaValue.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { ApiError } from "../../../web/core/apiClient.ts";
+import { ApiError, postCopyLut } from "../../../web/core/apiClient.ts";
 import { setPresets } from "../../../web/core/presets.ts";
 import type { MenuItem } from "../../../web/services/menus.ts";
 import { drop } from "../support/drag.ts";
 import { askedOf, failOn, readsOf, shownOn } from "../support/livePictures.ts";
 import { node, setup } from "../support/nodeCards.ts";
+import {
+  COPY,
+  copyHeld,
+  isChecked,
+  PRAGMA_LUT_FILES,
+  PRINT,
+  pragmaLutsListed,
+  printRow,
+} from "../support/pragmaLuts.ts";
 
 vi.mock("../../../web/flow/livePictures.ts", async () =>
   (await import("../support/livePictures.ts")).fakeLivePictures(),
 );
+
+vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchPragmaLuts: async () => PRAGMA_LUT_FILES,
+  postCopyLut: vi.fn(),
+}));
 
 const PHOTO = fileMedia("space:photo.jpg", "a".repeat(64), "image/jpeg", { width: 40, height: 30 });
 const OTHER = fileMedia("space:other.jpg", "b".repeat(64), "image/jpeg", { width: 40, height: 30 });
@@ -369,6 +384,67 @@ describe("the LUT node's card", () => {
       expect(named(el)).toBe(name);
     },
   );
+
+  describe("a LUT file Pragma ships", () => {
+    const WRITTEN = "presets/luts/Photo/Print%20%28warm%29.cube";
+    beforeEach(() => void vi.mocked(postCopyLut).mockReset().mockResolvedValue({ path: COPY, made: true }));
+
+    // The menu open over the card, and the file's row in it.
+    async function offered(config: Record<string, unknown> = {}) {
+      await pragmaLutsListed();
+      const made = lutChain(config);
+      made.results(PHOTO);
+      picker(made.el).click();
+      const pickRow = (row: MenuItem | undefined) => void row?.run?.({} as never, undefined);
+      return { ...made, print: printRow(made.rows()), pickRow };
+    }
+
+    it("is drawn from Pragma's own while it is pointed at, and a pick links the space's copy of it", async () => {
+      const { el, lut, shows, reads, deps, rows, print, pickRow } = await offered();
+      print.preview?.show();
+      expect(reads(el)).toEqual(["space:photo.jpg", PRINT]);
+      print.preview?.end();
+      expect([shows(el), lut.config]).toEqual([PHOTO.id, {}]);
+      expect(postCopyLut).not.toHaveBeenCalled();
+
+      pickRow(print);
+      expect(lut.config).toEqual({});
+      await vi.waitFor(() => expect(lut.config).toEqual({ lutPath: WRITTEN }));
+      expect(vi.mocked(postCopyLut).mock.calls).toEqual([[PRINT]]);
+      expect(vi.mocked(deps.ensureCapability).mock.calls).toEqual([[{ type: "readFile", path: WRITTEN }, true]]);
+      expect(deps.persistGraph).toHaveBeenCalledOnce();
+      expect(named(el)).toBe("Print (warm)");
+
+      setPresets(copyHeld());
+      picker(el).click();
+      expect(rows().map((row) => row.label)).not.toContain("This space");
+      expect(isChecked(printRow(rows()))).toBe(true);
+    });
+
+    it("gives way to what is picked while its copy is made", async () => {
+      const { lut, rows, deps, print, pickRow } = await offered();
+      let land = (_: { path: string; made: boolean }) => {};
+      vi.mocked(postCopyLut).mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+      pickRow(print);
+      pickRow(rows().find((row) => row.label === "Panchromatic"));
+      const chosen = { ...lut.config };
+      expect(Object.keys(chosen)).toEqual(["adjust"]);
+      land({ path: COPY, made: true });
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(lut.config).toEqual(chosen);
+      expect(deps.persistGraph).toHaveBeenCalledOnce();
+    });
+
+    it("changes nothing when it can't be copied, which the card says", async () => {
+      const { el, lut, deps, print, pickRow } = await offered({ lutPath: "looks/teal.cube" });
+      const problem = '"looks/Photo" is in the way of the LUT\'s folder';
+      vi.mocked(postCopyLut).mockRejectedValueOnce(new ApiError(problem, 409));
+      pickRow(print);
+      await vi.waitFor(() => expect(chip(el).textContent).toBe(problem));
+      expect(lut.config).toEqual({ lutPath: "looks/teal.cube" });
+      expect(deps.persistGraph).not.toHaveBeenCalled();
+    });
+  });
 
   it("draws a file that changed on disk as the run read it, and not one the node no longer names", () => {
     const { el, lut, shows, results } = lutChain({ lutPath: "looks/teal.cube" });

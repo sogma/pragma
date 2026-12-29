@@ -128,6 +128,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async () => ({ problem: "none" })),
+    copyLut: vi.fn<CanvasPaneDeps["copyLut"]>(),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
     lastSize: { get: () => ({ width: 400, height: 300 }), set: vi.fn() },

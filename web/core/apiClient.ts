@@ -49,6 +49,8 @@ import type {
   ContextPicksRequestBody,
   ContextPicksResponse,
   ContextScopesResponse,
+  CopyLutRequestBody,
+  CopyLutResponse,
   CreateApiTokenRequestBody,
   CreateApiTokenResponse,
   CreateEntryRequestBody,
@@ -168,6 +170,7 @@ import type {
   NewSkillResponse,
   PassageResults,
   PixelFormatResponse,
+  PragmaLutsResponse,
   PragmaSizesResponse,
   PragmaTemplatesResponse,
   PropertyTypeRequestBody,
@@ -284,6 +287,7 @@ import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
 import type { MediaGraph } from "../../src/protocol/mediaValue.ts";
+import { isPragmaLut, type LutEntry } from "../../src/protocol/presets.ts";
 import type { ReferenceQuery } from "../../src/protocol/resolveReferencesNode.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
@@ -1069,6 +1073,23 @@ export async function fetchPragmaSizes(): Promise<SizeEntry[]> {
   return body.sizes;
 }
 
+/** The LUT files Pragma ships, which a LUT menu lists after the space's, each
+ * by its address. */
+export async function fetchPragmaLuts(): Promise<LutEntry[]> {
+  const body = await request<PragmaLutsResponse>("/api/luts", { fallback: "Failed to list LUTs" });
+  return body.luts;
+}
+
+/** The space's copy of a LUT Pragma ships, made unless the space already
+ * holds one. */
+export async function postCopyLut(lut: string): Promise<CopyLutResponse> {
+  return request<CopyLutResponse>("/api/space/copy-lut", {
+    method: "POST",
+    body: { lut } satisfies CopyLutRequestBody,
+    fallback: "Couldn't copy the LUT into the space",
+  });
+}
+
 /** Pragma's own templates, which New ▸ Template lists after the space's. */
 export async function fetchPragmaTemplates(): Promise<TemplateEntry[]> {
   const body = await request<PragmaTemplatesResponse>("/api/templates", { fallback: "Failed to list templates" });
@@ -1564,6 +1585,12 @@ export function rawFilePath(url: URL): string | undefined {
 // than this wrapper picking one for them.
 export async function fetchFileRaw(path: string): Promise<Response> {
   return spaceFetch(rawFileUrl(path));
+}
+
+/** A LUT file's bytes: one's by its rooted path, or one Pragma ships by its
+ * address. */
+export async function fetchLutRaw(path: string): Promise<Response> {
+  return isPragmaLut(path) ? spaceFetch(`/api/luts/raw?path=${encodeURIComponent(path)}`) : fetchFileRaw(path);
 }
 
 export async function headFileRaw(path: string): Promise<Response> {

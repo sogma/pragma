@@ -3,8 +3,7 @@
 // Template, Looks, a canvas's sizes and the Presets section offer.
 import type { PresetFolderView, SpacePresetsResponse } from "../../src/protocol/api.ts";
 import { type PresetFolder, type PresetKind, presetFolderAt, presetFolderOf } from "../../src/protocol/presets.ts";
-import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
-import { fetchPragmaSizes, postSpacePresetChange } from "./apiClient.ts";
+import { fetchPragmaLuts, fetchPragmaSizes, postSpacePresetChange } from "./apiClient.ts";
 
 let current: SpacePresetsResponse = { folders: [] };
 let folders: PresetFolder[] = [];
@@ -42,27 +41,32 @@ export function inTemplateFolders(path: string): boolean {
   return isPresetPath(path, "templates");
 }
 
-// Pragma's own sizes, asked for once: they ship with the app, so they never
-// change while it runs. Until they arrive, or if they can't, the space's are
-// offered alone.
-let pragmaSizeEntries: SizeEntry[] = [];
-let pragmaSizesAsked = false;
-
-/** Pragma's own size Tables, as far as they have arrived; whoever listens
- * for the presets hears when they do. */
-export function pragmaSizes(): readonly SizeEntry[] {
-  if (!pragmaSizesAsked) {
-    pragmaSizesAsked = true;
-    void fetchPragmaSizes().then(
-      (entries) => {
-        pragmaSizeEntries = entries;
+// Pragma's own presets of a kind, asked for once: they ship with the app, so
+// they never change while it runs. Until they arrive, or if they can't, the
+// space's are offered alone; whoever listens for the presets hears when they
+// do.
+function askedOnce<Entry>(ask: () => Promise<Entry[]>): () => readonly Entry[] {
+  let entries: readonly Entry[] | undefined;
+  return () => {
+    if (entries) return entries;
+    entries = [];
+    void ask().then(
+      (found) => {
+        entries = found;
         for (const listener of listeners) listener();
       },
       () => undefined,
     );
-  }
-  return pragmaSizeEntries;
+    return entries;
+  };
 }
+
+/** Pragma's own size Tables, as far as they have arrived. */
+export const pragmaSizes = askedOnce(() => fetchPragmaSizes());
+
+/** The LUT files Pragma ships, as far as they have arrived, each by its
+ * address. */
+export const pragmaLuts = askedOnce(() => fetchPragmaLuts());
 
 export function onPresetsChanged(listener: () => void): () => void {
   listeners.add(listener);

@@ -168,6 +168,7 @@ function setup(content = NOW) {
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async () => ({ problem: "none" })),
+    copyLut: vi.fn<CanvasPaneDeps["copyLut"]>(),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
     lastSize: { get: () => ({ width: 800, height: 600 }), set: vi.fn() },

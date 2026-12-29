@@ -1,6 +1,6 @@
 # Templates
 
-Starter content Pragma copies or offers: a whole space when it creates one, one of its own templates when New ▸ Template makes something from it, and its own canvas sizes. Not source, and not fixtures — everything here is shipped to users as-is.
+Starter content Pragma copies or offers: a whole space when it creates one, one of its own templates when New ▸ Template makes something from it, its own canvas sizes, and its own LUT files. Not source, and not fixtures — everything here is shipped to users as-is.
 
 ## `space/`
 
@@ -35,6 +35,12 @@ Pragma's own canvas sizes, which New Canvas and Canvas Size offer after a space'
 - **A `group` column is a select**, its options in the order the groups show.
 - **Never under `builtin/`**, where every file is offered as a template.
 
+## `luts/`
+
+Pragma's own LUT files, which every LUT menu lists after a space's own, by the same rule as the LUT folders a space's `_presets.json` lists (`docs/protocol.md`, LUTs): a `.cube` file is a LUT, and a folder that holds any is a group. A viewer shows its picture through the file here. A canvas or a Flow links a LUT by its path, so picking one there first copies it into the space's own LUT folder; the menus list that copy as the file here, not as one of the space's. A file added here is offered with no other change.
+
+- **A file stays as it shipped, its name and folder too.** A viewer keeps the look picked in it by the file's path here, so moving or renaming one turns that look off. A space's copy is told by its name and bytes, so changing either lists the copies already made as the space's own.
+
 ## Adding a template
 
-A new directory here is not picked up automatically — `scaffoldSpace.ts` names `space/`, `src/server/templateCopy.ts` names `builtin/`, and `src/server/sizePresets.ts` names `sizes/`; `scripts/pack-npm.mjs` lists each. It also needs an entry in `electron-builder.yml` if it lives outside the paths already listed there, or it will be missing from packaged desktop builds while working fine in development.
+A new directory here is not picked up automatically — `scaffoldSpace.ts` names `space/`, `src/server/templateCopy.ts` names `builtin/`, `src/server/sizePresets.ts` names `sizes/`, and `src/server/pragmaLuts.ts` names `luts/`; `scripts/pack-npm.mjs` lists each. It also needs an entry in `electron-builder.yml` if it lives outside the paths already listed there, or it will be missing from packaged desktop builds while working fine in development.

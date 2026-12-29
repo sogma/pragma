@@ -132,6 +132,9 @@ try {
   const templates = await fetch(`${base}/api/templates`);
   check(templates.ok, `GET /api/templates answered ${templates.status}.`);
   check((await templates.json()).templates.length > 0, "GET /api/templates listed none of Pragma's own templates.");
+  const luts = await fetch(`${base}/api/luts`);
+  check(luts.ok, `GET /api/luts answered ${luts.status}.`);
+  check((await luts.json()).luts.length > 0, "GET /api/luts listed none of Pragma's own LUTs.");
 
   // Large enough to be drawn on threads, whose code is a file of its own in the
   // package. Without that file the picture fails.

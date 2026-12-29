@@ -4,6 +4,7 @@ import {
   entryNameForTitle,
   entryNameKey,
   illegalEntryNameReason,
+  isCopyName,
   isNamed,
   sanitizeEntryName,
   spellingIn,
@@ -102,6 +103,17 @@ describe("naming a copy", () => {
     expect(copyName("Logo", "", new Set(["logo", "logo 2"]))).toBe("Logo 3");
     expect(copyName("Logo 2", "", new Set(["logo 2"]))).toBe("Logo 2 2");
     expect(copyName("inventory", ".table.html", new Set(["inventory.table.html"]))).toBe("inventory 2.table.html");
+  });
+
+  it("is told by the name it was made from, numbered or not", () => {
+    for (const name of ["Print (warm).cube", "print (WARM).cube", "Print (warm) 2.cube", "Print (warm) 14.cube"]) {
+      expect(isCopyName(name, "Print (warm).cube"), name).toBe(true);
+    }
+    for (const name of ["Print.cube", "Print (warm)2.cube", "Print (warm) two.cube", "Print (warm).png", "warm.cube"]) {
+      expect(isCopyName(name, "Print (warm).cube"), name).toBe(false);
+    }
+    expect(isCopyName("Film 65.cube", "Film 65.cube")).toBe(true);
+    expect(isCopyName("Film.cube", "Film 65.cube")).toBe(false);
   });
 });
 

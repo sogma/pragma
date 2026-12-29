@@ -7,7 +7,7 @@
 // paste is repaired, since nobody is there to ask; a typed title is not a
 // name, so one is derived and the title keeps every character.
 
-import { hasKnownKind } from "./types.ts";
+import { hasKnownKind, splitDocumentName } from "./types.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters in a filename are exactly what this matches
 const ILLEGAL_NAME_CHARS = /[<>:"|?*\u0000-\u001f]/;
@@ -110,6 +110,13 @@ export function copyName(stem: string, extension: string, taken: ReadonlySet<str
  * than only where the filesystem folds. */
 export function isNamed(name: string, defined: string): boolean {
   return entryNameKey(name) === entryNameKey(defined);
+}
+
+/** Whether `name` is `of`, as it is or with a copy's number after it. */
+export function isCopyName(name: string, of: string): boolean {
+  const [{ stem, extension }, original] = [splitDocumentName(name), splitDocumentName(of)];
+  if (!isNamed(extension, original.extension)) return false;
+  return isNamed(stem, original.stem) || isNamed(stem.replace(/ \d+$/, ""), original.stem);
 }
 
 /** Which of a folder's `names` is the entry the protocol calls `defined`:

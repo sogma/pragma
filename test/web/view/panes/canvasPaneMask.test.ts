@@ -133,6 +133,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async () => ({ problem: "none" })),
+    copyLut: vi.fn<CanvasPaneDeps["copyLut"]>(),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
     lastSize: { get: () => SIZE, set: vi.fn() },

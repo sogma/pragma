@@ -218,8 +218,16 @@ export interface LutSource {
   children?: readonly LutSource[];
 }
 
-export type LutEntry =
-  { kind: "lut"; name: string; path: string } | { kind: "group"; name: string; path: string; entries: LutEntry[] };
+/** One LUT file. The space's copy of one Pragma ships has that one's address
+ * as `copyOf`, which only a host can tell. */
+export interface LutFileEntry {
+  kind: "lut";
+  name: string;
+  path: string;
+  copyOf?: string;
+}
+
+export type LutEntry = LutFileEntry | { kind: "group"; name: string; path: string; entries: LutEntry[] };
 
 /** What a LUTs folder holds: each LUT, and each folder holding any as a
  * group of them. A folder holding none is left out. */
@@ -234,6 +242,21 @@ export function readLuts(listing: readonly LutSource[]): LutEntry[] {
     if (inner.length > 0) entries.push({ kind: "group", name: node.name, path: node.path, entries: inner });
   }
   return entries;
+}
+
+/** Every LUT `entries` hold, those in groups included. */
+export function lutsIn(entries: readonly LutEntry[]): LutFileEntry[] {
+  return entries.flatMap((entry) => (entry.kind === "group" ? lutsIn(entry.entries) : [entry]));
+}
+
+/** What the address of a LUT file Pragma ships starts with, before its path
+ * among them. No root answers to it, so no document may hold one: a canvas or
+ * a Flow links the copy its space is given. */
+export const PRAGMA_LUTS = "pragma:luts/";
+
+/** Whether `path` is the address of a LUT file Pragma ships. */
+export function isPragmaLut(path: string): boolean {
+  return path.startsWith(PRAGMA_LUTS);
 }
 
 /** The file as Pragma writes it: one line per folder, so listing or taking

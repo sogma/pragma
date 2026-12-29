@@ -2826,6 +2826,24 @@ export interface PragmaSizesResponse {
   sizes: SizeEntry[];
 }
 
+// GET /api/luts: the LUT files Pragma ships, which a LUT menu offers after the
+// space's, each path the address GET /api/luts/raw?path= answers its bytes at.
+export interface PragmaLutsResponse {
+  luts: LutEntry[];
+}
+
+// POST /api/space/copy-lut copies the LUT at that address into the space,
+// unless its LUT folders already hold a copy, and answers the copy's rooted
+// path, which a canvas or a Flow links. `made` says it is a new file.
+export interface CopyLutRequestBody {
+  lut: string;
+}
+
+export interface CopyLutResponse {
+  path: string;
+  made: boolean;
+}
+
 // POST /api/space/upload has no request-body shape to name: it carries the
 // file's raw bytes, with `dir` and `name` as query parameters. The one write
 // route that isn't a JSON envelope — base64 inside JSON would inflate every

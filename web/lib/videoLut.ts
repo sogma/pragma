@@ -5,12 +5,14 @@
 // underneath.
 import { isBuiltInLook, LOOKS, type LutName, lookLut } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
+import { isPragmaLut } from "../../src/protocol/presets.ts";
 import { basenameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { isLutFile } from "../../src/protocol/types.ts";
 
-/** The look a player shows its picture through: one of Pragma's LUTs by
- * name or a LUT file in a preset folder by its rooted path, none before the
- * first pick, kept while the look is off so it can come back. */
+/** The look a player shows its picture through: one Pragma draws by formula
+ * by its name, a LUT file it ships by its address, or one in a preset folder
+ * by its rooted path; none before the first pick, kept while the look is off
+ * so it can come back. */
 export interface Look {
   lut: string | null;
   on: boolean;
@@ -31,9 +33,11 @@ export interface LutChoice {
   missing?(): boolean;
 }
 
-/** Whether `lut` names a LUT file, by a rooted path. */
+/** Whether `lut` names a LUT file, by its rooted path or by the address of
+ * one Pragma ships. */
 function isFileLook(lut: string): boolean {
   if (!isLutFile(lut)) return false;
+  if (isPragmaLut(lut)) return true;
   try {
     return parseRootedPath(lut).path !== "";
   } catch {

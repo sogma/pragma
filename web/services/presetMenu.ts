@@ -4,17 +4,24 @@
 import type { PresetFolderView } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { LOOKS } from "../../src/protocol/looks.ts";
-import { type LutEntry, type PresetKind, presetFolderOf } from "../../src/protocol/presets.ts";
+import {
+  type LutEntry,
+  type LutFileEntry,
+  lutsIn,
+  type PresetKind,
+  presetFolderOf,
+} from "../../src/protocol/presets.ts";
 import { dirnameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { SizeEntry, SizeGroup, SizePreset } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import { type EntryIcon, fileTypeClass, stripExtension } from "../core/paths.ts";
-import { presetFoldersOf } from "../core/presets.ts";
+import { pragmaLuts, presetFoldersOf } from "../core/presets.ts";
 import type { MenuItem, MenuSearch } from "./menus.ts";
 
 /** One pickable preset, or a folder of them. */
 export interface PresetRow {
-  /** A rooted path, or for one of Pragma's own its path among them. */
+  /** A rooted path, or for one of Pragma's own its path among them; for a
+   * look a LUT menu lists, its name or a LUT file's address. */
   path: string;
   label: string;
   icon: EntryIcon;
@@ -22,7 +29,14 @@ export interface PresetRow {
   /** A size Table's sizes, by group. */
   groups?: SizeGroup[];
   pragma?: true;
+  /** The space's copies of this LUT file Pragma ships, which get no row of
+   * their own. */
+  copies?: PresetRow[];
 }
+
+/** A row and the copies it stands for: with any of them in use, it is the one
+ * checked. */
+export const withCopies = (row: PresetRow): readonly PresetRow[] => [row, ...(row.copies ?? [])];
 
 /** Where presets come from: the space, a library, or Pragma. */
 export interface PresetSource {
@@ -60,8 +74,8 @@ const pragmaRow = (row: PresetRow): PresetRow => ({
   ...(row.rows ? { rows: row.rows.map(pragmaRow) } : {}),
 });
 
-/** Pragma's own looks as preset rows, each path the look's name. */
-export const PRAGMA_LOOK_ROWS: readonly PresetRow[] = LOOKS.map(({ lut, label }) => ({
+// The looks Pragma draws by formula, each path the look's name.
+const LOOK_ROWS: readonly PresetRow[] = LOOKS.map(({ lut, label }) => ({
   path: lut,
   label,
   icon: { glyph: "lut" },
@@ -84,11 +98,44 @@ function folderLabel(view: PresetFolderView): string {
   return folder?.path || view.library?.label || view.path;
 }
 
-/** The sources of `kind` the space lists, roots in the order the file first
- * names them, and Pragma's own last when given. */
-export function presetSources(kind: PresetKind, pragma: readonly PresetRow[] = []): PresetSource[] {
+// `entries` less every LUT `drop` picks, and any folder left with none.
+function lutsWithout(entries: readonly LutEntry[], drop: (lut: LutFileEntry) => boolean): LutEntry[] {
+  return entries.flatMap((entry): LutEntry[] => {
+    if (entry.kind === "lut") return drop(entry) ? [] : [entry];
+    const inner = lutsWithout(entry.entries, drop);
+    return inner.length > 0 ? [{ ...entry, entries: inner }] : [];
+  });
+}
+
+/** What every LUT menu lists: the space's LUTs, then Pragma's own, the files
+ * it ships before the looks it draws by formula. The space's copy of one it
+ * ships shows as Pragma's row, never beside it as one of the space's. */
+export function lutSources(): PresetSource[] {
+  const shipped = new Set(lutsIn(pragmaLuts()).map((lut) => lut.path));
+  const isCopy = (lut: LutFileEntry) => lut.copyOf !== undefined && shipped.has(lut.copyOf);
+  const views = presetFoldersOf("luts");
+  const copies = views.flatMap((view) => lutsIn(view.luts ?? [])).filter(isCopy);
+  const own = views.flatMap((view) => {
+    const luts = lutsWithout(view.luts ?? [], isCopy);
+    return view.luts?.length && luts.length === 0 ? [] : [{ ...view, luts }];
+  });
+  const standing = (row: PresetRow): PresetRow =>
+    row.rows
+      ? { ...row, rows: row.rows.map(standing) }
+      : { ...row, copies: copies.filter((lut) => lut.copyOf === row.path).map(lutRow) };
+  const files = pragmaLuts().map((entry) => standing(pragmaRow(lutRow(entry))));
+  return presetSources("luts", [...files, ...LOOK_ROWS], own);
+}
+
+/** The sources of `kind` the space lists, or of the `views` given, roots in
+ * the order the file first names them, and Pragma's own last when given. */
+export function presetSources(
+  kind: PresetKind,
+  pragma: readonly PresetRow[] = [],
+  views: readonly PresetFolderView[] = presetFoldersOf(kind),
+): PresetSource[] {
   const sources: PresetSource[] = [];
-  for (const view of presetFoldersOf(kind)) {
+  for (const view of views) {
     const key = view.library ? `lib:${view.library.id}` : "space";
     let source = sources.find((held) => held.key === key);
     if (!source) {
@@ -170,9 +217,10 @@ export function presetMenuItems(sources: readonly PresetSource[], leaf: (row: Pr
 }
 
 // Where a preset sits, said after its name in a search's matches: its
-// source, then the folder holding it.
-function whereLabel(source: PresetSource, path: string): string {
-  if (source.key === PRAGMA_SOURCE) return source.label;
+// source, then the folder holding it, which one of Pragma's own has only
+// from the rows it is under.
+function whereLabel(source: PresetSource, path: string, under: readonly string[]): string {
+  if (source.key === PRAGMA_SOURCE) return [source.label, ...under].join(" › ");
   let folder = "";
   try {
     folder = dirnameOf(parseRootedPath(path).path);
@@ -194,13 +242,13 @@ export function presetSearch(
     filter(query) {
       const wanted = query.trim().toLocaleLowerCase();
       const matches: MenuItem[] = [];
-      const walk = (source: PresetSource, rows: readonly PresetRow[]) => {
+      const walk = (source: PresetSource, rows: readonly PresetRow[], under: readonly string[] = []) => {
         for (const row of rows) {
           if (row.rows) {
-            walk(source, row.rows);
+            walk(source, row.rows, [...under, row.label]);
             continue;
           }
-          const where = whereLabel(source, row.path);
+          const where = whereLabel(source, row.path, under);
           if (!`${row.label} ${where}`.toLocaleLowerCase().includes(wanted)) continue;
           matches.push({ ...leaf(row), icon: true, entryIcon: row.icon, detail: where, group: "matches" });
         }

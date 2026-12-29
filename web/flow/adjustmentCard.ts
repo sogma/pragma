@@ -120,7 +120,7 @@ export function createAdjustmentCard(
       preview: (lut) => attempt(lut === "" || isBuiltInLook(lut) ? changed({ lut }) : files.pointed(lut)),
       cancel: () => attempt(undefined),
       pick(row) {
-        if (row && !row.pragma) return files.pick(row.path);
+        if (row && !isBuiltInLook(row.path)) return files.pick(row.path);
         if (lutPathOf(type, node.config)) files.clear();
         keep({ lut: row?.path ?? "" });
       },

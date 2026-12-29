@@ -4,7 +4,8 @@
 // exactly where no LUT can be looked up.
 import { type Lut, UNIT_DOMAIN } from "./lutFile.ts";
 
-/** The LUTs Pragma ships, by the name a stored choice or a file keeps. */
+/** The looks Pragma draws by formula, by the name a stored choice or a file
+ * keeps. */
 export type LutName = "panchromatic" | "orthochromatic";
 
 /** The looks the Looks menu lists, in its order, each by the name it shows. */
@@ -26,7 +27,7 @@ const MIXES: Record<LutName, GrayMix> = {
   orthochromatic: ORTHOCHROMATIC_MIX,
 };
 
-/** Whether `lut` names one of Pragma's own LUTs. */
+/** Whether `lut` names one of those looks, rather than a LUT file. */
 export function isBuiltInLook(lut: string): lut is LutName {
   return Object.hasOwn(MIXES, lut);
 }

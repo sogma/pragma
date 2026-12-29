@@ -17,6 +17,7 @@ import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { type FieldSlots, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
 import { replacedCanvasLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { fileMedia, type Media, ownBytes, sizeAndLength } from "../../src/protocol/mediaValue.ts";
+import { isPragmaLut } from "../../src/protocol/presets.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
 import {
@@ -54,7 +55,7 @@ import {
   videoMediaTypeForPath,
 } from "../../src/protocol/types.ts";
 import { TABLE_SHAPE_KEYS } from "../../src/protocol/writeTableNode.ts";
-import { ApiError, type FlowReadResult, type SpaceTreeNode } from "../core/apiClient.ts";
+import { ApiError, type FlowReadResult, postCopyLut, type SpaceTreeNode } from "../core/apiClient.ts";
 import {
   desktopFiles,
   isEntryDrop,
@@ -309,10 +310,11 @@ export interface LutFilePicker {
   /** Reads the file again, as when a permission may have come since. */
   check(): void;
   addDropArea(area: HTMLElement): void;
-  /** The file at a rooted path a menu lists, for this page to draw while its
-   * row is pointed at. */
+  /** The file at a rooted path a menu lists, or one Pragma ships by its
+   * address, for this page to draw while its row is pointed at. */
   pointed(path: string): Media;
-  /** Takes that file, as a drag of it would. */
+  /** Takes that file, as a drag of it would: one Pragma ships as the space's
+   * copy of it. */
   pick(path: string): void;
   clear(): void;
 }
@@ -1332,7 +1334,27 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     // The Flow may not be allowed to read a file that is only pointed at, so
     // its path stands in for the digest a read gives.
-    const pointed = (path: string): Media => fileMedia(formatDeclaredPath(parseRootedPath(path)), path, "text/plain");
+    const pointed = (path: string): Media =>
+      fileMedia(isPragmaLut(path) ? path : formatDeclaredPath(parseRootedPath(path)), path, "text/plain");
+
+    const picked = (path: string) => take(parseRootedPath(path), true, pointed(path));
+
+    // A copy takes a while on a slow disk. It lands only as the last one asked
+    // for, on the node as it was, or it would take back what the user picked
+    // meanwhile.
+    let asked = 0;
+    async function pickCopy(address: string): Promise<void> {
+      const mine = ++asked;
+      const state = () => [deps.flowPath(), node.config[LUT_PATH_KEY], node.config[ADJUST_KEY]].join("\0");
+      const was = state();
+      const stands = () => mine === asked && state() === was;
+      try {
+        const copy = await postCopyLut(address);
+        if (stands()) picked(copy.path);
+      } catch (error) {
+        if (stands()) target.showMessage(error instanceof Error ? error.message : "Couldn't copy that LUT.");
+      }
+    }
 
     target.onDrop((event) => {
       if (desktopFiles(event).length > 0) {
@@ -1355,7 +1377,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       check: () => void refresh(),
       addDropArea: target.addDropArea,
       pointed,
-      pick: (path) => take(parseRootedPath(path), true, pointed(path)),
+      pick: (path) => (isPragmaLut(path) ? void pickCopy(path) : picked(path)),
       clear() {
         missing = false;
         forget();

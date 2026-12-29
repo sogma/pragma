@@ -3,9 +3,10 @@
 import { type Lut, readLutFile } from "../../src/protocol/lutFile.ts";
 import { kindOf } from "../../src/protocol/mediaSteps.ts";
 import type { Media, MediaGraph } from "../../src/protocol/mediaValue.ts";
+import { isPragmaLut } from "../../src/protocol/presets.ts";
 import { formatRootPath } from "../../src/protocol/relativeReference.ts";
-import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { fetchFileRaw } from "../core/apiClient.ts";
+import { basenameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { fetchLutRaw } from "../core/apiClient.ts";
 import { treePath } from "../core/paths.ts";
 import { createMediaRenderer, type LoadedPicture, type MediaRenderer } from "../lib/mediaRenderer.ts";
 import { canvasOriginal } from "./canvasPreviews.ts";
@@ -58,7 +59,7 @@ async function loadPicture(media: MediaGraph, id: string, moved: () => void): Pr
 
 async function loadLut(media: MediaGraph, id: string): Promise<Lut> {
   const file = media.files.find((each) => each.id === id);
-  const response = file && (await fetchFileRaw(treePath(file.path)));
+  const response = file && (await fetchLutRaw(treePath(file.path)));
   if (!response?.ok) throw new Error(`Couldn't load ${mediaName(media, id)}`);
   const read = readLutFile(await response.text());
   if ("problem" in read) throw new Error(`${mediaName(media, id)}: ${read.problem}`);
@@ -68,5 +69,6 @@ async function loadLut(media: MediaGraph, id: string): Promise<Lut> {
 /** One of the files media is made from, as an error names it. */
 export function mediaName({ files }: MediaGraph, id: string): string {
   const file = files.find((each) => each.id === id);
-  return file ? `"${formatRootPath(parseRootedPath(file.path))}"` : "the image";
+  if (!file) return "the image";
+  return `"${isPragmaLut(file.path) ? basenameOf(file.path) : formatRootPath(parseRootedPath(file.path))}"`;
 }

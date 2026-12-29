@@ -1175,7 +1175,7 @@ A LUT is a 3D color lookup table in the Cube format. Keyword lines come first: `
 
 A host shows a color through a LUT by blending the eight points around it, and a color outside the input range takes the nearest edge's. A file with a 1D table, alone or before its cube, is still a LUT; a host that can't apply one says so. A LUT is never read or edited as text.
 
-The LUTs a host offers as looks are those the folders its [presets](#presets) list for `luts` hold. A look keeps its LUT by the file's rooted path; while the file is not in a listed folder the look shows nothing, and where a listed folder should hold it, the host says it is missing.
+The LUTs a space offers as looks are those the folders its [presets](#presets) list for `luts` hold. A look keeps its LUT by the file's rooted path; while the file isn't in a listed folder the look shows nothing, and where a listed folder should hold it, the host says it is missing.
 
 ### Sizes
 

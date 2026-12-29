@@ -621,11 +621,11 @@ test("a sound is heard as the card last played gives it", async ({ page, request
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 
-// Its row comes from the server's listing, and the pick is all the Flow needs
-// to read it.
-test("a LUT picked from a preset folder is drawn live and saved, with no question asked", async ({ page, request }) => {
+// A photo through a LUT node to a saved file, open and allowed to read the
+// photo, once its cards show it.
+async function openLutFlow(page: Page, request: APIRequestContext) {
   const stamp = Date.now();
-  const [looks, folder, flow] = [`looks-${stamp}`, `graded-${stamp}`, `lut-${stamp}.flow.html`];
+  const [folder, flow] = [`graded-${stamp}`, `lut-${stamp}.flow.html`];
   const photo = "projects/getting-started/images/sky.jpg";
   const graph = {
     nodes: [
@@ -640,23 +640,19 @@ test("a LUT picked from a preset folder is drawn live and saved, with no questio
     viewport: { x: 60, y: 90, zoom: 1 },
   };
   for (const data of [
-    { parentPath: "", name: looks, type: "directory" },
     { parentPath: "", name: folder, type: "directory" },
     { parentPath: "", name: flow, type: "file", content: serializeFlowFile({ version: "1.0", name: "LUT", graph }) },
   ]) {
     expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
   }
-  const upload = `/api/space/upload?dir=${looks}&name=swap.cube`;
-  expect((await request.post(upload, { data: Buffer.from(CUBE) })).ok()).toBe(true);
-  expect((await request.post("/api/space/presets", { data: { add: "luts", folder: looks } })).ok()).toBe(true);
   await page.goto("/");
   await (await treeRow(page, flow)).click();
   const [lut, save] = [cardOf(page, "lut"), cardOf(page, "save")];
   const permissions = page.getByRole("dialog", { name: "Flow permissions" });
   await permissions.getByRole("button", { name: "Allow" }).click();
   await expect(save.locator(".flow-card-picture")).toBeVisible();
-  // The colors a card's picture has in all, which the cube swaps two of.
-  const colors = (card: typeof lut) =>
+  // The colors a card's picture has in all.
+  const colors = (card: Locator) =>
     card.locator(".flow-card-picture").evaluate((el: HTMLCanvasElement) => {
       const { data } = el.getContext("2d")?.getImageData(0, 0, el.width, el.height) ?? { data: [] };
       const sums = [0, 0, 0, 0];
@@ -664,6 +660,20 @@ test("a LUT picked from a preset folder is drawn live and saved, with no questio
       return sums.map((sum) => Math.round((sum * 4) / data.length));
     });
   await expect.poll(async () => (await colors(save))[3]).toBe(255);
+  return { folder, flow, lut, save, permissions, colors };
+}
+
+// Its row comes from the server's listing, and the pick is all the Flow needs
+// to read it.
+test("a LUT picked from a preset folder is drawn live and saved, with no question asked", async ({ page, request }) => {
+  const looks = `looks-${Date.now()}`;
+  const create = { parentPath: "", name: looks, type: "directory" };
+  expect((await request.post("/api/space/create", { data: create })).ok()).toBe(true);
+  const upload = `/api/space/upload?dir=${looks}&name=swap.cube`;
+  expect((await request.post(upload, { data: Buffer.from(CUBE) })).ok()).toBe(true);
+  expect((await request.post("/api/space/presets", { data: { add: "luts", folder: looks } })).ok()).toBe(true);
+  const { folder, lut, save, permissions, colors } = await openLutFlow(page, request);
+  // The cube swaps these two.
   const [red, green] = await colors(save);
   expect(Math.abs(red - green)).toBeGreaterThan(8);
 
@@ -686,6 +696,46 @@ test("a LUT picked from a preset folder is drawn live and saved, with no questio
   const file = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/sky.png`)}`);
   const { channels } = await sharp(await file.body()).stats();
   expect(Math.abs(channels[0].mean - green)).toBeLessThanOrEqual(2);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
+// Pragma's own file is only looked through: no Flow can name it.
+test("a LUT Pragma ships is drawn live, and a pick links the space's copy of it", async ({ page, request }) => {
+  const { flow, lut, save, colors } = await openLutFlow(page, request);
+  const lutPath = async () => {
+    const { graph } = (await (await request.get(`/api/file?path=${flow}`)).json()) as { graph: FlowGraph };
+    return graph.nodes.find(({ id }) => id === "lut")?.config.lutPath as string | undefined;
+  };
+  const plain = await colors(save);
+  // The one row it has, in Pragma's group, whether or not the space holds a copy.
+  const pointAtIt = async () => {
+    await lut.locator(".canvas-lut-picker").click();
+    const photo = page.locator(".context-menu-item.has-submenu").filter({ hasText: "Photo" });
+    await expect(photo).toHaveCount(1);
+    await photo.hover();
+    const row = photo.getByRole("menuitemradio").first();
+    await row.hover();
+    return row;
+  };
+  await pointAtIt();
+  await expect.poll(() => colors(save)).not.toEqual(plain);
+  const through = await colors(save);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => colors(save)).toEqual(plain);
+  expect(await lutPath()).toBeUndefined();
+
+  await (await pointAtIt()).click();
+  await expect.poll(lutPath).toMatch(/\/Photo\/[^/]+\.cube$/);
+  await expect.poll(() => colors(save)).toEqual(through);
+  const copy = await request.get(`/api/file/raw?path=${await lutPath()}`);
+  expect("lut" in readLutFile(await copy.text())).toBe(true);
+
+  // Lit once the page has listed the copy, still as Pragma's.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(await pointAtIt()).toHaveAttribute("aria-checked", "true", { timeout: 500 });
+  }).toPass();
+  await page.keyboard.press("Escape");
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 

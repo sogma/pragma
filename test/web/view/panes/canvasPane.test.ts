@@ -240,6 +240,7 @@ function setup(
     fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async (): Promise<LutRead> => readLutFile(IDENTITY_CUBE)),
+    copyLut: vi.fn<CanvasPaneDeps["copyLut"]>(),
     upload: vi.fn(async () => undefined),
     download: vi.fn(),
     lastSize: {

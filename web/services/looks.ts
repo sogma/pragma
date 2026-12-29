@@ -1,15 +1,15 @@
 // A context's look, which every viewer with a LOOK badge seen in that
 // context shows its picture through: the one kept for it, or one tried from
-// Looks before it is picked. A LUT file's cube is read once, through the raw
-// route, for every context, and a kept file look whose file has left its
-// preset folder shows nothing and says so.
+// Looks before it is picked. A LUT file's cube is read once for every
+// context, and a kept file look whose file has left its preset folder shows
+// nothing and says so.
 
 import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { isBuiltInLook } from "../../src/protocol/looks.ts";
 import { type Lut, readLutFile } from "../../src/protocol/lutFile.ts";
-import type { LutEntry } from "../../src/protocol/presets.ts";
-import { fetchFileRaw } from "../core/apiClient.ts";
-import { isPresetPath, onPresetsChanged, presetFoldersOf } from "../core/presets.ts";
+import { lutsIn } from "../../src/protocol/presets.ts";
+import { fetchLutRaw } from "../core/apiClient.ts";
+import { isPresetPath, onPresetsChanged, pragmaLuts, presetFoldersOf } from "../core/presets.ts";
 import type { LookChoice } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { builtInCube, type Look, NO_LOOK } from "../lib/videoLut.ts";
@@ -17,18 +17,11 @@ import type { Setting } from "./settings.ts";
 
 const files = new Map<string, Lut | "loading" | "unreadable">();
 
-// Every LUT the listed folders hold, by its folded rooted path.
+// Every LUT file the listed folders hold or Pragma ships, by its folded path.
 let listed = new Set<string>();
 function readListed(): void {
-  const keys = new Set<string>();
-  const walk = (entries: readonly LutEntry[]) => {
-    for (const entry of entries) {
-      if (entry.kind === "group") walk(entry.entries);
-      else keys.add(entryNameKey(entry.path));
-    }
-  };
-  for (const view of presetFoldersOf("luts")) walk(view.luts ?? []);
-  listed = keys;
+  const found = [...presetFoldersOf("luts").flatMap((view) => view.luts ?? []), ...pragmaLuts()];
+  listed = new Set(lutsIn(found).map((lut) => entryNameKey(lut.path)));
 }
 
 const unlisted = (lut: string) => !isBuiltInLook(lut) && !listed.has(entryNameKey(lut));
@@ -54,7 +47,7 @@ onPresetsChanged(() => {
 async function load(path: string): Promise<void> {
   files.set(path, "loading");
   try {
-    const response = await fetchFileRaw(path);
+    const response = await fetchLutRaw(path);
     const read = readLutFile(await response.text());
     files.set(path, "lut" in read ? read.lut : "unreadable");
   } catch {
