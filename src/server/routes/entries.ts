@@ -382,7 +382,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     const restore = readRewriteRestore(body.restore);
     const companion = await withCompanion(from, async (assets) => {
       if (assets && !isCanvasFile(toPath))
-        throw new PathAccessError(400, "A canvas with images must keep its .canvas.html extension.");
+        throw new PathAccessError(400, "A canvas with files of its own must keep its .canvas.html extension.");
       // Moving a space entry can rewrite links across the entire space.
       const writes = isSpaceTarget(from) ? [""] : [body.from, body.to];
       if (assets) {

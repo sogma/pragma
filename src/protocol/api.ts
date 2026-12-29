@@ -1194,6 +1194,17 @@ export interface CanvasImportResponse {
   size: { width: number; height: number };
 }
 
+// POST /api/canvas/embed stages a copy of the file a layer of the canvas at
+// `path` links, `src` as the canvas writes it, for the canvas's own folder. Only
+// the save that uses its import token changes the canvas.
+export interface CanvasEmbedRequestBody {
+  path: string;
+  revision: string;
+  src: string;
+}
+
+export type CanvasEmbedResponse = Omit<CanvasImportResponse, "size">;
+
 // POST /api/canvas/merge stages a PNG of consecutive siblings starting at
 // `at`, top first. Only the save that uses its import token changes the canvas.
 export interface CanvasMergeLayersRequestBody {
@@ -1257,6 +1268,7 @@ export interface CanvasLayerModel {
   version: string;
   bytes: number;
   digest?: string;
+  owned?: true;
 }
 
 /** Where a LUT layer's path lands: the LUT file's rooted path, and its
@@ -1264,6 +1276,7 @@ export interface CanvasLayerModel {
 export interface CanvasLayerLut {
   path: string;
   version: string;
+  owned?: true;
 }
 
 /** Where a text layer's font path lands: the font file's rooted path, its
@@ -1284,7 +1297,7 @@ export interface CanvasLayerImage {
   path: string;
   version: string;
   digest?: string;
-  /** The canvas reading the image owns this file in its verified companion. */
+  /** The canvas reading the file owns it in its verified companion. */
   owned?: true;
   /** A vector image's own size, which a browser can't be trusted to give for
    * an SVG that sets none, and the size of one drawn in 3D, whose file the

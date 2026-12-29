@@ -12,8 +12,8 @@
 // A save patches the file's text, as the format's writer does everywhere. The
 // writer reads with an HTML parser, loaded with the first canvas opened.
 import type {
+  CanvasEmbedResponse,
   CanvasFileResponse,
-  CanvasImportResponse,
   CanvasLayerFont,
   CanvasLayerImage,
   CanvasLayerLut,
@@ -143,6 +143,7 @@ import {
   fetchFile,
   fetchLutRaw,
   getBacklinks,
+  postCanvasEmbed,
   postCanvasImport,
   postCanvasMerge,
   postCopyLut,
@@ -753,6 +754,7 @@ export interface CanvasPaneDeps {
   /** Where each of `srcs` lands, those in `extruded` with a digest too. */
   fetchImages(path: string, srcs: readonly string[], extruded?: readonly string[]): Promise<CanvasImagesResponse>;
   importImage: typeof postCanvasImport;
+  embedFile: typeof postCanvasEmbed;
   mergeLayers: typeof postCanvasMerge;
   writeImport: SaveQueue["writeImport"];
   noteRevision(path: string, revision: string): void;
@@ -1083,6 +1085,7 @@ export function canvasPane(
         loadFile: fetchFile,
         fetchImages: fetchCanvasImages,
         importImage: postCanvasImport,
+        embedFile: postCanvasEmbed,
         mergeLayers: postCanvasMerge,
         writeImport: saveQueue.writeImport,
         pickImage: pickImage((path) => imageMediaTypeForPath(path) !== undefined),
@@ -5116,7 +5119,7 @@ export function createCanvasPane(
       infinite?: boolean;
       /** The light its layers in 3D share. Left out, the file keeps its own. */
       light?: ObjectLight;
-      imported?: CanvasImageLayer;
+      imported?: CanvasLayer;
       source?: SaveSource;
       /** The rest of the last edit, which one Undo takes back with it. */
       finishing?: boolean;
@@ -5408,7 +5411,7 @@ export function createCanvasPane(
   function refit(
     next: readonly CanvasLayer[],
     drawn = false,
-    imported?: CanvasImageLayer,
+    imported?: CanvasLayer,
   ): { layers: CanvasLayer[]; size: Size; shift: { x: number; y: number }; capped: boolean } | undefined {
     if (!drawn) drawStage(next);
     const rects: DOMRect[] = [];
@@ -5793,17 +5796,19 @@ export function createCanvasPane(
     return true;
   }
 
-  // An image the app holds, written into the canvas's own folder and drawn by
+  // A file the app holds, written into the canvas's own folder and drawn by
   // a layer of the canvas, in one save. `added` gives that layer and the layers
-  // with it in; `landed` applies the change once it's on disk, and shows it.
+  // with it in; `landed` applies the change once it's on disk, and shows it,
+  // after `ready` had what the layer needs to draw without a gap.
   //
   // It gives the layers written, though another canvas may be shown by then;
   // else why nothing was: a save still owed, a canvas edited meanwhile, or one
   // that can't take a change at all.
-  async function importLayer(
-    stage: (path: string, revision: string) => Promise<CanvasImportResponse>,
-    added: (staged: CanvasImportResponse) => { layer: CanvasImageLayer; layers: CanvasLayer[] } | undefined,
+  async function importLayer<Staged extends CanvasEmbedResponse>(
+    stage: (path: string, revision: string) => Promise<Staged>,
+    added: (staged: Staged) => { layer: CanvasLayer; layers: CanvasLayer[] } | undefined,
     landed: (apply: () => void) => void,
+    ready?: (staged: Staged) => Promise<void>,
   ): Promise<readonly CanvasLayer[] | "unsaved" | "changed" | "closed"> {
     const opened = path;
     const load = loads;
@@ -5824,6 +5829,7 @@ export function createCanvasPane(
     writingImport = load;
     try {
       await deps.writeImport(opened, change.content, revision, staged.token);
+      if (load === loads) await ready?.(staged);
     } finally {
       if (writingImport === load) writingImport = undefined;
     }
@@ -5869,6 +5875,62 @@ export function createCanvasPane(
         group.announce(error instanceof Error ? error.message : `Couldn't import "${file.name}".`);
       }
     }
+  }
+
+  // Copies the file a layer links into the canvas's own folder and points the
+  // layer at the copy, in one save and one Undo step.
+  async function embedFile(at: LayerPath): Promise<void> {
+    const asked = layerAtPath(layers, at);
+    const src = asked && linkedSrc(asked);
+    if (!path || !asked || src === undefined) return;
+    const opened = path;
+    const load = loads;
+    const work = group.fileWork.start("Saving", opened);
+    try {
+      if (!(await objects.settled()) || load !== loads) return;
+      let embedded = asked;
+      const done = await importLayer(
+        (path, revision) => deps.embedFile(path, revision, src),
+        (staged) => {
+          const node = asked.id === undefined ? { path: at, layer: layerAtPath(layers, at) } : nodeOf(asked.id);
+          if (!node?.layer || linkedSrc(node.layer) !== src || !canEditLayer(node.path)) return undefined;
+          embedded = withFile(node.layer, staged.src);
+          return { layer: embedded, layers: replaceAt(layers, node.path, embedded) };
+        },
+        (apply) => {
+          history.begin();
+          apply();
+          group.announce(`Embedded ${basenameOf(linkedFile(embedded) ?? src)} in ${basenameOf(companionOf(opened))}`);
+        },
+        async (staged) => {
+          const was = isImage(asked) ? imageOf(asked) : undefined;
+          const found = await deps.fetchImages(opened, [staged.src], extrudedPaths([embedded])).catch(() => undefined);
+          if (!found || load !== loads) return;
+          takeFiles([staged.src], found);
+          const lut = found.luts[staged.src];
+          if (lut) await readCube(lut);
+          const now = found.images[staged.src];
+          const size = was && sizes.get(stillOf(was));
+          if (now && size) sizes.set(stillOf(now), size);
+        },
+      );
+      if (load !== loads) return;
+      if (done === "unsaved") group.announce("Save the canvas before embedding a file.");
+      else if (done === "changed") group.announce("The canvas changed. Embed the file again.");
+    } catch (error) {
+      if (load === loads) group.announce(error instanceof Error ? error.message : "Couldn't embed that file.");
+    } finally {
+      work.end();
+    }
+  }
+
+  // `layer` drawn from the file at `src`. Undo finds a file the canvas let go
+  // of by its layer's id, so one written without an id is written anew.
+  function withFile(layer: CanvasLayer, src: string): CanvasLayer {
+    const renewed = layer.id === undefined ? { key: undefined } : {};
+    if (layer.kind === "object") return { ...layer, ...renewed, model: src };
+    if (layer.kind === "adjustment") return layer.filter === "lut" ? { ...layer, ...renewed, lut: src } : layer;
+    return isImage(layer) ? { ...layer, ...renewed, src } : layer;
   }
 
   // The revision on disk of the canvas as it is shown, what is unsaved written
@@ -7003,8 +7065,14 @@ export function createCanvasPane(
     return button;
   }
 
-  // The badge marks an external dependency. A missing image keeps its
+  // The badge marks an external dependency. A missing file keeps its
   // badge so its broken link stays visible beside the warning.
+  function linkBadge(): HTMLElement {
+    const link = el("span", "canvas-layer-link");
+    link.append(el("span", "canvas-layer-link-glyph"));
+    return link;
+  }
+
   function thumbOf(layer: CanvasLayer): HTMLElement {
     const miniature = () => el("span", "canvas-layer-thumb-canvas");
     if (layer.kind === "adjustment") {
@@ -7014,6 +7082,7 @@ export function createCanvasPane(
       if (["lut", "levels", "curves", "vignette", "film"].includes(layer.filter)) glyph.classList.add(layer.filter);
       canvas.append(glyph);
       thumb.append(canvas);
+      if (linkedSrc(layer) !== undefined) thumb.append(linkBadge());
       return thumb;
     }
     if (isFillLayer(layer)) {
@@ -7074,11 +7143,7 @@ export function createCanvasPane(
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
     const canvas = miniature();
     thumb.append(canvas);
-    if (!imageOf(layer)?.owned || layer.kind === "object") {
-      const link = el("span", "canvas-layer-link");
-      link.append(el("span", "canvas-layer-link-glyph"));
-      thumb.append(link);
-    }
+    if (linkedSrc(layer) !== undefined) thumb.append(linkBadge());
     if (!image) {
       canvas.append(el("span", "canvas-layer-missing-glyph"));
       return thumb;
@@ -7478,6 +7543,7 @@ export function createCanvasPane(
                   },
                 ]
               : []),
+            ...embedRow(at, layer),
             ...(layer.mask || lockedAt(at)
               ? []
               : [{ label: "Add Mask", glyph: "var(--icon-mask)", group: "parts", run: () => addMask(at) }]),
@@ -7586,6 +7652,31 @@ export function createCanvasPane(
         },
       ],
     });
+  }
+
+  function embedRow(at: LayerPath, layer: CanvasLayer): MenuItem[] {
+    if (linkedSrc(layer) === undefined) return [];
+    const missing = linkedFile(layer) === undefined;
+    return [
+      {
+        label: "Embed",
+        glyph: "var(--icon-file-down)",
+        group: "layer",
+        tooltip: missing ? "Its file isn't in the space" : undefined,
+        disabled: () => missing || lockedAt(at),
+        run: () => void embedFile(at),
+      },
+    ];
+  }
+
+  // The path of the image, 3D model or LUT file a layer is drawn from, as the
+  // layer writes it, while the file isn't the canvas's own. A look by name is a
+  // formula, with no file behind it.
+  function linkedSrc(layer: CanvasLayer): string | undefined {
+    if (isImage(layer)) return imageOf(layer)?.owned ? undefined : layer.src;
+    if (layer.kind === "object") return models[layer.model]?.owned ? undefined : layer.model;
+    if (layer.kind !== "adjustment" || layer.filter !== "lut" || !isLutFile(layer.lut)) return undefined;
+    return lutFileOf(layer)?.owned ? undefined : layer.lut;
   }
 
   function linkedFile(layer: CanvasLayer): string | undefined {
@@ -9165,7 +9256,7 @@ export function createCanvasPane(
         lock.show(true);
         reset.disabled = !redraws || layer.width === newObjectSide();
         rotation.show(layer);
-        const file = models[layer.model]?.path;
+        const file = linkedSrc(layer) === undefined ? undefined : linkedFile(layer);
         if (file !== linkedTo) linked.replaceChildren(...(file === undefined ? [] : [linkedFileField(file)]));
         linkedTo = file;
         seen.show(layer, redraws);
@@ -9797,8 +9888,8 @@ export function createCanvasPane(
     const files = new Set([
       ...nodes.flatMap(({ layer }) => (isImage(layer) && !imageOf(layer)?.owned ? [layer.src] : [])),
       ...fontFiles.map((font) => `font:${font}`),
-      ...lutPaths().map((lut) => `lut:${lut}`),
-      ...modelPaths().map((model) => `model:${model}`),
+      ...lutPaths().flatMap((lut) => (luts[lut]?.owned ? [] : [`lut:${lut}`])),
+      ...modelPaths().flatMap((model) => (models[model]?.owned ? [] : [`model:${model}`])),
     ]);
     const missing = [...files].filter((file) =>
       file.startsWith("font:")

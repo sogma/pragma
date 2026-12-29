@@ -100,6 +100,7 @@ async function setup(path = "poster.canvas.html", lut = "") {
   const contextMenu = fakeContextMenu();
   const deps = {
     loadFile: vi.fn(async () => file(path)),
+    embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
@@ -193,6 +194,7 @@ async function setup(path = "poster.canvas.html", lut = "") {
     pick: () => void print.run?.({} as never, undefined),
     field: () => controls.querySelector(".canvas-lut-picker")?.textContent,
     warning: () => controls.querySelector(".inline-warning")?.textContent,
+    isBadged: () => pane.layers.element.querySelector(".canvas-layer-link") !== null,
     // The look the layer keeps, once an edit was saved.
     lut: () => {
       expect(html).not.toContain("pragma:");
@@ -221,13 +223,15 @@ describe("a LUT file Pragma ships, in a canvas's LUT field", () => {
     ["poster.canvas.html", WRITTEN],
     ["presets/luts/chart.canvas.html", "Photo/Print%20%28warm%29.cube"],
   ])("is linked in %s by the space's copy of it, which the status line names", async (path, written) => {
-    const { deps, announce, pick, lut, field, openMenu } = await setup(path);
+    const { deps, announce, pick, lut, field, openMenu, isBadged } = await setup(path);
+    expect(isBadged()).toBe(false);
     pick();
     await vi.waitFor(() => expect(lut()).toBe(written));
     expect(deps.copyLut.mock.calls).toEqual([[PRINT]]);
     expect(deps.fetchImages).toHaveBeenLastCalledWith(path, [written]);
     expect(announce.mock.calls).toEqual([["Copied Print (warm).cube to presets/luts/Photo"]]);
     expect(field()).toBe("Print (warm)");
+    expect(isBadged()).toBe(true);
 
     setPresets(copyHeld());
     const rows = openMenu();

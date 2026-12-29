@@ -1,8 +1,15 @@
 import path from "node:path";
-import { everyLayer, layerAddress, layerPictures, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
+import {
+  everyLayer,
+  isOwnableFile,
+  layerAddress,
+  ownableFiles,
+  type ParsedCanvas,
+  parseCanvasFile,
+} from "../protocol/canvasFile.ts";
 import { entryNameKey, newEntryNameProblem } from "../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../protocol/rootedPath.ts";
-import { imageMediaTypeForPath, isCanvasFile } from "../protocol/types.ts";
+import { isCanvasFile } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
@@ -30,16 +37,16 @@ export function ownedName(filePath: string, src: string): string | undefined {
   const held = layerAddress(src, path.basename(filePath));
   if (!held || held.folder || held.target.root !== "space") return undefined;
   const name = basenameOf(held.target.path);
-  if (newEntryNameProblem(name) || !imageMediaTypeForPath(name)) return undefined;
+  if (newEntryNameProblem(name) || !isOwnableFile(name)) return undefined;
   return entryNameKey(dirnameOf(held.target.path)) === entryNameKey(path.basename(companionDir(filePath)))
     ? name
     : undefined;
 }
 
-/** The canvas's own pictures: its layers' images and their masks. */
-export function companionImages(filePath: string, canvas: ParsedCanvas) {
+/** The files of its own the canvas names, each with the layer that does. */
+export function companionFiles(filePath: string, canvas: ParsedCanvas) {
   return everyLayer(canvas.layers).flatMap((layer) =>
-    layerPictures(layer).flatMap((src) => {
+    ownableFiles(layer).flatMap((src) => {
       const name = ownedName(filePath, src);
       return name ? [{ name, id: layer.id }] : [];
     }),
@@ -87,7 +94,7 @@ export async function canvasCompanion(
   if (typeof declared !== "string" || entryNameKey(declared) !== entryNameKey(owner)) return undefined;
   const canvas = parseCanvasFile(content ?? (await contentFiles.readText(filePath)));
   if (!canvas || canvas.readOnly) return undefined;
-  const referenced = new Set(companionImages(filePath, canvas).map(({ name }) => entryNameKey(name)));
+  const referenced = new Set(companionFiles(filePath, canvas).map(({ name }) => entryNameKey(name)));
   if (!referenced.size) return undefined;
   const files: string[] = [];
   for (const entry of entries) {
@@ -95,7 +102,7 @@ export async function canvasCompanion(
     if (!entry.isFile() || !referenced.delete(entryNameKey(entry.name))) {
       throw new WorkAreaError(
         "conflict",
-        `Check “${path.basename(dir)}” first. “${entry.name}” isn’t a unique image owned by this canvas.`,
+        `Check “${path.basename(dir)}” first. “${entry.name}” isn’t a unique file owned by this canvas.`,
       );
     }
     files.push(entry.name);

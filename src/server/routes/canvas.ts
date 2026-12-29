@@ -7,6 +7,8 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type {
+  CanvasEmbedRequestBody,
+  CanvasEmbedResponse,
   CanvasFillRequestBody,
   CanvasFillResponse,
   CanvasFontsResponse,
@@ -23,7 +25,13 @@ import { EFFECT_LIMITS, mergeRange, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS }
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { WEIGHT_LIMITS } from "../../protocol/textWeight.ts";
 import { EXR_MEDIA_TYPE, isCanvasFile } from "../../protocol/types.ts";
-import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
+import {
+  MAX_IMPORT_BYTES,
+  MAX_PAINTED_BYTES,
+  stageCanvasEmbed,
+  stageCanvasImage,
+  stagePaintedImage,
+} from "../canvasAssets.ts";
 import { CanvasFillError, fillCanvas } from "../canvasFill.ts";
 import { recentCanvases } from "../canvasListing.ts";
 import {
@@ -77,6 +85,12 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
       })
       .optional(),
   }),
+});
+
+const embedRequest: z.ZodType<CanvasEmbedRequestBody> = z.object({
+  path: canvasPathField,
+  revision: savedRevision,
+  src: z.string().min(1).max(4096),
 });
 
 const mergeRequest: z.ZodType<CanvasMergeLayersRequestBody> = z.object({
@@ -134,6 +148,17 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
       if (!path || !name || !baseRevision) return c.text("Expected a canvas, revision and image name", 400);
       const target = resolveRootedPath(spaceRoot, path, "write");
       return c.json(await stageCanvasImage(target, name, baseRevision, Buffer.from(await c.req.arrayBuffer())));
+    },
+  );
+  app.post(
+    "/api/canvas/embed",
+    bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.text("Invalid canvas file", 413) }),
+    async (c) => {
+      const request = embedRequest.safeParse(await c.req.json().catch(() => undefined));
+      if (!request.success) return c.text("Expected a canvas, its revision and a file it links", 400);
+      const { path, revision, src } = request.data;
+      const target = resolveRootedPath(spaceRoot, path, "write");
+      return c.json<CanvasEmbedResponse>(await stageCanvasEmbed(spaceRoot, target, src, revision));
     },
   );
   app.post(

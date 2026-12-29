@@ -51,7 +51,7 @@ import type { LayerMask } from "../protocol/canvasMask.ts";
 import { MAX_MODEL_BYTES } from "../protocol/canvasObject.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
-import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
+import { dirnameOf, formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import type { SvgSize } from "../protocol/svgSize.ts";
 import { defaultFontFile, type TextWeight, weightValue } from "../protocol/textWeight.ts";
@@ -346,7 +346,7 @@ export function findLayerImages(
 }
 
 /** A live layer can name another canvas's asset or an unverified folder.
- * Only the saved owner can establish which images belong to this canvas.
+ * Only the saved owner can establish which files belong to this canvas.
  * The images and the fonts among `extruded` come with a digest, and an image
  * with its size; reading every file for them would hold a canvas of large
  * images up. */
@@ -358,11 +358,6 @@ export async function layerFiles(
 ): Promise<CanvasImagesResponse> {
   const canvasPath = formatRootedPath(canvas.rooted);
   const images = findLayerImages(spaceRoot, canvasPath, paths);
-  const dir = entryNameKey(companionDir(canvas.filePath));
-  const pair = Object.values(images).some((image) => entryNameKey(path.dirname(image.filePath)) === dir)
-    ? await canvasCompanion(canvas.filePath, content).catch(() => undefined)
-    : undefined;
-  const owned = new Set(pair?.files.map((name) => formatWithinRoot(canvas, contentFiles.path(pair.dir, name))));
   const fonts = findLayerFonts(spaceRoot, canvasPath, paths);
   const luts: Record<string, CanvasLayerLut> = {};
   for (const lut of new Set(paths)) {
@@ -374,6 +369,13 @@ export async function layerFiles(
     const model = await findModel(spaceRoot, src, canvasPath);
     if (model) models[src] = model;
   }
+  const dir = entryNameKey(companionDir(canvasPath));
+  const files = [images, luts, models].flatMap((found) => Object.values(found));
+  const pair = files.some((file) => entryNameKey(dirnameOf(file.path)) === dir)
+    ? await canvasCompanion(canvas.filePath, content).catch(() => undefined)
+    : undefined;
+  const owned = new Set(pair?.files.map((name) => formatWithinRoot(canvas, contentFiles.path(pair.dir, name))));
+  for (const file of [...Object.values(luts), ...Object.values(models)]) if (owned.has(file.path)) file.owned = true;
   const weights: Record<string, Pick<CanvasLayerFont, "weights">> = {};
   for (const [src, { filePath, version }] of Object.entries(fonts)) {
     const held = await fontWeights(filePath, version).catch(() => undefined);

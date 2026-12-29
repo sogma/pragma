@@ -100,7 +100,7 @@ import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
 import { linesLetters, parseWeight, type TextWeight, weightValue } from "./textWeight.ts";
-import { imageMediaTypeForPath, isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+import { imageMediaTypeForPath, isLutFile, isModelFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
 import { formatVignette, parseVignette, type Vignette, type VignetteFrame, vignetteSteps } from "./vignette.ts";
 
 /** The blend modes a layer composites with, by their W3C names: CSS's
@@ -2006,6 +2006,24 @@ export function layerPictures(layer: CanvasLayer): string[] {
     ...(snapshot === undefined ? [] : [snapshot]),
     ...(layer.mask ? [layer.mask.src] : []),
   ];
+}
+
+/** The files a layer names that its canvas can own, as the file writes their
+ * paths: its pictures, an object's model, and the LUT files it or its own
+ * adjustments look colors up in. A font file is always linked. */
+export function ownableFiles(layer: CanvasLayer): string[] {
+  const looks = layer.kind === "adjustment" ? [layer] : (takesEffects(layer) && layer.adjustments) || [];
+  return [
+    ...layerPictures(layer),
+    ...(layer.kind === "object" ? [layer.model] : []),
+    ...looks.flatMap((look) => (look.filter === "lut" && isLutPath(look.lut) ? [look.lut] : [])),
+  ];
+}
+
+/** Whether a canvas can own a file of this name: an image, a LUT file or a 3D
+ * model. */
+export function isOwnableFile(name: string): boolean {
+  return imageMediaTypeForPath(name) !== undefined || isLutFile(name) || isModelFile(name);
 }
 
 export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {

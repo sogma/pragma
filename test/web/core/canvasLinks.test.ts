@@ -21,8 +21,14 @@ const FILES: CanvasFiles = {
     "other.canvas/theirs.png": at("posters/other.canvas/theirs.png"),
   },
   fonts: { "/fonts/Title.woff2": at("fonts/Title.woff2") },
-  luts: { "/luts/warm.cube": at("luts/warm.cube") },
-  models: { "models/chair.glb": { ...at("posters/models/chair.glb"), bytes: 1 } },
+  luts: {
+    "/luts/warm.cube": at("luts/warm.cube"),
+    "poster.canvas/own.cube": { ...at("posters/poster.canvas/own.cube"), owned: true },
+  },
+  models: {
+    "models/chair.glb": { ...at("posters/models/chair.glb"), bytes: 1 },
+    "poster.canvas/own.glb": { ...at("posters/poster.canvas/own.glb"), bytes: 1, owned: true },
+  },
 };
 const linksOf = (...layers: CanvasLayer[]) => canvasLinks(layerNodes(layers), FILES);
 
@@ -39,6 +45,12 @@ describe("the files a canvas links", () => {
       found: [{ path: "posters/other.canvas/theirs.png" }],
       missing: [],
     });
+  });
+
+  it("leaves out a LUT file and a 3D model of the canvas's own", () => {
+    const chair = { ...placed, kind: "object", name: "Chair", model: "poster.canvas/own.glb" } as CanvasLayer;
+    const graded = image("poster.canvas/own.png", { adjustments: [{ filter: "lut", lut: "poster.canvas/own.cube" }] });
+    expect(linksOf(lut("poster.canvas/own.cube"), chair, graded)).toEqual({ found: [], missing: [] });
   });
 
   it("lists a mask's picture on a layer of any kind, unless it is the canvas's own", () => {

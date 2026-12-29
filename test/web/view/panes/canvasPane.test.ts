@@ -23,6 +23,7 @@ import {
   newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../../src/protocol/canvasFilm.ts";
+import { DEFAULT_LIGHT } from "../../../../src/protocol/canvasObject.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import type { FontWeight } from "../../../../src/protocol/textWeight.ts";
 import { type SpaceTreeNode, stillFileUrl } from "../../../../web/core/apiClient.ts";
@@ -206,6 +207,7 @@ function setup(
   };
   const deps = {
     loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts, models)),
+    embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
@@ -4875,6 +4877,11 @@ describe("a layer's menu", () => {
   // An adjustment layer takes a mask, no adjustments or effects of its own, and
   // has no picture to export.
   const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Mask"], after: ["Delete"] };
+  // A layer that links an image, a LUT file or a 3D model offers its Embed.
+  const withEmbed = ({ own, after }: typeof OWN) => ({
+    own: own.flatMap((label) => (label === "Lock" ? [label, "Embed"] : [label])),
+    after,
+  });
   interface Row {
     label: string;
     run(): void;
@@ -4985,11 +4992,12 @@ describe("a layer's menu", () => {
       menu: FILE_CHIP_MENU,
       arg: { file: "art/top.png" },
     });
-    expect(menuAt(setUp, "Top")).toEqual(bare());
+    expect(menuAt(setUp, "Top")).toEqual(bare(withEmbed(OWN)));
     for (const on of ["row", "thumb"] as const) {
       expect(menuAt(setUp, "Sale", on)).toEqual(chip("fonts/Display.woff2"));
-      expect(menuAt(setUp, "Look", on)).toEqual(chip("looks/warm.cube", ADJUSTMENT_OWN));
-      for (const name of ["Plain", "Gone", "Things"]) expect(menuAt(setUp, name, on)).toEqual(bare());
+      expect(menuAt(setUp, "Look", on)).toEqual(chip("looks/warm.cube", withEmbed(ADJUSTMENT_OWN)));
+      expect(menuAt(setUp, "Gone", on)).toEqual(bare(withEmbed(OWN)));
+      for (const name of ["Plain", "Things"]) expect(menuAt(setUp, name, on)).toEqual(bare());
       for (const name of ["Film", "Warm"]) expect(menuAt(setUp, name, on)).toEqual(bare(ADJUSTMENT_OWN));
     }
   });
@@ -5039,7 +5047,7 @@ describe("a layer's menu", () => {
     expect(selectedRow(setUp)).toBe("Beneath");
     expect(rightClick(checker, 30, 30)).toEqual({ taken: true, arg: { file: "art/under.png" } });
     expect(selectedRow(setUp)).toBe("Beneath");
-    expect(labels()).toEqual(OWN.own.filter((label) => label !== "Export…"));
+    expect(labels()).toEqual(withEmbed(OWN).own.filter((label) => label !== "Export…"));
 
     expect(rightClick(checker, 10, 10)).toEqual({ taken: true, arg: { file: "art/top.png" } });
     expect(selectedRow(setUp)).toBe("Over");
@@ -5058,6 +5066,161 @@ describe("a layer's menu", () => {
     pane.addText();
     expect(rightClick(setUp.stage()[0], 1, 1)).toEqual({ taken: false, arg: undefined });
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("embedding a linked file", () => {
+  const LOOK: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Look",
+    filter: "lut",
+    lut: "looks/warm.cube",
+    opacity: 0.5,
+  };
+  const CHAIR: CanvasLayer = {
+    kind: "object",
+    name: "Chair",
+    model: "models/chair.glb",
+    snapshot: "art/under.png",
+    mark: "9a41",
+    x: 5,
+    y: 5,
+    width: 40,
+    height: 40,
+    opacity: 1,
+    view: { turn: 10, tilt: 0, lens: 50 },
+    light: DEFAULT_LIGHT,
+  };
+  const FACTS = {
+    images: {
+      ...BOTH,
+      "poster.canvas/top.png": { path: "poster.canvas/top.png", version: "e1", owned: true as const },
+    },
+    luts: {
+      "looks/warm.cube": { path: "looks/warm.cube", version: "w1" },
+      "poster.canvas/warm.cube": { path: "poster.canvas/warm.cube", version: "e1", owned: true as const },
+    },
+    models: {
+      "models/chair.glb": { path: "models/chair.glb", version: "c1", bytes: 4, digest: "d1" },
+      "poster.canvas/chair.glb": {
+        path: "poster.canvas/chair.glb",
+        version: "e1",
+        bytes: 4,
+        digest: "d1",
+        owned: true as const,
+      },
+    },
+  };
+  async function opened(content: string) {
+    const { images, ...rest } = FACTS;
+    const setUp = setup(content, images, undefined, rest);
+    setUp.deps.embedFile.mockImplementation(async (_path, _revision, src) => {
+      const name = src.slice(src.lastIndexOf("/") + 1);
+      return { name, src: `poster.canvas/${name}`, token: `copy of ${src}` };
+    });
+    await setUp.open();
+    return setUp;
+  }
+  function embedRowOf(setUp: SetUp, name: string): MenuItem | undefined {
+    const { open } = setUp.deps.contextMenu;
+    open.mockClear();
+    rowNamed(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    return open.mock.calls.at(-1)?.[0].items.find((item: MenuItem) => item.label === "Embed");
+  }
+  const embed = (setUp: SetUp, name: string) => embedRowOf(setUp, name)?.run?.({} as never, undefined);
+  const isBadged = (setUp: SetUp, name: string) => !!rowNamed(setUp, name).querySelector(".canvas-layer-link");
+  const written = ({ deps }: SetUp) => parseCanvasFile(deps.writeImport.mock.calls.at(-1)?.[1] ?? "")?.layers ?? [];
+
+  it.each<[string, CanvasLayer, string, string, string]>([
+    ["an image", { ...OVER, id: "l_00000001" }, "src", "art/top.png", "top.png"],
+    ["a LUT layer", { ...LOOK, id: "l_00000001" }, "lut", "looks/warm.cube", "warm.cube"],
+    ["a 3D object", { ...CHAIR, id: "l_00000001" }, "model", "models/chair.glb", "chair.glb"],
+  ])(
+    "points %s at the copy in one save and one Undo step, and keeps the rest of it",
+    async (_, own, key, from, name) => {
+      const other = { ...own, id: "l_00000002", name: "Other" };
+      const content = writeNewCanvas({ width: 100, height: 80, layers: [own, other] }, PATH);
+      const setUp = await opened(content);
+      const { deps, group, pane } = setUp;
+      const [was, beside] = parseCanvasFile(content)?.layers ?? [];
+      expect(isBadged(setUp, own.name)).toBe(true);
+      embed(setUp, own.name);
+      await vi.waitFor(() => expect(isBadged(setUp, own.name)).toBe(false));
+      expect(deps.embedFile).toHaveBeenCalledExactlyOnceWith(PATH, "r1", from);
+      expect(deps.writeImport).toHaveBeenCalledExactlyOnceWith(PATH, expect.any(String), "r1", `copy of ${from}`);
+      expect(written(setUp)).toEqual([{ ...was, [key]: `poster.canvas/${name}` }, beside]);
+      expect(isBadged(setUp, "Other")).toBe(true);
+      expect(embedRowOf(setUp, own.name)).toBeUndefined();
+      expect(group.announce).toHaveBeenLastCalledWith(`Embedded ${name} in poster.canvas`);
+      expect(deps.scheduleSave).not.toHaveBeenCalled();
+
+      pressRow(pane, 0);
+      pane.keyEdit("undo");
+      expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(content);
+      expect(isBadged(setUp, own.name)).toBe(true);
+      expect(pane.canKeyEdit("undo")).toBe(false);
+    },
+  );
+
+  it("gives a layer written without an id one, which its file is found by again", async () => {
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [OVER] }, PATH));
+    embed(setUp, "Over");
+    await vi.waitFor(() => expect(isBadged(setUp, "Over")).toBe(false));
+    expect(written(setUp)[0]).toMatchObject({ name: "Over", id: expect.stringMatching(/^l_[0-9a-f]{8}$/) });
+  });
+
+  it("can't embed a file that isn't there, and offers nothing for a look that has none", async () => {
+    const film: CanvasLayer = { ...LOOK, name: "Film", lut: "panchromatic" };
+    const setUp = await opened(
+      newCanvasHtml({ width: 100, height: 80, layers: [{ ...LOOK, lut: "looks/lost.cube" }, film] }, PATH),
+    );
+    const row = embedRowOf(setUp, "Look");
+    expect([row?.disabled?.({} as never, undefined), row?.tooltip]).toEqual([true, "Its file isn't in the space"]);
+    expect(embedRowOf(setUp, "Film")).toBeUndefined();
+  });
+
+  it("changes nothing when the copy can't be made or saved, and says why", async () => {
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [LOOK] }, PATH));
+    const { deps, group, pane } = setUp;
+    pressRow(pane, 0);
+    deps.embedFile.mockRejectedValueOnce(new Error("No room"));
+    embed(setUp, "Look");
+    await vi.waitFor(() => expect(group.announce).toHaveBeenLastCalledWith("No room"));
+    deps.writeImport.mockRejectedValueOnce(new Error("The canvas changed. Try again."));
+    embed(setUp, "Look");
+    await vi.waitFor(() => expect(group.announce).toHaveBeenLastCalledWith("The canvas changed. Try again."));
+    expect(isBadged(setUp, "Look")).toBe(true);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+    expect(pane.canEdit()).toBe(true);
+  });
+
+  it("keeps an edit made while the file was read, and shows nothing on another canvas opened since", async () => {
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [LOOK, UNDER] }, PATH));
+    const { deps, group, pane, rows } = setUp;
+    const staged = { name: "warm.cube", src: "poster.canvas/warm.cube", token: "t" };
+    const held = Promise.withResolvers<typeof staged>();
+    deps.embedFile.mockReturnValueOnce(held.promise);
+    pressRow(pane, 1);
+    embed(setUp, "Look");
+    await vi.waitFor(() => expect(deps.embedFile).toHaveBeenCalledOnce());
+    pressRow(pane, 1);
+    pane.keyEdit("delete");
+    held.resolve(staged);
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("The canvas changed. Embed the file again."));
+    expect(deps.writeImport).not.toHaveBeenCalled();
+    expect(rows().map(([name]) => name)).toEqual(["Look"]);
+
+    const writing = Promise.withResolvers<void>();
+    deps.writeImport.mockReturnValueOnce(writing.promise);
+    embed(setUp, "Look");
+    await vi.waitFor(() => expect(deps.writeImport).toHaveBeenCalledOnce());
+    group.announce.mockClear();
+    await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, "other.canvas.html"));
+    writing.resolve();
+    await writing.promise;
+    await new Promise((done) => setTimeout(done));
+    expect(rows().map(([name]) => name)).toEqual(["Top"]);
+    expect(group.announce).not.toHaveBeenCalledWith("Embedded warm.cube in poster.canvas");
   });
 });
 
@@ -5693,8 +5856,10 @@ describe("a locked layer", () => {
     expect(pane.canKeyEdit("delete")).toBe(false);
     pane.keyEdit("delete");
     const menu = menuOf(setUp, "Over");
-    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Color…", "Duplicate", "Unlock", "Export…", "Delete"]);
-    expect(menu.filter((item) => item.disabled?.()).map((item) => item.label)).toEqual(["Delete"]);
+    expect(menu.map((item) => item.label)).toEqual([
+      ...["Rename…", "Color…", "Duplicate", "Unlock", "Embed", "Export…", "Delete"],
+    ]);
+    expect(menu.filter((item) => item.disabled?.()).map((item) => item.label)).toEqual(["Embed", "Delete"]);
     expect(saved()).toBeUndefined();
 
     rowNamed(setUp, "Over").querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
@@ -7392,7 +7557,7 @@ describe("layer thumbnails", () => {
     expect(info()).toContainEqual(["Linked", "2 files"]);
   });
 
-  it("badges linked images including missing ones and leaves other layer kinds unbadged", async () => {
+  it("badges linked images and LUT files including missing ones and leaves other layers unbadged", async () => {
     const title: CanvasTextLayer = {
       kind: "text",
       name: "Title",
@@ -7413,8 +7578,23 @@ describe("layer thumbnails", () => {
       layers: [UNDER],
     };
     const logo = layer({ name: "Logo", src: "art/logo.png" });
-    const layers = [title, TOP, logo, WARM, things];
-    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH);
+    const look = (name: string, lut: string): CanvasAdjustmentLayer => ({
+      kind: "adjustment",
+      name,
+      filter: "lut",
+      lut,
+      opacity: 1,
+    });
+    const looks = [
+      look("Teal", "looks/teal.cube"),
+      look("Lost", "looks/lost.cube"),
+      look("Film", "panchromatic"),
+      look("Unset", ""),
+    ];
+    const layers = [title, TOP, logo, WARM, ...looks, things];
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH, undefined, {
+      luts: { "looks/teal.cube": { path: "looks/teal.cube", version: "1" } },
+    });
     await open();
     const rows = [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-row")];
     expect(
@@ -7427,6 +7607,10 @@ describe("layer thumbnails", () => {
       ["Top", true],
       ["Logo", true],
       ["Warm", false],
+      ["Teal", true],
+      ["Lost", true],
+      ["Film", false],
+      ["Unset", false],
       ["Things", false],
       ["Under", true],
     ]);

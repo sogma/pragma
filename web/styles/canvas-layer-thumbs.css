@@ -108,7 +108,7 @@
   mask: var(--icon-triangle-alert) center / contain no-repeat;
 }
 
-/* A linked image's badge, hung on the miniature's bottom-left corner, its
+/* A linked file's badge, hung on the miniature's bottom-left corner, its
    center 1px in, clear of a mask's thumbnail. Placed from --canvas-ratio as
    the miniature is sized, and held 4px above the slot's foot so the disc
    stays inside its 40px row.

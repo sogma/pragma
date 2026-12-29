@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { CanvasImportResponse, PutFileRequestBody, PutFileResponse } from "../protocol/api.ts";
+import type {
+  CanvasEmbedResponse,
+  CanvasImportResponse,
+  PutFileRequestBody,
+  PutFileResponse,
+} from "../protocol/api.ts";
 import { SVG_HEAD } from "../protocol/canvasCompile.ts";
-import { everyLayer, isImageLayer, layerAddress, layerPictures, parseCanvasFile } from "../protocol/canvasFile.ts";
+import { everyLayer, isOwnableFile, layerAddress, ownableFiles, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { copyName, entryNameKey, newEntryNameProblem, uploadedFileName } from "../protocol/entryName.ts";
 import { formatWrittenPath } from "../protocol/relativeReference.ts";
-import { basenameOf, dirnameOf, sameRoot } from "../protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, formatRootedPath, sameRoot } from "../protocol/rootedPath.ts";
 import { readSvgRoot } from "../protocol/svgSize.ts";
 import { imageMediaTypeForPath, isCanvasFile, splitDocumentName } from "../protocol/types.ts";
 import {
@@ -14,7 +19,7 @@ import {
   type CanvasCompanion,
   canvasCompanion,
   companionDir,
-  companionImages,
+  companionFiles,
   manifestText,
 } from "./canvasCompanion.ts";
 import { placedCanvas } from "./canvasEntries.ts";
@@ -24,7 +29,13 @@ import { canvasVersion, type HistoryChange, writeDocument } from "./history.ts";
 import type { CanvasSnapshot } from "./historyStore.ts";
 import { rasterTypeOf } from "./imageHeader.ts";
 import { imageProcessor } from "./imageProcessor.ts";
-import { formatWithinRoot, type ResolvedRootedPath, refuseLink, resolveRootedPath } from "./rootedFiles.ts";
+import {
+  formatWithinRoot,
+  type ResolvedRootedPath,
+  refuseLink,
+  resolveHeldPath,
+  resolveRootedPath,
+} from "./rootedFiles.ts";
 import { findNameCollision, readRevision, revisionOf } from "./spaceFiles.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
@@ -39,7 +50,7 @@ interface Image {
   data: Buffer;
 }
 interface StagedImage extends Image {
-  source: "import" | "merge";
+  source: "import" | "merge" | "embed";
   filePath: string;
   revision: string;
   src: string;
@@ -146,7 +157,7 @@ export async function stageCanvasImage(
   if (!canvas || canvas.readOnly) throw new WorkAreaError("invalid", "Open an editable canvas to import an image.");
   const pair = await canvasCompanion(filePath, content);
   if (!pair) checkFree(filePath);
-  const taken = new Set(companionImages(filePath, canvas).map(({ name }) => entryNameKey(name)));
+  const taken = new Set(companionFiles(filePath, canvas).map(({ name }) => entryNameKey(name)));
   const name = available(repaired, taken);
   if (Buffer.byteLength(name) > 255) throw new WorkAreaError("invalid", "Choose an image with a shorter filename.");
   const src = imagePath(pair?.dir ?? companionDir(filePath), name);
@@ -158,6 +169,51 @@ export async function stageCanvasImage(
   remember(imports, token, { filePath, revision, name, data, src, source, expires: Date.now() + STAGE_MS });
   setTimeout(() => imports.delete(token), STAGE_MS).unref();
   return { name, src, token, size };
+}
+
+/** Stages a copy of the file a layer of the canvas links at `written`, for the
+ * save that points the layer at it. The copy keeps the file's name, and is the
+ * canvas's own copy where it already has the same bytes under it. */
+export async function stageCanvasEmbed(
+  spaceRoot: string,
+  target: ResolvedRootedPath,
+  written: string,
+  revision: string,
+): Promise<CanvasEmbedResponse> {
+  const { filePath } = target;
+  if (!isCanvasFile(filePath)) throw new WorkAreaError("invalid", "Not a canvas");
+  const content = await contentFiles.readText(filePath);
+  if (revisionOf(content) !== revision) conflict("The canvas changed. Embed the file again.");
+  const canvas = parseCanvasFile(content);
+  if (!canvas || canvas.readOnly) throw new WorkAreaError("invalid", "Open an editable canvas to embed a file.");
+  // Only what the canvas already draws from may be copied into its folder.
+  const linked = everyLayer(canvas.layers).some((layer) => ownableFiles(layer).includes(written));
+  const address = linked ? layerAddress(written, formatWithinRoot(target, filePath)) : undefined;
+  if (!address || address.folder || !isOwnableFile(basenameOf(address.target.path)))
+    throw new WorkAreaError("invalid", "No layer of this canvas links that file.");
+  const source = resolveHeldPath(spaceRoot, formatRootedPath(address.target), "read").filePath;
+  const stats = contentFiles.lstatSync(source, { throwIfNoEntry: false });
+  const file = basenameOf(address.target.path);
+  if (!stats?.isFile()) throw new WorkAreaError("invalid", `${file} isn't in the space.`);
+  if (stats.size > MAX_IMPORT_BYTES) throw new WorkAreaError("invalid", `${file} is over 64 MiB, too large to embed.`);
+  const pair = await canvasCompanion(filePath, content);
+  if (!pair) checkFree(filePath);
+  const dir = pair?.dir ?? companionDir(filePath);
+  if (path.dirname(source) === dir) throw new WorkAreaError("invalid", `${file} is already the canvas's own.`);
+  const data = await contentFiles.readBytes(source);
+  const wanted = uploadedFileName(file);
+  const same = pair?.files.find((name) => entryNameKey(name) === entryNameKey(wanted));
+  const held = pair && same && (await contentFiles.readBytes(contentFiles.path(pair.dir, same))).equals(data);
+  const taken = new Set(companionFiles(filePath, canvas).map(({ name }) => entryNameKey(name)));
+  const name = held ? same : available(wanted, taken);
+  if (newEntryNameProblem(name) || Buffer.byteLength(name) > 255)
+    throw new WorkAreaError("invalid", `${file} has a name a canvas can't keep. Rename it first.`);
+  const src = imagePath(dir, name);
+  const token = randomUUID();
+  const expires = Date.now() + STAGE_MS;
+  remember(imports, token, { filePath, revision, name, data, src, source: "embed", expires });
+  setTimeout(() => imports.delete(token), STAGE_MS).unref();
+  return { name, src, token };
 }
 
 /** Holds a painted image for the save that names it. What would refuse that
@@ -180,7 +236,7 @@ export class CanvasReleaseWarning extends Error {
   readonly files: string[];
   readonly canvasRelease: string;
   constructor(files: string[], canvasRelease: string) {
-    super("Removing these canvas images breaks links from other documents.");
+    super("Removing these canvas files breaks links from other documents.");
     this.files = files;
     this.canvasRelease = canvasRelease;
   }
@@ -197,7 +253,7 @@ async function restorePaths(
   const names = new Map<string, string>();
   const taken = new Set(pair?.files.map(entryNameKey));
   for (const file of snapshot.files) {
-    if (newEntryNameProblem(file.name) || !imageMediaTypeForPath(file.name)) conflict("Invalid image in History.");
+    if (newEntryNameProblem(file.name) || !isOwnableFile(file.name)) conflict("Invalid file in History.");
     const key = entryNameKey(file.name);
     const present = pair?.files.find((name) => entryNameKey(name) === key);
     const same =
@@ -281,7 +337,8 @@ async function publish(
           await writeFile(checked(contentFiles.path(dir, marker.name)), marker.data, { flag: "wx" });
         }
         for (const file of add) {
-          if (findNameCollision(dir, file.name)) conflict("An image already has this name. Drop the image again.");
+          if (findNameCollision(dir, file.name))
+            conflict("The canvas folder already has a file of this name. Try again.");
           await writeFile(checked(contentFiles.path(dir, file.name)), file.data, { flag: "wx" });
           written.push(file);
         }
@@ -297,7 +354,7 @@ async function publish(
           conflict("The canvas folder changed. Check its contents and try again.");
         for (const file of [...released, ...written]) {
           if (!(await contentFiles.readBytes(checked(contentFiles.path(dir, file.name)))).equals(file.data))
-            conflict("A canvas image changed. Reload the canvas and try again.");
+            conflict("A file in the canvas folder changed. Reload the canvas and try again.");
         }
         if ((await readRevision(checked(filePath))) !== revision)
           conflict("The canvas changed. Reload it and try again.");
@@ -327,11 +384,11 @@ export async function saveCanvas(
   if (body.baseRevision !== undefined && body.baseRevision !== revision)
     conflict("The canvas changed. Reload it and try again.");
   const old = parseCanvasFile(before);
-  const previous = old ? companionImages(filePath, old) : [];
+  const previous = old ? companionFiles(filePath, old) : [];
   const plain = body.canvasImport === undefined && body.canvasVersion === undefined;
   let parsed = parseCanvasFile(content);
   if (plain && previous.length && parsed) {
-    const names = new Set(companionImages(filePath, parsed).map(({ name }) => entryNameKey(name)));
+    const names = new Set(companionFiles(filePath, parsed).map(({ name }) => entryNameKey(name)));
     const prior = new Set(previous.map(({ name }) => entryNameKey(name)));
     // Moving or scaling layers doesn't require ownership. A folder that
     // needs attention mustn't block edits that leave its files alone.
@@ -353,7 +410,7 @@ export async function saveCanvas(
       parsed = parseCanvasFile(content);
     }
   }
-  const next = parsed ? companionImages(filePath, parsed) : [];
+  const next = parsed ? companionFiles(filePath, parsed) : [];
   const wanted = new Set(next.map(({ name }) => entryNameKey(name)));
   const staged = body.canvasImport === undefined ? undefined : imports.get(body.canvasImport);
   if (body.canvasImport !== undefined) {
@@ -368,10 +425,11 @@ export async function saveCanvas(
       old.readOnly ||
       !parsed ||
       parsed.readOnly ||
-      !everyLayer(parsed.layers).some((layer) => isImageLayer(layer) && layer.src === staged.src && layer.id)
+      !everyLayer(parsed.layers).some((layer) => layer.id && ownableFiles(layer).includes(staged.src))
     )
-      conflict("This import is no longer valid. Drop the image again.");
-    add.push(staged);
+      conflict("The canvas changed before the file was added. Try again.");
+    // A file embedded twice is there from the first time.
+    if (!previous.some(({ name }) => entryNameKey(name) === entryNameKey(staged.name))) add.push(staged);
   }
   if (change.source !== "restored") {
     // An imported layer can come with a mask made here.
@@ -400,9 +458,9 @@ export async function saveCanvas(
   const released: Released[] = [];
   if (pair && parsed && !parsed.readOnly) {
     // An absolute link can't establish ownership. It can still be the
-    // last layer using an image after its relative link is removed.
+    // last layer using a file after its relative link is removed.
     const address = formatWithinRoot(target, filePath);
-    for (const src of everyLayer(parsed.layers).flatMap(layerPictures)) {
+    for (const src of everyLayer(parsed.layers).flatMap(ownableFiles)) {
       const held = layerAddress(src, address);
       if (
         held &&

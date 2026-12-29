@@ -167,6 +167,7 @@ async function setup(
   const confirm = vi.fn(async (_options: { message: string }) => false);
   const deps = {
     loadFile: vi.fn(async () => file),
+    embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),

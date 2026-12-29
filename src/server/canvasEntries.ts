@@ -164,9 +164,10 @@ export async function moveCanvasPair(
   const dir = companionDir(target);
   const from = options.origin ?? formatWithinRoot(source, doc);
   const to = formatWithinRoot(source, target);
-  if (!isCanvasFile(to)) throw new PathAccessError(400, "A canvas with images must keep its .canvas.html extension.");
+  if (!isCanvasFile(to))
+    throw new PathAccessError(400, "A canvas with files of its own must keep its .canvas.html extension.");
   if (target.startsWith(assets.dir + path.sep))
-    throw new PathAccessError(400, "A canvas cannot move inside its own images folder.");
+    throw new PathAccessError(400, "A canvas cannot move inside its own folder.");
   const before = await contentFiles.readText(doc);
   const names = new Map(assets.files.map((name) => [name, name]));
   const next = placedCanvas(source.rootDir, before, from, to, names, options.restore);

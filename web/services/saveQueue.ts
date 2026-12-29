@@ -433,7 +433,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       return queue.flush(path);
     },
     async writeImport(path, content, baseRevision, token) {
-      if (queue.settledRevision(path) !== baseRevision) throw new Error("The canvas changed. Drop the image again.");
+      if (queue.settledRevision(path) !== baseRevision) throw new Error("The canvas changed. Try again.");
       const result = deps.putFile(path, content, baseRevision, { canvasImport: token }).then(({ revision }) => {
         revisions.set(path, revision);
         // Another editor's concurrent edit was made without the new layer.

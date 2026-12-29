@@ -22,6 +22,8 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
+  CanvasEmbedRequestBody,
+  CanvasEmbedResponse,
   CanvasFillRequestBody,
   CanvasFillResponse,
   CanvasFontsResponse,
@@ -1670,6 +1672,16 @@ export async function postCanvasImport(path: string, file: File, baseRevision: s
   const response = await spaceFetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
   return response.json() as Promise<CanvasImportResponse>;
+}
+
+// A copy of the file a layer links, held the same way: `src` is the path as the
+// layer writes it.
+export function postCanvasEmbed(path: string, revision: string, src: string): Promise<CanvasEmbedResponse> {
+  return request<CanvasEmbedResponse>("/api/canvas/embed", {
+    method: "POST",
+    body: { path, revision, src } satisfies CanvasEmbedRequestBody,
+    fallback: "Couldn't embed that file",
+  });
 }
 
 export function postCanvasMerge(

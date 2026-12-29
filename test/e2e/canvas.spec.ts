@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
@@ -1214,6 +1214,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
     "Color…",
     "Duplicate",
     "Lock",
+    "Embed",
     "Add Mask",
     "Export…",
     "Delete",
@@ -4289,6 +4290,58 @@ test("draws a LUT file's look alike in the editor and as its PNG, as far as the 
   await expect.poll(async () => far(await sample(await box.screenshot(), points)), { timeout: 10_000 }).toEqual([]);
   // A browser opening the file draws no LUT file's look.
   expect((await fromDisk(page, path.join(root, ...canvasPath.split("/")), points))[0]).toEqual(WARM);
+});
+
+test("embeds a layer's LUT file, which draws the same without the file it came from", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/kept.canvas.html`;
+  const lut = cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]);
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
+  await put(root, `${folder}/looks/invert.cube`, lut);
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Look", filter: "lut", lut: "looks/invert.cube", opacity: 1 },
+    { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: CELL, height: CELL, layers }, canvasPath));
+  const middle = [[0.5, 0.5]] as const;
+  const inverted: Rgb = [51, 153, 204];
+  const own = path.join(root, folder, "kept.canvas");
+  const kept = () => readFile(path.join(own, "invert.cube"), "utf8").catch(() => undefined);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, middle, layers.length);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const looks = async () => {
+    const [seen] = await sample(await box.screenshot(), middle);
+    return seen.every((channel, at) => Math.abs(channel - inverted[at]) <= 3);
+  };
+  await expect.poll(looks, { timeout: 10_000 }).toBe(true);
+  const rows = await canvasPanels(page);
+  const row = rows.first();
+  const badge = row.locator(".canvas-layer-link");
+  await expect(badge).toBeVisible();
+
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Embed", exact: true }).click();
+  await expect(badge).toHaveCount(0);
+  await expect(rows.last().locator(".canvas-layer-link")).toBeVisible();
+  expect(await kept()).toBe(lut);
+
+  await row.click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(badge).toBeVisible();
+  await expect.poll(kept).toBeUndefined();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(badge).toHaveCount(0);
+  await expect.poll(kept).toBe(lut);
+
+  await rm(path.join(root, folder, "looks"), { recursive: true });
+  expect(await asPng(request, canvasPath, middle)).toEqual([inverted]);
+  await page.reload();
+  await expect(badge).toHaveCount(0);
+  await expect.poll(looks, { timeout: 10_000 }).toBe(true);
 });
 
 test("draws stacked Films and a LUT file as their PNG, whichever copy a picture lands in last, and as the lowest changes", async ({

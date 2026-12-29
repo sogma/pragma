@@ -73,7 +73,8 @@ All in `src/protocol/canvasFile.ts`:
   last word `hidden` switches it off and keeps its values.
 - A setting that names a file also goes through `mapLayerPaths`,
   `canvasPaths` and, in `src/protocol/canvasCompile.ts`, `canvasSources`.
-  Moves, permission checks and the cached picture read paths from there.
+  Moves, permission checks and the cached picture read paths from there. One
+  the canvas can keep in its own folder is listed in `ownableFiles` too.
 
 ## Draw it twice
 

@@ -968,9 +968,9 @@ A **Canvas** is a layered picture. Its [layers](#canvas-layers) include images, 
 
 `.canvas.html`, one file per Canvas.
 
-A Canvas can own images in a sibling folder named by dropping `.html` from its filename. The folder’s `_manifest.json` names the sibling Canvas in `owner`. Only directly referenced image files in that folder belong to it. Verify both the manifest and the layer paths before treating the pair as one entry. Leave unverified folders and unrelated files visible and untouched. Carry verified assets through moves, duplication, Trash and restore. Keep asset paths resolvable and subject to the usual access checks.
+A Canvas can own images, LUT files and 3D models in a sibling folder named by dropping `.html` from its filename. The folder’s `_manifest.json` names the sibling Canvas in `owner`. Only files of these kinds in that folder that its layers directly reference belong to it. Verify both the manifest and the layer paths before treating the pair as one entry. Leave unverified folders and unrelated files visible and untouched. Carry verified assets through moves, duplication, Trash and restore. Keep asset paths resolvable and subject to the usual access checks.
 
-An imported image gets a random filename before upload and keeps its bytes and extension. Use the original name without its extension only for the initial layer name. Renaming the layer leaves the image path unchanged. An image dragged from the space or a library stays linked. Painted pixels, a layer's or its mask's, are a PNG the canvas owns, and so is the snapshot of a layer in 3D. A save that changes them writes a new file, points the layer at it and removes the old one.
+An imported image gets a random filename before upload and keeps its bytes and extension. Use the original name without its extension only for the initial layer name. Renaming the layer leaves the image path unchanged. An image dragged from the space or a library stays linked. Embedding a linked image, LUT file or 3D model copies its bytes into the folder under its own name and points the layer at the copy. Later changes to the original don't reach the layer. Painted pixels, a layer's or its mask's, are a PNG the canvas owns, and so is the snapshot of a layer in 3D. A save that changes them writes a new file, points the layer at it and removes the old one.
 
 ```html
 <!DOCTYPE html>
