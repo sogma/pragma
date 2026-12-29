@@ -19,6 +19,7 @@ import {
   fileKindForPath,
   hasKnownKind,
   isCanvasFile,
+  isExrFile,
   isFontFile,
   isMarkdownFile,
 } from "../protocol/types.ts";
@@ -52,11 +53,13 @@ const LIBRARY_KINDS = new Set<FileKind>([
  * read-only library can't host a pane that autosaves. */
 function isLibraryVisibleFile(name: string): boolean {
   const kind = fileKindForPath(name);
-  return !isHiddenName(name) && ((kind !== undefined && LIBRARY_KINDS.has(kind)) || isFontFile(name));
+  return (
+    !isHiddenName(name) && ((kind !== undefined && LIBRARY_KINDS.has(kind)) || isFontFile(name) || isExrFile(name))
+  );
 }
 
 export function isTreeVisibleFile(name: string): boolean {
-  return !isHiddenName(name) && (hasKnownKind(name) || isFontFile(name));
+  return !isHiddenName(name) && (hasKnownKind(name) || isFontFile(name) || isExrFile(name));
 }
 
 export interface ListingOptions {

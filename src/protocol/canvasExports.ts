@@ -3,7 +3,15 @@
 // them into the address it asks the host for; the host reads them back here.
 import { WEBP_MAX_EDGE } from "./canvasCopies.ts";
 
-export const CANVAS_EXPORTS = ["png", "jpeg", "webp"] as const;
+// A Flow saves an image it receives. Only a canvas export has the unrounded
+// pixels of the stack.
+export const SAVE_IMAGE_FORMATS = ["png", "jpeg", "webp"] as const;
+export type SaveImageFormat = (typeof SAVE_IMAGE_FORMATS)[number];
+
+export const isSaveImageFormat = (value: unknown): value is SaveImageFormat =>
+  (SAVE_IMAGE_FORMATS as readonly unknown[]).includes(value);
+
+export const CANVAS_EXPORTS = [...SAVE_IMAGE_FORMATS, "exr"] as const;
 export type CanvasExport = (typeof CANVAS_EXPORTS)[number];
 
 export const isCanvasExport = (value: unknown): value is CanvasExport =>
@@ -15,18 +23,23 @@ export const EXPORT_TYPES: Record<CanvasExport, { label: string; detail?: string
   png: { label: "PNG", extension: ".png" },
   jpeg: { label: "JPEG", detail: "transparent areas turn white", extension: ".jpg" },
   webp: { label: "WebP", extension: ".webp" },
+  exr: { label: "OpenEXR", extension: ".exr" },
 };
+
+/** Bits per channel, default first. OpenEXR stores floating-point values. */
+export const EXPORT_DEPTHS = { png: [8, 16], exr: [16, 32] } as const;
 
 /** What a quality runs between, and the one an export starts at. */
 export const EXPORT_QUALITY = { min: 1, max: 100, start: 90 } as const;
 
 /** Whether a type loses detail for a smaller file, by a quality. */
-export const takesQuality = (type: CanvasExport): boolean => type !== "png";
+export const takesQuality = (type: CanvasExport): boolean => type === "jpeg" || type === "webp";
 /** Whether a type can hold transparency. */
 export const holdsTransparency = (type: CanvasExport): boolean => type !== "jpeg";
 
 export interface CanvasExportSettings {
   type: CanvasExport;
+  depth?: 8 | 16 | 32;
   /** Only for a type that takes one. */
   quality?: number;
   /** Lays the picture over white and leaves out its alpha channel. Only for
@@ -36,20 +49,31 @@ export interface CanvasExportSettings {
 
 /** The settings as the picture's address carries them. Equal settings write
  * the same text. */
-export function canvasExportQuery({ type, quality, opaque }: CanvasExportSettings): string {
-  return `as=${type}${quality === undefined ? "" : `&quality=${quality}`}${opaque ? "&opaque=1" : ""}`;
+export function canvasExportQuery({ type, depth, quality, opaque }: CanvasExportSettings): string {
+  let query = `as=${type}`;
+  if (depth !== undefined) query += `&depth=${depth}`;
+  if (quality !== undefined) query += `&quality=${quality}`;
+  if (opaque) query += "&opaque=1";
+  return query;
 }
 
 /** The settings an address asks for, a plain PNG where it names none, or
  * undefined where they aren't ones an export offers. */
 export function readCanvasExport(query: {
   as?: string;
+  depth?: string;
   quality?: string;
   opaque?: string;
 }): CanvasExportSettings | undefined {
-  const { as: type = "png", quality, opaque } = query;
+  const { as: type = "png", depth, quality, opaque } = query;
   if (!isCanvasExport(type)) return undefined;
   const settings: CanvasExportSettings = { type };
+  if (depth !== undefined) {
+    if (type !== "png" && type !== "exr") return undefined;
+    const bits = EXPORT_DEPTHS[type].find((value) => String(value) === depth);
+    if (bits === undefined) return undefined;
+    settings.depth = bits;
+  }
   if (quality !== undefined) {
     const { min, max } = EXPORT_QUALITY;
     if (!takesQuality(type) || !/^\d{1,3}$/.test(quality) || Number(quality) < min || Number(quality) > max)

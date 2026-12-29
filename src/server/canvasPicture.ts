@@ -19,7 +19,9 @@ import type {
   CanvasTextSetting,
 } from "../protocol/api.ts";
 import {
+  type CanvasAssets,
   canvasSources,
+  compileCanvas,
   MAX_CANVAS_PIXELS,
   type PreparedCanvas,
   prepareCanvas,
@@ -57,7 +59,7 @@ import {
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { type Asked, imageProcessor, type StackText } from "./imageProcessor.ts";
+import { type Asked, type DeepExport, imageProcessor, type StackText } from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -497,17 +499,18 @@ export async function canvasCopy(
   });
 }
 
-/** The found canvas's flattened image as an export asks for it, at full
- * size. Only the picture is kept, so each quality tried costs an encode and
- * no drawing. `root`, `file` and `store` are as above. */
+/** Only eight-bit exports can use the cached picture. A deeper export must
+ * draw from the layers even when the cache is warm. */
 export async function canvasExport(
-  { type, quality, opaque }: CanvasExportSettings,
+  { type, quality, opaque = false, depth }: CanvasExportSettings,
   found: FoundCanvas,
   root: string,
   file: string,
   store: CanvasPictureStore,
-  asked?: Asked,
+  asked: Asked = {},
 ): Promise<Uint8Array> {
+  if (type === "exr") return flattenFound(found, asked, { type, depth: depth === 32 ? 32 : 16, opaque });
+  if (type === "png" && depth === 16) return flattenFound(found, asked, { type, opaque });
   const data = await canvasPicture(found, root, file, store, asked);
   if (type === "png" && !opaque) return data;
   return (await imageProcessor().convert({ mediaType: "image/png", data }, `image/${type}`, { quality, opaque })).data;
@@ -573,7 +576,7 @@ async function drawPicture(
 
 // Cache font bytes and parsed lookup tables by resolved file for one draw.
 // Two different paths in a canvas can name the same file.
-async function flattenFound(found: FoundCanvas, asked: Asked): Promise<Uint8Array> {
+async function flattenFound(found: FoundCanvas, asked: Asked, format?: DeepExport): Promise<Uint8Array> {
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
   const masks = new Map(found.masks.flatMap(({ mask, image }) => (image ? [[mask, image] as const] : [])));
@@ -588,29 +591,33 @@ async function flattenFound(found: FoundCanvas, asked: Asked): Promise<Uint8Arra
   };
   const source = (image: FoundImage | undefined) =>
     image && { mediaType: image.mediaType, size: image.size, data: () => contentFiles.readBytes(image.filePath) };
-  const picture = await renderCanvas(
-    found,
-    {
-      image: async (layer) => source(images.get(layer)),
-      mask: async (mask) => source(masks.get(mask)),
-      fonts: (layer) => textFonts(texts.get(layer), bytes),
-      async lut(path) {
-        const file = luts.get(path);
-        if (!file) return undefined;
-        const held =
-          cubes.get(file.filePath) ??
-          contentFiles.readText(file.filePath).then(
-            (text) => {
-              const read = readLutFile(text);
-              return "lut" in read ? read.lut : undefined;
-            },
-            () => undefined,
-          );
-        cubes.set(file.filePath, held);
-        return held;
-      },
+  const assets: CanvasAssets = {
+    image: async (layer) => source(images.get(layer)),
+    mask: async (mask) => source(masks.get(mask)),
+    fonts: (layer) => textFonts(texts.get(layer), bytes),
+    async lut(path) {
+      const file = luts.get(path);
+      if (!file) return undefined;
+      const held =
+        cubes.get(file.filePath) ??
+        contentFiles.readText(file.filePath).then(
+          (text) => {
+            const read = readLutFile(text);
+            return "lut" in read ? read.lut : undefined;
+          },
+          () => undefined,
+        );
+      cubes.set(file.filePath, held);
+      return held;
     },
-    { flatten: (stack) => imageProcessor().flatten(stack, asked) },
-  );
-  return picture.data;
+  };
+  const processor = imageProcessor();
+  if (!format) return (await renderCanvas(found, assets, { flatten: (stack) => processor.flatten(stack, asked) })).data;
+  if (!processor.exportDeep) throw new UndrawableCanvas("This host can't export at that bit depth.");
+  const stack = await compileCanvas(found, assets);
+  try {
+    return await processor.exportDeep(stack, format, asked);
+  } catch (error) {
+    throw new UndrawableCanvas(error instanceof Error ? error.message : String(error));
+  }
 }

@@ -543,15 +543,16 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           if (when) refreshes.push(() => (wrapper.hidden = !when(valuesNow())));
           const label = field.label ? el("label", "dialog-field-label", field.label) : undefined;
           if (label) wrapper.append(label);
-          // A drawn control is a button showing its value, which a <label for>
-          // would replace as its name: the label and the value name it together.
+          // Announce a button's value alongside the field label. A group has
+          // its own labelled choices, so repeating its name adds nothing.
           if (field.control) {
             const { element } = field.control;
             element.id = `dialog-field-${field.id}`;
             if (label) {
               label.id = `dialog-field-${field.id}-label`;
               label.hidden = field.labelHidden ?? false;
-              element.setAttribute("aria-labelledby", `${label.id} ${element.id}`);
+              const group = element.getAttribute("role") === "group";
+              element.setAttribute("aria-labelledby", group ? label.id : `${label.id} ${element.id}`);
             }
             drawn.set(field.id, field.control.value);
             wrapper.append(element);

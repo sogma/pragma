@@ -1,6 +1,8 @@
 import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { FloatType } from "three";
+import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CanvasFileResponse,
@@ -442,11 +444,83 @@ describe("a canvas's picture as an export asks for it", () => {
     }
   });
 
+  it("keeps a 16-bit source's neighboring shades past a cached eight-bit picture", async () => {
+    const colors = Uint16Array.of(31000, 31001, 31002, 65535, 31, 32, 33, 32768);
+    const source = await sharp(colors, { raw: { width: 2, height: 1, channels: 4 } })
+      .toColourspace("rgb16")
+      .png()
+      .toBuffer();
+    await put("art/red.png", source);
+    await poster(3, 1);
+    const plain = await exported("png");
+    const bytes = Buffer.from(await plain.arrayBuffer());
+    expect((await sharp(bytes).metadata()).bitsPerSample).toBe(8);
+    const deep = await exported("png&depth=16");
+    expect(deep.headers.get("etag")).not.toBe(plain.headers.get("etag"));
+    const image = sharp(Buffer.from(await deep.arrayBuffer()));
+    expect(await image.metadata()).toMatchObject({ bitsPerSample: 16, channels: 4 });
+    const data = await image.toColourspace("rgb16").raw({ depth: "ushort" }).toBuffer();
+    expect(new Uint16Array(data.buffer, data.byteOffset, data.length / 2)).toEqual(
+      Uint16Array.of(...colors, 0, 0, 0, 0),
+    );
+    const opaque = sharp(Buffer.from(await (await exported("png&depth=16&opaque=1")).arrayBuffer()));
+    expect(await opaque.metadata()).toMatchObject({ bitsPerSample: 16, channels: 3 });
+    const rgb = await opaque.toColourspace("rgb16").raw({ depth: "ushort" }).toBuffer();
+    expect(new Uint16Array(rgb.buffer, rgb.byteOffset, rgb.length / 2)).toEqual(
+      Uint16Array.of(31000, 31001, 31002, 32783, 32783, 32784, 65535, 65535, 65535),
+    );
+    expect(Buffer.from(await (await exported("png")).arrayBuffer())).toEqual(bytes);
+  });
+
+  it("exports fractional opacity before rounding, with independent tags for each EXR depth and transparency", async () => {
+    const layers = [{ kind: "solid" as const, color: "#ff0000", name: "Red", opacity: 0.5 }];
+    await put(file, newCanvasHtml({ width: 4, height: 2, layers }, file));
+    expect(await topLeft(await exported("png"))).toEqual([255, 0, 0, 128]);
+    const png = Buffer.from(await (await exported("png&depth=16")).arrayBuffer());
+    const pixel = await sharp(png).toColourspace("rgb16").raw({ depth: "ushort" }).toBuffer();
+    expect(pixel.readUInt16LE(6)).toBe(32768);
+    const tags = new Set<string>();
+    for (const [type, bits, opaque] of [
+      ["exr", 16, false],
+      ["exr&depth=32", 32, false],
+      ["exr&depth=32&opaque=1", 32, true],
+    ] as const) {
+      const response = await exported(type);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/x-exr");
+      const tag = response.headers.get("etag") ?? "";
+      expect(tag).toContain("as=exr");
+      tags.add(tag);
+      expect((await exported(type, { headers: { "if-none-match": tag } })).status).toBe(304);
+      const image = new EXRLoader().setDataType(FloatType).parse(await response.arrayBuffer());
+      expect(image).toMatchObject({
+        width: 4,
+        height: 2,
+        header: { channels: Array.from(opaque ? "BGR" : "ABGR", (name) => ({ name, pixelType: bits === 16 ? 1 : 2 })) },
+      });
+      expect(image.data?.slice(0, 4)).toEqual(
+        opaque ? Float32Array.of(1, 0.21404114, 0.21404114, 1) : Float32Array.of(0.5, 0, 0, 0.5),
+      );
+    }
+    expect(tags.size).toBe(3);
+    expect(await topLeft(await pictureOf(file))).toEqual([255, 0, 0, 128]);
+  });
+
   it("refuses what no export offers, and any of it for a smaller copy", async () => {
     await put("art/red.png", await solid("#ff0000"));
     await poster(4, 4);
     expect((await exported("gif")).status).toBe(400);
-    for (const wrong of ["jpeg&copy=tile", "png&opaque=1&copy=tile", "png&quality=50", "jpeg&quality=0"])
+    for (const wrong of [
+      "jpeg&copy=tile",
+      "png&opaque=1&copy=tile",
+      "png&quality=50",
+      "jpeg&quality=0",
+      "png&depth=16&copy=tile",
+      "png&depth=16&layer=0",
+      "exr&copy=tile",
+      "exr&layer=0",
+      "exr&depth=8",
+    ])
       expect((await exported(wrong)).status, wrong).toBe(400);
   });
 

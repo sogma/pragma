@@ -61,12 +61,16 @@ export interface Asked {
   onScreen?: boolean;
 }
 
+/** An export drawn before the flattened PNG rounds the channels to bytes. */
+export type DeepExport = { type: "png"; opaque: boolean } | { type: "exr"; depth: 16 | 32; opaque: boolean };
+
 /** Each call rejects when the picture can't be read or the work can't be
  * done, as when no image library loads; a caller falls back on the picture
  * as it is. */
 export interface ImageProcessor extends CanvasRenderer {
   /** `asked` may change while the stack waits for its turn. */
   flatten(stack: PictureStack, asked?: Asked): Promise<Picture<"image/png">>;
+  exportDeep?(stack: PictureStack, format: DeepExport, asked?: Asked): Promise<Uint8Array>;
   /** Validate the pixels before a desktop import and measure them as displayed. */
   inspectImage?(picture: Picture | VectorPicture): Promise<{ width: number; height: number }>;
   /** The picture's size as displayed, from its header alone. */

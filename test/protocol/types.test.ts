@@ -268,6 +268,14 @@ describe("pdfMediaTypeForPath", () => {
   });
 });
 
+it("carries OpenEXR exports as files without offering them as images to draw", () => {
+  expect(rawFileTypeForPath("render/plate.EXR")).toBe("image/x-exr");
+  expect(rawFileTypeForPath("render.exr/notes.md")).toBeUndefined();
+  expect(rawFileTypeForPath("plate.exr.txt")).toBeUndefined();
+  expect(imageMediaTypeForPath("plate.exr")).toBeUndefined();
+  expect(thumbnailKindForPath("plate.exr")).toBeUndefined();
+});
+
 describe("LUTs", () => {
   it("reads a .cube in any case, and only the file's own extension", () => {
     expect(isLutFile("looks/Film Print.cube")).toBe(true);

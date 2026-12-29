@@ -10,7 +10,6 @@
 import type { AgentModelList, FlowAgent } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
 import type { AreaBox, AreaShape } from "./canvasArea.ts";
-import type { CanvasExport } from "./canvasExports.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
@@ -24,7 +23,7 @@ import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
 import type { ReferenceQuery, ReferenceSelection } from "./resolveReferencesNode.ts";
-import type { IfNameTaken } from "./savedMedia.ts";
+import type { SaveImageSettings } from "./savedMedia.ts";
 import type { SetupNeed } from "./setupNeed.ts";
 import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
@@ -3126,12 +3125,9 @@ export type FlowImageResponse = PickedImagePayload;
 // size, as a file at `targetPath`, a path in a folder the Flow may write in.
 // `ifNameTaken` says what happens where a file has that name. `quality` runs
 // from 1 to 100, only for a type that takes one.
-export interface FlowSaveImageRequestBody extends FlowRequestBody {
+export interface FlowSaveImageRequestBody extends FlowRequestBody, SaveImageSettings {
   targetPath: string;
   image: MediaGraph;
-  type: CanvasExport;
-  quality?: number;
-  ifNameTaken: IfNameTaken;
   run?: string;
 }
 

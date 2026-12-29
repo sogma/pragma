@@ -151,6 +151,10 @@
   border-top: 1px solid var(--border-color);
 }
 
+.segmented-option.export-depth-option {
+  flex: 1;
+}
+
 /* Where Export saves: segments that share the field's width, each with its
    glyph beside its name. */
 .export-target .segmented-option {

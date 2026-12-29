@@ -28,6 +28,8 @@ function setup(
   typed: {
     name: string;
     type?: string;
+    pngDepth?: string;
+    exrDepth?: string;
     folder?: string;
     library?: string;
     transparency?: string;
@@ -68,6 +70,8 @@ describe("exportCanvas", () => {
     expect(fields.map((field) => [field.id, field.value])).toEqual([
       ["name", "poster"],
       ["type", undefined],
+      ["pngDepth", undefined],
+      ["exrDepth", undefined],
       ["transparency", "true"],
       ["quality", undefined],
       ["target", undefined],
@@ -94,16 +98,31 @@ describe("exportCanvas", () => {
     expect(webp.deps.fetchPicture).toHaveBeenCalledWith("art/poster.canvas.html", { type: "webp", quality: 90 });
   });
 
-  it("asks for the quality and the transparency set, each only of a type that takes it", async () => {
+  it("asks for bit depth, quality and transparency only when the selected format takes them", async () => {
     const asked = async (type: string) => {
-      const { deps } = setup({ name: "poster", type, transparency: "false", quality: "40" });
+      const { deps } = setup({
+        name: "poster",
+        type,
+        pngDepth: "16",
+        exrDepth: "32",
+        transparency: "false",
+        quality: "40",
+      });
       await exportCanvas(deps, "art/poster.canvas.html", []);
       return deps.fetchPicture.mock.calls[0];
     };
     const at = "art/poster.canvas.html";
-    expect(await asked("png")).toEqual([at, { type: "png", opaque: true }]);
+    expect(await asked("png")).toEqual([at, { type: "png", depth: 16, opaque: true }]);
+    expect(await asked("exr")).toEqual([at, { type: "exr", depth: 32, opaque: true }]);
     expect(await asked("jpeg")).toEqual([at, { type: "jpeg", quality: 40 }]);
     expect(await asked("webp")).toEqual([at, { type: "webp", quality: 40, opaque: true }]);
+  });
+
+  it("downloads an OpenEXR as a 16-bit float by default", async () => {
+    const { deps, picture } = setup({ name: "poster.EXR", type: "exr", target: "device" });
+    await exportCanvas(deps, "art/poster.canvas.html", []);
+    expect(deps.fetchPicture).toHaveBeenCalledWith("art/poster.canvas.html", { type: "exr", depth: 16 });
+    expect(deps.download).toHaveBeenCalledWith("poster.exr", picture);
   });
 
   it("offers PNG first, and shows the extension and what each type does to the picture", async () => {
@@ -111,10 +130,15 @@ describe("exportCanvas", () => {
     await exportCanvas(deps, "art/poster.canvas.html", []);
     const [{ fields }] = dialog.form.mock.calls[0] as [FormOptions];
     const [name, type] = fields;
-    expect(type.choices?.map(({ label }) => label)).toEqual(["PNG", "JPEG", "WebP"]);
+    expect(type.choices?.map(({ label }) => label)).toEqual(["PNG", "JPEG", "WebP", "OpenEXR"]);
     const shown = (text: FormField["suffix"], picked: string, transparency = "true") =>
       typeof text === "function" ? text({ type: picked, transparency }) : text;
-    expect(["png", "jpeg", "webp"].map((picked) => shown(name.suffix, picked))).toEqual([".png", ".jpg", ".webp"]);
+    expect(["png", "jpeg", "webp", "exr"].map((picked) => shown(name.suffix, picked))).toEqual([
+      ".png",
+      ".jpg",
+      ".webp",
+      ".exr",
+    ]);
     expect(["png", "jpeg", "webp"].map((picked) => shown(type.description, picked))).toEqual([
       "",
       "A smaller file. Transparent areas turn white.",
@@ -126,7 +150,8 @@ describe("exportCanvas", () => {
     ]);
     const shows = (picked: string) =>
       fields.filter(({ when }) => when?.({ type: picked, transparency: "true", target: "device" })).map(({ id }) => id);
-    expect(shows("png")).toEqual(["transparency"]);
+    expect(shows("png")).toEqual(["pngDepth", "transparency"]);
+    expect(shows("exr")).toEqual(["exrDepth", "transparency"]);
     expect(shows("jpeg")).toEqual(["quality"]);
     expect(shows("webp")).toEqual(["transparency", "quality"]);
   });

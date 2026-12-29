@@ -1086,10 +1086,16 @@ export function isFontFile(filePath: string): boolean {
   return fontMediaTypeForPath(filePath) !== undefined;
 }
 
-/** What the raw-file route serves a file as: media, a LUT or a font, the
- * files a pane reads as bytes, never as a document's text. They are also the
- * files a drop copies in through the upload route. */
-export function rawFileTypeForPath(filePath: string): SpaceMediaType | LutMediaType | FontMediaType | undefined {
+// A canvas can export an EXR to a space or library. Keep it out of the image
+// types that panes, layers and Flows have to be able to read.
+export const EXR_MEDIA_TYPE = "image/x-exr";
+export const isExrFile = (filePath: string): boolean => hasExtension(filePath, ".exr");
+
+/** Files carried as bytes by the raw-file and upload routes. */
+export function rawFileTypeForPath(
+  filePath: string,
+): SpaceMediaType | LutMediaType | FontMediaType | typeof EXR_MEDIA_TYPE | undefined {
+  if (isExrFile(filePath)) return EXR_MEDIA_TYPE;
   return mediaTypeForPath(filePath) ?? extensionMediaType(LUT_EXTENSIONS, filePath) ?? fontMediaTypeForPath(filePath);
 }
 

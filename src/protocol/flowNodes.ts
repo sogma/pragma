@@ -4,7 +4,7 @@ import { flowAgentOf } from "./agentSetup.ts";
 import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletComputes, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
-import { CANVAS_EXPORTS, EXPORT_QUALITY, EXPORT_TYPES } from "./canvasExports.ts";
+import { EXPORT_QUALITY, EXPORT_TYPES, SAVE_IMAGE_FORMATS } from "./canvasExports.ts";
 import { columnIdOf } from "./columnId.ts";
 import {
   type CollectSlots,
@@ -1303,7 +1303,7 @@ const saveImage = withPathInput(
     ],
     outputs: [textPort("path", "The image saved. A node wired from it runs after the save.")],
     configFields: [
-      { key: "format", label: "Format", type: "select", options: CANVAS_EXPORTS, optionLabels: EXPORT_TYPES },
+      { key: "format", label: "Format", type: "select", options: SAVE_IMAGE_FORMATS, optionLabels: EXPORT_TYPES },
       {
         key: "quality",
         label: "Quality",

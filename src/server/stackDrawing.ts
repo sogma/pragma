@@ -48,6 +48,8 @@ import {
   type Surface,
 } from "./compositing.ts";
 import type { DrawingCost } from "./drawingTurns.ts";
+import type { DeepExport } from "./imageProcessor.ts";
+import { openExrBytes } from "./openExr.ts";
 import {
   type Channels,
   clip,
@@ -109,8 +111,8 @@ interface Bands {
   over?: Omit<PixelAdjustment, "kind" | "change">;
   changes?: readonly Recoloring[];
   layers: readonly PartNode[];
-  /** Floats, or the bytes of the finished picture. */
-  out: Uint8Array | Float32Array;
+  out: Channels;
+  opaque?: boolean;
 }
 
 interface BandFilm extends Omit<FilmPass, "pixels" | "first"> {
@@ -183,7 +185,7 @@ async function drawBand(job: Bands, piece: number): Promise<void> {
   if (!finished) return;
   for (let at = 0; at < data.length; at += 4 * SLICE) {
     if (at > 0) await handBack();
-    roundPixels(data.subarray(at, at + 4 * SLICE), finished.subarray(at, at + 4 * SLICE));
+    roundPixels(data.subarray(at, at + 4 * SLICE), finished.subarray(at, at + 4 * SLICE), job.opaque);
   }
 }
 
@@ -264,21 +266,45 @@ async function drawLight(job: Light, piece: number): Promise<void> {
 
 // ---- What is drawn whole first ----
 
+interface DrawingOptions {
+  threads?: number;
+  rows?: number;
+}
+
 /** The layers, top first, drawn over transparency at `width` × `height` by
  * `threads` threads, or by this one without any. With threads, give it pixels
  * in shared memory: any others are copied to each. */
+export function composite(
+  width: number,
+  height: number,
+  layers: readonly PixelNode[],
+  options?: DrawingOptions,
+): Promise<Uint8Array>;
+export function composite(
+  width: number,
+  height: number,
+  layers: readonly PixelNode[],
+  options: DrawingOptions,
+  format: DeepExport | undefined,
+): Promise<Channels>;
 export async function composite(
   width: number,
   height: number,
   layers: readonly PixelNode[],
-  { threads = drawingCost(width, height, layers).threads, rows = ROWS }: { threads?: number; rows?: number } = {},
-): Promise<Uint8Array> {
+  { threads = drawingCost(width, height, layers).threads, rows = ROWS }: DrawingOptions = {},
+  format?: DeepExport,
+): Promise<Channels> {
   const canvas = { left: 0, top: 0, right: width, bottom: height };
   const crew = threads ? startCrew(WORKER_URL, threads, "canvas thread") : undefined;
-  // Memory of its own, so nothing else the drawing took is held with it.
-  const out = new Uint8Array(memory(crew, width * height * 4));
   try {
-    await stackDrawing(crew, canvas, rows).picture(canvas, layers, out);
+    const count = width * height * 4;
+    const out =
+      format?.type === "exr"
+        ? new Float32Array(memory(crew, count * 4))
+        : format
+          ? new Uint16Array(memory(crew, count * 2))
+          : new Uint8Array(memory(crew, count));
+    await stackDrawing(crew, canvas, rows).picture(canvas, layers, out, format?.opaque);
     return out;
   } finally {
     await crew?.stop();
@@ -306,12 +332,12 @@ const filmsOver = ({ changes = [], layers }: PixelGroup): FilmChange[] => [
 const readsFar = (effects: Effects | undefined) =>
   effects !== undefined && Math.max(...Object.values(effectNeeds(effects))) > ROWS;
 
-interface BandSetting extends Pick<Bands, "over" | "changes" | "layers"> {
+interface BandSetting extends Pick<Bands, "over" | "changes" | "layers" | "opaque"> {
   film?: LayerFilm;
   /** Absent, the canvas. */
   frame?: Rect;
-  /** The finished picture's bytes. Absent, floats are drawn. */
-  out?: Uint8Array;
+  /** Intermediate pictures always use floats, regardless of the final depth. */
+  out?: Channels;
 }
 
 function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
@@ -400,7 +426,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
     const replaces = !out && drawnHere(beneath);
     if (replaces && pass) pass.edges = await edgesOf(beneath.pixels, pass.margin);
     const finished = out && { pixels: { width, height, data: out }, x: rect.left, y: rect.top };
-    const drawn: Placed<Uint8Array | Float32Array> = finished ?? (replaces ? beneath : pictureIn(rect));
+    const drawn = finished ?? (replaces ? beneath : pictureIn(rect));
     const pictures = { beneath: beneath?.pixels.data, out: drawn.pixels.data };
     const job: Bands = { kind: "bands", rect, frame, rows, ...pictures, film: pass, layers, ...rest };
     await run(job, Math.ceil(height / rows));
@@ -412,7 +438,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
 
   // Layers drawn over transparency in `rect`. A Film stops the bands until all
   // that lies beneath it is drawn.
-  async function picture(rect: Rect, nodes: readonly PixelNode[], out?: Uint8Array): Promise<Placed> {
+  async function picture(rect: Rect, nodes: readonly PixelNode[], out?: Channels, opaque?: boolean): Promise<Placed> {
     let beneath: Placed | undefined;
     let film: { film?: LayerFilm; over?: Bands["over"] } = {};
     let layers: PartNode[] = [];
@@ -428,7 +454,7 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
         if (part) layers = [part, ...layers];
       }
     }
-    return drawBands(rect, beneath, { ...film, layers, out });
+    return drawBands(rect, beneath, { ...film, layers, out, opaque });
   }
 
   // A node as a band can draw it, where `within` shows it.
@@ -522,14 +548,21 @@ const SQUARE_BYTES = 13 * 1024 ** 2;
 
 /** The most threads a drawing is worth, and about how much memory it takes. The
  * layers' pixels needn't be loaded. */
-export function drawingCost(width: number, height: number, layers: readonly PixelNode[]): DrawingCost {
+export function drawingCost(
+  width: number,
+  height: number,
+  layers: readonly PixelNode[],
+  format?: DeepExport,
+): DrawingCost {
   const canvas = { left: 0, top: 0, right: width, bottom: height };
   // The pixels each step goes over.
   let steps = 0;
   // In bytes: what is kept to the end, the largest image, which is there twice
   // while it is copied for the threads, and the most that a Film's light, the
   // rows it keeps and a far effect take.
-  let kept = pixelsIn(canvas) * 4;
+  // A deep export holds the final channels while it encodes the file.
+  let kept = pixelsIn(canvas) * (format ? PIXEL : 4);
+  if (format?.type === "exr") kept += openExrBytes(width, height, format.depth, format.opaque);
   let loaded = 0;
   let light = 0;
   let edges = 0;

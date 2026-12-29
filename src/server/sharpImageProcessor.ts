@@ -19,17 +19,21 @@ import {
 } from "./compositing.ts";
 import { drawingTurns } from "./drawingTurns.ts";
 import type {
+  Asked,
+  DeepExport,
   EncodeOptions,
   ImageProcessor,
   InlinePicture,
   NamedBox,
   Picture,
+  PictureStack,
   StackLayer,
   StackMask,
   StackTextSetting,
   VectorPicture,
 } from "./imageProcessor.ts";
 import { keptType } from "./keptType.ts";
+import { openExr } from "./openExr.ts";
 import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
 import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
 import { composite, drawingCost } from "./stackDrawing.ts";
@@ -346,93 +350,97 @@ export function createSharpImageProcessor(): ImageProcessor {
       return drawn ? { ...drawn, svg: drawn.svg() } : null;
     },
 
-    // The math is compositing.ts's, so sharp only decodes each layer, sized
-    // and then cut to the part inside the stack, or as far past it as the
-    // effects on it and its groups read, and encodes the result. An extract
-    // after a resize cuts the resized picture.
     async flatten(stack, asked) {
-      const sharp = await load();
-      // Every size is known before any image is read, so a canvas waits for its
-      // memory and its turn with nothing loaded.
-      const reads: { pixels: Pixels<FileData>; read: () => Promise<Pixels<FileData>> }[] = [];
-      const later: ReadLater = ({ width, height }, read, deep) => {
-        const pixels = { width, height, data: deep ? new Uint16Array() : new Uint8Array() };
-        reads.push({ pixels, read });
-        return pixels;
-      };
-      const { width, height } = stack;
-      const canvas = { left: 0, top: 0, right: width, bottom: height };
-      const layOut = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
-        if (layer.opacity <= 0) return undefined;
-        if (layer.kind === "group") {
-          const { isolated, opacity, blend, changes, effects } = layer;
-          const mask = await covering(layer.mask, readByEffects(within, effects), later);
-          const layers = await layOutAll(layer.layers, readByLayer(within, effects, changes));
-          return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
-        }
-        if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within, later) };
-        if (layer.kind === "gradient") {
-          return { ...layer, box: canvas, mask: await covering(layer.mask, canvas, later) };
-        }
-        const source = await sourceOf(layer);
-        if (!source) return undefined;
-        const { turn, frame } = source;
-        const { opacity, blend, changes } = layer;
-        let effects = outlinedApart(layer);
-        // Blur, stroke and spread use a square aligned with the layer, and
-        // colors change before the turn.
-        if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
-          const local = sourceBounds(within, turn);
-          const base = draw({ ...source, turn: undefined }, readByLayer(local, effects, changes), later);
-          if (!base) return undefined;
-          const mask = await covering(layer.mask, readByEffects(local, effects), later, turn);
-          const own = { ...base, opacity: 1, changes, frame, mask, effects };
-          const box = lookBox(own, local);
-          const area = box && clip(turnedBounds(box, turn), within);
-          return (
-            area && { kind: "turned", layer: own, box, turned: { turn, scaleX: 1, scaleY: 1, area }, opacity, blend }
-          );
-        }
-        if (turn && effects?.shadow) {
-          const { x, y } = rotatePoint(effects.shadow, { x: 0, y: 0 }, turn.angle);
-          effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
-        }
-        const placed = draw(source, readByLayer(within, effects, changes), later);
-        if (!placed) return undefined;
-        const mask = await covering(layer.mask, readByEffects(within, effects), later);
-        return { ...placed, opacity, blend, changes, frame, mask, effects };
-      };
-      const layOutAll = async (layers: readonly StackLayer[], within: Rect): Promise<PixelNode[]> => {
-        const nodes: PixelNode[] = [];
-        for (const layer of layers) {
-          const node = await layOut(layer, within);
-          if (node) nodes.push(node);
-        }
-        return nodes;
-      };
-      const layers = await layOutAll(stack.layers, canvas);
-      const place = await drawingTurns.enter(drawingCost(width, height, layers), asked);
-      const { threads } = place;
-      try {
-        for (const { pixels, read } of reads) {
-          const { data } = await read();
-          pixels.data = threads ? await sharedPixels(data) : data;
-        }
-        const data = await place.draw(() => composite(width, height, layers, { threads }));
-        // Encoding takes memory of its own, so the layers go first.
-        layers.length = 0;
-        reads.length = 0;
-        return {
-          mediaType: "image/png",
-          data: await sharp(data, { raw: { width, height, channels: 4 } })
-            .png()
-            .toBuffer(),
-        };
-      } finally {
-        place.leave();
-      }
+      return { mediaType: "image/png", data: await drawStack(stack, asked) };
     },
+    exportDeep: (stack, format, asked) => drawStack(stack, asked, format),
   };
+
+  // Size each layer before cutting to the part the stack and its effects read.
+  // An extract after a resize cuts the resized picture.
+  async function drawStack(stack: PictureStack, asked?: Asked, format?: DeepExport): Promise<Uint8Array> {
+    const sharp = await load();
+    // Every size is known before any image is read, so a canvas waits for its
+    // memory and its turn with nothing loaded.
+    const reads: { pixels: Pixels<FileData>; read: () => Promise<Pixels<FileData>> }[] = [];
+    const later: ReadLater = ({ width, height }, read, deep) => {
+      const pixels = { width, height, data: deep ? new Uint16Array() : new Uint8Array() };
+      reads.push({ pixels, read });
+      return pixels;
+    };
+    const { width, height } = stack;
+    const canvas = { left: 0, top: 0, right: width, bottom: height };
+    const layOut = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
+      if (layer.opacity <= 0) return undefined;
+      if (layer.kind === "group") {
+        const { isolated, opacity, blend, changes, effects } = layer;
+        const mask = await covering(layer.mask, readByEffects(within, effects), later);
+        const layers = await layOutAll(layer.layers, readByLayer(within, effects, changes));
+        return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
+      }
+      if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within, later) };
+      if (layer.kind === "gradient") {
+        return { ...layer, box: canvas, mask: await covering(layer.mask, canvas, later) };
+      }
+      const source = await sourceOf(layer);
+      if (!source) return undefined;
+      const { turn, frame } = source;
+      const { opacity, blend, changes } = layer;
+      let effects = outlinedApart(layer);
+      // Blur, stroke and spread use a square aligned with the layer, and
+      // colors change before the turn.
+      if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
+        const local = sourceBounds(within, turn);
+        const base = draw({ ...source, turn: undefined }, readByLayer(local, effects, changes), later);
+        if (!base) return undefined;
+        const mask = await covering(layer.mask, readByEffects(local, effects), later, turn);
+        const own = { ...base, opacity: 1, changes, frame, mask, effects };
+        const box = lookBox(own, local);
+        const area = box && clip(turnedBounds(box, turn), within);
+        return (
+          area && { kind: "turned", layer: own, box, turned: { turn, scaleX: 1, scaleY: 1, area }, opacity, blend }
+        );
+      }
+      if (turn && effects?.shadow) {
+        const { x, y } = rotatePoint(effects.shadow, { x: 0, y: 0 }, turn.angle);
+        effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
+      }
+      const placed = draw(source, readByLayer(within, effects, changes), later);
+      if (!placed) return undefined;
+      const mask = await covering(layer.mask, readByEffects(within, effects), later);
+      return { ...placed, opacity, blend, changes, frame, mask, effects };
+    };
+    const layOutAll = async (layers: readonly StackLayer[], within: Rect): Promise<PixelNode[]> => {
+      const nodes: PixelNode[] = [];
+      for (const layer of layers) {
+        const node = await layOut(layer, within);
+        if (node) nodes.push(node);
+      }
+      return nodes;
+    };
+    const layers = await layOutAll(stack.layers, canvas);
+    const place = await drawingTurns.enter(drawingCost(width, height, layers, format), asked);
+    const { threads } = place;
+    try {
+      for (const { pixels, read } of reads) {
+        const { data } = await read();
+        pixels.data = threads ? await sharedPixels(data) : data;
+      }
+      const data = await place.draw(() => composite(width, height, layers, { threads }, format));
+      // Encoding takes memory of its own, so the layers go first.
+      layers.length = 0;
+      reads.length = 0;
+      if (format?.type === "exr" && data instanceof Float32Array) {
+        return await openExr({ width, height, data }, format.depth, format.opaque);
+      }
+      const image = sharp(data, { raw: { width, height, channels: 4 } });
+      if (data instanceof Uint16Array) image.toColourspace("rgb16");
+      if (format?.opaque) image.removeAlpha();
+      return await image.png().toBuffer();
+    } finally {
+      place.leave();
+    }
+  }
 }
 
 // Pixels moved to memory that threads share, where any other is copied to each

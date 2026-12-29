@@ -19,7 +19,7 @@ import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
-import { isCanvasFile } from "../../protocol/types.ts";
+import { EXR_MEDIA_TYPE, isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
 import { CanvasFillError, fillCanvas } from "../canvasFill.ts";
 import { recentCanvases } from "../canvasListing.ts";
@@ -206,7 +206,7 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
   // cache. A gallery can show an older version, but an opening canvas
   // asks for `current` so a changed layer rules the tile out too.
   //
-  // `as`, `quality` and `opaque` ask for the whole picture as an export
+  // `as`, `depth`, `quality` and `opaque` ask for the whole picture as an export
   // offers it, and `layer`, a place such as `2.0`, for one layer alone.
   app.get("/api/canvas/picture", async (c) => {
     const target = c.req.query("path");
@@ -217,7 +217,7 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     if (copy !== undefined && !isCanvasCopy(copy)) return c.text("Not a copy of a canvas", 400);
     const asked = readCanvasExport(c.req.query());
     if (!asked) return c.text("A canvas can't be exported as that", 400);
-    const plain = asked.type === "png" && !asked.opaque;
+    const plain = asked.type === "png" && asked.depth !== 16 && !asked.opaque;
     if (copy && !plain) return c.text("A copy has a type of its own", 400);
     const layer = c.req.query("layer");
     if (layer !== undefined && !LAYER_PLACE.test(layer)) return c.text("Not a layer's place", 400);
@@ -268,10 +268,15 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
         return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
       }
       // An export always names its type, so without one the editor shows it.
-      const onScreen = c.req.query("as") === undefined;
+      const onScreen = plain && c.req.query("as") === undefined;
       const { rootDir, filePath } = resolved;
       const data = await canvasExport(asked, found, rootDir, filePath, canvasPictures, { onScreen });
-      return c.body(Buffer.from(data), 200, { ...headers, "content-type": `image/${asked.type}` });
+      const mediaType = asked.type === "exr" ? EXR_MEDIA_TYPE : `image/${asked.type}`;
+      const bytes =
+        data.buffer instanceof ArrayBuffer
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : Buffer.from(data);
+      return c.body(bytes, 200, { ...headers, "content-type": mediaType });
     } catch (error) {
       if (error instanceof UndrawableCanvas) return c.text(error.message, 422);
       throw error;

@@ -60,6 +60,7 @@ describe("a Save Image's settings", () => {
 
   test.each([
     [{ format: "tiff" }, "format", '"format" holds "tiff"; it holds png, jpeg or webp.'],
+    [{ format: "exr" }, "format", '"format" holds "exr"; it holds png, jpeg or webp.'],
     [{ ifNameTaken: "ask" }, "ifNameTaken", '"ifNameTaken" holds "ask"; it holds increment, overwrite, skip or error.'],
     ...["0", "101", "7.5", "-1", "good", 80].map((quality): [Record<string, unknown>, string, string] => [
       { format: "jpeg", quality },

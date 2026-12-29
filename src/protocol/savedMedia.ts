@@ -1,11 +1,11 @@
 // What a Flow's Save nodes ask for: the name of a new file in a folder, what
 // happens where the folder has that name, and how a picture is encoded.
 import {
-  CANVAS_EXPORTS,
-  type CanvasExport,
   EXPORT_QUALITY,
   EXPORT_TYPES,
-  isCanvasExport,
+  isSaveImageFormat,
+  SAVE_IMAGE_FORMATS,
+  type SaveImageFormat,
   takesQuality,
 } from "./canvasExports.ts";
 import { type ClockReading, fillDates } from "./datePlaceholders.ts";
@@ -47,7 +47,7 @@ export function numberedStem(stem: string, taken: Iterable<string>): string {
 export const SAVE_IMAGE_NODE_TYPE = "saveImage";
 
 export interface SaveImageSettings {
-  type: CanvasExport;
+  type: SaveImageFormat;
   /** Only for a type that takes one. */
   quality?: number;
   ifNameTaken: IfNameTaken;
@@ -61,9 +61,10 @@ export function saveImageSettings(
   config: Readonly<Record<string, unknown>>,
 ): SaveImageSettings | { field: string; message: string } {
   const { format, quality, ifNameTaken } = config;
-  const type = format || CANVAS_EXPORTS[0];
-  if (!isCanvasExport(type)) {
-    return { field: "format", message: `"format" holds ${JSON.stringify(format)}; it holds ${oneOf(CANVAS_EXPORTS)}.` };
+  const type = format || SAVE_IMAGE_FORMATS[0];
+  if (!isSaveImageFormat(type)) {
+    const message = `"format" holds ${JSON.stringify(format)}; it holds ${oneOf(SAVE_IMAGE_FORMATS)}.`;
+    return { field: "format", message };
   }
   const taken = ifNameTaken || IF_NAME_TAKEN[0];
   if (!isIfNameTaken(taken)) {
@@ -83,7 +84,7 @@ export function saveImageSettings(
 
 /** An image file's name for `typed`, its extension the type's whatever was
  * typed, or "" where nothing in it can name a file. */
-export function savedImageName(typed: string, type: CanvasExport): string {
+export function savedImageName(typed: string, type: SaveImageFormat): string {
   const stem = fileStemFor(typed, /\.(png|jpe?g|webp|gif|avif)$/i);
   return stem && `${stem}${EXPORT_TYPES[type].extension}`;
 }

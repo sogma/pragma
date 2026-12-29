@@ -232,6 +232,14 @@ describe("buildTree — LUTs", () => {
   });
 });
 
+it("lists a canvas's EXR export in both a space and a library", async () => {
+  writeFileSync(path.join(library, "shots", "Poster.EXR"), "");
+  for (const root of ["space", "library"] as const) {
+    const tree = await buildTree(library, library, root);
+    expect(tree.find((node) => node.name === "shots")?.children?.map((node) => node.name)).toContain("Poster.EXR");
+  }
+});
+
 describe("buildTree — font files", () => {
   beforeEach(() => {
     writeFileSync(path.join(library, "shots", "Display.woff2"), "");

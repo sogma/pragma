@@ -276,6 +276,7 @@ describe("saving over HTTP", () => {
 
   it.each([
     ["type", { type: "tiff" }],
+    ["type", { type: "exr", quality: undefined, targetPath: "space:out/image.exr" }],
     ["quality", { quality: 0 }],
     ["quality", { quality: "80" }],
     ["quality", { type: "png", targetPath: "space:out/image.png" }],

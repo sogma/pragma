@@ -45,7 +45,7 @@ import type {
   VideoReferencePayload,
   WriteTableResponse,
 } from "../../protocol/api.ts";
-import { CANVAS_EXPORTS, EXPORT_QUALITY, isCanvasExport, takesQuality } from "../../protocol/canvasExports.ts";
+import { EXPORT_QUALITY, isSaveImageFormat, SAVE_IMAGE_FORMATS, takesQuality } from "../../protocol/canvasExports.ts";
 import { parseClock } from "../../protocol/datePlaceholders.ts";
 import { modelSettingValues } from "../../protocol/flowNodes.ts";
 import { type ClassQuery, readClassQuery } from "../../protocol/loadClassNode.ts";
@@ -326,7 +326,8 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
 
   flowRoute("save-image", async (c, body, doc) => {
     const { type, quality, ifNameTaken } = body as Incoming<FlowSaveImageRequestBody>;
-    if (!isCanvasExport(type)) throw new FlowRequestError(400, `type must be one of ${CANVAS_EXPORTS.join(", ")}`);
+    if (!isSaveImageFormat(type))
+      throw new FlowRequestError(400, `type must be one of ${SAVE_IMAGE_FORMATS.join(", ")}`);
     const { min, max } = EXPORT_QUALITY;
     if (quality !== undefined) {
       const fits = takesQuality(type) && Number.isInteger(quality) && Number(quality) >= min && Number(quality) <= max;

@@ -8,8 +8,9 @@ import {
 } from "../../src/protocol/canvasExports.ts";
 
 describe("a canvas's export", () => {
-  it("is a PNG, a JPEG or a WebP", () => {
-    expect(["png", "jpeg", "webp", "jpg", "gif", undefined].map(isCanvasExport)).toEqual([
+  it("is a PNG, a JPEG, a WebP or an OpenEXR", () => {
+    expect(["png", "jpeg", "webp", "exr", "jpg", "gif", undefined].map(isCanvasExport)).toEqual([
+      true,
       true,
       true,
       true,
@@ -22,7 +23,12 @@ describe("a canvas's export", () => {
   it("carries its settings in an address, and reads them back", () => {
     const all: [CanvasExportSettings, string][] = [
       [{ type: "png" }, "as=png"],
+      [{ type: "png", depth: 8 }, "as=png&depth=8"],
+      [{ type: "png", depth: 16, opaque: true }, "as=png&depth=16&opaque=1"],
       [{ type: "png", opaque: true }, "as=png&opaque=1"],
+      [{ type: "exr" }, "as=exr"],
+      [{ type: "exr", depth: 16 }, "as=exr&depth=16"],
+      [{ type: "exr", depth: 32, opaque: true }, "as=exr&depth=32&opaque=1"],
       [{ type: "jpeg", quality: 1 }, "as=jpeg&quality=1"],
       [{ type: "webp", quality: 100, opaque: true }, "as=webp&quality=100&opaque=1"],
     ];
@@ -37,6 +43,13 @@ describe("a canvas's export", () => {
     for (const query of [
       { as: "gif" },
       { as: "png", quality: "80" },
+      { as: "exr", quality: "80" },
+      { as: "png", depth: "32" },
+      { as: "png", depth: "16.0" },
+      { as: "exr", depth: "8" },
+      { as: "exr", depth: "" },
+      { as: "jpeg", depth: "8" },
+      { as: "webp", depth: "16" },
       { quality: "80" },
       { as: "jpeg", opaque: "1" },
       { as: "png", opaque: "yes" },

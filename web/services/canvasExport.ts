@@ -7,6 +7,7 @@ import {
   CANVAS_EXPORTS,
   type CanvasExport,
   type CanvasExportSettings,
+  EXPORT_DEPTHS,
   EXPORT_TYPES,
   holdsTransparency,
   isCanvasExport,
@@ -20,7 +21,7 @@ import {
   parseRootedPath,
 } from "../../src/protocol/rootedPath.ts";
 import { stripExtension } from "../core/paths.ts";
-import { createSegmented } from "../lib/segmented.ts";
+import { createSegmented, type SegmentedOption } from "../lib/segmented.ts";
 import { createQualityField, keepLastPicture } from "./canvasExportQuality.ts";
 import type { DialogService, FormField } from "./dialog.ts";
 import { frameFileName, frameNameRefusal } from "./saveFrame.ts";
@@ -63,11 +64,15 @@ const typeOf = ({ type }: Record<string, string>): CanvasExport => (isCanvasExpo
  * nothing. */
 function settingsOf(values: Record<string, string>): CanvasExportSettings {
   const type = typeOf(values);
-  return {
-    type,
-    ...(takesQuality(type) ? { quality: Number(values.quality) } : {}),
-    ...(holdsTransparency(type) && values.transparency === "false" ? { opaque: true } : {}),
-  };
+  const settings: CanvasExportSettings = { type };
+  if (type === "png" || type === "exr") {
+    const depths = EXPORT_DEPTHS[type];
+    const depth = depths.find((bits) => String(bits) === values[`${type}Depth`]) ?? depths[0];
+    if (depth !== 8) settings.depth = depth;
+  }
+  if (takesQuality(type)) settings.quality = Number(values.quality);
+  if (holdsTransparency(type) && values.transparency === "false") settings.opaque = true;
+  return settings;
 }
 
 function descriptionOf(values: Record<string, string>): string {
@@ -81,14 +86,42 @@ function descriptionOf(values: Record<string, string>): string {
  * Pragma is open on, which may not be the computer it runs on. */
 export type ExportTarget = "space" | "library" | "device";
 
+function segmentedField<T extends string>(
+  label: string,
+  options: readonly SegmentedOption<T>[],
+  start = options[0].value,
+) {
+  let value = start;
+  const choice = createSegmented(label, options, (picked) => {
+    value = picked;
+    choice.select(picked);
+    choice.element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  choice.select(value);
+  return { ...choice, value: () => value };
+}
+
+// Give each format its own field so switching back restores its last choice.
+function depthField(type: "png" | "exr"): FormField {
+  const label = "Bit depth";
+  const control = segmentedField(
+    label,
+    EXPORT_DEPTHS[type].map((bits) => ({
+      value: String(bits),
+      label: `${bits}-bit${type === "exr" ? " float" : ""}`,
+      className: "export-depth-option",
+    })),
+  );
+  return { id: `${type}Depth`, label, control, when: (values) => values.type === type };
+}
+
 // Library is offered in a space that has one, and says why while none of them
 // can be written to.
 function createTargetField(
   start: ExportTarget,
   libraries: "none" | "unwritable" | "writable",
 ): { element: HTMLElement; value(): ExportTarget } {
-  let target = start;
-  const choice = createSegmented<ExportTarget>(
+  const choice = segmentedField<ExportTarget>(
     "Save to",
     [
       { value: "space", label: "Space", className: "export-to-space" },
@@ -97,16 +130,11 @@ function createTargetField(
         : [{ value: "library", label: "Library", className: "export-to-library" } as const]),
       { value: "device", label: "This device", className: "export-to-device" },
     ],
-    (picked) => {
-      target = picked;
-      choice.select(picked);
-      choice.element.dispatchEvent(new Event("input", { bubbles: true }));
-    },
+    start,
   );
-  choice.select(target);
   if (libraries === "unwritable") choice.setUnavailable("library", "Pragma can't save to any library on this computer");
   choice.element.classList.add("export-target");
-  return { element: choice.element, value: () => target };
+  return choice;
 }
 
 /** The rooted folder the values name, or undefined for the device. */
@@ -173,6 +201,8 @@ export async function exportCanvas(
         choices: CANVAS_EXPORTS.map((type) => ({ value: type, label: EXPORT_TYPES[type].label })),
         description: descriptionOf,
       },
+      depthField("png"),
+      depthField("exr"),
       {
         id: "transparency",
         label: "Preserve transparency",

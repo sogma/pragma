@@ -493,7 +493,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Export…" }).click();
   await expect(dialog.locator(".dialog-field-description")).toBeHidden();
-  // The dialog eases to the height a JPEG's quality needs: slowed right down,
+  // The dialog eases to the height WebP's quality needs: slowed right down,
   // held halfway through the time, then let go.
   const tall = () => dialog.evaluate((panel) => panel.getBoundingClientRect().height);
   const slowed = (on: boolean) =>
@@ -504,7 +504,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
     }, on);
   const before = await tall();
   await slowed(true);
-  await dialog.getByLabel("Format").selectOption({ label: "JPEG" });
+  await dialog.getByLabel("Format").selectOption({ label: "WebP" });
   await expect(dialog).toHaveClass(/is-resizing/);
   const halfway = await dialog.evaluate((panel) => {
     const moves = panel.getAnimations({ subtree: true }).filter((each) => each.effect?.getTiming().duration === 60_000);
@@ -525,6 +525,8 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   expect(halfway.height).toBeLessThan(after - 1);
   expect(halfway.foot, "the buttons ride the panel's edge").toBeCloseTo(16, 0);
   expect(halfway.bar, "no scrollbar on the way").toBe(0);
+  await dialog.getByLabel("Format").selectOption({ label: "JPEG" });
+  await expect(dialog).not.toHaveClass(/is-resizing/);
   await expect(dialog.locator(".dialog-input-suffix")).toHaveText(".jpg");
   await expect(dialog).toContainText("Transparent areas turn white.");
   await expect(dialog.getByRole("switch", { name: "Preserve transparency" })).toBeHidden();
@@ -536,7 +538,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   // its track's border can reach past it by less than scrollWidth counts,
   // which still gives the dialog a scrollbar. Only the track is zoomed: the
   // whole page would squeeze the dialog.
-  const past = await dialog.locator(".segmented").evaluate((track) => {
+  const past = await dialog.getByRole("group", { name: "Save to" }).evaluate((track) => {
     track.style.zoom = "1.5";
     const rights = [...track.children].map((segment) => segment.getBoundingClientRect().right);
     const reach = Math.max(...rights) - track.getBoundingClientRect().right;
@@ -564,17 +566,57 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await page.keyboard.press("Escape");
   await expect(folders).toHaveCount(0);
   await expect(dialog.locator(".folder-field")).toBeFocused();
+  await dialog.getByRole("button", { name: "16-bit", exact: true }).click();
   await dialog.getByRole("button", { name: "This device" }).click();
   await expect(dialog.locator(".folder-field")).toBeHidden();
   const downloading = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Export" }).click();
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("poster.png");
-  expectNear(await sample(await readFile(await download.path())), white, "the downloaded PNG");
+  const png = await readFile(await download.path());
+  expect((await sharp(png).metadata()).bitsPerSample).toBe(16);
+  expectNear(await sample(png), white, "the downloaded PNG");
   await expect(dialog).toHaveCount(0);
   expect(flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"))).toContain(
     `data-name="Dot" data-src="/${folder}/art/dot.png" data-x="5" data-y="8" data-opacity="1"`,
   );
+});
+
+test("keeps separate bit depths for PNG and OpenEXR in the Export dialog", async ({ page, request }) => {
+  const { folder, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Export…" }).click();
+  const dialog = page.locator(".dialog-panel");
+  const format = dialog.getByLabel("Format");
+  const depths = dialog.getByRole("group", { name: "Bit depth", exact: true });
+  const depth = (name: string) => depths.getByRole("button", { name, exact: true });
+  const quality = dialog.getByRole("textbox", { name: "Quality" });
+  await expect(depth("8-bit")).toHaveAttribute("aria-pressed", "true");
+  await depth("16-bit").click();
+  await format.selectOption({ label: "OpenEXR" });
+  await expect(dialog.locator(".dialog-input-suffix")).toHaveText(".exr");
+  await expect(depth("16-bit float")).toHaveAttribute("aria-pressed", "true");
+  await expect(quality).toBeHidden();
+  await expect(dialog.getByRole("switch", { name: "Preserve transparency" })).toBeChecked();
+  await depth("32-bit float").press("Space");
+  await format.selectOption({ label: "WebP" });
+  await expect(depths).toBeHidden();
+  await expect(quality).toBeVisible();
+  await format.selectOption({ label: "PNG" });
+  await expect(depth("16-bit")).toHaveAttribute("aria-pressed", "true");
+  await format.selectOption({ label: "OpenEXR" });
+  await expect(depth("32-bit float")).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Export" }).click();
+  await expect(dialog).toHaveCount(0);
+  const file = `${folder}/projects/poster.exr`;
+  await expect(await treeRow(page, file)).toBeVisible();
+  const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(file)}`);
+  expect(exported.headers()["content-type"]).toBe("image/x-exr");
+  const exr = await request.get(`${pictureUrl(canvasPath)}&as=exr&depth=32`);
+  expect(await exported.body()).toEqual(await exr.body());
 });
 
 test("updates an open gallery's tile when an image the canvas links is replaced in another folder", async ({

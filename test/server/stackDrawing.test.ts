@@ -214,6 +214,20 @@ describe("a canvas drawn in bands", () => {
     expect(same(await composite(WIDTH, HEIGHT, stackOf(seed, true), { threads: 2 }), whole)).toBe(true);
   });
 
+  it("keeps fractional channels across bands in deep exports, including in worker threads", async () => {
+    const layers = stackOf(1, true);
+    for (const format of [
+      { type: "png", opaque: false },
+      { type: "exr", depth: 32, opaque: false },
+    ] as const) {
+      const whole = await composite(WIDTH, HEIGHT, layers, { threads: 0, rows: HEIGHT }, format);
+      const bands = await composite(WIDTH, HEIGHT, layers, { threads: 2, rows: 37 }, format);
+      expect(bands).toBeInstanceOf(format.type === "png" ? Uint16Array : Float32Array);
+      expect(bands.some((value) => (format.type === "png" ? value % 257 !== 0 : !Number.isInteger(value)))).toBe(true);
+      expect(Buffer.compare(Buffer.from(bands.buffer), Buffer.from(whole.buffer))).toBe(0);
+    }
+  });
+
   // Each Film draws over the picture it reads. In a layer 16,384 pixels wide,
   // whose shown part this is, softness reads 47 rows past a pixel: past three
   // bands of 16.
@@ -278,6 +292,10 @@ describe("a canvas drawn in bands", () => {
     };
     const picture = 4000 * 3000 * 4;
     const image = blank(4000, 3000);
+    const png = drawingCost(4000, 3000, [image], { type: "png", opaque: false });
+    const exr = drawingCost(4000, 3000, [image], { type: "exr", depth: 32, opaque: false });
+    expect(png.bytes).toBeGreaterThan(drawingCost(4000, 3000, [image]).bytes);
+    expect(exr.bytes).toBeGreaterThan(png.bytes + 4 * picture);
     const film: PixelAdjustment = { kind: "adjustment", change: { film: DEFAULT_FILM }, opacity: 1 };
     const far = { ...image, effects: { shadow: { x: 0, y: 0, blur: 200, color: "#000000", opacity: 1 } } };
     // The finished picture, the image, and its copy for the threads.

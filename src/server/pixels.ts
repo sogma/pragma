@@ -107,14 +107,18 @@ export function cut(placed: Placed, within: Rect): Placed<Float32Array> | undefi
   return part;
 }
 
-/** Writes pixels as the bytes of a finished picture, halves up. One that comes
- * out clear holds no color. */
-export function roundPixels(from: Float32Array, to: Uint8Array): void {
+/** Round only the finished picture, halves up. A pixel that comes out clear
+ * holds no color. Lay it over white before rounding for an opaque export. */
+export function roundPixels(from: Float32Array, to: Uint8Array | Uint16Array, opaque = false): void {
+  const step = stepIn(to);
   for (let at = 0; at < from.length; at += 4) {
-    const alpha = Math.floor(from[at + 3] + 0.5);
-    to[at] = alpha && Math.floor(from[at] + 0.5);
-    to[at + 1] = alpha && Math.floor(from[at + 1] + 0.5);
-    to[at + 2] = alpha && Math.floor(from[at + 2] + 0.5);
+    const coverage = opaque ? from[at + 3] / 255 : 1;
+    const scale = step * coverage;
+    const white = (1 - coverage) * 255 * step;
+    const alpha = opaque ? 255 * step : Math.floor(from[at + 3] * step + 0.5);
+    to[at] = alpha && Math.floor(from[at] * scale + white + 0.5);
+    to[at + 1] = alpha && Math.floor(from[at + 1] * scale + white + 0.5);
+    to[at + 2] = alpha && Math.floor(from[at + 2] * scale + white + 0.5);
     to[at + 3] = alpha;
   }
 }
