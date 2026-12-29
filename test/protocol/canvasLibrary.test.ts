@@ -7,6 +7,7 @@ import {
   canvasSources,
   compileCanvas,
   type Lut,
+  pictureSrc,
   prepareCanvas,
   RefusedReplacement,
   renderCanvas,
@@ -98,7 +99,7 @@ describe("a host preparing a canvas", () => {
     });
     const run = prepareCanvas(source, path, [{ ...photo, image: { mediaType: "image/png", data: "AP+A" } }]);
     const reads = canvasSources(run);
-    expect(reads.images.map(({ layer }) => layer.src)).toEqual(["back.png"]);
+    expect(reads.images.map(({ layer }) => pictureSrc(layer))).toEqual(["back.png"]);
     expect(reads.luts.map(({ lut, drawn }) => [lut, drawn])).toEqual([
       ["unused.cube", false],
       ["looks/warm.cube", true],
@@ -130,7 +131,7 @@ describe("a host preparing a canvas", () => {
         ],
       },
     ]);
-    expect(canvasSources(prepareCanvas(source, path)).images.map(({ layer }) => layer.src)).toEqual([
+    expect(canvasSources(prepareCanvas(source, path)).images.map(({ layer }) => pictureSrc(layer))).toEqual([
       "old.png",
       "back.png",
     ]);

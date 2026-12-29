@@ -13,6 +13,13 @@ import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradi
 import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
 import type { LayerMask } from "../../src/protocol/canvasMask.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
+import {
+  DEFAULT_LIGHT,
+  type GroundShadow,
+  type ObjectLight,
+  type ObjectView,
+  type OwnLight,
+} from "../../src/protocol/canvasObject.ts";
 import { parsePath } from "../../src/protocol/canvasPath.ts";
 import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -27,6 +34,7 @@ import {
   type LookKind,
   lookItem,
   type NumberSetting,
+  SETUP_NAMES,
   SHAPE_FIELDS,
   SLIDERS,
 } from "./canvasLayerFields.ts";
@@ -307,6 +315,14 @@ const cornersOf = (radii: CornerRadii | undefined): string => {
     : `${(radii ?? []).map(number).join(", ")} px`;
 };
 
+const viewWords = ({ turn, tilt, lens }: ObjectView): string => `${turn}°, ${tilt}°, ${lens} mm`;
+const lightWords = ({ setup, right, up, key, fill }: ObjectLight): string =>
+  `${SETUP_NAMES[setup]}, ${right}°, ${up}°, ${key}%, ${fill}%`;
+const ownLightWords = (light: OwnLight | undefined): string =>
+  !light || light.hidden ? "Global light" : lightWords(light);
+const shadowWords = (shadow: GroundShadow | undefined): string =>
+  !shadow || shadow.hidden ? "Off" : `${shadow.amount}%, softness ${shadow.softness}%`;
+
 type Say = (was: CanvasLayer, now: CanvasLayer, facts: LayerFacts) => SaidChange[];
 
 /** One setting a layer has: the keys it reads, and the name a kept edit of
@@ -339,6 +355,10 @@ const NAME = field("Name", ["name"], ({ name }) => shortValue(name));
 const OWN: readonly Field[] = [
   field("Text", ["text"], ({ text }) => shortValue(text)),
   field("Image", ["src"], ({ src }) => basenameOf(String(src))),
+  field("3D file", ["model"], ({ model }) => basenameOf(String(model))),
+  field("View", ["view"], ({ view }) => viewWords(view as ObjectView)),
+  field("Light", ["light"], ({ light }) => ownLightWords(light as OwnLight | undefined)),
+  field("Ground shadow", ["groundShadow"], ({ groundShadow }) => shadowWords(groundShadow as GroundShadow | undefined)),
   {
     label: "Font",
     keys: ["font", "fontFamily"],
@@ -385,8 +405,8 @@ const SHARED: readonly Field[] = [
 const EVERY = [NAME, ...OWN, ...SHARED];
 const isSaidBy = ({ keys }: Field, changed: readonly string[]) => keys.some((key) => changed.includes(key));
 // A look or effect a layer holds; or what an infinite canvas measures an
-// image against, no value a user set.
-const APART = new Set<string>(["adjustments", "scaleCanvas", ...EFFECT_ORDER]);
+// image against and an object's snapshot, which are no values a user set.
+const APART = new Set<string>(["adjustments", "scaleCanvas", "snapshot", "mark", ...EFFECT_ORDER]);
 const unnamed = (keys: readonly string[]) =>
   keys.filter((key) => !APART.has(key) && !EVERY.some((each) => each.keys.includes(key)));
 
@@ -431,6 +451,8 @@ function saySize(was: CanvasLayer, now: CanvasLayer, facts: LayerFacts): SaidCha
     const say = (width: number | undefined) => (width === undefined ? "Auto" : number(width));
     return between("Box width", say(was.width), say(now.width));
   }
+  if (was.kind === "object" && now.kind === "object")
+    return between("Size", sizeWords(was.width, was.height), sizeWords(now.width, now.height));
   if (was.kind !== "shape" || now.kind !== "shape") return [];
   if (isLine(was) && isLine(now)) return samePosition(was, now) ? sayEnds(was, now) : [];
   return between("Size", sizeWords(was.width, was.height), sizeWords(now.width, now.height));
@@ -476,6 +498,7 @@ export const CANVAS_FIELDS: Record<CanvasField, string> = {
   size: "Size",
   ppi: "Resolution",
   extent: "Mode",
+  light: "Global light",
   metadata: "Properties",
 };
 
@@ -500,8 +523,10 @@ export function sayCanvas(was: CanvasContent, now: CanvasContent, of: CanvasFiel
         ? canvas.ppi === undefined
           ? "None"
           : `${canvas.ppi} ppi`
-        : canvas.infinite
-          ? "Infinite"
-          : "Fixed";
+        : of === "light"
+          ? lightWords(canvas.light ?? DEFAULT_LIGHT)
+          : canvas.infinite
+            ? "Infinite"
+            : "Fixed";
   return between(label, say(was), say(now));
 }

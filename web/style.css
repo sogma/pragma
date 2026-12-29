@@ -17,6 +17,7 @@
 @import "./styles/icons.css" layer(base);
 @import "./styles/canvas-line-icons.css" layer(base);
 @import "./styles/canvas-pen-icons.css" layer(base);
+@import "./styles/canvas-object-icons.css" layer(base);
 @import "./styles/brand-marks.css" layer(base);
 @import "./styles/card.css" layer(primitives);
 @import "./styles/caption.css" layer(primitives);
@@ -94,7 +95,9 @@
 @import "./styles/canvas-wand.css" layer(components);
 @import "./styles/canvas-curves.css" layer(components);
 @import "./styles/canvas-levels.css" layer(components);
+@import "./styles/canvas-section.css" layer(components);
 @import "./styles/canvas-film.css" layer(components);
+@import "./styles/canvas-object.css" layer(components);
 @import "./styles/canvas-effects.css" layer(components);
 @import "./styles/canvas-part-sections.css" layer(components);
 @import "./styles/canvas-gradient.css" layer(components);

@@ -1,0 +1,5 @@
+/* A 3D object's glyph, a cone, since the cube is a LUT's. Kept as icons.css
+   keeps every other. */
+:root {
+  --icon-object: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.8 18.3 12.9 3.1a1 1 0 0 0-1.8 0L3.2 18.3'/%3E%3Cellipse cx='12' cy='18.7' rx='8.9' ry='2.8'/%3E%3C/svg%3E");
+}

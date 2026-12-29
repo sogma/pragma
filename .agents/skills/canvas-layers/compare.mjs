@@ -340,6 +340,25 @@ function cases() {
       mask,
     });
   }
+  // An object by its picture: at its own size, scaled as a picture that is
+  // out of date may be, turned, and with everything else an image takes.
+  const object = (name, fields) =>
+    over(`object ${name}`, {
+      kind: "object",
+      name,
+      opacity: 1,
+      model: "chair.glb",
+      snapshot: "art.png",
+      view: { turn: 0, tilt: 0, lens: 50 },
+      ...{ x: 30, y: 30, width: ART, height: ART },
+      ...fields,
+    });
+  object("plain", {});
+  for (const blend of BLEND_MODES) object(blend, { blend, opacity: 0.8 });
+  object("scaled", { snapshot: "flat.png", width: 120, height: 120 });
+  object("turned 90", { rotation: 90 });
+  object("mask", { mask: masks["part turned soft"] });
+  object("effects", { adjustments: [LOOKS.sepia, LOOKS.film], ...outlined("outside", 5), ...effects });
   own("mask inside keep", { mask: masks.soft, ...outlined("inside", 9), blur: { radius: 6, edges: "keep" } });
   // Off the canvas, where a stroke would follow a mask that stopped there.
   own("mask at the edge", { x: -50, y: 90, mask: { ...whole, src: "white.png" }, ...outlined("inside", 9) });

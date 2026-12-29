@@ -25,6 +25,7 @@ import {
   isFontFile,
   isLutFile,
   isMarkdownFile,
+  isModelFile,
   isTableFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
@@ -245,6 +246,7 @@ export type FileType =
   | "pdf"
   | "lut"
   | "font"
+  | "model"
   | "markdown"
   | "readme"
   | "fountain"
@@ -272,7 +274,7 @@ export function fileTypeClass(path: string): FileType | undefined {
   if (kind === "note") return "markdown";
   if (kind === "screenplay") return "fountain";
   if (kind === "image" && vectorImageMediaTypeForPath(path)) return "vector-image";
-  return kind ?? (isFontFile(path) ? "font" : isJsonFile(path) ? "json" : undefined);
+  return kind ?? (isFontFile(path) ? "font" : isModelFile(path) ? "model" : isJsonFile(path) ? "json" : undefined);
 }
 
 /** Whether `path` names a JSON file, which Pragma lists with every file type
@@ -340,6 +342,7 @@ const FILE_TYPE_LABELS: Record<FileType, string> = {
   pdf: "PDF",
   lut: "LUT",
   font: "Font",
+  model: "3D model",
   markdown: "Note",
   readme: "Readme",
   fountain: "Script",

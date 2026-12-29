@@ -13,7 +13,8 @@ import {
   writeCanvas,
   writeCanvasMetadata,
 } from "../protocol/canvasFile.ts";
-import { brokenLocks, mergeCanvasChange } from "../protocol/canvasMerge.ts";
+import { brokenLocks, mergeCanvasChange, type ObjectToDraw, objectsToDraw } from "../protocol/canvasMerge.ts";
+import { DEFAULT_LIGHT, lightValue, type ObjectLight } from "../protocol/canvasObject.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../protocol/types.ts";
 
@@ -39,7 +40,11 @@ export const CANVAS_GUIDE =
   "to hold it: leave one, and everything in a locked group, exactly as it is, and if the request needs it changed, " +
   "ask them to unlock it. A layer's `data-mask` names a picture that hides part of it, and `data-mask-box` (`x y " +
   "width height`, whole pixels of the canvas) is the mask's own place: move it with the layer, unless " +
-  "`data-mask-link` is `unlinked`. The list's `data-width` and `data-height` are " +
+  '`data-mask-link` is `unlinked`. A 3D object is `data-kind="object"`, shown through a picture that only the editor ' +
+  "can draw. Move, name, order, blend, hide, mask or adjust one as you would any layer, or delete it, but leave its " +
+  "`data-src`, `data-view`, `data-light`, `data-ground-shadow`, `data-width`, `data-height`, `data-rotation`, " +
+  "`data-snapshot` and `data-snapshot-mark` as they are, and `data-light` on the list. To change those, or to add an " +
+  "object, ask the user to do it in the editor. The list's `data-width` and `data-height` are " +
   "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
   "section; an attribute it doesn't define is refused.";
 
@@ -77,12 +82,32 @@ export async function checkCanvas(
   if (twice !== undefined) return refuse(`Two layers have the data-id "${twice}". Leave it out of the new one.`);
   const locked = was ? brokenLocks(was.layers, wants.layers) : [];
   if (locked.length) return refuse(...locked.map(lockedProblem));
+  const objects = objectsToDraw(was?.layers ?? [], wants.layers).map(objectProblem);
+  if (was && lightOf(was) !== lightOf(wants) && everyLayer(wants.layers).some(({ kind }) => kind === "object"))
+    objects.push(
+      "The light of the canvas's 3D objects, data-light on the layer list, can only be changed in the editor. " +
+        "Leave it as it was, or ask the user to change it there.",
+    );
+  if (objects.length) return refuse(...objects);
   const problems = await fileProblems(wants, canvasPath, new Set(was ? canvasPaths(was) : []), missing);
   if (problems.length) return refuse(...problems);
 
   const written = was?.source ? laidOver(was, wants, canvasPath) : newCanvasHtml(wants, canvasPath);
   const unread = parseCanvasFile(written)?.readOnly;
   return unread ? refuse(unread) : { content: written, problems: [] };
+}
+
+const lightOf = ({ light }: { light?: ObjectLight }): string => lightValue(light ?? DEFAULT_LIGHT);
+
+function objectProblem({ layer, how }: ObjectToDraw): string {
+  const { name } = layer;
+  if (how === "added") return `"${name}" is a new 3D object. Only the editor can add one, so ask the user to add it.`;
+  if (how === "converted")
+    return `"${name}" is a 3D object, and only the editor can convert it to an image. Leave it as it was, or ask the user to convert it.`;
+  return (
+    `"${name}" is a 3D object, and only the editor can draw a new picture of it. Leave its 3D file, view, light, ` +
+    "ground shadow, size and rotation as they were, or ask the user to change them there."
+  );
 }
 
 function lockedProblem({ kind, name }: CanvasLayer): string {

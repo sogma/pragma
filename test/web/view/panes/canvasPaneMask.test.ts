@@ -20,6 +20,7 @@ import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { canvasLoaded } from "../../support/canvasLoaded.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -87,6 +88,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     ),
     fonts: {},
     luts: {},
+    models: {},
   });
   const content = newCanvasHtml({ ...SIZE, layers }, PATH);
   let html = content;
@@ -118,6 +120,9 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
     pickImage: vi.fn(),
+    pickModel: vi.fn(),
+    drawings: fakeObjectDrawings(),
+    expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
     fetchFonts: vi.fn(async () => ({ families: [] })),

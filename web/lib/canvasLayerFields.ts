@@ -2,6 +2,7 @@
 // numbers, as the layer's settings, the list and a drawn change say them.
 import type { AdjustmentFilter, AdjustmentLayerLook, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import type { ArrowheadName, LineStyle } from "../../src/protocol/canvasLine.ts";
+import type { ObjectSetup } from "../../src/protocol/canvasObject.ts";
 import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { VIGNETTE } from "../../src/protocol/newLook.ts";
 import { VIGNETTE_LIMITS } from "../../src/protocol/vignette.ts";
@@ -86,6 +87,14 @@ export const SHAPE_FIELDS: Record<NumberSetting, { label: string; glyph: string;
   innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
   cornerRadius: { label: "Corner radius", glyph: "var(--icon-corner-radius)", unit: " px" },
   thickness: { label: "Thickness", glyph: "var(--icon-line-thickness)", unit: " px" },
+};
+
+/** A 3D object's light setups, in the order their menu lists them. */
+export const SETUP_NAMES: Record<ObjectSetup, string> = {
+  studio: "Studio",
+  daylight: "Daylight",
+  sunset: "Sunset",
+  neon: "Neon",
 };
 
 /** A line's styles and heads, in the order their controls list them. */

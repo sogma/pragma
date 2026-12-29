@@ -1,6 +1,7 @@
 // The work going on in each file, which a status bar shows as a spinner for
 // the files open in its group: a Flow's run or refresh, a toolkit's run on the
-// document it reads, and a canvas's generative fill.
+// document it reads, a canvas's generative fill and its new pictures of 3D
+// objects.
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { stripExtension } from "../core/paths.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -23,9 +24,9 @@ export interface Work {
 }
 
 export interface FileWork {
-  /** The file at `worker` runs, refreshes or is filled, shown on the file at
-   * `path`: the same one, unless a Flow runs on a document. */
-  start(verb: "Running" | "Updating" | "Saving" | "Filling", worker: string, path?: string): Work;
+  /** The file at `worker` runs, refreshes, is filled or draws, shown on the
+   * file at `path`: the same one, unless a Flow runs on a document. */
+  start(verb: "Running" | "Updating" | "Saving" | "Filling" | "Drawing", worker: string, path?: string): Work;
   subscribe(listener: (work: WorkByPath) => void): () => void;
 }
 

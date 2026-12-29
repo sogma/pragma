@@ -20,6 +20,7 @@ import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
@@ -57,6 +58,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     ),
     fonts: {},
     luts: {},
+    models: {},
   });
   const file: CanvasFileResponse = {
     ...{ kind: "canvas", path: PATH, revision: "r1", content },
@@ -90,6 +92,9 @@ async function setup(content = page([image("grade"), image("sky")])) {
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
     pickImage: vi.fn(),
+    pickModel: vi.fn(),
+    drawings: fakeObjectDrawings(),
+    expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: { ...fill, contentFill: repair },
     fetchFonts: vi.fn(async () => ({ families: [] })),

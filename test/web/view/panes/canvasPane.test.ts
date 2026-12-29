@@ -6,6 +6,7 @@ import type {
   CanvasLayerFont,
   CanvasLayerImage,
   CanvasLayerLut,
+  CanvasLayerModel,
 } from "../../../../src/protocol/api.ts";
 import {
   type CanvasAdjustmentLayer,
@@ -58,6 +59,7 @@ import {
 } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { fakeWand } from "../../../support/fakeWand.ts";
+import { fakeObjectDrawings } from "../../../support/objectDrawings.ts";
 import { fakeCanvasFill } from "../../support/canvasFill.ts";
 import { canvasLoaded } from "../../support/canvasLoaded.ts";
 import { fakeDrag } from "../../support/drag.ts";
@@ -147,8 +149,9 @@ function canvasFile(
   images: Record<string, CanvasLayerImage>,
   fonts: Record<string, CanvasLayerFont> = {},
   luts: Record<string, CanvasLayerLut> = {},
+  models: Record<string, CanvasLayerModel> = {},
 ): CanvasFileResponse {
-  return { kind: "canvas", path: PATH, revision: "r1", content, images, fonts, luts };
+  return { kind: "canvas", path: PATH, revision: "r1", content, images, fonts, luts, models };
 }
 
 function setup(
@@ -158,11 +161,13 @@ function setup(
   {
     fonts = {},
     luts = {},
+    models = {},
     families = [],
     mode,
   }: {
     fonts?: Record<string, CanvasLayerFont>;
     luts?: Record<string, CanvasLayerLut>;
+    models?: Record<string, CanvasLayerModel>;
     families?: string[];
     mode?: "fixed" | "infinite";
   } = {},
@@ -195,13 +200,14 @@ function setup(
     penPressure: memorySetting(false),
   };
   const deps = {
-    loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts)),
+    loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts, models)),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => ({
       images: Object.fromEntries(srcs.flatMap((src) => (found[src] ? [[src, found[src]]] : []))),
       fonts: Object.fromEntries(srcs.flatMap((src) => (foundFonts[src] ? [[src, foundFonts[src]]] : []))),
       luts: Object.fromEntries(srcs.flatMap((src) => (luts[src] ? [[src, luts[src]]] : []))),
+      models: Object.fromEntries(srcs.flatMap((src) => (models[src] ? [[src, models[src]]] : []))),
     })),
     noteRevision: vi.fn(),
     settledRevision: vi.fn((): string | undefined => "r1"),
@@ -218,6 +224,9 @@ function setup(
     treeOrder: (paths: readonly string[]) => [...paths],
     readBacklinks: vi.fn<CanvasPaneDeps["readBacklinks"]>(async () => []),
     pickImage: vi.fn(),
+    pickModel: vi.fn(),
+    drawings: fakeObjectDrawings(),
+    expectEdit: vi.fn(),
     pickFont: vi.fn(),
     fill: fakeCanvasFill().deps,
     fetchFonts: vi.fn(async () => ({ families })),
@@ -1758,7 +1767,7 @@ describe("adding an image", () => {
       pressRow(pane, 0);
       pane.keyEdit("delete");
       expect(names(setUp)).toEqual(["Under"]);
-      resolve({ images: linked("art/a.png"), fonts: {}, luts: {} });
+      resolve({ images: linked("art/a.png"), fonts: {}, luts: {}, models: {} });
       await vi.waitFor(() => expect(names(setUp)).toEqual(["a", "Under"]));
     });
 
@@ -2096,12 +2105,13 @@ describe("groups and blend modes", () => {
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     expect(items.map((item: { label: string }) => item.label)).toEqual([
       "Image…",
+      "3D object…",
       "Text",
       "Solid color",
       "Adjustment",
       "Group",
     ]);
-    items[4].run();
+    items[5].run();
 
     expect(levels(pane)).toEqual([
       ["Group 1", "1"],
@@ -2506,7 +2516,12 @@ describe("scaling a layer", () => {
     onPick("art/logo2.png");
 
     await openOther(pane, newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, "other.canvas.html"));
-    await answer({ images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } }, fonts: {}, luts: {} });
+    await answer({
+      images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } },
+      fonts: {},
+      luts: {},
+      models: {},
+    });
     expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
 
@@ -2818,7 +2833,12 @@ describe("a late pick", () => {
     const deleted = saved();
     expect(deleted).toContain('data-src="art/under.png"');
 
-    await answer({ images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } }, fonts: {}, luts: {} });
+    await answer({
+      images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } },
+      fonts: {},
+      luts: {},
+      models: {},
+    });
     expect(saved()).toBe(deleted);
   });
 });
@@ -3178,7 +3198,12 @@ describe("text layers", () => {
     pane.keyEdit("delete");
     const deleted = saved();
     expect(deleted).toContain('data-y="200"');
-    await answer({ images: {}, fonts: { "fonts/Other.ttf": { path: "fonts/Other.ttf", version: "o1" } }, luts: {} });
+    await answer({
+      images: {},
+      fonts: { "fonts/Other.ttf": { path: "fonts/Other.ttf", version: "o1" } },
+      luts: {},
+      models: {},
+    });
     expect(saved()).toBe(deleted);
     expect(deleted).not.toContain("fonts/Other.ttf");
   });
@@ -4125,7 +4150,7 @@ describe("LUT layers", () => {
       row(items, "warm").preview?.show();
       expect(stage()[0].querySelector("canvas.canvas-lut")).toBeNull();
 
-      await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+      await answer({ images: {}, fonts: {}, luts: WARM_FILE, models: {} });
       await vi.waitFor(() => expect(stage()[0].querySelector("canvas.canvas-lut")).not.toBeNull());
       expect(saved()).toBeUndefined();
     });
@@ -4146,14 +4171,14 @@ describe("LUT layers", () => {
     pane.keyEdit("delete");
     const deleted = saved();
     expect(deleted).not.toContain('data-name="Film"');
-    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE, models: {} });
     expect(saved()).toBe(deleted);
 
     pressRow(pane, 0);
     answer = heldAnswer(deps);
     row(lutMenu(pane, deps), "warm").run?.();
     await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [grade, TOP] }, "other.canvas.html"));
-    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE, models: {} });
     expect(saved()).toBe(deleted);
   });
 
@@ -4170,7 +4195,7 @@ describe("LUT layers", () => {
     row(lutMenu(pane, deps), "warm").run?.();
     pane.keyEdit("delete");
     const deleted = saved();
-    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE, models: {} });
     expect(saved()).toBe(deleted);
   });
 

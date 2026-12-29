@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CanvasGroup, CanvasLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
+import type { CanvasGroup, CanvasLayer, CanvasObjectLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
 import { brokenLocks, type CanvasContent, compareCanvases, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
 
 const text = (id: string | undefined, name: string, extra: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
@@ -64,6 +64,62 @@ const layerNamed = (layers: readonly CanvasLayer[], name: string): CanvasLayer |
   }
   return undefined;
 };
+
+const chair: CanvasObjectLayer = {
+  kind: "object",
+  id: "o",
+  name: "Chair",
+  opacity: 1,
+  model: "chair.glb",
+  snapshot: "one.png",
+  mark: "1",
+  x: 0,
+  y: 0,
+  width: 100,
+  height: 100,
+  view: { turn: 0, tilt: 0, lens: 50 },
+};
+
+describe("an object in a merged change", () => {
+  const LAMP = { setup: "neon", right: 0, up: 0, key: 100, fill: 100 } as const;
+  const land = (theirs: Partial<CanvasObjectLayer>, live: Partial<CanvasObjectLayer>) =>
+    mergeCanvasChange(canvas([chair]), canvas([{ ...chair, ...theirs }]), canvas([{ ...chair, ...live }])).canvas
+      .layers[0];
+
+  it("keeps its picture beside the settings it was drawn from", () => {
+    const turned = { view: { turn: 90, tilt: 0, lens: 50 }, snapshot: "two.png", mark: "2" };
+    expect(land({ x: 40, opacity: 0.5 }, turned)).toEqual({ ...chair, ...turned, x: 40, opacity: 0.5 });
+    // Both redrew it: the user's stays whole.
+    expect(land({ rotation: 30, snapshot: "three.png", mark: "3" }, turned)).toEqual({ ...chair, ...turned });
+    expect(land({ light: LAMP, snapshot: "three.png", mark: "3" }, { name: "Seat" })).toEqual({
+      ...chair,
+      name: "Seat",
+      light: LAMP,
+      snapshot: "three.png",
+      mark: "3",
+    });
+  });
+
+  it("carries the canvas's light, one the user set since staying", () => {
+    const lit = canvas([chair], { light: LAMP });
+    const other = canvas([chair], { light: { ...LAMP, setup: "sunset" } });
+    expect(mergeCanvasChange(canvas([chair]), lit, canvas([chair])).canvas.light).toEqual(LAMP);
+    expect(mergeCanvasChange(canvas([chair]), lit, other).canvas.light).toEqual(other.light);
+    expect(mergeCanvasChange(lit, canvas([chair]), lit).canvas).not.toHaveProperty("light");
+    expect(compareCanvases(canvas([chair]), lit).changes).toEqual([{ kind: "canvas", field: "light" }]);
+  });
+
+  it("follows a new light while locked, its settings held", () => {
+    const locked = { ...chair, locked: true };
+    const holds = (change: Partial<CanvasObjectLayer>) =>
+      brokenLocks([locked], [{ ...locked, ...change }]).length === 0;
+    expect(holds({ snapshot: "two.png", mark: "2" })).toBe(true);
+    expect(holds({ snapshot: "two.png", mark: "2", x: 4 })).toBe(false);
+    expect(holds({ view: { turn: 9, tilt: 0, lens: 50 } })).toBe(false);
+    const inside = (snapshot: string) => [group("g", "Set", [{ ...chair, snapshot }], { locked: true })];
+    expect(brokenLocks(inside("one.png"), inside("two.png"))).toEqual([]);
+  });
+});
 
 describe("a canvas change merged with the live canvas", () => {
   it("lands whole on a canvas nobody else touched, and says what it did", () => {

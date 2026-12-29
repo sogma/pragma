@@ -186,7 +186,7 @@ const VECTOR_IMAGE_PAGE_POLICY =
  * the range asked for: the raw-file route's answer, and the trash's. */
 export async function serveRawFile(c: Context, filePath: string): Promise<Response> {
   const mediaType = rawFileTypeForPath(filePath);
-  if (!mediaType) return c.text("Not a recognized image, video, PDF, LUT or font file", 404);
+  if (!mediaType) return c.text("Not a recognized image, video, PDF, LUT, font or 3D model file", 404);
 
   const { size } = await contentFiles.stat(filePath);
   const range = parseByteRange(c.req.header("range"), size);
@@ -812,11 +812,11 @@ export function mountFileRoutes(
       if (bytes === undefined) return c.text("Not found", 404);
 
       // Canvases: the text, which the editor reads and patches itself, its
-      // metadata's types, and where its layers' images, fonts and LUT files
-      // are now.
+      // metadata's types, and where its layers' images, fonts, LUT files and
+      // 3D models are now.
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
-        const { images, fonts, luts } = await layerFiles(spaceRoot, resolved, canvas ? canvasPaths(canvas) : [], text);
+        const files = await layerFiles(spaceRoot, resolved, canvas ? canvasPaths(canvas) : [], text);
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,
@@ -824,9 +824,7 @@ export function mountFileRoutes(
           ...(canvas?.name ? { name: canvas.name } : {}),
           content: text,
           ...placed(),
-          images,
-          fonts,
-          luts,
+          ...files,
         });
       }
 

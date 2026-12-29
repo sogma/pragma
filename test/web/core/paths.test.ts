@@ -324,6 +324,8 @@ describe("mediaTabKind / fileTypeClass", () => {
     expect(fileTypeClass("looks/Print.CUBE")).toBe("lut");
     expect(fileTypeLabel("lut")).toBe("LUT");
     expect(mediaTabKind("looks/Print.CUBE")).toBeUndefined();
+    expect(rawTabKind("models/Chair.GLB")).toBeUndefined();
+    expect(fileTypeLabel(fileTypeClass("models/Chair.GLB"))).toBe("3D model");
     expect(rawTabKind("refs/paper.pdf")).toBe("pdf");
     expect(rawTabKind("notes/print.cube.md")).toBeUndefined();
   });

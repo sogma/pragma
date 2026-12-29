@@ -1,0 +1,168 @@
+/* A 3D object on the canvas: the ball that turns it (web/lib/objectBall.ts),
+   the live drawing while it changes, and its settings
+   (web/lib/canvasObjectFields.ts). */
+
+/* The rotate handle's mirror: below the outline, on a stem. */
+.canvas-object-ball {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 32px / var(--canvas-zoom, 1));
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--canvas-zoom, 1)));
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.canvas-object-ball:active {
+  cursor: grabbing;
+}
+
+.canvas-object-ball:focus-visible {
+  outline: 2px solid var(--canvas-handle-line);
+  outline-offset: 2px;
+}
+
+.canvas-object-ball::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 1px;
+  height: 18px;
+  transform: translateX(-50%);
+  background: var(--canvas-handle-line);
+  pointer-events: none;
+}
+
+/* What a press lands on. */
+.canvas-object-ball::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+
+.canvas-object-ball > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-object-ball circle {
+  fill: var(--canvas-handle-bg);
+  stroke: var(--canvas-handle-line);
+  stroke-width: 1.5;
+}
+
+.canvas-object-ball path {
+  fill: none;
+  stroke: var(--canvas-handle-line);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+/* Clear of the rotate handle. */
+.canvas-object-said {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 40px / var(--canvas-zoom, 1));
+  transform: translateX(-50%) scale(calc(1 / var(--canvas-zoom, 1)));
+  transform-origin: 50% 100%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* As the picture it stands in for lies in the layer. */
+.canvas-object-live {
+  display: block;
+}
+
+.canvas-object-trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+:is(.canvas-object-link, .canvas-object-trouble):empty {
+  display: none;
+}
+
+.canvas-light-global {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.canvas-light-row {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.canvas-light-sliders {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.canvas-light-ball {
+  --light-shade: color-mix(in srgb, var(--light-room) 72%, black);
+  position: relative;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at var(--light-x) var(--light-y),
+    var(--light-key) 0%,
+    color-mix(in srgb, var(--light-key) 45%, var(--light-shade)) 34%,
+    var(--light-shade) 78%
+  );
+  box-shadow: 0 0 0 1px var(--swatch-ring);
+  cursor: grab;
+  touch-action: none;
+}
+
+.canvas-light-ball:active {
+  cursor: grabbing;
+}
+
+.canvas-light-ball:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.canvas-light-ball[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.canvas-light-spot {
+  position: absolute;
+  left: var(--light-x);
+  top: var(--light-y);
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--canvas-handle-line);
+  border-radius: 50%;
+  background: var(--canvas-handle-bg);
+  transform: translate(-50%, -50%);
+}
+
+@container layer-settings (width < 220px) {
+  .canvas-light-row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .canvas-light-sliders {
+    width: 100%;
+  }
+}

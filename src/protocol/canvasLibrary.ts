@@ -20,6 +20,8 @@ export {
   type CanvasFile,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasObjectLayer,
+  type CanvasPictureLayer,
   type CanvasTextLayer,
   layerAddress,
   newCanvasHtml,
@@ -30,6 +32,7 @@ export {
   writeCanvas,
 } from "./canvasFile.ts";
 export type { LayerMask } from "./canvasMask.ts";
+export { pictureSrc } from "./canvasObject.ts";
 export { type Lut, readLutFile } from "./lutFile.ts";
 export type {
   CanvasRenderer,

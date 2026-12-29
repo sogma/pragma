@@ -98,12 +98,13 @@ function fade(layer: CanvasLayer): CanvasLayer {
 
 // Named one by one: a parsed canvas carries its text and source besides, and
 // what isn't set must unset the open canvas's own.
-const contentOf = ({ metadata, width, height, ppi, infinite }: CanvasContent): CanvasStandIn["canvas"] => ({
+const contentOf = ({ metadata, width, height, ppi, infinite, light }: CanvasContent): CanvasStandIn["canvas"] => ({
   metadata,
   width,
   height,
   ppi,
   infinite,
+  light,
 });
 
 const plain = (canvas: CanvasContent, shift = STILL): CanvasStandIn => ({

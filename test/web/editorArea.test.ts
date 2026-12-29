@@ -144,6 +144,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const queue = {
     schedule: vi.fn(),
     flush: vi.fn(async () => true),
+    expect: vi.fn(),
     pendingContent: () => undefined,
     state: () => ({ failedPaths: [], conflictPaths: [] }),
     subscribe: () => () => {},

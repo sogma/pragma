@@ -111,6 +111,9 @@ export interface SaveQueue {
   // Never rejects: navigation steps (switching tabs, opening a file) call it
   // and have to keep working while the server is unreachable.
   flush(path?: string): Promise<boolean>;
+  // An edit to `path` still being made, whose content isn't known yet. Until
+  // `made` settles a flush waits for it, and `path` counts as pending.
+  expect(path: string, made: Promise<unknown>): void;
   // Schedules `content` and writes it at once: flush(path) for one edit.
   saveNow(path: string, content: string): Promise<boolean>;
   // A staged import becomes an edit only when written. Its token is single
@@ -153,6 +156,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   const conflicts = new Map<string, Held>();
   const revisions = new Map<string, string>();
   const inFlight = new Set<Promise<void>>();
+  const expected = new Map<Promise<void>, string>();
   // One write per path at a time. A second write for the same path sent
   // while the first is still out would name the base the first is about to
   // replace, and be refused as a conflict with the user's own save.
@@ -401,13 +405,21 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
         );
         for (const candidate of paths) attempted.add(candidate);
         // write() resolves either way (it catches), so this never rejects.
-        const jobs = [...paths.map(write), ...inFlight];
+        const coming = [...expected].flatMap(([made, of]) => (path === undefined || of === path ? [made] : []));
+        const jobs = [...paths.map(write), ...inFlight, ...coming];
         if (jobs.length === 0) break;
         await Promise.all(jobs);
       }
       return path === undefined
         ? pending.size === 0 && conflicts.size === 0
         : !pending.has(path) && !conflicts.has(path) && movingFrom(path) === undefined;
+    },
+    expect(path, made) {
+      const settled = made.then(
+        () => void expected.delete(settled),
+        () => void expected.delete(settled),
+      );
+      expected.set(settled, path);
     },
     saveNow(path, content) {
       queue.schedule(path, content);
@@ -436,8 +448,8 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     },
     hasPending: (path) =>
       path === undefined
-        ? pending.size > 0 || conflicts.size > 0 || writing.size > 0
-        : pending.has(path) || conflicts.has(path) || writing.has(path),
+        ? pending.size > 0 || conflicts.size > 0 || writing.size > 0 || expected.size > 0
+        : pending.has(path) || conflicts.has(path) || writing.has(path) || [...expected.values()].includes(path),
     pendingContent: (path) => pending.get(path)?.content ?? conflicts.get(path)?.content ?? sending.get(path),
     state: () => emitter.get(),
     subscribe: (listener) => emitter.subscribe(listener),

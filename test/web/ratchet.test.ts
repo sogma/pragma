@@ -85,7 +85,12 @@ const TOKEN_BLOCK_SELECTOR =
 // of an SVG, or a heavier copy for a small control, is how one surface's glyph
 // drifts from another's.
 const ICONS_FILE = "web/styles/icons.css";
-const ICON_FILES = [ICONS_FILE, "web/styles/canvas-line-icons.css", "web/styles/canvas-pen-icons.css"];
+const ICON_FILES = [
+  ICONS_FILE,
+  "web/styles/canvas-line-icons.css",
+  "web/styles/canvas-pen-icons.css",
+  "web/styles/canvas-object-icons.css",
+];
 const MARKS_FILE = "web/styles/brand-marks.css";
 const ICON_STROKE = "1.5";
 // The --pragma-* palette is read only by stylesheets, which reach it through

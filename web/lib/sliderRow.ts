@@ -20,6 +20,9 @@ export interface SliderRowOptions {
   step?: number;
   /** Written after the number: "%" by default, "°", or "" for none. */
   unit?: string;
+  /** The same distance along the track multiplies the value by the same
+   * amount, for ends far apart, both above zero. */
+  logarithmic?: boolean;
   /** Colors the track in place of the accent's fill. */
   track?: SliderTrack;
   /** The slider moves: draw it, keep nothing. */
@@ -39,8 +42,11 @@ export interface SliderRow {
   setDisabled(disabled: boolean): void;
 }
 
+// How finely a logarithmic track is divided.
+const LOG_STEPS = 1000;
+
 export function createSliderRow(options: SliderRowOptions): SliderRow {
-  const { label, min, max, reset, step = 1, unit = "%", track } = options;
+  const { label, min, max, reset, step = 1, unit = "%", logarithmic = false, track } = options;
   const decimals = String(step).split(".")[1]?.length ?? 0;
   const round = (value: number) => Number((Math.round(value / step) * step).toFixed(decimals));
   // Below zero with a minus sign, which typing takes as a hyphen does.
@@ -49,6 +55,9 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
     return `${shown < 0 ? `\u2212${-shown}` : shown}${unit}`;
   };
   const clamp = (value: number) => Math.min(max, Math.max(min, round(value)));
+  const growth = Math.log(max / min);
+  const placeOf = (value: number) => (logarithmic ? (LOG_STEPS * Math.log(value / min)) / growth : value);
+  const valueAt = (place: number) => (logarithmic ? clamp(min * Math.exp((growth * place) / LOG_STEPS)) : place);
   let value = reset;
   // Text typed since the value was last shown, until it is applied.
   let typed = false;
@@ -66,9 +75,9 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   input.setAttribute("aria-label", label);
   const slider = el("input", "settings-slider slider-row-slider");
   slider.type = "range";
-  slider.min = String(min);
-  slider.max = String(max);
-  slider.step = String(step);
+  slider.min = String(logarithmic ? 0 : min);
+  slider.max = String(logarithmic ? LOG_STEPS : max);
+  slider.step = String(logarithmic ? 1 : step);
   slider.setAttribute("aria-label", label);
   if (track) slider.dataset.track = track;
   element.append(name, input, slider);
@@ -85,7 +94,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   function show(next: number): void {
     value = next;
     if (!typed) input.value = valueText(next);
-    slider.value = String(next);
+    slider.value = String(placeOf(next));
     slider.setAttribute("aria-valuetext", valueText(next));
   }
 
@@ -128,12 +137,20 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
 
   slider.addEventListener("input", () => {
     typed = false;
-    const next = Number(slider.value);
+    const next = valueAt(Number(slider.value));
     input.value = valueText(next);
     slider.setAttribute("aria-valuetext", valueText(next));
     options.preview(next);
   });
-  slider.addEventListener("change", () => apply(Number(slider.value)));
+  slider.addEventListener("change", () => apply(valueAt(Number(slider.value))));
+  // One step of a logarithmic track can be less than the value's own step,
+  // which would round back to the value it left.
+  slider.addEventListener("keydown", (event) => {
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (!logarithmic || by === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    apply(clamp(value + by * step));
+  });
   slider.addEventListener("dblclick", () => {
     if (!slider.disabled) apply(reset);
   });

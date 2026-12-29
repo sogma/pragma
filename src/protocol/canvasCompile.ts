@@ -9,6 +9,7 @@ import {
   type CanvasFile,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasPictureLayer,
   type CanvasTextLayer,
   everyLayer,
   fillShape,
@@ -24,6 +25,7 @@ import {
   takesEffects,
 } from "./canvasFile.ts";
 import { type LayerMask, maskBlur, shownMask } from "./canvasMask.ts";
+import { asImage, drawsPicture } from "./canvasObject.ts";
 import { SHAPE_SETTINGS } from "./canvasShape.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
@@ -129,7 +131,7 @@ function replacementPicture(image: { mediaType: string; data: string }, named: s
 }
 
 export interface CanvasSources {
-  images: { layer: CanvasImageLayer; drawn: boolean }[];
+  images: { layer: CanvasPictureLayer; drawn: boolean }[];
   texts: { layer: CanvasTextLayer; drawn: boolean }[];
   luts: { layer: CanvasLayer; lut: string; drawn: boolean }[];
   masks: { layer: CanvasLayer; mask: LayerMask; drawn: boolean }[];
@@ -151,7 +153,7 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
       if (layer.mask) sources.masks.push({ layer, mask: layer.mask, drawn: drawn && !layer.mask.hidden });
       if (layer.kind === "group") visit(layer.layers, drawn);
       else if (layer.kind === "text") sources.texts.push({ layer, drawn });
-      else if (isImageLayer(layer) && !replaced.has(layer)) sources.images.push({ layer, drawn });
+      else if (drawsPicture(layer) && !replaced.has(layer)) sources.images.push({ layer, drawn });
     }
   }
   visit(canvas.layers, true);
@@ -170,7 +172,7 @@ export interface CanvasImageSource {
  * mask hides its layer and a missing LUT leaves colors alone. Fonts include
  * the host's default last. */
 export interface CanvasAssets {
-  image(layer: CanvasImageLayer): Promise<CanvasImageSource | undefined>;
+  image(layer: CanvasPictureLayer): Promise<CanvasImageSource | undefined>;
   mask(mask: LayerMask): Promise<CanvasImageSource | undefined>;
   fonts(layer: CanvasTextLayer): Promise<StackText["fonts"]>;
   lut(path: string): Promise<Lut | undefined>;
@@ -286,17 +288,18 @@ async function stackOf(
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
     if (!source) continue;
     const { mediaType } = source;
-    const frame = imageScaling(layer, canvas);
+    const image = asImage(layer);
+    const frame = imageScaling(image, canvas);
     const sized =
-      layer.width !== undefined && layer.height !== undefined
-        ? checkLayerSize(layer, { width: layer.width, height: layer.height })
+      image.width !== undefined && image.height !== undefined
+        ? checkLayerSize(image, { width: image.width, height: image.height })
         : undefined;
-    if (frame) checkLayerSize(layer, frame);
+    if (frame) checkLayerSize(image, frame);
     const size = !frame && !swap && sized ? sized : source.size;
-    if (size) checkLayerSize(layer, size);
+    if (size) checkLayerSize(image, size);
     const data = typeof source.data === "function" ? await source.data() : source.data;
     const picture = { mediaType, data };
-    const { width, height } = size ?? (mediaType === "image/svg+xml" ? checkLayerSize(layer, vectorSize(data)) : {});
+    const { width, height } = size ?? (mediaType === "image/svg+xml" ? checkLayerSize(image, vectorSize(data)) : {});
     const changes = await changesOf(layer, assets);
     const effects = drawnEffects(layer);
     stack.push({ picture, x, y, width, height, frame, rotation, opacity, blend, changes, mask, effects });

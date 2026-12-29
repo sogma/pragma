@@ -1,4 +1,5 @@
-// The pixels of every image painted in this window, by file name. A name is
+// The pixels of every image painted in this window, by file name, and the
+// finished PNG of each picture drawn of a 3D object. A name is
 // one version's for good: a stroke makes a new one, and the canvas's text
 // names it. So Undo and Redo need only put a text back, and a save sends
 // whichever images its text names that the disk doesn't hold.
@@ -14,11 +15,26 @@ import { randomId } from "../lib/randomId.ts";
 const MAX_BYTES = 512 * 1024 * 1024;
 const PAINTED_NAME = /[0-9a-f]{32}\.png/g;
 
+/** A finished PNG, kept as one because nothing paints on it. */
+export interface DrawnPicture {
+  blob: Blob;
+  /** Where the page shows it from until its file is on disk. */
+  url: string;
+  /** Its side, in pixels. */
+  side: number;
+  /** It as an element, decoded: a stage that shows this one draws it in the
+   * same frame. */
+  image: HTMLImageElement;
+}
+
 export interface PaintedImages {
   /** The image a layer's `src` names, when it was painted in this window. */
   of(src: string): PaintedImage | undefined;
+  /** The picture `src` names, when it was drawn in this window. */
+  picture(src: string): DrawnPicture | undefined;
   /** Keeps `image` under a new file name, which it answers. */
   add(image: PaintedImage, before?: PaintedImage): string;
+  addPicture(picture: DrawnPicture): string;
   /** The file changed on disk: what is there shows from now on. */
   outdate(src: string): void;
   /** The text the canvas at `path` has now, whose images are kept. */
@@ -37,9 +53,14 @@ export interface PaintedImagesDeps {
   maxBytes?: number;
 }
 
+type Held = { bytes: number; outdated?: true } & (
+  | { image: PaintedImage; picture?: undefined }
+  | { picture: DrawnPicture; image?: undefined }
+);
+
 export function createPaintedImages({ encode, send, maxBytes = MAX_BYTES }: PaintedImagesDeps): PaintedImages {
   // Oldest first.
-  const held = new Map<string, { image: PaintedImage; bytes: number; outdated?: true }>();
+  const held = new Map<string, Held>();
   const texts = new Map<string, string>();
   // The images each canvas's last save left on disk.
   const written = new Map<string, ReadonlySet<string>>();
@@ -54,24 +75,30 @@ export function createPaintedImages({ encode, send, maxBytes = MAX_BYTES }: Pain
     for (const name of [...held.keys()]) {
       if (bytes <= maxBytes) return;
       if (used.some((text) => text.includes(name))) continue;
-      bytes -= held.get(name)?.bytes ?? 0;
+      const gone = held.get(name);
+      bytes -= gone?.bytes ?? 0;
       held.delete(name);
+      if (gone?.picture) URL.revokeObjectURL(gone.picture.url);
       for (const listener of listeners) listener(name);
     }
   }
 
+  function keep(entry: Held): string {
+    const name = `${randomId()}.png`;
+    held.set(name, entry);
+    bytes += entry.bytes;
+    return name;
+  }
+  function shown(src: string): Held | undefined {
+    const found = held.get(basenameOf(src));
+    return found?.outdated ? undefined : found;
+  }
+
   return {
-    of(src) {
-      const found = held.get(basenameOf(src));
-      return found?.outdated ? undefined : found?.image;
-    },
-    add(image, before) {
-      const name = `${randomId()}.png`;
-      const added = addedBytes(image, before);
-      held.set(name, { image, bytes: added });
-      bytes += added;
-      return name;
-    },
+    of: (src) => shown(src)?.image,
+    picture: (src) => shown(src)?.picture,
+    add: (image, before) => keep({ image, bytes: addedBytes(image, before) }),
+    addPicture: (picture) => keep({ picture, bytes: picture.blob.size }),
     // Still kept: an Undo can need it after the file is gone.
     outdate(src) {
       const found = held.get(basenameOf(src));
@@ -96,8 +123,8 @@ export function createPaintedImages({ encode, send, maxBytes = MAX_BYTES }: Pain
       const there = written.get(path);
       const missing = [...names].filter((name) => !there?.has(name));
       for (const name of missing) {
-        const image = held.get(name)?.image;
-        if (image) await send(path, name, await encode(image));
+        const entry = held.get(name);
+        if (entry) await send(path, name, entry.picture?.blob ?? (await encode(entry.image as PaintedImage)));
       }
       try {
         const reply = await write(

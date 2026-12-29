@@ -7,12 +7,14 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import type {
   CanvasImagesResponse,
   CanvasLayerFont,
   CanvasLayerImage,
   CanvasLayerLut,
+  CanvasLayerModel,
   CanvasLayerRead,
   CanvasReplacement,
   CanvasTextOutlinesResponse,
@@ -34,8 +36,8 @@ import {
 import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
 import type { CanvasExportSettings } from "../protocol/canvasExports.ts";
 import {
-  type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasPictureLayer,
   type CanvasTextLayer,
   isIsolated,
   layerAddress,
@@ -43,6 +45,7 @@ import {
   parseCanvasFile,
 } from "../protocol/canvasFile.ts";
 import type { LayerMask } from "../protocol/canvasMask.ts";
+import { MAX_MODEL_BYTES, pictureSrc } from "../protocol/canvasObject.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
@@ -54,6 +57,7 @@ import {
   type ImageMediaType,
   imageMediaTypeForPath,
   isLutFile,
+  isModelFile,
 } from "../protocol/types.ts";
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
@@ -67,11 +71,11 @@ import { rootScopesOnDisk } from "./tree.ts";
 
 export { RefusedReplacement, UndrawableCanvas } from "../protocol/canvasCompile.ts";
 
-/** An image layer with the image its path lands on now; none where
- * it names nothing that is there, which draws as nothing. `drawn` is false
+/** A layer that draws a picture file with the image its path lands on now;
+ * none where it names nothing that is there, which draws as nothing. `drawn` is false
  * for one hidden, or in a hidden group, which the picture leaves out too. */
 export interface FoundLayer {
-  layer: CanvasImageLayer;
+  layer: CanvasPictureLayer;
   image?: FoundImage;
   drawn: boolean;
 }
@@ -149,7 +153,7 @@ export interface FoundText {
 
 export interface FoundCanvas extends PreparedCanvas {
   canvas: ParsedCanvas;
-  /** Every image layer, in groups too, top first. */
+  /** Every image and object layer, in groups too, top first. */
   layers: FoundLayer[];
   /** Every text layer, in groups too, top first. */
   texts: FoundText[];
@@ -205,7 +209,7 @@ export async function findCanvasInText(
   const layers = sources.images.map(({ layer, drawn }) => ({
     layer,
     drawn,
-    image: findImage(spaceRoot, layer.src, canvasPath),
+    image: findImage(spaceRoot, pictureSrc(layer), canvasPath),
   }));
   const texts: FoundText[] = [];
   for (const { layer, drawn } of sources.texts) {
@@ -320,6 +324,11 @@ export async function layerFiles(
     const file = findLut(spaceRoot, lut, canvasPath);
     if (file) luts[lut] = layerLut(file);
   }
+  const models: Record<string, CanvasLayerModel> = {};
+  for (const src of new Set(paths)) {
+    const model = await findModel(spaceRoot, src, canvasPath);
+    if (model) models[src] = model;
+  }
   return {
     images: Object.fromEntries(
       Object.entries(images).map(([src, image]) => {
@@ -330,6 +339,7 @@ export async function layerFiles(
     ),
     fonts: Object.fromEntries(Object.entries(fonts).map(([font, file]) => [font, layerFont(file)])),
     luts,
+    models,
   };
 }
 
@@ -416,6 +426,34 @@ function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut |
     const stats = isLutFile(filePath) ? contentFiles.lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
     if (!stats?.isFile()) return undefined;
     return { path: formatRootedPath(rooted), filePath, version: fileVersion(stats) };
+  } catch {
+    return undefined;
+  }
+}
+
+// Each model's digest, kept while its file's version stays: a canvas asks for
+// them again at every change to the space.
+const modelDigests = new Map<string, { version: string; digest: Promise<string> }>();
+
+function modelDigest(filePath: string, version: string): Promise<string> {
+  const held = modelDigests.get(filePath);
+  if (held?.version === version) return held.digest;
+  const hash = createHash("sha256");
+  const digest = pipeline(contentFiles.stream(filePath), hash).then(() => hash.digest("hex").slice(0, 32));
+  modelDigests.set(filePath, { version, digest });
+  digest.catch(() => modelDigests.delete(filePath));
+  return digest;
+}
+
+async function findModel(spaceRoot: string, src: string, canvasPath: string): Promise<CanvasLayerModel | undefined> {
+  const target = layerAddress(src, canvasPath)?.target;
+  if (!target) return undefined;
+  try {
+    const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
+    const stats = isModelFile(filePath) ? contentFiles.lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
+    if (!stats?.isFile()) return undefined;
+    const found = { path: formatRootedPath(rooted), version: fileVersion(stats), bytes: stats.size };
+    return stats.size > MAX_MODEL_BYTES ? found : { ...found, digest: await modelDigest(filePath, found.version) };
   } catch {
     return undefined;
   }

@@ -1,5 +1,4 @@
-.canvas-film,
-.canvas-film-body {
+.canvas-film {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -35,62 +34,12 @@
   gap: 6px;
 }
 
-.canvas-film-section {
-  border-top: 1px solid var(--border-color);
-  padding-block: 8px 2px;
-}
-
-.canvas-film-head {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.canvas-film-head .canvas-text-swatch,
-.canvas-film-head .icon-button,
-.canvas-film-eye {
-  width: 24px;
-  height: 24px;
-}
-
-.canvas-film-eye[aria-pressed="false"] .canvas-layer-eye-glyph {
-  mask-image: var(--icon-eye-off);
-}
-
-.canvas-film-dice::before,
-.canvas-film-presets::before {
+.canvas-film-dice::before {
   content: "";
   width: 16px;
   height: 16px;
   background-color: currentColor;
   mask: var(--icon-dice) center / contain no-repeat;
-}
-
-.canvas-film-presets::before {
-  mask-image: var(--icon-more-vertical);
-}
-
-.canvas-film .slider-row-label {
-  font-size: var(--control-font-size);
-  color: var(--text-secondary);
-}
-
-.canvas-film .slider-row:has(:disabled) {
-  opacity: 0.45;
-}
-
-.canvas-film-numbers {
-  display: grid;
-  gap: 8px 6px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.canvas-film-numbers .number-box {
-  gap: 4px;
-}
-
-.canvas-film-numbers .number-box-input {
-  text-align: end;
 }
 
 @container layer-settings (width < 300px) {
@@ -109,16 +58,8 @@
   }
 }
 
-@container layer-settings (width < 280px) {
-  .canvas-film-numbers .number-box-input,
-  .canvas-film-numbers .field-mark {
-    font-size: var(--small-font-size);
-  }
-}
-
 @container layer-settings (width < 256px) {
-  .canvas-film-format,
-  .canvas-film-numbers {
+  .canvas-film-format {
     grid-template-columns: minmax(0, 1fr);
   }
 }

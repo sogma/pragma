@@ -72,6 +72,10 @@
   --entry-glyph: var(--icon-case-sensitive);
 }
 
+[data-entry-icon="model"] {
+  --entry-glyph: var(--icon-object);
+}
+
 [data-entry-icon="fountain"] {
   --entry-glyph: var(--icon-fountain);
 }

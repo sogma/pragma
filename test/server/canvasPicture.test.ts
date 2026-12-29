@@ -1,30 +1,35 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, truncate, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  BLEND_MODES,
   type CanvasCurvesLayer,
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasLevelsLayer,
   type CanvasLutLayer,
+  type CanvasObjectLayer,
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
+import { asImage, MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import {
   canvasCopy,
   canvasExport,
   canvasLayerReads,
   canvasPicture,
   findCanvas,
+  layerFiles,
   pictureOfLayer,
   UndrawableCanvas,
 } from "../../src/server/canvasPicture.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { type Asked, installImageProcessor } from "../../src/server/imageProcessor.ts";
+import { resolveHeldPath } from "../../src/server/rootedFiles.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -425,6 +430,105 @@ describe("a canvas's picture", () => {
       .toBuffer({ resolveWithObject: true });
     const alpha = (x: number, y: number) => data[(y * 4 + x) * 4 + 3];
     expect([alpha(0, 0), alpha(1, 0), alpha(3, 0), alpha(1, 1)]).toEqual([0, 255, 255, 0]);
+  });
+});
+
+describe("a canvas's 3D objects", () => {
+  const CHAIR: CanvasObjectLayer = {
+    kind: "object",
+    name: "Chair",
+    model: "models/chair.glb",
+    snapshot: "poster.canvas/one.png",
+    x: 1,
+    y: 0,
+    width: 6,
+    height: 6,
+    opacity: 0.8,
+    view: { turn: 0, tilt: 0, lens: 50 },
+    groundShadow: { amount: 40, softness: 40 },
+  };
+  const SIZE = { width: 8, height: 8 };
+  const pixelsOf = async (name: string, layers: CanvasLayer[]) => {
+    const file = await canvasAt(name, layers, SIZE);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    return sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer();
+  };
+  // Half clear, as an object's picture is.
+  const picture = () =>
+    sharp({ create: { width: 3, height: 6, channels: 4, background: "#c06030" } })
+      .extend({ right: 3, background: "#00000000" })
+      .png()
+      .toBuffer();
+
+  it("draw as an image of their picture does, in every blend mode, with a mask, a turn and a look", async () => {
+    await put("poster.canvas/one.png", await picture());
+    await put("under.png", await solid("#40a0e0", 8, 8));
+    await put("mask.png", await solid("#808080", 6, 6));
+    const under = layer("under.png");
+    const looks: Partial<CanvasObjectLayer>[] = [
+      ...BLEND_MODES.map((blend) => ({ blend })),
+      { mask: { src: "mask.png", x: 1, y: 0, width: 6, height: 6 } },
+      { rotation: 30, adjustments: [{ filter: "sepia", amount: 60 }] },
+      { width: 4, height: 4, shadow: { angle: 90, distance: 1, blur: 1, color: "#000000", opacity: 1 } },
+    ];
+    const bare = await pixelsOf("bare.canvas.html", [under]);
+    await Promise.all(
+      looks.map(async (look, at) => {
+        const object = { ...CHAIR, ...look };
+        const drawn = await pixelsOf(`${at}.canvas.html`, [object, under]);
+        expect(drawn.equals(await pixelsOf(`${at}-image.canvas.html`, [asImage(object), under]))).toBe(true);
+        expect(drawn.equals(bare)).toBe(false);
+      }),
+    );
+  });
+
+  it("ask a reader for their picture and never their model, and draw as nothing without it", async () => {
+    const png = await picture();
+    await put("poster.canvas/one.png", png);
+    await put("models/chair.glb", "glTF");
+    const file = await canvasAt("poster.canvas.html", [CHAIR], SIZE);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    expect(canvasLayerReads(root, found).map(({ path }) => path)).toEqual(["space:poster.canvas/one.png"]);
+    // The model may go: only the picture is drawn.
+    await put("models/chair.glb", "another");
+    expect((await findCanvas(root, "poster.canvas.html", file))?.version).toBe(found.version);
+    await put("poster.canvas/one.png", await solid("#ffffff"));
+    expect((await findCanvas(root, "poster.canvas.html", file))?.version).not.toBe(found.version);
+    expect((await pixelsOf("b.canvas.html", [{ ...CHAIR, snapshot: "gone.png" }])).some((byte) => byte > 0)).toBe(
+      false,
+    );
+  });
+
+  it("say where a model is, with a digest that only its contents change", async () => {
+    await put("models/chair.glb", "glTF");
+    await put("models/copy.glb", "glTF");
+    await put("models/other.glb", "glTG");
+    await put("models/huge.glb", "");
+    await truncate(path.join(root, "models/huge.glb"), MAX_MODEL_BYTES + 1);
+    const srcs = ["chair", "copy", "other", "huge", "gone"].map((name) => `../models/${name}.glb`);
+    const canvas = resolveHeldPath(root, "posters/a.canvas.html", "read");
+    const { models, images } = await layerFiles(root, canvas, [...srcs, "../models/chair.png"]);
+    expect(images).toEqual({});
+    expect(Object.keys(models)).toEqual(srcs.slice(0, 4));
+    const [chair, copy, other, huge] = srcs.map((src) => models[src]);
+    expect(chair).toEqual({
+      path: "models/chair.glb",
+      version: expect.any(String),
+      bytes: 4,
+      digest: expect.any(String),
+    });
+    expect(copy.digest).toBe(chair.digest);
+    expect(other.digest).not.toBe(chair.digest);
+    expect(huge).toEqual({ path: "models/huge.glb", version: expect.any(String), bytes: MAX_MODEL_BYTES + 1 });
+    await put("models/chair.glb", "glTG");
+    await utimes(path.join(root, "models/chair.glb"), 1, 1);
+    const again = await layerFiles(root, canvas, srcs);
+    expect(again.models[srcs[0]].digest).toBe(other.digest);
   });
 });
 

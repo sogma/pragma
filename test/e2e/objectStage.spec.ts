@@ -1,0 +1,214 @@
+import type { Page } from "@playwright/test";
+import sharp from "sharp";
+import { DEFAULT_LIGHT, type ObjectLight } from "../../src/protocol/canvasObject.ts";
+import type * as Stage from "../../web/lib/objectStage.ts";
+import { type GltfJson, glb } from "../support/glb.ts";
+import { expect, test } from "./fixtures.ts";
+
+// A canvas's 3D objects, drawn by the module the editor draws them with. The
+// test browser draws 3D in software, whose pixels are its own, so a drawing
+// is compared with another one or read for its colors, never with a stored
+// picture.
+
+const FRONT = { turn: 0, tilt: 0, lens: 50 };
+const CORNER = { turn: -32, tilt: 24, lens: 50 };
+
+interface Wanted {
+  model: Uint8Array;
+  name?: string;
+  look: Stage.ObjectLook;
+  side: number;
+  tileSide?: number;
+  live?: boolean;
+}
+
+type Drawn = { data: Buffer; side: number };
+
+/** Draws in the page, or answers why the model was refused. */
+async function drawn(page: Page, wanted: Wanted): Promise<Drawn | string> {
+  const answer = await page.evaluate(
+    async ({ model, name, look, side, tileSide, live }) => {
+      const { createObjectStage } = (await import(`${location.origin}/lib/objectStage.ts`)) as typeof Stage;
+      const stage = createObjectStage({ tileSide });
+      try {
+        const bytes = Uint8Array.from(atob(model), (char) => char.charCodeAt(0));
+        const loaded = await stage.load(bytes.buffer, name);
+        let png = await stage.picture(loaded, look, side);
+        if (live) {
+          const target = document.createElement("canvas");
+          stage.draw(target, loaded, look, side);
+          png = await new Promise<Blob>((resolve) => target.toBlob((blob) => resolve(blob as Blob)));
+        }
+        const held = new Uint8Array(await png.arrayBuffer());
+        return { png: btoa(Array.from(held, (byte) => String.fromCharCode(byte)).join("")) };
+      } catch (error) {
+        return { refused: (error as Error).message };
+      } finally {
+        stage.dispose();
+      }
+    },
+    {
+      model: Buffer.from(wanted.model).toString("base64"),
+      name: wanted.name ?? "chair.glb",
+      look: wanted.look,
+      side: wanted.side,
+      tileSide: wanted.tileSide,
+      live: wanted.live,
+    },
+  );
+  if (answer.refused !== undefined) return answer.refused;
+  const png = sharp(Buffer.from(answer.png as string, "base64"));
+  return { data: await png.ensureAlpha().raw().toBuffer(), side: wanted.side };
+}
+
+async function picture(page: Page, wanted: Wanted): Promise<Drawn> {
+  const answer = await drawn(page, wanted);
+  if (typeof answer === "string") throw new Error(answer);
+  return answer;
+}
+
+const at = ({ data, side }: Drawn, x: number, y: number): number[] => {
+  const from = (Math.round(y * side) * side + Math.round(x * side)) * 4;
+  return [...data.subarray(from, from + 4)];
+};
+
+function difference(one: Drawn, other: Drawn): { most: number; mean: number } {
+  let [most, sum] = [0, 0];
+  for (let each = 0; each < one.data.length; each++) {
+    const off = Math.abs(one.data[each] - other.data[each]);
+    most = Math.max(most, off);
+    sum += off;
+  }
+  return { most, mean: sum / one.data.length };
+}
+
+const lit = (change: Partial<ObjectLight> = {}): ObjectLight => ({ ...DEFAULT_LIGHT, ...change });
+
+// Red and green over blue and yellow.
+async function quarters(): Promise<Uint8Array> {
+  const colors = [
+    [220, 30, 30],
+    [30, 190, 40],
+    [40, 60, 220],
+    [230, 210, 30],
+  ];
+  const side = 64;
+  const pixels = Buffer.alloc(side * side * 3);
+  for (let y = 0; y < side; y++)
+    for (let x = 0; x < side; x++)
+      pixels.set(colors[(y < side / 2 ? 0 : 2) + (x < side / 2 ? 0 : 1)], (y * side + x) * 3);
+  return sharp(pixels, { raw: { width: side, height: side, channels: 3 } })
+    .png()
+    .toBuffer();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+});
+
+test("a textured model keeps its colors, on a clear background", async ({ page }) => {
+  const model = glb([{ texture: await quarters() }]);
+  const seen = await picture(page, { model, look: { view: FRONT, light: lit() }, side: 400 });
+
+  const [red, green, blue, yellow] = [
+    [0.35, 0.35],
+    [0.65, 0.35],
+    [0.35, 0.65],
+    [0.65, 0.65],
+  ].map(([x, y]) => at(seen, x, y));
+  expect(red[0]).toBeGreaterThan(2 * Math.max(red[1], red[2]));
+  expect(green[1]).toBeGreaterThan(2 * Math.max(green[0], green[2]));
+  expect(blue[2]).toBeGreaterThan(1.8 * Math.max(blue[0], blue[1]));
+  expect(Math.min(yellow[0], yellow[1])).toBeGreaterThan(2 * yellow[2]);
+  expect([red, green, blue, yellow].map(([, , , alpha]) => alpha)).toEqual([255, 255, 255, 255]);
+  expect(at(seen, 0.02, 0.02)).toEqual([0, 0, 0, 0]);
+});
+
+test("a model whose texture is damaged is refused rather than drawn white", async ({ page }) => {
+  const texture = (await quarters()).slice();
+  texture.fill(7, 20);
+  expect(await drawn(page, { model: glb([{ texture }]), look: { view: FRONT, light: lit() }, side: 100 })).toBe(
+    "“chair.glb” has a texture that can't be read.",
+  );
+});
+
+test("a model that names an outside address is refused, and nothing is requested", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.route("**/outside.example/**", (route) => route.abort());
+  const texture = await quarters();
+  const outside = (change: (json: GltfJson) => void) =>
+    drawn(page, { model: glb([{ texture }], change), look: { view: FRONT, light: lit() }, side: 100 });
+
+  const says = "“chair.glb” needs a file from outside it. Export it with everything inside.";
+  expect(await outside(({ images }) => (images[0] = { uri: "https://outside.example/wood.png" }))).toBe(says);
+  expect(await outside(({ buffers }) => (buffers[0].uri = "//outside.example/shape.bin"))).toBe(says);
+  expect(asked.filter((url) => url.includes("outside.example"))).toEqual([]);
+});
+
+test("a picture drawn in tiles is the one drawn whole, and what a drag shows", async ({ page }) => {
+  const wanted = {
+    model: glb([
+      { size: [2, 1, 1], texture: await quarters() },
+      { at: [0.4, 1, 0], color: [0.1, 0.5, 0.8, 1] },
+    ]),
+    look: { view: CORNER, light: lit(), groundShadow: { amount: 80, softness: 40 } },
+    side: 500,
+  };
+  const whole = await picture(page, wanted);
+  const tiled = await picture(page, { ...wanted, tileSide: 200 });
+  const live = await picture(page, { ...wanted, live: true });
+
+  // An edge may be smoothed another way where its pixels lie in another tile.
+  expect(difference(tiled, whole).mean).toBeLessThan(0.1);
+  // A seam would show as a line: the rows and columns on both sides of each.
+  const seams = [199, 200, 399, 400].flatMap((line) =>
+    Array.from({ length: 500 }, (_, along) => [
+      [line, along],
+      [along, line],
+    ]).flat(),
+  );
+  const off = seams.map(([x, y]) => {
+    const from = (y * 500 + x) * 4;
+    return Math.max(...[0, 1, 2, 3].map((part) => Math.abs(tiled.data[from + part] - whole.data[from + part])));
+  });
+  expect(off.filter((each) => each > 8).length).toBeLessThan(seams.length / 100);
+  expect(difference(live, whole).most).toBeLessThanOrEqual(2);
+});
+
+test("every turn stays inside the box, and a long shadow fades out at its edge", async ({ page }) => {
+  const model = glb([{ size: [4, 0.4, 0.4], color: [0.9, 0.4, 0.1, 1] }]);
+  const edge = (seen: Drawn): number =>
+    Math.max(
+      ...Array.from({ length: seen.side }, (_, along) => along / seen.side).flatMap((along) => {
+        const last = (seen.side - 1) / seen.side;
+        return [at(seen, along, 0), at(seen, along, last), at(seen, 0, along), at(seen, last, along)].map(
+          ([, , , alpha]) => alpha,
+        );
+      }),
+    );
+  for (const turn of [0, 45, 90]) {
+    const view = { turn, tilt: 20, lens: 18 };
+    const low = lit({ right: -80, up: 8 });
+    const seen = await picture(page, {
+      model,
+      look: { view, light: low, groundShadow: { amount: 100, softness: 0 } },
+      side: 240,
+    });
+    expect(edge(seen)).toBeLessThanOrEqual(8);
+  }
+});
+
+test("the light stays put on the canvas as the layer turns", async ({ page }) => {
+  const model = glb([{ color: [0.7, 0.7, 0.7, 1] }]);
+  const view = { turn: 45, tilt: 0, lens: 50 };
+  // Lit from the right alone, so one side is bright and the other dark.
+  const light = lit({ right: 90, up: 0, fill: 5 });
+  const upright = await picture(page, { model, look: { view, light }, side: 200 });
+  const turned = await picture(page, { model, look: { view, light, rotation: 180 }, side: 200 });
+
+  const brightness = (seen: Drawn, x: number) => at(seen, x, 0.5)[1];
+  expect(brightness(upright, 0.6)).toBeGreaterThan(brightness(upright, 0.4) + 40);
+  // Upside down, its own left is the canvas's right.
+  expect(brightness(turned, 0.4)).toBeGreaterThan(brightness(turned, 0.6) + 40);
+});

@@ -104,9 +104,9 @@ function pinnable(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) =>
     layer.kind === "group"
       ? pinnable(layer.layers)
-      : layer.kind === "adjustment" || layer.kind === "shape" || layer.kind === "gradient" || layer.kind === "solid"
-        ? []
-        : [layer],
+      : layer.kind === "text" || layer.kind === "image" || layer.kind === undefined
+        ? [layer]
+        : [],
   );
 }
 

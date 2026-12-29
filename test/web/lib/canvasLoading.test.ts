@@ -11,6 +11,7 @@ const file: CanvasFileResponse = {
   images: {},
   fonts: {},
   luts: {},
+  models: {},
 };
 
 beforeEach(() => {

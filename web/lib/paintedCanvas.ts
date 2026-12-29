@@ -145,7 +145,8 @@ export function createPaintView(): PaintView {
 
 // A copy past this many pixels is drawn coarser: what reads one is no larger.
 const MAX_COPY = 3840 * 2160;
-const PAINTINGS = ".canvas-painting > canvas, canvas.canvas-film-render, canvas.canvas-live-mask";
+const PAINTINGS =
+  ".canvas-painting > canvas, canvas.canvas-film-render, canvas.canvas-live-mask, canvas.canvas-object-live";
 
 /** Draws the painted images of `from` into those of its clone, whose
  * canvases come empty. */

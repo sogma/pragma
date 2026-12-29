@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_LIGHT } from "../../../src/protocol/canvasObject.ts";
+import {
+  createObjectFields,
+  lightAt,
+  NEW_GROUND_SHADOW,
+  type ObjectFieldValues,
+  spotOf,
+} from "../../../web/lib/canvasObjectFields.ts";
+import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+
+afterEach(() => document.body.replaceChildren());
+
+const VALUES: ObjectFieldValues = {
+  view: { turn: -32, tilt: 14, lens: 50 },
+  light: DEFAULT_LIGHT,
+  global: true,
+  groundShadow: { amount: 60, softness: 20 },
+};
+
+function setup(values = VALUES, editable = true) {
+  const contextMenu = fakeContextMenu();
+  const calls = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn(), useGlobal: vi.fn() };
+  const fields = createObjectFields({ contextMenu, ...calls });
+  document.body.append(...fields.elements);
+  fields.show(values, editable);
+  const find = <T extends HTMLElement>(name: string) => document.querySelector<T>(`[aria-label="${name}"]`) as T;
+  const enter = (name: string, value: string) => {
+    const field = document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`) as HTMLInputElement;
+    field.focus();
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  };
+  return { fields, contextMenu, find, enter, ...calls };
+}
+
+describe("where a light stands on its ball", () => {
+  it("comes back from the ball as it went on", () => {
+    for (const right of [-90, -40, 0, 25, 90])
+      for (const up of [-60, 0, 45]) expect(lightAt(...at({ right, up }))).toEqual({ right, up });
+  });
+
+  it("is held at the rim for a pointer beyond it", () => {
+    expect(lightAt(5, 0.5)).toEqual({ right: 90, up: 0 });
+    expect(lightAt(0.5, -5)).toEqual({ right: 0, up: 90 });
+  });
+
+  const at = (light: { right: number; up: number }): [number, number] => {
+    const { x, y } = spotOf(light);
+    return [x, y];
+  };
+});
+
+describe("the fields", () => {
+  it("changes one value of the view and keeps the others", () => {
+    const { enter, change } = setup();
+    enter("Turn", "200");
+    expect(change).toHaveBeenLastCalledWith({ view: { turn: -160, tilt: 14, lens: 50 } });
+    enter("Tilt", "30");
+    expect(change).toHaveBeenLastCalledWith({ view: { turn: -32, tilt: 30, lens: 50 } });
+  });
+
+  it("offers the views by name, with a check on the one it has", () => {
+    const { find, contextMenu, change } = setup();
+    find("View presets").click();
+    expect(contextMenu.labels()).toEqual(["Three-quarter", "Front", "Left side", "Right side", "Back", "Top"]);
+    expect(contextMenu.rows().map((row) => (row.checked as () => boolean)())).toEqual([true, ...Array(5).fill(false)]);
+    contextMenu.pick("Back");
+    expect(change).toHaveBeenCalledWith({ view: { turn: 180, tilt: 0, lens: 50 } });
+  });
+
+  it("moves the light by the arrow keys, no farther than its ends", () => {
+    const { find, preview, change } = setup({ ...VALUES, light: { ...DEFAULT_LIGHT, right: 88 } });
+    const ball = find("Light direction");
+    ball.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    expect(preview).toHaveBeenCalledWith({ light: { ...DEFAULT_LIGHT, right: 90 } });
+    ball.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight" }));
+    expect(change).toHaveBeenCalledExactlyOnceWith({ light: { ...DEFAULT_LIGHT, right: 90 } });
+    expect(ball.getAttribute("aria-valuetext")).toBe("90° right, 45° up");
+  });
+
+  it("asks for the canvas's light or the object's own", () => {
+    const { find, useGlobal } = setup();
+    expect(find("Global light").getAttribute("aria-checked")).toBe("true");
+    find("Global light").click();
+    expect(useGlobal).toHaveBeenCalledWith(false);
+  });
+
+  it("switches the ground shadow off with its values kept, and on for one that has none", () => {
+    const { find, change, fields } = setup();
+    find("Ground shadow enabled").click();
+    expect(change).toHaveBeenLastCalledWith({ groundShadow: { amount: 60, softness: 20, hidden: true } });
+    fields.show({ ...VALUES, groundShadow: { amount: 60, softness: 20, hidden: true } }, true);
+    find("Ground shadow enabled").click();
+    expect(change).toHaveBeenLastCalledWith({ groundShadow: { amount: 60, softness: 20, hidden: undefined } });
+    fields.show({ ...VALUES, groundShadow: undefined }, true);
+    find("Ground shadow enabled").click();
+    expect(change).toHaveBeenLastCalledWith({ groundShadow: { ...NEW_GROUND_SHADOW, hidden: undefined } });
+  });
+
+  it("holds every control still where the object can't be changed", () => {
+    setup(VALUES, false);
+    const live = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")].filter(
+      (each) => !each.disabled && !each.matches(".canvas-section-toggle"),
+    );
+    expect(live).toEqual([]);
+    expect(document.querySelector(".canvas-light-ball")?.getAttribute("aria-disabled")).toBe("true");
+  });
+});

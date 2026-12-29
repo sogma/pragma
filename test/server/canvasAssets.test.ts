@@ -4,7 +4,8 @@ import sharp from "sharp";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { CanvasImportResponse, PutFileRequestBody } from "../../src/protocol/api.ts";
-import { newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import { newCanvasHtml, parseCanvasFile, writeCanvas } from "../../src/protocol/canvasFile.ts";
+import { asImage, drawsPicture } from "../../src/protocol/canvasObject.ts";
 import { MAX_IMPORT_BYTES } from "../../src/server/canvasAssets.ts";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import { historyVersions } from "../../src/server/history.ts";
@@ -356,6 +357,42 @@ describe("painted images", () => {
     expect(bytes(painted(first))).toEqual(one);
     expect((await save(initial)).status).toBe(200);
     expect(existsSync(place(folder))).toBe(false);
+  });
+
+  it("keeps an object's picture as it keeps an image, through Undo, and as an image's once it is made one", async () => {
+    const chair = {
+      kind: "object",
+      name: "Chair",
+      model: "chair.glb",
+      snapshot: painted(first),
+      x: 0,
+      y: 0,
+      width: 4,
+      height: 4,
+      opacity: 1,
+      view: { turn: 0, tilt: 0, lens: 50 },
+    } as const;
+    const written = newCanvasHtml({ width: 20, height: 12, layers: [chair] }, owner);
+    const seen = (name: string) => written.replaceAll(painted(first), painted(name));
+    const [one, two] = [await png("#000000"), await png("#ffffff")];
+    await send(first, one);
+    await send(second, two);
+    writeFileSync(place("chair.glb"), "glTF");
+    expect((await save(seen(first), { canvasPixels: [first] })).status).toBe(200);
+    expect((await save(seen(second), { canvasPixels: [second] })).status).toBe(200);
+    expect(readdirSync(place(folder)).sort()).toEqual(["_manifest.json", second]);
+    const read = await (await app.request(`/api/file?path=${encodeURIComponent(owner)}`)).json();
+    expect(read.images).toEqual({ [painted(second)]: expect.objectContaining({ owned: true }) });
+    expect(read.models).toEqual({ "chair.glb": expect.objectContaining({ path: "chair.glb", bytes: 4 }) });
+    expect((await save(seen(first))).status).toBe(200);
+    expect(bytes(painted(first))).toEqual(one);
+    const canvas = parseCanvasFile(bytes(owner).toString());
+    if (!canvas) throw new Error("no canvas");
+    const layers = canvas.layers.map((layer) => (drawsPicture(layer) ? asImage(layer) : layer));
+    const { width, height } = canvas;
+    expect((await save(writeCanvas(canvas, { width, height, layers }, owner))).status).toBe(200);
+    expect(readdirSync(place(folder)).sort()).toEqual(["_manifest.json", first]);
+    expect(bytes(painted(first))).toEqual(one);
   });
 
   it("writes an imported layer with the mask made for it in one save, or neither", async () => {

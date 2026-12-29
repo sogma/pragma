@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { SaveConflictError } from "../../../web/core/apiClient.ts";
 import { type PaintedImage, paintedImage } from "../../../web/lib/paint.ts";
 import { createPaintedImages, type PaintedImagesDeps } from "../../../web/services/paintedImages.ts";
+import { drawnPicture } from "../../support/objectDrawings.ts";
 
 const PATH = "poster.canvas.html";
 const dot = (): PaintedImage => paintedImage(new Uint32Array(64 * 64).fill(0xff0000ff), 64, 64);
@@ -92,5 +94,22 @@ describe("the images painted in a window", () => {
     const src = `poster.canvas/${painted.add(dot())}`;
     painted.outdate(src);
     expect(painted.of(src)).toBeUndefined();
+  });
+
+  it("sends a drawn picture as the PNG it is, and lets go of its address with it", async () => {
+    const { painted, send, save } = setup(25);
+    URL.revokeObjectURL = vi.fn();
+    const [first, second] = [drawnPicture(300), drawnPicture(300)];
+    const [one, two] = [painted.addPicture(first), painted.addPicture(second)];
+    await save(PATH, text(one), "r1");
+    expect(send).toHaveBeenCalledExactlyOnceWith(PATH, one, first.blob);
+    expect(painted.picture(`poster.canvas/${one}`)).toBe(first);
+    expect(painted.of(`poster.canvas/${one}`)).toBeUndefined();
+    painted.addPicture(drawnPicture(300));
+    painted.use(PATH, text(two));
+    expect(painted.picture(one)).toBeUndefined();
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith(first.url);
+    painted.outdate(two);
+    expect(painted.picture(two)).toBeUndefined();
   });
 });

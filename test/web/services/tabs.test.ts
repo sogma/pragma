@@ -865,6 +865,7 @@ describe("openEntry", () => {
       images: {},
       fonts: {},
       luts: {},
+      models: {},
     };
     const read = Promise.withResolvers<FileResponse>();
     vi.mocked(deps.loadFile).mockReturnValueOnce(read.promise);

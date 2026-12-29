@@ -156,6 +156,28 @@ describe("exportCanvas", () => {
     expect(shows("webp")).toEqual(["transparency", "quality"]);
   });
 
+  it("names the 3D objects whose picture is out of date before it asks where", async () => {
+    const { dialog, deps } = setup({ name: "poster" });
+    dialog.confirm.mockResolvedValueOnce(false);
+    expect(await exportCanvas(deps, "art/poster.canvas.html", [], ["Chair"])).toBeUndefined();
+    expect(dialog.form).not.toHaveBeenCalled();
+    expect(dialog.confirm.mock.calls[0][0].message).toBe(
+      'The picture of "Chair" is out of date, and the export shows it as it is.',
+    );
+    dialog.confirm.mockResolvedValueOnce(true);
+    await exportCanvas(
+      deps,
+      "art/poster.canvas.html",
+      [{ name: "Lamp", why: "missing picture" }],
+      ["Chair", "Vase", "Sign"],
+    );
+    expect(dialog.confirm.mock.calls[1][0].message).toBe(
+      'The export will leave out one layer: "Lamp" (its picture isn\'t in the space). ' +
+        'The pictures of "Chair", "Vase" and "Sign" are out of date, and the export shows them as they are.',
+    );
+    expect(dialog.form).toHaveBeenCalledTimes(1);
+  });
+
   it("never writes over a file, and asks for another name", async () => {
     const { deps, answers } = setup({ name: "Poster.PNG" }, ["poster.png"]);
     expect(await exportCanvas(deps, "art/poster.canvas.html", [])).toBeUndefined();

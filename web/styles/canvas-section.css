@@ -1,0 +1,74 @@
+/* A part of the selected layer's settings (web/lib/canvasSection.ts). Its
+   fold is canvas-controls.css's. */
+.canvas-section {
+  border-top: 1px solid var(--border-color);
+  padding-block: 8px 2px;
+}
+
+.canvas-section-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.canvas-section-head .canvas-text-swatch,
+.canvas-section-head .icon-button,
+.canvas-section-eye {
+  width: 24px;
+  height: 24px;
+}
+
+.canvas-section-eye[aria-pressed="false"] .canvas-layer-eye-glyph {
+  mask-image: var(--icon-eye-off);
+}
+
+.canvas-section-presets::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-more-vertical) center / contain no-repeat;
+}
+
+.canvas-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:is(.canvas-film, .canvas-section) .slider-row-label {
+  font-size: var(--control-font-size);
+  color: var(--text-secondary);
+}
+
+.canvas-section .settings-select:disabled,
+:is(.canvas-film, .canvas-section) .slider-row:has(:disabled) {
+  opacity: 0.45;
+}
+
+.canvas-section-numbers {
+  display: grid;
+  gap: 8px 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.canvas-section-numbers .number-box {
+  gap: 4px;
+}
+
+.canvas-section-numbers .number-box-input {
+  text-align: end;
+}
+
+@container layer-settings (width < 280px) {
+  .canvas-section-numbers .number-box-input,
+  .canvas-section-numbers .field-mark {
+    font-size: var(--small-font-size);
+  }
+}
+
+@container layer-settings (width < 256px) {
+  .canvas-section-numbers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

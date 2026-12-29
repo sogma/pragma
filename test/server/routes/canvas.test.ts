@@ -25,6 +25,7 @@ import { revisionOf } from "../../../src/server/spaceFiles.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
 import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts";
 import { createDiskWaveformStore } from "../../../src/server/waveformStore.ts";
+import { glb } from "../../support/glb.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 
 // The routes a canvas's pictures go through: its flattened image, the
@@ -879,6 +880,7 @@ describe("an open canvas", () => {
       images: {},
       fonts: { "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } },
       luts: {},
+      models: {},
     });
     const raw = await app.request("/api/file/raw?path=fonts%2FFace.woff2");
     expect([raw.status, raw.headers.get("content-type")]).toEqual([200, "font/woff2"]);
@@ -903,7 +905,24 @@ describe("an open canvas", () => {
     const found = await app.request(
       `/api/canvas/images?path=${encodeURIComponent("projects/poster.canvas.html")}${query}`,
     );
-    expect(await found.json()).toEqual({ images: {}, fonts: {}, luts: film });
+    expect(await found.json()).toEqual({ images: {}, fonts: {}, luts: film, models: {} });
+  });
+
+  it("says where each object's model is now, and finds one a path names", async () => {
+    const [canvasPath, src] = ["projects/poster.canvas.html", "models/chair.glb"];
+    const chair = {
+      ...{ kind: "object" as const, name: "Chair", model: src, snapshot: "poster.canvas/a.png" },
+      ...{ x: 0, y: 0, width: 4, height: 4, opacity: 1, view: { turn: 0, tilt: 0, lens: 50 } },
+    };
+    await put("projects/models/chair.glb", Buffer.from(glb()));
+    await put(canvasPath, newCanvasHtml({ width: 4, height: 4, layers: [chair] }, canvasPath));
+    const file = await app.request(`/api/file?path=${encodeURIComponent(canvasPath)}`);
+    const { models } = (await file.json()) as CanvasFileResponse;
+    const digest = expect.stringMatching(/^[0-9a-f]{32}$/);
+    const said = { path: "projects/models/chair.glb", version: expect.any(String), bytes: glb().length, digest };
+    expect(models).toEqual({ [src]: said });
+    const asked = `/api/canvas/images?path=${encodeURIComponent(canvasPath)}&src=${encodeURIComponent(src)}`;
+    expect(await (await app.request(asked)).json()).toEqual({ images: {}, fonts: {}, luts: {}, models });
   });
 
   it("lists the font families installed where its picture is drawn", async () => {

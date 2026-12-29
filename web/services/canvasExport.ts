@@ -1,7 +1,8 @@
 // A canvas's Export…: its flattened image, drawn and encoded on the server
 // from the saved file, written to the space or a library as a new image and
-// never over a file, or downloaded to the device Pragma is open on. Before it asks where, it names
-// every layer the picture leaves out.
+// never over a file, or downloaded to the device Pragma is open on. Before it
+// asks where, it names every layer the picture leaves out and every 3D object
+// whose picture is out of date.
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
 import {
   CANVAS_EXPORTS,
@@ -43,15 +44,17 @@ export interface CanvasExportDeps {
   namesIn(folder: string): Promise<string[]>;
 }
 
-/** A layer the picture leaves out: its image, its mask or its LUT file
- * missing, its LUT file unreadable, or one this host can't draw. */
+/** A layer the picture leaves out: its image, its mask, its LUT file or an
+ * object's picture missing, its LUT file unreadable, or one this host can't
+ * draw. */
 export interface LeftOutLayer {
   name: string;
-  why: "missing" | "missing mask" | "missing LUT" | "unreadable LUT" | "undrawn";
+  why: "missing" | "missing picture" | "missing mask" | "missing LUT" | "unreadable LUT" | "undrawn";
 }
 
 const LEFT_OUT_BECAUSE: Record<LeftOutLayer["why"], string> = {
   missing: "its image isn't in the space",
+  "missing picture": "its picture isn't in the space",
   "missing mask": "its mask isn't in the space",
   "missing LUT": "its LUT file isn't in the space",
   "unreadable LUT": "its LUT file can't be read",
@@ -141,11 +144,21 @@ function createTargetField(
 const folderOf = ({ target, folder, library }: Record<string, string>): string | undefined =>
   target === "device" ? undefined : target === "library" ? library : folder;
 
+const listed = (names: readonly string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+
 /** What the confirmation says of the layers left out. */
 export function leftOutText(layers: readonly LeftOutLayer[]): string {
   const named = layers.map(({ name, why }) => `"${name}" (${LEFT_OUT_BECAUSE[why]})`);
-  const list = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
-  return `The export will leave out ${named.length === 1 ? "one layer" : `${named.length} layers`}: ${list}.`;
+  return `The export will leave out ${named.length === 1 ? "one layer" : `${named.length} layers`}: ${listed(named)}.`;
+}
+
+/** What the confirmation says of the 3D objects whose picture is out of date. */
+export function outOfDateText(names: readonly string[]): string {
+  const list = listed(names.map((name) => `"${name}"`));
+  return names.length === 1
+    ? `The picture of ${list} is out of date, and the export shows it as it is.`
+    : `The pictures of ${list} are out of date, and the export shows them as they are.`;
 }
 
 /** Exports the saved canvas at `path`; the name it was written or downloaded
@@ -154,12 +167,16 @@ export async function exportCanvas(
   deps: CanvasExportDeps,
   path: string,
   leftOut: readonly LeftOutLayer[],
+  outOfDate: readonly string[] = [],
 ): Promise<{ name: string; target: ExportTarget } | undefined> {
   const dialog = deps.dialog();
-  if (leftOut.length > 0) {
+  if (leftOut.length || outOfDate.length) {
     const go = await dialog.confirm({
       title: "Export",
-      message: leftOutText(leftOut),
+      message: [
+        ...(leftOut.length ? [leftOutText(leftOut)] : []),
+        ...(outOfDate.length ? [outOfDateText(outOfDate)] : []),
+      ].join(" "),
       confirmLabel: "Export",
     });
     if (!go) return undefined;

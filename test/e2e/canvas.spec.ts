@@ -2562,6 +2562,12 @@ test("shows a stroke on a mask as it is painted, on every kind of layer, and the
   const group = (layers: CanvasLayer[], fields: object = {}) =>
     ({ kind: "group", name: "Group", opacity: 1, isolation: "isolate", layers, ...fields }) as CanvasLayer;
   const look = (fields: object) => ({ kind: "adjustment", name: "Look", opacity: 1, ...fields }) as CanvasLayer;
+  // Its picture alone: no model is there to draw it from.
+  const object = (cell: number, fields: object) =>
+    ({
+      ...{ kind: "object", name: "Object", model: "gone.glb", snapshot: "red.png", ...corner(cell) },
+      ...{ width: side, height: side, view: { turn: 0, tilt: 0, lens: 50 }, opacity: 1, ...fields },
+    }) as CanvasLayer;
   // What each shows, and what it does where the stroke went.
   const cells: [name: string, layer: CanvasLayer, shown: Rgb, hidden: Rgb][] = [
     ["an image", red(0, masked(0)), RED, GREEN],
@@ -2574,6 +2580,7 @@ test("shows a stroke on a mask as it is painted, on every kind of layer, and the
     ["an adjustment", group([look({ filter: "invert", amount: 100, ...masked(7) }), red(7)]), CYAN, RED],
     ["a look", group([look({ filter: "lut", lut: "invert.cube", ...masked(8) }), red(8)]), CYAN, RED],
     ["an image under a look", group([look({ filter: "lut", lut: "invert.cube" }), red(9, masked(9))]), CYAN, GREEN],
+    ["a 3D object", object(10, masked(10)), RED, GREEN],
   ];
   const size = { width: side * columns, height: side * lines };
   const layers = [...cells.map(([, layer]) => layer), square(0, { name: "Ground", ...size, color: "#00ff00" })];
@@ -2604,10 +2611,7 @@ test("shows a stroke on a mask as it is painted, on every kind of layer, and the
     );
   await expect.poll(async () => far(await onStage()), { timeout: 10_000 }).toEqual([]);
   for (const [cell, [name]] of cells.entries()) {
-    await rows
-      .filter({ hasText: `Masked ${cell}` })
-      .locator(".canvas-layer-mask")
-      .click();
+    await rows.getByRole("button", { name: `Mask of Masked ${cell}`, exact: true }).click();
     await page.locator(".editor-canvas .canvas-stage").focus();
     await page.keyboard.press("e");
     const at = await box.boundingBox();

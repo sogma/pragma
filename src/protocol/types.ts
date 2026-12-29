@@ -1086,6 +1086,20 @@ export function isFontFile(filePath: string): boolean {
   return fontMediaTypeForPath(filePath) !== undefined;
 }
 
+/** A 3D model file, which a canvas's object layer names: neither a document
+ * nor media, its bytes read only to draw the object. */
+export type ModelMediaType = "model/gltf-binary";
+
+export const MODEL_EXTENSIONS: Record<string, ModelMediaType> = {
+  ".glb": "model/gltf-binary",
+};
+
+/** Whether a file is a 3D model: listed with the files a tree shows, for a
+ * canvas to link, though no pane opens one. */
+export function isModelFile(filePath: string): boolean {
+  return extensionMediaType(MODEL_EXTENSIONS, filePath) !== undefined;
+}
+
 // A canvas can export an EXR to a space or library. Keep it out of the image
 // types that panes, layers and Flows have to be able to read.
 export const EXR_MEDIA_TYPE = "image/x-exr";
@@ -1094,9 +1108,14 @@ export const isExrFile = (filePath: string): boolean => hasExtension(filePath, "
 /** Files carried as bytes by the raw-file and upload routes. */
 export function rawFileTypeForPath(
   filePath: string,
-): SpaceMediaType | LutMediaType | FontMediaType | typeof EXR_MEDIA_TYPE | undefined {
+): SpaceMediaType | LutMediaType | FontMediaType | ModelMediaType | typeof EXR_MEDIA_TYPE | undefined {
   if (isExrFile(filePath)) return EXR_MEDIA_TYPE;
-  return mediaTypeForPath(filePath) ?? extensionMediaType(LUT_EXTENSIONS, filePath) ?? fontMediaTypeForPath(filePath);
+  return (
+    mediaTypeForPath(filePath) ??
+    extensionMediaType(LUT_EXTENSIONS, filePath) ??
+    fontMediaTypeForPath(filePath) ??
+    extensionMediaType(MODEL_EXTENSIONS, filePath)
+  );
 }
 
 // A document's text never travels under these: the file route sends it

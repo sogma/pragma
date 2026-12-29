@@ -6,10 +6,11 @@ import {
   type FilmFormat,
   type LayerFilm,
 } from "../../src/protocol/canvasFilm.ts";
+import { createSectionEye, createSectionPresets, createSettingsSection } from "./canvasSection.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el, iconButton } from "./dom.ts";
 import { createNumberBox } from "./numberBox.ts";
-import { type PickerMenus, togglePickerMenu, wireChoicePicker } from "./picker.ts";
+import { type PickerMenus, wireChoicePicker } from "./picker.ts";
 import { createSegmented } from "./segmented.ts";
 import { createSliderRow } from "./sliderRow.ts";
 
@@ -98,15 +99,9 @@ export function createFilmFields(options: {
 
   function eye(name: string, key: Component) {
     const off = `${key}Off` as const;
-    const button = iconButton("icon-toggle canvas-film-eye", `${name} enabled`);
-    button.append(el("span", "canvas-layer-eye-glyph"));
-    button.addEventListener("click", () => change({ [off]: film[off] ? undefined : true }));
-    fields.push((value) => {
-      button.disabled = !editable;
-      button.setAttribute("aria-pressed", String(!value[off]));
-      button.dataset.tooltip = `${value[off] ? "Show" : "Hide"} ${key}`;
-    });
-    return button;
+    const eye = createSectionEye(name, () => change({ [off]: film[off] ? undefined : true }));
+    fields.push((value) => eye.show(!value[off], editable));
+    return eye.element;
   }
 
   function amount(parent: HTMLElement, name: string, key: Component) {
@@ -196,26 +191,19 @@ export function createFilmFields(options: {
   }
 
   function presets(name: string, part: Part) {
-    const label = `${name} presets`;
-    const button = iconButton("canvas-film-presets", label, `Use only the ${part} settings from an emulsion`);
-    button.setAttribute("aria-haspopup", "menu");
-    button.addEventListener("click", () =>
-      togglePickerMenu(options.contextMenu, button, {
-        ariaLabel: label,
-        align: "end",
-        items: () =>
-          EMULSIONS.map(({ label, params }) => {
-            const keys = PARTS[part];
-            const values = Object.fromEntries(keys.map((key) => [key, params[key]]));
-            return {
-              label,
-              checked: () => keys.every((key) => film[key] === params[key]),
-              run: () => change(values),
-              preview: { show: () => tryPreset(values), end: cancelPreset },
-            };
-          }),
+    const button = createSectionPresets(name, options.contextMenu, () =>
+      EMULSIONS.map(({ label, params }) => {
+        const keys = PARTS[part];
+        const values = Object.fromEntries(keys.map((key) => [key, params[key]]));
+        return {
+          label,
+          checked: () => keys.every((key) => film[key] === params[key]),
+          run: () => change(values),
+          preview: { show: () => tryPreset(values), end: cancelPreset },
+        };
       }),
     );
+    button.dataset.tooltip = `Use only the ${part} settings from an emulsion`;
     fields.push(() => {
       button.disabled = !editable;
     });
@@ -223,25 +211,11 @@ export function createFilmFields(options: {
   }
 
   function section(name: string, part: Part, extra?: HTMLElement) {
-    const section = el("section", "canvas-film-section");
-    const head = el("div", "canvas-film-head");
-    const fold = el("button", "canvas-section-toggle");
-    fold.type = "button";
-    fold.append(el("span", "disclosure"), el("span", "section-label", name));
-    fold.setAttribute("aria-expanded", "true");
-    head.append(fold);
-    if (extra) head.append(extra);
-    head.append(presets(name, part), eye(name, part));
-    const body = el("div", "canvas-film-body");
-    fold.addEventListener("click", () => {
-      body.hidden = !body.hidden;
-      fold.setAttribute("aria-expanded", String(!body.hidden));
-    });
-    amount(body, name, part);
-    const boxes = el("div", "canvas-film-numbers");
-    body.append(boxes);
-    section.append(head, body);
-    element.append(section);
+    const section = createSettingsSection(name, [...(extra ? [extra] : []), presets(name, part), eye(name, part)]);
+    amount(section.body, name, part);
+    const boxes = el("div", "canvas-section-numbers");
+    section.body.append(boxes);
+    element.append(section.element);
     return boxes;
   }
 

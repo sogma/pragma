@@ -689,15 +689,13 @@ describe("a canvas with its images inlined", () => {
       { ...BEACH, src: "lib:stock/sky.png" },
       { ...BEACH, name: "Gone", src: "gone.png" },
     ]);
-    const inlined = withInlinedFiles(canvas, PATH, (layer) =>
-      layer.name === "Gone" ? undefined : `data:${layer.name}`,
-    );
+    const inlined = withInlinedFiles(canvas, PATH, (src) => (src === "gone.png" ? undefined : `data:${src}`));
     expect(lineDiff(canvas.html, inlined)).toEqual([
       [
         expect.stringContaining('<img src="generated/bottle-02.png" alt="" width="30" height="40">'),
-        expect.stringContaining('<img src="data:Bottle" alt="" width="30" height="40">'),
+        expect.stringContaining('<img src="data:generated/bottle-02.png" alt="" width="30" height="40">'),
       ],
-      [expect.stringContaining('<img alt="">'), expect.stringContaining('<img alt="" src="data:Background">')],
+      [expect.stringContaining('<img alt="">'), expect.stringContaining('<img alt="" src="data:lib:stock/sky.png">')],
     ]);
   });
 

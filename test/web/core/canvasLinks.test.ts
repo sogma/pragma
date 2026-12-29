@@ -22,6 +22,7 @@ const FILES: CanvasFiles = {
   },
   fonts: { "/fonts/Title.woff2": at("fonts/Title.woff2") },
   luts: { "/luts/warm.cube": at("luts/warm.cube") },
+  models: { "models/chair.glb": { ...at("posters/models/chair.glb"), bytes: 1 } },
 };
 const linksOf = (...layers: CanvasLayer[]) => canvasLinks(layerNodes(layers), FILES);
 
@@ -48,6 +49,15 @@ describe("the files a canvas links", () => {
       missing: [],
     });
     expect(linksOf({ ...text(), ...masked("gone.png") } as CanvasLayer).missing).toEqual(["gone.png"]);
+  });
+
+  it("lists an object's model, and never its picture", () => {
+    const object = (model: string) =>
+      ({ ...placed, kind: "object", name: "Chair", model, snapshot: "poster.canvas/own.png" }) as CanvasLayer;
+    expect(linksOf(object("models/chair.glb"), object("gone.glb"))).toEqual({
+      found: [{ path: "posters/models/chair.glb" }],
+      missing: ["gone.glb"],
+    });
   });
 
   it("lists a file once however its path is written, counting the layers that use it", () => {

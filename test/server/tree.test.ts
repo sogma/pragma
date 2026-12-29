@@ -255,6 +255,16 @@ describe("buildTree — font files", () => {
   });
 });
 
+describe("buildTree — 3D models", () => {
+  it("lists a .glb in the space and in a library, for a canvas's object to show", async () => {
+    writeFileSync(path.join(library, "shots", "Chair.GLB"), "");
+    for (const root of ["space", "library"] as const) {
+      const shots = (await buildTree(library, library, root)).find((node) => node.name === "shots");
+      expect(shots?.children?.map((node) => node.name)).toEqual(["day1", "Chair.GLB"]);
+    }
+  });
+});
+
 describe("listRootPaths", () => {
   // What every written path is checked against: a list missing a folder
   // would pass a path it never saw.

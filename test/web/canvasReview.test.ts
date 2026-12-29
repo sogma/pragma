@@ -6,12 +6,14 @@ import type {
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
+  CanvasObjectLayer,
   CanvasShapeLayer,
   CanvasTextLayer,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
+import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
 import { canvasDrawing } from "../../web/canvasReview.ts";
 import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
 
@@ -66,6 +68,11 @@ const box = (id: string, over: Partial<CanvasShapeLayer> = {}): CanvasShapeLayer
   height: 10,
   color: "#ff0000",
   opacity: 1,
+  ...over,
+});
+const object = (id: string, over: Partial<CanvasObjectLayer> = {}): CanvasObjectLayer => ({
+  ...{ id, kind: "object", name: id, model: `${id}.glb`, snapshot: `poster.canvas/${id}.png`, mark: "a" },
+  ...{ x: 0, y: 0, width: 100, height: 100, opacity: 1, view: { turn: 0, tilt: 0, lens: 50 } },
   ...over,
 });
 const gradient = (text: string) => {
@@ -176,6 +183,21 @@ describe("canvasDrawing", () => {
     expect(standIn.picked).toBe("canvas");
   });
 
+  it("shows each side of a change by its own light, and names the light's change", () => {
+    const light = { ...DEFAULT_LIGHT, setup: "sunset" } as const;
+    const change = { was: canvas([object("chair")]), now: canvas([object("chair")], { light }) };
+    expect(canvasDrawing(change, "original", FACTS).standIn.canvas.light).toBeUndefined();
+    const { standIn } = canvasDrawing(change, "changes", FACTS);
+    expect(standIn.canvas.light).toEqual(light);
+    expect(standIn.said).toEqual([
+      {
+        label: "Global light",
+        from: "Studio, -40°, 45°, 100%, 100%",
+        to: "Sunset, -40°, 45°, 100%, 100%",
+      },
+    ]);
+  });
+
   it("keeps a removed adjustment in the list and off the stage", () => {
     const tint: CanvasLayer = { id: "t", kind: "adjustment", name: "Tint", filter: "sepia", amount: 50, opacity: 1 };
     const { standIn } = canvasDrawing({ was: canvas([tint]), now: canvas([]) }, "changes", FACTS);
@@ -226,6 +248,27 @@ describe("what changed in a layer, in words", () => {
       ["Scale: 100% → 120%"],
     ],
     ["a text box", text("a"), text("a", { width: 200 }), ["Box width: Auto → 200"]],
+    [
+      "an object's place, its picture unsaid",
+      object("a"),
+      object("a", { x: 30, snapshot: "poster.canvas/b.png", mark: "b" }),
+      ["Position: 0, 0 → 30, 0"],
+    ],
+    [
+      "how an object is seen and lit",
+      object("a"),
+      object("a", {
+        ...{ model: "b.glb", view: { turn: -32, tilt: 14, lens: 85 }, width: 50, height: 50 },
+        ...{ light: { ...DEFAULT_LIGHT, setup: "neon" }, groundShadow: { amount: 45, softness: 40 } },
+      }),
+      [
+        "3D file: a.glb → b.glb",
+        "View: 0°, 0°, 50 mm → -32°, 14°, 85 mm",
+        "Light: Global light → Neon, -40°, 45°, 100%, 100%",
+        "Ground shadow: Off → 45%, softness 40%",
+        "Size: 100 × 100 → 50 × 50",
+      ],
+    ],
     ["a font", text("a"), text("a", { fontFamily: "Lora" }), ["Font: Inter → Lora"]],
     ["opacity and what it does to a group", group("a", []), group("a", [], { opacity: 0.8 }), ["Opacity: 100% → 80%"]],
     ["a blend", image("a"), image("a", { blend: "multiply" }), ["Blend: Normal → Multiply"]],

@@ -72,6 +72,29 @@ describe("createSaveQueue", () => {
     expect(queue.state().conflictPaths).toEqual(["a"]);
   });
 
+  it("holds a flush and the unload for an edit still being made, and writes what it schedules", async () => {
+    const { queue, putFile } = setup();
+    const made = Promise.withResolvers<void>();
+    queue.expect("a", made.promise);
+    expect([queue.hasPending(), queue.hasPending("a"), queue.hasPending("b")]).toEqual([true, true, false]);
+    await expect(queue.flush("b")).resolves.toBe(true);
+    const flushed = queue.flush();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(putFile).not.toHaveBeenCalled();
+    queue.schedule("a", "drawn");
+    made.resolve();
+    await expect(flushed).resolves.toBe(true);
+    expect(putFile).toHaveBeenCalledExactlyOnceWith("a", "drawn", undefined, undefined);
+    expect(queue.hasPending()).toBe(false);
+  });
+
+  it("lets go of an edit that was never made", async () => {
+    const { queue } = setup();
+    queue.expect("a", Promise.reject(new Error("no")));
+    await expect(queue.flush("a")).resolves.toBe(true);
+    expect(queue.hasPending()).toBe(false);
+  });
+
   it("guards unload while a save is in flight, until the server acknowledges it", async () => {
     const { queue, putFile } = setup();
     const write = Promise.withResolvers<PutFileResponse>();
@@ -611,6 +634,7 @@ describe("readPastSaves", () => {
     images: {},
     fonts: {},
     luts: {},
+    models: {},
   });
 
   // A read that answers with the file as it was when asked, 100 ms later.

@@ -34,7 +34,7 @@ export async function selfContainedCanvas(
   return withInlinedFiles(
     parsed,
     canvasPath,
-    (layer) => inlined.get(layer.src),
+    (src) => inlined.get(src),
     (font) => inlined.get(`font:${font}`),
     (mask) => inlined.get(mask),
   );

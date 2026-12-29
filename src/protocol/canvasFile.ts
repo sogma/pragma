@@ -33,6 +33,26 @@ import {
   type ShownArea,
   shownMask,
 } from "./canvasMask.ts";
+import {
+  asImage,
+  DEFAULT_LIGHT,
+  DEFAULT_VIEW,
+  drawsPicture,
+  type GroundShadow,
+  groundShadowValue,
+  isSnapshotMark,
+  lightValue,
+  type ObjectLight,
+  type ObjectView,
+  type OwnLight,
+  ownLightValue,
+  parseGroundShadow,
+  parseLight,
+  parseOwnLight,
+  parseView,
+  pictureSrc,
+  viewValue,
+} from "./canvasObject.ts";
 import { parsePath, pathText } from "./canvasPath.ts";
 import {
   arrowheadWords,
@@ -292,6 +312,33 @@ export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjust
   rotation?: number;
 }
 
+/** A 3D model shown through a snapshot of it, a PNG the canvas owns. Every
+ * drawing stretches that snapshot to the box; only a host that draws 3D reads
+ * the model, to make a new one. */
+export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjustments {
+  kind: "object";
+  /** The model's path as the file writes it, read from the canvas's folder. */
+  model: string;
+  /** The snapshot's path, read the same way. */
+  snapshot: string;
+  /** What the snapshot was drawn from. One that no longer matches says the
+   * snapshot is out of date. */
+  mark?: string;
+  x: number;
+  y: number;
+  /** Equal, so no turn of the object changes its box. */
+  width: number;
+  height: number;
+  rotation?: number;
+  view: ObjectView;
+  /** Used in place of the canvas's light, unless switched off. */
+  light?: OwnLight;
+  groundShadow?: GroundShadow;
+}
+
+/** A layer that draws a picture file: an image's own, or an object's. */
+export type CanvasPictureLayer = CanvasImageLayer | CanvasObjectLayer;
+
 /** A gradient over the whole canvas. It has no box: it follows the canvas's
  * size, and never sets an infinite one's. */
 export interface CanvasGradientLayer extends LayerFields {
@@ -435,7 +482,13 @@ export interface LayerAdjustments {
 }
 
 export type CanvasLayer =
-  CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasFillLayer | CanvasGroup | CanvasAdjustmentLayer;
+  | CanvasImageLayer
+  | CanvasTextLayer
+  | CanvasShapeLayer
+  | CanvasObjectLayer
+  | CanvasFillLayer
+  | CanvasGroup
+  | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
   version: string;
@@ -448,6 +501,8 @@ export interface CanvasFile {
   ppi?: number;
   /** Its size follows what its layers draw, which every save refits. */
   infinite?: true;
+  /** What lights its objects. Absent is `DEFAULT_LIGHT`. */
+  light?: ObjectLight;
   /** Top layer first. */
   layers: CanvasLayer[];
   /** Why this host can't save over the file, naming what it can't draw. */
@@ -463,6 +518,10 @@ export interface CanvasEdit {
   /** Left out keeps the file's extent. The writer refits nothing: the
    * caller hands it the size and layers an infinite canvas's bounds give. */
   infinite?: boolean;
+  /** Left out keeps the file's light. The file holds one only while a layer
+   * is an object, so a canvas without any stays open to hosts that know
+   * none. */
+  light?: ObjectLight;
   layers: readonly CanvasLayer[];
 }
 
@@ -479,8 +538,8 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
-const KINDS = new Set(["image", "text", "shape", "gradient", "solid", "adjustment", "group"]);
-const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
+const KINDS = new Set(["image", "text", "shape", "object", "gradient", "solid", "adjustment", "group"]);
+const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent", "data-light"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
   "data-id",
@@ -550,6 +609,34 @@ const SHAPE_ATTRIBUTES = new Set([
   "data-rotation",
   "data-color",
   "data-gradient",
+  "data-opacity",
+  "data-visibility",
+  "data-lock",
+  "data-label-color",
+  "data-blend",
+  "data-blur",
+  "data-stroke",
+  "data-inner-glow",
+  "data-outer-glow",
+  "data-shadow",
+  "data-adjust",
+  ...MASK_ATTRIBUTES,
+]);
+const OBJECT_ATTRIBUTES = new Set([
+  "data-id",
+  "data-kind",
+  "data-name",
+  "data-src",
+  "data-x",
+  "data-y",
+  "data-width",
+  "data-height",
+  "data-rotation",
+  "data-view",
+  "data-light",
+  "data-ground-shadow",
+  "data-snapshot",
+  "data-snapshot-mark",
   "data-opacity",
   "data-visibility",
   "data-lock",
@@ -752,6 +839,10 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const extent = value(listTag, "data-extent");
   if (extent !== undefined && !EXTENTS.has(extent))
     problems.push(`Its layer list sets data-extent to "${extent}", which this version of Pragma can't draw.`);
+  const lit = value(listTag, "data-light");
+  const light = lit === undefined ? undefined : parseLight(lit);
+  if (lit !== undefined && !light)
+    problems.push(`Its layer list sets data-light to "${lit}", which this version of Pragma can't draw.`);
 
   const undrawn: string[] = [];
   const sources: LayerSource[] = [];
@@ -769,6 +860,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     height: Number(height) || 0,
     ...(ppi !== undefined && POSITIVE.test(ppi) ? { ppi: Number(ppi) } : {}),
     ...(extent === "infinite" ? { infinite: true as const } : {}),
+    ...(light && !isDefaultLight(light) ? { light } : {}),
     layers: read.layers,
     readOnly: problems[0],
     html,
@@ -940,6 +1032,7 @@ function readKind(
   }
   if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked, rotation });
   if (kind === "shape") return readShape(tag, key, { name, label, refuse, rotation });
+  if (kind === "object") return readObject(tag, key, { name, label, refuse, rotation });
   const group = kind === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
@@ -1275,6 +1368,70 @@ function readShape(
     ...effects,
   };
 }
+
+// An object layer's element as one, or why the host can't draw it. The
+// `<img>` in it is derived, and never read.
+function readObject(
+  tag: StartTag,
+  key: number,
+  read: {
+    name: string;
+    label: string;
+    refuse: (problem: string) => { problem: string; name: string };
+    rotation: number;
+  },
+): CanvasObjectLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const written = (attribute: string) => value(tag, attribute)?.trim();
+  const cant = (attribute: string) =>
+    refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
+  const fields = readUnboxed(tag, key, read, OBJECT_ATTRIBUTES);
+  if ("problem" in fields) return fields;
+  const model = written("data-src");
+  if (!model) return refuse(`${label} names no 3D model.`);
+  const snapshot = written("data-snapshot");
+  if (!snapshot) return refuse(`${label} names no picture of its 3D model.`);
+  const [width, height] = [written("data-width"), written("data-height")];
+  if (width === undefined || height === undefined) return refuse(`${label} needs data-width and data-height.`);
+  if (!POSITIVE.test(width)) return cant("data-width");
+  if (!POSITIVE.test(height)) return cant("data-height");
+  if (Number(width) !== Number(height)) return refuse(`${label} needs a data-width and a data-height that are equal.`);
+  const [x, y] = [written("data-x") ?? "0", written("data-y") ?? "0"];
+  if (!INTEGER.test(x)) return cant("data-x");
+  if (!INTEGER.test(y)) return cant("data-y");
+  const mark = written("data-snapshot-mark");
+  if (mark !== undefined && !isSnapshotMark(mark)) return cant("data-snapshot-mark");
+  const [seen, lit, shade] = [written("data-view"), written("data-light"), written("data-ground-shadow")];
+  const view = seen === undefined ? DEFAULT_VIEW : parseView(seen);
+  if (!view) return cant("data-view");
+  const light = lit === undefined ? undefined : parseOwnLight(lit);
+  if (lit !== undefined && !light) return cant("data-light");
+  const groundShadow = shade === undefined ? undefined : parseGroundShadow(shade);
+  if (shade !== undefined && !groundShadow) return cant("data-ground-shadow");
+  const effects = readEffects(tag, label);
+  if ("problem" in effects) return refuse(effects.problem);
+  const adjustments = readAdjustments(tag, label);
+  if ("problem" in adjustments) return refuse(adjustments.problem);
+  return {
+    kind: "object",
+    ...fields,
+    model,
+    snapshot,
+    ...(mark === undefined ? {} : { mark }),
+    x: Number(x),
+    y: Number(y),
+    width: Number(width),
+    height: Number(height),
+    ...(read.rotation ? { rotation: read.rotation } : {}),
+    view,
+    ...(light ? { light } : {}),
+    ...(groundShadow ? { groundShadow } : {}),
+    ...adjustments,
+    ...effects,
+  };
+}
+
+const isDefaultLight = (light: ObjectLight) => lightValue(light) === lightValue(DEFAULT_LIGHT);
 
 // The model holds the lowercase form, as a text layer's color does, and a
 // save writes the attribute only when that changes: a file written in
@@ -1720,24 +1877,26 @@ export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) => (layer.kind === "group" ? [layer, ...everyLayer(layer.layers)] : [layer]));
 }
 
-/** The image, text and shape layers a picture of the canvas draws, top first:
- * each shown, in groups that are shown. */
-export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer)[] {
+/** The image, text, shape and object layers a picture of the canvas draws,
+ * top first: each shown, in groups that are shown. */
+export function drawnLeaves(
+  layers: readonly CanvasLayer[],
+): (CanvasPictureLayer | CanvasTextLayer | CanvasShapeLayer)[] {
   return layers.flatMap((layer) => {
     if (layer.hidden || !takesEffects(layer)) return [];
     return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
   });
 }
 
-/** The image layers a picture of the canvas draws, top first. */
-export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] {
-  return drawnLeaves(layers).filter(isImageLayer);
+/** The layers of a drawn canvas that draw a picture file, top first. */
+export function drawnImages(layers: readonly CanvasLayer[]): CanvasPictureLayer[] {
+  return drawnLeaves(layers).filter(drawsPicture);
 }
 
-/** The pictures a layer names, as the file writes their paths: an image
- * layer's own, then its mask's. */
+/** The pictures a layer names, as the file writes their paths: the one it
+ * draws, then its mask's. An object's model is no picture. */
 export function layerPictures(layer: CanvasLayer): string[] {
-  return [...(isImageLayer(layer) ? [layer.src] : []), ...(layer.mask ? [layer.mask.src] : [])];
+  return [...(drawsPicture(layer) ? [pictureSrc(layer)] : []), ...(layer.mask ? [layer.mask.src] : [])];
 }
 
 export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
@@ -1765,8 +1924,9 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
   );
 }
 
-/** The layers with each path they hold, an image's, a mask's, a font file's
- * and a LUT file's, in groups too, passed through `next`. A LUT path keeps what it
+/** The layers with each path they hold, an image's, a mask's, an object's
+ * model and picture, a font file's and a LUT file's, in groups too, passed
+ * through `next`. A LUT path keeps what it
  * says when `next` names a file that isn't a LUT, which the layer couldn't
  * hold: the canvas would read as read-only. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
@@ -1786,6 +1946,8 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
     if (layer.kind === "text")
       return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
     if (layer.kind === "shape") return { ...layer, ...own(layer) };
+    if (layer.kind === "object")
+      return { ...layer, ...own(layer), model: next(layer.model), snapshot: next(layer.snapshot) };
     return { ...layer, ...own(layer), src: next(layer.src) };
   });
 }
@@ -1821,12 +1983,13 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
-/** Every layer's `data-src`, `data-mask`, `data-font` and LUT file's
- * `data-lut` or `lut()` in `data-adjust` as written, one this host can't draw included:
- * the paths the canvas holds, as a delete's warning and a move read them. */
+/** Every layer's `data-src`, `data-snapshot`, `data-mask`, `data-font` and LUT
+ * file's `data-lut` or `lut()` in `data-adjust` as written, one this host
+ * can't draw included: the paths the canvas holds, as a delete's warning and
+ * a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
   return (canvas.source?.layers ?? []).flatMap(({ tag }) => [
-    ...["data-src", "data-mask", "data-font", "data-lut"].flatMap((name) => {
+    ...["data-src", "data-snapshot", "data-mask", "data-font", "data-lut"].flatMap((name) => {
       const path = value(tag, name)?.trim();
       return path && (name !== "data-lut" || isLutPath(path)) ? [path] : [];
     }),
@@ -1952,7 +2115,7 @@ function turnStyles(layer: CanvasLayer, canvas: Size): { forth: string[]; back: 
   const { rotation } = layer;
   const turned = [`transform: rotate(-${rotation}deg)`];
   if (layer.kind === "text") return { forth: [`transform: rotate(${rotation}deg)`], back: turned };
-  const drawn = layer.kind === "shape" ? layer : imageDrawing(layer, canvas);
+  const drawn = isImageLayer(layer) ? imageDrawing(layer, canvas) : layer;
   const forth = imageTransform(drawn);
   if (rotation !== 90 && rotation !== 270) return { forth, back: turned };
   if (drawn.width !== undefined && drawn.height !== undefined) {
@@ -2692,6 +2855,13 @@ function fileMasks(
   }));
 }
 
+// The light a canvas of `layers` writes: none without an object among them to
+// light, or at the default.
+function listLight(layers: readonly CanvasLayer[], light: ObjectLight | undefined): string | undefined {
+  const lights = light && !isDefaultLight(light) && everyLayer(layers).some((layer) => layer.kind === "object");
+  return lights ? lightValue(light) : undefined;
+}
+
 /** The file after `edit`, patched into the text `parsed` was read from, or
  * written whole for a blank file. Throws for a canvas read read-only. */
 export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: string): string {
@@ -2719,11 +2889,13 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   const content = listContent(writing, list, edit.layers);
   const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
   const infinite = edit.infinite ?? parsed.infinite === true;
+  const light = listLight(edit.layers, edit.light ?? parsed.light);
   const listTag = patchTag(html, list.tag, [
     ["data-width", String(edit.width), true],
     ["data-height", String(edit.height), true],
     ["data-ppi", ppi === undefined ? undefined : String(ppi), ppi !== parsed.ppi],
     ["data-extent", infinite ? "infinite" : undefined, infinite !== (parsed.infinite === true)],
+    ["data-light", light, light !== listLight(parsed.layers, parsed.light)],
     ["style", listStyle(edit.width, edit.height, edit.layers), true],
   ]);
 
@@ -2804,7 +2976,7 @@ function facesEdits(
 export function withInlinedFiles(
   parsed: ParsedCanvas,
   canvasPath: string,
-  srcOf: (layer: CanvasImageLayer) => string | undefined,
+  srcOf: (src: string) => string | undefined,
   fontOf: (font: string) => string | undefined = () => undefined,
   maskOf: (src: string) => string | undefined = () => undefined,
 ): string {
@@ -2816,10 +2988,14 @@ export function withInlinedFiles(
   const masks = fileMasks(parsed.layers, parsed, canvasPath, maskOf);
   if (masks.size) edits.push(...filtersEdits(html, source, canvasFilters(parsed.layers, parsed, masks)));
   for (const layer of everyLayer(parsed.layers)) {
-    if (!isImageLayer(layer) || layer.key === undefined) continue;
+    if (!drawsPicture(layer) || layer.key === undefined) continue;
     const from = source.layers[layer.key];
-    const src = from && srcOf(layer);
+    const src = from && srcOf(pictureSrc(layer));
     if (!from || src === undefined) continue;
+    if (layer.kind === "object") {
+      edits.push(...pictureEdits(html, from, layer, src));
+      continue;
+    }
     const drawn = imageDrawing(layer, parsed);
     const url = imageUrl(layer, src);
     if (layer.replacementFit) {
@@ -2881,7 +3057,11 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "adjustment") throw new Error(`Layer ${layer.key} isn't an adjustment`);
     return patchAdjustment(writing, from, was, layer);
   }
-  if (was.kind !== undefined && was.kind !== "image") throw new Error(`Layer ${layer.key} is ${was.kind}`);
+  if (layer.kind === "object") {
+    if (was.kind !== "object") throw new Error(`Layer ${layer.key} isn't an object`);
+    return patchObject(writing, from, was, layer);
+  }
+  if (!drawsPicture(was)) throw new Error(`Layer ${layer.key} is ${was.kind}`);
   return patchLayer(writing, from, was, layer);
 }
 
@@ -3051,12 +3231,25 @@ function patchElement(
   );
 }
 
-function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, layer: CanvasImageLayer): string {
+// An object made into an image stays the same element, so it keeps its id.
+const OBJECT_ALONE = [
+  "data-kind",
+  "data-view",
+  "data-light",
+  "data-ground-shadow",
+  "data-snapshot",
+  "data-snapshot-mark",
+];
+
+function patchLayer(writing: Writing, from: LayerSource, before: CanvasPictureLayer, layer: CanvasImageLayer): string {
   const { html } = writing;
+  const made = before.kind === "object";
+  const was = made ? asImage(before) : before;
   const drawn = imageDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
+    ...(made ? OBJECT_ALONE : []).map((name): [string, undefined, boolean] => [name, undefined, true]),
     ...drawingAttributes(layer, was),
-    ["data-src", layer.src, layer.src !== was.src],
+    ["data-src", layer.src, made || layer.src !== was.src],
     ["data-x", String(layer.x), layer.x !== was.x],
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
@@ -3075,25 +3268,29 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ...maskAttributes(layer, was),
     ["style", layerStyle(drawn, writing.stacks.get(layer) ?? 1), true],
   ]);
-  const edits: { start: number; end: number; text: string }[] = [];
   const src = imageUrl(layer, derivedSrc(layer.src, writing.canvasPath));
-  if (from.image) {
-    const size = imageSize(drawn);
-    const image = patchTag(html, from.image, [
-      ["src", src, true],
-      ["width", size?.width, true],
-      ["height", size?.height, true],
-      [
-        "style",
-        boxedImageStyle(layer),
-        !!layer.replacementFit || !!was.replacementFit || !!shownMask(layer) || !!from.boxes,
-      ],
-    ]);
-    edits.push({ start: from.image.start, end: from.image.end, text: image });
-  } else {
-    edits.push({ start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, drawn) });
-  }
-  return patchElement(writing, from, layer, tag, edits);
+  const scaled = !!layer.replacementFit || !!was.replacementFit;
+  return patchElement(writing, from, layer, tag, pictureEdits(html, from, drawn, src, scaled));
+}
+
+// What makes the `<img>` in a layer's element show `src` at the size `drawn`
+// has. `styled` is for one whose own style may need to change without a mask.
+function pictureEdits(
+  html: string,
+  from: LayerSource,
+  drawn: CanvasPictureLayer,
+  src: string | undefined,
+  styled = false,
+): { start: number; end: number; text: string }[] {
+  if (!from.image) return [{ start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, drawn) }];
+  const size = imageSize(drawn);
+  const text = patchTag(html, from.image, [
+    ["src", src, true],
+    ["width", size?.width, true],
+    ["height", size?.height, true],
+    ["style", boxedImageStyle(drawn), styled || !!shownMask(drawn) || !!from.boxes],
+  ]);
+  return [{ start: from.image.start, end: from.image.end, text }];
 }
 
 // What a text layer's element says about its type, as `[name, value,
@@ -3178,6 +3375,44 @@ function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, 
     ["style", shapeStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
   return patchElement(writing, from, layer, tag, drawnEdits(from, shapeHtml(layer)));
+}
+
+// What an object layer's element says about its object, its place and its
+// picture, as typeAttributes says a text's type. Its own light is written at
+// the default too: left out, the object would take the canvas's.
+function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [string, string | undefined, boolean][] {
+  const view = (of: CanvasObjectLayer) => {
+    const written = viewValue(of.view);
+    return written === viewValue(DEFAULT_VIEW) ? undefined : written;
+  };
+  const light = (of?: CanvasObjectLayer) => of?.light && ownLightValue(of.light);
+  const shadow = (of?: CanvasObjectLayer) => of?.groundShadow && groundShadowValue(of.groundShadow);
+  return [
+    ["data-src", layer.model, layer.model !== was?.model],
+    ["data-x", String(layer.x), layer.x !== was?.x],
+    ["data-y", String(layer.y), layer.y !== was?.y],
+    ["data-width", String(layer.width), layer.width !== was?.width],
+    ["data-height", String(layer.height), layer.height !== was?.height],
+    ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
+    ["data-view", view(layer), view(layer) !== (was && view(was))],
+    ["data-light", light(layer), light(layer) !== light(was)],
+    ["data-ground-shadow", shadow(layer), shadow(layer) !== shadow(was)],
+    ["data-snapshot", layer.snapshot, layer.snapshot !== was?.snapshot],
+    ["data-snapshot-mark", layer.mark, layer.mark !== was?.mark],
+  ];
+}
+
+function patchObject(writing: Writing, from: LayerSource, was: CanvasObjectLayer, layer: CanvasObjectLayer): string {
+  const { html, canvasPath } = writing;
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(layer, was),
+    ...objectAttributes(layer, was),
+    ...effectAttributes(layer, was),
+    ...maskAttributes(layer, was),
+    ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
+  ]);
+  const src = derivedSrc(layer.snapshot, canvasPath);
+  return patchElement(writing, from, layer, tag, pictureEdits(html, from, layer, src));
 }
 
 function fillAttribute(layer: CanvasFillLayer): [string, string] {
@@ -3375,10 +3610,10 @@ export function imageUrl(layer: CanvasImageLayer, src: string | undefined): stri
 
 // The stylesheet's rule for an image reaches only one straight inside its
 // layer's element.
-const boxedImageStyle = (layer: CanvasImageLayer) => (shownMask(layer) ? BOXED_IMAGE : undefined);
+const boxedImageStyle = (layer: CanvasPictureLayer) => (shownMask(layer) ? BOXED_IMAGE : undefined);
 const BOXED_IMAGE = "display: block; max-width: none";
 
-function imageHtml(src: string | undefined, layer: CanvasImageLayer): string {
+function imageHtml(src: string | undefined, layer: CanvasPictureLayer): string {
   const size = imageSize(layer);
   const attributes = [
     ...(src === undefined ? [] : [`src="${escapeHtml(src)}"`]),
@@ -3419,6 +3654,7 @@ function newLayerHtml(
   const { stacks, canvasPath } = context;
   if (layer.kind === "text") return newTextHtml(layer, context, indent);
   if (layer.kind === "shape") return newShapeHtml(layer, context, indent);
+  if (layer.kind === "object") return newObjectHtml(layer, context, indent);
   if (isFillLayer(layer)) return newFillHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
   const attributes: [string, string][] = [["data-id", context.newId()]];
@@ -3525,10 +3761,23 @@ function newShapeHtml(layer: CanvasShapeLayer, context: NewLayers, indent: strin
   return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), shapeHtml(layer))}</li>`;
 }
 
-// A new text or shape layer's `own` attributes, then what every layer drawn
+function newObjectHtml(layer: CanvasObjectLayer, context: NewLayers, indent: string): string {
+  const { stacks, canvasPath, newId } = context;
+  const attributes: [string, string][] = [
+    ["data-id", newId()],
+    ["data-kind", "object"],
+    ["data-name", layer.name],
+    ...placedPairs(layer, objectAttributes(layer)),
+    ["style", layerStyle(layer, stacks.get(layer) ?? 1)],
+  ];
+  const image = imageHtml(derivedSrc(layer.snapshot, canvasPath), layer);
+  return `${startTagHtml("li", attributes, indent)}${inBoxes(boxesHtml(context, layer), image)}</li>`;
+}
+
+// A new text, shape or object layer's `own` attributes, then what every layer drawn
 // in a box takes, each left out at its default.
 function placedPairs(
-  layer: CanvasTextLayer | CanvasShapeLayer,
+  layer: CanvasTextLayer | CanvasShapeLayer | CanvasObjectLayer,
   own: readonly [string, string | undefined, boolean][],
 ): [string, string][] {
   const pairs = own.flatMap(([name, written]): [string, string][] => {
@@ -3587,6 +3836,7 @@ export function newCanvasHtml(
     newId: idsBesides([]),
   };
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, context, "    ")}\n`).join("");
+  const light = listLight(canvas.layers, canvas.light);
   const list = startTagHtml(
     "ol",
     [
@@ -3595,6 +3845,7 @@ export function newCanvasHtml(
       ["data-height", String(canvas.height)],
       ...(canvas.ppi ? [["data-ppi", String(canvas.ppi)] as [string, string]] : []),
       ...(canvas.infinite ? [["data-extent", "infinite"] as [string, string]] : []),
+      ...(light ? [["data-light", light] as [string, string]] : []),
       ["style", listStyle(canvas.width, canvas.height, canvas.layers)],
     ],
     "  ",

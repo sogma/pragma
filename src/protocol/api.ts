@@ -1226,6 +1226,17 @@ export interface CanvasFileResponse {
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
   luts: Record<string, CanvasLayerLut>;
+  models: Record<string, CanvasLayerModel>;
+}
+
+/** Where an object's model path lands: the file's rooted path, its version
+ * and size, and a digest of its contents, which a copy or a sync leaves as it
+ * was. One too large to open has no digest. */
+export interface CanvasLayerModel {
+  path: string;
+  version: string;
+  bytes: number;
+  digest?: string;
 }
 
 /** Where a LUT layer's path lands: the LUT file's rooted path, and its
@@ -1255,12 +1266,13 @@ export interface CanvasLayerImage {
 }
 
 // GET /api/canvas/images — where each `src` asked for lands, read from the
-// canvas at `path`, as an image, a font file or a LUT file; one naming nothing that is
-// there is absent.
+// canvas at `path`, as an image, a font file, a LUT file or a 3D model; one
+// naming nothing that is there is absent.
 export interface CanvasImagesResponse {
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
   luts: Record<string, CanvasLayerLut>;
+  models: Record<string, CanvasLayerModel>;
 }
 
 // GET /api/canvas/recent — the space's canvases edited last, newest first,

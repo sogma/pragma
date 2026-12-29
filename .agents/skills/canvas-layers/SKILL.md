@@ -45,8 +45,8 @@ State an answer to each of these with the design, and quote the
 - **Where does it fall in the order?** A layer's adjustments draw first, then
   blur, its mask, inner glow, stroke, outer glow and shadow. Each works on the
   result of the ones before.
-- **Which kinds take it?** Decide for image, text, shape, gradient, solid,
-  group and adjustment. A group's effects and adjustments isolate it. A
+- **Which kinds take it?** Decide for image, object, text, shape,
+  gradient, solid, group and adjustment. A group's effects and adjustments isolate it. A
   gradient, a solid layer and an adjustment cover the canvas, so none takes a
   box, effects or adjustments of its own.
 - **What do older versions do?** They open a canvas holding an attribute or
@@ -66,8 +66,8 @@ All in `src/protocol/canvasFile.ts`:
 - Leave a value at its default out of the model and the file, and accept it
   when written. A save must not touch the bytes of a layer nobody edited.
 - Add the attribute to the set of each kind that takes it
-  (`LAYER_ATTRIBUTES`, `TEXT_ATTRIBUTES`, `SHAPE_ATTRIBUTES`,
-  `GRADIENT_ATTRIBUTES`, `SOLID_ATTRIBUTES`, `GROUP_ATTRIBUTES`,
+  (`LAYER_ATTRIBUTES`, `OBJECT_ATTRIBUTES`, `TEXT_ATTRIBUTES`,
+  `SHAPE_ATTRIBUTES`, `GRADIENT_ATTRIBUTES`, `SOLID_ATTRIBUTES`, `GROUP_ATTRIBUTES`,
   `ADJUSTMENT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
 - An effect is read in `readEffects` and written in `effectAttributes`. Its
   last word `hidden` switches it off and keeps its values.
@@ -89,6 +89,9 @@ All in `src/protocol/canvasFile.ts`:
   at the canvas's size. Only a gradient layer's pixels are worked out again for
   the flattened image, in `src/protocol/canvasGradient.ts`, as the SVG's come
   out rounded.
+- An object is drawn as an image of the snapshot the canvas keeps of it. A
+  setting its snapshot shows, such as the view, belongs in `snapshotMark`
+  (`src/protocol/canvasObject.ts`), or no change to it reads as out of date.
 - CSS masks an element after its `filter`. A masked layer's adjustments and
   blur therefore draw in a box inside it, and its other effects on the `<li>`.
   The editor draws the same boxes, with mask pictures of its own
@@ -185,6 +188,7 @@ The canvas adds these rules:
 ```sh
 npm run test:unit -- \
   test/protocol/canvasFile.test.ts \
+  test/protocol/canvasObject.test.ts \
   test/protocol/canvasLibrary.test.ts \
   test/server/compositing.test.ts \
   test/server/canvasPicture.test.ts \

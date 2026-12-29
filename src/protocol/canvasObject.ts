@@ -1,0 +1,189 @@
+// How a canvas's 3D object is seen and lit, as its attributes hold it
+// (docs/protocol.md's "Canvas layers"), and the mark that says what its
+// picture was drawn from.
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import type { CanvasImageLayer, CanvasLayer, CanvasPictureLayer } from "./canvasFile.ts";
+
+/** Where an object is seen from: `turn` and `tilt` in whole degrees, `lens`
+ * in whole millimeters on a 36 × 24 mm frame. */
+export interface ObjectView {
+  turn: number;
+  tilt: number;
+  lens: number;
+}
+
+export const OBJECT_SETUPS = ["studio", "daylight", "sunset", "neon"] as const;
+export type ObjectSetup = (typeof OBJECT_SETUPS)[number];
+
+/** A light: its setup, how far it stands to the `right` and `up` in whole
+ * degrees as seen on the canvas, then its key and fill in whole percent. */
+export interface ObjectLight {
+  setup: ObjectSetup;
+  right: number;
+  up: number;
+  key: number;
+  fill: number;
+}
+
+/** A light of an object's own. Switched off, the object uses the canvas's
+ * and keeps these values. */
+export interface OwnLight extends ObjectLight {
+  hidden?: boolean;
+}
+
+/** The shadow an object casts on the ground, in whole percent. */
+export interface GroundShadow {
+  amount: number;
+  softness: number;
+  /** Switched off: drawn as nothing, its values kept. */
+  hidden?: boolean;
+}
+
+export const VIEW_LIMITS = {
+  turn: { min: -180, max: 180 },
+  tilt: { min: -90, max: 90 },
+  lens: { min: 18, max: 200 },
+} as const;
+export const LIGHT_LIMITS = {
+  right: { min: -90, max: 90 },
+  up: { min: -90, max: 90 },
+  key: { min: 0, max: 200 },
+  fill: { min: 0, max: 200 },
+} as const;
+export const GROUND_SHADOW_LIMITS = {
+  amount: { min: 0, max: 100 },
+  softness: { min: 0, max: 100 },
+} as const;
+
+/** The largest model file that is opened. */
+export const MAX_MODEL_BYTES = 64 * 1024 * 1024;
+
+export const DEFAULT_VIEW: ObjectView = { turn: 0, tilt: 0, lens: 50 };
+export const DEFAULT_LIGHT: ObjectLight = { setup: "studio", right: -40, up: 45, key: 100, fill: 100 };
+
+const WHOLE = /^-?\d+$/;
+const MARK = /^[A-Za-z0-9_-]{1,64}$/;
+
+type Limits<Key extends string> = Readonly<Record<Key, { min: number; max: number }>>;
+
+// One whole number for each of the limits, in their order. One out of range
+// is refused, never clamped.
+function readNumbers<Key extends string>(words: readonly string[], limits: Limits<Key>): Record<Key, number> | null {
+  const keys = Object.keys(limits) as Key[];
+  if (words.length !== keys.length || !words.every((word) => WHOLE.test(word))) return null;
+  // Adding 0 reads "-0" as the 0 it is.
+  const numbers = words.map((word) => Number(word) + 0);
+  if (keys.some((key, at) => numbers[at] < limits[key].min || numbers[at] > limits[key].max)) return null;
+  return Object.fromEntries(keys.map((key, at) => [key, numbers[at]])) as Record<Key, number>;
+}
+
+const numbersOf = <Key extends string>(of: Readonly<Record<NoInfer<Key>, number>>, limits: Limits<Key>): string =>
+  (Object.keys(limits) as Key[]).map((key) => of[key]).join(" ");
+
+const wordsOf = (text: string): string[] => text.trim().split(/\s+/);
+
+// A last word `hidden` switches a value off.
+function switchedOff(words: string[]): { words: string[]; off: { hidden?: true } } {
+  return words.at(-1) === "hidden" ? { words: words.slice(0, -1), off: { hidden: true } } : { words, off: {} };
+}
+
+export function parseView(text: string): ObjectView | undefined {
+  return readNumbers(wordsOf(text), VIEW_LIMITS) ?? undefined;
+}
+
+export function viewValue(view: ObjectView): string {
+  return numbersOf(view, VIEW_LIMITS);
+}
+
+export function parseLight(text: string): ObjectLight | undefined {
+  const [setup, ...rest] = wordsOf(text);
+  const numbers = readNumbers(rest, LIGHT_LIMITS);
+  return numbers && (OBJECT_SETUPS as readonly string[]).includes(setup)
+    ? { setup: setup as ObjectSetup, ...numbers }
+    : undefined;
+}
+
+export function lightValue(light: ObjectLight): string {
+  return `${light.setup} ${numbersOf(light, LIGHT_LIMITS)}`;
+}
+
+export function parseOwnLight(text: string): OwnLight | undefined {
+  const { words, off } = switchedOff(wordsOf(text));
+  const light = parseLight(words.join(" "));
+  return light && { ...light, ...off };
+}
+
+export function ownLightValue(light: OwnLight): string {
+  return `${lightValue(light)}${light.hidden ? " hidden" : ""}`;
+}
+
+export function parseGroundShadow(text: string): GroundShadow | undefined {
+  const { words, off } = switchedOff(wordsOf(text));
+  const numbers = readNumbers(words, GROUND_SHADOW_LIMITS);
+  return numbers ? { ...numbers, ...off } : undefined;
+}
+
+export function groundShadowValue(shadow: GroundShadow): string {
+  return `${numbersOf(shadow, GROUND_SHADOW_LIMITS)}${shadow.hidden ? " hidden" : ""}`;
+}
+
+export function isSnapshotMark(text: string): boolean {
+  return MARK.test(text);
+}
+
+/** What an object's snapshot is drawn from, its model aside. */
+export interface ObjectSettings {
+  view: ObjectView;
+  light?: OwnLight;
+  groundShadow?: GroundShadow;
+  /** The side of its square box. */
+  width: number;
+  rotation?: number;
+}
+
+/** The light an object uses on a canvas lit by `global`. */
+export function lightInUse({ light }: Pick<ObjectSettings, "light">, global: ObjectLight = DEFAULT_LIGHT): ObjectLight {
+  if (!light || light.hidden) return global;
+  const { hidden: _hidden, ...own } = light;
+  return own;
+}
+
+/** The ground shadow an object draws, none for one switched off or at 0. */
+export function shownGroundShadow({ groundShadow }: Pick<ObjectSettings, "groundShadow">): GroundShadow | undefined {
+  return groundShadow && !groundShadow.hidden && groundShadow.amount > 0 ? groundShadow : undefined;
+}
+
+/** What a snapshot of the object was drawn from, `model` a digest of the
+ * model's contents. It names no version of the drawing, so an update to
+ * Pragma never puts a snapshot out of date. */
+export function snapshotMark(settings: ObjectSettings, global: ObjectLight | undefined, model: string): string {
+  const shadow = shownGroundShadow(settings);
+  const drawnFrom = [
+    model,
+    viewValue(settings.view),
+    lightValue(lightInUse(settings, global)),
+    shadow ? groundShadowValue(shadow) : "none",
+    settings.width,
+    settings.rotation ?? 0,
+  ];
+  return bytesToHex(sha256(new TextEncoder().encode(drawnFrom.join("\n")))).slice(0, 16);
+}
+
+export function drawsPicture(layer: CanvasLayer): layer is CanvasPictureLayer {
+  return layer.kind === undefined || layer.kind === "image" || layer.kind === "object";
+}
+
+/** The path of the picture a layer draws, as the file writes it. */
+export function pictureSrc(layer: CanvasPictureLayer): string {
+  return layer.kind === "object" ? layer.snapshot : layer.src;
+}
+
+/** The image layer a layer looks like: an image itself, or an object's
+ * picture in its box, with everything the two kinds share. */
+export function asImage(layer: CanvasPictureLayer): CanvasImageLayer {
+  if (layer.kind !== "object") return layer;
+  const { kind: _kind, model: _model, mark: _mark, view: _view, light: _light, groundShadow: _shadow, ...rest } = layer;
+  const { snapshot, ...shared } = rest;
+  return { ...shared, src: snapshot };
+}

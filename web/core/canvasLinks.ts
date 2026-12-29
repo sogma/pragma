@@ -1,7 +1,8 @@
 // The files a canvas draws from outside itself, for its Links tab: every
-// image, mask, font and LUT file its layers name. An image or a mask the
-// canvas owns is part of the canvas, so it is no link.
-import type { CanvasLayerFont, CanvasLayerImage, CanvasLayerLut } from "../../src/protocol/api.ts";
+// image, mask, 3D model, font and LUT file its layers name. An image or a mask
+// the canvas owns is part of the canvas, so it is no link, and nor is an
+// object's picture.
+import type { CanvasLayerFont, CanvasLayerImage, CanvasLayerLut, CanvasLayerModel } from "../../src/protocol/api.ts";
 import type { AdjustmentLook } from "../../src/protocol/canvasFile.ts";
 import { isLutFile } from "../../src/protocol/types.ts";
 import { isFillLayer, type LayerNode, type LayerPath } from "./canvasLayerTree.ts";
@@ -13,6 +14,7 @@ export interface CanvasFiles {
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
   luts: Record<string, CanvasLayerLut>;
+  models: Record<string, CanvasLayerModel>;
 }
 
 /** A layer using a file, and which of its own adjustments does, by its place
@@ -27,7 +29,7 @@ interface NamedFile extends FileUse {
   path: string | undefined;
 }
 
-function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts }: CanvasFiles): NamedFile[] {
+function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts, models }: CanvasFiles): NamedFile[] {
   const pictureOf = (src: string): NamedFile[] =>
     images[src]?.owned ? [] : [{ at, written: src, path: images[src]?.path }];
   const lutOf = (look: AdjustmentLook, adjust?: number): NamedFile[] =>
@@ -40,6 +42,7 @@ function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts }: Canvas
     return layer.font ? [{ at, written: layer.font, path: fonts[layer.font]?.path }, ...own] : own;
   }
   if (layer.kind === "shape" || layer.kind === "group") return own;
+  if (layer.kind === "object") return [{ at, written: layer.model, path: models[layer.model]?.path }, ...own];
   return [...pictureOf(layer.src), ...own];
 }
 

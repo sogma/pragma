@@ -22,6 +22,7 @@ import {
   isExrFile,
   isFontFile,
   isMarkdownFile,
+  isModelFile,
 } from "../protocol/types.ts";
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -48,18 +49,19 @@ const LIBRARY_KINDS = new Set<FileKind>([
   "lut",
 ]);
 
+// Files no pane opens, listed all the same: a canvas links or exports them.
+const isPaneless = (name: string): boolean => isFontFile(name) || isModelFile(name) || isExrFile(name);
+
 /** What a library tree lists, which is narrower than what a space tree
  * does: only kinds whose pane can render the document non-editably, since a
  * read-only library can't host a pane that autosaves. */
 function isLibraryVisibleFile(name: string): boolean {
   const kind = fileKindForPath(name);
-  return (
-    !isHiddenName(name) && ((kind !== undefined && LIBRARY_KINDS.has(kind)) || isFontFile(name) || isExrFile(name))
-  );
+  return !isHiddenName(name) && ((kind !== undefined && LIBRARY_KINDS.has(kind)) || isPaneless(name));
 }
 
 export function isTreeVisibleFile(name: string): boolean {
-  return !isHiddenName(name) && (hasKnownKind(name) || isFontFile(name) || isExrFile(name));
+  return !isHiddenName(name) && (hasKnownKind(name) || isPaneless(name));
 }
 
 export interface ListingOptions {

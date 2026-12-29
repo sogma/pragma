@@ -46,3 +46,35 @@ describe("a slider row", () => {
     expect(change).toHaveBeenLastCalledWith(24);
   });
 });
+
+describe("a logarithmic slider", () => {
+  function setup() {
+    const calls = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };
+    const row = createSliderRow({
+      ...{ label: "Lens", min: 18, max: 200, reset: 50, unit: " mm", logarithmic: true },
+      ...calls,
+    });
+    const slider = row.element.querySelector("input[type=range]") as HTMLInputElement;
+    return { row, slider, ...calls };
+  }
+
+  it("goes from end to end, its middle the ends' geometric mean", () => {
+    const { slider, change } = setup();
+    for (const [place, value] of [
+      ["0", 18],
+      ["500", 60],
+      ["1000", 200],
+    ] as const) {
+      slider.value = place;
+      slider.dispatchEvent(new Event("change"));
+      expect(change).toHaveBeenLastCalledWith(value);
+    }
+  });
+
+  it("moves by one with an arrow key, where a step of the track would round back", () => {
+    const { row, slider, change } = setup();
+    row.show(20);
+    slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }));
+    expect(change).toHaveBeenLastCalledWith(21);
+  });
+});

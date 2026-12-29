@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type CanvasTextLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import {
+  type CanvasObjectLayer,
+  type CanvasTextLayer,
+  newCanvasHtml,
+  parseCanvasFile,
+} from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
 import { checkCanvas } from "../../src/server/canvasChange.ts";
 
 const PATH = "posters/dawn.canvas.html";
@@ -86,6 +92,58 @@ describe("a canvas the assistant writes", () => {
     const { id } = parseCanvasFile(BEFORE)?.layers[0] ?? {};
     const asked = BEFORE.replace("<li data-id", `<li data-id="${id}" data-kind="text">Copy</li><li data-id`);
     expect((await checkCanvas(asked, PATH, BEFORE, there)).problems).toEqual([expect.stringContaining(`"${id}"`)]);
+  });
+
+  describe("with a 3D object", () => {
+    const chair: CanvasObjectLayer = {
+      ...{ kind: "object", name: "Chair", model: "models/chair.glb", snapshot: "dawn.canvas/a.png", mark: "a1" },
+      ...{ x: 10, y: 20, width: 100, height: 100, opacity: 1, view: { turn: 5, tilt: 0, lens: 50 } },
+    };
+    const light = { ...DEFAULT_LIGHT, setup: "neon" } as const;
+    const lit = newCanvasHtml({ name: "Dawn", width: 480, height: 320, light, layers: [chair, title] }, PATH);
+    const check = (asked: string, before = lit) => checkCanvas(asked, PATH, before, there);
+
+    it("moves, names, blends, orders and deletes it, and keeps its picture", async () => {
+      const asked = lit
+        .replace('data-x="10"', 'data-x="60"')
+        .replace('data-name="Chair"', 'data-name="Seat" data-blend="multiply"');
+      const { content, problems } = await check(asked);
+      expect(problems).toEqual([]);
+      const canvas = parseCanvasFile(content);
+      expect(canvas?.light).toEqual(light);
+      expect(canvas?.layers[0]).toMatchObject({ ...chair, name: "Seat", x: 60, blend: "multiply" });
+
+      const gone = await check(lit.replace(/<li data-id="[^"]*"\s+data-kind="object"[\s\S]*?<\/li>/, ""));
+      expect(gone.problems).toEqual([]);
+      expect(gone.content).not.toContain("data-light");
+    });
+
+    it.each([
+      ["view", 'data-view="5 0 50"', 'data-view="90 0 50"'],
+      ["size", /data-width="100"\s+data-height="100"/, 'data-width="50" data-height="50"'],
+      ["rotation", 'data-x="10"', 'data-x="10" data-rotation="30"'],
+      ["own light", 'data-x="10"', 'data-x="10" data-light="studio 0 0 100 100"'],
+      ["model", "models/chair.glb", "models/lamp.glb"],
+      ["picture", 'data-snapshot="dawn.canvas/a.png"', 'data-snapshot="sky.png"'],
+    ] as const)("refuses another %s, and says who can change it", async (_what, from, to) => {
+      const { problems } = await check(lit.replace(from, to));
+      expect(problems).toEqual([expect.stringMatching(/^"Chair" is a 3D object, and only the editor can draw/)]);
+    });
+
+    it("refuses to add one, to convert one and to change the light they share", async () => {
+      expect((await check(lit, BEFORE)).problems[0]).toMatch(/^"Chair" is a new 3D object\./);
+      const added = page(listItem(lit.match(/<li[\s\S]*?<\/li>/)?.[0] ?? ""));
+      expect((await checkCanvas(added, PATH, undefined, there)).problems).toHaveLength(1);
+      const id = parseCanvasFile(lit)?.layers[0].id;
+      const image = `<li data-id="${id}" data-name="Chair" data-src="dawn.canvas/a.png"></li>`;
+      const converted = await check(lit.replace(/<li[\s\S]*?<\/li>/, image));
+      expect(converted.problems).toEqual([expect.stringContaining("only the editor can convert it")]);
+      const other = [lit.replace('data-light="neon', 'data-light="sunset'), lit.replace(/\s+data-light="[^"]*"/, "")];
+      for (const asked of other) {
+        expect(asked).not.toBe(lit);
+        expect((await check(asked)).problems).toEqual([expect.stringContaining("data-light on the layer list")]);
+      }
+    });
   });
 
   it("refuses a change to a locked layer, by its name, and takes one to the others", async () => {

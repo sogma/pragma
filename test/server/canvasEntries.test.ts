@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { placedCanvas } from "../../src/server/canvasEntries.ts";
 import { linksInto } from "../../src/server/heldPaths.ts";
@@ -224,6 +225,54 @@ describe("a canvas and its owned images", () => {
     expect(existsSync(path.join(root, "photos/poster.canvas"))).toBe(false);
     expect((await post("trash/move", body)).status).toBe(200);
     expect(read("photos/poster.canvas/sun spot.png")).toBe("pixels");
+  });
+
+  it("carries an object's model and its snapshot through a rename, a duplicate and Trash", async () => {
+    const file = "photos/set.canvas.html";
+    const object = {
+      kind: "object",
+      name: "Chair",
+      model: "chair.glb",
+      snapshot: "set.canvas/one.png",
+      mark: "9a41",
+      x: 0,
+      y: 0,
+      width: 8,
+      height: 8,
+      opacity: 1,
+      view: { turn: -32, tilt: 14, lens: 50 },
+      light: DEFAULT_LIGHT,
+    } as const;
+    for (const folder of ["photos/set.canvas", "work", "models"])
+      mkdirSync(path.join(root, folder), { recursive: true });
+    writeFileSync(path.join(root, "photos/chair.glb"), "glTF");
+    writeFileSync(path.join(root, "photos/set.canvas/one.png"), "pixels");
+    writeFileSync(path.join(root, "photos/set.canvas/_manifest.json"), JSON.stringify({ owner: "set.canvas.html" }));
+    writeFileSync(path.join(root, file), newCanvasHtml({ width: 12, height: 10, layers: [object] }, file));
+    const layerIn = (name: string) => parseCanvasFile(read(name))?.layers[0];
+
+    const moved = "work/show.canvas.html";
+    expect((await post("move", { from: file, to: moved })).status).toBe(200);
+    const snapshot = "show.canvas/one.png";
+    expect(layerIn(moved)).toMatchObject({ ...object, model: "../photos/chair.glb", snapshot });
+    expect(read(moved)).toContain(`<img src="${snapshot}"`);
+    expect(read(`work/${snapshot}`)).toBe("pixels");
+
+    const { path: copy } = await (await post("duplicate", { path: moved })).json();
+    expect(copy).toBe("work/show 2.canvas.html");
+    expect(layerIn(copy)).toMatchObject({ model: "../photos/chair.glb", snapshot: "show%202.canvas/one.png" });
+    expect(read("work/show 2.canvas/one.png")).toBe("pixels");
+
+    expect((await post("delete", { path: moved, trash: true })).status).toBe(200);
+    expect(existsSync(path.join(root, "work/show.canvas"))).toBe(false);
+    expect(read("photos/chair.glb")).toBe("glTF");
+    expect((await post("trash/move", { name: "show.canvas.html", dir: "work" })).status).toBe(200);
+    expect(layerIn(moved)).toMatchObject({ ...object, model: "../photos/chair.glb", snapshot });
+    expect(read(`work/${snapshot}`)).toBe("pixels");
+
+    expect((await post("move", { from: "photos/chair.glb", to: "models/seat.glb" })).status).toBe(200);
+    expect(layerIn(moved)).toMatchObject({ model: "../models/seat.glb", snapshot });
+    expect(await linksInto(root, ["models/seat.glb"])).toMatchObject({ files: [copy, moved] });
   });
 
   it("moves a writable library's verified assets in that root alone", async () => {

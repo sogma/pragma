@@ -1,6 +1,7 @@
 import type { CanvasImageLayer, CanvasLayer, LayerAdjustment } from "../../src/protocol/canvasFile.ts";
 import { filmValue, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { shownMask } from "../../src/protocol/canvasMask.ts";
+import { asImage, drawsPicture } from "../../src/protocol/canvasObject.ts";
 import { applyFilm, drawsFilm, type FilmFrame } from "../../src/protocol/filmPixels.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import { recolorFor } from "../../src/protocol/recolor.ts";
@@ -33,6 +34,16 @@ function through(looks: readonly LayerAdjustment[], format: Format) {
     filmIndex(looks),
     looks.findLastIndex((look) => !look.hidden && look.filter === "lut" && format.isLutPath(look.lut)),
   );
+}
+
+// What to call a picture and its size, or nothing while there is none to read.
+function sourceOf(picture: HTMLImageElement | HTMLCanvasElement) {
+  if (picture instanceof HTMLCanvasElement) {
+    const { width, height, dataset } = picture;
+    return width && height ? { name: `drawing ${dataset.drawn}`, width, height, changing: true } : undefined;
+  }
+  const { complete, naturalWidth: width, naturalHeight: height, src: name } = picture;
+  return complete && width && height ? { name, width, height, changing: false } : undefined;
 }
 
 export function afterFilm(layer: CanvasImageLayer, format: Format): CanvasImageLayer {
@@ -73,9 +84,10 @@ export function stagePixels(
         (format.takesEffects(layer) && format.drawsEffects(layer));
       if (layer.kind === "group") {
         if (walk(layer.layers) && !format.isIsolated(layer)) return true;
-      } else if (format.isImageLayer(layer)) {
-        if (imageMediaTypeForPath(layer.src) === "image/svg+xml") vector ||= !own;
-        else sampled ||= !!layer.rotation || !nativePixels(layer);
+      } else if (drawsPicture(layer)) {
+        const image = asImage(layer);
+        if (imageMediaTypeForPath(image.src) === "image/svg+xml") vector ||= !own;
+        else sampled ||= !!image.rotation || !nativePixels(image);
       } else if (layer.kind !== "solid") vector = true;
     }
     return false;
@@ -186,32 +198,34 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
   }
 
   // The full layer still determines Film's pitch, and the server works through
-  // the original pixels in tiles.
-  function draw(key: string, layer: CanvasImageLayer, img: HTMLImageElement, format: Format) {
+  // the original pixels in tiles. `picture` is the layer's image, or a canvas
+  // that shows it changing, whose `data-drawn` is new with every drawing.
+  function draw(key: string, layer: CanvasImageLayer, picture: HTMLImageElement | HTMLCanvasElement, format: Format) {
     const looks = layer.adjustments;
-    if (!looks || !img.complete || !img.naturalWidth || !img.naturalHeight || layer.hidden) return;
+    const from = sourceOf(picture);
+    if (!looks || !from || layer.hidden) return;
     const index = filmIndex(looks);
     const look = looks[index];
     if (look?.filter !== "film") return;
     const { film } = look;
-    const width = layer.width ?? img.naturalWidth,
-      height = layer.height ?? img.naturalHeight;
-    const scale = previewScale(width, height);
+    const width = layer.width ?? from.width,
+      height = layer.height ?? from.height;
+    const scale = previewScale(width, height, from.changing && dragging() ? DRAFT_PIXELS : undefined);
     const before = looks.slice(0, index);
     const after = looks.slice(index + 1, through(looks, format) + 1);
-    const source = JSON.stringify([img.src, width, height, before, after]);
+    const source = JSON.stringify([from.name, width, height, scale, before, after]);
     const cubes = [...before, ...after].map((each) =>
       each.filter === "lut" && !each.hidden && format.isLutPath(each.lut) ? cube(each) : undefined,
     );
-    let picture = pictures.get(key);
+    let filmed = pictures.get(key);
     try {
-      if (picture?.image?.source !== source || cubes.some((lut, i) => lut !== picture?.image?.cubes[i])) {
+      if (filmed?.image?.source !== source || cubes.some((lut, i) => lut !== filmed?.image?.cubes[i])) {
         const input = el("canvas");
         input.width = Math.max(1, Math.round(width * scale));
         input.height = Math.max(1, Math.round(height * scale));
         const context = input.getContext("2d");
         if (!context) return;
-        context.drawImage(img, 0, 0, input.width, input.height);
+        context.drawImage(picture, 0, 0, input.width, input.height);
         const frame = { x: 0, y: 0, width, height, scale };
         adjust(input, before, cubes, format, frame);
         const output = el("canvas", "canvas-film-render");
@@ -219,14 +233,14 @@ export function createFilmStage(cube: Cube, dragging: () => boolean) {
         const finish = after.length
           ? (canvas: HTMLCanvasElement) => adjust(canvas, after, cubes.slice(index), format, frame)
           : undefined;
-        picture = { image: { source, cubes }, input, output, frame, index, finish };
-        pictures.set(key, picture);
+        filmed = { image: { source, cubes }, input, output, frame, index, finish };
+        pictures.set(key, filmed);
       }
-      paint(picture, film);
-      picture.output.style.width = `${width}px`;
-      picture.output.style.height = `${height}px`;
+      paint(filmed, film);
+      filmed.output.style.width = `${width}px`;
+      filmed.output.style.height = `${height}px`;
       used.set(key, scale);
-      return picture.output;
+      return filmed.output;
     } catch (error) {
       // A tainted image can still draw through the layer's SVG filter.
       if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;

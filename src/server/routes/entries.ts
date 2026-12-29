@@ -256,13 +256,13 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     const name = uploadedFileName(c.req.query("name") ?? "");
     if (!name) return c.text("Invalid name", 400);
 
-    // The extension decides, and only media and LUTs pass. The bytes are never
-    // sniffed: a root is a folder of files a user also opens in other
-    // tools, so a `.png` that isn't one is their file to keep, not this
+    // The extension decides, and only the files the app reads as bytes pass.
+    // They are never sniffed: a root is a folder of files a user also opens
+    // in other tools, so a `.png` that isn't one is their file to keep, not this
     // route's to second-guess — and a permissive sniff is how an executable
     // gets written under a name the tree renders as a picture.
     if (!rawFileTypeForPath(name)) {
-      return c.text("Only image, video, PDF and LUT files can be added this way", 415);
+      return c.text("Only image, video, PDF, LUT, font and 3D model files can be added this way", 415);
     }
 
     const parent = resolveRootedPath(spaceRoot, atRoot(c.req.query("dir")), "write");

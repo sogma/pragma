@@ -15,10 +15,10 @@ import { SHAPE_SETTINGS } from "./canvasShape.ts";
 import { decide, keysOf, same } from "./mergeValues.ts";
 
 /** What two canvases are compared by. */
-export type CanvasContent = Pick<CanvasFile, "metadata" | "width" | "height" | "ppi" | "infinite" | "layers">;
+export type CanvasContent = Pick<CanvasFile, "metadata" | "width" | "height" | "ppi" | "infinite" | "light" | "layers">;
 
 /** A setting of the canvas itself, merged on its own. */
-export type CanvasField = "size" | "ppi" | "extent" | "metadata";
+export type CanvasField = "size" | "ppi" | "extent" | "light" | "metadata";
 
 /** One way a canvas differs from the one it was. `keys` are the layer's
  * fields that differ; `moved`, that it lies in another group or order. */
@@ -105,10 +105,14 @@ const OWN_KEYS = new Set(["kind", "key", "id", "layers"]);
 const SHARED_KEYS = new Set(["name", "opacity", "blend", "hidden", "locked", "labelColor", "mask"]);
 const PLACE = ["x", "y"];
 const SIZE = ["width", "height"];
+const SNAPSHOT = ["snapshot", "mark"];
+const OBJECT = ["model", "view", "light", "groundShadow", ...SIZE, "rotation", ...SNAPSHOT];
 // Values that mean something only together, merged as one.
 const COUPLED: Record<string, readonly (readonly string[])[]> = {
   image: [PLACE, [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"]],
   text: [PLACE, ["font", "fontFamily"]],
+  // A snapshot beside settings it wasn't drawn from would show another object.
+  object: [PLACE, OBJECT],
   shape: [PLACE, SIZE, ["shape", ...new Set(Object.values(SHAPE_SETTINGS).flat())]],
   // A line's ends or a path's points. Moving one moves the box around them
   // all, so half of each edit would put them where neither had them.
@@ -220,7 +224,9 @@ function lockHolders(layers: readonly CanvasLayer[]): Map<CanvasLayer, CanvasLay
 
 /** The locked layers and groups of `was` that `now` doesn't leave as they
  * were, its lock, its group and whether it shows included. Other layers may
- * be added, or moved past a locked one, but none into a locked group. */
+ * be added, or moved past a locked one, but none into a locked group. A
+ * locked object's snapshot may change, as it follows its model and the
+ * canvas's light. */
 export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLayer[]): CanvasLayer[] {
   const holders = lockHolders(was);
   if (holders.size === 0) return [];
@@ -239,7 +245,7 @@ export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLay
     const at = after ? (order.get(after) ?? 0) : 0;
     const stays =
       after !== undefined &&
-      changedKeys(layer, after).length === 0 &&
+      changedKeys(layer, after).every((key) => layer.kind === "object" && SNAPSHOT.includes(key)) &&
       (home === undefined || nowOf.has(home)) &&
       nowParents.get(after) === (home && nowOf.get(home)) &&
       hides(layer, wasParents) === hides(after, nowParents) &&
@@ -254,6 +260,25 @@ export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLay
     if (holder && !(before && wasParents.get(before) === home)) broken.add(holder);
   }
   return [...broken];
+}
+
+/** A change to a 3D object that takes a host that draws 3D: one that is new,
+ * one its snapshot no longer shows, or one that is no object any more. */
+export interface ObjectToDraw {
+  layer: CanvasLayer;
+  how: "added" | "changed" | "converted";
+}
+
+export function objectsToDraw(was: readonly CanvasLayer[], now: readonly CanvasLayer[]): ObjectToDraw[] {
+  const wasOf = inverse(matchLayers(was, now));
+  const objects = new Set(everyLayer(was).flatMap(({ kind, id }) => (kind === "object" && id ? [id] : [])));
+  return everyLayer(now).flatMap((layer): ObjectToDraw[] => {
+    if (layer.kind !== "object")
+      return layer.id !== undefined && objects.has(layer.id) ? [{ layer, how: "converted" }] : [];
+    const before = wasOf.get(layer);
+    if (!before) return [{ layer, how: "added" }];
+    return changedKeys(before, layer).some((key) => OBJECT.includes(key)) ? [{ layer, how: "changed" }] : [];
+  });
 }
 
 // ---- An infinite canvas's frame ----
@@ -316,6 +341,7 @@ const FIELDS: Record<CanvasField, (canvas: CanvasContent) => unknown> = {
   size: sizeOf,
   ppi: ({ ppi }) => ppi,
   extent: ({ infinite }) => infinite === true,
+  light: ({ light }) => light,
   metadata: ({ metadata }) => metadata,
 };
 
@@ -344,7 +370,7 @@ export function compareCanvases(
     }
   }
   for (const layer of everyLayer(was.layers)) if (!nowOf.has(layer)) changes.push({ kind: "removed", was: layer });
-  for (const field of ["size", "ppi", "extent", "metadata"] as const) {
+  for (const field of ["size", "ppi", "extent", "light", "metadata"] as const) {
     // An infinite canvas's size follows its layers.
     if (field === "size" && was.infinite && now.infinite) continue;
     if (!same(FIELDS[field](was), FIELDS[field](now))) changes.push({ kind: "canvas", field });
@@ -511,11 +537,13 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
   };
   const infinite = (taken("extent") ? theirs : live).infinite;
   const ppi = (taken("ppi") ? theirs : live).ppi;
+  const light = (taken("light") ? theirs : live).light;
   const canvas: CanvasContent = {
     metadata: (taken("metadata") ? theirs : live).metadata,
     ...sizeOf(!(infinite && live.infinite) && taken("size") ? theirs : live),
     ...(ppi === undefined ? {} : { ppi }),
     ...(infinite ? { infinite } : {}),
+    ...(light ? { light } : {}),
     layers,
   };
   return { canvas, changes: compareCanvases(live, canvas, liveToMerged).changes, kept, nowOf: liveToMerged };

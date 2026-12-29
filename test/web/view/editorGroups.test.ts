@@ -65,6 +65,7 @@ function setup() {
   const queue: SaveQueue & { schedule: Mock<SaveQueue["schedule"]> } = {
     schedule: vi.fn<SaveQueue["schedule"]>(),
     flush: vi.fn(async () => true),
+    expect: vi.fn(),
     pendingContent: () => undefined,
     state: () => ({ failedPaths: [], conflictPaths: [] }),
     subscribe: () => () => {},
