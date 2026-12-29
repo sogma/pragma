@@ -4856,7 +4856,7 @@ describe("a layer's menu", () => {
   });
 });
 
-describe("merging selected layers", () => {
+describe("the selected layers' menu", () => {
   const merged = {
     name: "merged.png",
     src: "poster.canvas/merged.png",
@@ -4867,16 +4867,13 @@ describe("merging selected layers", () => {
     [...pane.layers.element.querySelectorAll('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')].map(
       (name) => name.textContent,
     );
-  const mergeButton = (pane: Pane) =>
-    [...pane.layers.actions.querySelectorAll("button")].find(
-      (button) => !button.hidden && button.textContent === "Merge layers",
-    );
-  const menuOn = (setUp: SetUp, name: string): Row[] => {
+  const menuOn = (setUp: SetUp, name: string): (Row & Pick<MenuItem, "danger" | "tooltip">)[] => {
     setUp.deps.contextMenu.open.mockClear();
     rowNamed(setUp, name)
       .querySelector(".canvas-layer-name")
       ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    return setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    const options = setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0];
+    return [...(options?.items ?? []), ...(options?.itemsAfter ?? [])];
   };
 
   it("selects a range with Shift, toggles individual rows and replaces the selection on a plain click", async () => {
@@ -4885,59 +4882,175 @@ describe("merging selected layers", () => {
     const tree = pane.layers.element.querySelector('[role="tree"]');
     expect(tree?.getAttribute("aria-multiselectable")).toBe("true");
     pressRow(pane, 1);
-    expect(mergeButton(pane)).toBeUndefined();
+    expect(pane.canKeyEdit("delete")).toBe(true);
     pressRow(pane, 3, { shiftKey: true });
     expect(selected(pane)).toEqual(["Over", "Beneath", "Under"]);
-    expect(mergeButton(pane)?.disabled).toBe(false);
+    expect(pane.layers.actions.textContent).not.toContain("Merge layers");
     expect(pane.canKeyEdit("delete")).toBe(false);
+    pane.keyEdit("delete");
     pressRow(pane, 2, { ctrlKey: true });
     expect(selected(pane)).toEqual(["Over", "Under"]);
-    expect(mergeButton(pane)?.disabled).toBe(true);
     expect(row(menuOn(setUp, "Over"), "Merge layers").disabled?.()).toBe(true);
     pressRow(pane, 2, { metaKey: true });
     expect(selected(pane)).toEqual(["Over", "Beneath", "Under"]);
     pressRow(pane, 2);
     expect(selected(pane)).toEqual(["Beneath"]);
-    expect(mergeButton(pane)).toBeUndefined();
+    expect(pane.canKeyEdit("delete")).toBe(true);
     tree?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", shiftKey: true, bubbles: true }));
     expect(selected(pane)).toEqual(["Over", "Beneath"]);
     tree?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(selected(pane)).toEqual([]);
-    expect(mergeButton(pane)).toBeUndefined();
     expect(saved()).toBeUndefined();
   });
 
-  it("keeps the selection on a selected name's menu and opens a different layer's own menu outside it", async () => {
+  it("groups the selection's actions in order and opens a single layer's own menu outside it", async () => {
     const setUp = await openLayers([OVER, BENEATH, UNDER]);
     const { pane } = setUp;
     pressRow(pane, 0);
     pressRow(pane, 1, { ctrlKey: true });
     const items = menuOn(setUp, "Over");
-    expect(row(items, "Merge layers").disabled?.()).not.toBe(true);
+    const labels = items.flatMap(({ group, label }, i) => (i && group !== items[i - 1].group ? ["|", label] : [label]));
+    expect(labels).toEqual(["Color…", "|", "Merge layers", "|", "Duplicate", "Lock", "|", "Delete"]);
+    expect(items.at(-1)?.danger).toBe(true);
+    expect(items.filter((item) => item.disabled?.())).toEqual([]);
     expect(selected(pane)).toEqual(["Over", "Beneath"]);
     const outside = menuOn(setUp, "Under").map((item) => item.label);
     expect(outside).toContain("Rename…");
     expect(outside).not.toContain("Merge layers");
     expect(selected(pane)).toEqual(["Under"]);
-    expect(mergeButton(pane)).toBeUndefined();
   });
 
   it.each([
     { state: "locked", reason: /lock/i },
     { state: "hidden", reason: /show/i },
-  ])("disables both actions when a selected layer is $state", async ({ state, reason }) => {
+  ])("explains why a $state layer can't merge and allows the other applicable actions", async ({ state, reason }) => {
     const setUp = await openLayers([{ ...OVER, [state]: true }, BENEATH]);
     const { pane } = setUp;
     pressRow(pane, 0);
     pressRow(pane, 1, { shiftKey: true });
     expect(selected(pane)).toEqual(["Over", "Beneath"]);
-    expect(mergeButton(pane)?.disabled).toBe(true);
-    expect(mergeButton(pane)?.dataset.tooltip).toMatch(reason);
-    expect(row(menuOn(setUp, "Beneath"), "Merge layers").disabled?.()).toBe(true);
+    const items = menuOn(setUp, "Beneath");
+    expect(items.find((item) => item.label === "Merge layers")?.tooltip).toMatch(reason);
+    expect(items.filter((item) => item.disabled?.()).map((item) => item.label)).toEqual(
+      state === "locked" ? ["Merge layers", "Delete"] : ["Merge layers"],
+    );
     expect(setUp.saved()).toBeUndefined();
   });
 
-  it.each(["header", "menu"])("merges within a group from the %s and undoes it in one step", async (from) => {
+  it("previews a label color across the selection, cancels it and undoes a pick to the separate colors", async () => {
+    const setUp = await openLayers([{ ...TOP, locked: true, labelColor: "#0db14c" }, OVER, UNDER]);
+    const { pane, deps } = setUp;
+    const colors = () =>
+      [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-block")].map((block) =>
+        block.style.getPropertyValue("--label-color"),
+      );
+    pressRow(pane, 0);
+    pressRow(pane, 2, { ctrlKey: true });
+    row(menuOn(setUp, "Under"), "Color…").run();
+    typeHex("#ff0000");
+    expect(colors()).toEqual(["#ff0000", "", "#ff0000"]);
+    escapePicker();
+    expect(colors()).toEqual(["#0db14c", "", ""]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    row(menuOn(setUp, "Top"), "Color…").run();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Blue"]')?.click();
+    expect(colors()).toEqual(["#0189d2", "", "#0189d2"]);
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    pane.keyEdit("undo");
+    expect(colors()).toEqual(["#0db14c", "", ""]);
+    expect(selected(pane)).toEqual(["Top", "Under"]);
+  });
+
+  it("locks a mixed selection, offers Unlock when all are locked and undoes each action separately", async () => {
+    const setUp = await openLayers([{ ...OVER, locked: true }, BENEATH, UNDER]);
+    const { pane, deps } = setUp;
+    const locks = () =>
+      [...pane.layers.element.querySelectorAll(".canvas-layer-lock")].map((lock) => lock.getAttribute("aria-label"));
+    pressRow(pane, 0);
+    pressRow(pane, 1, { shiftKey: true });
+    row(menuOn(setUp, "Beneath"), "Lock").run();
+    expect(locks()).toEqual(["Unlock Over", "Unlock Beneath"]);
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    pane.keyEdit("undo");
+    expect(locks()).toEqual(["Unlock Over"]);
+    pane.keyEdit("redo");
+    row(menuOn(setUp, "Over"), "Unlock").run();
+    expect(locks()).toEqual([]);
+    pane.keyEdit("undo");
+    expect(locks()).toEqual(["Unlock Over", "Unlock Beneath"]);
+    expect(selected(pane)).toEqual(["Over", "Beneath"]);
+  });
+
+  const art: CanvasGroup = { kind: "group", name: "Art", opacity: 1, isolation: "isolate", layers: [OVER, BENEATH] };
+  const savedLayers = ({ deps }: SetUp) =>
+    (parseCanvasFile(deps.scheduleSave.mock.calls.at(-1)?.[1] as string) as ParsedCanvas).layers;
+  const names = (layers: readonly CanvasLayer[]) => layers.map((layer) => layer.name);
+
+  it("keeps every selected layer when deleting a group would remove a locked child", async () => {
+    const setUp = await openLayers([{ ...art, layers: [{ ...OVER, locked: true }] }, UNDER]);
+    pressRow(setUp.pane, 0);
+    pressRow(setUp.pane, 2, { ctrlKey: true });
+    const remove = row(menuOn(setUp, "Under"), "Delete");
+    expect(remove.disabled?.()).toBe(true);
+    remove.run();
+    expect(setUp.saved()).toBeUndefined();
+  });
+
+  it("restores each color on Escape even after a custom color has settled", async () => {
+    const setUp = await openLayers([{ ...TOP, labelColor: "#0db14c" }, UNDER]);
+    pressRow(setUp.pane, 0);
+    pressRow(setUp.pane, 1, { shiftKey: true });
+    row(menuOn(setUp, "Under"), "Color…").run();
+    typeHex("#123456", true);
+    const colors = () => savedLayers(setUp).map((layer) => layer.labelColor);
+    expect(colors()).toEqual(["#123456", "#123456"]);
+    escapePicker();
+    expect(colors()).toEqual(["#0db14c", undefined]);
+    row(menuOn(setUp, "Top"), "Color…").run();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="No color"]')?.click();
+    expect(colors()).toEqual([undefined, undefined]);
+  });
+
+  it("duplicates a block above the first selected sibling in each parent and selects the copies", async () => {
+    const setUp = await openLayers([TOP, art, UNDER]);
+    const { pane, deps, rows } = setUp;
+    pressRow(pane, 4);
+    for (const index of [3, 2, 0]) pressRow(pane, index, { ctrlKey: true });
+    row(menuOn(setUp, "Under"), "Duplicate").run();
+    const layers = savedLayers(setUp);
+    expect(names(layers)).toEqual(["Top 2", "Under 2", "Top", "Art", "Under"]);
+    expect(names((layers[3] as CanvasGroup).layers)).toEqual(["Over 2", "Beneath 2", "Over", "Beneath"]);
+    expect(selected(pane)).toEqual(["Top 2", "Under 2", "Over 2", "Beneath 2"]);
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    pane.keyEdit("undo");
+    expect(rows().map(([name]) => name)).toEqual(["Top", "Art", "Over", "Beneath", "Under"]);
+    expect(selected(pane)).toEqual(["Top", "Over", "Beneath", "Under"]);
+    pane.keyEdit("redo");
+    expect(selected(pane)).toEqual(["Top 2", "Under 2", "Over 2", "Beneath 2"]);
+  });
+
+  it("takes a selected child with its group just once for Duplicate and Delete", async () => {
+    const setUp = await openLayers([art, TOP, UNDER]);
+    const { pane, deps, rows } = setUp;
+    pressRow(pane, 0);
+    pressRow(pane, 1, { ctrlKey: true });
+    pressRow(pane, 4, { ctrlKey: true });
+    row(menuOn(setUp, "Over"), "Duplicate").run();
+    const layers = savedLayers(setUp);
+    expect(names(layers)).toEqual(["Art 2", "Under 2", "Art", "Top", "Under"]);
+    expect(names((layers[0] as CanvasGroup).layers)).toEqual(["Over", "Beneath"]);
+    expect(selected(pane)).toEqual(["Art 2", "Under 2"]);
+    pane.keyEdit("undo");
+    deps.scheduleSave.mockClear();
+    row(menuOn(setUp, "Art"), "Delete").run();
+    expect(rows().map(([name]) => name)).toEqual(["Top"]);
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    pane.keyEdit("undo");
+    expect(rows().map(([name]) => name)).toEqual(["Art", "Over", "Beneath", "Top", "Under"]);
+    expect(selected(pane)).toEqual(["Art", "Over", "Under"]);
+  });
+
+  it("merges within a group from the menu and undoes it in one step", async () => {
     const group: CanvasGroup = {
       kind: "group",
       name: "Art",
@@ -4953,8 +5066,7 @@ describe("merging selected layers", () => {
     await setUp.open();
     pressRow(pane, 3);
     pressRow(pane, 2, { shiftKey: true });
-    if (from === "header") mergeButton(pane)?.click();
-    else row(menuOn(setUp, "Beneath"), "Merge layers").run();
+    row(menuOn(setUp, "Beneath"), "Merge layers").run();
     await vi.waitFor(() => expect(rows().map(([name]) => name)).toEqual(["Art", "Top", "Merged layer", "Under"]));
     expect(deps.mergeLayers).toHaveBeenCalledWith(PATH, "r1", [0, 1], 2);
     expect(deps.writeImport).toHaveBeenCalledExactlyOnceWith(PATH, expect.any(String), "r1", merged.token);
@@ -4970,7 +5082,6 @@ describe("merging selected layers", () => {
     ]);
     expect(before.map((layer) => layer.id)).not.toContain(after[1].id);
     expect(selected(pane)).toEqual(["Merged layer"]);
-    expect(mergeButton(pane)).toBeUndefined();
     pane.keyEdit("undo");
     expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(content);
     expect(selected(pane)).toEqual(["Over", "Beneath"]);
@@ -4986,12 +5097,13 @@ describe("merging selected layers", () => {
   });
 
   it("abandons a staged merge if a different layer was selected while it rendered", async () => {
-    const { pane, deps, saved } = await openLayers([OVER, BENEATH, UNDER]);
+    const setUp = await openLayers([OVER, BENEATH, UNDER]);
+    const { pane, deps, saved } = setUp;
     const { resolve, promise } = Promise.withResolvers<typeof merged>();
     deps.mergeLayers.mockReturnValue(promise);
     pressRow(pane, 0);
     pressRow(pane, 1, { shiftKey: true });
-    mergeButton(pane)?.click();
+    row(menuOn(setUp, "Beneath"), "Merge layers").run();
     await vi.waitFor(() => expect(deps.mergeLayers).toHaveBeenCalledOnce());
     pressRow(pane, 2);
     resolve(merged);

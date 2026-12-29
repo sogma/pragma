@@ -1200,7 +1200,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("side");
 });
 
-test("merges a range from Layers in one undo step and merges a toggled selection from its menu", async ({
+test("merges a range from the keyboard and a toggled selection by right-click, each in one undo step", async ({
   page,
   request,
 }) => {
@@ -1226,18 +1226,29 @@ test("merges a range from Layers in one undo step and merges a toggled selection
   const rows = await canvasPanels(page);
   const names = rows.locator(".canvas-layer-name");
   const chosen = page.locator('.canvas-view .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
-  const merge = page.getByRole("button", { name: "Merge layers", exact: true });
+  const menu = page.getByRole("menu", { name: "Selected layers" });
+  const merge = menu.getByRole("menuitem", { name: "Merge layers", exact: true });
   const text = fileText(root, canvasPath);
   const before = await text();
 
   await names.first().click();
-  await expect(merge).toBeHidden();
   await names.nth(2).click({ modifiers: ["Shift"] });
   await expect(chosen).toHaveText(["Tint", "Left", "Right"]);
-  await merge.click();
+  await expect(page.locator(".canvas-view").getByRole("button", { name: "Merge layers" })).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Shift+F10");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Color…", "Merge layers", "Duplicate", "Lock", "Delete"]);
+  await expect(menu.locator(".menu-item-separated")).toHaveText(["Merge layers", "Duplicate", "Delete"]);
+  const remove = menu.getByRole("menuitem", { name: "Delete", exact: true });
+  const idle = await remove.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.keyboard.press("End");
+  await expect(remove).not.toHaveCSS("background-color", idle);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   await expect(names).toHaveText(["Merged layer", "Paper"]);
   await expect(chosen).toHaveText("Merged layer");
-  await expect(merge).toBeHidden();
+  await expect(menu).toBeHidden();
   await expect.poll(text).toContain("poster.canvas/");
   const merged = await text();
   // Paper must still show through the gap between the two red squares.
@@ -1257,13 +1268,12 @@ test("merges a range from Layers in one undo step and merges a toggled selection
   await names.first().click();
   await names.last().click({ modifiers: ["ControlOrMeta"] });
   await names.first().click({ button: "right" });
-  const menu = page.getByRole("menu", { name: "Selected layers" });
-  await expect(menu).toBeVisible();
+  await expect(merge).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(chosen).toHaveText(["Merged layer", "Paper"]);
   await names.first().click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "Merge layers", exact: true }).click();
+  await merge.click();
   await expect(rows).toHaveCount(1);
   await expect.poll(text).not.toContain('data-name="Paper"');
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG after the second merge");

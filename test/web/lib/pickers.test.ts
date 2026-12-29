@@ -118,6 +118,19 @@ describe("the color picker's custom section", () => {
     expect(popover()).toBeNull();
   });
 
+  it("shows no selection for mixed colors and restores them together on Escape", () => {
+    const onPick = vi.fn();
+    const restoreMixed = vi.fn();
+    openColorPicker({ anchor: opener(), value: "", onPick, restoreMixed });
+    expect(document.querySelector('.color-picker-swatch[aria-pressed="true"]')).toBeNull();
+    document.querySelector<HTMLButtonElement>(".color-picker-custom-toggle")?.click();
+    type(hex(), "#123456");
+    leave(hex());
+    press(hex(), "Escape");
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("#123456");
+    expect(restoreMixed).toHaveBeenCalledOnce();
+  });
+
   it("closes on Escape without a pick when nothing changed", () => {
     const onPick = vi.fn();
     openColorPicker({ anchor: opener(), value: "#2f8f83", onPick });

@@ -3,6 +3,7 @@
 // canvas. Every change returns new lists and keeps every layer it didn't
 // touch, so a save patches only what changed.
 import type { BlendMode, CanvasFillLayer, CanvasGroup, CanvasLayer } from "../../src/protocol/canvasFile.ts";
+import { copyName, entryNameKey } from "../../src/protocol/entryName.ts";
 
 export type LayerPath = readonly number[];
 
@@ -161,6 +162,35 @@ export function moveLayer(
 export function freshCopy(layer: CanvasLayer): CanvasLayer {
   const { key: _key, id: _id, ...rest } = layer;
   return rest.kind === "group" ? { ...rest, layers: rest.layers.map(freshCopy) } : rest;
+}
+
+/** Insert one block of copies above the first selected sibling in each
+ * group. A selected group already brings all its children with it. */
+export function duplicateLayers(layers: readonly CanvasLayer[], paths: readonly LayerPath[]) {
+  const taken = new Set(layerNodes(layers).map(({ layer }) => entryNameKey(layer.name)));
+  const picked = new Set(paths.map((at) => layerAtPath(layers, at)));
+  const copies: LayerPath[] = [];
+  function duplicate(list: readonly CanvasLayer[], parent: LayerPath): CanvasLayer[] {
+    const siblings = list.filter((layer) => picked.has(layer));
+    const next: CanvasLayer[] = [];
+    for (const layer of list) {
+      if (layer === siblings[0]) {
+        for (const source of siblings) {
+          const name = copyName(source.name, "", taken);
+          taken.add(entryNameKey(name));
+          copies.push([...parent, next.length]);
+          next.push({ ...freshCopy(source), name });
+        }
+      }
+      if (layer.kind === "group" && !picked.has(layer)) {
+        const before = copies.length;
+        const children = duplicate(layer.layers, [...parent, next.length]);
+        next.push(copies.length === before ? layer : { ...layer, layers: children });
+      } else next.push(layer);
+    }
+    return next;
+  }
+  return { layers: duplicate(layers, []), copies };
 }
 
 /** The blend modes as a picker groups them. */

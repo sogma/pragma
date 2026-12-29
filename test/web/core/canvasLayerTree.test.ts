@@ -4,6 +4,7 @@ import {
   afterInsertion,
   afterRemoval,
   blendName,
+  duplicateLayers,
   freshCopy,
   groupLabelColor,
   insertAt,
@@ -128,6 +129,15 @@ describe("a canvas's layer tree", () => {
     expect(copy.key).toBeUndefined();
     expect((copy as CanvasGroup).layers[0].key).toBeUndefined();
     expect(copy).toEqual(group("Things", [image("Logo")]));
+  });
+
+  it("keeps copies in stack order with fresh names and leaves other groups alone", () => {
+    const before = [image("Sky", 1), group("Clouds", []), image("Sky", 2), image("Sky 2")];
+    const { layers, copies } = duplicateLayers(before, [[2], [0]]);
+    expect(copies).toEqual([[0], [1]]);
+    expect(names(layers)).toEqual(["Sky 3", "Sky 4", "Sky", ["Clouds", []], "Sky", "Sky 2"]);
+    expect(layers[3]).toBe(before[1]);
+    expect(layers.slice(0, 2).map((layer) => layer.key)).toEqual([undefined, undefined]);
   });
 
   it("names each blend mode as the picker does", () => {

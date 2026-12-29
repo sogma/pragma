@@ -85,7 +85,7 @@ import {
   shapeProportion,
 } from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
-import { copyName, entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
+import { entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { newLook, SOLID_COLOR } from "../../../src/protocol/newLook.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
@@ -129,7 +129,7 @@ import {
   afterInsertion,
   BLEND_GROUPS,
   blendName,
-  freshCopy,
+  duplicateLayers,
   groupLabelColor,
   insertAt,
   isFillLayer,
@@ -4311,8 +4311,11 @@ export function createCanvasPane(
     const at = format && pressedLayer(event, "menu");
     if (!at) return;
     event.preventDefault();
+    const point = { x: event.clientX, y: event.clientY };
+    const picked = multiple?.paths.find((path) => isWithin(at, path));
+    if (picked) return openSelectionMenu(picked, point);
     if (!samePath(at, selected)) select(at);
-    openLayerMenu(at, { x: event.clientX, y: event.clientY });
+    openLayerMenu(at, point);
   });
 
   // A press on a handle, followed until it lets go: `move` hears how far
@@ -5000,7 +5003,7 @@ export function createCanvasPane(
       if (stage.contains(document.activeElement) && pen.deletePoint()) return;
       if (currentPart()) removePart();
       else if (currentMask()) removeMask();
-      else if (selected) deleteLayer(selected);
+      else if (selected) deleteLayers([selected]);
       return;
     }
     // The change of a 3D object still being drawn is the step to take back.
@@ -5158,7 +5161,10 @@ export function createCanvasPane(
       else pickedRows.clear();
     }
     pickedRows.pick(at, { range: event.shiftKey, toggle });
-    const paths = pickedRows.selected();
+    selectRows(pickedRows.selected(), at);
+  }
+
+  function selectRows(paths: readonly LayerPath[], cursor: LayerPath): void {
     if (paths.length < 2) {
       select(paths[0]);
       return;
@@ -5166,7 +5172,7 @@ export function createCanvasPane(
     pen.reset();
     selected = maskPicked = undefined;
     selectedPart = undefined;
-    multiple = { paths, cursor: at, restore: pickedRows.checkpoint() };
+    multiple = { paths, cursor, restore: pickedRows.checkpoint() };
     showPickedLayers();
   }
 
@@ -5275,18 +5281,35 @@ export function createCanvasPane(
     return new Set(layerNodes(layers).map(({ layer }) => entryNameKey(layer.name)));
   }
 
-  function duplicateLayer(at: LayerPath): void {
-    const layer = layerAtPath(layers, at);
-    if (!layer) return;
-    commit(insertAt(layers, at, { ...freshCopy(layer), name: copyName(layer.name, "", takenNames()) }));
-    select(at);
+  function duplicateRows(paths: readonly LayerPath[]): void {
+    const { layers: next, copies } = duplicateLayers(layers, paths);
+    const change = prepareChange(next, canvasSize(), {});
+    if (!change || !copies.length) return;
+    change.apply();
+    const last = copies[copies.length - 1];
+    pickedRows.replace(copies.slice(0, -1));
+    pickedRows.pick(last, { toggle: true });
+    selectRows(copies, last);
+    revealRow();
   }
 
-  // The layer below takes the selection, or the one above when it was last,
-  // or the group it was in. A locked layer stays.
-  function deleteLayer(at: LayerPath): void {
-    if (!layerAtPath(layers, at) || lockedAt(at)) return;
-    commit(removeAt(layers, at));
+  function cannotDelete(paths: readonly LayerPath[]): boolean {
+    return paths.some((at) => {
+      const layer = layerAtPath(layers, at);
+      return (
+        !layer || lockedAt(at) || (layer.kind === "group" && layerNodes(layer.layers).some(({ layer }) => layer.locked))
+      );
+    });
+  }
+
+  // Removing bottom first keeps every remaining path valid. Select the
+  // first survivor below the selection, the one above or the empty group.
+  function deleteLayers(paths: readonly LayerPath[]): void {
+    if (cannotDelete(paths)) return;
+    const change = prepareChange(paths.reduceRight(removeAt, layers), canvasSize(), {});
+    if (!change) return;
+    change.apply();
+    const at = paths[0];
     const parent = at.slice(0, -1);
     const index = at[at.length - 1];
     if (layerAtPath(layers, at)) select(at);
@@ -5804,13 +5827,7 @@ export function createCanvasPane(
     drawSelection();
     if (!comparing) dropOriginal();
   });
-  const mergeLabel = "Merge layers";
-  const mergeButton = el("button", "canvas-layers-merge toolbar-action primary-fill");
-  mergeButton.type = "button";
-  mergeButton.hidden = true;
-  mergeButton.append(el("span", "canvas-layers-merge-glyph"), mergeLabel);
-  mergeButton.addEventListener("click", () => void mergeSelected());
-  layersActions.append(mergeButton, compareButton, tintButton, addButton);
+  layersActions.append(compareButton, tintButton, addButton);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");
@@ -5850,14 +5867,6 @@ export function createCanvasPane(
     return undefined;
   }
 
-  function showMerge(): void {
-    mergeButton.hidden = !multiple || !canEdit();
-    if (!multiple || mergeButton.hidden) return;
-    const problem = mergeProblem();
-    mergeButton.disabled = !!problem;
-    mergeButton.dataset.tooltip = problem ?? `Merge ${multiple.paths.length} layers into one image`;
-  }
-
   async function mergeSelected(): Promise<void> {
     if (!path || !multiple || mergeProblem()) return;
     const selection = multiple;
@@ -5866,7 +5875,7 @@ export function createCanvasPane(
     const load = loads;
     merging = load;
     list.focus({ preventScroll: true });
-    showMerge();
+    drawReadout();
     const work = group.fileWork.start("Drawing", path);
     try {
       if (!(await objects.settled()) || load !== loads || multiple !== selection) return;
@@ -5894,10 +5903,7 @@ export function createCanvasPane(
     } finally {
       work.end();
       if (merging === load) merging = undefined;
-      if (load === loads) {
-        showMerge();
-        if (multiple) drawReadout();
-      }
+      if (load === loads && multiple) drawReadout();
     }
   }
 
@@ -6473,41 +6479,54 @@ export function createCanvasPane(
   const eyeAt = (at: LayerPath) =>
     list.querySelector<HTMLElement>(`.canvas-layer-row[data-path="${pathKey(at)}"] .canvas-layer-eye`) ?? undefined;
 
-  function previewLabel(at: LayerPath, color: string | undefined): void {
-    const layer = layerAtPath(layers, at);
-    if (!layer) return;
-    const tree = replaceAt(layers, at, { ...layer, labelColor: color });
+  // Both fields can change on locked layers and leave the picture alone.
+  function updatedRows(
+    paths: readonly LayerPath[],
+    fields: (index: number) => Pick<CanvasLayer, "labelColor" | "locked">,
+  ): CanvasLayer[] {
+    return paths.reduce((tree, at, index) => {
+      const layer = layerAtPath(tree, at);
+      return layer ? replaceAt(tree, at, { ...layer, ...fields(index) }) : tree;
+    }, layers);
+  }
+
+  function previewLabels(tree: readonly CanvasLayer[]): void {
     for (const block of list.querySelectorAll<HTMLElement>(".canvas-layer-block")) {
       const row = block.querySelector<HTMLElement>(".canvas-layer-row");
-      if (row && isWithin(rowPath(row), at)) paintBlock(block, rowPath(row), tree);
+      if (row) paintBlock(block, rowPath(row), tree);
     }
-    if (!samePath(at, selected)) return;
-    paintLabel(selectionName, color);
-    paintTint(settingsHead, at, tree);
+    if (!selected) return;
+    paintLabel(selectionName, layerAtPath(tree, selected)?.labelColor);
+    paintTint(settingsHead, selected, tree);
   }
 
   // Asked from the stage, it brings the list up first, as a rename does.
-  //
-  // Each pick redraws the list, leaving the picker on an eye no longer on
-  // the page: a preview finds the row's eye anew, and closing hands focus
-  // to it, since with focus on the page Undo wouldn't reach the canvas.
-  function pickLabelColor(at: LayerPath): void {
+  // Each pick replaces the eye the picker opened on, so focus the new one
+  // when it closes or Undo won't reach the canvas.
+  function pickLabelColor(at: LayerPath, paths: readonly LayerPath[]): void {
     showList();
-    let asked = layerAtPath(layers, at);
     const eye = eyeAt(at);
-    if (!asked || !eye) return;
+    if (!eye) return;
+    const load = loads;
+    const targets = () => paths.map((path) => layerAtPath(layers, path));
+    let asked = targets();
+    const colors = asked.map((layer) => layer?.labelColor);
+    const mixed = colors.some((color) => color !== colors[0]);
+    const apply = (color: (index: number) => string | undefined) => {
+      if (load !== loads || !canEdit()) return;
+      const now = targets();
+      if (asked.some((layer, i) => !layer || !now[i] || !sameLayer(now[i], layer))) return;
+      commit(updatedRows(paths, (index) => ({ labelColor: color(index) })));
+      asked = targets();
+    };
     openColorPicker({
       anchor: eye,
-      value: asked.labelColor ?? "",
-      fallback: groupLabelColor(layers, at),
-      onPick: (hex) => {
-        const now = layerAtPath(layers, at);
-        if (!asked || !now || !sameLayer(now, asked)) return;
-        changeLayer(at, { labelColor: hex || undefined });
-        asked = layerAtPath(layers, at);
-      },
-      onPreview: (hex) => previewLabel(at, hex),
-      onPreviewEnd: () => previewLabel(at, layerAtPath(layers, at)?.labelColor),
+      value: colors[0] ?? "",
+      restoreMixed: mixed ? () => apply((index) => colors[index]) : undefined,
+      fallback: paths.length === 1 ? groupLabelColor(layers, at) : undefined,
+      onPick: (hex) => apply(() => hex || undefined),
+      onPreview: (hex) => previewLabels(updatedRows(paths, () => ({ labelColor: hex }))),
+      onPreviewEnd: () => previewLabels(layers),
       onClose: () => {
         const focused = document.activeElement;
         if (focused && focused !== document.body && focused.isConnected) return;
@@ -6770,9 +6789,7 @@ export function createCanvasPane(
       }),
     );
     holdMasks("thumbs", thumbMasks);
-    showMerge();
-    compareButton.hidden = !!multiple;
-    tintButton.hidden = !!multiple || !layerNodes(layers).some(({ layer }) => layer.mask);
+    tintButton.hidden = !layerNodes(layers).some(({ layer }) => layer.mask);
     controlsPart.toggleAttribute("data-empty", !parsed);
     noLayers.hidden = layers.length > 0;
     addButton.disabled = !canEdit();
@@ -6924,28 +6941,65 @@ export function createCanvasPane(
     const layer = layerAtPath(layers, at);
     const file = isImage(layer) && target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
     if (file !== undefined) return openChipMenu(deps.contextMenu, point, { file });
-    if (picked) return openSelectionMenu(point);
+    if (picked) return openSelectionMenu(at, point);
     openLayerMenu(at, point, !isImage(layer));
   });
 
-  function openSelectionMenu(point: { x: number; y: number }): void {
+  function layerActions(at: LayerPath, paths: readonly LayerPath[]) {
+    const unlock = paths.every((path) => layerAtPath(layers, path)?.locked);
+    return {
+      color: { label: "Color…", glyph: "var(--icon-droplet)", group: "name", run: () => pickLabelColor(at, paths) },
+      duplicate: {
+        label: "Duplicate",
+        glyph: "var(--icon-copy-plus)",
+        group: "layer",
+        run: () => duplicateRows(paths),
+      },
+      lock: {
+        label: unlock ? "Unlock" : "Lock",
+        glyph: "var(--icon-lock)",
+        group: "layer",
+        run: () => commit(updatedRows(paths, () => ({ locked: unlock ? undefined : true }))),
+      },
+      remove: {
+        label: "Delete",
+        glyph: "var(--icon-trash)",
+        group: "delete",
+        danger: true,
+        disabled: () => cannotDelete(paths),
+        run: () => deleteLayers(paths),
+      },
+    } satisfies Record<string, MenuItem>;
+  }
+
+  function openSelectionMenu(at: LayerPath, point: { x: number; y: number }): void {
     const held = multiple;
+    if (!held || !canEdit()) return;
+    const { color, duplicate, lock, remove } = layerActions(at, held.paths);
+    const items = [
+      color,
+      {
+        label: "Merge layers",
+        glyph: "var(--icon-layers)",
+        group: "merge",
+        tooltip: mergeProblem(),
+        disabled: () => !!mergeProblem(),
+        run: mergeSelected,
+      },
+      duplicate,
+      lock,
+      remove,
+    ];
     deps.contextMenu.open({
       at: point,
       ariaLabel: "Selected layers",
       picker: true,
-      items: [
-        {
-          label: mergeLabel,
-          glyph: "var(--icon-layers)",
-          tooltip: mergeProblem(),
-          disabled: () => held !== multiple || !!mergeProblem(),
-          run: () => {
-            if (held === multiple) void mergeSelected();
-          },
+      items: items.map((item) => ({
+        ...item,
+        run: () => {
+          if (held === multiple && canEdit()) return item.run();
         },
-        { label: "Clear selection", glyph: "var(--icon-x)", run: () => select(undefined) },
-      ],
+      })),
     });
   }
 
@@ -6959,20 +7013,16 @@ export function createCanvasPane(
     const editable = canEdit();
     if (!layer || (!editable && file === undefined)) return;
     const target = editable && !lockedAt(at) ? effectsTarget(at) : undefined;
+    const { color, duplicate, lock, remove } = layerActions(at, [at]);
     deps.contextMenu.open({
       at: point,
       ariaLabel: "Layer",
       items: editable
         ? [
             { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
-            { label: "Color…", glyph: "var(--icon-droplet)", group: "name", run: () => pickLabelColor(at) },
-            { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
-            {
-              label: layer.locked ? "Unlock" : "Lock",
-              glyph: "var(--icon-lock)",
-              group: "layer",
-              run: () => changeLayer(at, { locked: layer.locked ? undefined : true }),
-            },
+            color,
+            duplicate,
+            lock,
             ...(layer.kind === "object"
               ? [
                   {
@@ -7008,18 +7058,7 @@ export function createCanvasPane(
           ]
         : [],
       ...(file !== undefined && { menu: FILE_CHIP_MENU, arg: { file } }),
-      ...(editable && {
-        itemsAfter: [
-          {
-            label: "Delete",
-            glyph: "var(--icon-trash)",
-            group: "layer",
-            danger: true,
-            disabled: () => lockedAt(at),
-            run: () => deleteLayer(at),
-          },
-        ],
-      }),
+      ...(editable && { itemsAfter: [remove] }),
     });
   }
 
@@ -7114,7 +7153,7 @@ export function createCanvasPane(
       const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
       if (row) {
         const { left, bottom } = row.getBoundingClientRect();
-        openSelectionMenu({ x: left, y: bottom });
+        openSelectionMenu(rowPath(row), { x: left, y: bottom });
       }
       return;
     }
@@ -9254,7 +9293,7 @@ export function createCanvasPane(
     }
     const { width, height } = canvasSize();
     if (multiple) {
-      group.reportReadout(mergeProblem() ?? `${multiple.paths.length} layers selected`);
+      group.reportReadout(merging === loads ? "Merging layers…" : `${multiple.paths.length} layers selected`);
       return;
     }
     const sizeAction = { label: "Canvas size", run: () => changeSize() };

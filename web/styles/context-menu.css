@@ -72,9 +72,8 @@
   color: var(--color-danger);
 }
 
-/* Delete is the one destructive action on this menu, so it alone gets the
-   solid-red hover. */
-.context-menu button.danger:not(:disabled):hover {
+/* Delete keeps its red fill under the keys as well as the pointer. */
+.context-menu button.danger:not(:disabled):is(.highlighted, :hover:not(:has(> .highlighted) > *)) {
   background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }

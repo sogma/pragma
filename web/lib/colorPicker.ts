@@ -19,6 +19,9 @@ export interface ColorPickerOptions {
    * matching a preset shows that swatch selected; any other non-empty value
    * pre-fills (and auto-expands) the custom field. */
   value: string;
+  /** For targets with different colors, leave every swatch unpressed and
+   * restore the individual values on Escape after a settled edit. */
+  restoreMixed?: () => void;
   /** The color the target shows with none of its own, as any CSS color. The
    * first swatch then shows it and is named "Default" instead of "No
    * color"; either way it picks "". */
@@ -77,13 +80,14 @@ function isPreset(hex: string): boolean {
 export function openColorPicker({
   anchor,
   value,
+  restoreMixed,
   fallback,
   onPick,
   onPreview,
   onPreviewEnd,
   onClose,
 }: ColorPickerOptions): void {
-  const current = normalizeHexColor(value);
+  const current = restoreMixed ? undefined : normalizeHexColor(value);
 
   const popover = document.createElement("div");
   popover.className = "popover color-picker";
@@ -168,7 +172,7 @@ export function openColorPicker({
   const toggle = el("button", "color-picker-custom-toggle", "Set custom color");
   toggle.type = "button";
   const custom = createCustom({
-    original: current,
+    original: current ?? "",
     onInput: (next) => {
       if (!onPreview) return;
       previewing = true;
@@ -212,7 +216,10 @@ export function openColorPicker({
     if (event.key !== "Escape") return;
     event.preventDefault();
     escaping = true;
-    if (committed !== current) pick(current);
+    if (committed !== current) {
+      if (current === undefined) restoreMixed?.();
+      else pick(current);
+    }
     flyout.close();
   });
 
