@@ -62,6 +62,9 @@ let loadingTask = null;
 let openCount = 0;
 let pendingLocation = null;
 let pendingScale = "page-width";
+let pageColors;
+// The last theme sent, for the viewer, which the first one comes before.
+let pageTheme;
 
 async function init(runtime) {
   document.getElementById("pdfjs-css").textContent = runtime.css;
@@ -84,6 +87,9 @@ async function init(runtime) {
     annotationMode: pdfjs.AnnotationMode.ENABLE,
   });
   linkService.setViewer(viewer);
+  const { createPageColors } = await import(blobUrl(runtime.pageColors));
+  pageColors = createPageColors(pdfjs, viewer);
+  pageColors.set(pageTheme);
 
   // Fit to width follows the frame's width. PDF.js's components keep a preset
   // scale as first worked out; its own viewer works it out again on every
@@ -159,6 +165,7 @@ async function open({ data, location, scale }) {
   if (opened !== openCount) return;
   pendingLocation = location ?? null;
   pendingScale = scale === "page-width" || (typeof scale === "number" && scale > 0) ? scale : "page-width";
+  pageColors.follow(pdf);
   viewer.setDocument(pdf);
   linkService.setDocument(pdf, null);
   findController.setDocument(pdf);
@@ -209,9 +216,13 @@ const commands = {
   },
   find,
   findclose: () => eventBus?.dispatch("findbarclose", { source: null }),
-  theme: ({ scheme, tokens }) => {
+  theme: ({ scheme, tokens, adapt }) => {
     document.documentElement.style.colorScheme = scheme;
     setTokens(tokens);
+    pageTheme = adapt
+      ? { page: tokens["--bg-primary"], ink: tokens["--text-primary"], dark: scheme === "dark" }
+      : undefined;
+    pageColors?.set(pageTheme);
   },
 };
 

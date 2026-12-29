@@ -57,6 +57,8 @@ describe("a setting as the module loads", () => {
     ["showFoldMarkers", "show-fold-markers", "garbage", true],
     ["showFoldMarkers", "show-fold-markers", "false", false],
     ["readableLineLength", "readable-line-length", "false", false],
+    ["pdfAdaptToTheme", "pdf-adapt-to-theme", undefined, false],
+    ["pdfAdaptToTheme", "pdf-adapt-to-theme", "true", true],
     ["theme", "theme", undefined, "system"],
     ["theme", "theme", "sepia", "system"],
     ["theme", "theme", "light", "light"],

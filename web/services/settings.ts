@@ -413,6 +413,10 @@ function createPdfZoomSetting(key: string): Setting<PdfZoom> {
 
 export const pdfZoom = createPdfZoomSetting("pragma:pdf-zoom");
 
+// Off by default: a PDF's pages take the theme's page and ink colors, their
+// pictures left as printed.
+export const pdfAdaptToTheme = createBooleanSetting("pragma:pdf-adapt-to-theme", (stored) => stored === "true");
+
 // The image model a thread's image card last generated on, which the next card
 // starts on: a "<providerId>/<model>" ref, or "" to follow the default image
 // model.

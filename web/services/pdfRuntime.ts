@@ -9,6 +9,7 @@ export interface PdfRuntime {
   viewer: string;
   worker: string;
   css: string;
+  pageColors: string;
 }
 
 export type PdfBinaryKind = "cMapUrl" | "standardFontDataUrl" | "wasmUrl";
@@ -27,12 +28,14 @@ export function loadPdfRuntime(): Promise<PdfRuntime> {
     import("pdfjs-dist/web/pdf_viewer.mjs?raw"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?raw"),
     import("pdfjs-dist/web/pdf_viewer.css?raw"),
+    import("../view/panes/pdfPageColors.js?raw"),
   ]).then(
-    ([lib, viewer, worker, css]) => ({
+    ([lib, viewer, worker, css, pageColors]) => ({
       lib: lib.default,
       viewer: viewer.default,
       worker: worker.default,
       css: css.default,
+      pageColors: pageColors.default,
     }),
     (error: unknown) => {
       runtime = undefined;

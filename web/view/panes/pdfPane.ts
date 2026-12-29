@@ -23,7 +23,7 @@ import {
   pdfBinaryAsset,
   SCROLLBAR_STYLE,
 } from "../../services/pdfRuntime.ts";
-import { PDF_ZOOM_LEVELS, type PdfZoom, pdfZoom, type Setting } from "../../services/settings.ts";
+import { PDF_ZOOM_LEVELS, type PdfZoom, pdfAdaptToTheme, pdfZoom, type Setting } from "../../services/settings.ts";
 
 export interface PdfPaneDeps {
   loadRuntime(): Promise<PdfRuntime>;
@@ -37,6 +37,8 @@ export interface PdfPaneDeps {
   reportReadout(text: string): void;
   // The zoom every PDF opens at on this device, which a Zoom pick sets.
   zoom: Setting<PdfZoom>;
+  // Whether every PDF's pages take the theme's colors on this device.
+  adaptToTheme: Setting<boolean>;
 }
 
 // Where the reader was in a document: PDF.js's own view location, so the
@@ -91,10 +93,26 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 }
 `;
 
+// Pages in the theme's colors (pdfPageColors.js). They have the pane's own
+// background then, so a line shows where each one ends. A mark multiplied
+// onto a dark page can't be seen, while its difference keeps the mark's color
+// and turns the letters dark on it.
+//
+// PDF.js's links, fields and stamps above a page are made for a white one, so
+// they are inverted over a page that was, all but a photo.
+const ADAPTED_STYLE = `
+[data-adapt] #viewer .page { --page-bg-color: var(--bg-primary); }
+[data-adapt] #viewer .canvasWrapper { outline: 1px solid var(--border-muted); }
+#viewer .page[data-inverted] .annotationLayer > :not(:has(> [data-photo])) { filter: invert(1) hue-rotate(180deg); }
+@media (forced-colors: none) {
+  [data-adapt="dark"] #viewer .textLayer { mix-blend-mode: difference; }
+}
+`;
+
 // `</script` inside the inlined script would end the element early.
 function frameDocument(): string {
   const script = PDF_FRAME_SCRIPT.replace(/<\/script/gi, "<\\/script");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>${SCROLLBAR_STYLE}</style><style>${FRAME_STYLE}</style><style id="pdfjs-css"></style></head><body><div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer"></div></div><script type="module">${script}</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>${SCROLLBAR_STYLE}</style><style>${FRAME_STYLE}${ADAPTED_STYLE}</style><style id="pdfjs-css"></style></head><body><div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer"></div></div><script type="module">${script}</script></body></html>`;
 }
 
 // Only what a reader means by following a link; a `javascript:` or `file:`
@@ -121,9 +139,17 @@ function asLocation(value: unknown): PdfLocation | undefined {
 const colorScheme = () => (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
 
 // The frame can't read the app's tokens, so the theme it is told carries the
-// ones its stylesheets use, by their own names: find's colours, and the
-// scrollbars' (styles/scrollbars.css).
-const FRAME_TOKENS = ["--find-match-bg", "--find-current-bg", "--border-input"];
+// ones its stylesheets use, by their own names: find's colours, the
+// scrollbars' (styles/scrollbars.css), and those a page adapted to the theme
+// takes.
+const FRAME_TOKENS = [
+  "--find-match-bg",
+  "--find-current-bg",
+  "--border-input",
+  "--bg-primary",
+  "--text-primary",
+  "--border-muted",
+];
 
 function theme(): { scheme: string; tokens: Record<string, string> } {
   const computed = getComputedStyle(document.documentElement);
@@ -157,8 +183,20 @@ export function pdfPane(
     when: (context) => pdfOf(context.pane)?.canGoToPage() ?? false,
     run: (context) => pdfOf(context.pane)?.goToPage(),
   });
+  commands.register({
+    id: "pdf.adaptToTheme",
+    label: "Adapt to theme",
+    when: (context) => pdfOf(context.pane) !== undefined,
+    run: () => pdfAdaptToTheme.set(!pdfAdaptToTheme.get()),
+  });
   menus.register("editor.toolbar", (context) =>
-    context.tab.kind === "pdf" ? [{ command: "pdf.goToPage", glyph: "var(--icon-hash)" }, ZOOM] : [],
+    context.tab.kind === "pdf"
+      ? [
+          { command: "pdf.goToPage", glyph: "var(--icon-hash)" },
+          ZOOM,
+          { command: "pdf.adaptToTheme", glyph: "var(--icon-palette)", checked: () => pdfAdaptToTheme.get() },
+        ]
+      : [],
   );
   menus.register(COMMAND_PALETTE, [{ command: "pdf.goToPage", label: "PDF: Go to page…" }]);
   return {
@@ -170,6 +208,7 @@ export function pdfPane(
 
 const SERVED: Omit<PdfPaneDeps, "reportReadout"> = {
   zoom: pdfZoom,
+  adaptToTheme: pdfAdaptToTheme,
   loadRuntime: loadPdfRuntime,
   binaryAsset: pdfBinaryAsset,
   fetchFile: fetchFileRaw,
@@ -429,7 +468,9 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   const pageCard = createPageCard((target) => command({ type: "page", page: target }));
   const aside = el("div", "editor-pdf-aside");
   aside.append(pageCard.host, find.host);
-  const themeWatch = new MutationObserver(() => command({ type: "theme", ...theme() }));
+  const sendTheme = () => command({ type: "theme", ...theme(), adapt: deps.adaptToTheme.get() });
+  store.add(toDisposable(deps.adaptToTheme.subscribe(sendTheme)));
+  const themeWatch = new MutationObserver(sendTheme);
   themeWatch.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["data-theme", "data-color-theme"],
@@ -443,7 +484,7 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
           (runtime) => command({ type: "init", ...runtime }),
           () => showMessage("The PDF viewer couldn't be loaded."),
         );
-        command({ type: "theme", ...theme() });
+        sendTheme();
         return;
       case "initialized":
         frameReady = true;

@@ -2,11 +2,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCommands } from "../../../../web/services/commands.ts";
 import { COMMAND_PALETTE, createMenus } from "../../../../web/services/menus.ts";
-import type { PdfZoom } from "../../../../web/services/settings.ts";
+import { type PdfZoom, pdfAdaptToTheme } from "../../../../web/services/settings.ts";
 import { createPdfPane, linkToOpen, type PdfPaneDeps, pdfPane } from "../../../../web/view/panes/pdfPane.ts";
 import { memorySetting } from "../../support/editorLayout.ts";
 
-const RUNTIME = { lib: "lib-source", viewer: "viewer-source", worker: "worker-source", css: "viewer-css" };
+const RUNTIME = {
+  lib: "lib-source",
+  viewer: "viewer-source",
+  worker: "worker-source",
+  css: "viewer-css",
+  pageColors: "page-colors-source",
+};
 const PDF_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d];
 
 const fileResponse = (status = 200) =>
@@ -24,6 +30,7 @@ function setup(overrides: Partial<PdfPaneDeps> = {}) {
     openLink: vi.fn(),
     reportReadout: vi.fn(),
     zoom: memorySetting<PdfZoom>("fit"),
+    adaptToTheme: memorySetting(false),
     ...overrides,
   };
   const pane = createPdfPane(deps);
@@ -319,6 +326,53 @@ describe("the PDF pane's zoom", () => {
   });
 });
 
+describe("the PDF pane's Adapt to theme", () => {
+  afterEach(() => {
+    pdfAdaptToTheme.set(false);
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("is off until its row in ⋮ is picked, which is then checked", async () => {
+    const commands = createCommands();
+    const menus = createMenus(commands);
+    pdfPane(commands, menus);
+    const context = { tab, pane: setup().pane };
+    const checked = () =>
+      menus.resolve("editor.toolbar", context).find((item) => item.label === "Adapt to theme")?.checked;
+
+    expect(checked()).toBe(false);
+    await commands.run("pdf.adaptToTheme", context);
+    expect(checked()).toBe(true);
+    expect(localStorage.getItem("pragma:pdf-adapt-to-theme")).toBe("true");
+    await commands.run("pdf.adaptToTheme", context);
+    expect(checked()).toBe(false);
+  });
+
+  it("is told to every open PDF with the theme's colors, and again when the theme changes", async () => {
+    const adaptToTheme = memorySetting(false);
+    const panes = [setup({ adaptToTheme }), setup({ adaptToTheme })];
+    const told = () => panes.map(({ sent }) => sent("theme").at(-1)?.[0]);
+    const root = document.documentElement;
+    root.style.setProperty("--bg-primary", "#fff8dc");
+    root.style.setProperty("--text-primary", "#101c26");
+
+    adaptToTheme.set(true);
+    const tokens = expect.objectContaining({ "--bg-primary": "#fff8dc", "--text-primary": "#101c26" });
+    const light = expect.objectContaining({ adapt: true, scheme: "light", tokens });
+    expect(told()).toEqual([light, light]);
+
+    root.setAttribute("data-theme", "dark");
+    await tick();
+    const dark = expect.objectContaining({ adapt: true, scheme: "dark" });
+    expect(told()).toEqual([dark, dark]);
+
+    adaptToTheme.set(false);
+    const off = expect.objectContaining({ adapt: false });
+    expect(told()).toEqual([off, off]);
+  });
+});
+
 // Go to page: a card in Find's look and place, from ⋮ or the palette.
 describe("the PDF pane's Go to page", () => {
   afterEach(() => {
@@ -360,7 +414,7 @@ describe("the PDF pane's Go to page", () => {
     const { menus, pane, offeredFresh } = await opened();
     expect(offeredFresh).toBe(false);
     const labels = menus.resolve("editor.toolbar", { tab, pane }).map((item) => item.label);
-    expect(labels).toEqual(["Go to page…", "Zoom"]);
+    expect(labels).toEqual(["Go to page…", "Zoom", "Adapt to theme"]);
     expect(menus.resolve(COMMAND_PALETTE, { tab, pane }).map((item) => item.label)).toContain("PDF: Go to page…");
   });
 
