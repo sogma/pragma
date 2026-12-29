@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
 import {
   type CanvasLayer,
@@ -44,20 +44,23 @@ const object = (name: string, fields: Partial<CanvasObjectLayer> = {}): CanvasOb
 const WHITE = { kind: "solid", name: "Ground", opacity: 1, color: "#ffffff" } as CanvasLayer;
 const look = (fields: object) => ({ kind: "adjustment", name: "Look", opacity: 1, ...fields }) as CanvasLayer;
 
-let folder: string | undefined;
+let left: { folder: string; page: Page } | undefined;
 
-test.afterEach(async ({ page, request }) => {
-  if (!folder) return;
-  await page.locator(".editor-tab.active .editor-tab-close").click();
+test.afterEach(async ({ request }) => {
+  if (!left) return;
+  const { folder, page } = left;
+  left = undefined;
+  // A test with a browser of its own has closed its tab and the browser.
+  if (!page.isClosed()) await page.locator(".editor-tab.active .editor-tab-close").click();
   expect((await request.post("/api/space/delete", { data: { path: folder } })).ok()).toBe(true);
-  folder = undefined;
 });
 
 async function open(page: Page, request: APIRequestContext, layers: CanvasLayer[], files: Record<string, Uint8Array>) {
   const { path: root } = (await (await request.get("/api/space/info")).json()) as { path: string };
-  folder = `objects-${Date.now()}`;
+  const folder = `objects-${Date.now()}`;
+  left = { folder, page };
   const canvasPath = `${folder}/poster.canvas.html`;
-  const at = (name: string) => path.join(root, folder ?? "", name);
+  const at = (name: string) => path.join(root, folder, name);
   await mkdir(at(""), { recursive: true });
   for (const [name, bytes] of Object.entries(files)) await writeFile(at(name), bytes);
   await writeFile(at("poster.canvas.html"), newCanvasHtml({ width: SIDE, height: SIDE, layers }, canvasPath));
@@ -93,6 +96,11 @@ async function open(page: Page, request: APIRequestContext, layers: CanvasLayer[
   };
 }
 
+const solid = (background: string, width = 10, height = 10) =>
+  sharp({ create: { width, height, channels: 3, background } })
+    .png()
+    .toBuffer();
+
 async function sample(png: Buffer, points: readonly Point[] = [CENTER]): Promise<Rgb[]> {
   const { data, info } = await sharp(png)
     .flatten({ background: "#ffffff" })
@@ -110,6 +118,12 @@ const exported = async (request: APIRequestContext, canvasPath: string): Promise
   return picture.body();
 };
 
+async function boxOf(element: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await element.boundingBox();
+  if (!box) throw new Error("nothing drawn");
+  return box;
+}
+
 // Presses the ball and pulls it to the right, half a degree for each pixel.
 async function pull(page: Page, degrees: number): Promise<void> {
   const ball = await page.locator(".canvas-object-ball").boundingBox();
@@ -125,10 +139,6 @@ test("draws an object's picture alike in the editor, from disk and as the canvas
   page,
   request,
 }) => {
-  const solid = (background: string, width = 10, height = 10) =>
-    sharp({ create: { width, height, channels: 3, background } })
-      .png()
-      .toBuffer();
   const half = await sharp(await solid("#000000"))
     .composite([{ input: await solid("#ffffff", 5), left: 0, top: 0 }])
     .png()
@@ -218,6 +228,44 @@ test("adds an object, turns it live, and shows exactly its picture at rest, whic
   // Every other picture went with the save that let go of it.
   const owned = (await readdir(canvas.at("poster.canvas"))).filter((name) => name.endsWith(".png"));
   expect(owned).toEqual([path.basename((await canvas.objects())[0].snapshot)]);
+});
+
+test("keeps an object and an image at its own size in their frame through a drag at 150% display scaling", async ({
+  playwright,
+  request,
+  baseURL,
+}) => {
+  const square = { width: 60, height: 60 };
+  const image = { ...square, name: "Image", src: "red.png", x: 0, y: 100, opacity: 1 } as CanvasLayer;
+  const layers = [object("Object", { ...square, snapshot: "red.png" }), image, WHITE];
+  const files = { "red.png": await solid("#ff0000", 60, 60) };
+  // A context's `deviceScaleFactor` lays the page out as at 100%, where both
+  // keep up.
+  const scaled = await playwright.chromium.launch({
+    args: ["--force-device-scale-factor=1.5", "--window-size=1500,940"],
+  });
+  try {
+    const page = await scaled.newPage({ baseURL, viewport: null });
+    const canvas = await open(page, request, layers, files);
+    for (const name of ["Object", "Image"]) {
+      const layer = canvas.box.locator(`:scope > li[data-name="${name}"]`);
+      const from = await boxOf(layer);
+      const [x, y] = [from.x + from.width / 2, from.y + from.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 90, y + 45, { steps: 3 });
+      // The button still held. A step is a canvas pixel, so the pointer may be
+      // up to half of one ahead.
+      const frame = await boxOf(page.locator(".canvas-selection"));
+      expect(Math.hypot(frame.x - from.x - 90, frame.y - from.y - 45)).toBeLessThan(from.width / 60);
+      const drawn = await boxOf(layer);
+      expect(Math.hypot(drawn.x - frame.x, drawn.y - frame.y), `${name} beside its frame`).toBeLessThan(1);
+      await page.mouse.up();
+    }
+    await page.locator(".editor-tab.active .editor-tab-close").click();
+  } finally {
+    await scaled.close();
+  }
 });
 
 test("lights every object at once, and one Undo takes the light and all three pictures back", async ({

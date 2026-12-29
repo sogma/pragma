@@ -1627,7 +1627,7 @@ export function createCanvasPane(
       displayScale = ratio;
       viewport.style.setProperty("--canvas-display-scale", fractional ? String(ratio) : "");
       for (const side of sides()) {
-        for (const item of side.items.values()) if (item.classList.contains("canvas-pixel-grid")) alignBitmap(item);
+        for (const item of side.items.values()) alignBitmap(item);
       }
     }
     view = next;
@@ -2279,7 +2279,11 @@ export function createCanvasPane(
     );
   }
 
-  function alignBitmap({ style }: HTMLElement): void {
+  // A native bitmap is scaled about the canvas's corner, measured from where
+  // its layer lies: one moved in place needs this again, or it covers only
+  // part of the way.
+  function alignBitmap({ classList, style }: HTMLElement): void {
+    if (!classList.contains("canvas-pixel-grid")) return;
     if (Number.isInteger(displayScale)) style.removeProperty("transform-origin");
     else style.transformOrigin = `${-Number.parseFloat(style.left)}px ${-Number.parseFloat(style.top)}px`;
   }
@@ -2289,7 +2293,7 @@ export function createCanvasPane(
     item.classList.toggle("canvas-raster", native);
     const align = native && !drawing.rotation && !shownMask(drawing);
     item.classList.toggle("canvas-pixel-grid", align);
-    if (align) alignBitmap(item);
+    alignBitmap(item);
     return native;
   }
 
@@ -3282,6 +3286,7 @@ export function createCanvasPane(
       const { x, y } = placed(next);
       item.style.left = `${x}px`;
       item.style.top = `${y}px`;
+      alignBitmap(item);
     }
     return next;
   }
