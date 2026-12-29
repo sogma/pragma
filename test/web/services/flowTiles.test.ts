@@ -42,7 +42,8 @@ describe("Flow tiles", () => {
     expect(read).toHaveBeenCalledTimes(5);
     tiles.watch("0.flow.html", "1", draw);
     expect(read).toHaveBeenCalledTimes(5);
-    expect(draw).not.toHaveBeenCalled();
+    // The later read found nothing to draw, kept as an answer like any other.
+    expect(draw.mock.calls).toEqual([[undefined], [undefined]]);
   });
 
   it("retries a failed read the next time the tile appears", async () => {

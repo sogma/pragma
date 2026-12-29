@@ -7,7 +7,7 @@ import type { EditorPane } from "../../../../web/services/editorPanes.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
 import { COMMAND_PALETTE, createMenus } from "../../../../web/services/menus.ts";
 import type { OpenOptions } from "../../../../web/services/tabs.ts";
-import { createSearchView, highlightedSnippet } from "../../../../web/view/sidebar/search.ts";
+import { createSearchView } from "../../../../web/view/sidebar/search.ts";
 
 const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -361,13 +361,5 @@ describe("search view", () => {
     expect(show).toHaveBeenCalled();
     expect(document.activeElement).toBe(input);
     expect(menus.resolve(COMMAND_PALETTE, context).map((item) => item.label)).toEqual(["Search This Space"]);
-  });
-});
-
-describe("highlightedSnippet", () => {
-  it("starts a long line shortly before its first match", () => {
-    const holder = document.createElement("div");
-    holder.replaceChildren(highlightedSnippet(`${"x".repeat(100)} needle y`, "NEEDLE"));
-    expect(holder.innerHTML).toBe(`…${"x".repeat(59)} <mark class="match-mark">needle</mark> y`);
   });
 });

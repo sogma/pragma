@@ -1,0 +1,173 @@
+/* The Flows view (web/view/sidebar/flows.ts), an app on the rail
+   (document-app.css). */
+
+/* ---- Nodes ---- */
+
+.node-list {
+  flex-direction: column;
+}
+
+.node-list-filter {
+  flex: none;
+  margin: 2px 8px 6px;
+}
+
+.node-list > .section-message {
+  padding-inline: 12px;
+}
+
+.node-list-rows {
+  --scroll-end-fade-height: 24px;
+  --scroll-end-padding: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px var(--scroll-end-padding);
+  outline: none;
+}
+
+/* A node with no folder keeps the chevron's room, so the glyphs of one level
+   line up, the outer ones under the section's own. */
+.node-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 24px;
+  padding-inline: calc(var(--depth) * 14px + 17px) 6px;
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.node-row[aria-expanded] {
+  padding-inline-start: calc(var(--depth) * 14px + 1px);
+}
+
+.node-row > .disclosure {
+  width: 14px;
+  height: 14px;
+  margin-inline-end: -3px;
+}
+
+.node-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.node-row[aria-selected="true"] {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.node-row > .flow-node-dot.tinted {
+  color: var(--node-color);
+}
+
+.node-row.disabled > :is(.flow-node-dot, .node-row-label) {
+  opacity: 0.5;
+}
+
+/* The name, then the text, which drops out whole where a few letters of it
+   have no room: it wraps to a second line, which the one-line height hides. */
+.node-row-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 5px;
+  height: 1lh;
+  overflow: hidden;
+}
+
+.node-row-name {
+  max-width: 100%;
+}
+
+/* Where the text says why the row is in a narrowed list, a long name leaves
+   it room. */
+.node-row-label.why > .node-row-name {
+  max-width: 60%;
+}
+
+.node-row[aria-expanded] .node-row-name {
+  font-weight: 600;
+}
+
+.node-row-text {
+  flex: 1 1 32px;
+  color: var(--text-muted);
+  font-size: var(--small-font-size);
+}
+
+.node-row-text.problem {
+  color: var(--color-danger);
+}
+
+.node-row > .spinner {
+  color: var(--color-accent);
+}
+
+.node-list-problem-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background-color: var(--color-danger);
+  mask: var(--icon-triangle-alert) center / contain no-repeat;
+}
+
+/* The count of nodes with problems, at the heading's end. */
+.node-list-problems {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--color-danger);
+  font: inherit;
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.node-list-problems:is(:hover, [aria-pressed="true"]) {
+  background: var(--color-danger-bg);
+}
+
+.node-list-problems[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--color-danger);
+}
+
+/* ---- Navigator ---- */
+
+.flow-map rect {
+  fill: var(--text-muted);
+}
+
+.flow-map rect.tinted {
+  fill: var(--node-color);
+}
+
+.flow-map rect.disabled {
+  opacity: 0.4;
+}
+
+.flow-map rect.selected {
+  fill: var(--color-accent);
+}
+
+/* ---- Recent Flows ---- */
+
+.recent-flow-picture > .flow-tile {
+  display: block;
+  width: 54px;
+  height: 38px;
+  border-radius: var(--control-radius);
+  outline: 1px solid var(--border-input);
+  outline-offset: -1px;
+}

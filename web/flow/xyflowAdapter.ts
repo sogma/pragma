@@ -34,8 +34,10 @@ import { createFlowFocus } from "./flowFocus.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowCapabilityAsks, flowPermissionSubject } from "./flowPermissions.ts";
+import type { FlowProblemReport } from "./flowProblemReport.ts";
+import { createFlowReader, type FlowReader } from "./flowReader.ts";
 import { createFlowRun, type FlowRunHost, type FlowRunInfo } from "./flowRun.ts";
-import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
+import { createFlowSaves, type FlowSaves } from "./flowSaves.ts";
 import { createFlowViewport } from "./flowViewport.ts";
 import { createFlowZoom } from "./flowZoom.ts";
 import { createModelFields, type ModelFieldsDeps } from "./modelOptions.ts";
@@ -73,7 +75,7 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   // The node menu's Show info, once its node is selected.
   showNodeInfo: () => void;
   // The pane's problem report: the live graph after every change, locked or not, and cards' missing files.
-  problems: Pick<FlowSavesDeps, "onGraphChange"> & Pick<NodeCardDeps, "fileMissing">;
+  problems: Omit<FlowProblemReport, "opened">;
   // The Console entry each text generation gets, as every Flow's does.
   modelConsole: Pick<ModelConsole, "logLlmCall" | "logEntry">;
   // The status bar's spinner, while a run or a refresh goes.
@@ -135,6 +137,8 @@ export interface FlowView {
   review(change?: (live: FlowGraph) => FlowGraph | undefined): FlowGraph | undefined;
   // Pans the graph to center a node, at the zoom it has.
   reveal(nodeId: string): void;
+  // What a view beside the graph reads and moves of it.
+  reader: FlowReader;
 }
 
 // Owns the open Flow's live graph, the pane drawing it and the grant
@@ -282,6 +286,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     for (const id of cards.showProblems()) measures.measure(id);
     markLeftOut(nodeEls, wires.render());
     zones.render();
+    reader.changed();
   };
   const wireDrop = createWireDrop({ graph: () => graph, portTypeOf, addPin: (...args) => cards.addPin(...args) });
   const renderConnectionLine = (): void => {
@@ -469,6 +474,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     ensureCapabilities: asks.ensureAll,
     zones,
   });
+  const reader = createFlowReader(deps, { ...nodeDeps, nodeLookup, viewport, zoom, selection, appMode, flowRun });
 
   function remountNodes(nodeIds: readonly string[]): void {
     measures.together(() => {
@@ -702,6 +708,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
       return live;
     },
     reveal: (nodeId) => zoom.reveal(nodeId),
+    reader,
     edit(edit) {
       if (edit === "undo" || edit === "redo") restore(edit === "undo" ? history.undo() : history.redo());
       else if (selection.id)

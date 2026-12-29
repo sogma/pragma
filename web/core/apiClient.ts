@@ -190,6 +190,7 @@ import type {
   PutFileResponse,
   RecentCanvasesResponse,
   RecentEntry,
+  RecentFlowsResponse,
   RelatedPassagesRequest,
   RenameSkillRequest,
   RestoreSkillRequest,
@@ -660,6 +661,11 @@ export async function fetchFolder(path: string): Promise<FolderListingResponse> 
   return request<FolderListingResponse>(`/api/space/folder?path=${encodeURIComponent(path)}`, {
     fallback: "Failed to list folder",
   });
+}
+
+// The space's Flows edited last, newest first.
+export function fetchRecentFlows(): Promise<RecentFlowsResponse> {
+  return request<RecentFlowsResponse>("/api/space/recent-flows", { fallback: "Failed to list the Flows" });
 }
 
 export function fetchFlowTile(path: string, version: string, signal: AbortSignal): Promise<FlowTileResponse> {

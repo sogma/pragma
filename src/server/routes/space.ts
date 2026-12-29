@@ -34,6 +34,7 @@ import type {
   LibraryLabelRequestBody,
   LibraryOffer,
   LocalSortRequestBody,
+  RecentFlowsResponse,
   RootPathsResponse,
   SpaceChangesResponse,
   SpaceIdRequestBody,
@@ -101,6 +102,7 @@ import {
 import { isAccess, isAssistantAccess, libraryRows, readLibraries } from "../libraries.ts";
 import { folderSortState, saveFlowAppMode, saveLocalSort, saveTableLayout } from "../localSorts.ts";
 import { notePicture } from "../notePicture.ts";
+import { recentFiles } from "../recentFiles.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { listSites } from "../sites.ts";
 import { skillFilePath } from "../skills.ts";
@@ -624,6 +626,16 @@ export function mountSpaceRoutes(
       if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return c.text("Not a folder", 400);
       throw error;
     }
+  });
+
+  // The space's Flows edited last, for the Flows app's list.
+  app.get("/api/space/recent-flows", async (c) => {
+    const flows = (await recentFiles(spaceRoot, isFlowFile)).map(({ path, stats }) => ({
+      path,
+      modified: stats.mtime.toISOString(),
+      version: fileVersion(stats),
+    }));
+    return c.json<RecentFlowsResponse>({ flows });
   });
 
   // Sets one library's access. Takes an id the space declares and one of

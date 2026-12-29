@@ -53,6 +53,7 @@
 @import "./styles/navigator.css" layer(components);
 @import "./styles/recent-files.css" layer(components);
 @import "./styles/canvas-view.css" layer(components);
+@import "./styles/flows-view.css" layer(components);
 @import "./styles/editor-tabs.css" layer(components);
 @import "./styles/editor.css" layer(components);
 @import "./styles/editor-toolbar.css" layer(components);
@@ -198,6 +199,7 @@
 @import "./styles/inline-error.css" layer(primitives);
 @import "./styles/callout.css" layer(primitives);
 @import "./styles/wrapping-field.css" layer(primitives);
+@import "./styles/search-field.css" layer(primitives);
 @import "./styles/key-label.css" layer(primitives);
 @import "./styles/overlay-label.css" layer(primitives);
 @import "./styles/path-label.css" layer(primitives);

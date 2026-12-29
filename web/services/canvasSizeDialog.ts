@@ -10,6 +10,7 @@ import { onPresetsChanged } from "../core/presets.ts";
 import { MAX_CANVAS_PPI, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE } from "../lib/canvasSides.ts";
 import { dialogActions, dialogButton } from "../lib/dialogParts.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
+import { createSearchField } from "../lib/searchField.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { DialogService } from "./dialog.ts";
 import { type PresetRow, type PresetSource, sizeDetail } from "./presetMenu.ts";
@@ -281,12 +282,8 @@ function openSizeDialog(dialog: DialogService, setup: Setup): Promise<void> {
     },
   );
   modes.element.classList.add("size-dialog-mode");
-  const searchField = el("label", "size-dialog-search");
-  const search = el("input", "form-input size-dialog-search-input");
-  search.type = "text";
-  search.placeholder = "Search sizes";
-  search.setAttribute("aria-label", "Search sizes");
-  searchField.append(el("span", "size-dialog-search-icon"), search);
+  const { element: searchField, input: search } = createSearchField("Search sizes");
+  searchField.classList.add("size-dialog-search");
   const bar = el("div", "size-dialog-bar");
   bar.append(modes.element, searchField);
 

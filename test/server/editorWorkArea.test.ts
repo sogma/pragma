@@ -11,6 +11,7 @@ import {
   type PassageResults,
   type PutFileRequestBody,
   type PutFileResponse,
+  type RecentFlowsResponse,
   type RootPathsResponse,
   type SpaceChangesResponse,
   type SpaceSearchResponse,
@@ -373,6 +374,9 @@ describe("editor listings and previews", () => {
     expect(await json(kept, original)).toEqual({ graph: { nodes: [{ x: 10, y: 0, type: "text" }], edges: [] } });
     expect((await app.request(original)).status).toBe(409);
     expect((await kept.request(pending)).status).toBe(409);
+    // The recent Flows name the version the same tile takes.
+    const { flows } = await json<RecentFlowsResponse>(app, "/api/space/recent-flows");
+    expect(flows.map((each) => `/api/file/flow-tile?path=${each.path}&version=${each.version}`)).toEqual([pending]);
     expect((await app.request(fileUrl(name))).status).toBe(409);
   });
 

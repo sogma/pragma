@@ -121,6 +121,8 @@ export interface FlowRun {
   // A card drawn afresh glows again while a run is in its node, and its
   // button reads Stop again while what it started goes.
   restyle(nodeId: string): void;
+  // The open Flow's nodes that a run is in, whose cards glow.
+  running(): ReadonlySet<string>;
 }
 
 type OpenFlow = NonNullable<ReturnType<FlowRunDeps["flow"]>>;
@@ -232,11 +234,14 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     );
   }
 
-  // A node glows while any run of the open Flow is in it.
-  function glow(id: string): void {
+  function runningNodes(): Set<string> {
     const path = deps.flow()?.file.path;
-    const lit = going().some((run) => run.flowPath === path && (run.running.get(id) ?? 0) > 0);
-    deps.nodeEls.get(id)?.classList.toggle("running", lit);
+    const here = going().filter((run) => run.flowPath === path);
+    return new Set(here.flatMap((run) => [...run.running.keys()]));
+  }
+
+  function glow(id: string): void {
+    deps.nodeEls.get(id)?.classList.toggle("running", runningNodes().has(id));
   }
 
   function syncGenerate(id: string): void {
@@ -953,5 +958,6 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       glow(id);
       syncGenerate(id);
     },
+    running: runningNodes,
   };
 }

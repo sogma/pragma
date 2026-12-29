@@ -511,6 +511,66 @@ describe("editor area", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it("names the Flow on screen: the focused group's of two, none with no Flow", async () => {
+    const harness = await setup();
+    const { tabs, workspace, area } = harness;
+    applets["flows/b.flow.html"] = { ...applets["flows/a.flow.html"], path: "flows/b.flow.html" } as FileResponse;
+    onTestFinished(() => {
+      delete applets["flows/b.flow.html"];
+    });
+    harness.panes.register({
+      kind: "flow",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: () => {
+        let path: string | undefined;
+        return {
+          kind: "flow",
+          element: document.createElement("div"),
+          setInput: async (tab: Tab) => {
+            path = tabPath(tab);
+          },
+          clearInput: () => {
+            path = undefined;
+          },
+          title: () => "a",
+          dispose: () => undefined,
+          path: () => path,
+          flowView: { reader: {}, isAppModeActive: () => false },
+        } as unknown as EditorPane;
+      },
+    });
+    const heard = vi.fn();
+    area.flowOnScreen.subscribe(heard);
+    const shown = () => area.flowOnScreen.get();
+
+    await tabs.openEntry("a.md");
+    expect(shown()).toBeUndefined();
+    await tabs.openEntry("flows/a.flow.html");
+    expect(shown()?.path).toBe("flows/a.flow.html");
+    const { reader } = shown() ?? {};
+
+    await tabs.openToSide("b.md");
+    expect(shown()?.path).toBe("flows/a.flow.html");
+    const beside = workspace.focusedGroup().id;
+    shown()?.focus();
+    expect(workspace.focusedGroup().id).toBe(workspace.groups()[0].id);
+    tabs.focusGroup(beside);
+    await tabs.openEntry("flows/b.flow.html");
+    expect(shown()?.path).toBe("flows/b.flow.html");
+    expect(shown()?.reader).not.toBe(reader);
+    tabs.focusGroup(workspace.groups()[0].id);
+    expect(shown()).toMatchObject({ path: "flows/a.flow.html" });
+    expect(shown()?.reader).toBe(reader);
+
+    await tabs.openEntry("a.md");
+    expect(shown()?.path).toBe("flows/b.flow.html");
+    heard.mockClear();
+    await tabs.openEntry("b.md");
+    expect(heard).not.toHaveBeenCalled();
+    await tabs.closeAll(beside);
+    expect(shown()).toBeUndefined();
+  });
+
   it("offers a file's layer from a canvas's Links row, and the text naming it from a note's", async () => {
     const harness = await setup();
     const { tabs, area, commands, menus, workspace } = harness;
@@ -860,6 +920,7 @@ describe("editor area", () => {
           setInput: async () => undefined,
           clearInput: () => undefined,
           title: () => "a",
+          path: () => undefined,
           dispose: () => undefined,
         } as unknown as EditorPane;
       },

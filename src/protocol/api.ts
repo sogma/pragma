@@ -481,6 +481,14 @@ export interface FlowTileResponse {
   graph?: FlowTileGraph;
 }
 
+// GET /api/space/recent-flows — the space's Flows edited last, newest first,
+// each with the version its tile is asked for by.
+export type RecentFlow = Pick<FolderEntry, "path" | "modified" | "version">;
+
+export interface RecentFlowsResponse {
+  flows: RecentFlow[];
+}
+
 /** A picture file or a canvas a note embeds, with what its tile needs to
  * show it: the version its thumbnail, or the canvas's flattened image, is
  * kept under, and whether the host holds a thumbnail. */

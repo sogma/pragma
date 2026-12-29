@@ -55,6 +55,7 @@ const reads = new Set([
   "space/skills",
   "space/skills/file",
   "space/folder",
+  "space/recent-flows",
   "space/class",
   "canvas/layers",
   "canvas/picture",

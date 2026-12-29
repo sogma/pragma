@@ -1,11 +1,12 @@
 // The rail's apps, each over the document of its kind that the editor area
 // says is on screen.
 import type { EditorArea } from "./editorArea.ts";
-import type { CommandContext } from "./services/commands.ts";
+import type { CommandContext, CommandRegistry } from "./services/commands.ts";
 import type { SidebarViewsService } from "./services/sidebarViews.ts";
 import type { Tabs } from "./services/tabs.ts";
 import type { TreeActions } from "./services/treeActions.ts";
 import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
+import { createFlowsView } from "./view/sidebar/flows.ts";
 
 export interface RailApps {
   /** Moves the rail to the Canvas app, and leaves a collapsed sidebar so. */
@@ -17,11 +18,12 @@ export interface RailApps {
 export function registerRailApps(deps: {
   sidebarViews: SidebarViewsService;
   tabs: Tabs;
-  editorArea: Pick<EditorArea, "canvasOnScreen">;
+  editorArea: Pick<EditorArea, "canvasOnScreen" | "flowOnScreen">;
   treeActions: Pick<TreeActions, "newCanvas" | "carriesImages" | "droppedImages">;
+  commands: Pick<CommandRegistry, "run">;
   commandContext(): CommandContext;
 }): RailApps {
-  const { sidebarViews: sidebar, tabs, editorArea, treeActions, commandContext } = deps;
+  const { sidebarViews: sidebar, tabs, editorArea, treeActions, commands, commandContext } = deps;
   const apps = [
     createCanvasView({
       tabs,
@@ -29,6 +31,12 @@ export function registerRailApps(deps: {
       canvas: editorArea.canvasOnScreen,
       newCanvas: (holding) => void treeActions.newCanvas(commandContext(), holding),
       drags: treeActions,
+    }),
+    createFlowsView({
+      tabs,
+      sidebar,
+      flow: editorArea.flowOnScreen,
+      newFlow: () => void commands.run("tree.newFlow", commandContext()),
     }),
   ];
   for (const app of apps) sidebar.register(app);

@@ -3,7 +3,8 @@ import { type FlowTileGraph, type FlowTileResponse, fetchFlowTile } from "../cor
 const PARALLEL = 4;
 const KEPT = 128;
 
-type Draw = (graph: FlowTileGraph) => void;
+// Undefined for a Flow with nothing to draw.
+type Draw = (graph: FlowTileGraph | undefined) => void;
 
 interface Job {
   path: string;
@@ -36,7 +37,7 @@ export function createFlowTiles(read = fetchFlowTile): FlowTiles {
             if (controller.signal.aborted) return;
             kept.set(key, tile);
             if (kept.size > KEPT) kept.delete(kept.keys().next().value as string);
-            if (tile.graph) for (const draw of job.draws) draw(tile.graph);
+            for (const draw of job.draws) draw(tile.graph);
           },
           () => undefined,
         )
@@ -55,7 +56,7 @@ export function createFlowTiles(read = fetchFlowTile): FlowTiles {
       if (tile) {
         kept.delete(key);
         kept.set(key, tile);
-        if (tile.graph) draw(tile.graph);
+        draw(tile.graph);
         return () => {};
       }
       const job: Job = pending.get(key) ?? { path, version, draws: new Set() };

@@ -54,6 +54,24 @@ describe("createFlowProblemReport", () => {
     expect(report).toHaveBeenLastCalledWith(PATH, []);
   });
 
+  it("gives each node's problems without its name, a wire's to the end that is still there", () => {
+    const problems = createFlowProblemReport(vi.fn());
+    const wires = [
+      { id: "a", source: "load-1", sourcePort: "body", target: "gone", targetPort: "text" },
+      { id: "b", source: "text-1", sourcePort: "reply", target: "show-1", targetPort: "text" },
+    ];
+    const nodes = [node("load-1", "loadNote"), node("text-1", "text"), node("show-1", "showText")];
+    problems.opened(PATH, { nodes, edges: wires });
+    problems.fileMissing("load-1", 'No file at "a.md"');
+    expect(Object.fromEntries(problems.byNode())).toEqual({
+      "load-1": ['A wire names "gone", a node this Flow doesn\'t have.', 'No file at "a.md"'],
+      "text-1": ['A wire comes out of "reply", a pin it doesn\'t have.'],
+    });
+
+    problems.onGraphChange(PATH, { nodes: [node("show-1", "showText")], edges: [] });
+    expect(problems.byNode().size).toBe(0);
+  });
+
   it("reports nothing until a Flow has opened", () => {
     const report = vi.fn();
     createFlowProblemReport(report).fileMissing("load-1", 'No file at "a.md"');

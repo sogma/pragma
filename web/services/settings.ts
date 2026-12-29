@@ -124,6 +124,7 @@ export const sidebarApp = createStringSetting("pragma:sidebar-app");
 // Which apps stay on the rail with none of their documents on screen, each on
 // by default.
 export const canvasOnRail = createBooleanSetting("pragma:canvas-on-rail", (stored) => stored !== "false");
+export const flowsOnRail = createBooleanSetting("pragma:flows-on-rail", (stored) => stored !== "false");
 export const sidebarLibrary = createStringSetting("pragma:sidebar-library");
 
 export const rightSidebarHidden = createBooleanSetting("pragma:right-sidebar-hidden", (stored) => stored === "true");
@@ -299,6 +300,12 @@ export const canvasScope = createSetting<ColorScope>("pragma:canvas-scope", (sto
   stored === "waveform" || stored === "parade" || stored === "vectorscope" ? stored : "histogram",
 );
 export const canvasScopesAll = createBooleanSetting("pragma:canvas-scopes-all", (stored) => stored === "true");
+
+// The Flows view's sections, the recent Flows as the recent canvases.
+export const flowNodesOpen = createBooleanSetting("pragma:flow-nodes-open", (stored) => stored !== "false");
+export const flowNavigatorOpen = createBooleanSetting("pragma:flow-navigator-open", (stored) => stored !== "false");
+export const flowRecentOpen = createBooleanSetting("pragma:flow-recent-open", (stored) => stored !== "false");
+export const flowRecentUnderOpen = createBooleanSetting("pragma:flow-recent-under-open", (stored) => stored === "true");
 
 export const showLineNumbers = createBooleanSetting("pragma:show-line-numbers", (stored) => stored === "true");
 

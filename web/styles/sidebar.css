@@ -155,6 +155,10 @@
   background: var(--kind-canvas);
 }
 
+.rail-indicator[data-view="flows"]::before {
+  background: var(--kind-flow);
+}
+
 /* A view's count or warning mark (count-badge.css), over the lower right of
    its glyph. Placed from the button's centre, where the glyph is, not from
    its edge. */

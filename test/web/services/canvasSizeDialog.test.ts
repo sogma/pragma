@@ -85,7 +85,7 @@ function parts() {
     name: q<HTMLInputElement>(".size-dialog-name"),
     width: q<HTMLInputElement>('input[aria-label="Width"]'),
     height: q<HTMLInputElement>('input[aria-label="Height"]'),
-    search: q<HTMLInputElement>(".size-dialog-search-input"),
+    search: q<HTMLInputElement>(".size-dialog-search input"),
     type,
     button,
     nav: () =>

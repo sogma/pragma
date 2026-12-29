@@ -34,6 +34,7 @@ import * as workspace from "./core/workspace.ts";
 import type { ProposalLines, ProposalOutcome } from "./editProposal.ts";
 import { PREVIEW_PAGE_MENU } from "./filePreview.ts";
 import { registerFlowKeys } from "./flow/flowKeys.ts";
+import type { OpenFlow } from "./flow/flowReader.ts";
 import type { FlowView } from "./flow/xyflowAdapter.ts";
 import { GRAPH_NODE_MENU } from "./graph/graphView.ts";
 import { type AwayFade, createAwayFade } from "./lib/awayFade.ts";
@@ -193,6 +194,8 @@ export interface EditorArea {
   /** The canvas on screen, the focused group's when both show one; undefined
    * while neither does, or while one is still opening. */
   readonly canvasOnScreen: Pick<Emitter<OpenCanvas | undefined>, "get" | "subscribe">;
+  /** The Flow on screen, the same way. */
+  readonly flowOnScreen: Pick<Emitter<OpenFlow | undefined>, "get" | "subscribe">;
   /** What a side panel shows over the editor, every group and its tab strip,
    * in the guides and look of the context its caller names, else the focused
    * tab's. */
@@ -640,14 +643,22 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     return [workspace.focusedGroup(), ...workspace.groups().filter((group) => !isFocused(group))];
   }
 
+  // The pane of a kind on screen, the focused group's before the other's. One
+  // whose file is gone shows none, and doesn't hide the other group's.
+  function paneOnScreen<P extends EditorPane & { path(): string | undefined }>(
+    isKind: (pane: EditorPane | undefined) => pane is P,
+  ) {
+    for (const { id } of visibleGroups()) {
+      const pane = parts.get(id)?.view.activePane();
+      const path = isKind(pane) ? pane.path() : undefined;
+      if (isKind(pane) && path !== undefined) return { pane, path, focus: () => tabs.focusGroup(id) };
+    }
+    return undefined;
+  }
+
   const canvasOnScreen = new Emitter<OpenCanvas | undefined>(undefined);
   function followCanvas(): void {
-    // One whose file is gone shows none, and doesn't hide the other group's.
-    const [shown] = visibleGroups().flatMap(({ id }) => {
-      const pane = parts.get(id)?.view.activePane();
-      const path = isCanvasPane(pane) ? pane.path() : undefined;
-      return isCanvasPane(pane) && path !== undefined ? [{ id, pane, path }] : [];
-    });
+    const shown = paneOnScreen(isCanvasPane);
     const read = shown?.pane.isOpen() ? shown.pane : undefined;
     const was = canvasOnScreen.get();
     if (shown?.path === was?.path && read?.reader === was?.reader) return;
@@ -656,9 +667,18 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         path: shown.path,
         reader: read?.reader,
         layers: read?.layers,
-        focus: () => tabs.focusGroup(shown.id),
+        focus: shown.focus,
       },
     );
+  }
+
+  const flowOnScreen = new Emitter<OpenFlow | undefined>(undefined);
+  function followFlow(): void {
+    const shown = paneOnScreen(isFlowPane);
+    const reader = shown?.pane.flowView.reader;
+    const was = flowOnScreen.get();
+    if (shown?.path === was?.path && reader === was?.reader) return;
+    flowOnScreen.set(shown && reader && { path: shown.path, reader, focus: shown.focus });
   }
 
   function dropGroup(group: EditorGroup): void {
@@ -1310,8 +1330,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // activation says what is leaving, the open after it what came.
   tabs.onActivate(besideChanged);
   tabs.onGroupClosed(besideChanged);
-  tabs.onGroupClosed(followCanvas);
-  tabs.onFocus(followCanvas);
+  for (const follow of [followCanvas, followFlow]) {
+    tabs.onGroupClosed(follow);
+    tabs.onFocus(follow);
+  }
   // A run put the file there, not the user, so its tab flashes
   // (architecture.md, Feedback and interaction).
   tabs.onOpenedBeside((group) => {
@@ -1406,6 +1428,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       } finally {
         besideChanged();
         followCanvas();
+        followFlow();
       }
     },
     renderStrip,
@@ -1437,6 +1460,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     scrollPartner: (group) =>
       inScrollPair(group) ? workspace.groups().find((other) => other !== group && inScrollPair(other)) : undefined,
     canvasOnScreen,
+    flowOnScreen,
     stagePreview,
     propose(edit, onSettled, apply, onLines) {
       for (const pane of visiblePanes()) {

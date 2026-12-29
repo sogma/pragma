@@ -37,6 +37,7 @@ const canvas = vi.hoisted(() => ({
   setDefaultView: undefined as undefined | (() => Promise<boolean>),
   selected: undefined as undefined | FlowNodeInstance,
   appMode: false,
+  readerChanged: vi.fn(),
 }));
 vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
   createFlowView: (_elements: unknown, deps: PaneHooks) => {
@@ -58,6 +59,7 @@ vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
       setRunCount: vi.fn(),
       review: vi.fn(),
       reveal: vi.fn(),
+      reader: { changed: canvas.readerChanged },
     };
   },
 }));
@@ -146,6 +148,8 @@ describe("flowPane", () => {
       await vi.waitFor(() => expect(graph?.inert).toBe(true));
       expect(pane.toolbar?.hidden).toBe(true);
       expect(pane.flowView.clear).toHaveBeenCalledOnce();
+      // On screen still, with no graph to read.
+      expect(pane.path()).toBe(tab.path);
       expect(descriptionField(pane)).toBeNull();
       expect(pane.element.querySelector(".flow-locked-notice")?.textContent).toContain("Keep or discard");
       await pane.setInput(tab, current, file({ revision: "stale" }));
@@ -174,7 +178,9 @@ describe("flowPane", () => {
       pendingContent: () => "queued",
       noteRevision,
     });
+    expect(pane.path()).toBeUndefined();
     await pane.setInput(tab, current);
+    expect(pane.path()).toBe(tab.path);
     expect(pane.element.querySelector<HTMLElement>(".flow-pane")?.inert).toBe(true);
     expect(canvas.render).not.toHaveBeenCalled();
     expect(noteRevision).not.toHaveBeenCalled();
@@ -457,6 +463,7 @@ describe("flowPane", () => {
 
     expect(pane.properties?.hidden).toBe(true);
     expect(descriptionField(pane)).toBeNull();
+    expect(pane.path()).toBeUndefined();
   });
 
   it("reports the flow's problems as it opens and after every change", async () => {
@@ -513,6 +520,21 @@ describe("flowPane", () => {
     expect(tryOn?.hidden).toBe(false);
     pane.dispose();
     expect(listeners.size).toBe(0);
+  });
+
+  it("tells what reads the graph beside it of another selection, problem or run", async () => {
+    const pane = setup();
+    await pane.setInput(tab, current, file());
+    for (const change of [
+      () => canvas.deps?.onSelectedNodeChange(),
+      () => canvas.deps?.problems.fileMissing("load-1", 'No file at "a.md"'),
+      () => canvas.deps?.onRunsChange([]),
+    ]) {
+      canvas.readerChanged.mockClear();
+      change();
+      expect(canvas.readerChanged).toHaveBeenCalledOnce();
+    }
+    pane.dispose();
   });
 
   it("counts a file a card found gone with the flow's problems, until it's found again or the flow reopens", async () => {

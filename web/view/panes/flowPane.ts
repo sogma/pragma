@@ -95,14 +95,16 @@ export interface FlowPaneDeps
 export interface FlowPane extends EditorPane {
   readonly kind: "flow";
   readonly flowView: FlowView;
+  // The Flow shown, or the one held for review in its place.
+  path(): string | undefined;
   // An assistant change to the Flow shown, reaching its graph.
   propose: FlowProposals["propose"];
   decideProposal: FlowProposals["decideProposal"];
   showProposalLine: FlowProposals["showLine"];
 }
 
-export function isFlowPane(pane: EditorPane): pane is FlowPane {
-  return pane.kind === "flow";
+export function isFlowPane(pane: EditorPane | undefined): pane is FlowPane {
+  return pane?.kind === "flow";
 }
 
 // What a descriptor is wired with: everything but the hooks a pane takes
@@ -265,7 +267,10 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     dialog: deps.dialog,
     openPath,
   });
-  const problems = createFlowProblemReport(reportProblems);
+  const problems = createFlowProblemReport((path, lines) => {
+    reportProblems(path, lines);
+    flowView.reader.changed();
+  });
   const tryOn = createTryOn({ ...viewDeps, announce });
   // The Flow shown, kept while App mode holds the chip back: its form has
   // no cards whose Run would try a Button.
@@ -292,6 +297,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   // again on every switch back, outside edit and rename, and the file's
   // viewport is only where it was at the last save.
   let shownTab: Extract<Tab, { kind: "flow" }> | undefined;
+  let heldPath: string | undefined;
   // The App mode switched to this session, by Flow path, over what the file
   // read brought: a switch back can read the file before the switch's own
   // save has landed.
@@ -315,6 +321,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       for (const path of now) if (!going.has(path)) notices.begin(path, "run");
       going = now;
       jobs.setRuns(runs);
+      flowView.reader.changed();
     },
     // A generation whose provider said nothing is a plain Console entry.
     spent: (flowPath, spend) => {
@@ -338,7 +345,10 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       void saveAppMode(shown, appMode).catch(() => undefined);
       onViewChange();
     },
-    onSelectedNodeChange: showSelectedNode,
+    onSelectedNodeChange: () => {
+      showSelectedNode();
+      flowView.reader.changed();
+    },
     // The node's facts were asked for where the user may not be looking.
     showNodeInfo: () => {
       showInfo();
@@ -355,7 +365,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   const properties = metadataProperties();
 
   function clearInput() {
-    shownTab = undefined;
+    shownTab = heldPath = undefined;
     results.close(false);
     flowView.clear();
     showTryOn(undefined);
@@ -374,6 +384,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   function holdForReview(path: string) {
     shown = undefined;
     clearInput();
+    heldPath = path;
     reviewing(true);
     elements.lockNotice.textContent = "Keep or discard the assistant’s changes before editing or running this Flow.";
     elements.lockNotice.hidden = false;
@@ -416,6 +427,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     properties: properties.section,
     tools: jobs.element,
     flowView,
+    path: () => shownTab?.path ?? heldPath,
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
     showProposalLine: proposals.showLine,
@@ -444,6 +456,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       if (shown !== file.path) results.close(false);
       shown = file.path;
       shownTab = tab;
+      heldPath = undefined;
       jobs.show(file.path);
       flowView.render(file, { viewport: tab.viewport, appMode: appModes.get(file.path) ?? file.localAppMode });
       showTryOn({ path: file.path, graph: file.graph });

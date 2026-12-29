@@ -14,6 +14,7 @@ import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNod
 import { displayName } from "../../core/paths.ts";
 import { entryIconAt } from "../../core/spaceTree.ts";
 import { countText, el, setEntryIcon } from "../../lib/dom.ts";
+import { markedText } from "../../lib/matchMark.ts";
 import { listenForOpens, type OpenPlace } from "../../lib/openPlace.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { EditorPane } from "../../services/editorPanes.ts";
@@ -46,29 +47,6 @@ export interface SearchViewDeps {
   activePane: () => EditorPane | undefined;
   // The app's setting for names, unless a test hands in another.
   showExtensions?(): boolean;
-}
-
-/** `text` with every case-insensitive occurrence of `needle` in a <mark>,
- * starting a little before the first one. */
-export function highlightedSnippet(text: string, needle: string): DocumentFragment {
-  const fragment = document.createDocumentFragment();
-  const lower = text.toLowerCase();
-  const target = needle.toLowerCase();
-  const first = lower.indexOf(target);
-  let at = first > LEAD_CHARS ? first - LEAD_CHARS : 0;
-  if (at > 0) fragment.append("…");
-  while (target) {
-    const found = lower.indexOf(target, at);
-    if (found === -1) break;
-    fragment.append(text.slice(at, found));
-    const mark = document.createElement("mark");
-    mark.className = "match-mark";
-    mark.textContent = text.slice(found, found + target.length);
-    fragment.append(mark);
-    at = found + target.length;
-  }
-  fragment.append(text.slice(at));
-  return fragment;
 }
 
 export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpaceChanged(): void } {
@@ -140,7 +118,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
     const shownName = el("span", "search-file-name");
     if (file.named) {
       const matched = displayName({ name: basenameOf(file.path), type: file.type }, false);
-      shownName.append(highlightedSnippet(matched, marked), name.slice(matched.length));
+      shownName.append(markedText(matched, marked, LEAD_CHARS), name.slice(matched.length));
     } else shownName.textContent = name;
     header.append(shownName);
     if (ambiguous) header.append(el("span", "caption search-file-folder", dirnameOf(file.path)));
@@ -169,7 +147,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpac
       if ("line" in match) row.dataset.tooltip = `Line ${match.line}`;
       else row.append(el("span", "caption search-match-label", "page" in match ? `Page ${match.page}` : match.label));
       const text = el("span", "search-match-text");
-      text.append(highlightedSnippet(match.text, marked));
+      text.append(markedText(match.text, marked, LEAD_CHARS));
       row.append(text);
       listenForOpens(
         row,

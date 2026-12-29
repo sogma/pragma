@@ -762,6 +762,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     let stopFlow: (() => void) | undefined;
     if (entry.type === "file" && isFlowFile(entry.path)) {
       stopFlow = deps.flowTiles.watch(entry.path, entry.version, (graph) => {
+        if (!graph) return;
         const svg = flowTile(graph);
         svg.classList.add("gallery-tile-thumb");
         frame.append(svg);
