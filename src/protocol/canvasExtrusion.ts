@@ -24,6 +24,7 @@ import {
   viewValue,
   wordsOf,
 } from "./canvasObject.ts";
+import { weightValue } from "./textWeight.ts";
 
 /** How an edge is cut: `round` as a quarter circle, `flat` as a slope of 45
  * degrees. */
@@ -245,6 +246,7 @@ export function extrusionMark(
   const { extrusion } = layer;
   const shadow = shownGroundShadow(extrusion);
   const { width = 0, height = 0 } = flat ?? {};
+  const heavy = layer.kind === "text" ? weightValue(layer) : undefined;
   const drawn =
     layer.kind === "text"
       ? [
@@ -255,6 +257,9 @@ export function extrusionMark(
           layer.width ?? "",
           layer.color,
           layer.align,
+          // Left out at the default, so a text that sets none keeps the mark
+          // its snapshot has.
+          ...(heavy === undefined ? [] : [heavy]),
         ]
       : [width, height];
   return markOf([

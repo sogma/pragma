@@ -79,8 +79,8 @@ export function createLayerSolids({ fetchOutlines, loadImage, cut = cutImage }: 
 
   return {
     text(canvas, layer, font) {
-      const { text, size, lineHeight, tracking, width, align, fontFamily } = layer;
-      const set = { text, font: layer.font, fontFamily, align, lineHeight, tracking };
+      const { text, size, lineHeight, tracking, width, align, fontFamily, weight, thicken } = layer;
+      const set = { text, font: layer.font, fontFamily, weight, thicken, align, lineHeight, tracking };
       const like = JSON.stringify([canvas, font?.path, font?.version, set, width === undefined]);
       return {
         ...{ key: `${size}/${width}/${like}`, like, name: layer.name, flat: { letters: size } },

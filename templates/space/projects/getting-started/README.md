@@ -29,7 +29,7 @@ Open **Canvas** in the left sidebar to see **Layers**. Drag a row to reorder it 
 Select a row to see its settings in the **Controls** tab on the right. If the layer list is hidden, **Show in Layers** brings it back. Try these changes to the poster.
 
 - Under **Birds**, turn on **Solid color** to make the birds white. Select the adjustment and click its swatch in Controls to try another color.
-- Double-click **Morning light** on the canvas to edit the title. Drag a side of its box to change the line breaks. Set its font, size, color and alignment in Controls. You can use a font file in your space or a font installed on your computer.
+- Double-click **Morning light** on the canvas to edit the title. Drag a side of its box to change the line breaks. Set its font, weight, size, color and alignment in Controls. You can use a font file in your space or a font installed on your computer.
 - The sun in the **Light** group uses Screen mode to lighten the sky. Change the group's **Blend** from **Pass through** to **Normal** to stop the sun blending with the sky.
 - Select **Saturation**. It deepens the colors of the sun and sky beneath it, leaving the birds and title above it alone. Click **Compare** beside Layers and drag the divider to see the poster without Saturation on the left and with it on the right. Click **Compare** again to close the split.
 - Turn on **Levels** and select its row. Drag the gray input handle left to brighten the midtones in the sky or right to darken them. Hide Levels, then turn on **Curves** and select its row. The S-shaped RGB curve deepens the shadows and brightens the highlights. Drag a point or switch to **B** to adjust blue alone.

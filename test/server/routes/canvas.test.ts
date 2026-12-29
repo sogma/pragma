@@ -6,6 +6,7 @@ import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CanvasFileResponse,
+  CanvasFontFamily,
   CanvasImagesResponse,
   CanvasImportResponse,
   CanvasMergeLayersRequestBody,
@@ -199,6 +200,19 @@ describe("a live text layer's outlines", () => {
     return body;
   };
 
+  async function expectDrawnAsPng(layer: CanvasTextSetting, result: Awaited<ReturnType<typeof ink>>): Promise<void> {
+    const title = { ...layer, kind: "text" as const, name: "Title", x: 30, y: 30, opacity: 1 };
+    await put(file, newCanvasHtml({ width: 380, height: 130, layers: [title] }, file));
+    const png = await pictureOf(file);
+    const { left, top, width, height } = result;
+    const drawn = await sharp(Buffer.from(await png.arrayBuffer()))
+      .extract({ left: left + title.x, top: top + title.y, width, height })
+      .raw()
+      .toBuffer();
+    const preview = await sharp(Buffer.from(result.svg)).raw().toBuffer();
+    expect(preview.equals(drawn)).toBe(true);
+  }
+
   it("draws an unsaved relative font link and outside stroke exactly as the saved PNG", async () => {
     const layer: CanvasTextSetting = {
       ...setting,
@@ -214,22 +228,26 @@ describe("a live text layer's outlines", () => {
     expect(result.svg).toContain('<g fill="#123456">');
     expect(result.svg).not.toMatch(/Just do it|Face.woff2|base64|<text|href=/);
     expect(await readFile(path.join(space, file), "utf8")).toBe("");
-    const title = { ...layer, kind: "text" as const, name: "Title", x: 30, y: 30, opacity: 1 };
-    await put(file, newCanvasHtml({ width: 380, height: 130, layers: [title] }, file));
-    const png = await pictureOf(file);
-    const { left, top, width, height } = result;
-    const drawn = await sharp(Buffer.from(await png.arrayBuffer()))
-      .extract({ left: left + title.x, top: top + title.y, width, height })
-      .raw()
-      .toBuffer();
-    const preview = await sharp(Buffer.from(result.svg)).raw().toBuffer();
-    expect(preview.equals(drawn)).toBe(true);
+    await expectDrawnAsPng(layer, result);
+  });
+
+  it("draws a text at its weight, and one that is thickened, exactly as the saved PNG", async () => {
+    await put(file, "");
+    const plain = await ink(setting);
+    const heavy = await ink({ ...setting, weight: 700 });
+    const thick = await ink({ ...setting, weight: 700, thicken: 1.5 });
+    expect(heavy.boxWidth).toBeGreaterThan(plain.boxWidth);
+    expect(thick.boxWidth).toBe(heavy.boxWidth);
+    expect(thick.svg).toContain('<g fill="#123456" stroke="#123456">');
+    await expectDrawnAsPng({ ...setting, weight: 700, thicken: 1.5 }, thick);
+    const stroke = { position: "outside" as const, width: 2, color: "#990000" };
+    expect(await ink({ ...setting, weight: 700, thicken: 1.5, stroke })).toEqual(thick);
   });
 
   it("uses the same installed family and fallback, without publishing the font or its path", async () => {
     const courier = path.resolve("web/public/fonts/courier-prime/CourierPrime-Regular.woff2");
     installSystemFonts({
-      families: async () => ["Courier"],
+      families: async () => [],
       find: async (family) =>
         family === "Courier" ? { path: courier, version: "1", postscriptName: "CourierPrime-Regular" } : undefined,
     });
@@ -278,6 +296,11 @@ describe("a live text layer's outlines", () => {
       { font: { path: "other" } },
       { stroke: { width: 1, position: "outside", color: bad } },
       { stroke: { width: 251, position: "center", color: "#000000" } },
+      { weight: 0 },
+      { weight: 650.5 },
+      { weight: 1001 },
+      { thicken: -0.5 },
+      { thicken: 10.5 },
     ])
       expect((await request({ ...setting, ...change })).status).toBe(400);
     expect((await request({ ...setting, text: "a".repeat(65536) })).status).toBe(413);
@@ -1029,7 +1052,7 @@ describe("an open canvas", () => {
     expect(file.images["../art/beach.png"]).toEqual({ path: "art/beach.png", version: expect.any(String) });
   });
 
-  it("reads where each text layer's font file is now, and finds one a font path names", async () => {
+  it("reads where each text layer's font file is now and the weights it holds, and finds one a font path names", async () => {
     await put("fonts/Face.woff2", await readFile("web/public/fonts/dinish/DINish-Regular.woff2"));
     const text = { kind: "text" as const, name: "Title", text: "Hi", x: 0, y: 0, opacity: 1, size: 2, lineHeight: 1.2 };
     const typed = { ...text, color: "#000000", align: "left" as const };
@@ -1050,13 +1073,15 @@ describe("an open canvas", () => {
     const file = (await (
       await app.request("/api/file?path=projects%2Fposter.canvas.html")
     ).json()) as CanvasFileResponse;
-    expect(file.fonts).toEqual({ "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } });
+    const weights = { named: [{ weight: 400, name: "Regular" }] };
+    const fonts = { "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String), weights } };
+    expect(file.fonts).toEqual(fonts);
     const found = await app.request(
       `/api/canvas/images?path=${encodeURIComponent("projects/poster.canvas.html")}&src=${encodeURIComponent("../fonts/Face.woff2")}`,
     );
     expect(await found.json()).toEqual({
       images: {},
-      fonts: { "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } },
+      fonts,
       luts: {},
       models: {},
     });
@@ -1142,9 +1167,13 @@ describe("an open canvas", () => {
     expect(found.images["../art/dune.png"].digest).not.toBe(digestOf("beach"));
   });
 
-  it("lists the font families installed where its picture is drawn", async () => {
-    installSystemFonts({ families: async () => ["Alpha Sans", "India Sans"], find: async () => undefined });
-    expect(await (await app.request("/api/canvas/fonts")).json()).toEqual({ families: ["Alpha Sans", "India Sans"] });
+  it("lists the font families installed where its picture is drawn, with the weights of each", async () => {
+    const families: CanvasFontFamily[] = [
+      { name: "Alpha Sans", weights: { named: [{ weight: 400, name: "Regular" }] } },
+      { name: "India Sans", weights: { named: [{ weight: 700, name: "Bold" }], range: [650, 800] } },
+    ];
+    installSystemFonts({ families: async () => families, find: async () => undefined });
+    expect(await (await app.request("/api/canvas/fonts")).json()).toEqual({ families });
   });
 
   it("finds the images a layer path names, one the file doesn't hold yet among them", async () => {

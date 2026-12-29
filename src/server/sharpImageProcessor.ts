@@ -7,6 +7,7 @@ import { shapeFrame, shapeReach, shapeSvg } from "../protocol/canvasShape.ts";
 import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
+import { linesLetters } from "../protocol/textWeight.ts";
 import type { InlineImageMediaType } from "../protocol/types.ts";
 import {
   type Effects,
@@ -50,7 +51,7 @@ import {
 import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
 import { composite, drawingCost } from "./stackDrawing.ts";
 import { type LayerLayout, stackPreview } from "./stackPreview.ts";
-import { type TextOutlines, textOutlines } from "./textOutlines.ts";
+import { fontWeights, type TextOutlines, textOutlines } from "./textOutlines.ts";
 
 type Sharp = typeof import("sharp").default;
 
@@ -81,7 +82,7 @@ type ReadLater = (
 
 function outline(layer: StackTextSetting, preview = false) {
   const stroke = layer.effects?.stroke;
-  const outlined = stroke && stroke.position !== "inside" ? { ...stroke, position: stroke.position } : undefined;
+  const outlined = stroke && linesLetters(stroke, layer) ? stroke : undefined;
   return textOutlines(layer, outlined, preview ? { shaping: 100_000, paths: 4 * 1024 * 1024 } : undefined);
 }
 
@@ -359,6 +360,7 @@ export function createSharpImageProcessor(): ImageProcessor {
       const drawn = await outline(layer, true);
       return drawn ? { ...drawn, svg: drawn.svg() } : null;
     },
+    fontWeights,
 
     async flatten(stack, asked) {
       return { mediaType: "image/png", data: await drawStack(stack, asked) };
@@ -539,10 +541,11 @@ function readByEffects(within: Rect, effects: Effects | undefined): Rect {
 }
 
 // A layer's effects but a stroke drawn along its outlines: any of a shape's,
-// and a text layer's outside or centered.
-function outlinedApart({ kind, effects }: PictureLayer): Effects | undefined {
+// and the one along a text layer's letters.
+function outlinedApart(layer: PictureLayer): Effects | undefined {
+  const { kind, effects } = layer;
   if (!effects?.stroke) return effects;
-  if (kind !== "shape" && (kind !== "text" || effects.stroke.position === "inside")) return effects;
+  if (kind !== "shape" && (kind !== "text" || !linesLetters(effects.stroke, layer))) return effects;
   const { stroke: _outlined, ...rest } = effects;
   return Object.keys(rest).length ? rest : undefined;
 }

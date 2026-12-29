@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { layLines, type TextSetting, textOutlines } from "../../src/server/textOutlines.ts";
+import { DEFAULT_FONT_WEIGHTS, defaultFontFile } from "../../src/protocol/textWeight.ts";
+import { fontWeights, layLines, type TextSetting, textOutlines } from "../../src/server/textOutlines.ts";
+import { variableFont } from "../support/fonts.ts";
 
 const DINISH = new Uint8Array(readFileSync("web/public/fonts/dinish/DINish-Regular.woff2"));
 const COURIER = new Uint8Array(readFileSync("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"));
@@ -112,6 +114,50 @@ describe("a text layer's outlines", () => {
     expect(outside.width).toBeGreaterThanOrEqual(plain.width + 12);
   });
 
+  it("sets a variable font at the text's weight, no further than its ends", async () => {
+    const fonts = [{ data: new Uint8Array(variableFont({ weight: { min: 300, usual: 400, max: 700 } })) }];
+    const across = async (weight?: number) => {
+      const drawn = await textOutlines(setting({ text: "I", fonts, weight }));
+      return [drawn?.width, drawn?.boxWidth];
+    };
+    // Its letter is a tenth of its weight wide at this size, with 5 pixels on
+    // each side.
+    expect(await across()).toEqual([40, 50]);
+    expect(await across(650)).toEqual([65, 75]);
+    expect(await across(100)).toEqual([30, 40]);
+    expect(await across(900)).toEqual([70, 80]);
+    // A font of one weight is the face for it already.
+    expect((await textOutlines(setting({ weight: 900 })))?.svg()).toBe((await textOutlines(setting()))?.svg());
+  });
+
+  it("thickens letters with a line in their own color, by a share of their size and moving none of them", async () => {
+    const places = (svg?: string) => svg?.match(/matrix\([^)]*\)" d="[^"]*"/g);
+    const plain = await textOutlines(setting({ text: "Hi Hi\nHi", width: 160 }));
+    const thick = await textOutlines(setting({ text: "Hi Hi\nHi", width: 160, thicken: 2 }));
+    if (!plain || !thick) throw new Error("no ink");
+    expect([thick.boxWidth, thick.boxHeight]).toEqual([plain.boxWidth, plain.boxHeight]);
+    expect(places(thick.svg())).toEqual(places(plain.svg()));
+    expect(thick.svg()).toContain('<g fill="#c0392b" stroke="#c0392b">');
+    expect(thick.svg()).not.toContain('fill="none"');
+    // In the font's own units, 1024 to the size: 2% of it on each side.
+    const line = (svg?: string) => Number(/stroke-width="([\d.]+)"/.exec(svg ?? "")?.[1]);
+    expect(line(thick.svg())).toBeCloseTo(0.04 * 1024, 2);
+    expect(thick.frame.y).toBeLessThanOrEqual(plain.frame.y);
+    const twice = await textOutlines(setting({ thicken: 2, size: 200 }));
+    expect(line(twice?.svg())).toBe(line(thick.svg()));
+  });
+
+  it("counts what thickens its letters as ink, and draws no stroke of its own along them", async () => {
+    const wide = (fields: Partial<TextSetting>) => textOutlines(setting({ text: "HHHH", width: 20, ...fields }));
+    const [plain, thick] = [await wide({}), await wide({ thicken: 10 })];
+    if (!plain || !thick) throw new Error("no ink");
+    expect(thick.left).toBeLessThanOrEqual(plain.left - 10);
+    expect(thick.width).toBeGreaterThanOrEqual(plain.width + 20);
+    expect(thick.frame.x).toBe(plain.left - 10);
+    const stroked = await textOutlines(setting({ thicken: 1 }), { width: 3, color: "#00ff00", position: "outside" });
+    expect(stroked?.svg()).toBe((await textOutlines(setting({ thicken: 1 })))?.svg());
+  });
+
   // Measured in Chromium at 100px in DINish: "AV" kerned spans 106 pixels,
   // and 126 with 10px letter-spacing; "fi" spans 56 as a ligature, 53 as two
   // letters, and 73 spaced.
@@ -194,5 +240,34 @@ describe("a text layer's outlines", () => {
       (await textOutlines(setting()))?.svg(),
     );
     await expect(textOutlines(setting({ fonts: [bogus] }))).rejects.toThrow("None of its fonts could be read.");
+  });
+});
+
+describe("the weights in a font's file", () => {
+  it("are its face's own, as each file of Pragma's font is named", async () => {
+    for (const each of DEFAULT_FONT_WEIGHTS.named)
+      expect(await fontWeights(readFileSync(`web/public/${defaultFontFile(each.weight)}`))).toEqual({ named: [each] });
+  });
+
+  it("are the hundreds a variable one reaches, by its instances that change nothing else", async () => {
+    const others = [{ tag: "wdth", min: 75, usual: 100, max: 100 }];
+    const instances = [
+      { name: "Narrow Bold", at: [700, 75] },
+      { name: "Fett", at: [700, 100] },
+    ];
+    const font = variableFont({ weight: { min: 350, usual: 400, max: 700 }, others, instances });
+    expect(await fontWeights(font)).toEqual({
+      named: [
+        { weight: 400, name: "Regular" },
+        { weight: 500, name: "Medium" },
+        { weight: 600, name: "SemiBold" },
+        { weight: 700, name: "Fett" },
+      ],
+      range: [350, 700],
+    });
+  });
+
+  it("are unknown for a file that can't be read", async () => {
+    expect(await fontWeights(new Uint8Array([1, 2, 3, 4]))).toBeUndefined();
   });
 });

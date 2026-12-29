@@ -30,6 +30,7 @@ import type { SetupNeed } from "./setupNeed.ts";
 import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
 import type { TemplateEntry } from "./templates.ts";
+import type { FontWeights, TextWeight } from "./textWeight.ts";
 import type { TokenUsage } from "./tokenUsage.ts";
 import type {
   AppletManifest,
@@ -1265,12 +1266,14 @@ export interface CanvasLayerLut {
   version: string;
 }
 
-/** Where a text layer's font path lands: the font file's rooted path, and
- * its version, which changes with its bytes. The digest of its contents is
- * there for one a text is drawn in 3D from. */
+/** Where a text layer's font path lands: the font file's rooted path, its
+ * version, which changes with its bytes, and the weights it holds, where the
+ * host can read them. The digest of its contents is there for one a text is
+ * drawn in 3D from. */
 export interface CanvasLayerFont {
   path: string;
   version: string;
+  weights?: FontWeights;
   digest?: string;
 }
 
@@ -1309,16 +1312,23 @@ export interface RecentCanvasesResponse {
   canvases: RecentCanvas[];
 }
 
+/** An installed font family and the weights it comes in. */
+export interface CanvasFontFamily {
+  name: string;
+  weights: FontWeights;
+}
+
 // GET /api/canvas/fonts — the font families installed where the space is
 // served, which a text layer can name and its picture be drawn in.
 export interface CanvasFontsResponse {
-  families: string[];
+  families: CanvasFontFamily[];
 }
 
-export type CanvasTextSetting = Pick<
-  CanvasTextLayer,
-  "text" | "size" | "lineHeight" | "tracking" | "width" | "align" | "color" | "font" | "fontFamily" | "stroke"
->;
+export type CanvasTextSetting = TextWeight &
+  Pick<
+    CanvasTextLayer,
+    "text" | "size" | "lineHeight" | "tracking" | "width" | "align" | "color" | "font" | "fontFamily" | "stroke"
+  >;
 
 export interface CanvasTextOutlinesRequestBody {
   path: string;

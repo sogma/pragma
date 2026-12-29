@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { FloatType } from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { adjustmentMatrices, filterMatrix } from "../../src/protocol/canvasFile.ts";
+import { adjustmentMatrices, filterMatrix, type LayerStroke } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
 import type { PictureStack, StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
@@ -13,6 +13,7 @@ import { drawingTurns } from "../../src/server/drawingTurns.ts";
 import type { DeepExport } from "../../src/server/imageProcessor.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
+import { variableFont } from "../support/fonts.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const processor = createSharpImageProcessor();
@@ -1240,6 +1241,31 @@ describe("ratchet: image library", () => {
     const inside = await row("inside");
     expect(inside.findIndex((pixel) => pixel[3] > 0)).toBeGreaterThan(firstInk + 2);
     expect(inside.some(blue)).toBe(true);
+  });
+
+  it("strokes thickened text around its letters as drawn, wherever the stroke lies", async () => {
+    const font = { data: new Uint8Array(variableFont()) };
+    // The letter is a bar half its size wide, from 12 to 32, and 2 more on
+    // each side.
+    const type = { size: 40, weight: 500, thicken: 5, lineHeight: 1, color: "#ff0000", align: "left" } as const;
+    const row = async (stroke?: LayerStroke) => {
+      const title = { kind: "text", text: "I", fonts: [font], x: 10, y: 0, opacity: 1, ...type } as const;
+      const layers = [{ ...title, ...(stroke && { effects: { stroke } }) }];
+      const at = await pixelsOf((await processor.flatten({ width: 44, height: 40, layers })).data);
+      const letters = Array.from({ length: 44 }, (_, x) => {
+        const [red, , blue, alpha] = at(x, 20);
+        return !alpha ? "-" : blue > red ? "s" : "t";
+      });
+      return letters
+        .join("")
+        .replace(/(.)\1*/g, (run) => `${run[0]}${run.length} `)
+        .trim();
+    };
+    const stroke = { width: 4, color: "#0000ff" };
+    expect(await row()).toBe("-10 t24 -10");
+    expect(await row({ ...stroke, position: "outside" })).toBe("-6 s4 t24 s4 -6");
+    expect(await row({ ...stroke, position: "center" })).toBe("-8 s4 t20 s4 -8");
+    expect(await row({ ...stroke, position: "inside" })).toBe("-10 s4 t16 s4 -10");
   });
 
   it("filters what lies beneath an adjustment, its clear parts left clear", async () => {

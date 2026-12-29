@@ -110,7 +110,7 @@ const SNAPSHOT = ["snapshot", "mark"];
 const OBJECT = ["model", "view", "light", "groundShadow", ...SIZE, "rotation", ...SNAPSHOT];
 const SCALING = [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"];
 const FONT = ["font", "fontFamily"];
-const TYPE = ["text", ...FONT, "size", "lineHeight", "tracking", "width", "color", "align"];
+const TYPE = ["text", ...FONT, "weight", "thicken", "size", "lineHeight", "tracking", "width", "color", "align"];
 // Values that mean something only together, merged as one.
 const COUPLED: Record<string, readonly (readonly string[])[]> = {
   image: [PLACE, SCALING],

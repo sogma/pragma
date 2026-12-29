@@ -27,7 +27,8 @@ export const CANVAS_GUIDE =
   "layer none. Every layer takes `data-name`, `data-opacity` (0 to 1), `data-blend` and `data-visibility` " +
   "(`visible` or `hidden`). An image layer names its file in `data-src`, one that is there already; a text layer is " +
   '`data-kind="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
-  '`data-font-family`, and `data-width` to wrap; a shape is `data-kind="shape"` with `data-shape` (`rectangle`, ' +
+  "`data-font-family`, `data-weight` (as CSS counts one: `700` is bold), and `data-width` to wrap; a shape is " +
+  '`data-kind="shape"` with `data-shape` (`rectangle`, ' +
   "`ellipse`, `triangle`, `polygon`, `star`, `line` or `path`), `data-width`, `data-height` and `data-color`. These sit " +
   "at `data-x` and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A line has no rotation: " +
   "`data-direction` (`right`, `left`, `up`, `down`, or two as in `down-right`) says which way it runs through its box, " +

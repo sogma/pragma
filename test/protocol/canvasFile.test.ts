@@ -858,8 +858,8 @@ describe("a text layer", () => {
     expect(refused('<li data-kind="text" data-name="T">a <b>bold</b> word</li>')).toBe(
       'Layer "T" holds markup, which this version of Pragma can\'t draw.',
     );
-    expect(refused('<li data-kind="text" data-name="T" data-weight="700">a</li>')).toBe(
-      'Layer "T" uses data-weight, which this version of Pragma can\'t draw.',
+    expect(refused('<li data-kind="text" data-name="T" data-slant="10">a</li>')).toBe(
+      'Layer "T" uses data-slant, which this version of Pragma can\'t draw.',
     );
     expect(refused('<li data-kind="text" data-name="T" data-src="a.png">a</li>')).toContain("uses data-src");
     for (const [attribute, value] of [
@@ -988,6 +988,60 @@ describe("a text layer", () => {
       expect(read?.readOnly).toBeUndefined();
       expect(read?.layers[0]).toMatchObject({ tracking: Number(value) });
     }
+  });
+
+  it("writes its weight and what thickens it as data-weight, a font-weight and a line in ems", () => {
+    const canvas = made([{ ...TITLE, weight: 650, thicken: 1.5 }, BEACH]);
+    expect(canvas.layers).toEqual([
+      { ...TITLE, weight: 650, thicken: 1.5, key: 0 },
+      { ...BEACH, key: 1 },
+    ]);
+    expect(canvas.html).toContain('data-font-family="India Sans" data-weight="650 1.5" data-size="64"');
+    expect(canvas.html).toContain("'India Sans', sans-serif; font-weight: 650; font-size: 64px;");
+    expect(canvas.html).toContain("color: #c0392b; -webkit-text-stroke: 0.03em #c0392b; text-align: center;");
+    const edit = (change: Partial<CanvasTextLayer>) => {
+      const [title, beach] = canvas.layers;
+      return writeCanvas(canvas, { ...canvas, layers: [{ ...title, ...change } as CanvasLayer, beach] }, PATH);
+    };
+    expect(edit({})).toBe(canvas.html);
+    for (const [change, value, style] of [
+      [{ weight: 300 }, "300 1.5", "font-weight: 300; "],
+      [{ weight: undefined }, "400 1.5", "-webkit-text-stroke: 0.03em"],
+      [{ thicken: undefined }, "650", "font-weight: 650; "],
+      [{ thicken: 0.33 }, "650 0.33", "-webkit-text-stroke: 0.0066em #c0392b"],
+    ] as const) {
+      const changed = edit(change);
+      expect(lineDiff(canvas.html, changed)).toEqual([
+        [expect.stringContaining('data-weight="650 1.5"'), expect.stringContaining(`data-weight="${value}"`)],
+      ]);
+      expect(changed).toContain(style);
+      expect(parseCanvasFile(changed)?.layers[0]).toEqual({ ...canvas.layers[0], ...change });
+    }
+    const plain = edit({ weight: undefined, thicken: undefined });
+    expect(plain).toBe(made([TITLE, BEACH]).html);
+  });
+
+  it("keeps a weight written at its default, and one no edit touched, as written", () => {
+    for (const value of ["400", " 400  0", "700", "700 1.50"]) {
+      const canvas = parseCanvasFile(page(`<li data-kind="text" data-weight="${value}">a</li>`)) as ParsedCanvas;
+      expect(canvas.readOnly).toBeUndefined();
+      const [layer] = canvas.layers;
+      const moved = writeCanvas(canvas, { ...canvas, layers: [{ ...layer, x: 5 } as CanvasLayer] }, PATH);
+      expect(moved).toContain(`data-weight="${value}"`);
+      expect(moved).toContain('data-x="5"');
+    }
+    const { layers } = parseCanvasFile(page('<li data-kind="text" data-weight="400 0">a</li>')) as ParsedCanvas;
+    expect(layers[0]).not.toHaveProperty("weight");
+    expect(layers[0]).not.toHaveProperty("thicken");
+  });
+
+  it("opens read-only for a weight past its limits, or on another kind", () => {
+    const refused = (li: string) => parseCanvasFile(page(li))?.readOnly;
+    for (const value of ["", "bold", "0", "1001", "650.5", "400 11", "400 1 1"])
+      expect(refused(`<li data-kind="text" data-name="T" data-weight="${value}">a</li>`)).toBe(
+        `Layer "T" sets data-weight to "${value}", which this version of Pragma can't draw.`,
+      );
+    expect(refused('<li data-name="P" data-src="a.png" data-weight="700"></li>')).toContain("uses data-weight");
   });
 
   it("styles its box as wide as its longest line without a width", () => {
@@ -2336,6 +2390,18 @@ describe("a layer's effects", () => {
     expect(made([{ ...TEXT, stroke: { width: 3, color: "#ff0000", position: "outside" } }]).html).not.toContain(
       'data-role="filters"',
     );
+  });
+
+  it("strokes thickened text through a filter wherever the stroke lies, the text's own line thickening it", () => {
+    for (const position of ["outside", "center", "inside"] as const) {
+      const stroke = { width: 3, color: "#ff0000", position };
+      const html = made([{ ...TEXT, thicken: 2, stroke }]).html;
+      expect(html).toContain(
+        `-webkit-text-stroke: 0.04em ${TEXT.color}; text-align: left; filter: url('#stroke-${position}-3-ff0000');`,
+      );
+      expect(html).toContain(`<filter id="stroke-${position}-3-ff0000"`);
+      expect(html).not.toContain("paint-order");
+    }
   });
 
   it("draws nothing for an effect switched off, and keeps it", () => {

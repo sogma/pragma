@@ -5,6 +5,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import sharp from "sharp";
 import { type CanvasLayer, type CanvasTextLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { flatTags } from "../support/canvasLayout.ts";
+import { variableFont } from "../support/fonts.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -12,16 +13,18 @@ import { openFolder, treeRow } from "./tree.ts";
 // saved file from disk, and by the server, which lays out its own lines and
 // draws their outlines. Each test finds where the ink of each line lands,
 // which must agree: the same lines, on the same rows, spanning the same
-// width.
+// width, and as heavy.
 //
 // The test browser rounds each glyph's advance to a whole pixel on some
 // systems, so a line's ends may drift a pixel or two over its length, and a
 // line within that drift of its box's width may break elsewhere: no case
-// here sets one that close.
+// here sets one that close. How dark it draws a thin letter's edges differs too,
+// by up to a tenth of the ink, where a weight up is a quarter more or beyond.
 
 const SIZE = { width: 640, height: 400 };
 const DRIFT = 6;
 const ROWS = 2;
+const HEAVIER = 0.15;
 
 // The rail is on Canvas already, unless an earlier test's canvas was still on
 // screen as the tree was picked: a click then would close the sidebar.
@@ -45,6 +48,9 @@ interface Ink {
   right: number;
   // Each line's rows, top first: a run of rows with ink, parted by blank ones.
   lines: [number, number][];
+  // In whole pixels of it, a soft edge counted for its share, between the
+  // ends above: the side panels lie over the stage's edges at 100%.
+  amount: number;
 }
 
 // Ink is dark on the white paper each canvas is laid on.
@@ -52,14 +58,17 @@ async function inkOf(png: Buffer): Promise<Ink> {
   const { data, info } = await sharp(png).flatten({ background: "#ffffff" }).removeAlpha().raw().toBuffer({
     resolveWithObject: true,
   });
+  const light = (x: number, y: number): number => {
+    const at = (y * info.width + x) * info.channels;
+    return (data[at] + data[at + 1] + data[at + 2]) / (3 * 255);
+  };
   let left = info.width;
   let right = -1;
   const inked: boolean[] = [];
   for (let y = 0; y < info.height; y++) {
     inked[y] = false;
     for (let x = 0; x < info.width; x++) {
-      const at = (y * info.width + x) * info.channels;
-      if (data[at] + data[at + 1] + data[at + 2] > 3 * 128) continue;
+      if (light(x, y) > 128 / 255) continue;
       inked[y] = true;
       left = Math.min(left, x);
       right = Math.max(right, x);
@@ -72,7 +81,10 @@ async function inkOf(png: Buffer): Promise<Ink> {
     if (last && last[1] === y - 1) last[1] = y;
     else lines.push([y, y]);
   });
-  return { left, right, lines };
+  let amount = 0;
+  for (let y = lines[0]?.[0] ?? 0; y <= (lines.at(-1)?.[1] ?? -1); y++)
+    for (let x = left; x <= right; x++) amount += 1 - light(x, y);
+  return { left, right, lines, amount: Math.round(amount) };
 }
 
 function expectAlike(seen: Ink, wanted: Ink, where: string): void {
@@ -82,7 +94,8 @@ function expectAlike(seen: Ink, wanted: Ink, where: string): void {
       ([top, bottom], n) => Math.abs(top - wanted.lines[n][0]) > ROWS || Math.abs(bottom - wanted.lines[n][1]) > ROWS,
     ) ||
     Math.abs(seen.left - wanted.left) > DRIFT ||
-    Math.abs(seen.right - wanted.right) > DRIFT;
+    Math.abs(seen.right - wanted.right) > DRIFT ||
+    Math.abs(seen.amount - wanted.amount) > HEAVIER * wanted.amount;
   expect(off, `${where} set ${JSON.stringify(seen)}, the PNG ${JSON.stringify(wanted)}`).toBe(false);
 }
 
@@ -222,6 +235,25 @@ const CASES: Record<string, CanvasTextLayer> = {
     stroke: { width: 8, color: "#000000", position: "outside" },
     adjustments: [{ filter: "vignette", vignette: { amount: 100, size: 55, softness: 1 } }],
   }),
+  // Its letters are bars as wide as their weight.
+  varied: text({ text: "IIIIII", font: "fonts/Bar.ttf", size: 80, weight: 650 }),
+  bold: text({ text: "Pragma's default font", size: 40, weight: 700 }),
+  thickened: text({
+    text: "Summer sale on every bottle in the shop, all week long",
+    font: "fonts/DINish-Regular.woff2",
+    width: 560,
+    align: "center",
+    thicken: 2,
+  }),
+  // The stroke goes around what the thickening left of the letters.
+  "thickened and stroked": text({
+    text: "Sale",
+    font: "fonts/DINish-Regular.woff2",
+    size: 120,
+    color: "#333333",
+    thicken: 1.5,
+    stroke: { width: 6, color: "#000000", position: "outside" },
+  }),
   squeezed: text({
     text: "Tight point text\nright aligned",
     font: "fonts/DINish-Regular.woff2",
@@ -232,7 +264,7 @@ const CASES: Record<string, CanvasTextLayer> = {
 };
 
 // A browser opening the file has no default font of Pragma's to set text in.
-const DEFAULT_FONT_CASES = new Set(["fallback", "plain"]);
+const DEFAULT_FONT_CASES = new Set(["fallback", "plain", "bold"]);
 
 test("sets a text layer's lines alike in the editor, from disk and as its PNG", async ({ page, request }) => {
   test.setTimeout(90_000);
@@ -249,6 +281,7 @@ test("sets a text layer's lines alike in the editor, from disk and as its PNG", 
     `${folder}/fonts/CourierPrime-Regular.woff2`,
     await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"),
   );
+  await put(root, `${folder}/fonts/Bar.ttf`, variableFont());
   await put(
     root,
     `${folder}/paper.png`,
@@ -259,10 +292,16 @@ test("sets a text layer's lines alike in the editor, from disk and as its PNG", 
   await page.goto("/");
   for (const [name, layer] of Object.entries(CASES)) {
     const canvasPath = `${folder}/${name}.canvas.html`;
-    const layers: CanvasLayer[] = [layer, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }];
-    await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
-    const png = await asPng(request, canvasPath);
+    const drawn = async (title: CanvasTextLayer) => {
+      const layers: CanvasLayer[] = [title, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }];
+      await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+      return { layers, png: await asPng(request, canvasPath) };
+    };
+    const { weight, thicken, ...plain } = layer;
+    const lighter = weight || thicken ? (await drawn(plain)).png.amount : 0;
+    const { layers, png } = await drawn(layer);
     expect(png.lines.length, name).toBeGreaterThan(0);
+    expect(png.amount, name).toBeGreaterThan(lighter * (1 + HEAVIER));
     if (!DEFAULT_FONT_CASES.has(name))
       expectAlike(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), png, `${name} from disk`);
     expectAlike(await inEditor(page, canvasPath, layers.length), png, `${name} in the editor`);
@@ -398,6 +437,74 @@ test("adds text from the list of layers, typed on the canvas, which the PNG sets
     .toContain(">Half price\ntoday only</li>");
   await page.locator(".editor-tab.active .editor-tab-close").click();
   expectAlike(await inEditor(page, canvasPath, 2), await asPng(request, canvasPath), "the typed text in the editor");
+});
+
+test("tries each weight on the canvas as it is pointed at, and saves the one picked and where the slider is let go", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  const canvasPath = `${folder}/weights.canvas.html`;
+  await put(
+    root,
+    `${folder}/paper.png`,
+    await sharp({ create: { ...SIZE, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer(),
+  );
+  const paper: CanvasLayer = { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 };
+  const layers: CanvasLayer[] = [text({ text: "Half price", size: 90 }), paper];
+  await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+  const onDisk = async () => flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
+  const original = await onDisk();
+  await page.goto("/");
+  const regular = await inEditor(page, canvasPath, layers.length);
+  const weights = page.locator(".canvas-text-font").getByRole("button", { name: /^Weight: / });
+  const menu = page.locator(".context-menu");
+  // Heavier by more than two drawings of one weight ever differ.
+  const heavierThan = async (than: Ink) => (await stageInk(page)).amount > than.amount * (1 + HEAVIER);
+
+  await expect(weights).toHaveText("Regular");
+  await weights.click();
+  await menu.getByRole("menuitemradio", { name: "Black" }).hover();
+  await expect.poll(() => heavierThan(regular)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect.poll(async () => (await stageInk(page)).amount).toBe(regular.amount);
+  expect(await onDisk()).toBe(original);
+
+  await weights.click();
+  await menu.getByRole("menuitemradio", { name: "Bold", exact: true }).click();
+  await expect.poll(onDisk).toContain('data-weight="700"');
+  await expect(weights).toHaveText("Bold");
+  const bold = await stageInk(page);
+  expectAlike(bold, await asPng(request, canvasPath), "bold in the editor");
+
+  await weights.click();
+  const slider = menu.getByRole("slider", { name: "Thicken" });
+  const track = await slider.boundingBox();
+  if (!track) throw new Error("no slider");
+  const [start, middle] = [track.x + 4, track.y + track.height / 2];
+  await page.mouse.move(start, middle);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 4, middle, { steps: 6 });
+  await expect(slider).toHaveAttribute("aria-valuetext", "3%");
+  await expect.poll(() => heavierThan(bold)).toBe(true);
+  expect(await onDisk()).toContain('data-weight="700"');
+  await page.mouse.up();
+  await expect.poll(onDisk).toContain('data-weight="700 3"');
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(weights).toHaveText("Bold +3%");
+  expectAlike(await stageInk(page), await asPng(request, canvasPath), "thickened in the editor");
+
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(onDisk).toContain('data-weight="700"');
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(onDisk).toBe(original);
 });
 
 test("saves text typed on an infinite canvas as it goes, the canvas growing with it", async ({ page, request }) => {

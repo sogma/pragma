@@ -142,6 +142,7 @@ describe("a host preparing a canvas", () => {
     const title: CanvasLayer = {
       ...{ kind: "text", id: "title", name: "Title", opacity: 1, text: "Dawn", x: 10, y: 20, align: "left" },
       ...{ size: 48, lineHeight: 1.2, color: "#000000", rotation: 30, extrusion: EXTRUSION },
+      ...{ weight: 700, thicken: 1.5 },
     };
     const photograph = { ...image, replacementFit: "fit" as const, extrusion: EXTRUSION };
     const source = canvas(title, photograph);
@@ -186,7 +187,7 @@ describe("a host preparing a canvas", () => {
     const flatRun = prepareCanvas(flat, path, [{ id: "title", name: "Title", ...words }]);
     expect(canvasSources(flatRun).images.map(({ layer }) => pictureSrc(layer))).toEqual(["old.png"]);
     expect((await compileCanvas(flatRun, host)).layers).toMatchObject([
-      { kind: "text", text: "Dusk", x: 10, y: 20 },
+      { kind: "text", text: "Dusk", x: 10, y: 20, weight: 700, thicken: 1.5 },
       { x: 10, y: 20, frame: { fit: "fit" } },
     ]);
   });

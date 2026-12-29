@@ -351,8 +351,9 @@ function tooLarge(layer: CanvasLayer, { width, height }: SvgSize): UndrawableCan
 }
 
 export function textSetting(layer: CanvasTextSetting, fonts: StackText["fonts"]): StackTextSetting {
-  const { text, size, lineHeight, tracking, color, align, width } = layer;
-  return { text, fonts, size, lineHeight, tracking, color, align, width, effects: drawnEffects(layer) };
+  const { text, weight, thicken, size, lineHeight, tracking, color, align, width } = layer;
+  const set = { text, fonts, weight, thicken, size, lineHeight, tracking, color, align, width };
+  return { ...set, effects: drawnEffects(layer) };
 }
 
 function drawnEffects(layer: LayerEffects): Effects | undefined {

@@ -681,6 +681,26 @@ test("makes a text's letters solid where they lay flat, mirrored from behind, an
   expect(await readdir(canvas.at(""))).toEqual(["letters.woff2", "poster.canvas.html"]);
 });
 
+test("makes thickened letters solid as heavy as they lay flat", async ({ page, request }) => {
+  const heavy = text("S", { width: SIDE, size: 220, y: -20, weight: 700, thicken: 3 });
+  const canvas = await open(page, request, [heavy, WHITE], { "letters.woff2": await readFile(LETTERS) });
+  const stage = async () => inkOf(await canvas.box.screenshot());
+  await expect(canvas.box.locator(':scope > li[data-name="S"] img')).toBeVisible();
+  const flat = await stage();
+  const plain = `${path.dirname(canvas.canvasPath)}/plain.canvas.html`;
+  const layers = [{ ...heavy, thicken: undefined }, WHITE];
+  await writeFile(canvas.at("plain.canvas.html"), newCanvasHtml({ width: SIDE, height: SIDE, layers }, plain));
+  expect(apart(flat, await inkOf(await exported(request, plain)))).toBeGreaterThan(0.2);
+
+  await canvas.extrude("S");
+  await canvas.enter("Depth", "4");
+  await canvas.look("Front");
+  await expect.poll(async () => (await canvas.solids()).S?.extrusion.view.turn).toBe(0);
+  await expect(canvas.live).toHaveCount(0);
+  await expect.poll(async () => apart(flat, await stage())).toBeLessThan(0.1);
+  expect(apart(flat, await inkOf(await exported(request, canvas.canvasPath)))).toBeLessThan(0.1);
+});
+
 test("makes an image a box whose sides carry on its edge, or a plate cut to what it shows", async ({
   page,
   request,

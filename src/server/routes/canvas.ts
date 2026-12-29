@@ -21,6 +21,7 @@ import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { canvasExportProblem, canvasExportQuery, readCanvasExport } from "../../protocol/canvasExports.ts";
 import { EFFECT_LIMITS, mergeRange, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
+import { WEIGHT_LIMITS } from "../../protocol/textWeight.ts";
 import { EXR_MEDIA_TYPE, isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, MAX_PAINTED_BYTES, stageCanvasImage, stagePaintedImage } from "../canvasAssets.ts";
 import { CanvasFillError, fillCanvas } from "../canvasFill.ts";
@@ -65,6 +66,8 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
     color,
     font: z.string().trim().min(1).max(4096).optional(),
     fontFamily: z.string().trim().min(1).max(512).optional(),
+    weight: z.number().int().min(WEIGHT_LIMITS.weight.min).max(WEIGHT_LIMITS.weight.max).optional(),
+    thicken: z.number().min(WEIGHT_LIMITS.thicken.min).max(WEIGHT_LIMITS.thicken.max).optional(),
     stroke: z
       .object({
         width: z.number().int().positive().max(EFFECT_LIMITS.strokeWidth),

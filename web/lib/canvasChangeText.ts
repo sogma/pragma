@@ -23,6 +23,7 @@ import {
 import { parsePath } from "../../src/protocol/canvasPath.ts";
 import type { CornerRadii } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
+import { REGULAR_WEIGHT } from "../../src/protocol/textWeight.ts";
 import type { MetadataEntry } from "../../src/protocol/types.ts";
 import { blendName } from "../core/canvasLayerTree.ts";
 import { shortValue } from "../editProposal.ts";
@@ -39,6 +40,7 @@ import {
   SLIDERS,
 } from "./canvasLayerFields.ts";
 import { arrowheadsOf, endsOf, isLine, type LineLayer } from "./canvasLine.ts";
+import { thickenWords } from "./canvasWeight.ts";
 import { lookLabel } from "./videoLut.ts";
 
 /** A value that differs: `from` is left out where only `to` says it, as in
@@ -56,6 +58,8 @@ export interface LayerFacts {
   /** The size its image has of its own, once known. */
   ownSize(layer: CanvasImageLayer): { width: number; height: number } | undefined;
   fontName(layer: CanvasTextLayer): string;
+  /** What its font calls the weight the layer is drawn in. */
+  weightName(layer: CanvasTextLayer): string;
   isIsolated(group: CanvasGroup): boolean;
 }
 
@@ -377,6 +381,15 @@ const blendOf = (layer: CanvasLayer, facts: LayerFacts): string =>
   layer.kind === "group" && !facts.isIsolated(layer) ? "Pass through" : blendName(layer.blend);
 const fontOf = (layer: CanvasLayer, facts: LayerFacts): string => (layer.kind === "text" ? facts.fontName(layer) : "");
 
+// By number where a font draws both in one weight, or two fonts go by one name.
+function sayWeight(was: CanvasLayer, now: CanvasLayer, facts: LayerFacts): SaidChange[] {
+  if (was.kind !== "text" || now.kind !== "text") return [];
+  const said = between("Weight", facts.weightName(was), facts.weightName(now));
+  const { weight: from = REGULAR_WEIGHT } = was;
+  const { weight: to = REGULAR_WEIGHT } = now;
+  return said.length ? said : between("Weight", String(from), String(to));
+}
+
 const NAME = field("Name", ["name"], ({ name }) => shortValue(name));
 
 // What only some kinds set, in the order a change lists them.
@@ -392,6 +405,8 @@ const OWN: readonly Field[] = [
     keys: ["font", "fontFamily"],
     say: (was, now, facts) => between("Font", fontOf(was, facts), fontOf(now, facts)),
   },
+  { label: "Weight", keys: ["weight"], say: sayWeight },
+  field("Thicken", ["thicken"], ({ thicken }) => thickenWords(thicken as number | undefined)),
   field("Size", ["size"], ({ size }) => number(Number(size))),
   field("Line height", ["lineHeight"], ({ lineHeight }) => number(Number(lineHeight))),
   field("Tracking", ["tracking"], ({ tracking }) => number(Number(tracking ?? 0))),

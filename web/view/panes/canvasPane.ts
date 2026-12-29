@@ -99,6 +99,13 @@ import { newLook, SOLID_COLOR } from "../../../src/protocol/newLook.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
 import {
+  DEFAULT_FONT_WEIGHTS,
+  type FontWeights,
+  REGULAR_WEIGHT,
+  type TextWeight,
+  weightName,
+} from "../../../src/protocol/textWeight.ts";
+import {
   fontMediaTypeForPath,
   imageMediaTypeForPath,
   isLutFile,
@@ -268,6 +275,7 @@ import {
   type ToolShape,
 } from "../../lib/canvasTools.ts";
 import { type CanvasWandDeps, createCanvasWand, WAND_NEEDS_LAYER } from "../../lib/canvasWand.ts";
+import { showWeight, weightMenu } from "../../lib/canvasWeight.ts";
 import { readableTextColor } from "../../lib/color.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
@@ -333,6 +341,7 @@ import {
   type PickerChoice,
   type PickerMenus,
   setPickerName,
+  togglePickerMenu,
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
@@ -455,6 +464,7 @@ type LayerChange = Partial<
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
+  TextWeight &
   Partial<Pick<CanvasShapeLayer, ShapeSetting | "gradient">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
@@ -604,8 +614,8 @@ const settingNames = (...names: (keyof LayerChange)[]): ReadonlySet<string> => n
 const REDRAWS: Record<SnapshotLayer["kind"] & string, ReadonlySet<string>> = {
   object: settingNames("model", "view", "light", "groundShadow", "width", "height", "rotation"),
   text: settingNames(
-    ...(["text", "font", "fontFamily", "size", "lineHeight", "tracking", "width", "color", "align"] as const),
-    "rotation",
+    ...(["text", "font", "fontFamily", "weight", "thicken", "size", "lineHeight", "tracking"] as const),
+    ...(["width", "color", "align", "rotation"] as const),
   ),
   image: settingNames(
     ...(["src", "width", "height", "replacementFit", "scaleX", "scaleY", "scaleCanvas"] as const),
@@ -1230,7 +1240,8 @@ export function createCanvasPane(
   // The installed families the server lists, asked for once a text layer
   // names one or the Font menu opens.
   let families: Promise<string[]> | undefined;
-  let installed: Set<string> | undefined;
+  // The weights of each, by its name in lower case.
+  let installed: ReadonlyMap<string, FontWeights> | undefined;
   let selected: LayerPath | undefined;
   // A multi-selection leaves no single target for settings, handles or Delete.
   let multiple: LayerSelection | undefined;
@@ -1925,16 +1936,17 @@ export function createCanvasPane(
   function listFamilies(): Promise<string[]> {
     families ??= deps.fetchFonts().then(
       (found) => {
-        installed = new Set(found.families.map((family) => family.toLowerCase()));
+        installed = new Map(found.families.map(({ name, weights }) => [name.toLowerCase(), weights]));
         drawStage();
         drawList();
-        // Only a family's warning changes, and a redraw would take the
-        // settings, the Font button just pressed among them, from under the
-        // pointer and the keys.
+        // Only a family's warning and its weight's name change, and a redraw
+        // would take the settings, the Font button just pressed among them,
+        // from under the pointer and the keys.
         const layer = selectedLayer();
         const typing = settings.contains(document.activeElement);
         if (layer?.kind === "text" && layer.fontFamily && !isInstalled(layer.fontFamily) && !typing) drawSettings();
-        return found.families;
+        else layerPanel?.show();
+        return found.families.map(({ name }) => name);
       },
       () => {
         families = undefined;
@@ -1948,6 +1960,14 @@ export function createCanvasPane(
   // until the server's list is in.
   function isInstalled(family: string): boolean {
     return installed?.has(family.toLowerCase()) ?? true;
+  }
+
+  // The weights of the font the text is drawn in, which is the default one
+  // while its own is missing.
+  function weightsFor(layer: CanvasTextLayer): FontWeights {
+    const own =
+      layer.font === undefined ? installed?.get(layer.fontFamily?.toLowerCase() ?? "") : fontOf(layer)?.weights;
+    return own ?? DEFAULT_FONT_WEIGHTS;
   }
 
   // Browser text takes the caret and fills in while the outlines load.
@@ -6955,6 +6975,7 @@ export function createCanvasPane(
       if (layer.rotation) letters.style.transform = `rotate(${layer.rotation}deg)`;
       canvas.append(letters);
       canvas.style.fontFamily = stageFamily(layer);
+      canvas.style.fontWeight = String(layer.weight ?? REGULAR_WEIGHT);
       thumb.append(canvas);
       return thumb;
     }
@@ -8004,6 +8025,29 @@ export function createCanvasPane(
           className: "font-menu",
         });
       });
+    });
+    return button;
+  }
+
+  function weightPicker(
+    at: LayerPath,
+    current: () => CanvasTextLayer | undefined,
+    preview: (change: LayerChange) => void,
+  ): HTMLButtonElement {
+    const button = createPickerButton("form-input settings-select");
+    button.dataset.tooltip = "Weight";
+    button.addEventListener("click", () => {
+      const layer = current();
+      if (!layer) return;
+      const menu = weightMenu({
+        layer,
+        font: weightsFor(layer),
+        family: stageFamily(layer),
+        preview,
+        cancel: () => drawStage(),
+        change: (change) => changeLayer(at, change),
+      });
+      togglePickerMenu(deps.contextMenu, button, menu);
     });
     return button;
   }
@@ -9140,6 +9184,7 @@ export function createCanvasPane(
     });
 
     const fontButton = fontPicker(at, current);
+    const weightButton = weightPicker(at, current, preview);
     const color = createCanvasSwatch({
       label: "Text color",
       fallback: defaults.color,
@@ -9150,7 +9195,7 @@ export function createCanvasPane(
     const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
     align.setCompact(true);
     const font = el("div", "canvas-text-row canvas-text-font");
-    font.append(fontButton, color.element, align.element);
+    font.append(fontButton, weightButton, color.element, align.element);
     const warning = el("div", "canvas-text-warning");
 
     const presets = (values: readonly number[], align?: "end") => ({ values, menus: deps.contextMenu, align });
@@ -9213,6 +9258,8 @@ export function createCanvasPane(
         setPickerName(fontButton, name);
         fontButton.setAttribute("aria-label", `Font: ${name}`);
         fontButton.disabled = disabled;
+        showWeight(weightButton, weightsFor(layer), layer);
+        weightButton.disabled = disabled;
         color.show(layer.color, !disabled);
         rotation.show(layer);
         warning.replaceChildren(...fontWarning(at, layer));
@@ -10326,7 +10373,12 @@ export function createCanvasPane(
         return aside?.parsed ?? parsed;
       },
       read: (text) => shownCanvas(format?.parseCanvasFile(text)),
-      facts: { ownSize, fontName, isIsolated: (each) => format?.isIsolated(each) ?? false },
+      facts: {
+        ownSize,
+        fontName,
+        weightName: (layer) => weightName(weightsFor(layer), layer.weight),
+        isIsolated: (each) => format?.isIsolated(each) ?? false,
+      },
       stand,
       land({ canvas, nowOf }, source) {
         const was = parsed as ParsedCanvas;

@@ -37,6 +37,7 @@ import { resolveHeldPath } from "../../src/server/rootedFiles.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
 import { EXTRUSION } from "../support/extrusion.ts";
+import { variableFont } from "../support/fonts.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const solid = (background: string, width = 4, height = 4) =>
@@ -88,6 +89,34 @@ describe("a canvas's picture version", () => {
     const file = await canvasAt("poster.canvas.html", [layer("gone.png")]);
     const rounded = createHash("sha256").update(readFileSync(file)).update("\0-").digest("hex").slice(0, 32);
     expect((await findCanvas(root, "poster.canvas.html", file))?.version).not.toBe(rounded);
+  });
+
+  // A version that doesn't know a text's weight leaves the text out, and keeps
+  // that picture under the version it works out.
+  it("isn't the one of a picture without a text set at a weight, and stays as it was for one that sets none", async () => {
+    const versions = async (fields: Partial<CanvasTextLayer>) => {
+      const type = { size: 4, lineHeight: 1, color: "#000000", align: "left" } as const;
+      const title: CanvasTextLayer = {
+        kind: "text",
+        name: "T",
+        text: "Hi",
+        x: 0,
+        y: 0,
+        opacity: 1,
+        ...type,
+        ...fields,
+      };
+      const file = await canvasAt("poster.canvas.html", [title]);
+      const unaware = createHash("sha256").update(readFileSync(file)).update("\0floats:1").update("\0-");
+      const found = await findCanvas(root, "poster.canvas.html", file);
+      return [found?.version, unaware.digest("hex").slice(0, 32)];
+    };
+    for (const fields of [{ weight: 700 }, { thicken: 1 }]) {
+      const [version, unaware] = await versions(fields);
+      expect(version).not.toBe(unaware);
+    }
+    const [version, unaware] = await versions({});
+    expect(version).toBe(unaware);
   });
 
   it("draws a rotated layer turned about its center", async () => {
@@ -1124,7 +1153,7 @@ describe("a canvas's text", () => {
   it("sets its text in an installed family, else in Pragma's default font", async () => {
     const courier = await put("installed/Courier.woff2", COURIER);
     installSystemFonts({
-      families: async () => ["Courier"],
+      families: async () => [],
       find: async (family) => (family === "Courier" ? { path: courier, version: "1" } : undefined),
     });
     await put("fonts/Courier.woff2", COURIER);
@@ -1137,6 +1166,31 @@ describe("a canvas's text", () => {
     const fallback = (await draw("c.canvas.html", [text({ fontFamily: "Nope", font: "fonts/gone.woff2" })])).picture;
     expect(fallback.equals((await draw("d.canvas.html", [text({ font: "fonts/DINish.woff2" })])).picture)).toBe(true);
     expect(fallback.equals((await draw("e.canvas.html", [text()])).picture)).toBe(true);
+  });
+
+  it("sets its text at its weight, in the installed family's face for it, Pragma's own or a variable font", async () => {
+    const bold = readFileSync("web/public/fonts/dinish/DINish-Bold.woff2");
+    const installed = await put("installed/Bold.woff2", bold);
+    const find = vi.fn(async (_family: string, weight?: number) =>
+      weight === 700 ? { path: installed, version: "1" } : undefined,
+    );
+    installSystemFonts({ families: async () => [], find });
+    await put("fonts/Bold.woff2", bold);
+    const linked = (await draw("a.canvas.html", [text({ font: "fonts/Bold.woff2" })])).picture;
+    for (const fields of [{}, { fontFamily: "Golf Sans" }, { font: "fonts/gone.ttf" }])
+      expect((await draw("b.canvas.html", [text({ ...fields, weight: 700 })])).picture.equals(linked)).toBe(true);
+    expect(find.mock.calls).toContainEqual(["Golf Sans", 700]);
+
+    // Its one letter is as wide as its weight, in thousandths of the size.
+    await put("fonts/Bar.ttf", variableFont());
+    const across = async (fields: Partial<CanvasTextLayer>) => {
+      const { pixels } = await draw("c.canvas.html", [text({ text: "I", font: "fonts/Bar.ttf", ...fields })]);
+      const row = pixels.subarray(30 * SIZE.width * 4, 31 * SIZE.width * 4);
+      return row.filter((value, at) => at % 4 === 3 && value === 255).length;
+    };
+    expect([await across({}), await across({ weight: 750 }), await across({ weight: 200, thicken: 5 })]).toEqual([
+      ...[16, 30, 12],
+    ]);
   });
 
   it("leaves a hidden text layer out, its font file never read", async () => {

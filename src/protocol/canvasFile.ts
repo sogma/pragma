@@ -98,6 +98,7 @@ import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPat
 import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
+import { linesLetters, parseWeight, type TextWeight, weightValue } from "./textWeight.ts";
 import { imageMediaTypeForPath, isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
 import { formatVignette, parseVignette, type Vignette, type VignetteFrame, vignetteSteps } from "./vignette.ts";
 
@@ -286,7 +287,7 @@ export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
 /** Text set in a font, its box's top left corner at `x`, `y`: `width` wide
  * with lines breaking to fit, or without one as wide as its longest line. */
-export interface CanvasTextLayer extends LayerFields, LayerEffects, LayerAdjustments {
+export interface CanvasTextLayer extends LayerFields, LayerEffects, LayerAdjustments, TextWeight {
   kind: "text";
   text: string;
   x: number;
@@ -614,6 +615,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-blend",
   "data-font",
   "data-font-family",
+  "data-weight",
   "data-size",
   "data-line-height",
   "data-tracking",
@@ -1233,6 +1235,9 @@ function readText(
   if ("problem" in depth) return refuse(depth.problem);
   const font = value(tag, "data-font")?.trim();
   const fontFamily = value(tag, "data-font-family")?.trim();
+  const heavy = value(tag, "data-weight");
+  const weight = heavy === undefined ? {} : parseWeight(heavy);
+  if (!weight) return refuse(`${label} sets data-weight to "${heavy}", which this version of Pragma can't draw.`);
   const blend = fields["data-blend"];
   const tracking = Number(fields["data-tracking"]);
   return {
@@ -1251,6 +1256,7 @@ function readText(
     ...(value(tag, "data-width") === undefined ? {} : { width: Number(fields["data-width"]) }),
     ...(font ? { font } : {}),
     ...(fontFamily ? { fontFamily } : {}),
+    ...weight,
     size: Number(fields["data-size"]),
     lineHeight: Number(fields["data-line-height"]),
     ...(tracking ? { tracking } : {}),
@@ -2341,10 +2347,12 @@ export function textStyle(
     `top: ${layer.y}px`,
     `width: ${layer.width === undefined ? "max-content" : `${layer.width}px`}`,
     `font-family: ${family}`,
+    ...(layer.weight ? [`font-weight: ${layer.weight}`] : []),
     `font-size: ${formatNumber(layer.size)}px`,
     `line-height: ${formatNumber(layer.lineHeight)}`,
     ...(layer.tracking ? [`letter-spacing: ${formatNumber(layer.tracking / 1000)}em`] : []),
     `color: ${layer.color}`,
+    ...(layer.thicken ? [`-webkit-text-stroke: ${Number((layer.thicken / 50).toFixed(5))}em ${layer.color}`] : []),
     `text-align: ${layer.align}`,
     ...(layer.rotation ? [`transform: rotate(${layer.rotation}deg)`] : []),
     ...effectStyle(layer, { outlined: "text" }),
@@ -2366,14 +2374,14 @@ function pixelFilters(layer: LayerEffects & LayerAdjustments, frame?: VignetteFr
 // block, then its shadow. While it has a mask, the first two draw inside it.
 //
 // A text layer's stroke outside or centered on its edge is the text's own,
-// and a shape's is in its `<svg>`: each follows the outline and takes the
-// adjustments and the blur too.
+// unless it is thickened, and a shape's is in its `<svg>`: each follows the
+// outline and takes the adjustments and the blur too.
 //
 // `backdrop` asks for the filter that bounds an adjustment's backdrop,
 // which any filter already does. `frame` is the canvas, for a group, or a
 // shape's box, which its stroke may draw past.
 function effectStyle(
-  layer: LayerEffects & LayerAdjustments & Pick<LayerFields, "mask">,
+  layer: LayerEffects & LayerAdjustments & TextWeight & Pick<LayerFields, "mask">,
   {
     outlined,
     backdrop = false,
@@ -2384,7 +2392,7 @@ function effectStyle(
   const parts: string[] = [];
   const filters: string[] = shownMask(layer) ? [] : pixelFilters(layer, frame);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
-  if (stroke && outlined === "text" && stroke.position !== "inside") {
+  if (stroke && outlined === "text" && linesLetters(stroke, layer)) {
     const outside = stroke.position === "outside";
     parts.push(`-webkit-text-stroke: ${outside ? stroke.width * 2 : stroke.width}px ${stroke.color}`);
     if (outside) parts.push("paint-order: stroke fill");
@@ -2413,12 +2421,12 @@ export function rgbOf(color: string): [number, number, number] {
 }
 
 // Whether the stroke draws through a filter in the filters block: every
-// stroke but a shape's and the outside or centered one of a text layer that
-// draws its words.
+// stroke but a shape's and one along the letters of a text layer that draws
+// its words.
 function filtersStroke(layer: CanvasLayer): LayerStroke | undefined {
   if (!takesEffects(layer) || layer.kind === "shape" || !layer.stroke || layer.stroke.hidden) return undefined;
   const outlined = layer.kind === "text" && !shownExtrusion(layer);
-  return outlined && layer.stroke.position !== "inside" ? undefined : layer.stroke;
+  return outlined && linesLetters(layer.stroke, layer) ? undefined : layer.stroke;
 }
 
 // Named by what it draws, as an adjustment's filter is.
@@ -3454,6 +3462,7 @@ function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string,
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
     ["data-font", layer.font, layer.font !== was?.font],
     ["data-font-family", layer.fontFamily, layer.fontFamily !== was?.fontFamily],
+    ["data-weight", weightValue(layer), weightValue(layer) !== (was && weightValue(was))],
     ["data-size", formatNumber(layer.size), layer.size !== was?.size],
     [
       "data-line-height",
@@ -3805,8 +3814,8 @@ export function asImage(layer: CanvasPictureLayer, canvas: Size, native?: Size):
     return { ...shared, src: snapshot };
   }
   if (layer.kind === "text") {
-    const { kind: _k, text: _t, font: _f, fontFamily: _n, size: _s, lineHeight: _h, ...placed } = layer;
-    const { tracking: _g, color: _c, align: _a, extrusion, ...shared } = placed;
+    const { kind: _k, text: _t, font: _f, fontFamily: _n, weight: _w, thicken: _b, ...sized } = layer;
+    const { size: _s, lineHeight: _h, tracking: _g, color: _c, align: _a, extrusion, ...shared } = sized;
     return { ...shared, ...snapshotPlace(layer, extrusion) };
   }
   const extrusion = shownExtrusion(layer);

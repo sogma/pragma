@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
-import { createMenus } from "../../../web/services/menus.ts";
+import { createMenus, type MenuSlider } from "../../../web/services/menus.ts";
 import { menuHints } from "../../../web/services/settings.ts";
 import { createContextMenu } from "../../../web/view/contextMenu.ts";
 import { asStyled } from "../support/styled.ts";
@@ -1164,7 +1164,7 @@ describe("contextMenu", () => {
       { value: "high", label: "High" },
     ];
 
-    function openWithSlider(value: string) {
+    function openWithSlider(value: string, preview?: MenuSlider["preview"]) {
       const { contextMenu } = setup();
       const changes: string[] = [];
       const row = (label: string) => ({ label, run() {} });
@@ -1172,7 +1172,7 @@ describe("contextMenu", () => {
         at: { x: 0, y: 0 },
         items: [row("A"), row("B")],
         search: { placeholder: "", filter: (query) => (query === "none" ? [] : [row("A")]) },
-        slider: { label: "Effort", stops, value, change: (picked) => void changes.push(picked) },
+        slider: { label: "Effort", stops, value, change: (picked) => void changes.push(picked), preview },
       });
       const element = menu() as HTMLElement;
       const search = element.querySelector<HTMLInputElement>(".context-menu-search") as HTMLInputElement;
@@ -1204,6 +1204,32 @@ describe("contextMenu", () => {
       expect(current()).toBe("(High)");
       expect(slider.getAttribute("aria-valuetext")).toBe("High");
       expect(menu()).not.toBeNull();
+    });
+
+    // Closing the menu takes a knob still held from under the pointer, and a
+    // browser then reports the stop it was on as picked.
+    it("shows the stops passed where it is asked to, and applies only the one it is let go on", () => {
+      const shown: string[] = [];
+      const preview = { show: (value: string) => void shown.push(value), end: () => void shown.push("end") };
+      const move = (slider: HTMLInputElement, value: string) => {
+        slider.value = value;
+        slider.dispatchEvent(new Event("input"));
+      };
+      const { slider, current, changes, key } = openWithSlider("", preview);
+      move(slider, "1");
+      move(slider, "2");
+      expect([shown, changes, current()]).toEqual([["low", "high"], [], "(High)"]);
+      slider.dispatchEvent(new Event("change"));
+      expect(changes).toEqual(["high"]);
+      key(slider, "Escape");
+      expect([shown, changes]).toEqual([["low", "high"], ["high"]]);
+
+      shown.length = 0;
+      const held = openWithSlider("low", preview);
+      move(held.slider, "2");
+      held.key(held.slider, "Escape");
+      held.slider.dispatchEvent(new Event("change"));
+      expect([shown, held.changes]).toEqual([["high", "end"], []]);
     });
 
     it("is one more stop for ↑/↓ past either end of the rows, and Enter or Escape there closes the menu", () => {

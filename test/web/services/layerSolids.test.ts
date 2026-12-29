@@ -34,13 +34,14 @@ function setup() {
 describe("a text", () => {
   it("is made of the outlines its flat layer is drawn with, its stroke left out", async () => {
     const { solids, fetchOutlines } = setup();
-    const { shape, flat } = await solids.text("a.canvas.html", { ...TITLE, font: "Anton.ttf" }, FONT).read();
+    const heavy = { ...TITLE, font: "Anton.ttf", weight: 700, thicken: 1.5 };
+    const { shape, flat } = await solids.text("a.canvas.html", heavy, FONT).read();
     expect(fetchOutlines).toHaveBeenCalledWith(
       {
         path: "a.canvas.html",
         layer: {
           ...{ text: "I", font: "Anton.ttf", size: 190, lineHeight: 1.2, align: "left", color: "#000000" },
-          ...{ fontFamily: undefined, tracking: undefined, width: undefined },
+          ...{ fontFamily: undefined, weight: 700, thicken: 1.5, tracking: undefined, width: undefined },
         },
       },
       expect.any(AbortSignal),
@@ -63,7 +64,8 @@ describe("a text", () => {
       solids.text("a.canvas.html", { ...TITLE, ...over }, { ...FONT, version });
     const { key, like } = source();
     expect(source({ color: "#ff0000", x: 40, opacity: 0.5 })).toMatchObject({ key, like });
-    for (const other of [source({ text: "J" }), source({}, "2"), source({ tracking: 20 }), source({ align: "right" })])
+    const set = [{ text: "J" }, { weight: 700 }, { thicken: 1 }, { tracking: 20 }, { align: "right" as const }];
+    for (const other of [source({}, "2"), ...set.map((each) => source(each))])
       expect([other.key === key, other.like === like]).toEqual([false, false]);
     // Another size is drawn from this one meanwhile.
     expect(source({ size: 95 })).toMatchObject({ like, flat: { letters: 95 } });

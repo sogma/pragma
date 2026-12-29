@@ -50,8 +50,8 @@
 }
 
 /* A text layer's fields share rows, each labeled inside its box: the font,
-   align and color, then size, line height and tracking over X, Y and width.
-   Every field stands as tall as a picker. */
+   then its weight, color and align, then size, line height and tracking over
+   X, Y and width. Every field stands as tall as a picker. */
 .canvas-text-row {
   display: grid;
   gap: 8px 6px;
@@ -59,6 +59,14 @@
 
 .canvas-text-font {
   grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.canvas-font-picker {
+  grid-column: 1 / -1;
+}
+
+.canvas-weight-thicken {
+  color: var(--text-muted);
 }
 
 /* Each of the first row's boxes holds a chevron, so at the panel's default

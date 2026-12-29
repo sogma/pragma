@@ -497,7 +497,8 @@ describe("a text or an image given depth", () => {
     void edits.land(change(0, { x: 50, y: 20, opacity: 0.5, name: "Sign" }));
     expect(solids()[0]).toMatchObject({ x: 50, name: "Sign" });
     expect(drawings.pictureSolid).not.toHaveBeenCalled();
-    const said = [{ text: "PIER" }, { size: 120 }, { color: "#ff0000" }, { rotation: 12 }, { tracking: 40 }];
+    const type = [{ size: 120 }, { weight: 700 }, { thicken: 1.5 }, { color: "#ff0000" }, { tracking: 40 }];
+    const said = [{ text: "PIER" }, ...type, { rotation: 12 }];
     for (const each of said) expect(await edits.land(change(0, each))).toBe(true);
     expect(drawings.pictureSolid).toHaveBeenCalledTimes(said.length);
   });
@@ -650,9 +651,13 @@ describe("a text or an image given depth", () => {
       const grown = { box: { left: -70, top: -40, width: 1340, height: 560 }, sized: true };
       expect(live(edits, { ...title, size: 200 } as ExtrudedLayer)).toEqual(grown);
       expect(live(edits, { ...picture, width: 1200, height: 800 } as ExtrudedLayer)).toEqual(grown);
-      // Other words, or lines that break elsewhere, have a size of their own.
-      const said = { ...title, text: "HARBORS" } as ExtrudedLayer;
-      expect(live(edits, said)).toEqual({ box: title.extrusion.box, sized: false });
+      // Other words or letters, or lines that break elsewhere, have a size of
+      // their own.
+      for (const other of [{ text: "HARBORS" }, { weight: 700 }, { thicken: 1 }])
+        expect(live(edits, { ...title, ...other } as ExtrudedLayer)).toEqual({
+          box: title.extrusion.box,
+          sized: false,
+        });
       expect(live(edits, { ...bare, size: 200 } as ExtrudedLayer)).toBeUndefined();
     });
 

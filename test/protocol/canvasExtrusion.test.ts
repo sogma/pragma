@@ -141,6 +141,7 @@ describe("a text and an image given depth", () => {
       height: 280,
       rotation: 90,
     });
+    expect(asImage({ ...HARBOR, weight: 700, thicken: 2 }, SIZE)).toEqual(asImage(HARBOR, SIZE));
     const html = flatTags(made([fitted]).html);
     expect(html).toContain('data-replacement-fit="fit"');
     expect(html).toContain("left: -35px; top: 439px; transform: rotate(90deg)");
@@ -400,6 +401,8 @@ describe("what a solid's snapshot was drawn from", () => {
     }
     const texts: Partial<CanvasSolidText>[] = [
       { text: "HARBOUR" },
+      { weight: 700 },
+      { thicken: 1.5 },
       { size: 201 },
       { lineHeight: 1 },
       { tracking: 5 },
@@ -414,6 +417,12 @@ describe("what a solid's snapshot was drawn from", () => {
     expect(imageMark({ rotation: 1 })).not.toBe(imageMark());
     expect(imageMark({}, "another")).not.toBe(imageMark());
     expect(imageMark({}, "photo", { width: 601, height: 240 })).not.toBe(imageMark());
+  });
+
+  // A canvas saved by an earlier version holds this mark. Another for the same
+  // text would say its snapshot is out of date.
+  it("stays as it was for a text of no weight of its own", () => {
+    expect(textMark()).toBe("1c1524f85cd2d460");
   });
 
   it("is the same for what draws the same", () => {

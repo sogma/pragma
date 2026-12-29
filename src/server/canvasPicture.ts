@@ -52,6 +52,7 @@ import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import type { SvgSize } from "../protocol/svgSize.ts";
+import { defaultFontFile, type TextWeight, weightValue } from "../protocol/textWeight.ts";
 import {
   type FontMediaType,
   fontMediaTypeForPath,
@@ -177,17 +178,14 @@ export interface FoundCanvas extends PreparedCanvas {
 }
 
 // The font a text layer is set in where it names none that is there, and
-// in which any character its own font lacks is set. The interface's readout
-// font, which the editor serves at /fonts/: packaged builds hold the built
-// app, and a checkout run straight from source may not.
-const DEFAULT_FONT = "fonts/dinish/DINish-Regular.woff2";
-const DEFAULT_FONT_FILES = [
-  path.join(PACKAGE_ROOT, "dist/web", DEFAULT_FONT),
-  path.join(PACKAGE_ROOT, "web/public", DEFAULT_FONT),
-];
+// in which any character its own font lacks is set: files the editor is
+// served too. Packaged builds hold the built app, and a checkout run straight
+// from source may not.
+const SERVED = ["dist/web", "web/public"].map((folder) => path.join(PACKAGE_ROOT, folder));
 
-function defaultFontFile(): string {
-  const found = DEFAULT_FONT_FILES.find((file) => existsSync(file));
+function defaultFont({ weight }: TextWeight): string {
+  const files = SERVED.map((folder) => path.join(folder, defaultFontFile(weight)));
+  const found = files.find((file) => existsSync(file));
   if (!found) throw new UndrawableCanvas("Pragma's default font isn't installed with it.");
   return found;
 }
@@ -232,9 +230,10 @@ export async function findCanvasInText(
   // the canvases that have it, or two versions share one wrong picture.
   const digest = createHash("sha256").update(text).update("\0floats:1");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
-  for (const { font, installed } of texts) {
+  for (const { layer, font, installed } of texts) {
     const file = font ?? installed;
     digest.update(file ? `\0${"filePath" in file ? file.filePath : file.path}\0${file.version}` : "\0-");
+    if (weightValue(layer)) digest.update("\0weight:1");
   }
   for (const { file } of luts) digest.update(file ? `\0${file.filePath}\0${file.version}` : "\0-");
   for (const { image } of masks) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
@@ -363,6 +362,11 @@ export async function layerFiles(
     const model = await findModel(spaceRoot, src, canvasPath);
     if (model) models[src] = model;
   }
+  const weights: Record<string, Pick<CanvasLayerFont, "weights">> = {};
+  for (const [src, { filePath, version }] of Object.entries(fonts)) {
+    const held = await fontWeights(filePath, version).catch(() => undefined);
+    if (held) weights[src] = { weights: held };
+  }
   const digests: Record<string, Pick<CanvasLayerImage, "digest" | "size">> = {};
   for (const src of new Set(extruded)) {
     const image = images[src];
@@ -380,7 +384,7 @@ export async function layerFiles(
       }),
     ),
     fonts: Object.fromEntries(
-      Object.entries(fonts).map(([font, file]) => [font, { ...layerFont(file), ...digests[font] }]),
+      Object.entries(fonts).map(([src, font]) => [src, { ...layerFont(font), ...weights[src], ...digests[src] }]),
     ),
     luts,
     models,
@@ -421,11 +425,12 @@ type TextFace = Pick<FoundText, "font" | "installed">;
 
 async function textFace(spaceRoot: string, canvasPath: string, layer: CanvasTextSetting): Promise<TextFace> {
   const font = layer.font === undefined ? undefined : findFont(spaceRoot, layer.font, canvasPath);
-  const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily) : undefined;
+  const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily, layer.weight) : undefined;
   return { font, installed };
 }
 
 async function textFonts(
+  layer: TextWeight,
   face: TextFace | undefined,
   bytes: (file: string, source: "content" | "host") => Promise<Uint8Array>,
 ): Promise<StackText["fonts"]> {
@@ -434,7 +439,7 @@ async function textFonts(
     : face?.installed
       ? [{ data: await bytes(face.installed.path, "host"), postscriptName: face.installed.postscriptName }]
       : [];
-  return [...own, { data: await bytes(defaultFontFile(), "host") }];
+  return [...own, { data: await bytes(defaultFont(layer), "host") }];
 }
 
 /** A layer being edited may already name a different font from the saved file.
@@ -452,7 +457,7 @@ export async function canvasTextOutlines(
 export async function outlinesForFace(face: TextFace, layer: CanvasTextSetting): Promise<CanvasTextOutlinesResponse> {
   const processor = imageProcessor();
   if (!processor.outlineText) throw new UndrawableCanvas("This host can't preview text outlines.");
-  const fonts = await textFonts(face, async (file, source) => {
+  const fonts = await textFonts(layer, face, async (file, source) => {
     const handle = source === "host" ? await open(file, "r") : await contentFiles.open(file);
     try {
       const stats = await handle.stat();
@@ -501,6 +506,10 @@ const contentDigest = keptByVersion(async (filePath) => {
   await pipeline(contentFiles.stream(filePath), hash);
   return hash.digest("hex").slice(0, 32);
 });
+
+const fontWeights = keptByVersion(async (filePath) =>
+  imageProcessor().fontWeights?.(await contentFiles.readBytes(filePath)),
+);
 
 const imageSize = keptByVersion(async (filePath) => {
   const mediaType = rasterImageMediaTypeForPath(filePath);
@@ -756,7 +765,7 @@ async function flattenFound(found: FoundCanvas, asked: Asked, output?: DeepExpor
       const face = texts.get(layer);
       if (layer.font) required(face?.font, "font", layer.font);
       else if (layer.fontFamily) required(face?.installed, "font", layer.fontFamily);
-      return textFonts(face, bytes);
+      return textFonts(layer, face, bytes);
     },
     async lut(path) {
       const file = required(luts.get(path), "LUT", path);

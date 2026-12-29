@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { glyphLoops } from "../../../web/lib/glyphLoops.ts";
-import { loopArea } from "../../../web/lib/outlineLoops.ts";
+import { type Loop, loopArea } from "../../../web/lib/outlineLoops.ts";
 
 const drawn = (paths: string, scale = 1) =>
   glyphLoops({ svg: `<svg xmlns="http://www.w3.org/2000/svg">${paths}</svg>`, boxWidth: 200, boxHeight: 100 }, scale);
@@ -36,8 +37,90 @@ describe("letters as loops", () => {
     expect(Math.max(...quadratic.map(({ y }) => y))).toBeCloseTo(100, 0);
   });
 
+  describe("with a line along them", () => {
+    // Paints a path as the box around it, as its line reaches: all these
+    // letters are bars.
+    let drawings = 0;
+    const paint = () => {
+      vi.stubGlobal(
+        "Path2D",
+        class {
+          constructor(readonly d: string) {}
+        },
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        drawings++;
+        const { width, height } = this;
+        const alpha = new Uint8Array(width * height);
+        let place = [1, 0, 0];
+        const cover = (path: unknown, reach: number) => {
+          const [scale, right, down] = place;
+          const given = (path as { d: string }).d.match(/-?[\d.]+/g)?.map(Number) ?? [];
+          const along = (axis: number, moved: number) => {
+            const values = given.filter((_, i) => i % 2 === axis).map((value) => value * scale + moved);
+            return [Math.min(...values) - reach * scale, Math.max(...values) + reach * scale];
+          };
+          const [across, up] = [along(0, right), along(1, down)];
+          for (let y = 0; y < height; y++)
+            for (let x = 0; x < width; x++) {
+              const inside = x + 0.5 > across[0] && x + 0.5 < across[1] && y + 0.5 > up[0] && y + 0.5 < up[1];
+              if (inside) alpha[y * width + x] = 255;
+            }
+        };
+        const context = {
+          lineWidth: 1,
+          setTransform: (a: number, _b: number, _c: number, _d: number, e: number, f: number) => {
+            place = [a, e, f];
+          },
+          fill: (path: unknown) => cover(path, 0),
+          stroke: (path: unknown) => cover(path, context.lineWidth / 2),
+          getImageData: () => {
+            const data = new Uint8ClampedArray(width * height * 4);
+            for (const [at, value] of alpha.entries()) data[at * 4 + 3] = value;
+            return { data, width, height };
+          },
+        };
+        return context as unknown as RenderingContext;
+      } as typeof HTMLCanvasElement.prototype.getContext);
+    };
+    afterEach(() => {
+      drawings = 0;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    const sides = (loop: Loop) => {
+      const [xs, ys] = [loop.map(({ x }) => x), loop.map(({ y }) => y)];
+      return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    };
+    const bar = (at: string, line: number) =>
+      `<path transform="matrix(${at})" d="M50 0L50 700L450 700L450 0Z" stroke-width="${line}"/>`;
+
+    it("are traced past it, where the letter lies", () => {
+      paint();
+      // A tenth of a pixel to its units, its left side at 5 + 10 and its foot
+      // 80 down: 40 wide, 70 high and 2 more on each side, twice as large.
+      const [loop, ...rest] = drawn(bar("0.1 0 0 -0.1 10 80", 40), 2);
+      expect(rest).toEqual([]);
+      expect(loopArea(loop)).toBeGreaterThan(0);
+      const wanted = [(15 - 2 - 100) * 2, (55 + 2 - 100) * 2, (50 - 80 - 2) * 2, (50 - 10 + 2) * 2];
+      for (const [n, side] of sides(loop).entries()) expect(Math.abs(side - wanted[n])).toBeLessThan(0.5);
+    });
+
+    it("are traced once for each letter, however often it is set", () => {
+      paint();
+      const loops = drawn(bar("0.1 0 0 -0.1 10 80", 40) + bar("0.1 0 0 -0.1 90 80", 40));
+      expect(drawings).toBe(1);
+      const [first, second] = loops.map(sides);
+      expect(second[0] - first[0]).toBeCloseTo(80, 6);
+      expect(second.slice(2)).toEqual(first.slice(2));
+      drawn(bar("0.1 0 0 -0.1 10 80", 40) + bar("0.2 0 0 -0.2 10 80", 40) + bar("0.1 0 0 -0.1 10 80", 20));
+      expect(drawings).toBe(4);
+    });
+  });
+
   it("are none for letters with nothing to draw", () => {
     expect(drawn("")).toEqual([]);
     expect(drawn('<path transform="matrix(1 0 0 1 0 0)" d=""/>')).toEqual([]);
+    expect(drawn('<path transform="matrix(1 0 0 1 0 0)" d="" stroke-width="4"/>')).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import type {
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
 } from "../../src/protocol/api.ts";
+import { linesLetters } from "../../src/protocol/textWeight.ts";
 import type { VignetteFrame } from "../../src/protocol/vignette.ts";
 
 type FetchOutlines = (body: CanvasTextOutlinesRequestBody, signal: AbortSignal) => Promise<CanvasTextOutlinesResponse>;
@@ -108,16 +109,18 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     file: CanvasLayerFont | undefined,
     preview: boolean,
   ): VignetteFrame | undefined {
-    const { text, font, fontFamily, size, width, align, lineHeight, tracking, color, stroke } = layer;
+    const { text, font, fontFamily, weight, thicken, size, width, align, lineHeight, tracking, color, stroke } = layer;
     const style = {
       text,
       font,
       fontFamily,
+      weight,
+      thicken,
       align,
       lineHeight,
       tracking,
       color,
-      stroke: stroke?.hidden || stroke?.position === "inside" ? undefined : stroke,
+      stroke: stroke && !stroke.hidden && linesLetters(stroke, layer) ? stroke : undefined,
     };
     const signature = JSON.stringify([path, file?.path, file?.version, style, width === undefined]);
     const key = `${size}/${width}/${signature}`;

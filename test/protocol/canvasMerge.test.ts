@@ -139,8 +139,15 @@ describe("a layer given depth in a merged change", () => {
   it("keeps its picture beside the words, the type or the image it was drawn from", () => {
     const retyped = { text: "Dusk", extrusion: { ...EXTRUSION, ...redrawn } };
     expect(land(solid, { x: 40, opacity: 0.5 }, retyped)).toEqual({ ...solid, ...retyped, x: 40, opacity: 0.5 });
-    for (const change of [{ color: "#ffffff" }, { size: 60 }, { rotation: 30 }, { width: 200 }])
-      expect(land(solid, change, retyped)).toEqual({ ...solid, ...retyped });
+    const types = [
+      { color: "#ffffff" },
+      { size: 60 },
+      { rotation: 30 },
+      { width: 200 },
+      { weight: 700 },
+      { thicken: 1 },
+    ];
+    for (const change of types) expect(land(solid, change, retyped)).toEqual({ ...solid, ...retyped });
     const swapped = { src: "Gulls.png", extrusion: { ...EXTRUSION, ...redrawn } };
     for (const change of [{ width: 9, height: 9 }, { rotation: 30 }, { extrusion: undefined }])
       expect(land(box, change, swapped)).toEqual({ ...box, ...swapped });
@@ -163,7 +170,8 @@ describe("a layer given depth in a merged change", () => {
     const asks = (was: CanvasLayer[], now: CanvasLayer[]) => objectsToDraw(was, now).map(({ how }) => how);
     expect(asks([], [solid])).toEqual(["added"]);
     expect(asks([title, birds], [solid, box])).toEqual(["added", "added"]);
-    for (const change of [{ text: "Dusk" }, { color: "#ffffff" }, { extrusion: { ...EXTRUSION, depth: 9 } }])
+    const redraws = [{ text: "Dusk" }, { color: "#ffffff" }, { weight: 700 }, { thicken: 1 }];
+    for (const change of [...redraws, { extrusion: { ...EXTRUSION, depth: 9 } }])
       expect(asks([solid], [{ ...solid, ...change }])).toEqual(["changed"]);
     expect(asks([box], [{ ...box, src: "Gulls.png" } as CanvasLayer])).toEqual(["changed"]);
     for (const change of [{ x: 5 }, { opacity: 0.5 }, { hidden: true }, { extrusion: undefined }, { extrusion: off }])

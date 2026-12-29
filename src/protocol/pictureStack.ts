@@ -5,6 +5,7 @@ import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
 import type { ChannelCurves } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
+import type { TextWeight } from "./textWeight.ts";
 import type { RasterImageMediaType, VectorImageMediaType } from "./types.ts";
 import type { Vignette } from "./vignette.ts";
 
@@ -96,9 +97,11 @@ export interface StackImage {
 /** Text laid out as a browser lays out a canvas's text layer (docs/protocol.md's
  * "Canvas layers"), its box's top left corner at `x`, `y`, `width` wide or
  * as wide as its longest line. Each character is set in the first of
- * `fonts` that has it, the first giving the lines their height. A font
- * file holding several takes the one `postscriptName` names. */
-export interface StackText {
+ * `fonts` that has it, the first giving the lines their height.
+ *
+ * `postscriptName` picks a face from a file holding several. A variable font
+ * draws at `weight`: any other is the face for it already. */
+export interface StackText extends TextWeight {
   kind: "text";
   text: string;
   fonts: readonly { data: Uint8Array; postscriptName?: string }[];
@@ -123,13 +126,14 @@ export interface StackText {
   changes?: readonly ColorChange[];
   /** Hides a stroke along the outlines with the text. */
   mask?: StackMask;
-  /** A stroke outside or centered follows the glyphs' outlines. */
+  /** A stroke outside or centered follows the glyphs' outlines, unless they
+   * are thickened. */
   effects?: Effects;
 }
 
 export type StackTextSetting = Pick<
   StackText,
-  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width" | "effects"
+  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width" | "effects" | keyof TextWeight
 >;
 
 /** A shape filling the box whose top left corner is at `x`, `y`. */

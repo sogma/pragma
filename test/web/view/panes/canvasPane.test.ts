@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import type {
   CanvasFileResponse,
+  CanvasFontFamily,
   CanvasImagesResponse,
   CanvasLayerFont,
   CanvasLayerImage,
@@ -23,6 +24,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../../../src/protocol/canvasFilm.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
+import type { FontWeight } from "../../../../src/protocol/textWeight.ts";
 import { type SpaceTreeNode, stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { noteDragInFlight, SELECTION_DRAG_TYPE, writeEntryDrag } from "../../../../web/core/paths.ts";
@@ -46,7 +48,7 @@ import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
 import { createDialogService, type DialogService, type FormOptions } from "../../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
-import { createMenus, type MenuItem } from "../../../../web/services/menus.ts";
+import { createMenus, type MenuItem, type MenuOpenOptions } from "../../../../web/services/menus.ts";
 import { createPaintedImages } from "../../../../web/services/paintedImages.ts";
 import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
@@ -169,7 +171,7 @@ function setup(
     fonts?: Record<string, CanvasLayerFont>;
     luts?: Record<string, CanvasLayerLut>;
     models?: Record<string, CanvasLayerModel>;
-    families?: string[];
+    families?: CanvasFontFamily[];
     mode?: "fixed" | "infinite";
   } = {},
 ) {
@@ -3298,7 +3300,7 @@ describe("text layers", () => {
     const named = (row: HTMLElement) =>
       [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
     expect(rows.map(named)).toEqual([
-      ["Font: DINish", "Text color: #112233", "Align", "Left", "Center", "Right"],
+      ["Font: DINish", "Weight: Regular", "Text color: #112233", "Align", "Left", "Center", "Right"],
       [
         "Size",
         "Show size presets",
@@ -3406,10 +3408,146 @@ describe("text layers", () => {
     expect(saved()).toContain('data-size="64"');
   });
 
+  const REGULAR = { weight: 400, name: "Regular" };
+  const family = (name: string, ...named: FontWeight[]): CanvasFontFamily => ({
+    name,
+    weights: { named: named.length ? named : [REGULAR] },
+  });
+  const weightButton = (pane: Pane) => {
+    const button = pane.controls?.querySelector<HTMLButtonElement>('.canvas-text-font [data-tooltip="Weight"]');
+    if (!button) throw new Error("no Weight picker");
+    return button;
+  };
+  interface WeightRow extends Row {
+    font?: string;
+    preview?: { show(): void; end(): void };
+  }
+  const openWeights = (pane: Pane, deps: { contextMenu: { open: Mock } }) => {
+    weightButton(pane).click();
+    const [{ slider }] = deps.contextMenu.open.mock.lastCall as [MenuOpenOptions];
+    if (!slider) throw new Error("no slider");
+    const rows = lastMenu(deps) as WeightRow[];
+    const row = (label: string) => {
+      const found = rows.find((item) => item.label === label);
+      if (!found) throw new Error(`no ${label}`);
+      return found;
+    };
+    const checked = () => rows.filter((item) => item.checked?.()).map((item) => item.label);
+    return { labels: rows.map((item) => item.label), row, checked, slider };
+  };
+
+  it("lists the weights its font file holds, draws one pointed at and saves the one picked", async () => {
+    const named = [REGULAR, { weight: 700, name: "Bold" }, { weight: 900, name: "Black" }];
+    const fonts = { "fonts/Display.woff2": { ...FONT["fonts/Display.woff2"], weights: { named } } };
+    const content = withSale({ font: "fonts/Display.woff2", weight: 700 });
+    const { open, pane, deps, saved, stage } = setup(content, BOTH, undefined, { fonts });
+    await open();
+    expect(weightButton(pane).textContent).toBe("Bold");
+    expect(stage()[0].style.fontWeight).toBe("700");
+    const { labels, row, checked } = openWeights(pane, deps);
+    expect([labels, checked()]).toEqual([["Regular", "Bold", "Black"], ["Bold"]]);
+    expect(row("Black")).toMatchObject({ style: { "font-weight": "900" } });
+    expect(row("Black").font?.replaceAll('"', "")).toBe(stage()[0].style.fontFamily);
+    row("Black").preview?.show();
+    expect(stage()[0].style.fontWeight).toBe("900");
+    row("Black").preview?.end();
+    expect(stage()[0].style.fontWeight).toBe("700");
+    row("Bold").run();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    row("Black").run();
+    expect(saved()).toContain('data-weight="900"');
+    expect([weightButton(pane).textContent, openWeights(pane, deps).checked()]).toEqual(["Black", ["Black"]]);
+    openWeights(pane, deps).row("Regular").run();
+    expect(saved()).toBe(flatTags(withSale({ font: "fonts/Display.woff2" })));
+  });
+
+  it("thickens its letters from the slider under its weights, saving where it is let go", async () => {
+    const { open, pane, deps, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    const { labels, slider } = openWeights(pane, deps);
+    expect(labels).toEqual(["Light", "Regular", "Medium", "SemiBold", "Bold", "Heavy", "Black"]);
+    for (const [stop, em] of [
+      ["1", "0.02"],
+      ["2.5", "0.05"],
+    ]) {
+      slider.preview?.show(stop);
+      expect(stage()[0].getAttribute("style")).toContain(`-webkit-text-stroke: ${em}em #112233`);
+    }
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    slider.preview?.end();
+    expect(stage()[0].getAttribute("style")).not.toContain("text-stroke");
+    slider.change("2.5");
+    expect(saved()).toContain('data-weight="400 2.5"');
+    const button = weightButton(pane);
+    expect([button.textContent, button.getAttribute("aria-label")]).toEqual([
+      ...["Regular +2.5%", "Weight: Regular, thickened 2.5%"],
+    ]);
+    const again = openWeights(pane, deps);
+    expect(again.slider.value).toBe("2.5");
+    again.row("Bold").run();
+    expect(saved()).toContain('data-weight="700 2.5"');
+    openWeights(pane, deps).slider.change("0");
+    expect(saved()).toContain('data-weight="700"');
+  });
+
+  it("keeps its weight in another font, named by the closest that font has", async () => {
+    const families = [family("Golf Serif"), family("India Sans", REGULAR, { weight: 600, name: "Demi" })];
+    const { open, pane, deps, saved } = setup(withSale({ weight: 700, thicken: 1 }), BOTH, undefined, { families });
+    await open();
+    for (const [name, weight, shown] of [
+      ["India Sans", "Demi", "Demi +1%"],
+      ["Golf Serif", "Regular", "Regular +1%"],
+      ["DINish", "Bold", "Bold +1%"],
+    ]) {
+      pane.controls?.querySelector<HTMLButtonElement>(".canvas-font-picker")?.click();
+      await vi.waitFor(() => expect(lastMenu(deps).map((item) => item.label)).toContain(name));
+      lastMenu(deps)
+        .find((item) => item.label === name)
+        ?.run();
+      expect(saved()).toContain('data-weight="700 1"');
+      expect(weightButton(pane).textContent).toBe(shown);
+      expect(openWeights(pane, deps).checked()).toEqual([weight]);
+    }
+  });
+
+  it("names the weight of an installed family once the fonts installed are listed", async () => {
+    const listed = Promise.withResolvers<{ families: CanvasFontFamily[] }>();
+    const { open, pane, deps } = setup(withSale({ fontFamily: "India Sans", weight: 600 }), BOTH);
+    deps.fetchFonts.mockReturnValue(listed.promise);
+    await open();
+    expect(weightButton(pane).textContent).toBe("SemiBold");
+    const [font, weight] = [pane.controls?.querySelector(".canvas-font-picker"), weightButton(pane)];
+    listed.resolve({ families: [family("India Sans", REGULAR, { weight: 600, name: "Demi" })] });
+    await vi.waitFor(() => expect(weight.textContent).toBe("Demi"));
+    expect([pane.controls?.querySelector(".canvas-font-picker"), weightButton(pane)]).toEqual([font, weight]);
+  });
+
+  it("asks for the letters as they are set, one stroke along them alone", async () => {
+    const stroke = { width: 3, color: "#00ff00", position: "outside" } as const;
+    const { open, deps } = setup(
+      newCanvasHtml(
+        {
+          ...{ width: 600, height: 400 },
+          layers: [{ ...SALE, weight: 700, stroke }, { ...SALE, thicken: 2, stroke }, TOP],
+        },
+        PATH,
+      ),
+      BOTH,
+    );
+    await open();
+    await vi.waitFor(() => expect(deps.fetchTextOutlines).toHaveBeenCalledTimes(2));
+    expect(deps.fetchTextOutlines.mock.calls.map(([{ layer }]) => [layer.weight, layer.thicken, layer.stroke])).toEqual(
+      expect.arrayContaining([
+        [700, undefined, stroke],
+        [undefined, 2, undefined],
+      ]),
+    );
+  });
+
   it("offers a font file, the default font and the installed families, and saves the one picked", async () => {
     const { open, pane, deps, saved } = setup(withSale({ font: "fonts/Display.woff2" }), BOTH, undefined, {
       fonts: FONT,
-      families: ["India Sans", "Golf Serif"],
+      families: [family("India Sans"), family("Golf Serif")],
     });
     await open();
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-font-picker")?.click();
@@ -3432,7 +3570,7 @@ describe("text layers", () => {
 
   it("says when the family it names isn't installed where its picture is drawn", async () => {
     const { open, pane, stage } = setup(withSale({ fontFamily: "Nope" }), BOTH, undefined, {
-      families: ["India Sans"],
+      families: [family("India Sans")],
     });
     await open();
     await vi.waitFor(() =>

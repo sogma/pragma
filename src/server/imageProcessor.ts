@@ -11,6 +11,7 @@ import type {
   StackTextSetting,
   VectorPicture,
 } from "../protocol/pictureStack.ts";
+import type { FontWeights } from "../protocol/textWeight.ts";
 import { type InlineImageMediaType, isInlineImageMediaType } from "../protocol/types.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
@@ -105,6 +106,8 @@ export interface ImageProcessor extends CanvasRenderer {
   writePng(pixels: Pixels, as?: "opaque" | "mask"): Promise<Picture<"image/png">>;
   /** A preview of a single text layer, when the host can supply its glyph paths. */
   outlineText?(layer: StackTextSetting): Promise<CanvasTextOutlinesResponse>;
+  /** The weights a font file holds, undefined for one that can't be read. */
+  fontWeights?(font: Uint8Array): Promise<FontWeights | undefined>;
 }
 
 let installed: ImageProcessor | undefined;

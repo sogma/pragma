@@ -602,8 +602,10 @@ function withSnapshot(
 }
 
 // What a text says and how it is set, but for its size and its box's width.
-const wordsOf = ({ text, font, fontFamily, lineHeight, tracking, width }: CanvasTextLayer): string =>
-  JSON.stringify([text, font, fontFamily, lineHeight, tracking, width === undefined]);
+const wordsOf = (layer: CanvasTextLayer): string => {
+  const { text, font, fontFamily, weight, thicken, lineHeight, tracking, width } = layer;
+  return JSON.stringify([text, font, fontFamily, weight, thicken, lineHeight, tracking, width === undefined]);
+};
 
 // Whether the lines of a text break as they do in a solid with this box, one of
 // the same words.

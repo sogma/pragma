@@ -326,6 +326,8 @@ test("Load Canvas draws a wired 3D tag line and cutout like a separate canvas wi
       x: 36,
       y: 28,
       width: 156,
+      weight: 700,
+      thicken: 1,
       size: 52,
       lineHeight: 1,
       color: "#db1111",

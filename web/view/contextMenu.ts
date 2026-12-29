@@ -65,11 +65,12 @@ function menuHint(clicks: readonly string[] = [], keys: readonly string[] = []):
 }
 
 // A slider under the list: `row` takes the keyboard highlight, `footer` is
-// what the menu pins.
+// what the menu pins, and `end` puts away a stop shown and not let go on.
 interface RenderedSlider {
   footer: HTMLElement;
   row: HTMLElement;
   input: HTMLInputElement;
+  end(): void;
 }
 
 export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
@@ -487,18 +488,34 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     const start = slider.stops.findIndex((stop) => stop.value === slider.value);
     input.value = String(Math.max(0, start));
     show();
+    const { preview } = slider;
+    let trying = false;
+    let ended = false;
+    const at = () => slider.stops[Number(input.value)]?.value ?? slider.value;
     input.addEventListener("input", () => {
       show();
-      const stop = slider.stops[Number(input.value)];
-      if (stop) slider.change(stop.value);
+      trying = preview !== undefined;
+      if (preview) preview.show(at());
+      else slider.change(at());
     });
+    // Closing the menu on a knob still held lets go of it too, and that
+    // changes nothing.
+    input.addEventListener("change", () => {
+      if (!preview || ended) return;
+      trying = false;
+      slider.change(at());
+    });
+    const end = () => {
+      ended = true;
+      if (trying) preview?.end();
+    };
     closeOnEnterOrEscape(input);
     input.addEventListener("blur", () => row.classList.remove("highlighted"));
     track.append(input);
     row.append(label, track);
     const footer = el("div", "context-menu-slider");
     footer.append(row);
-    return { footer, row, input };
+    return { footer, row, input, end };
   }
 
   function renderList(
@@ -856,6 +873,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       element.querySelector<HTMLElement>(".highlighted")?.scrollIntoView?.({ block: "nearest" });
 
       const session = new DisposableStore();
+      if (slider) session.add(slider.end);
       // Armed after this event turn, so the click that opened the menu
       // can't be the one that closes it. The anchor is exempt: its own
       // click handler toggles, and a pointerdown there closing the menu

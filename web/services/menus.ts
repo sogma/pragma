@@ -267,6 +267,9 @@ export interface MenuSlider {
   stops: MenuSliderStop[];
   value: string;
   change(value: string): void;
+  // Shows each stop the knob passes, so that `change` hears only where it is
+  // let go: for one whose every change is an undo step.
+  preview?: { show(value: string): void; end(): void };
 }
 
 export interface MenuSliderStop {

@@ -9,6 +9,7 @@
 // tests in test/e2e/canvasText.spec.ts hold the two together for the cases
 // written.
 import type { Font, FontCollection } from "fontkit";
+import { type FaceWeight, type FontWeights, REGULAR_WEIGHT, weightsOf } from "../protocol/textWeight.ts";
 import type { VignetteFrame } from "../protocol/vignette.ts";
 import type { StackText } from "./imageProcessor.ts";
 
@@ -27,7 +28,7 @@ export interface TextOutlines {
   boxWidth: number;
   boxHeight: number;
   /** What a browser takes a filter's box to be: the layout box, grown to hold
-   * each line at its font's height, and the ink with half the stroke drawn
+   * each line at its font's height, and the ink with half the line drawn
    * along it. */
   frame: VignetteFrame;
   left: number;
@@ -40,7 +41,7 @@ export interface TextOutlines {
 /** What a text layer's outlines are laid out from. */
 export type TextSetting = Pick<
   StackText,
-  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width"
+  "text" | "fonts" | "weight" | "thicken" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width"
 >;
 
 /** A stroke along the glyphs' outlines: twice its width centered on them
@@ -57,7 +58,7 @@ interface OutlineLimits {
 }
 
 /** The text's outlines, or undefined when it draws no ink. Rejects when no
- * font it names can be read. */
+ * font it names can be read. A thickened text takes no stroke. */
 export async function textOutlines(
   setting: TextSetting,
   stroke?: OutlineStroke,
@@ -65,32 +66,57 @@ export async function textOutlines(
 ): Promise<TextOutlines | undefined> {
   const fontkit = await load();
   const fonts = setting.fonts.flatMap((entry) => {
-    const font = readFont(fontkit, entry.data, entry.postscriptName, setting.size);
-    return font ? [font] : [];
+    const font = readFont(fontkit, entry.data, entry.postscriptName);
+    return font ? [varied(font, setting)] : [];
   });
   if (!fonts.length) throw new Error("None of its fonts could be read.");
   return outlines(setting, fonts, stroke, limits);
 }
 
-// The name picks a face from a collection only: given with a single font,
-// the library reads it as a named instance and throws for a font with none.
-function readFont(fontkit: Fontkit, data: Uint8Array, postscriptName: string | undefined, size: number) {
+/** The weights the font in a file comes in, undefined for one that can't be
+ * read. */
+export async function fontWeights(data: Uint8Array): Promise<FontWeights | undefined> {
+  const font = readFont(await load(), data);
   try {
-    const made: Font | FontCollection = fontkit.create(data);
-    const font =
-      "fonts" in made ? (made.fonts.find((each) => each.postscriptName === postscriptName) ?? made.fonts[0]) : made;
-    return font && varied(font, size);
+    return font && weightsOf([faceWeight(font)]);
   } catch {
     return undefined;
   }
 }
 
-// A variable font at the instance a browser sets normal text in: weight
-// 400, and its optical size at the text's size in pixels.
-function varied(font: Font, size: number): Font {
+// A variable font's weights are named by its instances that change no other
+// axis: one of its condensed ones draws other letters than the text is set in.
+function faceWeight(font: Font): FaceWeight {
+  const weight = font["OS/2"]?.usWeightClass || REGULAR_WEIGHT;
+  const name = font.getName("preferredSubfamily") || font.subfamilyName || undefined;
+  const { wght, ...others } = font.variationAxes ?? {};
+  if (!wght) return { weight, name };
+  const instances = Object.entries(font.namedVariations).flatMap(([instance, at]) =>
+    at && Object.entries(others).every(([axis, usual]) => at[axis] === usual?.default)
+      ? [{ weight: at.wght, name: instance }]
+      : [],
+  );
+  return { weight, name, range: [wght.min, wght.max], instances };
+}
+
+// The name picks a face from a collection only: given with a single font,
+// the library reads it as a named instance and throws for a font with none.
+function readFont(fontkit: Fontkit, data: Uint8Array, postscriptName?: string): Font | undefined {
+  try {
+    const made: Font | FontCollection = fontkit.create(data);
+    if (!("fonts" in made)) return made;
+    return made.fonts.find((each) => each.postscriptName === postscriptName) ?? made.fonts[0];
+  } catch {
+    return undefined;
+  }
+}
+
+// A variable font at the instance a browser sets the text in: the weight
+// asked for, and its optical size at the text's size in pixels.
+function varied(font: Font, { size, weight = REGULAR_WEIGHT }: TextSetting): Font {
   const axes = font.variationAxes ?? {};
   const settings: Record<string, number> = {};
-  if (axes.wght) settings.wght = clamp(400, axes.wght.min, axes.wght.max);
+  if (axes.wght) settings.wght = clamp(weight, axes.wght.min, axes.wght.max);
   if (axes.opsz) settings.opsz = clamp(size, axes.opsz.min, axes.opsz.max);
   return Object.keys(settings).length ? font.getVariation(settings) : font;
 }
@@ -135,9 +161,10 @@ function outlines(
   const shaped = lines.map(shape);
   const boxWidth = setting.width ?? Math.max(0, ...shaped.map((line) => line.width));
   const boxHeight = lines.length * lineHeight;
-  // Twice an outside stroke's width is drawn along the outline, half of it
-  // on each side.
-  const lined = stroke ? (stroke.position === "outside" ? 2 * stroke.width : stroke.width) : 0;
+  // Half of what is drawn along an outline lies on each side of it: twice an
+  // outside stroke's width, and twice what the letters are thickened by.
+  const thickened = (2 * size * (setting.thicken ?? 0)) / 100;
+  const lined = thickened || (stroke ? (stroke.position === "outside" ? 2 * stroke.width : stroke.width) : 0);
   const bounds = { left: 0, top: 0, right: boxWidth, bottom: boxHeight };
   const placed: Placed[] = [];
   shaped.forEach((line, index) => {
@@ -201,9 +228,10 @@ function outlines(
     });
   // A browser strokes a run of text whole, then fills it whole, or the other
   // way round: a glyph's stroke never lies over the fill of one beside it.
-  const fill = `<g fill="${setting.color}">${paths(false).join("")}</g>`;
-  const outline = stroke && `<g fill="none" stroke="${stroke.color}">${paths(true).join("")}</g>`;
-  const ink = !outline ? fill : stroke?.position === "outside" ? outline + fill : fill + outline;
+  const thick = thickened ? ` stroke="${setting.color}"` : "";
+  const fill = `<g fill="${setting.color}"${thick}>${paths(thickened > 0).join("")}</g>`;
+  const outline = stroke && !thickened && `<g fill="none" stroke="${stroke.color}">${paths(true).join("")}</g>`;
+  const ink = !outline ? fill : stroke.position === "outside" ? outline + fill : fill + outline;
   return {
     boxWidth,
     boxHeight,

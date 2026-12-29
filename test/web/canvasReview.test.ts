@@ -14,6 +14,7 @@ import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
 import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
+import { DEFAULT_FONT_WEIGHTS, weightName } from "../../src/protocol/textWeight.ts";
 import { canvasDrawing } from "../../web/canvasReview.ts";
 import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
 import { EXTRUSION } from "../support/extrusion.ts";
@@ -92,6 +93,7 @@ const fade = (id: string, text: string): CanvasGradientLayer => ({
 const FACTS: LayerFacts = {
   ownSize: () => ({ width: 100, height: 100 }),
   fontName: (layer) => layer.fontFamily ?? "Inter",
+  weightName: (layer) => weightName(DEFAULT_FONT_WEIGHTS, layer.weight),
   isIsolated: (each) => each.isolation === "isolate" || each.opacity < 1 || each.blend !== undefined,
 };
 const names = (layers: readonly CanvasLayer[]): unknown[] =>
@@ -305,6 +307,15 @@ describe("what changed in a layer, in words", () => {
       ],
     ],
     ["a font", text("a"), text("a", { fontFamily: "Lora" }), ["Font: Inter → Lora"]],
+    ["a weight", text("a"), text("a", { weight: 700 }), ["Weight: Regular → Bold"]],
+    [
+      "a weight its font draws as the one before",
+      text("a", { weight: 650 }),
+      text("a", { weight: 700 }),
+      ["Weight: 650 → 700"],
+    ],
+    ["thicker letters", text("a", { thicken: 1.5 }), text("a", { thicken: 2 }), ["Thicken: 1.5% → 2%"]],
+    ["letters no longer thickened", text("a", { thicken: 1.5 }), text("a"), ["Thicken: 1.5% → Off"]],
     ["opacity and what it does to a group", group("a", []), group("a", [], { opacity: 0.8 }), ["Opacity: 100% → 80%"]],
     ["a blend", image("a"), image("a", { blend: "multiply" }), ["Blend: Normal → Multiply"]],
     ["visibility", image("a"), image("a", { hidden: true }), ["Visibility: Visible → Hidden"]],
