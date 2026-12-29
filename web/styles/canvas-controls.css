@@ -142,9 +142,15 @@
   flex: none;
 }
 
-/* The strip gives Opacity no width, so its number takes one: three digits
-   and a percent sign, which is wider than a digit. */
+.canvas-strip-opacity .number-box {
+  width: 122px;
+}
+
+.canvas-strip-opacity .field-mark {
+  margin-inline: auto;
+}
+
 .canvas-strip-opacity .number-box-input {
-  flex: none;
-  width: 4.6ch;
+  width: 5.4ch;
+  margin-inline-start: 0;
 }

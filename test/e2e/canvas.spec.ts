@@ -469,9 +469,14 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await inEditor(page, canvasPath);
   await canvasPanels(page);
 
-  const opacity = page.getByRole("textbox", { name: "Opacity" });
-  await opacity.fill("100");
-  await opacity.press("Enter");
+  const slider = page.getByRole("slider", { name: "Opacity", exact: true });
+  await slider.hover({ position: { x: 32, y: 2 } });
+  const track = await slider.boundingBox();
+  if (!track) throw new Error("No layer opacity slider");
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width, track.y + track.height / 2, { steps: 4 });
+  await expect(page.getByRole("textbox", { name: "Opacity", exact: true })).toHaveValue("100%");
+  await page.mouse.up();
   await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));
   const box = page.locator(".editor-canvas .canvas-box");
   const white: Rgb[] = [RED, [255, 255, 255], RED, BLUE];
@@ -3197,6 +3202,7 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   const render = box.locator("canvas.canvas-film-render");
   const editor = page.locator("#inspector-controls .canvas-film");
   const size = editor.getByRole("textbox", { name: "Grain size" });
+  const sizeSlider = editor.getByRole("slider", { name: "Grain size" });
   const format = (mm: number) => editor.getByRole("button", { name: `${mm} mm`, exact: true }).click();
   await expect(render).toBeVisible();
   await expect(editor.locator(".canvas-film-detail")).toBeVisible();
@@ -3223,6 +3229,7 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   await page.mouse.down();
   await page.mouse.move(handle.x + handle.width / 2 + 8, handle.y + handle.height / 2, { steps: 4 });
   await expect(size).toHaveValue("2.6×");
+  await expect(sizeSlider).toHaveValue("2.6");
   expect(await grain()).not.toEqual(originalGrain);
   expect(await text()).toBe(before);
   await page.mouse.up();
@@ -3230,18 +3237,21 @@ test("previews Film on an image, keeps its grain edits across formats and draws 
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toBe(before);
   expect(await grain()).toEqual(originalGrain);
-  await size.fill("2.3");
+  await size.click();
+  await page.keyboard.type("2.3");
   await size.press("Enter");
   await format(35);
   await expect(size).toHaveValue("1.2×");
   await format(16);
   await expect(size).toHaveValue("2.3×");
+  await expect(sizeSlider).toHaveValue("2.3");
   await expect(editor.locator(".picker.edited")).toBeVisible();
 
   // Keep the scene's light scatter alone. A flat area far from the light
   // stays gray, and the same gray near the light takes on the red halo.
   await editor.getByRole("button", { name: "Grain enabled" }).click();
   await expect(size).toBeDisabled();
+  await expect(sizeSlider).toBeDisabled();
   await editor.getByRole("button", { name: "Bloom enabled" }).click();
   await format(35);
   await expect.poll(text).toContain("grain(42 1.173469 38 22 47 off)");

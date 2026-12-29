@@ -12,7 +12,6 @@ import { el, iconButton } from "./dom.ts";
 import { createNumberBox } from "./numberBox.ts";
 import { type PickerMenus, wireChoicePicker } from "./picker.ts";
 import { createSegmented } from "./segmented.ts";
-import { createSliderRow } from "./sliderRow.ts";
 
 const EMULSIONS = (Object.keys(FILM_EMULSIONS) as FilmEmulsion[]).map((value) => {
   const { name, detail, params } = FILM_EMULSIONS[value];
@@ -25,7 +24,7 @@ const PARTS = {
 } as const;
 type Part = keyof typeof PARTS;
 type Component = Part | "softness";
-type NumberField = Exclude<(typeof PARTS)[Part][number], Part | "tint"> | "seed";
+type NumberField = Exclude<(typeof PARTS)[Part][number], "tint"> | "softness" | "seed";
 
 export function createFilmFields(options: {
   contextMenu: PickerMenus;
@@ -104,48 +103,19 @@ export function createFilmFields(options: {
     return eye.element;
   }
 
-  function amount(parent: HTMLElement, name: string, key: Component) {
-    function make(emulsion: FilmEmulsion) {
-      const slider = createSliderRow({
-        label: key === "softness" ? name : "Amount",
-        min: 0,
-        max: 100,
-        reset: FILM_EMULSIONS[emulsion].params[key],
-        preview: (value) => options.preview({ ...film, [key]: value }),
-        change: (value) => change({ [key]: value }),
-        cancel: options.cancel,
-      });
-      if (key !== "softness") {
-        for (const input of slider.element.querySelectorAll("input"))
-          input.setAttribute("aria-label", `${name} amount`);
-      }
-      return { emulsion, slider };
-    }
-    let active = make(film.emulsion);
-    parent.append(active.slider.element);
-    fields.push((value) => {
-      if (active.emulsion !== value.emulsion) {
-        const next = make(value.emulsion);
-        active.slider.element.replaceWith(next.slider.element);
-        active = next;
-      }
-      active.slider.show(value[key]);
-      active.slider.setDisabled(!editable || !!value[`${key}Off`]);
-    });
-  }
   const softness = el("div", "canvas-film-softness");
-  amount(softness, "Softness", "softness");
+  number(softness, "softness", "softness", "Softness");
   softness.append(eye("Softness", "softness"));
   element.append(softness);
   if (options.detail) element.append(options.detail);
 
   function number(
     parent: HTMLElement,
-    part: Part,
+    part: Component,
     key: NumberField,
     label: string,
-    letter: string,
-    unit: string,
+    letter = label,
+    unit = "%",
     min = 0,
     max = 100,
   ) {
@@ -162,6 +132,7 @@ export function createFilmFields(options: {
       const box = createNumberBox({
         label,
         mark: { letter },
+        filled: true,
         unit,
         step,
         min: shown(min),
@@ -212,7 +183,7 @@ export function createFilmFields(options: {
 
   function section(name: string, part: Part, extra?: HTMLElement) {
     const section = createSettingsSection(name, [...(extra ? [extra] : []), presets(name, part), eye(name, part)]);
-    amount(section.body, name, part);
+    number(section.body, part, part, `${name} amount`, "Amount");
     const boxes = el("div", "canvas-section-numbers");
     section.body.append(boxes);
     element.append(section.element);
@@ -226,8 +197,8 @@ export function createFilmFields(options: {
   });
   const grain = section("Grain", "grain", dice);
   number(grain, "grain", "size", "Grain size", "Size", "×", 0.3, 3);
-  number(grain, "grain", "roughness", "Roughness", "Roughness", "%");
-  number(grain, "grain", "chroma", "Chroma", "Chroma", "%");
+  number(grain, "grain", "roughness", "Roughness");
+  number(grain, "grain", "chroma", "Chroma");
   number(grain, "grain", "seed", "Seed", "Seed", "", 0, 99999);
 
   const tint = createCanvasSwatch({
@@ -240,10 +211,10 @@ export function createFilmFields(options: {
   fields.push((value) => tint.show(value.tint, editable && !value.halationOff));
   const halation = section("Halation", "halation", tint.element);
   number(halation, "halation", "radius", "Halation radius", "Radius", " px", 1, 80);
-  number(halation, "halation", "threshold", "Halation threshold", "Threshold", "%");
+  number(halation, "halation", "threshold", "Halation threshold", "Threshold");
   const bloom = section("Bloom", "bloom");
   number(bloom, "bloom", "bloomRadius", "Bloom radius", "Radius", " px", 1, 180);
-  number(bloom, "bloom", "bloomThreshold", "Bloom threshold", "Threshold", "%");
+  number(bloom, "bloom", "bloomThreshold", "Bloom threshold", "Threshold");
 
   return {
     element,

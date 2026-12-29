@@ -1,9 +1,5 @@
-// A number in a box that carries its own label (fieldMark.ts). Its one
-// dropdown is a list of presets, for a number that has useful ones: the
-// label's drag already does what a slider would.
-//
-// Typing, the arrow keys and a drag of the label all draw as they go and keep
-// nothing until the number is applied, so each is one edit.
+// A labeled number. A drag of the label or the track previews many
+// values but commits only once, so Undo takes back the whole gesture.
 import type { MenuItem } from "../services/menus.ts";
 import { el, selectOnFocus } from "./dom.ts";
 import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
@@ -14,6 +10,9 @@ export interface NumberBoxOptions {
    * and the field's accessible name. */
   label: string;
   mark: FieldMarkShape;
+  /** A full-width track behind the label and value. The label keeps its
+   * relative drag even when the pointer crosses the track. */
+  filled?: boolean;
   /** The label at the box's end, after the number. */
   markAtEnd?: boolean;
   min: number;
@@ -36,7 +35,7 @@ export interface NumberBoxOptions {
   /** For a box too narrow for its whole text: the unit shows in the label,
    * and a fraction to one decimal until the field has focus. */
   compact?: boolean;
-  /** The number a double click on the label puts back. */
+  /** The number a double click on the label or track puts back. */
   reset?: number;
   /** Numbers listed under a chevron at the box's end, a pick kept at once;
    * "end" for a box at the end of its row, so the list's right edge meets it. */
@@ -77,6 +76,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     return String(focused ? n : Number(n.toFixed(1)));
   };
 
+  const element = el("div", "number-box form-input");
   const input = el("input", "number-box-input");
   input.type = "text";
   input.inputMode = "decimal";
@@ -84,6 +84,17 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   input.spellcheck = false;
   input.placeholder = empty ?? "";
   input.setAttribute("aria-label", label);
+  const range = options.filled ? el("input", "number-box-range") : undefined;
+
+  function display(n: number | undefined): void {
+    input.value = shown(n);
+    if (!range) return;
+    range.value = String(n ?? min);
+    range.setAttribute("aria-valuetext", text(n));
+    const amount = max === min ? 0 : (range.valueAsNumber - min) / (max - min);
+    element.style.setProperty("--amount", String(amount));
+  }
+
   // The whole number taking the short one's place drops the selection Tab
   // made just before, so it is made again. A click made none, and places the
   // caret.
@@ -115,7 +126,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   function preview(n: number): void {
     pending = true;
     drawn = n;
-    input.value = shown(n);
+    display(n);
     options.preview(n);
   }
 
@@ -123,7 +134,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     if (!pending) return;
     pending = false;
     drawn = undefined;
-    input.value = shown(value);
+    display(value);
     options.cancel();
   }
 
@@ -133,7 +144,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     const was = pending;
     pending = false;
     drawn = undefined;
-    input.value = shown(n);
+    display(n);
     if (n !== value) options.change(n);
     else if (was) options.cancel();
   }
@@ -145,13 +156,26 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     drawn = undefined;
     const next = n === null ? undefined : n;
     if (n === undefined || next === value) {
-      input.value = shown(value);
+      display(value);
       options.cancel();
-    } else options.change(next);
+    } else {
+      if (range) display(next);
+      options.change(next);
+    }
+  }
+
+  function reset(): void {
+    if (options.reset !== undefined && !input.disabled) pick(options.reset);
   }
 
   const mark = createFieldMark(label, options.mark, {
-    start: () => (input.disabled ? undefined : startValue()),
+    start() {
+      if (input.disabled) return;
+      // Finish any typed edit before the drag previews. Focus stays in the
+      // pane on a control that leaves Undo to the pane.
+      range?.focus({ preventScroll: true });
+      return startValue();
+    },
     move(from, steps) {
       const next = round(options.drag?.(from, steps) ?? from + steps * step);
       if (next !== read() || !pending) preview(next);
@@ -161,13 +185,23 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       input.focus();
       input.select();
     },
-    reset() {
-      if (options.reset !== undefined && !input.disabled) pick(options.reset);
-    },
+    reset,
   });
-  const element = el("div", "number-box form-input");
   element.classList.toggle("mark-at-end", !!options.markAtEnd);
   element.append(mark, input);
+  if (range) {
+    element.classList.add("filled");
+    range.type = "range";
+    range.min = String(min);
+    range.max = String(max);
+    range.step = String(step);
+    range.setAttribute("aria-label", label);
+    range.addEventListener("input", () => preview(range.valueAsNumber));
+    range.addEventListener("change", apply);
+    range.addEventListener("pointercancel", drop);
+    range.addEventListener("dblclick", reset);
+    element.append(range);
+  }
   const chevron = options.presets && presetChevron(options.presets);
   if (chevron) element.append(chevron);
 
@@ -224,10 +258,11 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     element,
     show(next) {
       value = next;
-      if (!pending) input.value = shown(next);
+      if (!pending) display(next);
     },
     setDisabled(disabled) {
       input.disabled = disabled;
+      if (range) range.disabled = disabled;
       if (chevron) chevron.disabled = disabled;
     },
   };

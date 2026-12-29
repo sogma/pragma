@@ -6299,6 +6299,8 @@ export function createCanvasPane(
     const opacity = createNumberBox({
       label: named("Opacity"),
       mark: { glyph: "var(--icon-opacity)" },
+      filled: true,
+      selectOnFocus: true,
       min: 0,
       max: 100,
       step: 1,

@@ -31,7 +31,8 @@ function setup(initial: LayerFilm = DEFAULT_FILM) {
   document.body.append(element);
   fields.show(initial, true);
   const button = (name: string) => element.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement;
-  const input = (name: string) => element.querySelector(`input[aria-label="${name}"]`) as HTMLInputElement;
+  const input = (name: string) => element.querySelector(`input[type=text][aria-label="${name}"]`) as HTMLInputElement;
+  const range = (name: string) => element.querySelector(`input[type=range][aria-label="${name}"]`) as HTMLInputElement;
   const format = (mm: number) => {
     const buttons = [...element.querySelectorAll<HTMLButtonElement>(".segmented-option")];
     buttons.find((b) => b.textContent === `${mm} mm`)?.click();
@@ -48,10 +49,75 @@ function setup(initial: LayerFilm = DEFAULT_FILM) {
     if (!found) throw Error(`No menu item for ${name}`);
     return found;
   };
-  return { fields, button, input, enter, format, preview, cancel, change, contextMenu, menuItem, saved: () => stored };
+  const saved = () => stored;
+  return { fields, button, input, range, enter, format, preview, cancel, change, contextMenu, menuItem, saved };
 }
 
 describe("Film fields", () => {
+  it("pairs each number with a range in the units of the selected format", () => {
+    const { fields, input, range, format } = setup();
+    format(16);
+    const tracks = fields.element.querySelectorAll<HTMLInputElement>(".number-box.filled > input[type=range]");
+    expect(tracks).toHaveLength(12);
+    for (const track of tracks) {
+      const field = input(track.getAttribute("aria-label") ?? "");
+      expect(track.previousElementSibling).toBe(field);
+      expect(field.previousElementSibling?.classList.contains("field-mark")).toBe(true);
+      expect(track.valueAsNumber).toBe(Number.parseFloat(field.value));
+    }
+    const limits = (name: string) => {
+      const { min, max, step } = range(name);
+      return [min, max, step];
+    };
+    for (const name of ["Softness", "Grain amount", "Halation amount", "Bloom amount"]) {
+      expect(limits(name)).toEqual(["0", "100", "1"]);
+    }
+    expect(limits("Grain size")).toEqual(["0.6", "5.9", "0.1"]);
+    expect(limits("Halation radius")).toEqual(["2", "157", "1"]);
+    expect(limits("Bloom radius")).toEqual(["2", "353", "1"]);
+    expect(limits("Seed")).toEqual(["0", "99999", "1"]);
+  });
+
+  it("restores the fill after a canceled preview and saves one drag in 35 mm units", () => {
+    const original: LayerFilm = { ...DEFAULT_FILM, format: 16 };
+    const { input, range, preview, cancel, change, saved } = setup(original);
+    const size = range("Grain size");
+    const fill = () => Number(size.parentElement?.style.getPropertyValue("--amount"));
+    const move = (value: string) => {
+      size.value = value;
+      size.dispatchEvent(new Event("input"));
+    };
+    move("5.9");
+    expect(fill()).toBe(1);
+    expect(input("Grain size").value).toBe("5.9×");
+    expect(preview).toHaveBeenLastCalledWith({ ...original, size: 3 });
+    size.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(size.value).toBe("2.2");
+    expect(input("Grain size").value).toBe("2.2×");
+    expect(fill()).toBeCloseTo((2.2 - 0.6) / (5.9 - 0.6));
+    move("2.4");
+    move("2.6");
+    expect(preview).toHaveBeenLastCalledWith({ ...original, size: 1.326531 });
+    expect(change).not.toHaveBeenCalled();
+    size.dispatchEvent(new Event("change"));
+    expect(change).toHaveBeenCalledOnce();
+    expect(saved()).toEqual({ ...original, size: 1.326531 });
+  });
+
+  it("resets ranges to the selected emulsion, including its unrounded grain size", () => {
+    const { button, menuItem, enter, range, saved } = setup({ ...DEFAULT_FILM, format: 16 });
+    button("Emulsion: Unbacked").click();
+    menuItem("High speed").click();
+    enter("Grain amount", "70");
+    enter("Grain size", "2.6");
+    expect(range("Grain amount").value).toBe("70");
+    range("Grain amount").dispatchEvent(new MouseEvent("dblclick"));
+    range("Grain size").dispatchEvent(new MouseEvent("dblclick"));
+    expect(saved()).toEqual({ ...DEFAULT_FILM, format: 16, emulsion: "fast", ...FILM_EMULSIONS.fast.params });
+    expect(button("Emulsion: High speed").classList.contains("edited")).toBe(false);
+  });
+
   it("scales the three dimensions together and preserves edited sizes across formats", () => {
     const { input, enter, format, saved } = setup();
     const dimensions = () => ["Grain size", "Halation radius", "Bloom radius"].map((key) => input(key).value);
@@ -108,7 +174,7 @@ describe("Film fields", () => {
   });
 
   it("previews a drag at the active format and commits once, including a seed change and bypass separately", () => {
-    const { input, button, preview, change, saved } = setup({ ...DEFAULT_FILM, format: 16 });
+    const { input, range, button, preview, change, saved } = setup({ ...DEFAULT_FILM, format: 16 });
     const drag = (type: string, clientX: number) =>
       input("Grain size").previousElementSibling?.dispatchEvent(
         new PointerEvent(type, { clientX, button: 0, pointerId: 1 }),
@@ -126,9 +192,13 @@ describe("Film fields", () => {
     button("Grain enabled").click();
     expect(input("Grain size").disabled).toBe(true);
     expect(input("Grain amount").disabled).toBe(true);
+    expect(range("Grain size").disabled).toBe(true);
+    expect(range("Grain amount").disabled).toBe(true);
     expect(input("Halation radius").disabled).toBe(false);
+    expect(range("Halation radius").disabled).toBe(false);
     expect(saved()).toEqual({ ...before, grainOff: true });
     button("Grain enabled").click();
+    expect(range("Grain amount").disabled).toBe(false);
     expect(saved()).toEqual(before);
     button("Reset Film").click();
     expect(saved()).toEqual(DEFAULT_FILM);

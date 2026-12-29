@@ -188,6 +188,31 @@ describe("createNumberBox", () => {
     expect(actions.preview).toHaveBeenLastCalledWith(161);
   });
 
+  it("keeps a filled track in sync with the label, arrows and typed values", () => {
+    const { field, input, mark, actions } = box({ filled: true, min: 0, max: 100, unit: "%" });
+    const track = field.element.querySelector<HTMLInputElement>('input[type="range"]');
+    if (!track) throw new Error("Missing range");
+    const state = () => [track.value, track.getAttribute("aria-valuetext"), input.value];
+    expect(state()).toEqual(["40", "40%", "40%"]);
+    input.focus();
+    pointer(mark, "pointerdown", 20);
+    pointer(mark, "pointermove", 30);
+    expect(document.activeElement).toBe(track);
+    expect(state()).toEqual(["45", "45%", "45%"]);
+    pointer(mark, "pointercancel", 30);
+    key(input, "ArrowDown");
+    expect(state()).toEqual(["39", "39%", "39%"]);
+    key(input, "Escape");
+    expect(state()).toEqual(["40", "40%", "40%"]);
+    expect(actions.change).not.toHaveBeenCalled();
+    type(input, "100");
+    key(input, "Enter");
+    expect(state()).toEqual(["100", "100%", "100%"]);
+    expect(field.element.style.getPropertyValue("--amount")).toBe("1");
+    expect(actions.change).toHaveBeenCalledOnce();
+    expect(box().field.element.querySelector('input[type="range"]')).toBeNull();
+  });
+
   it("selects the whole value on the first press when requested, leaving later clicks to the caret", () => {
     const { input } = box({ selectOnFocus: true });
     const press = () => {

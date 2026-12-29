@@ -610,8 +610,19 @@ describe("an open canvas", () => {
     ]);
 
     const strip = pane.controls?.querySelector(".canvas-layer-strip");
-    expect(strip?.querySelector('input[type="range"], .number-box-chevron')).toBeNull();
+    const track = strip?.querySelector<HTMLInputElement>('input[type="range"][aria-label="Opacity"]');
+    if (!track) throw new Error("no opacity slider");
+    expect(track.value).toBe("50");
+    expect(strip?.querySelector(".number-box-chevron")).toBeNull();
+    track.value = "30";
+    track.dispatchEvent(new Event("input"));
+    expect(opacity.value).toBe("30%");
+    expect(stage()[0].getAttribute("style")).toContain("opacity: 0.3");
+    expect(saved()).toBe(after);
+    track.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-opacity="0.3"');
     strip?.querySelector(".field-mark")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(track.value).toBe("100");
     expect(opacity.value).toBe("100%");
     expect(saved()).toContain('data-opacity="1" style="left: 1px; top: 1px; z-index: 2"');
   });
@@ -8276,9 +8287,8 @@ describe("the Gradient tool", () => {
     pane.pickTool("move");
     pressRow(pane, 0);
     expect(pane.element.querySelector<HTMLElement>(".canvas-selection")?.hidden).toBe(true);
-    const labels = [...(pane.controls?.querySelectorAll(".canvas-layer-settings input") ?? [])].map((input) =>
-      input.getAttribute("aria-label"),
-    );
+    const boxes = pane.controls?.querySelectorAll('.canvas-layer-settings input[type="text"]');
+    const labels = [...(boxes ?? [])].map((input) => input.getAttribute("aria-label"));
     expect(labels).toEqual(["Opacity", "Stop opacity", "Stop position"]);
     row(menu(deps, picker(pane, "Type")), "Radial").run();
     expect(saved()).toContain('data-gradient="radial 0 50 100 50,');
