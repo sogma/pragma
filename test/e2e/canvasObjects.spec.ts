@@ -635,8 +635,7 @@ test("makes a text's letters solid where they lay flat, mirrored from behind, an
   const canvas = await open(page, request, layers, { "letters.woff2": await readFile(LETTERS) });
   const stage = async () => inkOf(await canvas.box.screenshot());
   const letter = canvas.box.locator(':scope > li[data-name="L"]');
-  await expect(letter).toHaveText("L");
-  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await expect(letter.locator('img.canvas-text-ink[alt="L"]')).toBeVisible();
   const [flat, original] = [await stage(), await canvas.text()];
   expect(flat.flat().filter(Boolean).length).toBeGreaterThan(40);
 
@@ -667,12 +666,14 @@ test("makes a text's letters solid where they lay flat, mirrored from behind, an
   await page.keyboard.type("I");
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await canvas.solids()).I?.extrusion.snapshot ?? snapshot).not.toBe(snapshot);
-  const picture = canvas.box.locator(':scope > li[data-name="I"] img');
+  const edited = canvas.box.locator(':scope > li[data-name="I"]');
+  const picture = edited.locator("img:not(.canvas-text-ink)");
   await expect(picture).toBeVisible();
   expect(await canvas.text()).toContain(">I</li>");
 
   await page.locator("#inspector-controls").getByRole("button", { name: "Hide 3D" }).click();
   await expect(picture).toHaveCount(0);
+  await expect(edited.locator('img.canvas-text-ink[alt="I"]')).toBeVisible();
   await expect(page.locator(".canvas-object-ball")).toBeHidden();
   await expect.poll(async () => (await canvas.solids()).I.extrusion.hidden).toBe(true);
   expect(apart(await stage(), await inkOf(await exported(request, canvas.canvasPath)))).toBeLessThan(0.05);
