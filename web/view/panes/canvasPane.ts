@@ -301,6 +301,7 @@ import {
 } from "../../lib/maskPixels.ts";
 import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
 import { createObjectBall, draggedView } from "../../lib/objectBall.ts";
+import { createObjectDetail, type DetailLayer } from "../../lib/objectDetail.ts";
 import {
   type BrushStroke,
   beginStroke,
@@ -1178,6 +1179,7 @@ interface StageSide {
   paintings: { key: string; view: PaintView }[];
   /** Layers whose transformed pixels need drawing before magnification. */
   resample: Map<string, () => void>;
+  details: DetailLayer[];
   text: ReturnType<typeof createCanvasTextInk>;
   film: ReturnType<typeof createFilmStage>;
   lut: ReturnType<typeof createLutStage>;
@@ -1333,6 +1335,8 @@ export function createCanvasPane(
     announce: (text) => void group.announce(text),
   });
   let lightTried: ObjectLight | undefined;
+  const detail = createObjectDetail(() => deps.drawings.rest());
+  const offLoss = deps.drawings.onLoss(detail.clear);
   const savedScene = (): ObjectScene => ({ ...canvasSize(), layers, light: sceneLight(parsed?.light) });
   // The layers as the last change asked for them, landed or not.
   const shownLayers = (): readonly CanvasLayer[] => (standIn ? layers : objects.shown(savedScene()).layers);
@@ -1427,11 +1431,7 @@ export function createCanvasPane(
   // Under the outline, so the selection's handles take a press before it.
   const compareLine = createCompareLine(viewport, {
     size: canvasSize,
-    edges() {
-      const { left, top, right, bottom } = stage.getBoundingClientRect();
-      const [from, to] = [canvasPoint(left, top), canvasPoint(right, bottom)];
-      return { left: from.x, top: from.y, right: to.x, bottom: to.y };
-    },
+    edges: viewEdges,
     // By the column's width, not its place on screen: that is off to the
     // right while it slides in.
     clear() {
@@ -1671,7 +1671,8 @@ export function createCanvasPane(
   let fittedView = view;
 
   function apply(next: typeof view): void {
-    if (next.zoom !== view.zoom) {
+    const ratio = window.devicePixelRatio || 1;
+    if (next.zoom !== view.zoom || ratio !== displayScale) {
       window.clearTimeout(rescaling);
       rescaling = window.setTimeout(() => {
         masks.fit(view.zoom);
@@ -1681,12 +1682,13 @@ export function createCanvasPane(
           side.lut.rescale();
         }
         if (useProof() !== needsProof) updateProof("view");
+        rescaling = 0;
+        refine();
       }, 150);
     }
     // At fractional display scales a live image and the flattened preview
     // can round opposite ways. Snap the origin and break ties where a
     // magnified pixel edge lands exactly through a screen pixel's center.
-    const ratio = window.devicePixelRatio || 1;
     const fractional = !Number.isInteger(ratio);
     const scale = next.zoom * ratio;
     if (scale === 1 || (fractional && next.zoom >= 1)) {
@@ -1718,6 +1720,10 @@ export function createCanvasPane(
     liveMask?.live.moved();
     window.clearTimeout(settling);
     compareLine.place();
+    if (edited.details.length || (split && original?.details.length)) {
+      refine(true);
+      settling = window.setTimeout(refine, 150);
+    }
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -1728,13 +1734,22 @@ export function createCanvasPane(
     onPanZoomEnd: (next) => {
       if (next.x !== fittedView.x || next.y !== fittedView.y || next.zoom !== fittedView.zoom) fitted = false;
       window.clearTimeout(settling);
-      settling = window.setTimeout(compareLine.settle, 150);
+      settling = window.setTimeout(() => {
+        compareLine.settle();
+        refine();
+      }, 150);
     },
     // Lit, not picked: picking Hand would end typing and drop a polygon
     // under way, which a pan leaves alone.
     onMiddlePan: (active) => toolColumn.light(active ? "hand" : undefined),
   });
   apply(view);
+
+  function viewEdges() {
+    const { left, top, right, bottom } = stage.getBoundingClientRect();
+    const [from, to] = [canvasPoint(left, top), canvasPoint(right, bottom)];
+    return { left: from.x, top: from.y, right: to.x, bottom: to.y };
+  }
 
   // A place in the window, in canvas pixels.
   function canvasPoint(clientX: number, clientY: number): { x: number; y: number } {
@@ -1807,10 +1822,21 @@ export function createCanvasPane(
     compareLine.place();
     fill.moved();
     reading.moved();
+    refine();
   });
   resizes.observe(stage);
   // It opens and shuts beside the names over the canvas.
   resizes.observe(toolColumn.element);
+  let resolution: MediaQueryList | undefined;
+  function watchResolution() {
+    resolution = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    resolution?.addEventListener?.("change", displayChanged, { once: true });
+  }
+  function displayChanged() {
+    watchResolution();
+    apply({ ...view });
+  }
+  watchResolution();
 
   // The file of a layer's own picture, an object's snapshot.
   function imageOf(layer: CanvasLayer): ShownImage | undefined {
@@ -2011,7 +2037,8 @@ export function createCanvasPane(
   function liveIn(item: HTMLElement, layer: PlacedLayer, side: StageSide, visible = true) {
     const solid = item !== editing?.item && drawsSnapshot(layer);
     const sharpness = view.zoom * (window.devicePixelRatio || 1);
-    const live = solid && visible ? objects.live(layer, lightTried ?? shownLight(), side.masks, sharpness) : undefined;
+    const scale = pixelView && !split ? Math.min(1, sharpness) : sharpness;
+    const live = solid && visible ? objects.live(layer, lightTried ?? shownLight(), side.masks, scale) : undefined;
     const typed = lettered !== undefined && layer.key === lettered;
     if (typed && solid && visible && (!live || live.canvas)) lettered = undefined;
     const extrusion = solid && !(typed && lettered !== undefined) ? shownExtrusion(layer) : undefined;
@@ -2191,11 +2218,11 @@ export function createCanvasPane(
 
   // How far past a pixel the effects of the layer at `at`, and those of the
   // groups it is in, read what its mask lets through.
-  function readPast(at: LayerPath): number {
+  function readPast(at: LayerPath, tree: readonly CanvasLayer[] = layers, beforeBlur = false): number {
     const read = at.map((_, depth) => {
-      const layer = layerAtPath(layers, at.slice(0, depth + 1));
+      const layer = layerAtPath(tree, at.slice(0, depth + 1));
       if (!format || !layer || !takesEffects(layer)) return 0;
-      return format.effectsRead(depth === at.length - 1 ? { ...layer, blur: undefined } : layer);
+      return format.effectsRead(!beforeBlur && depth === at.length - 1 ? { ...layer, blur: undefined } : layer);
     });
     return read.reduce((sum, each) => sum + each, 0);
   }
@@ -2418,6 +2445,7 @@ export function createCanvasPane(
     pixelView = on;
     viewToggle.setAttribute("aria-pressed", String(on));
     showViewToggle();
+    refine();
   }
 
   function showViewToggle(): void {
@@ -2441,6 +2469,22 @@ export function createCanvasPane(
     );
     if (film && (!vector || view.zoom * (window.devicePixelRatio || 1) <= 1)) return true;
     return vector ? pixelView : sampled && view.zoom > 1;
+  }
+
+  // Keep a complete frame while navigating. If it no longer covers the
+  // visible part of a layer, its picture fills in until the view settles.
+  function refine(moving = false) {
+    const other = split ? original?.details : undefined;
+    if (!edited.details.length && !other?.length) return detail.clear();
+    if (!path || !parsed || standIn || dragging || staged !== layers || objects.busy() || useProof())
+      return detail.clear();
+    const { width, height } = canvasSize();
+    const edges = viewEdges();
+    const area = isInfinite() ? edges : clipBox(edges, { left: 0, top: 0, right: width, bottom: height });
+    if (boxWidth(area) <= 0 || boxHeight(area) <= 0) return detail.clear();
+    const seen = { x: area.left, y: area.top, width: boxWidth(area), height: boxHeight(area) };
+    const layersInView = other ? [...edited.details, ...other] : edited.details;
+    detail.show(layersInView, seen, view.zoom * (window.devicePixelRatio || 1), moving || !!rescaling);
   }
 
   function nativePixels(drawing: CanvasImageLayer): boolean {
@@ -2510,6 +2554,7 @@ export function createCanvasPane(
       pictures: new Map(),
       paintings: [],
       resample: new Map(),
+      details: [],
       text: createCanvasTextInk(deps.fetchTextOutlines, textLoaded),
       film: createFilmStage(
         (look) => {
@@ -2571,6 +2616,7 @@ export function createCanvasPane(
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
     const paintings: StageSide["paintings"] = [];
+    const pictures: { layer: SnapshotLayer; at: LayerPath; image: HTMLImageElement }[] = [];
     const sampling = showsLook("levels");
     side.items.clear();
     side.resample.clear();
@@ -2643,6 +2689,7 @@ export function createCanvasPane(
           restingPictures.set(item, img);
           const canvas = shown ? side.film.draw(pathKey(at), placed, img, drawn) : undefined;
           if (canvas) placed = afterFilm(placed, drawn);
+          else if (drawsSnapshot(layer)) pictures.push({ layer, at, image: img });
           item.append(canvas ?? img);
         }
         item.setAttribute("style", drawn.layerStyle(placed, stacks.get(layer) ?? 1));
@@ -2670,6 +2717,29 @@ export function createCanvasPane(
       else held.length = Math.min(held.length, used);
     }
     side.paintings = paintings;
+    side.details = [];
+    if (pictures.length) {
+      const visible = new Set<SnapshotLayer>();
+      stagePixels(
+        tree,
+        canvasSize(),
+        drawn,
+        () => true,
+        (layer) => visible.add(layer),
+      );
+      for (const { layer, at, image } of pictures) {
+        if (!visible.has(layer)) continue;
+        if (layer.kind === "text" && !layer.font && layer.fontFamily && (!installed || !isInstalled(layer.fontFamily)))
+          continue;
+        const drawing = objects.detail(layer, savedScene());
+        if (!drawing) continue;
+        const { x, y, width, height, rotation } = stagePicture(layer);
+        if (!width || !height) continue;
+        const box = { x, y, width, height, rotation };
+        const key = `${side.masks}/${pathKey(at)}`;
+        side.details.push({ key, image, drawing, box, reach: readPast(at, tree, true) });
+      }
+    }
   }
 
   // The element drawing `pixels`, one `taken` doesn't hold: the one that
@@ -3124,6 +3194,7 @@ export function createCanvasPane(
     }
     if (original) original.clip.hidden = !split;
     compareLine.show(tree && comparedName());
+    refine();
   }
 
   function redrawOriginal(): void {
@@ -4460,6 +4531,7 @@ export function createCanvasPane(
     if (owed) drawStage();
     else if (proofHeld) updateProof();
     proofHeld = false;
+    refine();
     return opened === path;
   }
 
@@ -8260,6 +8332,9 @@ export function createCanvasPane(
     const copy = item.cloneNode(!nested) as HTMLElement;
     if (nested) copy.append(...Array.from(item.children, (child) => copyDrawn(child, picture)));
     else copyPaintings(item, copy);
+    // A viewport crop would leave holes in the navigator and in any
+    // adjustment that reads the whole canvas.
+    for (const frame of copy.querySelectorAll(".canvas-object-detail")) frame.remove();
     copy.removeAttribute("contenteditable");
     copy.classList.remove("editing");
     return copy;
@@ -10170,6 +10245,8 @@ export function createCanvasPane(
   let filesDue = false;
 
   function dropObjects(): void {
+    detail.clear();
+    edited.details = [];
     objects.drop();
     lightTried = undefined;
   }
@@ -10448,6 +10525,9 @@ export function createCanvasPane(
     clearArea: () => void area.clear(),
     dispose() {
       objects.drop();
+      detail.clear();
+      offLoss();
+      resolution?.removeEventListener?.("change", displayChanged);
       path = undefined;
       clearPictures();
       edited.pictures.clear();

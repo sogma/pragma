@@ -10,7 +10,9 @@
 import type { AgentModelList, FlowAgent } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
 import type { AreaBox, AreaShape } from "./canvasArea.ts";
+import type { LayerExtrusion, SnapshotBox } from "./canvasExtrusion.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
+import type { ObjectLight } from "./canvasObject.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
 import type { FlowDependencyProblem } from "./flowDependencies.ts";
@@ -1337,18 +1339,19 @@ export type CanvasTextOutlinesResponse = {
   svg: string;
 } | null;
 
-/** A layer whose image is there: its image's address, and the address of
- * the folder of the scope it sits in, which a grant to draw it names. */
+/** An asset and the scope a grant to draw it names. A pin may swap its
+ * picture for a replacement that needs a different asset. */
 export interface CanvasLayerRead {
   name: string;
   path: string;
   scope: string;
   /** The layer's id, when it has one. */
   id?: string;
+  /** Absent for assets needed either way, including masks and LUTs. */
+  when?: "saved" | "replaced";
 }
 
-// GET /api/canvas/layers — the images the canvas at `path` draws, each layer
-// whose image is there, top first: what a read of its picture reads.
+// GET /api/canvas/layers — the assets the canvas at `path` can draw.
 export interface CanvasLayersResponse {
   layers: CanvasLayerRead[];
 }
@@ -3182,12 +3185,43 @@ export interface FlowSaveImageResponse {
   kept: boolean;
 }
 
-// POST /api/flow/canvas-picture — the canvas's flattened image with
-// `replacements` drawn, for the run alone: never kept, the file unchanged.
-// Answers a FlowReadResult of kind "image".
+/** Only a solid's new content travels to the renderer. File access and
+ * placement stay with the host that checked the canvas and its grants. */
+export type FlowCanvasSolid = {
+  id: string;
+  name: string;
+  key: string;
+  flat: { width: number; height: number };
+  look: Pick<
+    LayerExtrusion,
+    "view" | "groundShadow" | "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor"
+  > & {
+    light: ObjectLight;
+    color: string;
+    rotation?: number;
+  };
+} & (
+  | { outlines: NonNullable<CanvasTextOutlinesResponse>; size: number }
+  | { image: PickedImagePayload; vector?: { width: number; height: number } }
+);
+
+/** The total encoded bytes of the 3D layers in either direction. */
+export const MAX_FLOW_SOLID_DATA = 96 * 1024 * 1024;
+
+export interface FlowSolidPicture {
+  id: string;
+  box: SnapshotBox;
+  data: string;
+}
+
+export type FlowCanvasPictureResponse = FlowReadResult | { kind: "solids"; request: string; solids: FlowCanvasSolid[] };
+
+// POST /api/flow/canvas-picture — a run's flattened image. A request for
+// solids takes a second call with the same inputs and the temporary PNGs.
 export interface FlowCanvasPictureRequestBody extends FlowRequestBody {
   targetPath: string;
   replacements: CanvasReplacement<MediaGraph>[];
+  drawn?: { request: string; pictures: FlowSolidPicture[] };
   preview?: boolean;
   run?: string;
 }

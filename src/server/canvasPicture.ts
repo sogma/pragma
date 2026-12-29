@@ -162,6 +162,7 @@ export interface FoundText {
 
 export interface FoundCanvas extends PreparedCanvas {
   canvas: ParsedCanvas;
+  solid?: CanvasAssets["solid"];
   /** Every layer that draws a picture file, in groups too, top first. */
   layers: FoundLayer[];
   /** Every text layer, in groups too, top first. */
@@ -241,20 +242,32 @@ export async function findCanvasInText(
   return { canvas, replaced: prepared.replaced, layers, texts, luts, masks, version };
 }
 
-/** Only drawn assets reach a grant check, before any cached picture or
- * asset bytes go to the reader. */
-export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
-  const files = [
-    ...drawnLayers(found).map(({ layer, image }) => ({ layer, file: image.path })),
+/** Planning from the saved canvas needs a pin's two possible reads.
+ * At draw time the prepared canvas already holds just the ones to check,
+ * before any cached picture or asset bytes go to the reader. */
+export function canvasLayerReads(spaceRoot: string, found: FoundCanvas, planFor?: string): CanvasLayerRead[] {
+  const files: { layer: CanvasLayer; file: string; when?: CanvasLayerRead["when"] }[] = [
+    ...drawnLayers(found).map(({ layer, image }) => ({
+      layer,
+      file: image.path,
+      when: planFor && layer.kind !== "object" && layer.id ? ("saved" as const) : undefined,
+    })),
     ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ layer, file: font.path }] : [])),
     ...found.luts.flatMap(({ layer, file, drawn }) => (file && drawn ? [{ layer, file: file.path }] : [])),
     ...found.masks.flatMap(({ layer, image, drawn }) => (image && drawn ? [{ layer, file: image.path }] : [])),
   ];
-  return files.map(({ layer, file }) => {
+  if (planFor) {
+    for (const { layer, drawn } of found.layers) {
+      if (!drawn || !layer.id || layer.kind !== "text" || !layer.font) continue;
+      const font = findFont(spaceRoot, layer.font, planFor);
+      if (font) files.push({ layer, file: font.path, when: "replaced" });
+    }
+  }
+  return files.map(({ layer, file, when }) => {
     const rooted = parseRootedPath(file);
     const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, file), rooted.path) };
     const read = { name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
-    return layer.id === undefined ? read : { ...read, id: layer.id };
+    return layer.id === undefined ? read : { ...read, id: layer.id, ...(when && { when }) };
   });
 }
 
@@ -274,17 +287,26 @@ export async function drawCanvasFor(
   store: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
   card = false,
+  prepareSolids?: (found: FoundCanvas) => Promise<CanvasAssets["solid"]>,
 ) {
   const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
   const text = await readSpaceFile(spaceRoot, canvasPath);
   const found = await findCanvasInText(spaceRoot, canvasPath, text, replacements);
   if (!found) return undefined;
-  for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
+  const reads = canvasLayerReads(spaceRoot, found);
+  for (const layer of reads) await allow(layer);
+  if (prepareSolids) found.solid = await prepareSolids(found);
   const { width, height, metadata } = found.canvas;
   // Only a replacement bypasses the shared full-size cache.
   const preview = card && found.replaced.size > 0 && Math.max(width, height) > CANVAS_PREVIEW_EDGE;
   const data = await canvasPicture(found, rootDir, filePath, store, { preview, onScreen: card });
-  return { data, images: pictureImages(found), metadata, canvas: { width, height, version: found.version, preview } };
+  return {
+    data,
+    images: pictureImages(found),
+    reads,
+    metadata,
+    canvas: { width, height, version: found.version, preview },
+  };
 }
 
 /** The rooted paths of the images the found canvas's picture draws, top
@@ -422,9 +444,14 @@ export async function canvasTextOutlines(
   canvasPath: string,
   layer: CanvasTextSetting,
 ): Promise<CanvasTextOutlinesResponse> {
+  return outlinesForFace(await textFace(spaceRoot, canvasPath, layer), layer);
+}
+
+/** Use the same resolved face the run checked. Looking the path up again
+ * could give a replacement access to a different font. */
+export async function outlinesForFace(face: TextFace, layer: CanvasTextSetting): Promise<CanvasTextOutlinesResponse> {
   const processor = imageProcessor();
   if (!processor.outlineText) throw new UndrawableCanvas("This host can't preview text outlines.");
-  const face = await textFace(spaceRoot, canvasPath, layer);
   const fonts = await textFonts(face, async (file, source) => {
     const handle = source === "host" ? await open(file, "r") : await contentFiles.open(file);
     try {
@@ -722,6 +749,7 @@ async function flattenFound(found: FoundCanvas, asked: Asked, output?: DeepExpor
     return value;
   }
   const assets: CanvasAssets = {
+    solid: found.solid,
     image: async (layer) => source(required(images.get(layer), "image", pictureSrc(layer))),
     mask: async (mask) => source(required(masks.get(mask), "mask", mask.src)),
     fonts(layer) {

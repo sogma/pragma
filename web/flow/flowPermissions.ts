@@ -4,7 +4,7 @@
 import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
 import type { PreparedRun } from "../../src/protocol/flowCompile.ts";
 import { capabilityToAsk, flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
-import { canvasReadsForRun, LOAD_CANVAS_NODE_TYPE, replacedImageLayers } from "../../src/protocol/loadCanvasNode.ts";
+import { canvasReadsForRun, replacedCanvasLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { formatAddressLink } from "../../src/protocol/relativeReference.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import {
@@ -103,8 +103,7 @@ export async function runTextModel(prepared: PreparedRun, lists: ModelLists) {
 }
 
 /** A prepared run's needs, which it holds resolved, as its prompt asks for
- * them, with each canvas's image, font and LUT scopes included. A wired
- * image saves a read of the original file alone. */
+ * them, including the scopes each canvas draws from with its wires. */
 export async function withCanvasLayers(
   needs: readonly CapabilityNeed[],
   flowPath: string,
@@ -117,9 +116,9 @@ export async function withCanvasLayers(
     const need = { nodeId, capability: capabilityToAsk(capability) };
     result.push(need);
     if (need.capability.type !== "readFile" || need.capability.wired) continue;
-    const canvasNode = graph?.nodes.some((node) => node.id === need.nodeId && node.type === LOAD_CANVAS_NODE_TYPE);
-    const replaced = canvasNode && graph ? replacedImageLayers(graph, need.nodeId, picked) : undefined;
-    for (const capability of await canvasLayerCapabilities(need.capability, flowPath, replaced)) {
+    const replaced = graph && replacedCanvasLayers(graph, need.nodeId, picked);
+    const { scopes } = await canvasLayerPlan(need.capability, flowPath, replaced);
+    for (const capability of scopes) {
       const key = flowCapabilityKey(capability);
       if (asked.has(key)) continue;
       asked.add(key);
@@ -131,20 +130,24 @@ export async function withCanvasLayers(
 
 /** A grant for each scope the picture reads from. An unreadable canvas
  * offers no scopes to approve. */
-export async function canvasLayerCapabilities(
+export async function canvasLayerPlan(
   capability: FlowReadFileCapability,
   flowPath: string,
   replaced?: ReadonlySet<string>,
-): Promise<FlowReadLayersCapability[]> {
+): Promise<{ scopes: FlowReadLayersCapability[]; replacesPicture: boolean }> {
   const canvas = addressOf(capability, flowPath);
-  if (canvas === undefined || !isCanvasFile(canvas)) return [];
+  if (canvas === undefined || !isCanvasFile(canvas)) return { scopes: [], replacesPicture: false };
   const read = await fetchCanvasLayers(formatRootedPath(parseRootedPath(canvas))).catch(() => []);
   const layers = canvasReadsForRun(read, replaced);
-  return [...new Set(layers.map((layer) => layer.scope))].map((scope) => ({
-    type: "readLayers",
-    path: formatAddressLink(parseRootedPath(scope)),
-    layerOf: formatAddressLink(parseRootedPath(canvas)),
-  }));
+  const scopes = [...new Set(layers.map((layer) => layer.scope))].map(
+    (scope): FlowReadLayersCapability => ({
+      type: "readLayers",
+      path: formatAddressLink(parseRootedPath(scope)),
+      layerOf: formatAddressLink(parseRootedPath(canvas)),
+    }),
+  );
+  const replacesPicture = read.some(({ when, id }) => when && id && replaced?.has(id));
+  return { scopes, replacesPicture };
 }
 
 /** Each column grant with its column as its Table names it, so a prompt

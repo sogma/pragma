@@ -30,7 +30,6 @@ import type {
   CanvasLayerRead,
   CanvasLayersResponse,
   CanvasMergeLayersRequestBody,
-  CanvasReplacement,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
   ChatFileResponse,
@@ -76,6 +75,7 @@ import type {
   FlowAddToNoteRequestBody,
   FlowAppModeRequestBody,
   FlowCanvasPictureRequestBody,
+  FlowCanvasPictureResponse,
   FlowClassRowsRequestBody,
   FlowClassRowsResponse,
   FlowContextScopesRequestBody,
@@ -1877,23 +1877,13 @@ export async function requestFlowImage(
 }
 
 export async function requestFlowCanvasPicture(
-  kind: AccessKind,
-  path: string,
-  targetPath: string,
-  replacements: readonly CanvasReplacement<MediaGraph>[],
-  run?: string,
-  preview = false,
-): Promise<FlowReadResult> {
-  return request<FlowReadResult>("/api/flow/canvas-picture", {
+  body: FlowCanvasPictureRequestBody,
+  signal?: AbortSignal,
+): Promise<FlowCanvasPictureResponse> {
+  return request<FlowCanvasPictureResponse>("/api/flow/canvas-picture", {
     method: "POST",
-    body: {
-      kind,
-      path,
-      targetPath,
-      replacements: [...replacements],
-      ...(preview && { preview }),
-      ...(run !== undefined ? { run } : {}),
-    } satisfies FlowCanvasPictureRequestBody,
+    body,
+    signal,
     fallback: "Couldn't draw the canvas",
   });
 }

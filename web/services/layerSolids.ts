@@ -1,6 +1,6 @@
 // What a canvas's texts and images are made solid from: a text's outlines, as
 // the host draws them, and the outline of what an image shows.
-import type { CanvasLayerFont } from "../../src/protocol/api.ts";
+import type { CanvasLayerFont, CanvasTextOutlinesResponse } from "../../src/protocol/api.ts";
 import type { CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
 import { fetchCanvasTextOutlines } from "../core/apiClient.ts";
 import { glyphLoops } from "../lib/glyphLoops.ts";
@@ -8,7 +8,7 @@ import { cutImage, type ImageCut } from "../lib/imageCut.ts";
 import { boxHeight, boxWidth, type PaintedImage } from "../lib/paint.ts";
 import { paintedCanvas } from "../lib/paintedCanvas.ts";
 import { IMAGE_UNITS, TEXT_UNITS, WIDEST_BEVEL } from "../lib/solidLimits.ts";
-import type { SolidSource } from "./objectDrawings.ts";
+import type { ReadSolid, SolidSource } from "./objectDrawings.ts";
 
 type Size = { width: number; height: number };
 
@@ -44,6 +44,14 @@ const LADDER = [2700, 1900, 1400, 1000, 700, 500, 350, 250, 180, 125, 90, 64];
 const VECTOR_SIDE = 2048;
 // Images cut out last, which a new size of their layer needs again.
 const MAX_CUTS = 4;
+
+/** Keep the same mesh detail for a layer whether its outlines came from
+ * the canvas or a Flow's granted read. */
+export function solidLetters(outlines: CanvasTextOutlinesResponse, flat: Size, size: number): ReadSolid {
+  const by = Math.max(1, TEXT_UNITS / size);
+  const loops = outlines ? glyphLoops(outlines, by) : [];
+  return { shape: { loops, width: flat.width * by, height: flat.height * by }, flat };
+}
 
 export function createLayerSolids({ fetchOutlines, loadImage, cut = cutImage }: LayerSolidsDeps): LayerSolids {
   const cuts = new Map<string, Promise<ImageCut>>();
@@ -83,9 +91,7 @@ export function createLayerSolids({ fetchOutlines, loadImage, cut = cutImage }: 
           const flat = outlines
             ? { width: outlines.boxWidth, height: outlines.boxHeight }
             : { width: width ?? 1, height: size * lineHeight };
-          const by = Math.max(1, TEXT_UNITS / size);
-          const loops = outlines ? glyphLoops(outlines, by) : [];
-          return { shape: { loops, width: flat.width * by, height: flat.height * by }, flat };
+          return solidLetters(outlines, flat, size);
         },
       };
     },

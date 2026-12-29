@@ -155,6 +155,45 @@ describe("a browser Flow's dependency checks", () => {
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 
+  it("plans the linked font for 3D text in place of the snapshot, keeping the mask on the same layer", async () => {
+    const title = { id: "title", kind: "text", name: "Tag line" };
+    const config = { canvasPath: canvas.canvasPath, layers: [title] };
+    const graph = {
+      nodes: [
+        { id: "words", type: "text", position, config: { text: "New" } },
+        { id: "poster", type: "loadCanvas", position, config },
+      ],
+      edges: [{ id: "wire", source: "words", sourcePort: "text", target: "poster", targetPort: "title.text" }],
+    };
+    writeFileSync(path.join(space, flow), serializeFlowFile({ version: "1.0", name: "Board", graph }));
+    for (const file of ["masks/hide.png", "art/title.png", "fonts/face.ttf"]) {
+      const dir = path.join(space, path.dirname(file));
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, "AGENTS.md"), "---\npragma:\n---\n");
+      writeFileSync(path.join(space, file), "unused");
+    }
+    writeFileSync(
+      path.join(space, canvas.canvasPath),
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
+        <li data-kind="text" data-name="Tag line" data-id="title" data-size="4" data-font="fonts/face.ttf"
+            data-extrusion="12 2 flat 40" data-snapshot="art/title.png" data-snapshot-box="0 0 4 4"
+            data-mask="masks/hide.png" data-mask-box="0 0 4 4">Old</li>
+      </ol></body></html>`,
+    );
+    await grant("readFile:space:card.canvas.html");
+    expect((await post("grant", { capabilityKey: "readLayers:space:art" })).status).toBe(400);
+    expect(await problems("poster")).toEqual([{ nodeId: "poster", message: expect.stringContaining("space:masks") }]);
+    await grant("readLayers:space:masks");
+    expect(await problems("poster")).toEqual([{ nodeId: "poster", message: expect.stringContaining("space:fonts") }]);
+    await grant("readLayers:space:fonts");
+    expect(await problems("poster")).toEqual([]);
+
+    graph.edges.length = 0;
+    writeFileSync(path.join(space, flow), serializeFlowFile({ version: "1.0", name: "Board", graph }));
+    expect((await post("grant", { capabilityKey: "readLayers:space:fonts" })).status).toBe(400);
+    await grant("readLayers:space:art");
+  });
+
   it("rejects missing, scalar and mixed node id lists", async () => {
     for (const nodeIds of [undefined, "rows", ["rows", 1]]) {
       expect((await post("dependencies", { nodeIds })).status).toBe(400);

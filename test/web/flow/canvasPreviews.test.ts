@@ -40,10 +40,11 @@ describe("the canvas on a live Flow card", () => {
     const grade = (image: Media) => throughLutFile(adjustMedia(image, { filter: "invert", amount: 80 }), lut);
     const preview = grade(await card());
     expect(preview).toMatchObject(size);
-    expect(request).toHaveBeenCalledExactlyOnceWith("flow", path, target, replacements, undefined, true);
+    const body = { kind: "flow", path, targetPath: target, replacements };
+    expect(request).toHaveBeenCalledExactlyOnceWith({ ...body, preview: true }, undefined);
     const full = await fullCanvasPicture(preview);
     expect(full).toEqual(grade(inlineMedia("image/png", "BBBB", size)));
-    expect(request).toHaveBeenLastCalledWith("flow", path, target, replacements, undefined, false);
+    expect(request).toHaveBeenLastCalledWith(body, undefined);
     expect(full && fullCanvasPicture(full)).toBeUndefined();
   });
 

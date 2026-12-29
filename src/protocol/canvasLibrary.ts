@@ -13,6 +13,7 @@ export {
   RefusedReplacement,
   type Replacements,
   renderCanvas,
+  type SolidPicture,
   UndrawableCanvas,
 } from "./canvasCompile.ts";
 export { type LayerExtrusion, pictureSrc } from "./canvasExtrusion.ts";

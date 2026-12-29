@@ -1,11 +1,10 @@
 // Draws a canvas's 3D objects, and its texts and images made solid, live while
 // one is changed and once more for the picture the canvas keeps. It holds the
 // window's one WebGL context for them, since a browser drops the oldest of
-// many, and it loads only when one is first changed: a canvas at rest shows
-// pictures and needs none of this.
+// many. Only an edit or a view finer than the saved picture needs it.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type SnapshotBox, snapshotBox } from "../../src/protocol/canvasExtrusion.ts";
+import { type SnapshotBox, snapshotBox, snapshotPixels } from "../../src/protocol/canvasExtrusion.ts";
 import type { GroundShadow, ObjectLight, ObjectView } from "../../src/protocol/canvasObject.ts";
 import { LIGHT_SETUPS, type LightSetup } from "./lightSetups.ts";
 import { checkModel, MAX_TEXTURE_PIXELS, UnreadableModel } from "./modelFile.ts";
@@ -33,6 +32,17 @@ export interface SolidModel {
   dispose(): void;
 }
 
+/** The part of a saved picture to draw more finely, in its own coordinates. */
+export interface ObjectRegion {
+  box: { width: number; height: number };
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  across: number;
+  down: number;
+}
+
 export interface ObjectStage {
   /** Rejects with a sentence that names the file when it can't be opened. */
   load(bytes: ArrayBuffer, name: string): Promise<ObjectModel>;
@@ -48,6 +58,10 @@ export interface ObjectStage {
   drawSolid(target: HTMLCanvasElement, solid: SolidModel, look: SolidLook, scale: number): SnapshotBox;
   /** A PNG of the solid, no larger than what it shows, and the box it takes. */
   pictureSolid(solid: SolidModel, look: SolidLook): Promise<{ blob: Blob; box: SnapshotBox }>;
+  detail(
+    subject: { model: ObjectModel; look: ObjectLook } | { solid: SolidModel; look: SolidLook },
+    region: ObjectRegion,
+  ): HTMLCanvasElement;
   /** Gives back the memory a drawing took, keeping the models. */
   rest(): void;
   /** Whether the browser took the context away, which ends this stage. */
@@ -63,15 +77,11 @@ const SPARE = 1.06;
 // seen.
 const ROOM = 1.5;
 const NEAR_ROOM = 1.28;
-// The most pixels a side a solid is drawn with while it is changed.
+// The most pixels a side while the view changes with every pointer move.
 const LIVE_SIDE = 3072;
 // The side of the small drawing that tells how far a solid's ground shadow
 // goes.
 const PROBE = 512;
-// The most pixels a picture may have, and a side of it: what a painted image
-// may (paint.ts).
-const MAX_PIXELS = 40_000_000;
-const MAX_SIDE = 16_384;
 const DEGREES = Math.PI / 180;
 // How far in from the box's edge a ground shadow fades out, as a share of it.
 const FADE = 0.07;
@@ -219,7 +229,13 @@ type Part = Record<"side" | "x" | "y" | "width" | "height" | "across" | "down", 
 
 /** A picture is drawn in tiles `tileSide` wide, so what the graphics card
  * holds doesn't grow with it. */
-export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
+export function createObjectStage({
+  tileSide = 2048,
+  onLoss,
+}: {
+  tileSide?: number;
+  onLoss?(): void;
+} = {}): ObjectStage {
   const canvas = document.createElement("canvas");
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(1);
@@ -235,6 +251,7 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
   let lost = false;
   canvas.addEventListener("webglcontextlost", () => {
     lost = true;
+    onLoss?.();
   });
   const tile = Math.min(tileSide, renderer.capabilities.maxTextureSize);
 
@@ -497,6 +514,7 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
       return model;
     },
     draw(target, model, wanted, side) {
+      side = Math.min(side, LIVE_SIDE);
       const { holder, floor } = model as Placed;
       ready(holder, wanted, sightOf(wanted), side);
       drawPart(floor(rollOf(wanted.view)), wanted, boxed(side));
@@ -529,13 +547,39 @@ export function createObjectStage({ tileSide = 2048 } = {}): ObjectStage {
       const extent = extentOf(corners, floor, wanted);
       // One pixel more, for the soft edge around what is drawn.
       const box = snapshotBox(wanted.flat, { across: extent.across * half + 1, down: extent.down * half + 1 });
-      const { width, height } = box;
-      const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)), MAX_SIDE / Math.max(width, height));
-      const part = partOf(half, box, scale);
+      const pixels = snapshotPixels(box);
+      const part = { ...partOf(half, box, 1), across: pixels.width, down: pixels.height };
       ready(body.holder, wanted, sight, Math.min(tile, Math.max(part.across, part.down)));
       const drawn = pictured((each) => drawPart(floor, wanted, each), part);
       body.holder.removeFromParent();
       return { blob: await pngOf(drawn), box };
+    },
+    detail(subject, { box, ...region }) {
+      const wanted = subject.look;
+      const model = (placed: Placed) => ({
+        holder: placed.holder,
+        half: box.width / 2,
+        floor: placed.floor(rollOf(wanted.view)),
+        sight: sightOf(wanted),
+      });
+      const { holder, half, floor, sight } =
+        "model" in subject
+          ? model(subject.model as Placed)
+          : { holder: body.holder, ...stand(subject.solid as Solid, subject.look) };
+      // The saved box is centered on the camera. Its size, unlike the room
+      // for a turn, already accounts for what the ground shadow reaches.
+      const part = {
+        ...region,
+        side: half * 2,
+        x: half - box.width / 2 + region.x,
+        y: half - box.height / 2 + region.y,
+      };
+      ready(holder, wanted, sight, Math.min(tile, Math.max(part.across, part.down)));
+      try {
+        return pictured((each) => drawPart(floor, wanted, each), part);
+      } finally {
+        holder.removeFromParent();
+      }
     },
     rest: () => renderer.setSize(1, 1, false),
     lost: () => lost,

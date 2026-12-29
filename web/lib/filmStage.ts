@@ -1,4 +1,4 @@
-import { drawsPicture } from "../../src/protocol/canvasExtrusion.ts";
+import { drawsPicture, drawsSnapshot, type SnapshotLayer } from "../../src/protocol/canvasExtrusion.ts";
 import type { CanvasImageLayer, CanvasLayer, LayerAdjustment } from "../../src/protocol/canvasFile.ts";
 import { filmValue, type LayerFilm } from "../../src/protocol/canvasFilm.ts";
 import { shownMask } from "../../src/protocol/canvasMask.ts";
@@ -58,6 +58,7 @@ export function stagePixels(
   canvas: { width: number; height: number },
   format: Format,
   nativePixels: (image: CanvasImageLayer) => boolean,
+  visible3D?: (layer: SnapshotLayer) => void,
 ) {
   let film = false;
   let vector = false;
@@ -85,6 +86,11 @@ export function stagePixels(
         (format.takesEffects(layer) && format.drawsEffects(layer));
       if (layer.kind === "group") {
         if (walk(layer.layers) && !format.isIsolated(layer)) return true;
+      } else if (drawsSnapshot(layer)) {
+        if (!own) {
+          vector = true;
+          visible3D?.(layer);
+        }
       } else if (drawsPicture(layer)) {
         const image = format.asImage(layer, canvas);
         if (imageMediaTypeForPath(image.src) === "image/svg+xml") vector ||= !own;

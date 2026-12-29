@@ -47,6 +47,13 @@ export interface SnapshotBox {
   height: number;
 }
 
+/** A snapshot keeps the logical box when the PNG would exceed the
+ * painted image limits. Hosts must agree on how many pixels to send. */
+export function snapshotPixels({ width, height }: Pick<SnapshotBox, "width" | "height">) {
+  const scale = Math.min(1, Math.sqrt(40_000_000 / (width * height)), 16_384 / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
 /** A solid made of what its layer draws, half its `depth` before the flat
  * layer and half behind. Every drawing shows the snapshot of it, a PNG the
  * canvas owns, in the layer's place; only a host that draws 3D makes one. */
@@ -77,6 +84,24 @@ export interface LayerExtrusion {
 /** The kinds of layer that take depth. */
 export type SolidLayer = CanvasTextLayer | CanvasImageLayer;
 export type ExtrudedLayer = SolidLayer & { extrusion: LayerExtrusion };
+
+/** Both the editor and a run use the light falling on the rotated layer. */
+export function extrusionLook(layer: ExtrudedLayer, global?: ObjectLight) {
+  const { depth, bevel, edge, shine, depthColor, bevelColor, view } = layer.extrusion;
+  return {
+    depth,
+    bevel,
+    edge,
+    shine,
+    depthColor,
+    bevelColor,
+    view,
+    rotation: layer.rotation,
+    light: lightInUse(layer.extrusion, global),
+    groundShadow: shownGroundShadow(layer.extrusion),
+    color: layer.kind === "text" ? layer.color : "#ffffff",
+  };
+}
 
 /** A layer drawn as a snapshot of it in 3D: an object, or a text or an image
  * given depth. */

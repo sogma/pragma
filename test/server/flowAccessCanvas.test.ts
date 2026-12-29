@@ -2,8 +2,13 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CanvasReplacement } from "../../src/protocol/api.ts";
-import { type CanvasLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import type {
+  CanvasReplacement,
+  FlowCanvasPictureResponse,
+  FlowCanvasSolid,
+  FlowSolidPicture,
+} from "../../src/protocol/api.ts";
+import { type CanvasLayer, everyLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { adjustMedia } from "../../src/protocol/mediaSteps.ts";
 import { inlineMedia, type MediaGraph } from "../../src/protocol/mediaValue.ts";
@@ -20,6 +25,7 @@ import {
 import { checkSavedDependencies } from "../../src/server/flowDependencies.ts";
 import { grantCapability, grantedCapabilities, revokeCapability } from "../../src/server/grants.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -283,6 +289,170 @@ describe("a Load Canvas's picture with layers replaced", () => {
   }
   const ALL = [CANVAS, "readFile:space:art/copy.canvas.html", "readLayers:space:art", "readLayers:space:"];
   const green = () => solid("#00ff00", 2, 2);
+  describe("temporary 3D pictures", () => {
+    const label = {
+      id: "heading",
+      kind: "text",
+      name: "tag line",
+      x: 0,
+      y: 0,
+      size: 12,
+      lineHeight: 1,
+      width: 160,
+      color: "#ff00ff",
+      align: "left",
+      text: "Saved",
+      opacity: 1,
+      extrusion: { ...EXTRUSION, snapshot: "sun.png" },
+    } as const;
+    const words = { id: label.id, name: label.name, text: "THIS IS IT!" };
+    async function start(layers: CanvasLayer[] = [label], keys: string[] = [CANVAS]) {
+      const saved = everyLayer(layers);
+      const html = newCanvasHtml({ width: 160, height: 60, layers }, "art/poster.canvas.html").replace(
+        /data-id="[^"]+"/g,
+        (attribute) => {
+          const id = saved.shift()?.id;
+          return id ? `data-id="${id}"` : attribute;
+        },
+      );
+      await put(space, "art/poster.canvas.html", html);
+      const flow = await granted(keys);
+      const app = createSpaceApiRoutes(space, undefined, { ownMachine: true });
+      const ask = (extra: Record<string, unknown> = {}) =>
+        app.request("/api/flow/canvas-picture", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "flow", path: flow.path, targetPath: POSTER, replacements: [words], ...extra }),
+        });
+      const request = async (extra: Record<string, unknown> = {}) => {
+        const result = await ask(extra);
+        if (!result.ok) throw new Error(await result.text());
+        const reply = (await result.json()) as FlowCanvasPictureResponse;
+        if (reply.kind !== "solids") throw new Error(`Expected solids, got ${reply.kind}`);
+        return reply;
+      };
+      return { ask, request, html, flow };
+    }
+
+    const replyTo = async ({ id, flat }: FlowCanvasSolid): Promise<FlowSolidPicture> => {
+      const width = Math.round(flat.width);
+      const height = Math.round(flat.height);
+      const data = (await solid("#00ff00", width, height)).toString("base64");
+      return { id, box: { width, height, left: 0, top: 0 }, data };
+    };
+
+    it("uses the checked layout and a run's PNG once, without reading the saved snapshot or changing the file", async () => {
+      const { ask, request, html, flow } = await start();
+      expect((await refusal(performFlowCanvasPicture(space, flow, POSTER, [words]))).message).toMatch(
+        /tag line.*WebGL/,
+      );
+      const first = await request();
+      expect(first.solids).toMatchObject([
+        {
+          name: "tag line",
+          flat: { width: 160, height: 12 },
+          outlines: { svg: expect.stringContaining("<path ") },
+          look: { color: "#ff00ff", depth: 60, bevel: 4, view: EXTRUSION.view },
+        },
+      ]);
+      expect(JSON.stringify(first.solids)).not.toContain("sun.png");
+      const drawn = { request: first.request, pictures: [await replyTo(first.solids[0])] };
+      const result = await ask({ drawn });
+      expect(result.status).toBe(200);
+      const raw = await pixels(await result.json());
+      expect([...raw.subarray(0, 4)]).toEqual([0, 255, 0, 255]);
+      expect(raw[12 * 160 * 4 + 3]).toBe(0);
+      expect((await ask({ drawn })).status).toBe(400);
+      expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(html);
+      const empty = await ask({ replacements: [{ ...words, text: "" }] });
+      expect((await pixels(await empty.json())).some((byte) => byte)).toBe(false);
+    });
+
+    it("fits a new solid to the image supplied, then applies the saved adjustment", async () => {
+      const { ask, request } = await start([
+        {
+          ...SUN,
+          id: "photo",
+          x: 0,
+          y: 0,
+          width: 4,
+          height: 4,
+          opacity: 1,
+          extrusion: label.extrusion,
+          replacementFit: "fit",
+          adjustments: [{ filter: "invert", amount: 100 }],
+        },
+      ]);
+      const image = inlineMedia("image/png", (await solid("#cc0099", 8, 4)).toString("base64"));
+      const replacements = [{ id: "photo", name: "Photo", image }];
+      const first = await request({ replacements });
+      expect(first.solids).toMatchObject([{ flat: { width: 120, height: 60 }, image: { mediaType: "image/png" } }]);
+      const picture = await replyTo(first.solids[0]);
+      const result = await ask({ replacements, drawn: { request: first.request, pictures: [picture] } });
+      const raw = await pixels(await result.json());
+      expect(raw[19 * 4 + 3]).toBe(0);
+      expect([...raw.subarray(20 * 4, 21 * 4)]).toEqual([255, 0, 255, 255]);
+    });
+
+    it("rejects missing, duplicate, wrong, off-center, oversized and unreadable returns", async () => {
+      const { ask, request } = await start();
+      const example = await replyTo((await request()).solids[0]);
+      for (const pictures of [
+        [],
+        [example, example],
+        [{ ...example, id: "other" }],
+        [{ ...example, box: { ...example.box, left: 1 } }],
+        [{ ...example, box: { ...example.box, width: 100_000_000, left: -49_999_920 } }],
+        [{ ...example, data: "AAAA" }],
+        [{ ...example, data: (await green()).toString("base64") }],
+      ]) {
+        const result = await ask({ drawn: { request: (await request()).request, pictures } });
+        expect(result.status).toBe(400);
+      }
+    });
+
+    it("rejects a different input, preview, run or revision and checks grants again before accepting pixels", async () => {
+      await put(space, "face.woff2", await readFile("web/public/fonts/dinish/DINish-Regular.woff2"));
+      const { ask, request, flow, html } = await start([{ ...label, font: "../face.woff2" }]);
+      expect((await ask()).status).toBe(403);
+      await grantCapability(space, flow.subject, "readLayers:space:");
+      const next = async () => {
+        const first = await request();
+        return { request: first.request, pictures: [await replyTo(first.solids[0])] };
+      };
+      for (const extra of [{ preview: true }, { run: "run2" }, { replacements: [{ ...words, text: "Other" }] }]) {
+        expect((await ask({ ...extra, drawn: await next() })).status).toBe(400);
+      }
+      const denied = await next();
+      await revokeCapability(space, flow.subject, "readLayers:space:");
+      expect((await ask({ drawn: denied })).status).toBe(403);
+      await grantCapability(space, flow.subject, "readLayers:space:");
+      const stale = await next();
+      await put(space, "art/poster.canvas.html", html.replace("Saved", "Edited"));
+      expect((await ask({ drawn: stale })).status).toBe(400);
+    });
+
+    it("keeps the mask and LUT of a replacement under their own grants and skips hidden solids", async () => {
+      await put(space, "look.cube", "LUT_3D_SIZE 2\n");
+      const { ask, flow } = await start([
+        {
+          ...label,
+          mask: { src: "moon.png", x: 0, y: 0, width: 4, height: 4 },
+          adjustments: [{ filter: "lut", lut: "../look.cube" }],
+        },
+      ]);
+      expect((await ask()).status).toBe(403);
+      await grantCapability(space, flow.subject, "readLayers:space:");
+      expect((await ask()).status).toBe(403);
+      await grantCapability(space, flow.subject, "readLayers:space:art");
+      expect(await (await ask()).json()).toMatchObject({ kind: "solids" });
+      const hidden = await start([
+        { kind: "group", name: "Art", isolation: "pass-through", hidden: true, opacity: 1, layers: [label] },
+      ]);
+      expect(await (await hidden.ask()).json()).toMatchObject({ kind: "image" });
+    });
+  });
+
   it("shrinks only the card, retaining the original dimensions and checking layer grants on every draw", async () => {
     const layers = [SUN, SKY].map((layer) => ({ ...layer, x: 0, y: 0, opacity: 1 }));
     await put(

@@ -26,13 +26,18 @@ const modelOf = (name: string, over: Partial<CanvasLayerModel> = {}): CanvasLaye
 });
 
 function setup(over: Partial<ObjectDrawingsDeps> = {}) {
-  const stages: { lost: boolean; stage: ObjectStage }[] = [];
+  const stages: { lost: boolean; stage: ObjectStage; lose(): void }[] = [];
   const disposed: string[] = [];
-  const createStage = vi.fn((): ObjectStage => {
+  const createStage = vi.fn((onLoss: () => void): ObjectStage => {
     const held = { lost: false } as (typeof stages)[number];
+    held.lose = () => {
+      held.lost = true;
+      onLoss();
+    };
     held.stage = {
       load: vi.fn(async (_bytes, name) => ({ dispose: () => void disposed.push(name) }) as never),
       draw: vi.fn(),
+      detail: vi.fn(() => document.createElement("canvas")),
       picture: vi.fn(async () => new Blob(["png"])),
       solid: vi.fn(({ width }) => ({ dispose: () => void disposed.push(`solid ${width}`) })),
       drawSolid: vi.fn((_target, _solid, { flat }: SolidLook) => ({ left: -5, top: -5, ...grown(flat) })),
@@ -46,7 +51,7 @@ function setup(over: Partial<ObjectDrawingsDeps> = {}) {
     stages.push(held);
     return held.stage;
   });
-  const loadStage = vi.fn(async () => createStage as () => ObjectStage);
+  const loadStage = vi.fn(async () => createStage);
   const fetchModel = vi.fn(async ({ path }: CanvasLayerModel) => fileOf(path.slice("models/".length, -4)));
   const decode = vi.fn(async () => document.createElement("img"));
   const drawings = createObjectDrawings({ loadStage, fetchModel, decode, ...over });
@@ -131,6 +136,28 @@ describe("a browser with no 3D", () => {
 });
 
 describe("a stage the browser took away", () => {
+  it("drops detail and notifies only panes still showing it", async () => {
+    const { drawings, stages } = setup();
+    const pane = vi.fn();
+    const closed = vi.fn();
+    drawings.onLoss(pane);
+    const off = drawings.onLoss(closed);
+    const source = word("HARBOR");
+    const model = modelOf("chair");
+    await drawings.openSolid(source);
+    await drawings.open(model);
+    const region = { box: { width: 200, height: 120 }, x: 0, y: 0, width: 80, height: 60, across: 240, down: 180 };
+    const part = () => drawings.detail({ model, look: LOOK }, region);
+    expect(part()).toBeInstanceOf(HTMLCanvasElement);
+    expect(drawings.detail({ source, look: FORM }, region)).toBeInstanceOf(HTMLCanvasElement);
+    expect(drawings.detail({ source: word("HARBOR", 220), look: FORM }, region)).toBeUndefined();
+    expect(stages[0].stage.detail).toHaveBeenCalledTimes(2);
+    off();
+    stages[0].lose();
+    expect(pane).toHaveBeenCalledOnce();
+    expect(closed).not.toHaveBeenCalled();
+    expect(part()).toBeUndefined();
+  });
   it("is made anew, its models read again", async () => {
     const { drawings, stages, createStage, fetchModel } = setup();
     await drawings.open(modelOf("chair"));

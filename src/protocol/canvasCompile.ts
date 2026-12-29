@@ -2,19 +2,25 @@
 // Only compilation asks the host for bytes. The saved layers stay untouched
 // so another run can use the same parsed canvas.
 import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
-import { drawsPicture, shownExtrusion } from "./canvasExtrusion.ts";
+import {
+  drawsPicture,
+  type ExtrudedLayer,
+  type SnapshotBox,
+  shownExtrusion,
+  takesExtrusion,
+} from "./canvasExtrusion.ts";
 import {
   type AdjustmentLook,
   adjustmentChange,
   asImage,
   type BlendMode,
   type CanvasFile,
-  type CanvasImageLayer,
   type CanvasLayer,
   type CanvasPictureLayer,
   type CanvasTextLayer,
   everyLayer,
   fillShape,
+  imageDrawing,
   imageScaling,
   isImageLayer,
   isIsolated,
@@ -98,9 +104,7 @@ export function prepareCanvas(
           : `${named} isn't a layer of "${canvasPath}" now`,
       );
     }
-    // Its snapshot shows the saved value, and only an editor draws another.
-    if (shownExtrusion(layer))
-      throw new RefusedReplacement(`${named} is 3D in "${canvasPath}", so a Flow can't set it`);
+    if (replaced.has(layer)) throw new RefusedReplacement(`Two replacements name ${named} in "${canvasPath}"`);
     if (image !== undefined) {
       if (!isImageLayer(layer)) throw new RefusedReplacement(`${named} isn't an image layer of "${canvasPath}"`);
       replaced.set(layer, { picture: replacementPicture(image, named) });
@@ -156,9 +160,8 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
       }
       if (layer.mask) sources.masks.push({ layer, mask: layer.mask, drawn: drawn && !layer.mask.hidden });
       if (layer.kind === "group") visit(layer.layers, drawn);
-      else if (drawsPicture(layer)) {
-        if (!replaced.has(layer)) sources.images.push({ layer, drawn });
-      } else if (layer.kind === "text") sources.texts.push({ layer, drawn });
+      else if (drawsPicture(layer) && !replaced.has(layer)) sources.images.push({ layer, drawn });
+      else if (layer.kind === "text") sources.texts.push({ layer, drawn });
     }
   }
   visit(canvas.layers, true);
@@ -181,6 +184,15 @@ export interface CanvasAssets {
   mask(mask: LayerMask): Promise<CanvasImageSource | undefined>;
   fonts(layer: CanvasTextLayer): Promise<StackText["fonts"]>;
   lut(path: string): Promise<Lut | undefined>;
+  /** A replacement's picture in 3D and its bounds about the new flat content.
+   * An empty text has no ink. Reusing the saved picture would show old words. */
+  solid?(layer: ExtrudedLayer, value: LayerReplacement): Promise<SolidPicture | null>;
+}
+
+export interface SolidPicture {
+  picture: Picture<"image/png">;
+  box: SnapshotBox;
+  native?: SvgSize;
 }
 
 export function canvasSizeProblem({ width, height, readOnly }: CanvasFile): string | undefined {
@@ -273,6 +285,20 @@ async function stackOf(
     }
     const swap = replaced.get(layer);
     const { rotation } = layer;
+    if (swap && takesExtrusion(layer) && shownExtrusion(layer)) {
+      if (!assets.solid) throw new RefusedReplacement(`This host can't draw "${layer.name}" in 3D`);
+      const solid = await assets.solid(layer as ExtrudedLayer, swap);
+      if (!solid) continue;
+      const { picture, box, native } = solid;
+      const flat = layer.kind === "text" ? layer : imageDrawing({ ...layer, ...native }, canvas);
+      const { width, height } = checkLayerSize(layer, box);
+      const x = flat.x + box.left;
+      const y = flat.y + box.top;
+      const changes = await changesOf(layer, assets);
+      const effects = drawnEffects(layer);
+      stack.push({ picture, x, y, width, height, rotation, opacity, blend, changes, mask, effects });
+      continue;
+    }
     if (layer.kind === "text" && !drawsPicture(layer)) {
       const { x, y } = layer;
       const text = swap && "text" in swap ? swap.text : layer.text;
@@ -314,7 +340,7 @@ async function stackOf(
   return stack;
 }
 
-function checkLayerSize(layer: CanvasImageLayer, size: SvgSize): SvgSize {
+function checkLayerSize(layer: CanvasLayer, size: SvgSize): SvgSize {
   const { width, height } = size;
   if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, size);
   return size;

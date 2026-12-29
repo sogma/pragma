@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { CanvasLayerRead } from "../protocol/api.ts";
+import { headlessCanvasProblem } from "../protocol/canvasDependency.ts";
 import { type ClockReading, readClock } from "../protocol/datePlaceholders.ts";
 import { analyzeFlow, prepareRun } from "../protocol/flowCompile.ts";
 import {
@@ -9,12 +10,12 @@ import {
   flowDependencyProblem,
 } from "../protocol/flowDependencies.ts";
 import { holdsGrant } from "../protocol/folderGrants.ts";
-import { canvasReadsForRun, replacedImageLayers } from "../protocol/loadCanvasNode.ts";
+import { canvasReadsForRun, replacedCanvasLayers } from "../protocol/loadCanvasNode.ts";
 import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { nameTaken, typedNewFile } from "../protocol/savedMedia.ts";
 import { parseTableFile } from "../protocol/tableLibrary.ts";
-import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
+import { type FlowGraph, flowCapabilityKey, noFileAt } from "../protocol/types.ts";
 import { canvasLayerReads, findCanvasInText } from "./canvasPicture.ts";
 import { contentFiles } from "./contentFiles.ts";
 import {
@@ -105,7 +106,7 @@ async function inspect(
       const canvas = await findCanvasInText(spaceRoot, shown, text);
       if (isPrivateMetadata(canvas?.canvas.metadata)) throw new FlowRequestError(404, noFileAt(shown));
       if (!canvas) throw new FlowRequestError(400, `"${shown}" isn't a readable canvas`);
-      return { kind: "canvas", canvas: canvas.canvas, layers: canvasLayerReads(spaceRoot, canvas) };
+      return { kind: "canvas", canvas: canvas.canvas, layers: canvasLayerReads(spaceRoot, canvas, shown) };
     }
   }
 }
@@ -119,8 +120,7 @@ export async function checkFlowDependencies(
   checks: readonly FlowDependency[],
   clock: ClockReading,
   signal?: AbortSignal,
-  graph = doc.graph,
-  picked?: ReadonlySet<string>,
+  { graph = doc.graph, picked, headless }: { graph?: FlowGraph; picked?: ReadonlySet<string>; headless?: boolean } = {},
 ): Promise<FlowDependencyProblem[]> {
   const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
   const hasGrant = (key: string) => holdsGrant(granted, key);
@@ -158,7 +158,14 @@ export async function checkFlowDependencies(
         continue;
       }
       if (snapshot.layers) {
-        const replaced = replacedImageLayers(graph, nodeId, picked);
+        const replaced = replacedCanvasLayers(graph, nodeId, picked);
+        if (headless && snapshot.kind === "canvas" && replaced.size) {
+          const message = headlessCanvasProblem(snapshot.canvas, replaced, graph, nodeId);
+          if (message) {
+            problems.push({ nodeId, message });
+            continue;
+          }
+        }
         for (const layer of canvasReadsForRun(snapshot.layers, replaced)) {
           await requireLayer(doc, layer, shown, hasGrant);
         }
@@ -192,5 +199,5 @@ export async function checkSavedDependencies(
       errors.push({ nodeId, message: "The Flow's dependencies changed. Reopen it and run again." });
   }
   if (errors.length) return errors;
-  return checkFlowDependencies(spaceRoot, doc, wanted, clock, signal, doc.graph, new Set(picked));
+  return checkFlowDependencies(spaceRoot, doc, wanted, clock, signal, { picked: new Set(picked) });
 }

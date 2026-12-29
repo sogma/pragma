@@ -71,6 +71,7 @@ import {
   nodesLeftOut,
   pathClasses,
   rowColumnUses,
+  runCapabilities,
   seedForTake,
   type WiredAccess,
   type WiredPin,
@@ -83,6 +84,7 @@ import { heldByFolder, readFolderOfKey } from "../protocol/folderGrants.ts";
 import { createGlossaryIndex, resolveGlossaryName } from "../protocol/glossaryNames.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
+import { canvasReadsForRun, replacedCanvasLayers } from "../protocol/loadCanvasNode.ts";
 import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
@@ -160,6 +162,7 @@ import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasP
 import { type GrantedClass, queryClassRows, readClassRows } from "./classRows.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
+import { flowSolids, type PrepareSolids } from "./flowCanvasSolids.ts";
 import { findResult, highestTake, pickTake, type ResultStart, resultStart, saveResult } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
@@ -772,6 +775,7 @@ export async function performFlowCanvasPicture(
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
   preview = false,
+  prepare: PrepareSolids = flowSolids,
 ): Promise<FlowReadResult> {
   const target = await requireReadable(spaceRoot, doc, targetPath, run);
   if (target.root !== "space" || !isCanvasFile(target.path)) {
@@ -788,6 +792,7 @@ export async function performFlowCanvasPicture(
     pictures,
     drawn,
     preview && run === undefined,
+    prepare,
   );
   if (run !== undefined) {
     for (const path of [formatRootedPath(target), ...layers]) {
@@ -807,17 +812,19 @@ async function readCanvasPicture(
   pictures: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
   preview = false,
+  prepare?: PrepareSolids,
 ): Promise<{ read: FlowReadResult; layers: string[] }> {
   const shown = formatRootedPath(target);
   try {
     const granted = (key: string) => isCapabilityGranted(spaceRoot, doc.subject, key);
     const allow = (layer: CanvasLayerRead) => requireLayer(doc, layer, shown, granted);
-    const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements, preview);
+    const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements, preview, prepare);
     if (!drawn) throw new FlowRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
     const image = await imageValue("image/png", drawn.data, shown);
-    const from = drawn.images.map((layer) => formatDeclaredPath(parseRootedPath(layer)));
+    const from = [...new Set(drawn.reads.map(({ path }) => path))];
     const canvas = replacements.length ? { canvas: drawn.canvas } : {};
-    return { read: { kind: "image", ...image, from, metadata: drawn.metadata, ...canvas }, layers: drawn.images };
+    const layers = from.map((path) => formatRootedPath(parseRootedPath(path)));
+    return { read: { kind: "image", ...image, from, metadata: drawn.metadata, ...canvas }, layers };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FlowRequestError(404, noFileAt(shown));
     if (error instanceof UndrawableCanvas) throw new FlowRequestError(400, `"${shown}": ${error.message}`);
@@ -850,14 +857,23 @@ export async function declaresCanvasLayer(spaceRoot: string, doc: FlowDocument, 
   if (!key.startsWith("readLayers:")) return false;
   const scope = key.slice("readLayers:".length);
   if (doc.wired.has("read")) return isDeclaredAddress(scope);
-  for (const capability of doc.capabilities) {
+  // Two nodes can read the same canvas with different pins connected.
+  const planned = new Map<string, CanvasLayerRead[]>();
+  for (const { nodeId, capability } of runCapabilities(doc.graph, doc.path)) {
     if (capability.type !== "readFile" || capability.path === undefined || !isCanvasFile(capability.path)) continue;
     const canvas = parseRootedPath(capability.path);
     if (canvas.root !== "space") continue;
     try {
-      const { filePath } = resolveHeldPath(spaceRoot, canvas.path, "read");
-      const found = await findCanvas(spaceRoot, canvas.path, filePath);
-      if (found && canvasLayerReads(spaceRoot, found).some((layer) => layer.scope === scope)) return true;
+      let reads = planned.get(canvas.path);
+      if (!reads) {
+        const { filePath } = resolveHeldPath(spaceRoot, canvas.path, "read");
+        const found = await findCanvas(spaceRoot, canvas.path, filePath);
+        if (!found) continue;
+        reads = canvasLayerReads(spaceRoot, found, canvas.path);
+        planned.set(canvas.path, reads);
+      }
+      const replaced = replacedCanvasLayers(doc.graph, nodeId);
+      if (canvasReadsForRun(reads, replaced).some((layer) => layer.scope === scope)) return true;
     } catch {
       // A canvas that can't be read now draws no layer to allow.
     }

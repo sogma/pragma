@@ -184,7 +184,7 @@ describe("Load Canvas", () => {
     config: { ...config, ...overrides },
   });
   const layers = [
-    { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: SUN },
+    { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: SUN, when: "saved" as const },
     { name: "Sky", path: "space:sky.png", scope: "space:", id: "l_0000000b" },
   ];
   const picture = vi.fn();
@@ -264,6 +264,30 @@ describe("Load Canvas", () => {
       layerOf: "space:art/poster.canvas.html",
     });
     expect(picture).not.toHaveBeenCalled();
+  });
+
+  it("uses the font and mask instead of the snapshot for a 3D text replacement, including empty text", async () => {
+    const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
+    const title = { name: "Title", id: TITLE };
+    const host = withHost({ ensureCapability });
+    const reads = [
+      { ...title, path: "space:art/title.png", scope: "space:art", when: "saved" as const },
+      { ...title, path: "space:masks/title.png", scope: "space:masks" },
+      { ...title, path: "space:fonts/title.ttf", scope: "space:fonts", when: "replaced" as const },
+    ];
+    await NODE_EXECUTORS.loadCanvas(
+      loadCanvasNode(),
+      { [`${TITLE}.text`]: { type: "text", value: "" } },
+      { ...host, access: { ...host.access, canvasLayers: async () => reads } },
+    );
+    expect(ensureCapability.mock.calls.map(([capability]) => capability)).toEqual([
+      { type: "readFile", path: "art/poster.canvas.html" },
+      { type: "readLayers", path: "space:masks", layerOf: "space:art/poster.canvas.html" },
+      { type: "readLayers", path: "space:fonts", layerOf: "space:art/poster.canvas.html" },
+    ]);
+    expect(picture).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html", [
+      { ...title, text: "" },
+    ]);
   });
 
   it("reads the saved picture with no pin wired and gives an empty object for a canvas without properties", async () => {

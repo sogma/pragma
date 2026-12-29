@@ -178,7 +178,8 @@ export async function runFlowHeadless(
     flowPath: relativePath,
     headless: true,
     defaultTextModel: defaultTextModel() ?? "",
-    checkDependencies: (checks, clock) => checkFlowDependencies(spaceRoot, doc, checks, clock, stop.signal, graph),
+    checkDependencies: (checks, clock) =>
+      checkFlowDependencies(spaceRoot, doc, checks, clock, stop.signal, { graph, headless: true }),
     access: {
       read: (_kind, _path, targetPath) => performFlowRead(spaceRoot, doc, targetPath, run),
       image: (_kind, _path, image) => performFlowImage(spaceRoot, doc, image, run),

@@ -80,6 +80,13 @@ export function fakeObjectDrawings() {
       }));
     }),
     rest: vi.fn(),
+    detail: vi.fn<ObjectDrawings["detail"]>((_, { across, down }) => {
+      const frame = document.createElement("canvas");
+      frame.width = across;
+      frame.height = down;
+      return frame;
+    }),
+    onLoss: vi.fn(() => () => {}),
     unavailable: vi.fn(() => false),
   };
   return fake satisfies ObjectDrawings;

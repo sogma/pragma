@@ -1,10 +1,32 @@
 import { isAdjustmentNode, pictureSource } from "../../src/protocol/adjustmentNodes.ts";
-import type { PickedImagePayload } from "../../src/protocol/api.ts";
+import type { AccessKind, CanvasReplacement, FlowReadResult, PickedImagePayload } from "../../src/protocol/api.ts";
 import type { NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import { stepsOf } from "../../src/protocol/mediaSteps.ts";
 import { inlineMedia, type Media, type MediaGraph, mediaAfter } from "../../src/protocol/mediaValue.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { requestFlowCanvasPicture } from "../core/apiClient.ts";
+
+/** A card and a run draw the same replacements. Only a replacement needing
+ * new geometry brings the 3D renderer into a Flow. */
+export async function flowCanvasPicture(
+  kind: AccessKind,
+  path: string,
+  targetPath: string,
+  replacements: readonly CanvasReplacement<MediaGraph>[],
+  { run, preview, signal }: { run?: string; preview?: boolean; signal?: AbortSignal } = {},
+): Promise<FlowReadResult> {
+  const body = { kind, path, targetPath, replacements: [...replacements], run, preview };
+  const asked = await requestFlowCanvasPicture(body, signal);
+  if (asked.kind !== "solids") return asked;
+  signal?.throwIfAborted();
+  const { drawFlowSolids } = await import("./canvasSolids.ts");
+  const pictures = await drawFlowSolids(asked.solids, signal);
+  signal?.throwIfAborted();
+  const drawn = { request: asked.request, pictures };
+  const result = await requestFlowCanvasPicture({ ...body, drawn }, signal);
+  if (result.kind === "solids") throw new Error(`"${targetPath}" changed while drawing its 3D layers.`);
+  return result;
+}
 
 // Adjustments share their source part. Two canvases with identical small
 // pictures can have different originals, so key by that part, not its digest.
@@ -22,7 +44,11 @@ export function canvasOriginal(media: MediaGraph, source = media.id): Original |
 /** Only adjustments may pass a smaller picture along. Anything consuming
  * pixels in this pass, including another canvas or an Applet, needs the
  * original even when it shares a branch with a card. */
-export function canvasPreviews(flowPath: string, graph: FlowGraph): NonNullable<NodeExecutionContext["canvasPreview"]> {
+export function canvasPreviews(
+  flowPath: string,
+  graph: FlowGraph,
+  signal?: AbortSignal,
+): NonNullable<NodeExecutionContext["canvasPreview"]> {
   const full = new Set<string>();
   const adjustments = new Set(graph.nodes.filter(({ type }) => isAdjustmentNode(type)).map(({ id }) => id));
   for (const { source, sourcePort, target } of graph.edges) {
@@ -34,7 +60,8 @@ export function canvasPreviews(flowPath: string, graph: FlowGraph): NonNullable<
   return (nodeId, path, replacements) => {
     if (full.has(nodeId)) return;
     const read = async (preview: boolean) => {
-      const result = await requestFlowCanvasPicture("flow", flowPath, path, replacements, undefined, preview);
+      // Opening a card can happen long after the refresh that drew it ended.
+      const result = await flowCanvasPicture("flow", flowPath, path, replacements, preview ? { preview, signal } : {});
       if (result.kind !== "image" || !("data" in result)) throw new Error(`"${path}" is no longer a canvas`);
       return result;
     };

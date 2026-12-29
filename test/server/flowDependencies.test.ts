@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
@@ -122,6 +123,74 @@ describe("headless Flow dependency checks", () => {
       "readFile:space:card.canvas.html",
     );
     expectStopped(run, "card", "Headline");
+  });
+
+  const cardPath = "card.canvas.html";
+  const snapshot = 'data-extrusion="12 2 flat 40" data-snapshot="title.png" data-snapshot-box="0 0 4 4"';
+  const card = {
+    id: "card",
+    type: "loadCanvas",
+    position,
+    config: { canvasPath: cardPath, layers: [{ id: "title", kind: "text", name: "Tag line" }] },
+  };
+  const words = { id: "title", source: "source", sourcePort: "text", target: "card", targetPort: "title.text" };
+  const solid = async (hidden = false, content = 'data-kind="text" data-size="4"') => {
+    writeFileSync(
+      path.join(space, "title.png"),
+      await sharp({ create: { width: 4, height: 4, channels: 4, background: "red" } })
+        .png()
+        .toBuffer(),
+    );
+    writeFileSync(
+      path.join(space, cardPath),
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
+        <li data-kind="group"${hidden ? ' data-visibility="hidden"' : ""}><ol>
+          <li ${content} data-name="Tag line" data-id="title" ${snapshot}>Old</li>
+        </ol></li>
+      </ol></body></html>`,
+    );
+  };
+
+  it("stops before an independent write when a 3D replacement needs an editor", async () => {
+    await solid();
+    const run = await runWith({ nodes: [card], edges: [words] }, "readFile:space:card.canvas.html");
+    expectStopped(run, "card", "“Tag line” in 3D needs a Pragma window with WebGL");
+  });
+
+  it("lets an empty text wire clear a 3D title without reading its picture", async () => {
+    await solid();
+    const clear = { id: "clear", type: "text", position, config: { text: "" } };
+    const run = await runWith(
+      { nodes: [clear, card], edges: [{ ...words, source: clear.id }] },
+      "readFile:space:card.canvas.html",
+    );
+    expect(run.errors).toEqual([]);
+    expect(readFileSync(path.join(space, "result.md"), "utf8")).toBe("published");
+  });
+
+  it("uses the 3D snapshot when an optional image has no selection", async () => {
+    await solid(false, 'data-src="photo.png"');
+    const image = { id: "maybe", type: "loadImage", position, config: { optional: "true" } };
+    const config = { ...card.config, layers: [{ id: "title", kind: "image", name: "Tag line" }] };
+    const wire = { ...words, source: image.id, sourcePort: "image", targetPort: "title.image" };
+    const run = await runWith(
+      { nodes: [image, { ...card, config }], edges: [wire] },
+      "readFile:space:card.canvas.html",
+      "readLayers:space:",
+    );
+    expect(run.errors).toEqual([]);
+    expect(readFileSync(path.join(space, "result.md"), "utf8")).toBe("published");
+  });
+
+  it.each([false, true])("uses no renderer for a saved picture or a hidden wire (hidden group %s)", async (hidden) => {
+    await solid(hidden);
+    const run = await runWith(
+      { nodes: [card], edges: hidden ? [words] : [] },
+      "readFile:space:card.canvas.html",
+      ...(hidden ? [] : ["readLayers:space:"]),
+    );
+    expect(run.errors).toEqual([]);
+    expect(readFileSync(path.join(space, "result.md"), "utf8")).toBe("published");
   });
 
   it("stops before an independent write when a LUT node's file is missing", async () => {

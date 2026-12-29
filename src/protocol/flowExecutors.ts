@@ -1666,7 +1666,7 @@ const loadCanvas: NodeExecutor = async (node, inputs, context) => {
   if (!(await context.ensureCapability({ type: "readFile", path: canvasPath }))) {
     throw new Error(`Permission denied to read "${canvasPath}"`);
   }
-  const replaced = new Set(replacements.flatMap(({ id, image }) => (image ? [id] : [])));
+  const replaced = new Set(replacements.map(({ id }) => id));
   await ensureCanvasLayers(context, canvasPath, replaced);
   const preview =
     context.refreshing && replacements.length > 0

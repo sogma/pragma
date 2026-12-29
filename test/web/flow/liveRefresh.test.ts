@@ -452,7 +452,10 @@ describe("a refresh", () => {
     drawn[0]("AAAA");
     await settle();
     expect(values.has("canvas-2")).toBe(false);
-    expect(vi.mocked(requestFlowCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
+    expect(vi.mocked(requestFlowCanvasPicture).mock.calls.map(([body]) => body.replacements[0].text)).toEqual([
+      "one",
+      "three",
+    ]);
     // One spinner over both, an edit waiting out its pause included.
     textOf(state.graph, "four");
     refresh.changed();

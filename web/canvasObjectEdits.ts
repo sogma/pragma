@@ -7,6 +7,7 @@ import {
   drawsSnapshot,
   type ExtrudedLayer,
   extrudedPaths,
+  extrusionLook,
   extrusionMark,
   flatSize,
   type SnapshotBox,
@@ -28,14 +29,9 @@ import { type LayerNode, type LayerPath, layerNodes, replaceAt } from "./core/ca
 import { isOutOfDate } from "./core/canvasObjects.ts";
 import { el } from "./lib/dom.ts";
 import { UnreadableModel } from "./lib/modelFile.ts";
+import type { ObjectDetail } from "./lib/objectDetail.ts";
 import type { ObjectLook } from "./lib/objectStage.ts";
-import {
-  type FormedLook,
-  ModelClosed,
-  No3D,
-  type ObjectDrawings,
-  type SolidSource,
-} from "./services/objectDrawings.ts";
+import { ModelClosed, No3D, type ObjectDrawings, type SolidSource } from "./services/objectDrawings.ts";
 import type { DrawnPicture, PaintedImages } from "./services/paintedImages.ts";
 
 type Size = { width: number; height: number };
@@ -127,6 +123,8 @@ export interface ObjectEdits {
   /** The layer drawn in 3D as `layer` has it, while its picture shows it
    * otherwise. None at rest, and none till what it is made of is open. */
   live(layer: CanvasLayer, light: ObjectLight, owner: string, scale: number): LiveDrawing | undefined;
+  /** The saved drawing at a finer scale. Never picks up a changed source. */
+  detail(layer: SnapshotLayer, scene: Omit<ObjectScene, "layers">): ObjectDetail | undefined;
   /** What a picture of the layer drawn now is marked with. Undefined where no
    * one can say, as with a file that isn't there. */
   markOf(layer: SnapshotLayer, scene: Omit<ObjectScene, "layers">): string | undefined;
@@ -157,20 +155,13 @@ const snapshotNodes = (layers: readonly CanvasLayer[]): SnapshotNode[] =>
 
 const pictureSide = (width: number): number => Math.max(1, Math.min(MAX_SIDE, Math.round(width)));
 
-const lookOf = (layer: SnapshotLayer, light: ObjectLight): ObjectLook => {
-  const held = layer.kind === "object" ? layer : layer.extrusion;
+const lookOf = (layer: CanvasObjectLayer, light: ObjectLight): ObjectLook => {
   return {
-    view: held.view,
-    light: lightInUse(held, light),
-    groundShadow: shownGroundShadow(held),
+    view: layer.view,
+    light: lightInUse(layer, light),
+    groundShadow: shownGroundShadow(layer),
     rotation: layer.rotation,
   };
-};
-
-const formOf = (layer: ExtrudedLayer, light: ObjectLight): FormedLook => {
-  const { depth, bevel, edge, shine, depthColor, bevelColor } = layer.extrusion;
-  const color = layer.kind === "text" ? layer.color : "#ffffff";
-  return { ...lookOf(layer, light), depth, bevel, edge, shine, depthColor, bevelColor, color };
 };
 
 const versionOf = ({ path, version }: CanvasLayerModel): string => `${path}\0${version}`;
@@ -185,12 +176,11 @@ interface Drawn {
 }
 
 /** How one layer is drawn, from the files as they are now. */
-interface Drawer {
+interface Drawer extends Pick<ObjectDetail, "open" | "drawRegion"> {
   /** Names what it is drawn from, for what can't be opened. */
   version: string;
   /** What a picture of it is marked with, once that is known. */
   mark: string | undefined;
-  open(): Promise<void>;
   /** `exact` is false for a drawing of another size that stands in for it. */
   draw(target: HTMLCanvasElement, scale: number): { size: Size; box?: SnapshotBox; exact: boolean } | undefined;
   picture(): Promise<Drawn>;
@@ -247,9 +237,9 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
         version: versionOf(model),
         mark: model.digest === undefined ? undefined : snapshotMark(layer, light, model.digest),
         open: () => drawings.open(model),
+        drawRegion: (region) => drawings.detail({ model, look }, region),
         draw(target, scale) {
-          // Never finer than the picture will be.
-          const pixels = Math.max(1, Math.min(side, Math.ceil(layer.width * scale)));
+          const pixels = Math.max(1, Math.ceil(layer.width * scale));
           const drawn = drawings.draw(target, model, look, pixels);
           return drawn ? { size: { width: layer.width, height: layer.width }, exact: true } : undefined;
         },
@@ -259,15 +249,16 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     const solid = deps.solid(layer, scene);
     if (!solid) return undefined;
     const { source } = solid;
-    const look = formOf(layer, light);
+    const look = extrusionLook(layer, light);
     const lost = layer.kind === "text" && filesOf(layer).some((src) => told?.has(src));
     const contents = solid.contents ?? (lost ? "" : undefined);
     return {
       version: source.key,
       mark: contents === undefined ? undefined : extrusionMark(layer, deps.flat(layer, scene), light, contents),
       open: () => drawings.openSolid(source),
+      drawRegion: (region) => drawings.detail({ source, look }, region),
       draw(target, scale) {
-        const drawn = drawings.drawSolid(target, source, look, Math.min(1, scale));
+        const drawn = drawings.drawSolid(target, source, look, scale);
         return drawn && { size: drawn.box, ...drawn };
       },
       picture: () => drawings.pictureSolid(source, look),
@@ -577,6 +568,13 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
       // What copies the stage hears of new pixels by an attribute alone.
       target.dataset.drawn = String(++serial);
       return live;
+    },
+    detail(layer, scene) {
+      const picture = snapshotOf(layer);
+      if (!picture?.mark || !deps.hasPicture(picture.snapshot)) return;
+      const drawer = drawerOf(layer, scene);
+      if (drawer?.mark !== picture.mark) return;
+      return { mark: drawer.mark, open: drawer.open, drawRegion: drawer.drawRegion };
     },
     markOf: (layer, scene) => drawerOf(layer, scene)?.mark,
     busy: () => waiting.length > 0,

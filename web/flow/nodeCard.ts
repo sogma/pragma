@@ -3097,7 +3097,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       pathPicker = pickers.createDropzone(flowNode);
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === LOAD_CANVAS_NODE_TYPE) {
-      const picker = pickers.createLoadCanvasPicker(flowNode, () => void syncCanvasLayers(flowNode, picker));
+      const picker = pickers.createLoadCanvasPicker(
+        flowNode,
+        deps.graph,
+        () => void syncCanvasLayers(flowNode, picker),
+      );
       outputPreviews.set(flowNode.id, picker.show);
       canvasCards.add(flowNode.id);
       void syncCanvasLayers(flowNode, picker);

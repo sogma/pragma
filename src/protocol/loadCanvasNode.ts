@@ -4,9 +4,8 @@
 // adds pins beside the ones a saved wire names.
 import { pictureSource } from "./adjustmentNodes.ts";
 import type { CanvasLayerRead } from "./api.ts";
-import { shownExtrusion } from "./canvasExtrusion.ts";
 import type { CanvasLayer } from "./canvasFile.ts";
-import { type FlowGraph, type FlowPort, imageMediaTypeForPath } from "./types.ts";
+import type { FlowGraph, FlowPort } from "./types.ts";
 
 export const LOAD_CANVAS_NODE_TYPE = "loadCanvas";
 
@@ -111,22 +110,15 @@ function contentLayers(layers: readonly CanvasLayer[]): CanvasLayer[] {
   );
 }
 
-// Those a run can set: one drawn as its snapshot would go on showing its old
-// words or image.
-function pinnable(layers: readonly CanvasLayer[]): CanvasLayer[] {
-  return contentLayers(layers).filter((layer) => !shownExtrusion(layer));
-}
-
 function settingOf(layer: CanvasLayer): CanvasPinSetting {
   return layer.kind === "text" ? "text" : "image";
 }
 
-/** The layers a canvas gives pins for: each image or text layer that isn't 3D
- * and whose id no other layer has. An id two layers share names neither, as a
- * run reads it. */
+/** An id two layers share names neither. Switching 3D on or off keeps the
+ * same pin, since the wire still supplies the layer's text or image. */
 export function canvasPinLayers(layers: readonly CanvasLayer[]): CanvasPinLayer[] {
   const counts = idCounts(layers);
-  return pinnable(layers).flatMap((layer) =>
+  return contentLayers(layers).flatMap((layer) =>
     layer.id !== undefined && counts.get(layer.id) === 1
       ? [{ id: layer.id, name: layer.name, kind: settingOf(layer) }]
       : [],
@@ -145,10 +137,7 @@ function idCounts(layers: readonly CanvasLayer[]): Map<string, number> {
   return counts;
 }
 
-/** The names of the image and text layers that give no pin: those drawn in
- * 3D, those without an id, and those sharing one. */
 export interface PinlessLayers {
-  solid: string[];
   unnamed: string[];
   shared: string[];
 }
@@ -157,12 +146,11 @@ export function pinlessLayers(layers: readonly CanvasLayer[]): PinlessLayers {
   const counts = idCounts(layers);
   const unnamed: string[] = [];
   const shared: string[] = [];
-  for (const layer of pinnable(layers)) {
+  for (const layer of contentLayers(layers)) {
     if (layer.id === undefined) unnamed.push(layer.name);
     else if (counts.get(layer.id) !== 1) shared.push(layer.name);
   }
-  const solid = contentLayers(layers).flatMap((layer) => (shownExtrusion(layer) ? [layer.name] : []));
-  return { solid, unnamed, shared };
+  return { unnamed, shared };
 }
 
 /** The layers to record now: the canvas's, then each recorded one it lost
@@ -180,55 +168,49 @@ export function recordCanvasLayers(
   return [...current, ...gone];
 }
 
-/** The ids of the image layers whose pins on the node `nodeId` have a wire:
- * a run draws another picture in their place, so it never reads theirs. */
-export function wiredImageLayers(
-  edges: readonly { target: string; targetPort: string }[],
-  nodeId: string,
-): Set<string> {
-  const ids = new Set<string>();
-  for (const edge of edges) {
-    const pin = edge.target === nodeId ? readCanvasPinId(edge.targetPort) : undefined;
-    if (pin?.setting === "image") ids.add(pin.id);
-  }
-  return ids;
-}
-
 /** An empty optional picker supplies no image, through an adjustment or not.
  * Its wire still has a pin, but the canvas will draw the layer's own file
  * under its usual grant. */
-export function replacedImageLayers(
+export function replacedCanvasLayers(
   graph: Pick<FlowGraph, "nodes" | "edges">,
   nodeId: string,
   picked?: { has(id: string): boolean },
 ): Set<string> {
+  const ids = new Set<string>();
+  if (!graph.nodes.some((node) => node.id === nodeId && node.type === LOAD_CANVAS_NODE_TYPE)) return ids;
   const empty = new Set<string>();
   for (const node of graph.nodes) {
     if (node.type !== "loadImage" || node.config.optional !== "true" || node.config.imagePath || picked?.has(node.id))
       continue;
     if (!graph.edges.some((edge) => edge.target === node.id && edge.targetPort === "path")) empty.add(node.id);
   }
-  return wiredImageLayers(
-    graph.edges.filter((edge) => !empty.has(pictureSource(graph, edge.source))),
-    nodeId,
-  );
+  for (const edge of graph.edges) {
+    if (edge.target !== nodeId) continue;
+    const pin = readCanvasPinId(edge.targetPort);
+    if (!pin || (pin.setting !== "image" && pin.setting !== "text")) continue;
+    if (empty.size && empty.has(pictureSource(graph, edge.source))) continue;
+    ids.add(pin.id);
+  }
+  return ids;
 }
 
-/** A wired image replaces only the image file. The layer's own LUTs
- * share its id and still apply to the replacement. */
+/** A mask can share both layer id and file type with the picture it covers.
+ * Only the picture gives way to a replacement. A 3D text needs its linked
+ * font only when a wire supplies new words. */
 export function canvasReadsForRun(
   reads: readonly CanvasLayerRead[],
   replaced?: ReadonlySet<string>,
 ): readonly CanvasLayerRead[] {
-  if (!replaced?.size) return reads;
-  return reads.filter(({ id, path }) => id === undefined || !replaced.has(id) || !imageMediaTypeForPath(path));
+  return reads.filter(({ id, when }) => !when || when === (id && replaced?.has(id) ? "replaced" : "saved"));
+}
+
+export function noSolidRenderer(name: string): string {
+  return `Drawing “${name}” in 3D needs a Pragma window with WebGL. Open the Flow there or switch off 3D on that layer.`;
 }
 
 /** What the card says of the layers that give no pin, or nothing. */
-export function describePinlessLayers({ solid, unnamed, shared }: PinlessLayers): string {
+export function describePinlessLayers({ unnamed, shared }: PinlessLayers): string {
   const lines: string[] = [];
-  if (solid.length === 1) lines.push(`${solid[0]} is 3D, so it has no pin.`);
-  else if (solid.length > 1) lines.push(`${listed(solid)} are 3D, so they have no pins.`);
   if (unnamed.length === 1) lines.push(`${unnamed[0]} has no id, so it has no pin.`);
   else if (unnamed.length > 1) lines.push(`${listed(unnamed)} have no id, so they have no pins.`);
   if (shared.length > 0) lines.push(`${listed(shared)} share an id, so they have no pins.`);

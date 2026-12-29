@@ -80,6 +80,21 @@
   display: block;
 }
 
+/* The saved picture sets the size and the pivot even when only a part of
+   it is drawn for the screen. A mask puts both in an inner box. */
+.canvas-object-detail {
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvas-box div:has(> .canvas-object-detail) {
+  position: relative;
+}
+
+.canvas-box :has(> .canvas-object-detail) > :is(img, .canvas-resampled) {
+  opacity: 0;
+}
+
 .canvas-object-trouble {
   display: flex;
   flex-wrap: wrap;

@@ -15,6 +15,7 @@ import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts"
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { type FieldSlots, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
+import { replacedCanvasLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { fileMedia, type Media, ownBytes, sizeAndLength } from "../../src/protocol/mediaValue.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
@@ -81,7 +82,7 @@ import {
   fillPickSelect,
 } from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath, resultTreePath } from "./flowPaths.ts";
-import { canvasLayerCapabilities } from "./flowPermissions.ts";
+import { canvasLayerPlan } from "./flowPermissions.ts";
 import { dataUrlOf, imageUrl, readUrl } from "./imageUrl.ts";
 import { inlineImageFile } from "./modelImages.ts";
 import { createPickedPicture, type PickedFile, storedFile } from "./pickerHud.ts";
@@ -211,7 +212,7 @@ export function sourceValueName({ node, portId }: { node: FlowNodeInstance; port
 export interface Pickers {
   createDropzone(node: FlowNodeInstance): PathPicker;
   // A Load Canvas's canvas; `chosen` runs once a drag changed it.
-  createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker;
+  createLoadCanvasPicker(node: FlowNodeInstance, graph: () => FlowGraph, chosen: () => void): LoadCanvasPicker;
   createVideoPicker(node: FlowNodeInstance): ClipPicker;
   createAudioPicker(node: FlowNodeInstance): ClipPicker;
   // A LUT node's file. `found` hears the file once it has been read, and
@@ -933,7 +934,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       // in are asked for with it, in one prompt. A drag of the canvas
       // consents to its own read, never to theirs.
       const read: FlowReadFileCapability = { type: "readFile", path: storedPath };
-      const scopes = isCanvasFile(target.path) ? await canvasLayerCapabilities(read, deps.flowPath()) : [];
+      const scopes = isCanvasFile(target.path) ? (await canvasLayerPlan(read, deps.flowPath())).scopes : [];
       if (consented || scopes.length === 0) {
         if (!(await deps.ensureCapability(read, consented))) return;
         if (scopes.length > 0 && !(await deps.ensureCapabilities(scopes)).allowed) return;
@@ -1034,7 +1035,11 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: chip };
   }
 
-  function createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker {
+  function createLoadCanvasPicker(
+    node: FlowNodeInstance,
+    graph: () => FlowGraph,
+    chosen: () => void,
+  ): LoadCanvasPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-image-picker";
     const EMPTY = "Drag a canvas from the tree";
@@ -1095,15 +1100,18 @@ export function createPickers(deps: PickerDeps): Pickers {
       paint(path, drawn, image);
     }
 
-    // The picture as Load Image reads a canvas, behind the same grants: the
-    // canvas's read, and the scopes its layers' images sit in.
+    // The saved picture may need a file the wire replaces. Wait for the live
+    // result in that case, or the card asks for an unnecessary grant.
     async function loadPicture(path: string, consented = false): Promise<void> {
       const read: FlowReadFileCapability = { type: "readFile", path };
-      const scopes = await canvasLayerCapabilities(read, deps.flowPath());
+      const replaced = replacedCanvasLayers(graph(), node.id, deps.pickedImages);
+      const { scopes, replacesPicture } = await canvasLayerPlan(read, deps.flowPath(), replaced);
+      if (replacesPicture && !result.shown && storedPath() === path) zone.textContent = "Waiting for inputs";
       if (consented || scopes.length === 0) {
         if (!(await deps.ensureCapability(read, consented))) return;
         if (scopes.length > 0 && !(await deps.ensureCapabilities(scopes)).allowed) return;
       } else if (!(await deps.ensureCapabilities([read, ...scopes])).allowed) return;
+      if (replacesPicture) return;
       try {
         const saved = await deps.read(path);
         if (saved?.kind !== "image" || !("data" in saved) || storedPath() !== path || result.shown) return;

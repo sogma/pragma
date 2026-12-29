@@ -138,7 +138,7 @@ describe("a host preparing a canvas", () => {
     ]);
   });
 
-  it("draws a layer in 3D from its snapshot alone, at the snapshot's box, and lets no run change it", async () => {
+  it("takes a new picture and its own box for each wired 3D layer, leaving saved pictures alone", async () => {
     const title: CanvasLayer = {
       ...{ kind: "text", id: "title", name: "Title", opacity: 1, text: "Dawn", x: 10, y: 20, align: "left" },
       ...{ size: 48, lineHeight: 1.2, color: "#000000", rotation: 30, extrusion: EXTRUSION },
@@ -159,13 +159,26 @@ describe("a host preparing a canvas", () => {
     ]);
     expect(host.fonts).not.toHaveBeenCalled();
     const [words, picture] = [{ text: "Dusk" }, { image: { mediaType: "image/png", data: "AAAA" } }];
-    for (const change of [
+    const wired = prepareCanvas(source, path, [
       { id: "title", name: "Title", ...words },
       { ...photo, ...picture },
-    ])
-      expect(() => prepareCanvas(source, path, [change])).toThrow(
-        new RefusedReplacement(`"${change.name}" (${change.id}) is 3D in "${path}", so a Flow can't set it`),
-      );
+    ]);
+    expect(canvasSources(wired).images).toEqual([]);
+    expect(canvasSources(wired).texts).toEqual([{ layer: title, drawn: true }]);
+    await expect(compileCanvas(wired, host)).rejects.toThrow(`This host can't draw "Title" in 3D`);
+    const solid = vi.fn<NonNullable<CanvasAssets["solid"]>>(async (layer) => ({
+      picture: { mediaType: "image/png" as const, data: Uint8Array.of(1) },
+      box: { left: -2, top: -4, width: 94, height: 188 },
+      native: layer.kind === "text" ? undefined : { width: 25, height: 50 },
+    }));
+    // The new image fits 90 by 180 and starts 115 across, before the offsets.
+    expect((await compileCanvas(wired, { ...host, solid })).layers).toMatchObject([
+      { x: 8, y: 16, width: 94, height: 188, rotation: 30, opacity: 1 },
+      { x: 123, y: 16, width: 94, height: 188, rotation: 30, opacity: 0.8 },
+    ]);
+    expect(solid).toHaveBeenCalledWith(title, words);
+    expect((await compileCanvas(wired, { ...host, solid: async () => null })).layers).toEqual([]);
+    expect(canvasSources(run)).toEqual(reads);
 
     const flat = canvas(
       ...[title, photograph].map((layer) => ({ ...layer, extrusion: { ...EXTRUSION, hidden: true } }) as CanvasLayer),

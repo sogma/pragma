@@ -6,6 +6,7 @@ import type {
   FlowAddRowRequestBody,
   FlowAddToNoteRequestBody,
   FlowCanvasPictureRequestBody,
+  FlowCanvasPictureResponse,
   FlowClassRowsRequestBody,
   FlowClassRowsResponse,
   FlowDependenciesRequestBody,
@@ -45,6 +46,7 @@ import type {
   VideoReferencePayload,
   WriteTableResponse,
 } from "../../protocol/api.ts";
+import { RefusedReplacement } from "../../protocol/canvasCompile.ts";
 import { EXPORT_QUALITY, isSaveImageFormat, SAVE_IMAGE_FORMATS, takesQuality } from "../../protocol/canvasExports.ts";
 import { parseClock } from "../../protocol/datePlaceholders.ts";
 import { modelSettingValues } from "../../protocol/flowNodes.ts";
@@ -82,6 +84,7 @@ import {
   startFlowGenerateImage,
   startFlowGenerateVideo,
 } from "../flowAccess.ts";
+import { createFlowSolidRequests } from "../flowCanvasSolids.ts";
 import { checkSavedDependencies } from "../flowDependencies.ts";
 import { traceOf } from "../generationLog.ts";
 import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended } from "../grants.ts";
@@ -285,20 +288,22 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     return c.json<FlowImageResponse>(await performFlowImage(spaceRoot, doc, image, traceOf(body).run));
   });
 
+  const solidRequests = createFlowSolidRequests();
   flowRoute("canvas-picture", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
     const replacements = requireReplacements(body.replacements);
-    return c.json<FlowReadResult>(
-      await performFlowCanvasPicture(
-        spaceRoot,
-        doc,
-        targetPath,
-        replacements,
-        traceOf(body).run,
-        canvasPictures,
-        body.preview === true,
-      ),
-    );
+    const { run } = traceOf(body);
+    const preview = body.preview === true;
+    const identity = [doc.kind, doc.subject, targetPath, run, preview, replacements];
+    try {
+      const response = await solidRequests(identity, body.drawn, (prepare) =>
+        performFlowCanvasPicture(spaceRoot, doc, targetPath, replacements, run, canvasPictures, preview, prepare),
+      );
+      return c.json<FlowCanvasPictureResponse>(response);
+    } catch (error) {
+      if (error instanceof RefusedReplacement) throw new FlowRequestError(400, error.message);
+      throw error;
+    }
   });
 
   flowRoute("class-rows", async (c, body, doc) => {

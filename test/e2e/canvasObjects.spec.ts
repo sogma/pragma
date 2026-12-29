@@ -20,8 +20,8 @@ import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
 // What an open canvas draws in 3D: its objects, and the texts and images given
-// depth. The page draws them live only while they change, and the pictures it
-// leaves behind are what everything else shows.
+// depth. Pixel view shows the saved pictures, even on a screen that needs
+// more detail.
 // Test browsers draw 3D in software, so a picture is read for its colors or
 // compared with itself, never with a stored one.
 
@@ -342,9 +342,13 @@ test("keeps an object's picture when its model is replaced, until Redraw", async
   await expect.poll(async () => (await canvas.objects())[0].mark).not.toBe("none");
   const [text, before] = [await canvas.text(), await canvas.pictures()];
   const picture = await exported(request, canvas.canvasPath);
+  await zoomTo(page, 200);
+  const detail = canvas.box.locator(".canvas-object-detail");
+  await expect(detail).toHaveCount(1);
 
   await writeFile(canvas.at("sides.glb"), GREEN_BOX);
   await expect(canvas.row("Box")).toContainText("Out of date", { timeout: 10_000 });
+  await expect(detail).toHaveCount(0);
   await expect(page.getByText("This picture is out of date.")).toBeVisible();
   expect(isRed((await sample(await canvas.box.screenshot()))[0])).toBe(true);
   expect((await exported(request, canvas.canvasPath)).equals(picture)).toBe(true);
@@ -526,6 +530,102 @@ function apart(one: boolean[][], other: boolean[][]): number {
 }
 
 const LETTERS = path.resolve("web/public/fonts/dinish/DINish-Regular.woff2");
+
+async function zoomTo(page: Page, percent: number) {
+  const field = page.locator(".editor-canvas").getByRole("textbox", { name: "Zoom", exact: true });
+  await field.fill(String(percent));
+  await field.press("Enter");
+  await expect(page.locator(".editor-canvas .canvas-viewport")).toHaveCSS("--canvas-zoom", String(percent / 100));
+}
+
+for (const ratio of [1.25, 1.5]) {
+  test.describe(`3D with ${100 * ratio}% display scaling`, () => {
+    test.use({ deviceScaleFactor: ratio });
+    test("draws finer than a document pixel at 100% and holds the model in position", async ({ page, request }) => {
+      const canvas = await open(page, request, [object("Box"), WHITE], { "sides.glb": TWO_SIDED });
+      await zoomTo(page, 100);
+      await canvas.row("Box").click();
+      await page.getByRole("button", { name: "Redraw" }).click();
+      const detail = canvas.box.locator(".canvas-object-detail");
+      await expect(detail).toHaveAttribute("width", String(SIDE * ratio));
+      const shot = async () => inkOf(await canvas.box.screenshot());
+      const vector = await shot();
+      expect(vector.flat().filter(Boolean).length).toBeGreaterThan(200);
+      const pixel = page.getByRole("button", { name: "Pixel view" });
+      await pixel.click();
+      await expect(page.locator(".canvas-proof")).toBeVisible();
+      await expect(detail).toHaveCount(0);
+      expect(apart(vector, await shot())).toBeLessThan(0.05);
+      await pull(page, 30);
+      await expect(canvas.box.locator(".canvas-object-live")).toHaveAttribute("width", String(SIDE));
+      await page.mouse.up();
+      await expect(page.locator(".canvas-proof")).toBeVisible();
+      await pixel.click();
+      await expect(detail).toHaveAttribute("width", String(SIDE * ratio));
+    });
+  });
+}
+
+test("Vector view refines visible models, text and images without changing the saved drawing", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  const extrusion = { ...EXTRUSION, depth: 12 };
+  const mask = { src: "white.png", x: 0, y: 0, width: SIDE, height: SIDE };
+  const layers = [
+    object("Box", { rotation: 12, mask }),
+    text("tag line", { text: "Just Do It!", x: 10, y: 86, size: 28, width: 180, extrusion }),
+    image("Photo", { x: 40, y: 40, width: 120, height: 120, extrusion }),
+    WHITE,
+  ];
+  const canvas = await open(page, request, layers, {
+    "sides.glb": TWO_SIDED,
+    "white.png": await solid("#ffffff"),
+    "photo.png": await solid("#089914", 120, 120),
+    "letters.woff2": await readFile(LETTERS),
+  });
+  await canvas.row("Box").click();
+  await page.getByRole("button", { name: "Redraw" }).click();
+  await expect.poll(async () => (await canvas.objects())[0].mark).not.toBe("none");
+  const source = await canvas.text();
+  const files = () => readdir(canvas.at("poster.canvas"));
+  const saved = await files();
+  const details = canvas.box.locator("canvas.canvas-object-detail");
+  const pixel = page.getByRole("button", { name: "Pixel view" });
+  await zoomTo(page, 100);
+  await expect(details).toHaveCount(0);
+  await zoomTo(page, 400);
+  await expect(details).toHaveCount(3);
+  const sharp = () =>
+    details.evaluateAll((all: HTMLCanvasElement[]) =>
+      all.map((each) => Math.round(each.width / Number.parseFloat(each.style.width))),
+    );
+  expect(await sharp()).toEqual([4, 4, 4]);
+  const frame = page.locator(".canvas-selection");
+  const at = await boxOf(frame);
+  const letter = canvas.box.locator('li[data-name="tag line"]');
+  const before = await boxOf(letter);
+  const view = page.locator(".canvas-proof");
+  await pixel.click();
+  await expect(view).toBeVisible();
+  await expect(details).toHaveCount(0);
+  expect(await boxOf(frame)).toEqual(at);
+  expect(await boxOf(letter)).toEqual(before);
+  await pixel.click();
+  await expect(view).toHaveCount(0);
+  await expect(details).toHaveCount(3);
+  await zoomTo(page, 1600);
+  await expect.poll(sharp).toEqual([16, 16, 16]);
+  const visible = await details.first().evaluate((c: HTMLCanvasElement) => ({ width: c.width, height: c.height }));
+  expect(visible.width).toBeLessThan(SIDE * 16);
+  expect(visible.height).toBeLessThan(SIDE * 16);
+  expect(await canvas.text()).toBe(source);
+  expect(await files()).toEqual(saved);
+  await canvas.undo();
+  await expect.poll(async () => (await canvas.objects())[0].mark).toBe("none");
+  await expect(details).toHaveCount(0);
+});
 
 test("makes a text's letters solid where they lay flat, mirrored from behind, and typed anew on the stage", async ({
   page,

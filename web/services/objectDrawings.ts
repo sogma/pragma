@@ -9,7 +9,7 @@ import { MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { rawFileUrl } from "../core/apiClient.ts";
 import { UnreadableModel } from "../lib/modelFile.ts";
-import type { ObjectLook, ObjectModel, ObjectStage, SolidLook, SolidModel } from "../lib/objectStage.ts";
+import type { ObjectLook, ObjectModel, ObjectRegion, ObjectStage, SolidLook, SolidModel } from "../lib/objectStage.ts";
 import type { SolidShape } from "../lib/solidBody.ts";
 import { TooDetailed } from "../lib/solidLimits.ts";
 import type { DrawnPicture } from "./paintedImages.ts";
@@ -71,6 +71,12 @@ export interface ObjectDrawings {
   ): { box: SnapshotBox; exact: boolean } | undefined;
   /** A picture of the open solid, ready to show, and the box it takes. */
   pictureSolid(source: SolidSource, look: FormedLook): Promise<{ picture: DrawnPicture; box: SnapshotBox }>;
+  /** A region at screen resolution, only from an exact model or solid. */
+  detail(
+    subject: { model: CanvasLayerModel; look: ObjectLook } | { source: SolidSource; look: FormedLook },
+    region: ObjectRegion,
+  ): HTMLCanvasElement | undefined;
+  onLoss(listener: () => void): () => void;
   /** Gives back what the graphics card held for drawing. */
   rest(): void;
   /** Whether 3D has turned out not to be available here. */
@@ -78,7 +84,7 @@ export interface ObjectDrawings {
 }
 
 export interface ObjectDrawingsDeps {
-  loadStage(): Promise<() => ObjectStage>;
+  loadStage(): Promise<(onLoss: () => void) => ObjectStage>;
   fetchModel(model: CanvasLayerModel): Promise<ArrayBuffer>;
   /** The picture as an element the page can show without a wait. */
   decode(url: string): Promise<HTMLImageElement>;
@@ -100,7 +106,11 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
   // Least recently used first, by digest.
   const models = new Map<string, { model: ObjectModel; bytes: number }>();
   // The same, by key.
-  const solids = new Map<string, { solid: SolidModel; source: SolidSource; flat: Size }>();
+  const solids = new Map<
+    string,
+    { solid: SolidModel; source: Pick<SolidSource, "key" | "like" | "flat">; flat: Size }
+  >();
+  const lossListeners = new Set<() => void>();
   const opening = new Map<string, Promise<void>>();
   let stage: Promise<ObjectStage> | undefined;
   let ready: ObjectStage | undefined;
@@ -115,7 +125,9 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
     }
     stage ??= deps.loadStage().then((create) => {
       try {
-        ready = create();
+        ready = create(() => {
+          for (const listener of lossListeners) listener();
+        });
       } catch {
         refused = true;
         throw new No3D(NO_3D);
@@ -160,7 +172,7 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
   }
 
   // The size the flat layer has now, from the one it had when it was read.
-  function flatNow({ flat }: SolidSource, held: { source: SolidSource; flat: Size }): Size {
+  function flatNow({ flat }: SolidSource, held: { source: Pick<SolidSource, "flat">; flat: Size }): Size {
     if ("width" in flat) return flat;
     const by = "letters" in held.source.flat ? flat.letters / held.source.flat.letters : 1;
     return { width: held.flat.width * by, height: held.flat.height * by };
@@ -178,7 +190,9 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
     } catch (error) {
       throw error instanceof TooDetailed ? refused("has too much detail to draw in 3D.") : error;
     }
-    solids.set(source.key, { solid, source, flat });
+    // A source's reader can hold the entire input image of a run.
+    const { key, like } = source;
+    solids.set(key, { solid, source: { key, like, flat: source.flat }, flat });
     for (const [key, held] of solids) {
       if (solids.size <= maxSolids) return;
       held.solid.dispose();
@@ -259,6 +273,25 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
         });
       return { picture: await shown(blob, { width: box.width, height: box.height }), box };
     },
+    detail(subject, region) {
+      if (!ready || ready.lost()) return;
+      let drawn: HTMLCanvasElement;
+      if ("model" in subject) {
+        const model = used(subject.model.digest);
+        if (!model) return;
+        drawn = ready.detail({ model, look: subject.look }, region);
+      } else {
+        const held = usedSolid(subject.source);
+        if (held?.source.key !== subject.source.key) return;
+        const look = { ...subject.look, flat: flatNow(subject.source, held) };
+        drawn = ready.detail({ solid: held.solid, look }, region);
+      }
+      return ready.lost() ? undefined : drawn;
+    },
+    onLoss(listener) {
+      lossListeners.add(listener);
+      return () => lossListeners.delete(listener);
+    },
     rest: () => ready?.rest(),
     unavailable: () => refused,
   };
@@ -268,7 +301,7 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
 export const objectDrawings = createObjectDrawings({
   loadStage: async () => {
     const { createObjectStage } = await import("../lib/objectStage.ts");
-    return () => createObjectStage();
+    return (onLoss) => createObjectStage({ onLoss });
   },
   async fetchModel(model) {
     const response = await fetch(`${rawFileUrl(model.path)}&v=${encodeURIComponent(model.version)}`);

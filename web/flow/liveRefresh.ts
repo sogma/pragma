@@ -343,7 +343,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     };
     const context = createFlowContext({
       flowPath,
-      canvasPreview: canvasPreviews(flowPath, graph),
+      canvasPreview: canvasPreviews(flowPath, graph, signal),
       pickedImages: new Map(deps.pickedImages),
       ensureCapability,
       ensureCapabilities: async (needs) => needs.every(granted),

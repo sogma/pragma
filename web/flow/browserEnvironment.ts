@@ -33,7 +33,6 @@ import {
   fetchKeptFile,
   requestFlowAddRow,
   requestFlowAddToNote,
-  requestFlowCanvasPicture,
   requestFlowClassRows,
   requestFlowContextScopes,
   requestFlowDependencies,
@@ -58,6 +57,7 @@ import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";
 import type { AppletCalls } from "./appletCalls.ts";
+import { flowCanvasPicture } from "./canvasPreviews.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { jobsFeed } from "./jobsFeed.ts";
 import { fitImagesForModel } from "./modelImages.ts";
@@ -167,7 +167,7 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
 const browserAccess: FlowAccess = {
   read: requestFlowRead,
   image: requestFlowImage,
-  canvasPicture: requestFlowCanvasPicture,
+  canvasPicture: flowCanvasPicture,
   classRows: requestFlowClassRows,
   matchDocuments: requestFlowMatchDocuments,
   referenceNotes: requestFlowReferenceNotes,
@@ -283,7 +283,7 @@ export function createFlowContext(
       read: (kind, path, targetPath) => requestFlowRead(kind, path, targetPath, run),
       image: (kind, path, image) => requestFlowImage(kind, path, image, run),
       canvasPicture: (kind, path, targetPath, replacements) =>
-        requestFlowCanvasPicture(kind, path, targetPath, replacements, run),
+        flowCanvasPicture(kind, path, targetPath, replacements, { run, signal: context.signal }),
       classRows: (kind, path, targetPath, query) => requestFlowClassRows(kind, path, targetPath, query, run),
       referenceNotes: (kind, path, node, query) => requestFlowReferenceNotes(kind, path, node, query, run),
       saveImage: (kind, path, request) => requestFlowSaveImage(kind, path, traced(request)),

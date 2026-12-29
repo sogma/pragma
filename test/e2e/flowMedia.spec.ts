@@ -1,6 +1,13 @@
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
-import { type AdjustmentLayerLook, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import {
+  type AdjustmentLayerLook,
+  type CanvasLayer,
+  newCanvasHtml,
+  parseCanvasFile,
+} from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, FILM_EMULSIONS } from "../../src/protocol/canvasFilm.ts";
 import { parseCurves } from "../../src/protocol/curves.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
@@ -12,6 +19,7 @@ import { fileMedia, inlineMedia, type Media } from "../../src/protocol/mediaValu
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { mediaPicture } from "../../src/server/mediaPicture.ts";
 import type { createMediaRenderer } from "../../web/lib/mediaRenderer.ts";
+import { EXTRUSION } from "../support/extrusion.ts";
 import { playableWebm } from "../support/videoFixtures.ts";
 import { wavBytes } from "../support/wavFile.ts";
 import { expect, test } from "./fixtures.ts";
@@ -275,6 +283,151 @@ test("a wired canvas draws a small card and keeps the full picture for previews 
   expect(await saved.metadata()).toMatchObject({ width: 960, height: 540 });
   const { channels } = await saved.stats();
   expect(channels.slice(0, 3).map(({ mean }) => Math.round(mean / 10))).toEqual(inverted);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
+
+test("Load Canvas draws a wired 3D tag line and cutout like a separate canvas with those edits", async ({
+  page,
+  request,
+}) => {
+  const { path: root } = (await (await request.get("/api/space/info")).json()) as { path: string };
+  const at = (file: string) => path.join(root, file);
+  const stamp = Date.now();
+  const companion = `poster-${stamp}.canvas`;
+  const canvasPath = `${companion}.html`;
+  const copy = `copy-${stamp}.canvas.html`;
+  const folder = `prints-${stamp}`;
+  const imagePath = `disc-${stamp}.png`;
+  const snapshot = `${companion}/${"a".repeat(32)}.png`;
+  const old = await sharp({ create: { width: 24, height: 24, channels: 3, background: "#0000ff" } })
+    .png()
+    .toBuffer();
+  const disc = await sharp(
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><circle cx="48" cy="48" r="44" fill="#10cf20"/></svg>',
+    ),
+  )
+    .png()
+    .toBuffer();
+  const extrusion = {
+    ...EXTRUSION,
+    snapshot,
+    depth: 12,
+    bevel: 2,
+    depthColor: "#ef7020",
+    box: { left: 0, top: 0, width: 24, height: 24 },
+  };
+  const words = "THIS IS IT!";
+  const layers = (changed: boolean): CanvasLayer[] => [
+    {
+      kind: "text",
+      name: "tag line",
+      text: changed ? words : "Just Do It!",
+      x: 36,
+      y: 28,
+      width: 156,
+      size: 52,
+      lineHeight: 1,
+      color: "#db1111",
+      align: "center",
+      opacity: 1,
+      rotation: 5,
+      stroke: { width: 3, color: "#111111", position: "outside" },
+      extrusion,
+    },
+    {
+      name: "Badge",
+      src: changed ? imagePath : snapshot,
+      width: changed ? 96 : 24,
+      height: changed ? 96 : 24,
+      x: 330,
+      y: 52,
+      opacity: 1,
+      extrusion,
+    },
+  ];
+  const size = { width: 640, height: 220 };
+  const art: CanvasLayer = { kind: "group", name: "Art", isolation: "pass-through", opacity: 1, layers: layers(false) };
+  const content = newCanvasHtml({ ...size, layers: [art] }, canvasPath);
+  await mkdir(at(folder));
+  await mkdir(at(companion));
+  await writeFile(at(snapshot), old);
+  await writeFile(at(canvasPath), content);
+  await writeFile(at(copy), newCanvasHtml({ ...size, layers: layers(true) }, copy));
+  const [tag, badge] = canvasPinLayers(parseCanvasFile(content)?.layers ?? []);
+  await openOver(page, request, imagePath, disc, {
+    nodes: [
+      { id: "words", type: "text", position: { x: 0, y: 0 }, config: { text: words } },
+      { id: "load", type: "loadImage", position: { x: 0, y: 230 }, config: { imagePath } },
+      {
+        id: "canvas",
+        type: "loadCanvas",
+        position: { x: 370, y: 0 },
+        config: { canvasPath, layers: [badge, { ...tag, gone: true }] },
+      },
+      { id: "save", type: "saveImage", position: { x: 700, y: 0 }, config: { folderPath: folder, name: "print" } },
+    ],
+    edges: [
+      { id: "e1", source: "load", sourcePort: "image", target: "canvas", targetPort: canvasPinId(badge) },
+      { id: "e2", source: "canvas", sourcePort: "image", target: "save", targetPort: "image" },
+    ],
+    viewport: { x: 50, y: 80, zoom: 0.7 },
+  });
+  const allow = page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" });
+  await allow.click();
+  const canvas = cardOf(page, "canvas");
+  const card = canvas.locator(".flow-dropzone img");
+  const colors = () =>
+    card.evaluate((image: HTMLImageElement) => {
+      const context = Object.assign(document.createElement("canvas"), { width: 640, height: 220 }).getContext("2d");
+      if (!context) throw new Error("Missing 2D context");
+      context.drawImage(image, 0, 0, 640, 220);
+      const text = context.getImageData(0, 0, 300, 220).data;
+      let red = 0;
+      for (let i = 0; i < text.length; i += 4) if (text[i] > 90 && text[i + 3] > 160) red++;
+      const blue = context.getImageData(48, 40, 1, 1).data[2] > 160;
+      const green = context.getImageData(378, 100, 1, 1).data[1] > 90;
+      return { tag: red > 200 ? "wired" : blue ? "saved" : "empty", green };
+    });
+  await expect.poll(colors, { timeout: 15_000 }).toEqual({ tag: "saved", green: true });
+  const source = cardOf(page, "words").locator('.handle.source[data-handleid="text"]');
+  const target = canvas.locator(`.handle.target[data-handleid="${canvasPinId(tag)}"]`);
+  await source.dragTo(target, { steps: 8 });
+  await expect.poll(colors).toEqual({ tag: "wired", green: true });
+  await cardOf(page, "words").locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect.poll(colors).toEqual({ tag: "empty", green: true });
+  await page.keyboard.type(words);
+  await expect.poll(colors).toEqual({ tag: "wired", green: true });
+  await page.locator(".flow-run-button:visible").first().click();
+  await allow.click();
+  const output = at(`${folder}/print.png`);
+  await expect.poll(() => readdir(at(folder))).toEqual(["print.png"]);
+  const saved = await sharp(output).ensureAlpha().raw().toBuffer();
+  expect(await readFile(at(canvasPath), "utf8")).toBe(content);
+  expect(await readdir(at(companion))).toEqual([path.basename(snapshot)]);
+  expect((await readFile(at(snapshot))).equals(old)).toBe(true);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+
+  // The reference starts with the same stale pictures. Redraw replaces both.
+  await (await treeRow(page, copy)).click();
+  await expect(page.locator(".editor-canvas .canvas-box > li")).toHaveCount(2);
+  if (!(await page.locator(".canvas-view").isVisible()))
+    await page.locator("#rail").getByRole("button", { name: "Canvas", exact: true }).click();
+  await page.locator(".canvas-view .canvas-layer-name").getByText("tag line", { exact: true }).click();
+  await page.getByRole("button", { name: "Redraw" }).click();
+  await expect.poll(() => readFile(at(copy), "utf8")).not.toContain(snapshot);
+  const reference = await request.get(`/api/canvas/picture?path=${copy}`);
+  expect(reference.ok()).toBe(true);
+  expect(
+    saved.equals(
+      await sharp(await reference.body())
+        .ensureAlpha()
+        .raw()
+        .toBuffer(),
+    ),
+  ).toBe(true);
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });
 

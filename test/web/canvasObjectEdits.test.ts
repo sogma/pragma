@@ -395,6 +395,45 @@ describe("the live drawing", () => {
     expect(edits.live(objects()[0], DEFAULT_LIGHT, "stage", 1)).toBeUndefined();
   });
 
+  it("refines a saved picture only from the same model, image, font and settings, apart from edits", async () => {
+    const [chair, sky, title] = [object("chair"), photo("sky"), text("Harbor")];
+    const { edits, now, contents, models, gone, drawings, land, expectEdit } = setup(chair, sky, title);
+    const layers = [chair, sky, title];
+    for (const layer of layers) {
+      const detail = edits.detail(layer, now());
+      expect(detail).toBeDefined();
+      await detail?.open();
+      expect(
+        detail?.drawRegion({
+          box: { width: 200, height: 120 },
+          x: 0,
+          y: 0,
+          width: 80,
+          height: 60,
+          across: 240,
+          down: 180,
+        }),
+      ).toBeDefined();
+    }
+    expect(edits.busy()).toBe(false);
+    expect(drawings.picture).not.toHaveBeenCalled();
+    expect(drawings.pictureSolid).not.toHaveBeenCalled();
+    expect(land).not.toHaveBeenCalled();
+    expect(expectEdit).not.toHaveBeenCalled();
+    expect(edits.detail(turned(chair), now())).toBeUndefined();
+    gone.add(chair.snapshot);
+    expect(edits.detail(chair, now())).toBeUndefined();
+    gone.clear();
+    contents.set("sky.jpg", "version2");
+    contents.set("Anton.ttf", "version2");
+    models[chair.model] = model("chair", "2");
+    for (const layer of layers) expect(edits.detail(layer, now())).toBeUndefined();
+    contents.set("sky.jpg", null);
+    contents.set("Anton.ttf", null);
+    models[chair.model] = undefined;
+    for (const layer of layers) expect(edits.detail(layer, now())).toBeUndefined();
+  });
+
   it("opens the model once for a whole drag, then draws at the size on screen", async () => {
     const { edits, objects, drawings, changed } = setup(object("chair"));
     const live = (scale: number) => edits.live(turned(objects()[0]), DEFAULT_LIGHT, "stage", scale)?.canvas;
@@ -406,9 +445,8 @@ describe("the live drawing", () => {
     expect(canvas?.width).toBe(150);
     expect(canvas?.style.width).toBe("300px");
     const said = canvas?.dataset.drawn;
-    // Never finer than the picture will be, on the same canvas.
     expect(live(4)).toBe(canvas);
-    expect(canvas?.width).toBe(300);
+    expect(canvas?.width).toBe(1200);
     expect(canvas?.dataset.drawn).not.toBe(said);
   });
 
@@ -602,8 +640,7 @@ describe("a text or an image given depth", () => {
       const box = solidBox({ flat: { letters: 100 } });
       const drawn = live(edits, tried, 4);
       expect(drawn).toMatchObject({ box, sized: true });
-      // Never finer than its picture, one pixel to one of the canvas's.
-      expect(drawn?.canvas?.width).toBe(box.width);
+      expect(drawn?.canvas?.width).toBe(4 * box.width);
       expect(drawn?.canvas?.style.width).toBe(`${box.width}px`);
     });
 

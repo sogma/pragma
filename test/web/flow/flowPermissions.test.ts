@@ -152,9 +152,9 @@ describe("a canvas a run reads", () => {
 
   it("leaves out the scope of a layer only a Load Canvas's wired image pin replaces, whose image it never reads", async () => {
     layersOf.mockResolvedValue([
-      { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: "l_00000001" },
+      { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: "l_00000001", when: "saved" },
       { name: "Title", path: "space:art/face.woff2", scope: "space:art", id: "l_00000002" },
-      { name: "Sky", path: "space:sky.png", scope: "space:", id: "l_00000003" },
+      { name: "Sky", path: "space:sky.png", scope: "space:", id: "l_00000003", when: "saved" },
     ]);
     const poster = "space:art/poster.canvas.html";
     const read = { type: "readFile" as const, path: poster };

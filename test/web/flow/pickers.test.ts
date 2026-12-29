@@ -639,6 +639,28 @@ describe("pickers", () => {
     expect(deps.read).not.toHaveBeenCalled();
   });
 
+  it("asks only for the 3D replacement's font and mask while the card waits for its first result", async () => {
+    const title = { id: "title", name: "Title" };
+    vi.mocked(fetchCanvasLayers).mockResolvedValueOnce([
+      { ...title, path: "space:art/title.png", scope: "space:art", when: "saved" },
+      { ...title, path: "space:fonts/face.woff", scope: "space:fonts", when: "replaced" },
+      { ...title, path: "space:mask.png", scope: "space:" },
+    ]);
+    const { deps, pickers } = setup();
+    const load = node("loadCanvas", { canvasPath: "poster.canvas.html", layers: [{ ...title, kind: "text" }] });
+    const text = node("text", { text: "New" });
+    const edges = [{ id: "words", source: text.id, sourcePort: "text", target: load.id, targetPort: "title.text" }];
+    const picker = pickers.createLoadCanvasPicker(load, () => ({ nodes: [load, text], edges }), vi.fn());
+    await tick();
+    expect(deps.ensureCapabilities).toHaveBeenCalledExactlyOnceWith([
+      { type: "readFile", path: "poster.canvas.html" },
+      { type: "readLayers", path: "space:fonts", layerOf: "space:poster.canvas.html" },
+      { type: "readLayers", path: "space:", layerOf: "space:poster.canvas.html" },
+    ]);
+    expect(deps.read).not.toHaveBeenCalled();
+    expect(pictureOf(picker.el).textContent).toBe("Waiting for inputs");
+  });
+
   // A picture dragged from Pragma brings a copy of its bytes beside its file.
   it("the image dropzone links a picture dragged from Pragma, never its copy", async () => {
     const { deps, pickers } = setup();
