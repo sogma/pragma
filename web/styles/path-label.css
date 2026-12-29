@@ -52,6 +52,19 @@
   font-size: inherit;
 }
 
+/* A line under a row's name keeps the color the row gives it. */
+.path-label.quiet
+  :is(
+    .path-label-root,
+    .path-label-more,
+    .path-label-folder,
+    .path-label-separator,
+    .path-label-tail,
+    .path-label-name
+  ) {
+  color: inherit;
+}
+
 /* What follows where the path is. On a line too narrow for it even folded,
    it gives way from its start, its folder first, then the start of the name,
    so the end of the name, which tells files apart, stays. Laid out right to

@@ -106,3 +106,49 @@ test("a node picked in the Flows view comes into view on the graph, and one pick
   await expect(view.getByRole("button", { name: "New Flow" })).toBeVisible();
   await expect(view.locator(`.recent-file[data-path="${flow}"] .flow-tile`)).toBeVisible();
 });
+
+test("the Flows view keeps the end of a recent Flow's folder as it narrows, and stays while New Flow asks for a name", async ({
+  page,
+  request,
+}) => {
+  const top = `deep-${Date.now()}`;
+  const make = async (parentPath: string, name: string, content?: string) => {
+    const data = { parentPath, name, type: content === undefined ? "directory" : "file", content };
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  };
+  await make("", top);
+  await make(top, "quantum");
+  await make(`${top}/quantum`, "scratch");
+  const folder = `${top}/quantum/scratch`;
+  await make(
+    folder,
+    "test.flow.html",
+    serializeFlowFile({ version: "1.0", name: "T", graph: { nodes: [], edges: [] } }),
+  );
+
+  await page.goto("/");
+  await page.locator(".editor-group-new-tab").first().click();
+  await page.locator("#rail").getByRole("button", { name: "Flows", exact: true }).click();
+  const view = page.locator(".flows-view");
+  const shown = view.locator(`.recent-file[data-path="${folder}/test.flow.html"] .recent-file-folder`);
+  const widen = (width: string) =>
+    page.evaluate((to) => document.documentElement.style.setProperty("--sidebar-width", to), width);
+  await widen("600px");
+  await expect(shown).toHaveText(folder);
+  await widen("230px");
+  await expect(shown).toHaveText("…/quantum/scratch");
+  await widen("600px");
+  await expect(shown).toHaveText(folder);
+
+  const name = `rail-flow-${Date.now()}`;
+  await view.getByRole("button", { name: "New Flow" }).click();
+  const dialog = page.locator(".dialog-panel");
+  await expect(dialog.locator(".dialog-title")).toHaveText("New Flow");
+  await dialog.locator("input").fill(name);
+  await dialog.locator("input").press("Enter");
+  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(name);
+  await expect(view.getByText("No nodes in this Flow yet.")).toBeVisible();
+  expect((await request.get(`/api/file?path=${name}.flow.html`)).ok()).toBe(true);
+  // Later tests restore this layout, so the tab opened here goes again.
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});

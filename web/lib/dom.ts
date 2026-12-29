@@ -75,6 +75,16 @@ export function createEntryIcon(icon: EntryIcon): HTMLSpanElement {
   return element;
 }
 
+/** A button that makes an entry, led by the icon of what it makes, wherever
+ * one stands: on an empty tab, or in an app on the rail. */
+export function createButton(label: string, icon?: EntryIcon): HTMLButtonElement {
+  const button = el("button", "btn create");
+  button.type = "button";
+  if (icon) button.append(createEntryIcon(icon));
+  button.append(el("span", "ellipsis", label));
+  return button;
+}
+
 /** What a shut row wears while a file inside it has changes waiting, in the
  * color of their one kind (web/styles/pending.css). */
 export function pendingDot(kind: string): HTMLSpanElement {

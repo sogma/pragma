@@ -107,7 +107,7 @@ export function createFlowsView(deps: FlowsViewDeps): DocumentApp {
         showing = now;
         follow();
       },
-      create: { label: "New Flow", run: deps.newFlow },
+      create: { label: "New Flow", glyph: "flow", run: deps.newFlow },
       recent: {
         title: "Recent Flows",
         open: settings.flowRecentOpen,

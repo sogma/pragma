@@ -106,10 +106,9 @@ function placeLabel(path: string, context: string): HTMLElement {
     type: "directory",
     from,
     standalone: true,
+    quiet: true,
     after: root ? "" : "/",
   });
-  // The row's own tooltip says the whole path.
-  delete label.dataset.tooltip;
   const place = el("span", "caption inspector-link-place");
   if (from) place.append("…/");
   else if (!root && !isLibraryPath(folder)) place.append("/");

@@ -2,7 +2,9 @@
 // says is on screen.
 import type { EditorArea } from "./editorArea.ts";
 import type { CommandContext, CommandRegistry } from "./services/commands.ts";
+import type { DialogService } from "./services/dialog.ts";
 import type { SidebarViewsService } from "./services/sidebarViews.ts";
+import { spaceTop } from "./services/spaceTop.ts";
 import type { Tabs } from "./services/tabs.ts";
 import type { TreeActions } from "./services/treeActions.ts";
 import { CANVAS_VIEW_ID, createCanvasView } from "./view/sidebar/canvas.ts";
@@ -22,8 +24,9 @@ export function registerRailApps(deps: {
   treeActions: Pick<TreeActions, "newCanvas" | "carriesImages" | "droppedImages">;
   commands: Pick<CommandRegistry, "run">;
   commandContext(): CommandContext;
+  dialog: DialogService;
 }): RailApps {
-  const { sidebarViews: sidebar, tabs, editorArea, treeActions, commands, commandContext } = deps;
+  const { sidebarViews: sidebar, tabs, editorArea, treeActions, commands, commandContext, dialog } = deps;
   const apps = [
     createCanvasView({
       tabs,
@@ -36,7 +39,12 @@ export function registerRailApps(deps: {
       tabs,
       sidebar,
       flow: editorArea.flowOnScreen,
-      newFlow: () => void commands.run("tree.newFlow", commandContext()),
+      newFlow: () =>
+        void commands.run(
+          "tree.newFlow",
+          commandContext(),
+          spaceTop(() => dialog),
+        ),
     }),
   ];
   for (const app of apps) sidebar.register(app);

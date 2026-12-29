@@ -67,6 +67,14 @@ const parts = (row: HTMLElement) =>
   ["name", "time", "folder"].map((part) => row.querySelector(`.recent-file-${part}`)?.textContent);
 
 describe("the recent canvases", () => {
+  it("leaves the whole path to the row's tooltip, its folder saying only where it ends", async () => {
+    const { rows, read } = setup([canvas("art/night/poster.canvas.html", 2)]);
+    await read();
+    const folder = rows()[0].querySelector<HTMLElement>(".recent-file-folder [data-path]");
+    expect([folder?.dataset.path, folder?.dataset.tooltip]).toEqual(["art/night", undefined]);
+    expect(rows()[0].dataset.tooltip).toContain("art/night/poster.canvas.html");
+  });
+
   it("names each with its folder and the time since its last edit, which counts on", async () => {
     const { rows, read, states } = setup([canvas("art/night/poster.canvas.html", 2), canvas("cover.canvas.html", 30)]);
     await read();

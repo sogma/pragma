@@ -126,6 +126,7 @@ describe("the Flows view", () => {
     expect(button("New Flow").closest("[hidden]")).not.toBeNull();
     open.set(undefined);
     await vi.waitFor(() => expect(sections()).toEqual(["Recent Flows"]));
+    expect(button("New Flow").querySelector<HTMLElement>("[data-entry-icon]")?.dataset.entryIcon).toBe("flow");
     button("New Flow").click();
     expect(newFlow).toHaveBeenCalledOnce();
     // Opening a Flow never brings the view up, and closing the last never

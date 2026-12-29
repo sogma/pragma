@@ -17,33 +17,6 @@
   max-width: 100%;
 }
 
-.editor-empty-action {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--pill-radius);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-default);
-  font-size: var(--control-font-size);
-  line-height: 1.3;
-  cursor: pointer;
-}
-
-.editor-empty-action:hover {
-  background: var(--bg-hover);
-}
-
-.editor-empty-action [data-entry-icon] {
-  font-size: 16px;
-}
-
-.editor-empty-action-label {
-  min-width: 0;
-}
-
 /* PDF pane: the sandboxed frame PDF.js draws in. The frame is transparent,
    so the pages sit on this background. */
 .editor-pdf {

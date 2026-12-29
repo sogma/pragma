@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { applyShowExtensions, createPathLabel, dialogFileLabels, type PathNames } from "../../../web/lib/pathLabel.ts";
+import {
+  applyShowExtensions,
+  createPathLabel,
+  dialogFileLabels,
+  type PathLabelOptions,
+  type PathNames,
+} from "../../../web/lib/pathLabel.ts";
 
 // jsdom lays nothing out: a test that resizes a label calls its observer
 // itself, and the frame the label fits in comes at once.
@@ -155,6 +161,14 @@ describe("createPathLabel", () => {
     expect(createPathLabel("story/world", names).matches(".path-label.standalone")).toBe(false);
   });
 
+  it("leaves the tooltip and the colors of a quiet label to its row, and still copies the whole path", () => {
+    const label = createPathLabel("projects/quantum/scratch", names, { type: "directory", quiet: true });
+    expect(label.dataset.tooltip).toBeUndefined();
+    expect(label.dataset.path).toBe("projects/quantum/scratch");
+    expect(label.classList.contains("quiet")).toBe(true);
+    expect(createPathLabel("projects/quantum", names).classList.contains("quiet")).toBe(false);
+  });
+
   it("starts with the entry's icon as the tree draws it, a plain file's as a file, and a root with none", () => {
     const asked: Array<[string, string]> = [];
     const withIcons: PathNames = {
@@ -235,5 +249,43 @@ describe("a label in the room it has", () => {
     expect(label.textContent).toBe("projects/client/season-2/pre-prod/casting");
     line.remove();
     vi.restoreAllMocks();
+  });
+
+  // One label per path, given each room in turn.
+  function shownIn(path: string, rooms: readonly string[], options: PathLabelOptions): (string | null)[] {
+    let room = 1000;
+    layOut(() => room);
+    const line = document.createElement("p");
+    const label = createPathLabel(path, names, { folds: "start", ...options });
+    line.append(label);
+    document.body.append(line);
+    const shown = rooms.map((fits) => {
+      room = fits.length * 8;
+      notify?.([{ target: label }]);
+      return label.textContent;
+    });
+    line.remove();
+    vi.restoreAllMocks();
+    return shown;
+  }
+
+  it("folds every folder from the top one down when it folds from the start, and never the last", () => {
+    const whole = "projects/quantum/scratch";
+    const forms = [whole, "…/quantum/scratch", "…/scratch"];
+    expect(shownIn(whole, [...forms, "…", whole], { type: "directory" })).toEqual([...forms, "…/scratch", whole]);
+    // With the room for all but one letter of it, a folder goes whole.
+    expect(shownIn(whole, [whole.slice(1)], { type: "directory" })).toEqual(["…/quantum/scratch"]);
+    expect(shownIn("scratch", ["scratch", "…"], { type: "directory" })).toEqual(["scratch", "scratch"]);
+    expect(shownIn("notes/drafts/a.md", ["…/drafts/a.md", "…/a.md"], {})).toEqual(["…/drafts/a.md", "…/a.md"]);
+  });
+
+  it("folds a library's name with the folders when it folds from the start, its icon staying", () => {
+    const path = "lib:personas/cast/Lina";
+    const forms = ["Personas/cast/Lina", "…/cast/Lina", "…/Lina"];
+    expect(shownIn(path, forms, { type: "directory" })).toEqual(forms);
+    const label = createPathLabel(path, names, { type: "directory", folds: "start" });
+    expect(pieces(label)).toEqual(["[library]", "Personas", "/", "cast", "/", "Lina"]);
+    expect(pieces(createPathLabel("lib:personas", names, { folds: "start" }))).toEqual(["[library]", "Personas"]);
+    expect(pieces(createPathLabel("", names, { folds: "start" }))).toEqual(["Space"]);
   });
 });

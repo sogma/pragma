@@ -1087,7 +1087,7 @@ describe("editor area", () => {
     }
     await tabs.openNew("group-1");
 
-    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".editor-empty-action")];
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".editor-empty .btn.create")];
     expect(buttons.map((button) => button.textContent)).toEqual(["New Note", "New Table", "New Flow", "New Class"]);
     expect(buttons.map((button) => button.querySelector("[data-entry-icon]")?.getAttribute("data-entry-icon"))).toEqual(
       ["markdown", "table", "flow", "class"],

@@ -349,6 +349,7 @@ export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
       },
       create: {
         label: "New Canvas",
+        glyph: "canvas",
         run: () => deps.newCanvas(),
         drops: { over: offer, land: (event) => dropped(event, newCanvasFor) },
       },

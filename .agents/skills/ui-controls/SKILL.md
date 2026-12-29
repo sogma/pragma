@@ -49,6 +49,8 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
 | Need | Start here |
 | --- | --- |
 | Labeled action | Use `.btn` for a normal button and `.btn.primary` for the default form or dialog action. A labeled primary toolbar action combines `.toolbar-action` for layout with `.primary-fill` for color. |
+| Button that makes an entry | Use `createButton` in `web/lib/dom.ts`, which leads with the entry's icon. For a surface that draws no entry to type the name on, hand the tree's create command `spaceTop(…)`, which asks in a dialog. |
+| Path of a file or folder | Use `createPathLabel` in `web/lib/pathLabel.ts`, which fits the path to its room. In a list, where the end of the path tells rows apart, pass `folds: "start"`. For a line of a row whose tooltip has the whole path, add `standalone` and `quiet`. |
 | Icon action or pressed tool | Use `iconButton` in `web/lib/dom.ts` or `columnButton` in `web/lib/toolbarColumn.ts` for toolbar columns. For toggles add `.icon-toggle` and update `aria-pressed` from state. |
 | On/off setting | Use `toggleSettingRow` or `bindToggle` in `web/lib/toggleRow.ts`. For a standalone switch use `createSwitch`. A labeled native checkbox can use `.toggle-switch`. |
 | Mutually exclusive choices | Use `web/lib/segmented.ts` for visible segments and `web/lib/picker.ts` for a dropdown. |

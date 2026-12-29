@@ -135,7 +135,7 @@ test("makes a note from an empty tab's New Note, at the space's top, in the tab'
   await page.locator(".editor-group-new-tab").first().click();
   await expect(pills).toHaveCount(before + 1);
 
-  await page.locator(".editor-empty-action", { hasText: "New Note" }).click();
+  await page.locator(".editor-empty").getByRole("button", { name: "New Note" }).click();
   const dialog = page.locator(".dialog-panel");
   await expect(dialog.locator(".dialog-title")).toHaveText("New Note");
   const field = dialog.locator("input");
@@ -207,7 +207,7 @@ test("unmarks the open file's row while a folder's gallery or a blank tab has fo
   await expect(row).toHaveClass(/\bactive\b/);
 
   await page.locator(".editor-group-new-tab").first().click();
-  await expect(page.locator(".editor-empty-action").first()).toBeVisible();
+  await expect(page.locator(".editor-empty .btn").first()).toBeVisible();
   await expect(marked).toHaveCount(0);
 
   // Later tests restore this layout, so the tabs opened here go again.

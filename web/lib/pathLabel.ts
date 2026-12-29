@@ -1,7 +1,7 @@
 // A path named in running text: its entry's icon, then the path from where it
 // is to its name, and the whole path, scheme included, in its tooltip. The
 // folders between the top one and the one it sits in fold into "…" as its
-// room narrows, or always in a compact label.
+// room narrows, or always in a compact label; a list's fold from the top one.
 //
 // A library's `lib:<id>` is drawn as the Libraries icon and the library's
 // display name, as the status bar draws it; a space path carries no scheme,
@@ -36,6 +36,11 @@ export interface PathLabelOptions {
    * for a path inside a sentence: a label there has a whole line to fill,
    * and every folder would crowd the sentence. */
   compact?: boolean;
+  /** The folders that fold as the room narrows: those in the "middle", the
+   * top one staying to say where the path is, or every one from the "start"
+   * down, what is left being the end that tells a list's rows apart. A compact
+   * label is folded already. */
+  folds?: "middle" | "start";
   /** The folder the path is shown from, rooted, the folders above it left
    * out, as a context's setting reads from its context. The path naming
    * that folder itself shows its name. */
@@ -43,6 +48,9 @@ export interface PathLabelOptions {
   /** A path standing alone, as a control's value or a row's title: in the
    * type around it, never the box that sets a path apart in running text. */
   standalone?: boolean;
+  /** A line of a row that has the whole path in its own tooltip: in the
+   * line's one color, with no tooltip here to cover the row's. */
+  quiet?: boolean;
 }
 
 /** Settings' Show extensions, as a class on the root. A label names a file
@@ -81,12 +89,14 @@ function step(className: string, text: string): HTMLElement {
 }
 
 // Where the path is, the folders between it and the one the path sits in,
-// then that folder and the name.
+// then that folder and the name. Folding from the start, every folder is one
+// between, a library's name the first, and only the name is sure to stay.
 function steps(
   path: string,
   libraryName: (id: string) => string | undefined,
   type: "file" | "directory",
   from: string | undefined,
+  foldsFromStart: boolean,
 ): { library: boolean; where?: HTMLElement; between: HTMLElement[]; last: HTMLElement[] } {
   let rooted: RootedPath;
   try {
@@ -102,6 +112,11 @@ function steps(
   let shown = rooted.path;
   if (trimmed) shown = path === from ? basenameOf(path) : path.slice(from.length + 1);
   const folders = dirnameOf(shown).split("/").filter(Boolean);
+  if (foldsFromStart && shown) {
+    const between = folders.map((name) => step("path-label-folder", name));
+    if (library !== undefined) between.unshift(step("path-label-root", libraryName(library) ?? library));
+    return { library: library !== undefined, between, last: [named(basenameOf(shown), type)] };
+  }
   let where: HTMLElement | undefined;
   if (library !== undefined) where = part("path-label-root", libraryName(library) ?? library);
   else if (folders.length > 1) where = part("path-label-folder", folders.shift());
@@ -124,17 +139,19 @@ const separated = (pieces: HTMLElement[]): HTMLElement[] =>
  * Unless compact, a label shows every folder its room holds, its room being
  * the nearest box around it that isn't inline. As that narrows, the folders
  * between the top one and the one the path sits in fold into "…" from the
- * top down, and they come back as it widens. */
+ * top down, or every folder does (`folds`), and they come back as it widens. */
 export function createPathLabel(
   path: string,
   names: PathNames | PathNames["libraryName"],
   options: PathLabelOptions = {},
 ): HTMLElement {
-  const { after = "", compact = false, from, standalone = false } = options;
+  const { after = "", compact = false, folds = "middle", from, quiet = false, standalone = false } = options;
   const type = options.type ?? (splitDocumentName(basenameOf(path)).extension ? "file" : "directory");
   const { libraryName, icon } = typeof names === "function" ? { libraryName: names, icon: undefined } : names;
-  const label = part(standalone ? "path-label standalone" : "path-label");
-  label.dataset.tooltip = path;
+  const label = part("path-label");
+  label.classList.toggle("standalone", standalone);
+  label.classList.toggle("quiet", quiet);
+  if (!quiet) label.dataset.tooltip = path;
   // What a right-click copies (copyPath.ts), however much of the
   // path the label shows.
   label.dataset.path = path;
@@ -142,7 +159,7 @@ export function createPathLabel(
   // The path in its own box, the punctuation after it outside.
   const box = part("path-label-box");
   label.append(box);
-  const { library, where, between, last } = steps(path, libraryName, type, from);
+  const { library, where, between, last } = steps(path, libraryName, type, from, folds === "start" && !compact);
   // A library's icon leads the label, so the entry's icon sits beside the
   // path it marks.
   if (library) box.append(part("path-label-root-icon"));

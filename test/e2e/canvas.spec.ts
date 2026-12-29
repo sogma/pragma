@@ -4506,7 +4506,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   page,
   request,
 }) => {
-  const { folder } = await made(request);
+  const { canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
   await page.getByRole("button", { name: "New tab" }).first().click();
@@ -4515,7 +4515,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   const headings = view.locator(".section-title:visible");
   const rows = view.locator(".recent-file");
   await expect(headings).toHaveText(["Recent"]);
-  await expect(rows.first()).toContainText(`${folder}/projects`);
+  await expect(rows.first()).toHaveAttribute("data-path", canvasPath);
   await expect
     .poll(() =>
       rows
@@ -4531,7 +4531,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
   await expect(rows.first()).toBeHidden();
   await view.getByRole("button", { name: "Recent", exact: true }).click();
-  await expect(view.locator(".recent-file[aria-current]")).toContainText(`${folder}/projects`);
+  await expect(view.locator(".recent-file[aria-current]")).toHaveAttribute("data-path", canvasPath);
 
   await page.getByRole("button", { name: "New tab" }).first().click();
   await expect(headings).toHaveText(["Recent"]);
@@ -4612,7 +4612,7 @@ test("moves the rail to Canvas for a canvas made in the file tree, and leaves a 
   await page.getByRole("button", { name: "New tab" }).first().click();
   const top = `Rail ${Date.now()}`;
   try {
-    await page.locator(".editor-empty-action", { hasText: "New Canvas" }).click();
+    await page.locator(".editor-empty").getByRole("button", { name: "New Canvas" }).click();
     await create(top);
     await expect(active).toHaveAccessibleName("Canvas");
     await expect(page.locator("#sidebar")).toBeHidden();

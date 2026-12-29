@@ -3,8 +3,9 @@
 // screen. That one is the focused group's, or the other group's while the
 // focused one shows something else.
 import { type Tab, tabPath } from "../core/apiClient.ts";
+import type { EntryGlyph } from "../core/paths.ts";
 import * as workspace from "../core/workspace.ts";
-import { el } from "../lib/dom.ts";
+import { createButton, el } from "../lib/dom.ts";
 import { takeDrops } from "../lib/folderCrumbs.ts";
 import { createSection } from "../lib/section.ts";
 import type { RecentFile, RecentFiles, RecentFilesDeps, RecentState } from "./recentFiles.ts";
@@ -38,8 +39,14 @@ export interface DocumentAppSpec<D extends { readonly path: string }> {
   sections: readonly HTMLElement[];
   onDocument(document: D | undefined): void;
   onShowing(showing: boolean): void;
-  /** The button that makes a document, and what a drag may drop on it. */
-  create: { label: string; run(): void; drops?: { over(event: DragEvent): void; land(event: DragEvent): void } };
+  /** The button that makes a document, with its icon, and what a drag may
+   * drop on it. */
+  create: {
+    label: string;
+    glyph: EntryGlyph;
+    run(): void;
+    drops?: { over(event: DragEvent): void; land(event: DragEvent): void };
+  };
   recent: {
     title: string;
     /** Its fold with none on screen, and the one under a document. */
@@ -113,16 +120,15 @@ export function createDocumentApp<D extends { readonly path: string }>(
   const panel = el("section", `sidebar-panel document-app ${spec.className}`);
   panel.hidden = true;
   const sections = el("div", "document-app-sections scroll-end-fade");
-  const createOver = createButton();
+  const createOver = newButton();
   createOver.classList.add("document-app-new");
   sections.append(createOver, ...spec.sections, recentSection.element);
   const empty = el("div", "sidebar-panel-empty");
-  empty.append(el("p", undefined, recent.none), createButton());
+  empty.append(el("p", undefined, recent.none), newButton());
   panel.append(el("h2", "sidebar-title", spec.label), sections, empty);
 
-  function createButton(): HTMLButtonElement {
-    const button = el("button", "btn", create.label);
-    button.type = "button";
+  function newButton(): HTMLButtonElement {
+    const button = createButton(create.label, { glyph: create.glyph });
     button.addEventListener("click", () => create.run());
     if (create.drops) takeDrops(button, create.drops.over, create.drops.land);
     return button;

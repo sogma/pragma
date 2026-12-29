@@ -62,7 +62,7 @@ describe("emptyPane", () => {
     await pane.setInput({ kind: "empty" }, { isCurrent: () => true });
     expect(pane.element.classList.contains("editor-empty")).toBe(true);
 
-    const buttons = [...pane.element.querySelectorAll<HTMLButtonElement>(".editor-empty-action")];
+    const buttons = [...pane.element.querySelectorAll<HTMLButtonElement>(".btn.create")];
     expect(buttons.map((button) => button.textContent)).toEqual(["New Thing"]);
     expect(buttons[0].querySelector("[data-entry-icon]")?.getAttribute("data-entry-icon")).toBe("table");
     buttons[0].click();

@@ -2,12 +2,14 @@
 // picture, name, folder and the time since its last edit, with the one on
 // screen marked. It reads the list when asked to and never by itself.
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
+import { libraryName } from "../core/libraries.ts";
 import { displayName, type EntryGlyph } from "../core/paths.ts";
 import { dateTimeLabel } from "../lib/dateText.ts";
 import { createEntryIcon, el } from "../lib/dom.ts";
 import { takeDrops } from "../lib/folderCrumbs.ts";
 import { oneAtATime } from "../lib/oneAtATime.ts";
 import { listenForOpens, type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
+import { createPathLabel } from "../lib/pathLabel.ts";
 import { createSinceClock } from "../lib/sinceClock.ts";
 import * as settings from "./settings.ts";
 
@@ -91,7 +93,13 @@ export function createRecentFiles<T extends RecentFile>(deps: RecentFilesDeps<T>
     top.append(name, time);
     text.append(top);
     const folder = dirnameOf(path);
-    if (folder) text.append(el("span", "ellipsis recent-file-folder", folder));
+    if (folder) {
+      const line = el("span", "recent-file-folder");
+      line.append(
+        createPathLabel(folder, libraryName, { type: "directory", folds: "start", standalone: true, quiet: true }),
+      );
+      text.append(line);
+    }
     button.append(box, text);
     const { drops } = deps;
     if (drops) takeDrops(button, drops.over, (event) => drops.land(event, path));

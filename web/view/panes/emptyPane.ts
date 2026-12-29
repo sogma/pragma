@@ -2,7 +2,7 @@
 // after closing the last tab (docs/architecture.md, Files and views). A pane like any
 // other so the group always holds one and nothing outside it special-cases
 // "nothing open".
-import { createEntryIcon } from "../../lib/dom.ts";
+import { createButton } from "../../lib/dom.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { MenuRegistry, ResolvedMenuItem } from "../../services/menus.ts";
@@ -32,14 +32,7 @@ export function createEmptyPane(deps: EmptyPaneDeps): EditorPane {
   element.append(actions);
 
   function actionButton(item: ResolvedMenuItem, context: CommandContext): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "editor-empty-action";
-    if (item.entryIcon) button.append(createEntryIcon(item.entryIcon));
-    const label = document.createElement("span");
-    label.className = "ellipsis editor-empty-action-label";
-    label.textContent = item.label;
-    button.append(label);
+    const button = createButton(item.label, item.entryIcon);
     button.addEventListener("click", () => {
       if (item.run) void item.run(context, item.arg);
       else if (item.command) void deps.commands.run(item.command, context, item.arg);

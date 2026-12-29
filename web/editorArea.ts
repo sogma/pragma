@@ -17,15 +17,7 @@ import { type FileResponse, isCarriedTab, putFile, type Tab, tabCopyKey, tabPath
 import type { PaneSelection } from "./core/chatContext.ts";
 import { onDocumentLocks } from "./core/documentLocks.ts";
 import { onLibraryNames } from "./core/libraries.ts";
-import {
-  displayName,
-  extensionOf,
-  isReadOnlyTab,
-  OPEN_IN_NEW_TAB,
-  pendingFileType,
-  removalLabel,
-  trashedPath,
-} from "./core/paths.ts";
+import { displayName, extensionOf, isReadOnlyTab, OPEN_IN_NEW_TAB, removalLabel, trashedPath } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
 import { scopeOfTab } from "./core/tabContext.ts";
 import type { Direction } from "./core/tabHistory.ts";
@@ -46,7 +38,7 @@ import { EMBEDDED_IMAGE_MENU } from "./lib/embeddedImageMenu.ts";
 import { Emitter } from "./lib/emitter.ts";
 import { CLEAR_CHIP, chipClearOf, chipRemoveOf, FILE_CHIP_MENU, REMOVE_CHIP } from "./lib/fileChip.ts";
 import { flash } from "./lib/flash.ts";
-import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
+import type { NamingSurface } from "./lib/inlineEdit.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU, LINKED_NAME_MENU } from "./lib/linkMenus.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
 import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_CLICK_DOES, SIDE_CLICKS } from "./lib/openPlace.ts";
@@ -67,6 +59,7 @@ import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./services/me
 import { saveFrameMenuItem } from "./services/saveFrame.ts";
 import { SaveCancelled, type SaveQueue } from "./services/saveQueue.ts";
 import { formatColumn, type Setting } from "./services/settings.ts";
+import { spaceTop } from "./services/spaceTop.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
 import { channelsMenuItem, guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
@@ -1278,40 +1271,15 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       ariaLabel: "Tab actions",
     });
   }
-  // An empty tab offers the tree's document creates, made at the space's
-  // top (the tree's argument for the space around its rows) and
-  // opened in the tab's place. The name is typed in a dialog, as a tab's
-  // Rename is: an empty tab draws no entry to type it on.
-  const createDialog: NamingSurface = {
-    // An empty tab renames nothing.
-    rename: () => undefined,
-    create(pending, submit) {
-      // Nothing holds focus while the name is asked for. The dialog hands it
-      // back on close: to a caret in the other group, where a press doesn't
-      // focus a button, which would move the open there; or to the pressed
-      // button, ringed by Chrome until the new file takes its place.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      void deps
-        .dialog()
-        .prompt({
-          title: createTitle(pending),
-          icon: { glyph: pendingFileType(pending) },
-          placeholder: createPlaceholder(pending),
-          submitLabel: "Create",
-          validate: (value) => (value.trim() ? undefined : "Enter a name."),
-        })
-        .then((value) => {
-          if (value !== null) submit(value);
-        });
-    },
-  };
-  const spaceTop = { node: null, naming: createDialog };
+  // An empty tab offers the tree's document creates, made at the space's top
+  // and opened in the tab's place.
+  const atTop = spaceTop(deps.dialog);
   deps.menus.register(EMPTY_TAB_MENU, [
-    { command: "tree.newNote", arg: spaceTop, entryIcon: { glyph: "markdown" } },
-    { command: "tree.newTable", arg: spaceTop, entryIcon: { glyph: "table" } },
-    { command: "tree.newFlow", arg: spaceTop, entryIcon: { glyph: "flow" } },
-    { command: "tree.newCanvas", arg: spaceTop, entryIcon: { glyph: "canvas" } },
-    { command: "tree.newClass", arg: spaceTop, entryIcon: { glyph: "class" } },
+    { command: "tree.newNote", arg: atTop, entryIcon: { glyph: "markdown" } },
+    { command: "tree.newTable", arg: atTop, entryIcon: { glyph: "table" } },
+    { command: "tree.newFlow", arg: atTop, entryIcon: { glyph: "flow" } },
+    { command: "tree.newCanvas", arg: atTop, entryIcon: { glyph: "canvas" } },
+    { command: "tree.newClass", arg: atTop, entryIcon: { glyph: "class" } },
   ]);
 
   // A group's chrome and status bar follow its own tab; the inspector's pane

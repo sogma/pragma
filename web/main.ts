@@ -699,7 +699,7 @@ async function main(): Promise<void> {
     moveToTrash: files.moveToTrash,
   });
   const { treeActions } = space;
-  const railApps = registerRailApps({ sidebarViews, tabs, editorArea, treeActions, commands, commandContext });
+  const railApps = registerRailApps({ sidebarViews, tabs, editorArea, treeActions, commands, commandContext, dialog });
   createQuickOpen({
     commands,
     menus,
