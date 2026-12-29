@@ -1572,7 +1572,15 @@ export type FlowReadResult =
   // An image no file holds, in base64: a canvas drawn. It carries the
   // metadata of the revision drawn, even with layer replacements, and the
   // addresses of the images drawn from files.
-  | { kind: "image"; mediaType: string; data: string; metadata?: MetadataEntry[]; from?: string[] }
+  | {
+      kind: "image";
+      mediaType: string;
+      data: string;
+      metadata?: MetadataEntry[];
+      from?: string[];
+      // A replaced canvas's original size and source revision, even for a smaller card picture.
+      canvas?: { width: number; height: number; version: string; preview: boolean };
+    }
   | ({ kind: "video" } & ClipFacts)
   | ({ kind: "audio" } & SoundFacts)
   // A LUT file the host could read, by reference alone.
@@ -3144,6 +3152,7 @@ export interface FlowSaveImageResponse {
 export interface FlowCanvasPictureRequestBody extends FlowRequestBody {
   targetPath: string;
   replacements: CanvasReplacement<MediaGraph>[];
+  preview?: boolean;
   run?: string;
 }
 

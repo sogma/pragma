@@ -13,6 +13,8 @@ export interface LoadedPicture {
   readonly image: CanvasImageSource;
   width: number;
   height: number;
+  /** A smaller source still measures Film grain in the original's pixels. */
+  scale?: number;
   /** Lets go of a clip, which tells of its frames until then. */
   close?(): void;
 }
@@ -29,7 +31,7 @@ export interface LivePicture {
   show(media: Media | undefined): void;
 }
 
-export type PictureSettled = (problem?: string, size?: { width: number; height: number }) => void;
+export type PictureSettled = (problem?: string, size?: { width: number; height: number; draft: boolean }) => void;
 
 export interface MediaRenderer {
   /** A canvas that shows the media it is given while it is on screen, as sharp
@@ -229,7 +231,7 @@ export function createMediaRenderer(
   // preview's size and shrunk onto the card: at the card's own its grain would
   // be too coarse. Any other step looks the same at every size.
   function scaleFor(source: string, chains: readonly Chain[], picture: LoadedPicture, most: number): number {
-    const top = previewScale(picture.width, picture.height, most);
+    const top = Math.min(picture.scale ?? 1, previewScale(picture.width, picture.height, most));
     let scale = top;
     if (!chains.some(({ steps }) => steps.some(({ step }) => step === "film"))) {
       const needed = Math.max(...chains.flatMap((chain) => chain.cards.map((card) => room(card, picture))));
@@ -339,7 +341,7 @@ export function createMediaRenderer(
           const shown = Math.min(scale, room(card, picture));
           if (!drawing.show(drawn, card.el, size(width, shown), size(height, shown))) continue;
           card.drawn = { id: media.id, frame, place, draft };
-          card.settled?.(undefined, picture);
+          card.settled?.(undefined, { width, height, draft: draft || (picture.scale ?? 1) < 1 });
         }
         // The page itself waited, as it does without a GPU, and would in a drag.
         if (!frame && performance.now() - loaded > SLOW_MS) slow = true;

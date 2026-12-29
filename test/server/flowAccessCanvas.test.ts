@@ -283,6 +283,40 @@ describe("a Load Canvas's picture with layers replaced", () => {
   }
   const ALL = [CANVAS, "readFile:space:art/copy.canvas.html", "readLayers:space:art", "readLayers:space:"];
   const green = () => solid("#00ff00", 2, 2);
+  it("shrinks only the card, retaining the original dimensions and checking layer grants on every draw", async () => {
+    const layers = [SUN, SKY].map((layer) => ({ ...layer, x: 0, y: 0, opacity: 1 }));
+    await put(
+      space,
+      "art/poster.canvas.html",
+      newCanvasHtml({ width: 960, height: 540, layers }, "art/poster.canvas.html"),
+    );
+    const flow = await granted([CANVAS, "readLayers:space:"]);
+    const { Sun } = await idsOf("art/poster.canvas.html");
+    const image = inlineMedia("image/png", (await green()).toString("base64"));
+    const app = createSpaceApiRoutes(space, undefined, { ownMachine: true });
+    const request = (preview: boolean) =>
+      app.request("/api/flow/canvas-picture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "flow",
+          path: flow.path,
+          targetPath: POSTER,
+          replacements: [{ id: Sun, name: "Sun", image }],
+          preview,
+        }),
+      });
+    const card = drawn(await (await request(true)).json());
+    expect(card.canvas).toMatchObject({ width: 960, height: 540, preview: true });
+    expect(await sharp(Buffer.from(card.data, "base64")).metadata()).toMatchObject({ width: 480, height: 270 });
+    const full = drawn(await (await request(false)).json());
+    expect(full.canvas).toEqual({ ...card.canvas, preview: false });
+    expect(await sharp(Buffer.from(full.data, "base64")).metadata()).toMatchObject({ width: 960, height: 540 });
+    await revokeCapability(space, flow.subject, "readLayers:space:");
+    expect((await request(true)).status).toBe(403);
+    expect((await request(false)).status).toBe(403);
+  });
+
   const scaled = (sun: string) =>
     newCanvasHtml(
       {

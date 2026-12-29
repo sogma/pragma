@@ -42,6 +42,116 @@ const contrast = (percent: number) => ({
   matrices: adjustmentMatrices({ filter: "brightness-contrast", brightness: 100, contrast: percent }) ?? [],
 });
 
+describe("a canvas card preview", () => {
+  const rectangle = (width: number, height: number, color: string): StackShape => ({
+    kind: "shape",
+    shape: "rectangle",
+    x: 0,
+    y: 0,
+    width,
+    height,
+    color,
+    opacity: 1,
+  });
+
+  it("shrinks a fitted image, its mask and a turned shape with their effects", async () => {
+    const mask = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="240" height="480" fill="white"/></svg>';
+    const stack: PictureStack = {
+      width: 960,
+      height: 480,
+      layers: [
+        {
+          ...rectangle(240, 120, "#0000ff"),
+          x: 120,
+          y: 180,
+          rotation: 90,
+          effects: { stroke: { position: "outside", width: 20, color: "#ffffff" } },
+        },
+        {
+          picture: { mediaType: "image/png", data: await solid("#ff0000") },
+          frame: { width: 960, height: 480, fit: "fit", anchor: [1, 0] },
+          x: 0,
+          y: 0,
+          opacity: 1,
+          mask: {
+            picture: { mediaType: "image/svg+xml", data: Buffer.from(mask) },
+            x: 480,
+            y: 0,
+            width: 480,
+            height: 480,
+            blur: 0,
+            opacity: 1,
+          },
+          effects: { shadow: { x: 40, y: 0, blur: 0, opacity: 1, color: "#00ff00" } },
+        },
+      ],
+    };
+    const preview = await processor.flatten(stack, { preview: true });
+    expect(await sizeOf(preview.data)).toEqual([480, 240]);
+    const at = await pixelsOf(preview.data);
+    expect(at(120, 70)).toEqual([0, 0, 255, 255]);
+    expect(at(85, 120)).toEqual([255, 255, 255, 255]);
+    expect(at(75, 120)[3]).toBe(0);
+    expect(at(235, 120)[3]).toBe(0);
+    expect(at(245, 120)).toEqual([255, 0, 0, 255]);
+    expect(at(370, 120)).toEqual([0, 255, 0, 255]);
+    expect(at(385, 120)[3]).toBe(0);
+    expect(await sizeOf((await processor.flatten(stack)).data)).toEqual([960, 480]);
+  });
+
+  it("lays out the text before scaling its glyphs", async () => {
+    const stack: PictureStack = {
+      width: 680,
+      height: 960,
+      layers: [
+        {
+          kind: "text",
+          text: "HELLO WORLD",
+          fonts: [{ data: readFileSync("web/public/fonts/dinish/DINish-Regular.woff2") }],
+          size: 100,
+          lineHeight: 1.5,
+          width: 400,
+          color: "#ff0000",
+          align: "center",
+          x: 140,
+          y: 330,
+          opacity: 1,
+          effects: { stroke: { position: "outside", width: 8, color: "#0000ff" } },
+        },
+      ],
+    };
+    const preview = await processor.flatten(stack, { preview: true });
+    expect(await sizeOf(preview.data)).toEqual([340, 480]);
+    const at = await pixelsOf(preview.data);
+    for (const y of [205, 280]) {
+      const row = Array.from({ length: 340 }, (_, x) => at(x, y));
+      expect(row).toContainEqual([255, 0, 0, 255]);
+      expect(row).toContainEqual([0, 0, 255, 255]);
+    }
+    expect(Array.from({ length: 340 }, (_, x) => at(x, 240)[3]).every((alpha) => !alpha)).toBe(true);
+  });
+
+  it("scales Film's light with the preview and leaves smaller pictures alone", async () => {
+    const stack = (scale: number): PictureStack => ({
+      width: 960 * scale,
+      height: 120 * scale,
+      layers: [
+        {
+          kind: "adjustment",
+          change: { film: { ...DEFAULT_FILM, softness: 0, grain: 0, radius: 24 * scale, bloomRadius: 48 * scale } },
+          opacity: 1,
+        },
+        rectangle(480 * scale, 120 * scale, "#ffffff"),
+        rectangle(960 * scale, 120 * scale, "#000000"),
+      ],
+    });
+    const preview = await processor.flatten(stack(1), { preview: true });
+    const small = await processor.flatten(stack(0.5));
+    expect(Buffer.compare(preview.data, small.data)).toBe(0);
+    expect(await sizeOf((await processor.flatten(stack(0.25), { preview: true })).data)).toEqual([240, 30]);
+  });
+});
+
 describe("scaling an image to the canvas", () => {
   const red = [255, 0, 0, 255];
   const green = [0, 255, 0, 255];

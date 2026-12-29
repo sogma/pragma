@@ -49,7 +49,7 @@ import {
   formatFrameRate,
   must,
 } from "./lib/dom.ts";
-import { type FocusIn, focusIn } from "./lib/focusIn.ts";
+import { type FocusIn, focusIn, sharpenPicture, softenPicture } from "./lib/focusIn.ts";
 import { createInlineError } from "./lib/inlineError.ts";
 import {
   audioDetailRows,
@@ -128,6 +128,8 @@ export interface PreviewFile {
   /** A picture held in memory. Its path supplies a file type only, never
    * an entry to read, select, drag or act on. */
   pictureUrl?: string;
+  /** A larger rendering of a local picture, requested only when opened. */
+  original?: { width: number; height: number; load(): Promise<string> };
   drawing?: PreviewDrawing;
   /** Bytes. */
   size?: number;
@@ -601,20 +603,38 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     let fullWidth = 0;
     let zoomWidth: number | undefined;
     // Whether what shows is still short of the copy it is to end on.
-    let waiting = copies !== undefined;
+    let waiting = copies !== undefined || file.original !== undefined;
     const arrived = () => {
       waiting = false;
       fitPreview();
     };
     if (drawing) {
+      let soft: HTMLElement | undefined;
+      let failed = false;
       const picture = drawing.draw((problem, size) => {
-        if (!picture.isConnected) return;
+        if (!picture.isConnected || failed) return;
         if (problem) {
+          failed = true;
           drawnPlayer?.pause();
-          showPreviewError(frame, problem);
+          soft?.remove();
+          showPreviewError(frame, problem, !!soft);
           return;
         }
-        if (!size || decoded) return;
+        if (!size) return;
+        // The small picture can redraw on resize. Only a settled frame
+        // from the original can bring the preview into focus.
+        if (soft && !size.draft) {
+          sharpenPicture(soft);
+          soft = undefined;
+          arrived();
+        }
+        if (decoded) return;
+        if (size.draft && layers) {
+          waiting = true;
+          soft = softenPicture();
+          layers.element.before(soft);
+          riders.push(soft);
+        }
         decoded = true;
         fullWidth = size.width;
         fill(size.width, size.height);
@@ -669,7 +689,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         stillLayers.setSize(width, height);
         fitPreview();
       };
-      if (copies && ownWidth && ownHeight) {
+      if (file.original) {
+        layOutAt(img, file.original);
+        lay(file.original.width, file.original.height);
+      } else if (copies && ownWidth && ownHeight) {
         const size = canvasCopySize("preview", { width: ownWidth, height: ownHeight });
         layOutAt(img, size);
         zoomWidth = size.width;
@@ -685,12 +708,19 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     }
     // The overlay follows the media so its bars can follow the hover.
     const frame = mediaFrame(media, hud, "file-preview-frame has-bands has-mat");
-    if (copies?.standIn && media instanceof HTMLImageElement) {
-      const { picture, standIn } = copies;
+    const standIn = file.original ? file.pictureUrl : copies?.standIn;
+    const picture = file.original?.load ?? copies?.picture;
+    if (standIn && picture && media instanceof HTMLImageElement) {
       previewFocus = focusIn(
         media,
         { picture, standIn },
-        { ready: arrived, failed: () => void showProblem(frame, file.path, true) },
+        {
+          ready: arrived,
+          failed(error) {
+            if (file.original) showPreviewError(frame, error instanceof Error ? error.message : String(error), true);
+            else void showProblem(frame, file.path, true);
+          },
+        },
       );
       frame.append(previewFocus.element);
     }
@@ -712,14 +742,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       const player = previewPlayer;
       previewMenuAt = (at) => player.openMenuAt(at);
     }
+    const riders = [layers?.element, previewRegions?.element, focus?.element].filter((rider) => rider !== undefined);
     const zoom =
       media instanceof HTMLImageElement || (media instanceof HTMLCanvasElement && !drawing?.play)
-        ? frameZoom(
-            frame,
-            media,
-            () => fitPreview(),
-            [layers?.element, previewRegions?.element, focus?.element].filter((rider) => rider !== undefined),
-          )
+        ? frameZoom(frame, media, () => fitPreview(), riders)
         : undefined;
     const outside = deps.outsideRoots;
     if (file.pictureUrl) media.draggable = false;

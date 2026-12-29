@@ -771,6 +771,7 @@ export async function performFlowCanvasPicture(
   replacements: readonly CanvasReplacement<MediaGraph>[],
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
+  preview = false,
 ): Promise<FlowReadResult> {
   const target = await requireReadable(spaceRoot, doc, targetPath, run);
   if (target.root !== "space" || !isCanvasFile(target.path)) {
@@ -780,7 +781,14 @@ export async function performFlowCanvasPicture(
   for (const { image, ...rest } of replacements) {
     drawn.push(image ? { ...rest, image: await replacingPicture(spaceRoot, doc, image, run) } : rest);
   }
-  const { read, layers } = await readCanvasPicture(spaceRoot, doc, target, pictures, drawn);
+  const { read, layers } = await readCanvasPicture(
+    spaceRoot,
+    doc,
+    target,
+    pictures,
+    drawn,
+    preview && run === undefined,
+  );
   if (run !== undefined) {
     for (const path of [formatRootedPath(target), ...layers]) {
       await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
@@ -798,16 +806,18 @@ async function readCanvasPicture(
   target: RootedPath,
   pictures: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
+  preview = false,
 ): Promise<{ read: FlowReadResult; layers: string[] }> {
   const shown = formatRootedPath(target);
   try {
     const granted = (key: string) => isCapabilityGranted(spaceRoot, doc.subject, key);
     const allow = (layer: CanvasLayerRead) => requireLayer(doc, layer, shown, granted);
-    const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements);
+    const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements, preview);
     if (!drawn) throw new FlowRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
     const image = await imageValue("image/png", drawn.data, shown);
     const from = drawn.images.map((layer) => formatDeclaredPath(parseRootedPath(layer)));
-    return { read: { kind: "image", ...image, from, metadata: drawn.metadata }, layers: drawn.images };
+    const canvas = replacements.length ? { canvas: drawn.canvas } : {};
+    return { read: { kind: "image", ...image, from, metadata: drawn.metadata, ...canvas }, layers: drawn.images };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FlowRequestError(404, noFileAt(shown));
     if (error instanceof UndrawableCanvas) throw new FlowRequestError(400, `"${shown}": ${error.message}`);

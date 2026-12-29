@@ -157,6 +157,7 @@ import {
   isMarkdownFile,
   isPictureFile,
   isTableFile,
+  type MetadataEntry,
   notALut,
   notARasterImage,
   notAudio,
@@ -467,6 +468,13 @@ export interface NodeExecutionContext {
   /** Whether this is an editor's refresh after an edit, which a run sets from
    * its prepared target as well. */
   refreshing?: boolean;
+  /** A refresh may draw a smaller picture when only cards will see its pixels.
+   * Its size pins still describe the canvas. */
+  canvasPreview?(
+    nodeId: string,
+    path: string,
+    replacements: readonly CanvasReplacement<MediaGraph>[],
+  ): Promise<{ picture: Media; metadata?: MetadataEntry[] }> | undefined;
   /** Whether this is a node's own Save, which a run sets from its prepared
    * target too: a Generate node then only finds what it made before. */
   saving?: boolean;
@@ -1594,7 +1602,8 @@ async function imageOutputs(
   name: string,
 ): Promise<Record<string, PortValue>> {
   const own = ownBytes(image);
-  const { width, height } = own ? await context.decodeImageDimensions(own.mediaType, own.data) : image;
+  const { width, height } =
+    own && !(image.width && image.height) ? await context.decodeImageDimensions(own.mediaType, own.data) : image;
   if (width === undefined || height === undefined) throw new Error("Could not read the image's dimensions");
   return {
     image: { type: "image", ...image, width, height },
@@ -1659,20 +1668,33 @@ const loadCanvas: NodeExecutor = async (node, inputs, context) => {
   }
   const replaced = new Set(replacements.flatMap(({ id, image }) => (image ? [id] : [])));
   await ensureCanvasLayers(context, canvasPath, replaced);
+  const preview =
+    context.refreshing && replacements.length > 0
+      ? context.canvasPreview?.(node.id, canvasPath, replacements)
+      : undefined;
+  const { picture, metadata } = await (preview ?? canvasOutput(context, canvasPath, replacements));
+  const brought = broughtFrom(inputs);
+  const image = brought.length ? { ...picture, from: [...(picture.from ?? []), ...brought] } : picture;
+  return {
+    ...(await imageOutputs(context, image, loadedName(context, canvasPath))),
+    path: readPath(context, canvasPath),
+    properties: { type: "object", value: metadataProperties(metadata) },
+  };
+};
+
+async function canvasOutput(
+  context: NodeExecutionContext,
+  canvasPath: string,
+  replacements: readonly CanvasReplacement<MediaGraph>[],
+) {
   let result: FlowReadResult;
   if (replacements.length === 0) result = await context.access.read("flow", context.flowPath, canvasPath);
   else if (context.access.canvasPicture) {
     result = await context.access.canvasPicture("flow", context.flowPath, canvasPath, replacements);
   } else throw new Error("This host can't draw a canvas with its layers replaced");
   if (result.kind !== "image" || !("data" in result)) throw new Error(`"${canvasPath}" is no longer a canvas`);
-  const from = [...(result.from ?? []), ...broughtFrom(inputs)];
-  const picture = inlineMedia(result.mediaType, result.data, { from });
-  return {
-    ...(await imageOutputs(context, picture, loadedName(context, canvasPath))),
-    path: readPath(context, canvasPath),
-    properties: { type: "object", value: metadataProperties(result.metadata) },
-  };
-};
+  return { picture: inlineMedia(result.mediaType, result.data, { from: result.from }), metadata: result.metadata };
+}
 
 // What the values on a Load Canvas's pins replace, by layer id. A pin whose
 // setting this version doesn't know fails the node rather than drawing the

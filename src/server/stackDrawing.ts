@@ -269,6 +269,7 @@ async function drawLight(job: Light, piece: number): Promise<void> {
 interface DrawingOptions {
   threads?: number;
   rows?: number;
+  scale?: number;
 }
 
 /** The layers, top first, drawn over transparency at `width` × `height` by
@@ -291,7 +292,7 @@ export async function composite(
   width: number,
   height: number,
   layers: readonly PixelNode[],
-  { threads = drawingCost(width, height, layers).threads, rows = ROWS }: DrawingOptions = {},
+  { threads = drawingCost(width, height, layers).threads, rows = ROWS, scale = 1 }: DrawingOptions = {},
   format?: DeepExport,
 ): Promise<Channels> {
   const canvas = { left: 0, top: 0, right: width, bottom: height };
@@ -304,7 +305,7 @@ export async function composite(
         : format
           ? new Uint16Array(memory(crew, count * 2))
           : new Uint8Array(memory(crew, count));
-    await stackDrawing(crew, canvas, rows).picture(canvas, layers, out, format?.opaque);
+    await stackDrawing(crew, canvas, rows, scale).picture(canvas, layers, out, format?.opaque);
     return out;
   } finally {
     await crew?.stop();
@@ -340,7 +341,7 @@ interface BandSetting extends Pick<Bands, "over" | "changes" | "layers" | "opaqu
   out?: Channels;
 }
 
-function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
+function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number, scale: number) {
   // The collector doesn't count memory that threads share, so what a drawing is
   // done with is kept here for its next picture or map.
   const lent = new Set<ArrayBufferLike>();
@@ -374,7 +375,13 @@ function stackDrawing(crew: Crew | undefined, canvas: Rect, rows: number) {
 
   // A Film over a picture, its light worked out from all of it.
   async function filmOver({ pixels, x, y }: Placed, film: LayerFilm, frame: Rect): Promise<BandFilm> {
-    const at = { x: x - frame.left, y: y - frame.top, ...sizeOf(frame) };
+    const at = {
+      x: (x - frame.left) / scale,
+      y: (y - frame.top) / scale,
+      width: (frame.right - frame.left) / scale,
+      height: (frame.bottom - frame.top) / scale,
+      scale,
+    };
     const pass = filmParameters(film, pixels.width, pixels.height, at);
     const { grid } = pass;
     const map = () => floats(grid.width * grid.height);

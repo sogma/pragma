@@ -37,6 +37,7 @@ import { openExr } from "./openExr.ts";
 import { clip, even, grow, handBack, type Pixels, type Placed, type Rect, SLICE, sizeOf } from "./pixels.ts";
 import { layerTurn, sourceBounds, type Turn, type Turned, turnedBounds } from "./rotateLayer.ts";
 import { composite, drawingCost } from "./stackDrawing.ts";
+import { type LayerLayout, stackPreview } from "./stackPreview.ts";
 import { type TextOutlines, textOutlines } from "./textOutlines.ts";
 
 type Sharp = typeof import("sharp").default;
@@ -55,13 +56,8 @@ type PictureLayer = Exclude<StackLayer, { kind: "group" } | { kind: "adjustment"
 /** Values as a file holds them: bytes, or 16 bits where it is deeper. */
 type FileData = Uint8Array | Uint16Array;
 
-interface Source {
-  box: Rect;
-  /** The uncropped box that anchors Film and the vignette. */
-  frame: Rect;
+interface Source extends LayerLayout {
   content: Raster | VectorPicture | TextOutlines;
-  turn?: Turn;
-  native?: { width: number; height: number };
 }
 
 /** Takes pixels whose size and depth are known now and that `read` gets later. */
@@ -259,16 +255,18 @@ export function createSharpImageProcessor(): ImageProcessor {
     mask: StackMask | undefined,
     area: Rect,
     later: ReadLater,
+    layout: ReturnType<typeof stackPreview>,
     turn?: Turn,
   ): Promise<PixelMask | undefined> => {
     if (!mask) return undefined;
-    const { picture, x, y, width, height, rotation = 0, blur, opacity } = mask;
+    const { picture, x, y, width, height, rotation = 0, blur, opacity } = layout.mask(mask);
     const held = Math.sqrt(MASK_PIXELS / (width * height));
     const within = (side: number) => Math.max(1, Math.round(side * Math.min(1, held, MASK_SIDE / side)));
     const drawn = { width: within(width), height: within(height) };
     const box = { left: x, top: y, right: x + drawn.width, bottom: y + drawn.height };
     const content = picture && (picture.mediaType === "image/svg+xml" ? picture : await openLayer(picture));
-    const native = content && "mediaType" in content ? drawn : undefined;
+    const viewport = layout.scale === 1 ? drawn : { width: mask.width, height: mask.height };
+    const native = content && "mediaType" in content ? viewport : undefined;
     const straight = !rotation && !turn && drawn.width === width && drawn.height === height;
     const place = straight ? undefined : { x, y, width, height, rotation, drawn, turn };
     // Only the part `area` reads, or the edge nearest to it, which runs on.
@@ -368,32 +366,36 @@ export function createSharpImageProcessor(): ImageProcessor {
       reads.push({ pixels, read });
       return pixels;
     };
-    const { width, height } = stack;
+    const layout = stackPreview(stack, !!asked?.preview && !format);
+    const { width, height, scale } = layout;
     const canvas = { left: 0, top: 0, right: width, bottom: height };
     const layOut = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
       if (layer.opacity <= 0) return undefined;
+      const cover = (area: Rect, turn?: Turn) => covering(layer.mask, area, later, layout, turn);
       if (layer.kind === "group") {
-        const { isolated, opacity, blend, changes, effects } = layer;
-        const mask = await covering(layer.mask, readByEffects(within, effects), later);
+        const { isolated, opacity, blend, changes } = layer;
+        const effects = layout.effects(layer.effects);
+        const mask = await cover(readByEffects(within, effects));
         const layers = await layOutAll(layer.layers, readByLayer(within, effects, changes));
         return { kind: "group", isolated, opacity, blend, changes, mask, effects, layers };
       }
-      if (layer.kind === "adjustment") return { ...layer, mask: await covering(layer.mask, within, later) };
+      if (layer.kind === "adjustment") return { ...layer, mask: await cover(within) };
       if (layer.kind === "gradient") {
-        return { ...layer, box: canvas, mask: await covering(layer.mask, canvas, later) };
+        return { ...layer, box: canvas, mask: await cover(canvas) };
       }
-      const source = await sourceOf(layer);
-      if (!source) return undefined;
+      const original = await sourceOf(layer);
+      if (!original) return undefined;
+      const source = layout.source(original);
       const { turn, frame } = source;
       const { opacity, blend, changes } = layer;
-      let effects = outlinedApart(layer);
+      let effects = layout.effects(outlinedApart(layer));
       // Blur, stroke and spread use a square aligned with the layer, and
       // colors change before the turn.
       if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
         const local = sourceBounds(within, turn);
         const base = draw({ ...source, turn: undefined }, readByLayer(local, effects, changes), later);
         if (!base) return undefined;
-        const mask = await covering(layer.mask, readByEffects(local, effects), later, turn);
+        const mask = await cover(readByEffects(local, effects), turn);
         const own = { ...base, opacity: 1, changes, frame, mask, effects };
         const box = lookBox(own, local);
         const area = box && clip(turnedBounds(box, turn), within);
@@ -407,7 +409,7 @@ export function createSharpImageProcessor(): ImageProcessor {
       }
       const placed = draw(source, readByLayer(within, effects, changes), later);
       if (!placed) return undefined;
-      const mask = await covering(layer.mask, readByEffects(within, effects), later);
+      const mask = await cover(readByEffects(within, effects));
       return { ...placed, opacity, blend, changes, frame, mask, effects };
     };
     const layOutAll = async (layers: readonly StackLayer[], within: Rect): Promise<PixelNode[]> => {
@@ -426,7 +428,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         const { data } = await read();
         pixels.data = threads ? await sharedPixels(data) : data;
       }
-      const data = await place.draw(() => composite(width, height, layers, { threads }, format));
+      const data = await place.draw(() => composite(width, height, layers, { threads, scale }, format));
       // Encoding takes memory of its own, so the layers go first.
       layers.length = 0;
       reads.length = 0;

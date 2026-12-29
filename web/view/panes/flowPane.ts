@@ -26,6 +26,7 @@ import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
 import { createFlowProposals, type FlowProposals } from "../../flow/flowProposals.ts";
 import type { FlowRunHost } from "../../flow/flowRun.ts";
+import type { FlowPicture } from "../../flow/pickers.ts";
 import { createSelectedNodeSection } from "../../flow/selectedNodeSection.ts";
 import { createTryOn } from "../../flow/tryOn.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
@@ -38,7 +39,6 @@ import type { FormatRegistry } from "../../services/formats.ts";
 import type { ConsoleEntry, ConsoleEntryLevel } from "../../services/modelConsole.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 import { showStats } from "../../services/settings.ts";
-import type { LocalPicture } from "../../services/stagePreview.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import type { ThreadReviews } from "../../services/threadReviews.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
@@ -183,7 +183,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
     },
   });
   return {
-    show(results: readonly (string | LocalPicture | MediaResult)[], index: number) {
+    show(results: readonly (string | FlowPicture | MediaResult)[], index: number) {
       const focused = document.activeElement;
       opener = focused instanceof HTMLElement && focused !== host ? focused : undefined;
       files = results.map((result) => {
@@ -192,7 +192,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
           const { width, height } = result.media;
           return { path: "", name: result.name, width, height, drawing: mediaDrawing(result.media) };
         }
-        return { path: result.name, name: result.name, pictureUrl: result.url };
+        return { path: result.name, name: result.name, pictureUrl: result.url, original: result.original };
       });
       preview.show(index);
       host.focus({ preventScroll: true });

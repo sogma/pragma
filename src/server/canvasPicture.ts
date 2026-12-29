@@ -54,12 +54,11 @@ import {
   type ImageMediaType,
   imageMediaTypeForPath,
   isLutFile,
-  type MetadataEntry,
 } from "../protocol/types.ts";
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { type Asked, type DeepExport, imageProcessor, type StackText } from "./imageProcessor.ts";
+import { type Asked, CANVAS_PREVIEW_EDGE, type DeepExport, imageProcessor, type StackText } from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -261,14 +260,18 @@ export async function drawCanvasFor(
   allow: (layer: CanvasLayerRead) => void | Promise<void>,
   store: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
-): Promise<{ data: Uint8Array; images: string[]; metadata: MetadataEntry[] } | undefined> {
+  card = false,
+) {
   const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
   const text = await readSpaceFile(spaceRoot, canvasPath);
   const found = await findCanvasInText(spaceRoot, canvasPath, text, replacements);
   if (!found) return undefined;
   for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
-  const data = await canvasPicture(found, rootDir, filePath, store);
-  return { data, images: pictureImages(found), metadata: found.canvas.metadata };
+  const { width, height, metadata } = found.canvas;
+  // Only a replacement bypasses the shared full-size cache.
+  const preview = card && found.replaced.size > 0 && Math.max(width, height) > CANVAS_PREVIEW_EDGE;
+  const data = await canvasPicture(found, rootDir, filePath, store, { preview, onScreen: card });
+  return { data, images: pictureImages(found), metadata, canvas: { width, height, version: found.version, preview } };
 }
 
 /** The rooted paths of the images the found canvas's picture draws, top
@@ -468,7 +471,7 @@ export async function canvasPicture(
   store: CanvasPictureStore,
   asked: Asked = {},
 ): Promise<Uint8Array> {
-  if (found.replaced.size) return flattenFound(found, asked);
+  if (found.replaced.size || asked.preview) return flattenFound(found, asked);
   const key = { root, file, version: found.version };
   const held = await store.read(key);
   if (held) return held;

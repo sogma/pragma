@@ -27,11 +27,12 @@ import type { FileWork, Work } from "../services/fileWork.ts";
 import { createLiveAppletCalls, type LiveAppletCalls } from "./appletCalls.ts";
 import { broughtWires, isMainWire } from "./broughtWires.ts";
 import { createFlowContext } from "./browserEnvironment.ts";
+import { canvasPreviews } from "./canvasPreviews.ts";
 import { promptCapability } from "./flowPermissions.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { type FlowRunMemory, rowGiven } from "./runMemory.ts";
 
-/** How long the graph rests before its cards refresh. */
+/** How long to wait for typing and dragging to settle. */
 export const REFRESH_DELAY_MS = 300;
 
 const NEEDS_PERMISSION = "Needs permission. Run asks for it.";
@@ -100,6 +101,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   // The open Flow's Applets, kept loaded from one refresh to the next.
   let applets: { flowPath: string; calls: LiveAppletCalls } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let previousEdges: FlowGraph["edges"] | undefined;
   let current: AbortController | undefined;
   let again = false;
   // The status bar's spinner, on from the first pass that computes a card
@@ -119,8 +121,11 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   };
 
   function schedule(): void {
+    // A wire edit replaces the edge list. Keep it urgent through every card
+    // remount in the same drop, then read the finished graph on the next task.
+    const rewired = previousEdges !== undefined && previousEdges !== deps.graph().edges;
     clearTimeout(timer);
-    timer = setTimeout(() => void pass(), REFRESH_DELAY_MS);
+    timer = setTimeout(() => void pass(), rewired ? 0 : REFRESH_DELAY_MS);
   }
 
   function planFor(flowPath: string, graph: FlowGraph) {
@@ -184,6 +189,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
 
   async function pass(): Promise<void> {
     timer = undefined;
+    previousEdges = deps.graph().edges;
     const flow = deps.flow();
     if (!flow || deps.paused()) return settle();
     if (current) {
@@ -200,7 +206,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     } finally {
       if (current === controller) {
         current = undefined;
-        if (again) void pass();
+        if (again && timer === undefined) void pass();
         else settle();
       }
     }
@@ -272,34 +278,52 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
         shown,
       },
     });
-    // Nothing to run where every wire comes from a result already made.
-    const ran = prepared && (await runPrepared(prepared, contextOf(flow, memory, signal)));
-    if (signal.aborted) return;
-    if (ran) {
-      memory.record(ran, prepared.given);
-      const nodes = prepared.graph.nodes
-        .map((node) => node.id)
-        .filter((id) => !prepared.given.has(id) && !held.has(id));
-      const failed = nodes.filter((id) => !ran.outputs.has(id));
-      const isApplet = (id: string) => analysis.nodesById.get(id)?.type === APPLET_NODE_TYPE;
-      deps.cards.showRunResult(
-        ran,
-        nodes.filter((id) => ran.outputs.has(id) && !isApplet(id)),
-      );
-      deps.cards.followInputs(ran.outputs, nodes.filter(isApplet));
-      deps.cards.emptyResults(failed);
-      for (const id of nodes) deps.cards.showNote(id, noteFor(ran, id));
-      for (const [id, source] of targets) shownFrom.set(id, ran.outputs.has(id) ? source : UNKNOWN);
+    const started = edits;
+    const stale = () => signal.aborted || edits !== started || deps.paused();
+    const pending = new Set(prepared?.graph.nodes.flatMap(({ id }) => (plan.given.has(id) ? [] : [id])));
+    const waiting = new Set(came);
+    const outputs = new Map(plan.given);
+
+    // A prompt and its pictures belong together. Wait for its own wires,
+    // even if an unrelated branch takes much longer.
+    function showBrought(): void {
+      const gave = ({ source, sourcePort }: FlowEdgeInstance) => outputs.get(source)?.[sourcePort] !== undefined;
+      for (const card of waiting) {
+        const { id, wires, source } = card;
+        if (wires.some((wire) => pending.has(wire.source))) continue;
+        waiting.delete(card);
+        const main = wires.some((wire) => isMainWire(wire) && gave(wire));
+        deps.cards.showBrought(id, main ? outputs : undefined);
+        const failed = wires.some((wire) => plan.ready.includes(wire.source) && !gave(wire));
+        shownFrom.set(id, failed ? UNKNOWN : source);
+      }
     }
 
-    const outputs = new Map([...plan.given, ...(ran?.outputs ?? [])]);
-    const gave = ({ source, sourcePort }: FlowEdgeInstance) => outputs.get(source)?.[sourcePort] !== undefined;
-    for (const { id, wires, source } of came) {
-      const main = wires.some((wire) => isMainWire(wire) && gave(wire));
-      deps.cards.showBrought(id, main ? outputs : undefined);
-      const failed = wires.some((wire) => plan.ready.includes(wire.source) && !gave(wire));
-      shownFrom.set(id, failed ? UNKNOWN : source);
+    function show(id: string, progress: RunResult): void {
+      if (stale() || !pending.delete(id)) return;
+      const value = progress.outputs.get(id);
+      if (value) outputs.set(id, value);
+      if (!held.has(id)) {
+        const type = analysis.nodesById.get(id)?.type;
+        // Only the random pick carries over from a refresh. A Save can need
+        // it before this pass ends, and must never inherit a card's preview.
+        if (type === "loadRandomRow" && value) memory.record({ ...progress, outputs: new Map([[id, value]]) });
+        if (type === APPLET_NODE_TYPE) deps.cards.followInputs(progress.outputs, [id]);
+        else if (value) deps.cards.showRunResult(progress, [id]);
+        if (!value) deps.cards.emptyResults([id]);
+        deps.cards.showNote(id, noteFor(progress, id));
+        const source = targets.get(id);
+        if (source !== undefined) shownFrom.set(id, value ? source : UNKNOWN);
+      }
+      showBrought();
     }
+
+    showBrought();
+    if (!prepared) return;
+    const ran = await runPrepared(prepared, contextOf(flow, memory, signal, prepared.graph), { onNodeFinish: show });
+    if (stale()) return;
+    // A node blocked by an upstream failure never reached its executor.
+    for (const id of pending) show(id, ran);
   }
 
   // Why a node gave nothing, on its own card alone: what it feeds is only
@@ -309,7 +333,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     return ran.reasons.get(id) === "node" ? ran.errors.get(id) : undefined;
   }
 
-  function contextOf(flow: OpenFlow, memory: FlowRunMemory, signal: AbortSignal) {
+  function contextOf(flow: OpenFlow, memory: FlowRunMemory, signal: AbortSignal, graph: FlowGraph) {
     const flowPath = flow.file.path;
     const granted = (capability: FlowCapabilityDeclaration): boolean =>
       holdsGrant(flow.grantedCapabilities, promptCapability(capability, flowPath).key);
@@ -319,6 +343,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     };
     const context = createFlowContext({
       flowPath,
+      canvasPreview: canvasPreviews(flowPath, graph),
       pickedImages: new Map(deps.pickedImages),
       ensureCapability,
       ensureCapabilities: async (needs) => needs.every(granted),
@@ -343,6 +368,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     changed,
     retry: schedule,
     drawn(nodeId) {
+      previousEdges ??= deps.graph().edges;
       if (!deps.cards.refreshes(nodeId) && !deps.cards.showsBrought(nodeId)) return;
       shownFrom.delete(nodeId);
       for (const hold of holds) hold.shown.delete(nodeId);
@@ -387,6 +413,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
       edits++;
       clearTimeout(timer);
       timer = undefined;
+      previousEdges = undefined;
       current?.abort();
       current = undefined;
       again = false;

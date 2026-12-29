@@ -1855,6 +1855,7 @@ export async function requestFlowCanvasPicture(
   targetPath: string,
   replacements: readonly CanvasReplacement<MediaGraph>[],
   run?: string,
+  preview = false,
 ): Promise<FlowReadResult> {
   return request<FlowReadResult>("/api/flow/canvas-picture", {
     method: "POST",
@@ -1863,6 +1864,7 @@ export async function requestFlowCanvasPicture(
       path,
       targetPath,
       replacements: [...replacements],
+      ...(preview && { preview }),
       ...(run !== undefined ? { run } : {}),
     } satisfies FlowCanvasPictureRequestBody,
     fallback: "Couldn't draw the canvas",

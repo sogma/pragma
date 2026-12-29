@@ -289,7 +289,15 @@ export function mountFlowAccessRoutes(app: Hono, routes: RouteContext): void {
     const targetPath = requireString(body.targetPath, "targetPath");
     const replacements = requireReplacements(body.replacements);
     return c.json<FlowReadResult>(
-      await performFlowCanvasPicture(spaceRoot, doc, targetPath, replacements, traceOf(body).run, canvasPictures),
+      await performFlowCanvasPicture(
+        spaceRoot,
+        doc,
+        targetPath,
+        replacements,
+        traceOf(body).run,
+        canvasPictures,
+        body.preview === true,
+      ),
     );
   });
 

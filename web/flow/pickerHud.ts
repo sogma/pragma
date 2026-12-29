@@ -28,7 +28,11 @@ export function storedFile(storedPath: string, read: { size: number } | { data: 
 // The bars share the picture's frame (mediaHud.ts), a box of the picture's
 // own shape. It takes that shape once the picture decodes; CSS fits it to
 // the drop zone (web/styles/flow/widgets.css).
-export function createPickedPicture(src: string, file: PickedFile): { el: HTMLElement; img: HTMLImageElement } {
+export function createPickedPicture(
+  src: string,
+  file: PickedFile,
+  original?: { width: number; height: number },
+): { el: HTMLElement; img: HTMLImageElement } {
   const img = document.createElement("img");
   const [facts, dimensions, scale, ratio, name, size] = hudCells(6);
   // The dimensions and the scale share one box beside the ratio, so the top
@@ -39,7 +43,7 @@ export function createPickedPicture(src: string, file: PickedFile): { el: HTMLEl
   ratio.className = "flow-picture-ratio";
   name.className = "media-hud-name";
   name.textContent = file.name;
-  size.textContent = formatFileSize(file.size);
+  size.textContent = original ? "Preview" : formatFileSize(file.size);
   const bars = hudRoot([facts, ratio], [name, size]);
   bars.hidden = false;
   const el = mediaFrame(img, bars, "flow-picture");
@@ -48,10 +52,10 @@ export function createPickedPicture(src: string, file: PickedFile): { el: HTMLEl
   // about to show, since a card or a tile is resized with the pointer
   // elsewhere.
   const measure = () => {
-    scale.textContent = containedScale(img, img.naturalWidth, img.naturalHeight);
+    scale.textContent = containedScale(img, original?.width ?? img.naturalWidth, original?.height ?? img.naturalHeight);
   };
   img.addEventListener("load", () => {
-    const { naturalWidth: width, naturalHeight: height } = img;
+    const { width, height } = original ?? { width: img.naturalWidth, height: img.naturalHeight };
     if (!width || !height) return;
     el.style.aspectRatio = `${width} / ${height}`;
     el.style.setProperty("--picture-ratio", String(width / height));

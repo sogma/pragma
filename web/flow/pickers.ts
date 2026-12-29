@@ -63,6 +63,7 @@ import {
   tableContentsLabel,
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
+import type { PreviewFile } from "../filePreview.ts";
 import { countText, el, formatFrameRate } from "../lib/dom.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
@@ -70,6 +71,7 @@ import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
 import { moreOptionsMenu } from "../services/videoMenu.ts";
+import { canvasOriginal } from "./canvasPreviews.ts";
 import { createCardMedia, type MediaResult } from "./cardMedia.ts";
 import {
   appendSelectOptions,
@@ -138,7 +140,7 @@ export interface PickerDeps {
   // below it: the card is measured again, or a wire ends where its pin was.
   layoutChanged(nodeId: string): void;
   // A file by tree path, a rendered still or a node's unsaved media.
-  previewResult(result: string | LocalPicture | MediaResult): void;
+  previewResult(result: string | FlowPicture | MediaResult): void;
   // Where a result clip's More options menu opens, and the context the
   // Flow's tab is seen in, which Save frame there offers its folder for.
   contextMenu: ContextMenuService;
@@ -704,9 +706,11 @@ function describeNoteContent(content: string): string {
   return `${countText(words, "word")} · ${content.length.toLocaleString()} chars`;
 }
 
+export type FlowPicture = LocalPicture & Pick<PreviewFile, "original">;
+
 // A Load Canvas's path names the source. Its output can have different
 // pixels, so a click must open the picture the run returned.
-export function canvasResult(file: string, url: string): LocalPicture {
+export function canvasResult(file: string, url: string): FlowPicture {
   return { name: `${stripExtension(basenameOf(file))}.png`, url };
 }
 
@@ -1053,14 +1057,19 @@ export function createPickers(deps: PickerDeps): Pickers {
     }
 
     const result = createCanvasPreview();
-    function paint(path: string, picture: PickedImagePayload, rendered: boolean): void {
+    function paint(path: string, picture: PickedImagePayload, rendered?: Media): void {
       const file = shown(path);
       const url = dataUrlOf(picture);
       const preview = rendered ? canvasResult(file, url) : undefined;
-      const { el, img } = createPickedPicture(url, storedFile(preview?.name ?? file, picture));
+      const original = rendered && canvasOriginal(rendered);
+      const { el, img } = createPickedPicture(url, storedFile(preview?.name ?? file, picture), original);
+      if (preview && original) {
+        const { width, height, load } = original;
+        preview.original = { width, height, load: () => load().then(dataUrlOf) };
+      }
       el.addEventListener("click", () => deps.previewResult(preview ?? file));
       const pins = () => {
-        const { naturalWidth: width, naturalHeight: height } = img;
+        const { width, height } = original ?? { width: img.naturalWidth, height: img.naturalHeight };
         if (!width || !height || !zone.contains(img)) return;
         const name = stripExtension(basenameOf(path));
         deps.showPinValues(node, picturePinValues({ width, height }, name, rootPathOf(deps.flowPath(), path)));
@@ -1078,10 +1087,12 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     function show(outputs: Record<string, PortValue | undefined> | undefined): void {
       const path = storedPath();
-      const drawn = outputs?.image?.type === "image" ? ownBytes(outputs.image) : undefined;
-      if (!path || !drawn) return;
+      const image = outputs?.image;
+      if (!path || image?.type !== "image") return;
+      const drawn = ownBytes(image);
+      if (!drawn) return;
       if (outputs?.path?.type === "text" && rootPathOf(deps.flowPath(), path) !== outputs.path.value) return;
-      paint(path, drawn, true);
+      paint(path, drawn, image);
     }
 
     // The picture as Load Image reads a canvas, behind the same grants: the
@@ -1096,7 +1107,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       try {
         const saved = await deps.read(path);
         if (saved?.kind !== "image" || !("data" in saved) || storedPath() !== path || result.shown) return;
-        paint(path, saved, false);
+        paint(path, saved);
       } catch (error) {
         if (storedPath() !== path || result.shown) return;
         if (isMissingFile(error)) location.setMissing(error.message);

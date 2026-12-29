@@ -225,6 +225,29 @@ describe("Load Canvas", () => {
     ]);
   });
 
+  it("keeps the canvas dimensions on a refresh and never uses a preview for Run or Save", async () => {
+    const canvasPreview = vi.fn(async () => ({
+      picture: inlineMedia("image/png", "AAAA", { width: 960, height: 540 }),
+      metadata: [{ key: "title", values: ["Poster"] }],
+    }));
+    const inputs = { [`${SUN}.image`]: image };
+    const load = (flags: Partial<NodeExecutionContext>) =>
+      NODE_EXECUTORS.loadCanvas(loadCanvasNode(), inputs, withHost({ canvasPreview, ...flags }));
+    expect(await load({ refreshing: true })).toMatchObject({
+      image: { width: 960, height: 540 },
+      width: { value: 960 },
+      height: { value: 540 },
+      aspect_ratio: { value: "16:9" },
+      properties: { value: { title: "Poster" } },
+    });
+    expect(picture).not.toHaveBeenCalled();
+    for (const flags of [{}, { saving: true }]) {
+      expect((await load(flags)).image).toMatchObject(inlineMedia("image/png", PNG_BASE64));
+    }
+    expect(canvasPreview).toHaveBeenCalledOnce();
+    expect(picture).toHaveBeenCalledTimes(2);
+  });
+
   it("still asks for a replaced image's LUT and stops if its scope is denied", async () => {
     const ensureCapability = vi.fn(async (capability: FlowCapabilityDeclaration) => capability.type !== "readLayers");
     const host = withHost({ ensureCapability });

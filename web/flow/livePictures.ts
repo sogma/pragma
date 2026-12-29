@@ -8,6 +8,7 @@ import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { fetchFileRaw } from "../core/apiClient.ts";
 import { treePath } from "../core/paths.ts";
 import { createMediaRenderer, type LoadedPicture, type MediaRenderer } from "../lib/mediaRenderer.ts";
+import { canvasOriginal } from "./canvasPreviews.ts";
 import { imageUrl, sourceUrl } from "./imageUrl.ts";
 import { clipPicture } from "./playback.ts";
 
@@ -43,6 +44,12 @@ async function loadPicture(media: MediaGraph, id: string, moved: () => void): Pr
     const image = new Image();
     image.src = sourceUrl(media, id) ?? "";
     await image.decode();
+    const original = canvasOriginal(media, id);
+    if (original) {
+      const { width, height } = original;
+      const scale = Math.max(image.naturalWidth, image.naturalHeight) / Math.max(width, height);
+      return { image, width, height, scale };
+    }
     return { image, width: image.naturalWidth, height: image.naturalHeight };
   } catch {
     throw new Error(`Couldn't load ${mediaName(media, id)}`);

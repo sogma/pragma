@@ -29,6 +29,7 @@ export type {
   StackTextSetting,
   VectorPicture,
 } from "../protocol/pictureStack.ts";
+export { CANVAS_PREVIEW_EDGE } from "./stackPreview.ts";
 
 /** A picture in a type it can go to a model, a Flow or the publisher in. */
 export type InlinePicture = Picture<InlineImageMediaType>;
@@ -59,6 +60,8 @@ export interface PixelWindow {
  * exports, publishing and Flow runs. */
 export interface Asked {
   onScreen?: boolean;
+  /** A temporary preview can draw fewer pixels. Never cache it as the canvas's picture. */
+  preview?: boolean;
 }
 
 /** An export drawn before the flattened PNG rounds the channels to bytes. */

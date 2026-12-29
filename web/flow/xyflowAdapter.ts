@@ -372,7 +372,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     newId: (type) => newNodeId(type, nextNodeSuffix++),
     add(nodes, edges) {
       graph.nodes.push(...nodes);
-      graph.edges.push(...edges);
+      if (edges.length) graph.edges = [...graph.edges, ...edges];
       for (const node of nodes) flowNodeById.set(node.id, node);
       remountNodes(nodes.map((node) => node.id));
       persistGraph();

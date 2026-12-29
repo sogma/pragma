@@ -214,8 +214,8 @@ describe("a refresh", () => {
     expect(flushSave).toHaveBeenCalledWith(PATH);
   });
 
-  it("follows a value and a wire once the edit settles", async () => {
-    const { edit, open, refresh, state, values } = setUp(typed("a kite"));
+  it("waits for typing to settle", async () => {
+    const { open, refresh, state, values } = setUp(typed("a kite"));
     await open();
     textOf(state.graph, "a red k");
     refresh.changed();
@@ -226,11 +226,56 @@ describe("a refresh", () => {
     expect(values.get("show-2")).toBe("a kite");
     await vi.advanceTimersByTimeAsync(1);
     expect(values.get("show-2")).toBe("a red kite");
+  });
 
-    await edit((graph) => {
-      graph.edges = [];
-    });
+  it("follows a wire on the next task, including replacement, remount and disconnect", async () => {
+    const { nodes, edges } = typed("a kite");
+    nodes.push(node("text-3", "text", { text: "a boat" }));
+    const graph: FlowGraph = { nodes, edges: [] };
+    const { open, refresh, values, flushSave } = setUp(graph);
+    await open();
+    graph.edges = edges;
+    refresh.changed();
+    refresh.drawn("show-2");
+    expect(flushSave).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(values.get("show-2")).toBe("a kite");
+
+    textOf(graph, "a red kite");
+    refresh.changed();
+    graph.edges = [wire("text-3", "text", "show-2", "text")];
+    refresh.changed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(values.get("show-2")).toBe("a boat");
+
+    graph.edges = [];
+    refresh.changed();
+    await vi.advanceTimersByTimeAsync(0);
     expect(values.has("show-2")).toBe(false);
+    await settle();
+    expect(flushSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves typing its pause when a wire edit was waiting for another refresh", async () => {
+    const read = Promise.withResolvers<{ kind: "text"; content: string }>();
+    vi.mocked(requestFlowRead).mockReturnValue(read.promise);
+    const { nodes, edges } = typed("a kite");
+    nodes.push(node("note-3", "loadNote", { notePath: "a.md" }));
+    const graph = { nodes, edges: [wire("note-3", "body", "show-2", "text")] };
+    const { open, refresh, values, flushSave } = setUp(graph, ["readFile:space:flows/a.md"]);
+    await open();
+    graph.edges = edges;
+    refresh.changed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flushSave).toHaveBeenCalledOnce();
+
+    textOf(graph, "a red kite");
+    refresh.changed();
+    read.resolve({ kind: "text", content: "Earlier." });
+    await vi.advanceTimersByTimeAsync(REFRESH_DELAY_MS - 1);
+    expect(flushSave).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(values.get("show-2")).toBe("a red kite");
   });
 
   it("follows what an Applet reports, with no run, and says on the Applet when it has reported nothing", async () => {
@@ -387,7 +432,7 @@ describe("a refresh", () => {
     expect(requestFlowWrite).not.toHaveBeenCalled();
   });
 
-  it("goes one at a time, and ends on the newest edit", async () => {
+  it("goes one at a time and never paints an edit that a newer one overtook", async () => {
     const canvas: FlowGraph = {
       nodes: [node("text-1", "text", { text: "one" }), CANVAS],
       edges: [wire("text-1", "text", "canvas-2", "l_00000001.text")],
@@ -406,18 +451,19 @@ describe("a refresh", () => {
     expect(drawn).toHaveLength(1);
     drawn[0]("AAAA");
     await settle();
-    expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "AAAA"));
+    expect(values.has("canvas-2")).toBe(false);
     expect(vi.mocked(requestFlowCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
     // One spinner over both, an edit waiting out its pause included.
     textOf(state.graph, "four");
     refresh.changed();
     drawn[1]("BBBB");
     await vi.advanceTimersByTimeAsync(0);
-    expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "BBBB"));
+    expect(values.has("canvas-2")).toBe(false);
     expect(fileWork.going).toEqual([`Updating ${PATH} on ${PATH}`]);
     await settle();
     drawn[2]("CCCC");
     await settle();
+    expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "CCCC"));
     expect(fileWork.start).toHaveBeenCalledOnce();
     expect(fileWork.going).toEqual([]);
   });
@@ -615,6 +661,24 @@ describe("an open Prompt section", () => {
     expect(prompts.get("gen-3")).toBe("a kite");
   });
 
+  it("shows a prompt and its pictures together when the last wire arrives", async () => {
+    const read = Promise.withResolvers<Awaited<ReturnType<typeof requestFlowRead>>>();
+    vi.mocked(requestFlowRead).mockReturnValue(read.promise);
+    const graph = promptTo("generateImage");
+    graph.nodes.push(node("image-4", "loadImage", { imagePath: "a.png" }));
+    graph.edges.push(wire("image-4", "image", "gen-3", "image_1"));
+    const { cards, open, prompts, sections } = setUp(graph, ALLOWED);
+    sections.add("gen-3");
+    await open();
+    expect(requestFlowRead).toHaveBeenCalledOnce();
+    expect(cards.showBrought).not.toHaveBeenCalled();
+    read.resolve({ kind: "image", mediaType: "image/png", digest: "a".repeat(64), size: 3, width: 40, height: 30 });
+    await settle();
+    expect(cards.showBrought).toHaveBeenCalledOnce();
+    expect(prompts.get("gen-3")).toBe("a kite");
+    expect(cards.showBrought.mock.lastCall?.[1]?.get("image-4")?.image?.type).toBe("image");
+  });
+
   it("does nothing for an edit that changes none of what it shows", async () => {
     const { cards, edit, open, sections } = setUp(promptTo("generateVideo"), ALLOWED);
     sections.add("gen-3");
@@ -737,4 +801,72 @@ describe("a Save Image's picture", () => {
     });
     expect(cards.showBrought).toHaveBeenLastCalledWith("save-3", undefined);
   });
+});
+
+it("shows a canvas and what it brings to Save Image once, before the next node finishes", async () => {
+  const later = Promise.withResolvers<{ kind: "lut"; digest: string }>();
+  vi.mocked(requestFlowRead).mockReturnValue(later.promise);
+  vi.mocked(requestFlowCanvasPicture).mockResolvedValue({ kind: "image", mediaType: "image/png", data: "AAAA" });
+  const graph: FlowGraph = {
+    nodes: [
+      node("text-1", "text", { text: "one" }),
+      CANVAS,
+      node("lut-3", "lut", { lutPath: "a.cube" }),
+      node("save-4", "saveImage"),
+      node("save-5", "saveImage"),
+    ],
+    edges: [
+      wire("text-1", "text", "canvas-2", "l_00000001.text"),
+      wire("canvas-2", "image", "lut-3", "media"),
+      wire("canvas-2", "image", "save-4", "image"),
+      wire("lut-3", "media", "save-5", "image"),
+    ],
+  };
+  const { cards, memory, open, sections, values } = setUp(graph, [
+    "readFile:space:flows/a.canvas.html",
+    "readFile:space:flows/a.cube",
+  ]);
+  sections.add("save-4");
+  sections.add("save-5");
+  await open();
+  expect(requestFlowRead).toHaveBeenCalledOnce();
+  expect(values.get("canvas-2")).toMatchObject(inlineMedia("image/png", "AAAA"));
+  const pictures = () => cards.showBrought.mock.calls.map(([id]) => id);
+  expect(pictures()).toEqual(["save-4"]);
+
+  later.resolve({ kind: "lut", digest: "b".repeat(64) });
+  await settle();
+  expect(pictures()).toEqual(["save-4", "save-5"]);
+  expect(cards.showRunResult.mock.calls.filter(([, ids]) => ids?.includes("canvas-2"))).toHaveLength(1);
+  expect(memory.outputs("canvas-2")).toBeUndefined();
+  expect(memory.outputs("lut-3")).toBeUndefined();
+  expect(requestFlowSaveImage).not.toHaveBeenCalled();
+});
+
+it("remembers a random pick as soon as it shows, even when a run interrupts the refresh", async () => {
+  const later = Promise.withResolvers<{ kind: "image"; mediaType: string; data: string }>();
+  vi.mocked(requestFlowCanvasPicture).mockReturnValue(later.promise);
+  vi.mocked(requestFlowRead).mockResolvedValue({
+    kind: "table",
+    columns: [{ id: "scene", label: "Scene", type: "text" }],
+    rows: [{ id: "r1", values: { scene: "A kite" } }],
+  });
+  const graph: FlowGraph = {
+    nodes: [node("pick", "loadRandomRow", { tablePath: "a.table.html" }), node("show", "showText"), CANVAS],
+    edges: [wire("pick", "selected", "show", "text"), wire("pick", "selected", "canvas-2", "l_00000001.text")],
+  };
+  const { memory, open, refresh, values } = setUp(graph, [
+    "readFile:space:flows/a.canvas.html",
+    "readFile:space:flows/a.table.html",
+  ]);
+  await open();
+  expect(requestFlowCanvasPicture).toHaveBeenCalledOnce();
+  expect(values.get("show")).toBe("A kite");
+  const hold = refresh.runStarting(PATH, ["pick", "show", "canvas-2"]);
+  expect(memory.outputs("pick")?.selected).toEqual({ type: "text", value: "A kite" });
+  later.resolve({ kind: "image", mediaType: "image/png", data: "AAAA" });
+  await settle();
+  expect(values.has("canvas-2")).toBe(false);
+  hold.ended();
+  refresh.stop();
 });

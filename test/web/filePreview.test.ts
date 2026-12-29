@@ -136,6 +136,58 @@ function setup({
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a live preview", () => {
+  function openStill() {
+    const draw = vi.fn((_settled: PictureSettled) => document.createElement("canvas"));
+    const { preview, overlay, frame, read } = setup({ files: ["Proof"], listed: { drawing: { draw } } });
+    preview.show(0);
+    const picture = draw.mock.results[0].value;
+    Object.defineProperty(picture, "clientWidth", { value: 600 });
+    const drawn = draw.mock.calls[0][0];
+    const paint = (draft: boolean) => drawn(undefined, { width: 2400, height: 1600, draft });
+    return { preview, overlay, frame, read, picture, drawn, paint };
+  }
+
+  it("keeps a draft soft through redraws and sharpens once, at the same size, when the original is drawn", async () => {
+    const { preview, overlay, frame, picture, paint } = openStill();
+    paint(true);
+    const soft = overlay.querySelector(".picture-soft");
+    expect(soft).not.toBeNull();
+    expect(picture.style.getPropertyValue("--still-width")).toBe("2400px");
+    expect(frame()?.classList.contains("is-zoomable")).toBe(false);
+    expect(overlay.querySelector(".media-hud-bar")?.textContent).toContain("25%");
+    paint(true);
+    expect(runs.some((run) => run.element === soft)).toBe(false);
+    paint(false);
+    paint(false);
+    const fades = runs.filter((run) => run.element === soft);
+    expect(fades).toHaveLength(1);
+    expect(fades[0].options.duration).toBe(200);
+    expect(fades[0].keyframes.at(-1)).toEqual({ backdropFilter: "blur(0px)" });
+    fades[0].finish();
+    await settle();
+    expect(overlay.querySelector(".picture-soft")).toBeNull();
+    expect(frame()?.classList.contains("is-zoomable")).toBe(true);
+    expect(overlay.querySelector(".media-hud-bar")?.textContent).toContain("25%");
+    preview.dispose();
+  });
+
+  it("leaves the draft visible without blur when the original fails", () => {
+    const { preview, overlay, drawn, paint } = openStill();
+    paint(true);
+    drawn("The canvas changed");
+    paint(true);
+    expect(overlay.querySelector(".picture-soft")).toBeNull();
+    expect(overlay.querySelector(".file-preview-problem.is-over")?.textContent).toContain("The canvas changed");
+    preview.dispose();
+  });
+
+  it("opens a picture already at full quality without a blur", () => {
+    const { preview, overlay, paint } = openStill();
+    paint(false);
+    expect(overlay.querySelector(".picture-soft")).toBeNull();
+    preview.dispose();
+  });
+
   it("pauses a shared player on close and releases it after the fade, without looking up a file", () => {
     const player = { pause: vi.fn(), dispose: vi.fn() };
     const drawing = { draw: () => document.createElement("canvas"), play: () => player };
@@ -152,10 +204,8 @@ describe("a live preview", () => {
   });
 
   it("shows a drawing error in the preview without asking for a file", () => {
-    const draw = vi.fn((_settled: PictureSettled) => document.createElement("canvas"));
-    const { preview, read, overlay } = setup({ files: ["Proof"], listed: { drawing: { draw } } });
-    preview.show(0);
-    draw.mock.calls[0][0]("Couldn't load the LUT");
+    const { preview, read, overlay, drawn } = openStill();
+    drawn("Couldn't load the LUT");
     expect(overlay.querySelector(".file-preview-problem")?.textContent).toContain("Couldn't load the LUT");
     expect(read.canvasProblem).not.toHaveBeenCalled();
     preview.dispose();

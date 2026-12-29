@@ -17,6 +17,7 @@ import { createVideoPlayer, type VideoPlayerOptions } from "../lib/videoPlayer.t
 import { createWaveformView } from "../lib/waveformView.ts";
 import { videoLoop, videoVolume } from "../services/settings.ts";
 import { audioWaveforms } from "../services/waveforms.ts";
+import { fullCanvasPicture } from "./canvasPreviews.ts";
 import { livePicture, mediaName } from "./livePictures.ts";
 import { joinPlayback } from "./playback.ts";
 
@@ -159,6 +160,13 @@ export function mediaDrawing(media: Media): PreviewDrawing {
   const draw: PreviewDrawing["draw"] = (settled) => {
     const picture = livePicture(settled);
     picture.show(media);
+    const full = fullCanvasPicture(media);
+    if (full) {
+      void full.then(
+        (original) => picture.show(original),
+        (error) => settled(error instanceof Error ? error.message : String(error)),
+      );
+    }
     return picture.el;
   };
   if (kindOf(media) !== "video") return { draw };

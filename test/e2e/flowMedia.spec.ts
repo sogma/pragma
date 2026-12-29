@@ -1,10 +1,11 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
-import type { AdjustmentLayerLook } from "../../src/protocol/canvasFile.ts";
+import { type AdjustmentLayerLook, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM, FILM_EMULSIONS } from "../../src/protocol/canvasFilm.ts";
 import { parseCurves } from "../../src/protocol/curves.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseLevels } from "../../src/protocol/levels.ts";
+import { canvasPinId, canvasPinLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { readLutFile } from "../../src/protocol/lutFile.ts";
 import { adjustMedia, throughLutFile } from "../../src/protocol/mediaSteps.ts";
 import { fileMedia, inlineMedia, type Media } from "../../src/protocol/mediaValue.ts";
@@ -161,6 +162,121 @@ async function openOver(page: Page, request: APIRequestContext, name: string, by
   await (await treeRow(page, flow)).click();
   await page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" }).click();
 }
+
+test("a wired canvas draws a small card and keeps the full picture for previews and Save", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const canvasPath = `poster-${stamp}.canvas.html`;
+  const folder = `prints-${stamp}`;
+  const imagePath = `blue-${stamp}.png`;
+  const sky = "projects/getting-started/images/sky.jpg";
+  const content = newCanvasHtml(
+    {
+      width: 960,
+      height: 540,
+      layers: [{ name: "Sky", src: sky, width: 480, height: 320, x: 0, y: 0, opacity: 1, replacementFit: "fill" }],
+    },
+    canvasPath,
+  );
+  const layers = canvasPinLayers(parseCanvasFile(content)?.layers ?? []);
+  for (const data of [
+    { parentPath: "", name: folder, type: "directory" },
+    { parentPath: "", name: canvasPath, type: "file", content },
+  ]) {
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  }
+  const blue = await sharp({ create: { width: 320, height: 180, channels: 3, background: "#2080e0" } })
+    .png()
+    .toBuffer();
+  await openOver(page, request, imagePath, blue, {
+    nodes: [
+      { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath } },
+      { id: "canvas", type: "loadCanvas", position: { x: 270, y: 0 }, config: { canvasPath, layers } },
+      { id: "invert", type: "invert", position: { x: 540, y: 0 }, config: {} },
+      { id: "save", type: "saveImage", position: { x: 810, y: 0 }, config: { folderPath: folder, name: "print" } },
+    ],
+    edges: [
+      { id: "e1", source: "canvas", sourcePort: "image", target: "invert", targetPort: "media" },
+      { id: "e2", source: "invert", sourcePort: "media", target: "save", targetPort: "image" },
+    ],
+    viewport: { x: 50, y: 80, zoom: 0.7 },
+  });
+  const permissions = page.getByRole("dialog", { name: "Flow permissions" });
+  const allow = permissions.getByRole("button", { name: "Allow" });
+  await allow.click();
+  const canvas = cardOf(page, "canvas");
+  const card = canvas.locator(".flow-dropzone img");
+  await expect(card).toHaveJSProperty("naturalWidth", 960);
+  const source = cardOf(page, "load").locator('.handle.source[data-handleid="image"]');
+  const target = canvas.locator(`.handle.target[data-handleid="${canvasPinId(layers[0])}"]`);
+  await source.dragTo(target, { steps: 8 });
+  await expect(card).toHaveJSProperty("naturalWidth", 480);
+  await expect(card).toHaveJSProperty("naturalHeight", 270);
+  await expect(canvas.locator(".flow-picture-facts")).toContainText("960 × 540");
+
+  await card.click();
+  const original = page.locator(".file-preview:visible .file-preview-frame > img");
+  await expect(original).toHaveJSProperty("naturalWidth", 960);
+  await expect(original).toHaveJSProperty("naturalHeight", 540);
+  expect(
+    await original.evaluate((image: HTMLImageElement) => {
+      const context = document.createElement("canvas").getContext("2d");
+      if (!context) throw new Error("Missing 2D context");
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    }),
+  ).toEqual([32, 128, 224, 255]);
+  await page.keyboard.press("Escape");
+  await expect(original).toBeHidden();
+
+  const preview = async (opener: Locator, color: number[]) => {
+    const full = Promise.withResolvers<void>();
+    await page.route(
+      "**/api/flow/canvas-picture",
+      async (route) => {
+        await full.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const frame = page.locator(".file-preview:visible .file-preview-frame");
+    const picture = frame.locator(":scope > canvas");
+    const soft = frame.locator(".picture-soft");
+    try {
+      await opener.click();
+      await expect(soft).toBeVisible();
+      await expect(soft).toHaveCSS("backdrop-filter", /blur\(/);
+      await expect(picture).toHaveJSProperty("width", 480);
+      await expect.poll(() => middle(picture)).toEqual(color);
+    } finally {
+      full.resolve();
+    }
+    await expect(picture).toHaveJSProperty("width", 960);
+    await expect(picture).toHaveJSProperty("height", 540);
+    await expect.poll(() => middle(picture)).toEqual(color);
+    await expect(soft).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(picture).toBeHidden();
+  };
+  const save = cardOf(page, "save");
+  const inverted = [22, 13, 3];
+  await expect.poll(() => middle(save.locator(".flow-card-picture"))).toEqual(inverted);
+  await preview(cardOf(page, "invert").locator(".flow-card-picture"), inverted);
+  await preview(save.locator(".flow-card-picture"), inverted);
+
+  await save.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(permissions).toContainText(folder);
+  await allow.click();
+  await expect(save).toContainText("Saved as print.png.");
+  const file = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/print.png`)}`);
+  const saved = sharp(await file.body());
+  expect(await saved.metadata()).toMatchObject({ width: 960, height: 540 });
+  const { channels } = await saved.stats();
+  expect(channels.slice(0, 3).map(({ mean }) => Math.round(mean / 10))).toEqual(inverted);
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+});
 
 test("an adjustment previews the chain at a larger size without file actions", async ({ page, request }) => {
   const image = await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#2080e0" } })

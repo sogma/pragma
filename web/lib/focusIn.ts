@@ -36,8 +36,8 @@ export function sharpenPicture(element: HTMLElement): void {
  * it can't be: the small copy then stays, unsoftened. */
 export function focusIn(
   img: HTMLImageElement,
-  { standIn, picture }: { standIn: string; picture: string },
-  on: { ready(): void; failed(): void },
+  { standIn, picture }: { standIn: string; picture: string | (() => Promise<string>) },
+  on: { ready(): void; failed(error: unknown): void },
 ): FocusIn {
   const element = softenPicture();
   let live = true;
@@ -48,20 +48,21 @@ export function focusIn(
 
   img.src = standIn;
   const large = new Image();
-  large.src = picture;
-  large.decode().then(
-    () => {
-      if (!live) return;
-      img.addEventListener("load", sharpen, { once: true });
-      img.src = picture;
-      on.ready();
-    },
-    () => {
-      if (!live) return;
-      element.remove();
-      on.failed();
-    },
-  );
+  async function load(): Promise<void> {
+    const url = typeof picture === "string" ? picture : await picture();
+    if (!live) return;
+    large.src = url;
+    await large.decode();
+    if (!live) return;
+    img.addEventListener("load", sharpen, { once: true });
+    img.src = url;
+    on.ready();
+  }
+  void load().catch((error) => {
+    if (!live) return;
+    element.remove();
+    on.failed(error);
+  });
 
   return {
     element,

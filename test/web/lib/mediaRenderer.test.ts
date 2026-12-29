@@ -239,7 +239,8 @@ describe("live pictures", () => {
 
   it("goes on with small pictures while a drag can't keep up, and draws the last in full", async () => {
     const { card, said } = setup({ took: 80 });
-    const only = card("only");
+    const settled = vi.fn();
+    const only = card("only", 300, 225, settled);
     const at = (grain: number) => only.show(adjustMedia(PHOTO, film(grain)));
     at(10);
     await said(1000);
@@ -250,7 +251,9 @@ describe("live pictures", () => {
     expect(await said(120)).toEqual(["load 591×443", "change film 591×443", "show only 591×443"]);
     at(13);
     expect(await said(120)).toEqual(["change film 591×443", "show only 591×443"]);
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: true });
     expect(await said(1000)).toEqual(["change film 2365×1774", "show only 600×450"]);
+    expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: false });
     expect(await said(1000)).toEqual([]);
   });
 
