@@ -1876,13 +1876,26 @@ describe("API contract — libraries", () => {
   // Equal versions mean nothing changed; the tree carries the version it was
   // read at, so a client knows which changes its copy already reflects.
   it("names each tree's version, and the space's tree carries its own", async () => {
+    const versions = async () =>
+      (await (await fetch(`${testServer.baseUrl}/api/space/changes?library=lib`)).json()) as {
+        space: string;
+        library?: string;
+      };
+    // macOS reports what changed just before a watch began as if it changed
+    // after, so both versions have to hold still before they are compared.
+    await vi.waitFor(
+      async () => {
+        const before = await versions();
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        expect(await versions()).toEqual(before);
+      },
+      { timeout: 3000 },
+    );
+
     const tree = await fetch(`${testServer.baseUrl}/api/space/tree`);
     const read = tree.headers.get("X-Pragma-Changes");
     expect(read).toBeTruthy();
-    const changes = (await (await fetch(`${testServer.baseUrl}/api/space/changes?library=lib`)).json()) as {
-      space: string;
-      library?: string;
-    };
+    const changes = await versions();
     expect(changes.space).toBe(read);
     expect(changes.library).toBeTruthy();
     // A library's listing carries its own version the same way.

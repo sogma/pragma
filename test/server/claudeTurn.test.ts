@@ -187,7 +187,8 @@ describe("a Claude Code thread", () => {
     await decide("keep");
     expect(readFileSync(join(root, "First.md"), "utf8")).toBe("draft");
     expect((await editor.review(thread)).changes).toEqual([]);
-  });
+    // Two processes start in turn here, which is slow on a busy Windows runner.
+  }, 20_000);
 
   it("protects a first turn before its thread file exists without blocking the space", async () => {
     const { root, thread, host, send, log } = fixture();
