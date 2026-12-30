@@ -40,6 +40,12 @@
   opacity: 0.45;
 }
 
+@media (forced-colors: active) {
+  .canvas-section .number-box:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
+
 .canvas-section-numbers {
   display: grid;
   gap: 8px 6px;
