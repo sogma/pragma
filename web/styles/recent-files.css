@@ -23,6 +23,8 @@
 
 /* The one on screen, in the grey of the tree's open file. */
 .recent-file[aria-current] {
+  --row-ink: var(--text-selected);
+  color: var(--row-ink, var(--text-primary));
   background: var(--bg-selected);
 }
 

@@ -1,7 +1,9 @@
-/* The colors of a switch and a slider, in the same scopes as tokens.css,
-   whose tokens they read, so a theme's values reach them. */
+/* Match the scopes in tokens.css so a theme preview keeps its own colors. */
 :root,
 [data-color-theme] {
+  /* Selected controls can share one ink across labels and glyphs. Leave it
+     unset to keep each control's own emphasis and file type colors. */
+  --text-selected: initial;
   /* A switch's knob, off then on, and the track it turns on, which a slider
      fills with too. */
   --toggle-knob: #fff;

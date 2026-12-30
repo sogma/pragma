@@ -61,7 +61,7 @@
 
 /* The active-view indicator: a left accent bar plus a brightened glyph. */
 .rail-icon.active {
-  color: var(--text-highlight);
+  color: var(--text-selected, var(--text-highlight));
 }
 
 /* A drag the view takes, over its button: the tree's drop target look,

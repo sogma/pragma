@@ -82,6 +82,7 @@
 }
 
 :is(.canvas-layer-row, .canvas-layer-part)[aria-selected="true"] {
+  --row-ink: var(--text-selected);
   --canvas-row-state: var(--bg-selected);
   --canvas-row-tint: 24%;
 }
@@ -113,7 +114,7 @@
   gap: 8px;
   height: 40px;
   padding: 0 var(--canvas-layer-row-end) 0 calc(2px + var(--indent, 0px));
-  color: var(--text-primary);
+  color: var(--row-ink, var(--text-primary));
 }
 
 .canvas-layer-row.dragging {
@@ -156,7 +157,7 @@
 .canvas-layer-group-glyph {
   width: 20px;
   height: 20px;
-  background-color: var(--text-muted);
+  background-color: var(--row-ink, var(--text-muted));
   mask: var(--icon-folder) center / contain no-repeat;
 }
 

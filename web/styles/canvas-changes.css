@@ -165,12 +165,14 @@
 }
 
 .canvas-change-canvas[aria-selected="true"] {
+  --row-ink: var(--text-selected);
+  color: var(--row-ink, inherit);
   background: var(--bg-selected);
 }
 
 .canvas-change-canvas-glyph {
   width: 20px;
   height: 20px;
-  background-color: var(--text-muted);
+  background-color: var(--row-ink, var(--text-muted));
   mask: var(--icon-frame) center / contain no-repeat;
 }

@@ -105,7 +105,7 @@ button.class-chip-label {
 .class-view[aria-selected="true"] {
   border-color: var(--border-muted);
   background: var(--bg-secondary);
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
 }
 
 .class-group-heading {

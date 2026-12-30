@@ -14,6 +14,7 @@
 @import "./styles/control-tokens.css" layer(base);
 @import "./styles/media-tokens.css" layer(base);
 @import "./styles/themes.css" layer(base);
+@import "./styles/theme-midnight.css" layer(base);
 @import "./styles/scale.css" layer(base);
 @import "./styles/icons.css" layer(base);
 @import "./styles/canvas-line-icons.css" layer(base);

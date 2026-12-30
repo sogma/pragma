@@ -153,15 +153,22 @@
   background: var(--bg-hover);
 }
 
-/* Grey, not the accent: architecture.md's Visual system rule makes the open file's
-   row and rows selected together its exception. Among them the open file
-   keeps its brighter text. */
+/* The open file and multi-selection share a fill. Keep the selected ink on
+   the name and icon so pending marks retain their change colors. */
 .file-tree .node-label:is(.active, .selected) {
   background: var(--bg-selected);
 }
 
 .file-tree .node-label.active {
-  color: var(--text-highlight);
+  color: var(--text-selected, var(--text-highlight));
+}
+
+.file-tree .node-label.selected > .node-name {
+  color: var(--text-selected, inherit);
+}
+
+.file-tree:not(.tree-picker-tree) .node-label:is(.active, .selected) > .node-icon {
+  --row-ink: var(--text-selected);
 }
 
 /* A drag of several rows shows their count by the pointer (fileTreeView.ts):

@@ -44,7 +44,7 @@
 }
 
 .context-menu .context-menu-tile[aria-checked="true"] {
-  color: var(--text-highlight);
+  color: var(--text-selected, var(--text-highlight));
   font-weight: 600;
 }
 

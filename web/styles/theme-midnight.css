@@ -1,0 +1,79 @@
+/* Keep the saturated blue for stripes and solid fills. On the near-black
+   page it needs more light to carry text, especially at field size. */
+html[data-theme="light"][data-color-theme="midnight"],
+html[data-theme="light"] [data-color-theme="midnight"] {
+  --color-accent: #1010e6;
+  --color-accent-bg: #dedfff;
+  --color-accent-bg-faint: #ededff;
+  --color-primary: #1414ff;
+  --color-primary-hover: #0c0ccc;
+  --pragma-blue: var(--color-primary);
+  --bg-primary: #fbfbff;
+  --bg-secondary: #f5f5ff;
+  --bg-hover: #efefff;
+  --bg-selected: #dfe1ff;
+  --bg-inset: #f8f8ff;
+  --border-color: #c5caff;
+  --border-muted: #dfe1ff;
+  --border-input: #adb5ff;
+  --border-field-focus: var(--color-accent);
+  --bg-field-focus: #f3f4ff;
+  --text-highlight: #00004e;
+  --text-primary: #0a0a89;
+  --text-secondary: #282ca0;
+  --text-muted: #515bb5;
+  --text-faint: #939ce2;
+  --indent-guide: #c5caff;
+  --tooltip-accent: #9cbbff;
+  --run-button-bg: var(--bg-hover);
+  --run-button-bg-hover: var(--bg-selected);
+  --shadow-menu: 0 2px 8px rgba(0, 0, 110, 0.16);
+  --shadow-dialog: 0 8px 30px rgba(0, 0, 110, 0.24);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
+}
+
+html[data-theme="dark"][data-color-theme="midnight"],
+html[data-theme="dark"] [data-color-theme="midnight"] {
+  --color-accent: #0084ff;
+  --color-accent-bg: #00004c;
+  --color-accent-bg-faint: #00002c;
+  --color-primary: #293aff;
+  --color-primary-hover: #424fff;
+  --text-on-primary: #f1f3ff;
+  --pragma-blue: var(--color-primary);
+  --bg-primary: #00000e;
+  --bg-secondary: #00001c;
+  --bg-hover: #00002f;
+  --bg-selected: #000048;
+  --bg-inset: #000015;
+  --border-color: #00003b;
+  --border-muted: #00002e;
+  --border-input: #030349;
+  --border-field-focus: var(--color-accent);
+  --bg-field-focus: #030333;
+  --text-highlight: #7390ff;
+  --text-selected: var(--color-accent);
+  --text-primary: #416aff;
+  --text-secondary: #3c64ff;
+  --text-muted: #273bff;
+  --text-faint: #1717a9;
+  --indent-guide: #09096a;
+  --tooltip-bg: var(--text-highlight);
+  --tooltip-accent: #000087;
+  --run-button-bg: var(--bg-hover);
+  --run-button-bg-hover: var(--bg-selected);
+  --shadow-dialog: 0 0 12px rgba(41, 58, 255, 0.6);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
+}

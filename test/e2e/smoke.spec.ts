@@ -58,6 +58,30 @@ test("applies preferences at startup and builds each Settings page on its first 
   await expect(page.locator("#console")).toBeHidden();
 });
 
+test("Midnight Dark keeps selected controls blue and highlighted text light", async ({ page }) => {
+  await page.addLocatorHandler(page.getByRole("button", { name: "Don't trust" }), (button) => button.click());
+  await page.addInitScript(() => localStorage.setItem("pragma:color-theme", "midnight"));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  const entry = await treeRow(page, "README.md");
+  await entry.click();
+  const blue = "rgb(0, 132, 255)";
+  await expect(entry.locator(".node-name")).toHaveCSS("color", blue);
+  await expect(entry.locator(".node-icon")).toHaveCSS("background-color", blue);
+  await expect(page.locator(".editor-tab.active .editor-tab-icon").first()).toHaveCSS("background-color", blue);
+
+  await page.locator(".editor-cm .cm-content").first().click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+End");
+  await expect(page.locator(".cm-selected-text").first()).toHaveCSS("color", "rgb(241, 243, 255)");
+
+  const threads = page.locator("#rail").getByRole("button", { name: "Threads", exact: true });
+  await threads.click();
+  await expect(threads).toHaveCSS("color", blue);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(threads).not.toHaveCSS("color", blue);
+});
+
 test("opens a .table.html document as a table pane", async ({ page }) => {
   await page.goto("/");
 

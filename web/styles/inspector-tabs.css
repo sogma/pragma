@@ -81,11 +81,10 @@
   z-index: 2;
 }
 
-/* --text-primary, not the rail's --text-highlight: the bar and the tint
-   mark the selected tab here, so its glyph needs no brighter step than a
-   hovered one's. */
+/* The bar and tint mark the selected tab, so a theme without a selection
+   color can keep the glyph at the same brightness as a hovered one. */
 .inspector-tab.active {
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
 }
 
 /* The bar wears the focused tab's stripe colour (editor-tabs.css), saying

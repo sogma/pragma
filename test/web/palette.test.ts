@@ -1,16 +1,20 @@
+// @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL as NodeURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { COLOR_THEMES } from "../../web/services/settings.ts";
 
-// tokens.css promises every palette colour clears 3:1 against the surfaces
-// it sits on, in both color schemes and under every theme (themes.css); the
-// logo's own hexes don't, on the light ones.
-const stylesDir = fileURLToPath(new URL("../../web/styles", import.meta.url));
+// The logo's own colours fall short of 3:1 on light surfaces. Each theme
+// must keep the palette legible in both schemes.
+const stylesDir = fileURLToPath(new NodeURL("../../web/styles", import.meta.url));
 // Led by a newline, so a block that opens the file is found like any other.
 const css = `\n${readFileSync(path.join(stylesDir, "tokens.css"), "utf8")}`;
 const controlsCss = `\n${readFileSync(path.join(stylesDir, "control-tokens.css"), "utf8")}`;
-const themesCss = `\n${readFileSync(path.join(stylesDir, "themes.css"), "utf8")}`;
+const entry = readFileSync(path.join(stylesDir, "../style.css"), "utf8");
+const themesCss = [...entry.matchAll(/@import "\.\/styles\/(theme[\w-]*\.css)" layer\(base\);/g)]
+  .map(([, file]) => `\n${readFileSync(path.join(stylesDir, file), "utf8")}`)
+  .join("");
 const SURFACES = ["--bg-primary", "--bg-secondary", "--bg-hover", "--bg-panel", "--bg-menu"];
 const PALETTE = ["green", "cyan", "blue", "yellow", "orange", "red", "crimson"];
 const THEMES = [...new Set([...themesCss.matchAll(/data-color-theme="([\w-]+)"/g)].map(([, name]) => name))];
@@ -65,6 +69,10 @@ function contrast(a: string, b: string): number {
 const sorted = (names: Iterable<string>) => [...new Set(names)].sort();
 
 describe("the pragma palette", () => {
+  it("loads a base layer overlay for every non-default theme in Settings", () => {
+    expect(sorted(THEMES)).toEqual(sorted(COLOR_THEMES.filter((name) => name !== "default")));
+  });
+
   for (const [theme, tokens] of Object.entries(themes)) {
     it(`clears 3:1 against every surface in the ${theme} theme`, () => {
       const short = PALETTE.flatMap((hue) =>

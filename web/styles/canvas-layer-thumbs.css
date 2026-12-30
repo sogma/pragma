@@ -56,7 +56,7 @@
 .canvas-layer-adjustment-glyph {
   width: 18px;
   height: 18px;
-  background-color: var(--text-secondary);
+  background-color: var(--row-ink, var(--text-secondary));
   mask: var(--icon-adjustment) center / contain no-repeat;
 }
 
@@ -84,7 +84,7 @@
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;
-  color: var(--text-secondary);
+  color: var(--row-ink, var(--text-secondary));
 }
 
 .canvas-layer-thumb :is(img, canvas) {
@@ -141,6 +141,6 @@
 .canvas-layer-link-glyph {
   width: 12px;
   height: 12px;
-  background-color: var(--text-secondary);
+  background-color: var(--row-ink, var(--text-secondary));
   mask: var(--icon-link) center / contain no-repeat;
 }

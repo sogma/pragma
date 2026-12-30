@@ -111,7 +111,7 @@
 
 .settings-nav-item.active {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
   font-weight: 600;
 }
 

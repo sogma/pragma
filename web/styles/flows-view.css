@@ -57,7 +57,7 @@
 
 .node-row[aria-selected="true"] {
   background: var(--bg-selected);
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
 }
 
 .node-row > .flow-node-dot.tinted {

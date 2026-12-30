@@ -4,7 +4,7 @@ import { URL as NodeURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { must } from "../../../web/lib/dom.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
-import { type ColorTheme, parseColorTheme } from "../../../web/services/settings.ts";
+import { COLOR_THEMES, type ColorTheme, parseColorTheme } from "../../../web/services/settings.ts";
 import { wireColorThemeControl } from "../../../web/view/colorTheme.ts";
 import { settingsMarkup } from "../support/settingsMarkup.ts";
 
@@ -80,6 +80,7 @@ describe("wireColorThemeControl", () => {
       "cyber",
       "pastel",
       "bubblegum",
+      "midnight",
     ]);
   });
 
@@ -93,12 +94,11 @@ describe("wireColorThemeControl", () => {
 describe("parseColorTheme", () => {
   it("reads an absent or unknown value as Default", () => {
     expect(parseColorTheme(null)).toBe("default");
-    expect(parseColorTheme("midnight")).toBe("default");
-    expect(parseColorTheme("focus")).toBe("focus");
-    expect(parseColorTheme("paper")).toBe("paper");
-    expect(parseColorTheme("cyber")).toBe("cyber");
-    expect(parseColorTheme("pastel")).toBe("pastel");
-    expect(parseColorTheme("bubblegum")).toBe("bubblegum");
+    expect(parseColorTheme("unknown")).toBe("default");
+  });
+
+  it.each(COLOR_THEMES)("keeps the stored theme %s", (name) => {
+    expect(parseColorTheme(name)).toBe(name);
   });
 });
 
@@ -108,17 +108,14 @@ describe("index.html's first-paint script", () => {
   const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
   const firstPaint = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
-  it.each([null, "default", "focus", "paper", "cyber", "pastel", "bubblegum"])(
-    "paints the stored theme %j as Settings sets it",
-    (stored) => {
-      if (stored !== null) localStorage.setItem("pragma:color-theme", stored);
-      vi.stubGlobal("matchMedia", () => ({ matches: false }));
-      new Function(firstPaint)();
-      const painted = document.documentElement.getAttribute("data-color-theme");
-      document.documentElement.removeAttribute("data-color-theme");
+  it.each([null, ...COLOR_THEMES])("paints the stored theme %j as Settings sets it", (stored) => {
+    if (stored !== null) localStorage.setItem("pragma:color-theme", stored);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    new Function(firstPaint)();
+    const painted = document.documentElement.getAttribute("data-color-theme");
+    document.documentElement.removeAttribute("data-color-theme");
 
-      start(parseColorTheme(stored));
-      expect(shown()).toBe(painted);
-    },
-  );
+    start(parseColorTheme(stored));
+    expect(shown()).toBe(painted);
+  });
 });

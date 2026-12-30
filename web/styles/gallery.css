@@ -63,6 +63,7 @@
 }
 
 .gallery-tile.is-selected .gallery-tile-frame {
+  --row-ink: var(--text-selected);
   border-color: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-accent);
 }
@@ -257,7 +258,7 @@ html[data-theme="light"] .gallery-tile-wave {
 }
 
 .gallery-tile.is-selected .gallery-tile-name {
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
 }
 
 /* A rename or a new entry's name, typed on the tile: the tree's in-place

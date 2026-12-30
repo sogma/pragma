@@ -44,6 +44,7 @@
    Its label centres in the whole tab, stripe and all, so it sits above the
    other tabs' labels, and a rise moves it half as far as the tab's top. */
 .editor-tab.active {
+  --row-ink: var(--text-selected);
   --tab-radius: 4px;
   --corner: calc(10px / 3);
   --tab-sink: calc((1 - var(--tab-lift)) * var(--tab-drop));
@@ -52,7 +53,7 @@
   height: calc(var(--header-height) - var(--tab-sink));
   padding-inline: 12px 9px;
   border-inline-end-color: transparent;
-  color: color-mix(in srgb, var(--text-primary) calc(var(--tab-lift) * 100%), var(--text-muted));
+  color: color-mix(in srgb, var(--row-ink, var(--text-primary)) calc(var(--tab-lift) * 100%), var(--text-muted));
 }
 
 /* The body: over the previous pill's separator on the left and the pill's

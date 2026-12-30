@@ -223,7 +223,7 @@
 .scope-button[aria-pressed="true"] {
   border-color: var(--border-muted);
   background: var(--bg-secondary);
-  color: var(--text-primary);
+  color: var(--text-selected, var(--text-primary));
 }
 
 /* A toolbar action's solid blue: Run, Restore, Sync, the chat's Send. Never

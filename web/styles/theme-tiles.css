@@ -135,6 +135,10 @@
   visibility: hidden;
 }
 
+.theme-tile[aria-pressed="true"] {
+  color: var(--text-selected, var(--text-primary));
+}
+
 .theme-tile[aria-pressed="true"] .theme-tile-check {
   visibility: visible;
 }

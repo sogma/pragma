@@ -24,6 +24,8 @@
    space) — highlighted and disabled, with an accent bar drawn inset so it
    doesn't shift the row's content the way a real border would. */
 .list-item.active {
+  --row-ink: var(--text-selected);
+  color: var(--row-ink, var(--text-primary));
   background: var(--bg-hover);
   box-shadow: inset 2px 0 0 var(--color-accent);
   cursor: default;

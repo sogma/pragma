@@ -141,14 +141,15 @@
   background: var(--bg-hover);
 }
 
-/* The thread the right sidebar shows wears the grey of the tree's open file
-   (architecture.md, Visual system), never the accent. */
+/* Keep the open file's fill on the current thread. An unread thread can
+   share its emphasis without taking the current thread's selection color. */
 .threads-row.is-showing {
+  --row-ink: var(--text-selected);
   background: var(--bg-selected);
 }
 
 .threads-row:is(.is-showing, .is-unread) .threads-row-title {
-  color: var(--text-highlight);
+  color: var(--row-ink, var(--text-highlight));
 }
 
 .threads-row-context {

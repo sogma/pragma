@@ -1,7 +1,6 @@
 // Settings → Appearance → Theme: the row naming the theme, the page of tiles
-// it opens, and the root's `data-color-theme`, which web/styles/themes.css's
-// overlays key off. One place, as theme.ts is for the color scheme: the
-// stored pick and the attribute have to move together.
+// it opens, and the root's `data-color-theme`. The stored pick and the
+// attribute have to move together or the theme changes on reload.
 //
 // Each tile carries the attribute too, and tokens.css makes any element that
 // does a token scope of its own, so a tile draws its theme whatever theme the
@@ -16,6 +15,7 @@ const NAMES: Record<ColorTheme, string> = {
   cyber: "Cyber",
   pastel: "Pastel",
   bubblegum: "Bubblegum",
+  midnight: "Midnight",
 };
 
 export interface ColorThemeControlDeps {

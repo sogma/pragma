@@ -357,11 +357,9 @@ export const theme: Setting<Theme> = {
   subscribe: (listener) => themeEmitter.subscribe(listener),
 };
 
-// The theme over the color scheme, an overlay in web/styles/themes.css;
-// "default" adds none, and is what an absent or unknown stored value reads
-// as. index.html's inline script sets the attribute from the key before
-// first paint.
-export const COLOR_THEMES = ["default", "focus", "paper", "cyber", "pastel", "bubblegum"] as const;
+// The theme overlays the color scheme. An absent or unknown pick leaves
+// the scheme untouched, as the attribute set before first paint does.
+export const COLOR_THEMES = ["default", "focus", "paper", "cyber", "pastel", "bubblegum", "midnight"] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number];
 export function parseColorTheme(stored: string | null): ColorTheme {
   return COLOR_THEMES.find((name) => name === stored) ?? "default";
