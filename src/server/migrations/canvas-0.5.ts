@@ -24,6 +24,7 @@ const LOOKS: Record<string, string> = {
   "data-hue-saturation": "hue-saturation",
   "data-levels": "levels",
   "data-curves": "curves",
+  "data-solid-color": "solid-color",
   "data-vignette": "vignette",
   "data-film": "film",
 };

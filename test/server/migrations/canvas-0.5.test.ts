@@ -78,6 +78,22 @@ it("keeps an undrawable layer's values so the rest of the canvas stays editable"
   expect(parseCanvasFileAtVersion(next, "0.5")).toMatchObject({ undrawn: ["Edge"], readOnly: undefined });
 });
 
+it("marks only the standalone Solid color adjustment as unsupported", () => {
+  const tint = '<li data-kind="adjustment" data-name="Tint" data-solid-color="#3366cc"></li>';
+  const image = '<li data-src="sky.png" data-adjust="solid-color(#ffffff)"></li>';
+  const next = updated(list(tint + image));
+  const kept = '<li data-type="solid-color" data-name="Tint" data-settings="#3366cc"></li>';
+  expect(next).toBe(list(kept + image, "0.5"));
+  expect(parseCanvasFileAtVersion(next, "0.5")).toMatchObject({
+    readOnly: undefined,
+    undrawn: ["Tint"],
+    layers: [
+      { kind: "unsupported", markup: kept },
+      { src: "sky.png", adjustments: [{ filter: "solid-color", color: "#ffffff" }] },
+    ],
+  });
+});
+
 it.each([
   ["a layer with two types", list('<li data-kind="solid" data-type="text"></li>')],
   [
@@ -86,6 +102,7 @@ it.each([
   ],
   ["an adjustment that says none", list('<li data-kind="adjustment"></li>')],
   ["an adjustment that says two", list('<li data-kind="adjustment" data-lut="a.cube" data-film="1"></li>')],
+  ["a mixed Solid color adjustment", list('<li data-kind="adjustment" data-solid-color="#3366cc" data-lut=""></li>')],
   [
     "an unknown filter after a valid layer",
     list('<li data-kind="solid"></li><li data-kind="adjustment" data-filter="blur(2px)"></li>'),
