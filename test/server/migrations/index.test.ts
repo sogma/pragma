@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { loadGlobalConfig } from "../../../src/config/loadConfig.ts";
 import { migrations } from "../../../src/server/migrations/index.ts";
@@ -33,6 +34,23 @@ it("runs migrations on open and switch and reuses the result when rebuilding rou
   expect(await take()).toEqual({ reports: [] });
   expect(run).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenLastCalledWith(served.root(), migrations);
+});
+
+it("finishes migrations before removing spaces that never received a request", ({ onTestFinished }) => {
+  isolateConfig();
+  const root = tempSpace();
+  const served = createServedSpace(tempSpace());
+  const next = tempSpace();
+  const run = vi.spyOn(runner, "runMigrations").mockImplementation(() => setImmediate([]));
+  onTestFinished(() => run.mockRestore());
+  onTestFinished(() => {
+    expect(run).toHaveResolvedTimes(3);
+  });
+
+  createSpaceApiRoutes(root, undefined, { ownMachine: true });
+  const routes = spaceRoutes(served, { ownMachine: true });
+  onTestFinished(routes.close);
+  served.switchTo(next);
 });
 
 it("saves the host's automatic migration preference and omits its default", async () => {

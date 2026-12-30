@@ -2,7 +2,7 @@ import type { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { format } from "node:util";
-import { afterAll, afterEach, expect } from "vitest";
+import { afterAll, afterEach, expect, vi } from "vitest";
 
 // jsdom plays no media: an element's load and pause only report that.
 if (typeof HTMLMediaElement !== "undefined") {
@@ -37,6 +37,22 @@ for (const kind of ["error", "warn"] as const) {
 const { jsdom } = globalThis as { jsdom?: { virtualConsole: EventEmitter } };
 jsdom?.virtualConsole.removeAllListeners("jsdomError").on("jsdomError", (error) => console.error(error));
 
+// A test can switch away from a space without making a request that waits
+// for its startup scan. Wait for every scan before checking warnings and
+// removing the temporary spaces.
+const pendingMigrations: Promise<void>[] = [];
+vi.mock(import("../../src/server/migrations/index.ts"), async (load) => {
+  const actual = await load();
+  return {
+    ...actual,
+    startMigrations(root: string) {
+      const done = actual.startMigrations(root);
+      pendingMigrations.push(done);
+      return done;
+    },
+  };
+});
+
 function check() {
   const found = unexpected.splice(0);
   if (found.length > 0) throw new Error(`Unexpected errors or warnings:\n${found.join("\n")}`);
@@ -44,7 +60,10 @@ function check() {
 
 // These run after the test file's own hooks. What is reported later still
 // fails the next test, or the file, and names the test it came from.
-afterEach(check);
+afterEach(async () => {
+  if (pendingMigrations.length) await Promise.all(pendingMigrations.splice(0));
+  check();
+});
 afterAll(() => {
   over = true;
   check();
