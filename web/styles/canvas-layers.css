@@ -120,6 +120,12 @@
   opacity: 0.45;
 }
 
+.canvas-layer-row.unsupported {
+  color: var(--text-muted);
+  box-shadow: inset 3px 0 0 var(--color-warning);
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
+}
+
 .canvas-layer-fold {
   width: 14px;
   height: 20px;
@@ -180,6 +186,7 @@
 /* The muted grey fades into the strongest tint. :where keeps this no heavier
    than the rule it replaces, so a pending change's color still wins. */
 :where(.canvas-layer-block.labeled > [aria-selected="true"]) .canvas-layer-detail,
+.canvas-layer-row.unsupported:where(.canvas-layer-block.labeled > [aria-selected="true"]),
 .canvas-layer-row.missing:where(.canvas-layer-block.labeled > [aria-selected="true"]) .canvas-layer-name {
   color: var(--text-secondary);
 }
@@ -272,7 +279,7 @@
   mask-image: var(--icon-eye-off);
 }
 
-.canvas-layer-row.concealed :is(.canvas-layer-name, .canvas-layer-thumb) {
+.canvas-layer-row.concealed:not(.unsupported) :is(.canvas-layer-name, .canvas-layer-thumb) {
   opacity: 0.45;
 }
 

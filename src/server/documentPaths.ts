@@ -6,7 +6,14 @@
 // A Flow's and an Applet's paths are left as written: grants are pinned to
 // that code, and a rewrite no one made there would leave them behind.
 
-import { canvasPaths, mapLayerPaths, parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
+import {
+  canvasPaths,
+  everyLayer,
+  mapLayerPaths,
+  parseCanvasFile,
+  unsupportedPaths,
+  writeCanvas,
+} from "../protocol/canvasFile.ts";
 import { isFolderRule } from "../protocol/class.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { serializeClassFile } from "../protocol/classHtml.ts";
@@ -32,7 +39,7 @@ export function rewriteDocumentPaths(
   rewrite: PathRewrite,
   rewriteFolder: PathRewrite = () => undefined,
   moved = false,
-  skipped?: () => void,
+  skipped?: (path: string, readOnly: boolean) => void,
 ): string | undefined {
   let changed = false;
   const by =
@@ -83,8 +90,13 @@ export function rewriteDocumentPaths(
     const canvas = parseCanvasFile(content);
     if (!canvas?.source) return undefined;
     if (canvas.readOnly) {
-      if (skipped && canvasPaths(canvas).some((held) => next(held) !== held)) skipped();
+      if (skipped) for (const held of canvasPaths(canvas)) skipped(held, true);
       return undefined;
+    }
+    if (skipped && canvas.undrawn.length) {
+      for (const layer of everyLayer(canvas.layers)) {
+        if (layer.kind === "unsupported") for (const held of unsupportedPaths(layer)) skipped(held, false);
+      }
     }
     const layers = mapLayerPaths(canvas.layers, (held) => next(held) ?? held);
     if (!changed && !moved) return undefined;

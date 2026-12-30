@@ -107,11 +107,13 @@ describe("a layer's mask", () => {
     ]);
   });
 
-  it("opens read-only for a value it can't draw, or a setting without what it needs", () => {
+  it("isolates a layer with an invalid or incomplete mask", () => {
     const html = newCanvasHtml([{ ...IMAGE, mask: SET }]);
     const said = (from: string, to: string) => {
       expect(html).toContain(from);
-      return parsed(html.replace(from, to)).readOnly;
+      const canvas = parsed(html.replace(from, to));
+      expect(canvas.readOnly).toBeUndefined();
+      return canvas.problems[0];
     };
     for (const box of ["1 2 3", "0 0 0 10", "0.5 0 10 10", "0 0 10 10 360", "0 0 10 10 -5", "0 0 10 10 5 5"]) {
       expect(said('"-10 20 300 200 12.5"', `"${box}"`)).toContain(`sets data-mask-box to "${box}"`);
@@ -232,7 +234,7 @@ describe("saving a mask", () => {
     const [layer] = canvas.layers;
     const next = writeCanvas(canvas, [{ ...layer, text: "Bye" } as CanvasLayer]);
     expect(next).toBe(html.replace("Hello &amp; &lt;b&gt;\nyou", "Bye"));
-    expect(parsed(html.replace("Hello", "<i>Hello</i>")).readOnly).toContain("holds markup");
+    expect(parsed(html.replace("Hello", "<i>Hello</i>")).problems[0]).toContain("holds markup");
   });
 
   it("changes nothing in a save that changes nothing, a group's own layers included", () => {

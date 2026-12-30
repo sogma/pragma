@@ -1529,20 +1529,64 @@ describe("a canvas Pragma can't fully draw", () => {
     }
   });
 
-  it("opens read-only, says why, and changes nothing", async () => {
-    const { open, pane, info, deps } = setup(multiply, BOTH);
+  const problem = 'Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.';
+
+  it("marks the layer it skips, explains it in Controls and lets other layers change", async () => {
+    const setUp = setup(multiply, BOTH);
+    const { open, pane, info, deps, rows, stage } = setUp;
     await open();
-    expect(pane.isOpen()).toBe(true);
-    expect(pane.canEdit()).toBe(false);
+    expect(pane.canEdit()).toBe(true);
+    expect(documentLockOf(PATH)).toBeUndefined();
     expect(pane.element.querySelector(".canvas-notice")).toBeNull();
-    expect(deps.reportProblems).toHaveBeenCalledWith(PATH, [
-      'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
-    ]);
-    expect(pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(true);
-    expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.disabled).toBe(true);
+    expect(deps.reportProblems).toHaveBeenCalledWith(PATH, [problem]);
+    expect(pane.layers.actions.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(false);
     expect(info()).toContainEqual(["Layers", "1 image, 1 Pragma can't draw"]);
-    pane.addImage();
-    expect(deps.pickImage).not.toHaveBeenCalled();
+    expect(stage().map((item) => item.dataset.name)).toEqual(["Under"]);
+    expect(rows().map(([name]) => name)).toEqual(["Shadow", "Under"]);
+    const shadow = rowNamed(setUp, "Shadow");
+    expect(shadow.querySelector(".canvas-layer-warning")).not.toBeNull();
+    expect(shadow.querySelector(".canvas-layer-eye")).toBeNull();
+    pressRow(pane, 0);
+    expect(pane.controls?.querySelector(".inline-warning")?.textContent).toBe(problem);
+    expect(pane.controls?.querySelector('input[aria-label="Opacity"]:enabled')).toBeNull();
+    pressRow(pane, 1);
+    enterNumber(pane, "X", "8");
+    const written = deps.scheduleSave.mock.calls.at(-1)?.[1];
+    expect(written).toContain('<li data-name="Shadow" data-src="art/top.png" data-filter="blur(2px)"></li>');
+    expect(written).toContain('data-x="8"');
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, [problem]);
+  });
+
+  it("respects a skipped layer's lock and omits hidden layers from export warnings", async () => {
+    const held = multiply.replace(
+      'data-name="Shadow"',
+      'data-name="Shadow" data-lock=" locked " data-visibility=" hidden "',
+    );
+    const { open, pane, deps, dialog } = setup(held, BOTH);
+    await open();
+    pressRow(pane, 0);
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    pane.keyEdit("delete");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, [problem]);
+    await pane.exportImage();
+    expect(dialog.confirm).not.toHaveBeenCalled();
+    expect(dialog.form).toHaveBeenCalled();
+  });
+
+  it("updates the warning when deleting, undoing and redoing a skipped layer", async () => {
+    const { open, pane, deps, rows } = setup(multiply, BOTH);
+    await open();
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    expect(rows()).toEqual([["Under", ""]]);
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, []);
+    pane.keyEdit("undo");
+    expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(multiply);
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, [problem]);
+    pane.keyEdit("redo");
+    expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).not.toContain("Shadow");
+    expect(deps.reportProblems).toHaveBeenLastCalledWith(PATH, []);
   });
 
   it("reports every unreadable layer and clears the report when the file is fixed", async () => {
@@ -1551,9 +1595,9 @@ describe("a canvas Pragma can't fully draw", () => {
       BOTH,
     );
     await open();
-    expect(documentLockOf(PATH)).toBe("unsupported-content");
+    expect(documentLockOf(PATH)).toBeUndefined();
     expect(deps.reportProblems).toHaveBeenCalledWith(PATH, [
-      'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
+      problem,
       'Layer "Under" is a frame layer, which this version of Pragma can\'t draw.',
     ]);
     deps.loadFile.mockResolvedValue(canvasFile(newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, PATH), BOTH));
@@ -1564,8 +1608,9 @@ describe("a canvas Pragma can't fully draw", () => {
   });
 
   it("leaves Add layer out of a read-only canvas's toolbar menu", async () => {
-    const { open, pane } = setup(multiply, BOTH);
+    const { open, pane } = setup(multiply.replace('data-format-version="1.0"', 'data-format-version="99.0"'), BOTH);
     await open();
+    expect(pane.canEdit()).toBe(false);
     const labels = toolbarMenu(pane).map((item) => item.label);
     expect(labels).toContain("Export…");
     expect(labels).not.toContain("Add layer");
@@ -5004,7 +5049,7 @@ describe("a layer's menu", () => {
 
   it("offers only Export… on a read-only canvas's rows, and the linked file's rows on an image's thumbnail", async () => {
     const readOnly = `<!DOCTYPE html>
-<html data-format="canvas" data-format-version="1.0">
+<html data-format="canvas" data-format-version="99.0">
 <body>
   <ol data-role="layers" data-width="4" data-height="4">
     <li data-name="Shadow" data-src="art/top.png" data-filter="blur(2px)"></li>
@@ -5313,7 +5358,7 @@ describe("exporting one layer", () => {
     const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP, ART] }, PATH);
     const setUp = setup(content.replace("</ol>", '<li data-name="Glow" data-kind="glow"></li></ol>'), BOTH);
     await setUp.open();
-    expect(setUp.pane.canEdit()).toBe(false);
+    expect(setUp.pane.canEdit()).toBe(true);
     await exportFrom(setUp, "Top");
     expect(setUp.dialog.confirm).not.toHaveBeenCalled();
     await exportFrom(setUp, "Art");

@@ -17,7 +17,7 @@ export async function selfContainedCanvas(
 ): Promise<string | undefined> {
   const parsed = parseCanvasFile(await contentFiles.readText(absolute));
   if (!parsed) return undefined;
-  const layers = everyLayer(parsed.layers);
+  const layers = everyLayer(parsed.layers).filter((layer) => layer.kind !== "unsupported");
   const srcs = layers.flatMap(layerPictures);
   const fonts = layers.flatMap((layer) => (layer.kind === "text" && layer.font ? [layer.font] : []));
   const inlined = new Map<string, string>();

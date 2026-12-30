@@ -642,12 +642,11 @@ describe("a change to the open canvas waiting for an answer", () => {
     expect(all.pane.canEdit()).toBe(true);
   });
 
-  // Landing it would leave out the layer it couldn't read.
-  it("draws no change that doesn't read whole", async () => {
+  it("refuses a proposal that introduces an unsupported layer", async () => {
     const all = setup(WAS);
     await all.open();
     const newContent = NOW.replace('data-name="Sun"', 'data-name="Sun" data-blend="none"');
-    expect(read(newContent).readOnly).toBeDefined();
+    expect(read(newContent).problems).toHaveLength(1);
     expect(all.pane.propose({ ...edit, newContent }, vi.fn(), true)).toBeUndefined();
     expect([all.saves(), all.bar.hidden]).toEqual([[], true]);
   });

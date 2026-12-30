@@ -182,7 +182,7 @@ describe("an object layer", () => {
     expect(parseLight("studio 0 0 100 100 #ABCDEF none")).toEqual(parseLight("studio 0 0 100 100 #abcdef"));
   });
 
-  it("opens read-only for a value it can't draw, never a clamped one", () => {
+  it("isolates a layer with a value it can't draw without clamping it", () => {
     const COLORED = ["red", "none none none", "#ff0000 #ff00"].map((colors) => `studio 0 0 100 100 ${colors}`);
     expect(read(page(NEEDED)).readOnly).toBeUndefined();
     for (const [name, values] of Object.entries({
@@ -203,12 +203,15 @@ describe("an object layer", () => {
       "data-ground-shadow": ["", "101 0", "50", "50 -1", "50 50 off"],
       "data-snapshot-mark": ["", "a b", "é", "a".repeat(65)],
     })) {
-      for (const value of values)
-        expect([name, value, read(page(`${NEEDED} ${name}="${value}"`)).readOnly]).toEqual([
+      for (const value of values) {
+        const canvas = read(page(`${NEEDED} ${name}="${value}"`));
+        expect(canvas.readOnly).toBeUndefined();
+        expect([name, value, canvas.problems[0]]).toEqual([
           name,
           value,
           `Layer "O" sets ${name} to "${value}", which this version of Pragma can't draw.`,
         ]);
+      }
     }
     expect(read(page(NEEDED, 'data-light="studio -40 45 100 100 hidden"')).readOnly).toContain("data-light");
     for (const [without, why] of [
@@ -217,10 +220,10 @@ describe("an object layer", () => {
       ['data-width="4"', "needs data-width and data-height"],
       ['data-height="4"', "needs data-width and data-height"],
     ])
-      expect(read(page(NEEDED.replace(without, ""))).readOnly).toContain(why);
-    expect(read(page(NEEDED.replace('height="4"', 'height="5"'))).readOnly).toContain("equal");
+      expect(read(page(NEEDED.replace(without, ""))).problems[0]).toContain(why);
+    expect(read(page(NEEDED.replace('height="4"', 'height="5"'))).problems[0]).toContain("equal");
     for (const attribute of ["data-replacement-fit", "data-shape", "data-color", "data-text"])
-      expect(read(page(`${NEEDED} ${attribute}="fill"`)).readOnly).toContain(attribute);
+      expect(read(page(`${NEEDED} ${attribute}="fill"`)).problems[0]).toContain(attribute);
   });
 
   it("carries its model and its picture through a move, and counts the picture alone as one", () => {

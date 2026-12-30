@@ -65,7 +65,7 @@ export function stagePixels(
   let sampled = false;
   const walk = (list: readonly CanvasLayer[]): boolean => {
     for (const layer of list) {
-      if (layer.hidden || !layer.opacity) continue;
+      if (layer.hidden || !layer.opacity || layer.kind === "unsupported") continue;
       const mask = shownMask(layer);
       if (mask) {
         vector ||= imageMediaTypeForPath(mask.src) === "image/svg+xml";

@@ -13,7 +13,7 @@ export type ComparedPart = { adjust: number } | { effect: EffectKey } | "mask";
  * effect counts, or shutting the last one's eye would take the layer out. */
 export function layersWithout(layers: readonly CanvasLayer[], at: LayerPath, part?: ComparedPart): CanvasLayer[] {
   const layer = layerAtPath(layers, at);
-  if (!layer) return [...layers];
+  if (!layer || layer.kind === "unsupported") return [...layers];
   const change = (without: object) => replaceAt(layers, at, { ...layer, ...without } as CanvasLayer);
   if (part === "mask") return change({ mask: undefined });
   if (layer.kind === "adjustment" || isFillLayer(layer)) return removeAt(layers, at);

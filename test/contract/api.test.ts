@@ -622,7 +622,8 @@ describe("API contract", () => {
     const cases = [
       ["not a canvas", "unreadable"],
       [page("", "99.0"), "newer-format"],
-      [page('<li data-kind="unknown"></li>'), "unsupported-content"],
+      [page('<li data-kind="unknown"></li>'), undefined],
+      [page("").replace("data-width", 'data-unsupported="true" data-width'), "unsupported-content"],
       [page(""), undefined],
       ["", undefined],
     ] as const;

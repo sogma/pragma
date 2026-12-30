@@ -922,10 +922,7 @@ test("requests a hidden group's text outlines only when the group is shown", asy
   expect(outlines).toBe(labels.length);
 });
 
-test("opens a canvas with a layer it can't draw read-only, and its export names that layer", async ({
-  page,
-  request,
-}) => {
+test("keeps editing available while skipping a layer, and its export names that layer", async ({ page, request }) => {
   const { root, folder, canvasPath } = await made(request);
   // A filter this version can't draw, written as a later version would.
   const file = path.join(root, ...canvasPath.split("/"));
@@ -938,10 +935,10 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   await noteTabs(page);
   await openCanvas(page, canvasPath);
   await expect(page.locator(".editor-statusbar-problems")).toHaveText("1 problem");
-  await expect(page.getByRole("button", { name: "Pixel view" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pixel view" })).toBeEnabled();
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
-  await expect(page.locator(".context-menu button", { hasText: "Add layer" })).toHaveCount(0);
+  await expect(page.locator(".context-menu .has-submenu", { hasText: "Add layer" })).toBeVisible();
   await page.locator(".context-menu button", { hasText: "Export…" }).click();
   const dialog = page.locator(".dialog-panel");
   await expect(dialog).toContainText('The export will leave out one layer: "Dot" (Pragma can\'t draw it).');
@@ -954,6 +951,53 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   expectNear(await sample(await exported.body()), [RED, RED, RED, BLUE], "the exported PNG");
 });
 
+test("keeps an unsupported Vignette intact until deleted and restores it on undo", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  const file = path.join(root, canvasPath);
+  const read = () => readFile(file, "utf8");
+  const raw = `<li data-id="l_5e9c9e0e" data-name="Vignette" data-kind="adjustment"
+        data-vignette="-50 77 58" data-opacity="1"></li>`;
+  await writeFile(
+    file,
+    (await read()).replace(/<li [^>]*data-name="Side"/, (side) => `${raw}\n    ${side}`),
+  );
+
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath), DRAWN, "the editor");
+  const rows = await canvasPanels(page);
+  const names = rows.locator(".canvas-layer-name");
+  const vignette = rows.filter({ hasText: "Vignette" });
+  const problems = page.locator(".editor-statusbar-problems");
+  await expect(names).toHaveText(["Dot", "Vignette", "Side"]);
+  await expect(vignette.locator(".canvas-layer-warning")).toBeVisible();
+  await expect(problems).toHaveText("1 problem");
+  await expect(page.locator(".editor-tab.active .editor-tab-lock")).toHaveCount(0);
+  await vignette.click();
+  await expect(page.getByRole("tabpanel", { name: "Controls" }).locator(".inline-warning")).toContainText(
+    'sets data-vignette to "-50 77 58"',
+  );
+  await rows.first().locator(".canvas-layer-eye").click();
+  await expect.poll(read).toContain('data-visibility="hidden"');
+  expect(await read()).toContain(raw);
+  expectNear(await fromDisk(page, file), [RED, RED, RED, BLUE], "the file from disk");
+  expectNear(await asPng(request, canvasPath), [RED, RED, RED, BLUE], "the PNG");
+  await vignette.click({ button: "right" });
+  const items = page.getByRole("menu", { name: "Layer", exact: true }).getByRole("menuitem");
+  await expect(items).toHaveText(["Delete"]);
+  await items.click();
+  await expect(names).toHaveText(["Dot", "Side"]);
+  await expect(problems).toBeHidden();
+  await expect.poll(read).not.toContain(raw);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(names).toHaveText(["Dot", "Vignette", "Side"]);
+  await expect(problems).toHaveText("1 problem");
+  await expect.poll(read).toContain(raw);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(problems).toBeHidden();
+  await expect.poll(read).not.toContain(raw);
+});
+
 test("lists a read-only canvas's problems in the Console and clears its tab lock after repair", async ({
   page,
   request,
@@ -964,7 +1008,7 @@ test("lists a read-only canvas's problems in the Console and clears its tab lock
   await writeFile(
     file,
     original
-      .replace('data-name="Dot"', 'data-name="Dot" data-filter="blur(2px)"')
+      .replace('data-format-version="1.0"', 'data-format-version="99.0"')
       .replace('data-name="Side"', 'data-name="Side" data-blend="dissolve"'),
   );
   await page.goto("/");
@@ -981,7 +1025,7 @@ test("lists a read-only canvas's problems in the Console and clears its tab lock
   await problems.click();
   const entry = page.locator(".console-entry-level-warn", { hasText: canvasPath });
   await expect(entry).toBeVisible();
-  await expect(entry).toContainText('Layer "Dot" uses data-filter');
+  await expect(entry).toContainText("This canvas is read-only. It is format version 99.0");
   await expect(entry).toContainText('Layer "Side" sets data-blend to "dissolve"');
   await page.getByRole("button", { name: "Close Console" }).click();
 

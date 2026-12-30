@@ -731,8 +731,22 @@ describe("a Canvas's layers", () => {
     expect(result.rewritten).toEqual([]);
   });
 
-  it("leaves a canvas it can't draw as written", async () => {
-    const unknown = canvas("poster.canvas.html", "art/logo.png").replace("<li ", '<li data-filter="blur(2px)" ');
+  it("retargets supported layers and warns about untouched paths in unsupported layers", async () => {
+    const file = "poster.canvas.html";
+    const logo = layer("art/logo.png");
+    const original = newCanvasHtml({ width: 10, height: 10, layers: [logo, logo] }, file);
+    const mixed = original.replace("<li ", '<li data-filter="blur(2px)" ');
+    const root = await space({ "art/logo.png": "png", [file]: mixed });
+    const result = await move(root, "art/logo.png", "marks/logo.png");
+    const changed = await read(root, file);
+    expect(changed).toContain(mixed.slice(mixed.indexOf("<li "), mixed.indexOf("</li>") + 5));
+    expect(changed).toContain('data-src="marks/logo.png"');
+    expect(result.rewrites[file]).toEqual([{ was: "art/logo.png", now: "marks/logo.png" }]);
+    expect(result.warnings).toEqual([`“${file}” has unsupported layers. Check their links.`]);
+  });
+
+  it("leaves a read-only canvas as written", async () => {
+    const unknown = canvas("poster.canvas.html", "art/logo.png").replace('data-width="10"', 'data-width="invalid"');
     const root = await space({ "art/logo.png": "png", "poster.canvas.html": unknown });
 
     const result = await move(root, "art/logo.png", "marks/logo.png");

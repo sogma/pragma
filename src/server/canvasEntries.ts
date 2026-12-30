@@ -26,7 +26,7 @@ import {
   refuseLink,
 } from "./rootedFiles.ts";
 import { findNameCollision, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
-import { type CompanionMove, restorer } from "./spaceReferences.ts";
+import { type CompanionMove, restorer, unsupportedLinkWarning } from "./spaceReferences.ts";
 import { scopesOnDisk } from "./tree.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
@@ -91,7 +91,8 @@ export function placedCanvas(
   const source = parseRootedPath(from);
   const destination = parseRootedPath(to);
   const earlier = restorer(restore);
-  const rewrite = (raw: string) => {
+  let warning: string | undefined;
+  const rewrite = (raw: string, skipped = false) => {
     const held = layerAddress(raw, from);
     if (!held || held.folder) return undefined;
     // An absolute reference can't establish ownership, but it can be a
@@ -107,6 +108,16 @@ export function placedCanvas(
       const read = layerAddress(value, to);
       return read && !read.folder && read.target.path === target.path && sameRoot(read.target.root, target.root);
     };
+    if (skipped) {
+      if (pointsAt(raw)) return undefined;
+      // The companion must stay verifiable. Moving its image away from a
+      // verbatim layer would leave an unclaimed file in the new folder.
+      if (known) {
+        throw new WorkAreaError("conflict", `An unsupported layer needs “${known}”. Its path must stay the same.`);
+      }
+      warning = unsupportedLinkWarning(to);
+      return undefined;
+    }
     const candidate = earlier(raw);
     const original = candidate && pointsAt(candidate) ? candidate : undefined;
     if (!original && pointsAt(raw)) return undefined;
@@ -117,8 +128,8 @@ export function placedCanvas(
     pairs.push({ was: raw, now });
     return now;
   };
-  const next = rewriteDocumentPaths(to, content, rewrite, undefined, true);
-  return { content: next ?? content, pairs };
+  const next = rewriteDocumentPaths(to, content, rewrite, undefined, true, (held) => rewrite(held, true));
+  return { content: next ?? content, pairs, warning };
 }
 
 export async function copyCanvasPair(source: ResolvedRootedPath, assets: CanvasCompanion, target: string) {
@@ -209,5 +220,6 @@ export async function moveCanvasPair(
     from: formatWithinRoot(source, assets.dir),
     to: formatWithinRoot(source, dir),
     rewritten: changed ? next.pairs : undefined,
+    warning: next.warning,
   };
 }

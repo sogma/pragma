@@ -30,6 +30,7 @@ interface NamedFile extends FileUse {
 }
 
 function filesOf({ layer, path: at }: LayerNode, { images, fonts, luts, models }: CanvasFiles): NamedFile[] {
+  if (layer.kind === "unsupported") return [];
   const linked = (written: string, file: { path: string; owned?: true } | undefined, adjust?: number): NamedFile[] =>
     file?.owned ? [] : [{ at, adjust, written, path: file?.path }];
   const pictureOf = (src: string): NamedFile[] => linked(src, images[src]);

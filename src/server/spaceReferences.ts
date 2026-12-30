@@ -59,6 +59,11 @@ export interface CompanionMove {
   from: string;
   to: string;
   rewritten?: RewrittenPath[];
+  warning?: string;
+}
+
+export function unsupportedLinkWarning(docPath: string) {
+  return `“${docPath}” has unsupported layers. Check their links.`;
 }
 
 /** A request's `restore`, keeping only well-formed pairs. */
@@ -299,7 +304,13 @@ export async function rewriteMovedReferences(
               (candidate) => namesSameFolder(value, candidate, scopes.before, scopes.after, indexes),
             ),
           back(docPath) !== docPath,
-          () => warnings.push(`“${docPath}” is read-only. Check its links.`),
+          (held, readOnly) => {
+            // Skipped paths must never appear in the move's Undo pairs.
+            const next = rewritePath(held, "markdown", place, indexes, true);
+            if (next !== undefined && next !== held) {
+              warnings.push(readOnly ? `“${docPath}” is read-only. Check its links.` : unsupportedLinkWarning(docPath));
+            }
+          },
         ) ?? linked;
       if (rewritten === content) return undefined;
 

@@ -43,6 +43,22 @@ const tree = (): CanvasLayer[] => [
 ];
 
 describe("a canvas's layer tree", () => {
+  it("moves unsupported layers intact and refuses to duplicate their groups", () => {
+    const unsupported: CanvasLayer = {
+      kind: "unsupported",
+      name: "Unknown",
+      opacity: 1,
+      key: 1,
+      references: [],
+      markup: '<li data-kind="unknown"></li>',
+      problem: "Unknown layer",
+    };
+    const layers = [group("Things", [unsupported]), image("Sky")];
+    expect(duplicateLayers(layers, [[0], [1]])).toEqual({ layers, copies: [] });
+    expect(duplicateLayers(layers, [[0, 0]])).toEqual({ layers, copies: [] });
+    expect(moveLayer(layers, [0, 0], [2]).layers[2]).toBe(unsupported);
+  });
+
   it("lists every layer with its path and depth, leaving out a folded group's", () => {
     const rows = layerNodes(tree()).map(({ layer, path, depth }) => [layer.name, path.join("."), depth]);
     expect(rows).toEqual([

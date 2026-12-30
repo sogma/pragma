@@ -131,6 +131,41 @@ describe("a canvas and its owned images", () => {
     expect(read("archive/Poster.canvas/sun spot.png")).toBe("pixels");
   });
 
+  it("moves an unsupported layer's companion only where its verbatim path still works", async () => {
+    const from = poster("photos");
+    const to = "work/poster.canvas.html";
+    const original = read(from).replace("<li ", '<li data-filter="future" ');
+    writeFileSync(path.join(root, from), original);
+    mkdirSync(path.join(root, "work"));
+    expect((await post("duplicate", { path: from })).status).toBe(409);
+    expect((await post("move", { from, to: "work/renamed.canvas.html" })).status).toBe(409);
+    expect(read(from)).toBe(original);
+    expect(read("photos/poster.canvas/sun spot.png")).toBe("pixels");
+    expect(readdirSync(path.join(root, "work"))).toEqual([]);
+
+    const response = await post("move", { from, to });
+    expect(response.status).toBe(200);
+    expect((await response.json()).warnings).toEqual([]);
+    expect(read(to)).toContain('data-src="./poster.canvas/sun%20spot.png"');
+    expect(read(to)).toContain('data-src="../photos/sky.png"');
+    expect(read("work/poster.canvas/sun spot.png")).toBe("pixels");
+  });
+
+  it("warns about an unsupported external link when moving a canvas with its own images", async () => {
+    const from = poster("photos");
+    const to = "work/film.canvas.html";
+    writeFileSync(
+      path.join(root, from),
+      read(from).replace('data-src="sky.png"', 'data-filter="future" data-src="sky.png"'),
+    );
+    mkdirSync(path.join(root, "work"));
+    const response = await post("move", { from, to });
+    expect(response.status).toBe(200);
+    expect((await response.json()).warnings).toEqual([`“${to}” has unsupported layers. Check their links.`]);
+    expect(read(to)).toContain('data-src="sky.png"');
+    expect(read(to)).toContain('data-src="film.canvas/sun%20spot.png"');
+  });
+
   it("picks a common free name and a private copy of owned files only", async () => {
     const from = poster("photos");
     const original = read(from);

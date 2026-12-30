@@ -1159,7 +1159,7 @@ A layer's **effects** draw with it before it blends, unless switched off: blur, 
 
 **A writer writes a value to a line.** The start tag of a layer or a layer list it writes puts each attribute, and each declaration of its `style`, on a line of its own, as above, so a diff shows the values a save changed. A tag it edits keeps its layout: in one laid out so, an added attribute takes a line of its own and a rewritten `style` keeps a line to a declaration, its unchanged lines as they were.
 
-**Open a canvas with unsupported settings read-only.** Name the affected layer. An unknown `data-*` name, invalid value or unsupported combination on a layer or its list prevents writes. The allowed names, values and combinations are in [Canvas storage](#canvas-storage) and [Canvas layers](#canvas-layers).
+**An unsupported layer does not lock its canvas.** For an unknown `data-*` name, invalid value or unsupported combination, name the layer and omit it from drawings. Allow moves and deletion. Preserve its element verbatim and retain its assets while present. On the layer list these problems prevent writes.
 
 An image layer requires `data-src`. A gradient layer requires `data-gradient`. A shape requires `data-shape`, `data-width` and `data-height`, an object `data-src`, `data-snapshot`, `data-width` and `data-height`, and `data-extrusion` both `data-snapshot` and `data-snapshot-box`. An adjustment requires exactly one adjustment attribute. Mask settings require `data-mask` and `data-mask-box`. Only mask boxes may appear as elements in a text layer. An adjustment holds no elements.
 

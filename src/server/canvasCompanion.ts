@@ -11,6 +11,7 @@ import { entryNameKey, newEntryNameProblem } from "../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../protocol/rootedPath.ts";
 import { isCanvasFile } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
+import { revisionOf } from "./spaceFiles.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 export const CANVAS_MANIFEST = "_manifest.json";
@@ -45,12 +46,17 @@ export function ownedName(filePath: string, src: string): string | undefined {
 
 /** The files of its own the canvas names, each with the layer that does. */
 export function companionFiles(filePath: string, canvas: ParsedCanvas) {
-  return everyLayer(canvas.layers).flatMap((layer) =>
-    ownableFiles(layer).flatMap((src) => {
+  return everyLayer(canvas.layers).flatMap((layer) => {
+    const files = ownableFiles(layer);
+    if (!files.length) return [];
+    // Undo must match the same layer, even if it has no usable id.
+    // An unsupported layer's markup survives every edit verbatim.
+    const id = layer.id ?? (layer.kind === "unsupported" ? `markup:${revisionOf(layer.markup)}` : undefined);
+    return files.flatMap((src) => {
       const name = ownedName(filePath, src);
-      return name ? [{ name, id: layer.id }] : [];
-    }),
-  );
+      return name ? [{ name, id }] : [];
+    });
+  });
 }
 
 function matches(names: readonly string[], name: string): string[] {

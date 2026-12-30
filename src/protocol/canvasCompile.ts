@@ -146,6 +146,7 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
   const sources: CanvasSources = { images: [], texts: [], luts: [], masks: [] };
   function visit(layers: readonly CanvasLayer[], shown: boolean): void {
     for (const layer of layers) {
+      if (layer.kind === "unsupported") continue;
       const drawn = shown && !layer.hidden;
       for (const look of layer.kind === "adjustment" ? [layer] : (takesEffects(layer) && layer.adjustments) || []) {
         if (look.filter === "lut" && isLutPath(look.lut)) {
@@ -254,7 +255,7 @@ async function stackOf(
 ): Promise<StackLayer[]> {
   const stack: StackLayer[] = [];
   for (const layer of layers) {
-    if (layer.hidden) continue;
+    if (layer.hidden || layer.kind === "unsupported") continue;
     const { blend, opacity } = layer;
     const mask = await maskOf(layer, assets);
     if (layer.kind === "group") {

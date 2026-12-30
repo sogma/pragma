@@ -731,6 +731,7 @@ function onlyLayer(
 ): { was: CanvasLayer; now: CanvasLayer; tree: CanvasLayer } | undefined {
   const was = index === undefined ? undefined : layers[index];
   if (!was) return undefined;
+  if (was.kind === "unsupported") throw new UndrawableCanvas(was.problem);
   const now = { ...was, opacity: 1, blend: undefined };
   if (!rest.length) return { was, now, tree: now };
   const inner = now.kind === "group" ? onlyLayer(now.layers, rest) : undefined;

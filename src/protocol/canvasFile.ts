@@ -505,6 +505,22 @@ export interface LayerAdjustments {
   adjustments?: LayerAdjustment[];
 }
 
+/** A layer the reader can locate but can't draw. Its original element
+ * moves whole and is never interpreted as a supported layer. */
+export interface UnsupportedLayer extends LayerFields {
+  kind: "unsupported";
+  readonly problem: string;
+  readonly key: number;
+  readonly markup: string;
+  /** Links in the element and any layers inside it still hold their files. */
+  readonly references: readonly LayerReference[];
+}
+
+interface LayerReference {
+  kind: "picture" | "font" | "lut";
+  path: string;
+}
+
 export type CanvasLayer =
   | CanvasImageLayer
   | CanvasTextLayer
@@ -512,6 +528,7 @@ export type CanvasLayer =
   | CanvasObjectLayer
   | CanvasFillLayer
   | CanvasGroup
+  | UnsupportedLayer
   | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
@@ -530,7 +547,7 @@ export interface CanvasFile {
   light?: ObjectLight;
   /** Top layer first. */
   layers: CanvasLayer[];
-  /** Why this host can't save over the file, naming what it can't draw. */
+  /** Why this host can't safely patch the file. */
   readOnly?: string;
 }
 
@@ -814,7 +831,7 @@ interface ListSource {
 /** A canvas as read, with what a save patches. */
 export interface ParsedCanvas extends CanvasFile {
   readonly html: string;
-  /** All reasons the canvas is read-only. The first is also in `readOnly`. */
+  /** Document issues that prevent writes and problems confined to a layer. */
   readonly problems: readonly string[];
   /** The names of the layers this host can't draw, which a picture leaves
    * out and an export names. */
@@ -832,6 +849,8 @@ export interface ParsedCanvas extends CanvasFile {
     metadata?: { start: number; end: number };
     /** Where the layer list's element ends. */
     listEnd: number;
+    /** Where a missing head can be inserted. */
+    headAt: number;
     headEnd?: number;
   };
 }
@@ -901,10 +920,16 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
 
   const undrawn: string[] = [];
   const sources: LayerSource[] = [];
-  const read = readList(html, list, { problems, undrawn, sources });
-  const svg = root.querySelector('svg[data-role="filters"]');
+  let readOnly = problems[0];
+  const block = (problem: string) => {
+    readOnly ??= problem;
+    problems.push(problem);
+  };
+  const read = readList(html, list, { problems, undrawn, sources, block });
+  const outsideList = (node: HTMLElement) => node.range[0] < list.range[0] || node.range[0] >= list.range[1];
+  const svg = root.querySelectorAll('svg[data-role="filters"]').find(outsideList);
   const filters = written(html, svg) ? svg : undefined;
-  const dl = root.querySelector("dl[data-role=metadata]");
+  const dl = root.querySelectorAll("dl[data-role=metadata]").find(outsideList);
   const metadataList = written(html, dl) ? dl : undefined;
 
   return {
@@ -917,7 +942,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     ...(extent === "infinite" ? { infinite: true as const } : {}),
     ...(light && !isDefaultLight(light) ? { light } : {}),
     layers: read.layers,
-    readOnly: problems[0],
+    readOnly,
     problems,
     html,
     undrawn,
@@ -929,10 +954,16 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       filters: filters && { start: filters.range[0], end: filters.range[1] },
       metadata: metadataList && { start: metadataList.range[0], end: metadataList.range[1] },
       listEnd: list.range[1],
+      headAt: readStartTag(html, page.range[0]).end,
       headEnd:
         head && (closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head") ?? head.range[1]),
     },
   };
+}
+
+function groupListProblem(tag: StartTag): string | undefined {
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-"));
+  return unknown && `A group's layer list uses ${unknown.name}, which this version of Pragma can't draw.`;
 }
 
 // A list's layers, each element's key its place among every layer element
@@ -941,11 +972,13 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
 function readList(
   html: string,
   list: HTMLElement,
-  found: { problems: string[]; undrawn: string[]; sources: LayerSource[] },
+  found: { problems: string[]; undrawn: string[]; sources: LayerSource[]; block: (problem: string) => void },
 ): { list: ListSource; layers: CanvasLayer[] } {
   const tag = readStartTag(html, list.range[0]);
   const listEnd = closingTagStart(html, tag.end, list.range[1], "ol");
-  if (listEnd === undefined) found.problems.push("A layer list leaves out its </ol> end tag.");
+  if (listEnd === undefined) found.block("A layer list leaves out its </ol> end tag.");
+  const problem = found.sources.length && groupListProblem(tag);
+  if (problem) found.block(problem);
   const source: ListSource = {
     tag,
     contentStart: tag.end,
@@ -982,9 +1015,38 @@ function readList(
       closed === undefined ? undefined : decodeHTML(html.slice(contentStart, contentEnd)).replace(/\r\n?/g, "\n"),
       marked,
     );
+    const id = value(itemTag, "data-id");
     if ("problem" in read) {
-      found.problems.push(read.problem);
+      if (closed === undefined) found.block(read.problem);
+      else found.problems.push(read.problem);
       found.undrawn.push(read.name);
+      const references = layerReferences(itemTag);
+      let locked = value(itemTag, "data-lock")?.trim() === "locked";
+      for (const node of item.querySelectorAll("ol, li")) {
+        const nested = readStartTag(html, node.range[0]);
+        const name = node.tagName.toLowerCase();
+        if (closingTagStart(html, nested.end, node.range[1], name) === undefined)
+          found.block(`Layer "${read.name}" leaves out a </${name}> end tag.`);
+        if (name === "li") {
+          locked ||= value(nested, "data-lock")?.trim() === "locked";
+          references.push(...layerReferences(nested));
+        } else {
+          const problem = groupListProblem(nested);
+          if (problem) found.block(problem);
+        }
+      }
+      layers.push({
+        kind: "unsupported",
+        key,
+        ...(id && LAYER_ID.test(id) ? { id } : {}),
+        name: read.name,
+        opacity: 1,
+        ...(locked ? { locked: true } : {}),
+        ...(value(itemTag, "data-visibility")?.trim() === "hidden" ? { hidden: true } : {}),
+        problem: read.problem,
+        markup: html.slice(layer.start, layer.end),
+        references,
+      });
       continue;
     }
     if (read.kind === "group") {
@@ -995,7 +1057,6 @@ function readList(
         read.layers = within.layers;
       }
     }
-    const id = value(itemTag, "data-id");
     layers.push(id === undefined ? read : { ...read, id });
   }
   return { list: source, layers };
@@ -2000,6 +2061,8 @@ export function drawnImages(layers: readonly CanvasLayer[]): CanvasPictureLayer[
  * a snapshot, one it shows only once its depth is switched on included, then
  * its mask's. An object's model is no picture. */
 export function layerPictures(layer: CanvasLayer): string[] {
+  if (layer.kind === "unsupported")
+    return layer.references.flatMap(({ kind, path }) => (kind === "picture" ? [path] : []));
   const snapshot = snapshotOf(layer)?.snapshot;
   return [
     ...(isImageLayer(layer) ? [layer.src] : []),
@@ -2012,6 +2075,8 @@ export function layerPictures(layer: CanvasLayer): string[] {
  * paths: its pictures, an object's model, and the LUT files it or its own
  * adjustments look colors up in. A font file is always linked. */
 export function ownableFiles(layer: CanvasLayer): string[] {
+  if (layer.kind === "unsupported")
+    return layer.references.flatMap(({ kind, path }) => (kind === "font" ? [] : [path]));
   const looks = layer.kind === "adjustment" ? [layer] : (takesEffects(layer) && layer.adjustments) || [];
   return [
     ...layerPictures(layer),
@@ -2034,12 +2099,11 @@ export function isFillLayer(layer: CanvasLayer): layer is CanvasFillLayer {
   return layer.kind === "gradient" || layer.kind === "solid";
 }
 
-/** Whether a layer carries effects and adjustments of its own: every kind but
- * those that cover the canvas. */
+/** Whether a drawable layer carries effects and adjustments of its own. */
 export function takesEffects(
   layer: CanvasLayer,
-): layer is Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer> {
-  return layer.kind !== "adjustment" && !isFillLayer(layer);
+): layer is Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer | UnsupportedLayer> {
+  return layer.kind !== "unsupported" && layer.kind !== "adjustment" && !isFillLayer(layer);
 }
 
 /** Whether an adjustment among `layers` reaches what lies beneath them: one
@@ -2051,11 +2115,9 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
   );
 }
 
-/** The layers with each path they hold, an image's, a mask's, a snapshot's, an
- * object's model, a font file's and a LUT file's, in groups too, passed
- * through `next`. A LUT path keeps what it says when `next` names a file that
- * isn't a LUT, which the layer couldn't hold: the canvas would read as
- * read-only. */
+/** Rewrite the paths of supported layers, inside groups too. Unsupported
+ * elements must stay intact. A LUT path keeps its value if the replacement
+ * isn't a LUT, which would make its layer undrawable. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
   const nextLut = <Look extends AdjustmentLook>(look: Look): Look => {
     const lut = look.filter === "lut" && isLutPath(look.lut) ? next(look.lut) : undefined;
@@ -2069,6 +2131,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
   const solid = ({ extrusion }: SolidLayer) =>
     extrusion ? { extrusion: { ...extrusion, snapshot: next(extrusion.snapshot) } } : {};
   return layers.map((layer) => {
+    if (layer.kind === "unsupported") return layer;
     if (layer.kind === "adjustment") return { ...nextLut(layer), ...masked(layer) };
     if (isFillLayer(layer)) return { ...layer, ...masked(layer) };
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
@@ -2111,6 +2174,7 @@ export function mergeRange(
   if (start === undefined || start < 0 || count < 2) return invalid;
   const locked = "Unlock the layers and their groups before merging.";
   const hidden = "Show the layers and their groups before merging.";
+  const shown = (layer: CanvasLayer) => layer.kind !== "unsupported" && !layer.hidden;
   let backdrop = false;
   for (const index of at.slice(0, -1)) {
     const group = layers[index];
@@ -2118,17 +2182,18 @@ export function mergeRange(
     if (group.locked) return locked;
     if (group.hidden) return hidden;
     if (groupReach(group) > 0) return "Select the whole group to preserve effects that read beyond the canvas.";
-    backdrop = !isIsolated(group) && (backdrop || layers.slice(index + 1).some((layer) => !layer.hidden));
+    backdrop = !isIsolated(group) && (backdrop || layers.slice(index + 1).some(shown));
     layers = group.layers;
   }
   const range = layers.slice(start, start + count);
   if (range.length !== count) return invalid;
   const all = everyLayer(range);
+  if (all.some((layer) => layer.kind === "unsupported")) return "Can't merge layers Pragma can't draw.";
   if (all.some((layer) => layer.locked)) return locked;
   if (all.some((layer) => layer.hidden)) return hidden;
   if (!all.some((layer) => layer.kind !== "adjustment" && layer.kind !== "group"))
     return "Include a layer with a picture to merge.";
-  if ((backdrop || layers.slice(start + count).some((layer) => !layer.hidden)) && needsBackdrop(range))
+  if ((backdrop || layers.slice(start + count).some(shown)) && needsBackdrop(range))
     return "Include the layers underneath this blend or adjustment.";
   return range;
 }
@@ -2165,16 +2230,30 @@ function decodeURIComponentSafe(text: string): string {
  * can't draw included: the paths the canvas holds, as a delete's warning and
  * a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
-  return (canvas.source?.layers ?? []).flatMap(({ tag }) => [
-    ...["data-src", "data-snapshot", "data-mask", "data-font", "data-lut"].flatMap((name) => {
+  const tags = canvas.source?.layers;
+  if (!tags) return [];
+  return everyLayer(canvas.layers).flatMap((layer) => {
+    if (layer.kind === "unsupported") return unsupportedPaths(layer);
+    return layer.key === undefined ? [] : layerReferences(tags[layer.key].tag).map(({ path }) => path);
+  });
+}
+
+export function unsupportedPaths(layer: UnsupportedLayer): string[] {
+  return layer.references.map(({ path }) => path);
+}
+
+function layerReferences(tag: StartTag): LayerReference[] {
+  return [
+    ...["data-src", "data-snapshot", "data-mask", "data-font", "data-lut"].flatMap<LayerReference>((name) => {
       const path = value(tag, name)?.trim();
-      return path && (name !== "data-lut" || isLutPath(path)) ? [path] : [];
+      if (!path || (name === "data-lut" && !isLutPath(path))) return [];
+      return [{ kind: name === "data-font" ? "font" : name === "data-lut" ? "lut" : "picture", path }];
     }),
-    ...(value(tag, "data-adjust")?.split(";") ?? []).flatMap((entry) => {
+    ...(value(tag, "data-adjust")?.split(";") ?? []).flatMap<LayerReference>((entry) => {
       const look = readLook(entry);
-      return look?.filter === "lut" && isLutPath(look.lut) ? [look.lut] : [];
+      return look?.filter === "lut" && isLutPath(look.lut) ? [{ kind: "lut", path: look.lut }] : [];
     }),
-  ]);
+  ];
 }
 
 /** Where a layer's image is, read from the canvas at `canvasPath`, or
@@ -2272,7 +2351,7 @@ const maskStyle = (mask: DrawnMask | undefined): string[] => (mask ? [`mask: url
  * in: the outer one undoes the layer's turn and takes the mask, the inner one
  * turns back and draws the layer's adjustments and blur. */
 export function maskBoxStyles(
-  layer: Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer>,
+  layer: Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasFillLayer | UnsupportedLayer>,
   mask: DrawnMask,
   canvas: Size,
 ): { outer: string; inner: string } {
@@ -2321,6 +2400,7 @@ export function layerMasks(
   const masks = new Map<CanvasLayer, DrawnMask>();
   const walk = (list: readonly CanvasLayer[], reach: number) => {
     for (const layer of list) {
+      if (layer.kind === "unsupported") continue;
       const mask = shownMask(layer);
       if (mask) {
         const at = boxCorner(layer, canvas);
@@ -2625,7 +2705,11 @@ export function fontFaces(
   urlOf: (font: string) => string | undefined = (font) => derivedSrc(font, canvasPath),
 ): string | undefined {
   const fonts = new Set(
-    everyLayer(layers).flatMap((layer) => (layer.kind === "text" && layer.font ? [layer.font] : [])),
+    everyLayer(layers).flatMap((layer) => {
+      if (layer.kind === "unsupported")
+        return layer.references.flatMap(({ kind, path }) => (kind === "font" ? [path] : []));
+      return layer.kind === "text" && layer.font ? [layer.font] : [];
+    }),
   );
   const faces = [...fonts].flatMap((font) => {
     const url = urlOf(font);
@@ -2931,7 +3015,15 @@ export function canvasFilters(
   canvas: Size,
   masks: ReadonlyMap<CanvasLayer, DrawnMask> = new Map(),
 ): string | undefined {
-  const filters = new Map<string, string>();
+  return filterBlock(layers, canvas, masks, new Map());
+}
+
+function filterBlock(
+  layers: readonly CanvasLayer[],
+  canvas: Size,
+  masks: ReadonlyMap<CanvasLayer, DrawnMask>,
+  filters: Map<string, string>,
+): string | undefined {
   for (const layer of everyLayer(layers)) {
     const stroke = filtersStroke(layer);
     if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
@@ -2962,6 +3054,34 @@ export function canvasFilters(
   if (!filters.size) return undefined;
   const lines = [...filters.values()].map((filter) => `    ${filter}`).join("\n");
   return `<svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n${lines}\n  </svg>`;
+}
+
+// Only a file save can carry its own SVG definitions forward. The editor
+// builds its live SVG entirely from settings. A mask may itself refer to a
+// picture and a blur in the same block.
+function retainedFilters(parsed: ParsedCanvas, layers: readonly CanvasLayer[]): Map<string, string> {
+  const held = parsed.source?.filters;
+  const keep = new Map<string, string>();
+  if (!held) return keep;
+  const wanted = new Set<string>();
+  const collect = (markup: string) => {
+    for (const match of decodeHTML(markup).matchAll(/(?:url\(\s*['"]?|href=["'])#([\w.-]+)/g)) wanted.add(match[1]);
+  };
+  for (const layer of everyLayer(layers)) if (layer.kind === "unsupported") collect(layer.markup);
+  if (!wanted.size) return keep;
+  const block = parsed.html.slice(held.start, held.end);
+  const definitions = new Map<string, string>();
+  for (const node of parse(block).querySelector("svg")?.childNodes ?? []) {
+    if (!isElement(node) || !["FILTER", "MASK", "IMAGE"].includes(node.tagName)) continue;
+    const id = node.getAttribute("id");
+    if (id) definitions.set(id, block.slice(node.range[0], node.range[1]));
+  }
+  for (const id of wanted) {
+    const definition = definitions.get(id);
+    if (definition) collect(definition);
+  }
+  for (const [id, definition] of definitions) if (wanted.has(id)) keep.set(id, definition);
+  return keep;
 }
 
 function drawing(layer: Pick<CanvasLayer, "opacity" | "blend" | "hidden">, stack: number | undefined): string[] {
@@ -3080,15 +3200,38 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     { start: list.tag.start, end: list.tag.end, text: listTag },
     { start: list.contentStart, end: list.contentEnd, text: content },
   ];
-  const sheet = `<style>\n${CANVAS_STYLESHEET}\n</style>`;
-  if (source.style) {
-    if (html.slice(source.style.start, source.style.end) !== sheet) edits.push({ ...source.style, text: sheet });
-  } else if (source.headEnd !== undefined) {
-    edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
-  }
-  edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
-  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers, edit, writing.masks)));
+  const faces = fontFaces(edit.layers, canvasPath);
+  edits.push(...sheetEdits(html, source, edit.layers, writing.masks, faces));
+  edits.push(...facesEdits(html, source, faces));
+  const filters = filterBlock(edit.layers, edit, writing.masks, retainedFilters(parsed, edit.layers));
+  edits.push(...filtersEdits(html, source, filters));
   return applyEdits(html, edits);
+}
+
+// Hide an unsupported layer in the standalone file without touching its
+// element. Positions work even for layers without a unique id.
+function sheetEdits(
+  html: string,
+  source: NonNullable<ParsedCanvas["source"]>,
+  layers: readonly CanvasLayer[],
+  masks: ReadonlyMap<CanvasLayer, DrawnMask>,
+  faces: string | undefined,
+): { start: number; end: number; text: string }[] {
+  const rules = [CANVAS_STYLESHEET];
+  const walk = (list: readonly CanvasLayer[], at: string) => {
+    list.forEach((layer, index) => {
+      const item = `${at} > li:nth-of-type(${index + 1})`;
+      if (layer.kind === "unsupported") rules.push(`${item} { display: none !important; }`);
+      if (layer.kind === "group") walk(layer.layers, masks.has(layer) ? `${item} > div > div > ol` : `${item} > ol`);
+    });
+  };
+  walk(layers, 'ol[data-role="layers"]');
+  const sheet = `<style>\n${rules.join("\n")}\n</style>`;
+  const { style, headEnd, headAt } = source;
+  if (style) return html.slice(style.start, style.end) === sheet ? [] : [{ ...style, text: sheet }];
+  if (headEnd !== undefined) return [{ start: headEnd, end: headEnd, text: `  ${sheet}\n` }];
+  if (rules.length > 1) return [{ start: headAt, end: headAt, text: `<head>${sheet}${faces ?? ""}</head>` }];
+  return [];
 }
 
 /** The file with `metadata` in its metadata block, every other byte as
@@ -3163,7 +3306,11 @@ export function withInlinedFiles(
   const edits = facesEdits(html, source, faces);
   const stacks = stackPositions(parsed.layers);
   const masks = fileMasks(parsed.layers, parsed, canvasPath, maskOf);
-  if (masks.size) edits.push(...filtersEdits(html, source, canvasFilters(parsed.layers, parsed, masks)));
+  if (parsed.undrawn.length) edits.push(...sheetEdits(html, source, parsed.layers, masks, faces));
+  if (masks.size) {
+    const filters = filterBlock(parsed.layers, parsed, masks, retainedFilters(parsed, parsed.layers));
+    edits.push(...filtersEdits(html, source, filters));
+  }
   for (const layer of everyLayer(parsed.layers)) {
     if (!drawsPicture(layer) || layer.key === undefined) continue;
     const from = source.layers[layer.key];
@@ -3225,6 +3372,11 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     throw new Error(`No layer ${layer.key} to keep`);
   }
   writing.seen.add(layer.key);
+  if (layer.kind === "unsupported") {
+    const original = writing.html.slice(from.start, from.end);
+    if (was.kind !== "unsupported" || layer.markup !== original) throw new Error(`Can't change layer ${layer.key}`);
+    return original;
+  }
   if (layer.kind === "group") return patchGroup(writing, from, was as CanvasGroup, layer);
   if (layer.kind === "text") {
     if (was.kind !== "text") throw new Error(`Layer ${layer.key} isn't text`);
@@ -3938,6 +4090,7 @@ function newLayerHtml(
   child: (layer: CanvasLayer, indent: string) => string = (each, at) => newLayerHtml(each, context, at, child),
 ): string {
   const { stacks, canvasPath } = context;
+  if (layer.kind === "unsupported") throw new Error("An unsupported layer must come from this canvas.");
   if (layer.kind === "text") return newTextHtml(layer, context, indent);
   if (layer.kind === "shape") return newShapeHtml(layer, context, indent);
   if (layer.kind === "object") return newObjectHtml(layer, context, indent);

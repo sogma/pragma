@@ -54,8 +54,12 @@ export function isFillLayer(layer: CanvasLayer | undefined): layer is CanvasFill
 /** Whether `layer` shows anything by itself. An adjustment only changes what
  * lies beneath it. */
 export function showsAlone(layer: CanvasLayer): boolean {
-  if (layer.hidden || layer.kind === "adjustment") return false;
+  if (layer.hidden || layer.kind === "adjustment" || layer.kind === "unsupported") return false;
   return layer.kind !== "group" || layer.layers.some(showsAlone);
+}
+
+export function hasUnsupportedLayer(layer: CanvasLayer): boolean {
+  return layer.kind === "unsupported" || (layer.kind === "group" && layer.layers.some(hasUnsupportedLayer));
 }
 
 /** The label color of the nearest colored group around `path`. */
@@ -160,6 +164,7 @@ export function moveLayer(
 /** A copy of `layer`, its groups' layers too, written as new elements,
  * each given a new id. */
 export function freshCopy(layer: CanvasLayer): CanvasLayer {
+  if (layer.kind === "unsupported") throw new Error("Can't give an unsupported layer a new ID.");
   const { key: _key, id: _id, ...rest } = layer;
   return rest.kind === "group" ? { ...rest, layers: rest.layers.map(freshCopy) } : rest;
 }
@@ -170,6 +175,9 @@ export function duplicateLayers(layers: readonly CanvasLayer[], paths: readonly 
   const taken = new Set(layerNodes(layers).map(({ layer }) => entryNameKey(layer.name)));
   const picked = new Set(paths.map((at) => layerAtPath(layers, at)));
   const copies: LayerPath[] = [];
+  for (const layer of picked) {
+    if (layer && hasUnsupportedLayer(layer)) return { layers: [...layers], copies };
+  }
   function duplicate(list: readonly CanvasLayer[], parent: LayerPath): CanvasLayer[] {
     const siblings = list.filter((layer) => picked.has(layer));
     const next: CanvasLayer[] = [];

@@ -149,10 +149,9 @@ async function canvasValues(filePath: string): Promise<Value[]> {
   const values: Value[] = [];
   if (canvas.name) values.push({ label: "Title", text: canvas.name });
   values.push(...metadataValues(canvas.metadata));
-  for (const name of [...everyLayer(canvas.layers).map((layer) => layer.name), ...canvas.undrawn]) {
-    values.push({ label: "Layer", text: name });
-  }
-  for (const layer of everyLayer(canvas.layers)) {
+  const layers = everyLayer(canvas.layers);
+  for (const { name } of layers) values.push({ label: "Layer", text: name });
+  for (const layer of layers) {
     if (layer.kind === "text" && layer.text.trim()) values.push({ label: "Text", text: layer.text });
   }
   return values;

@@ -72,7 +72,7 @@ export async function checkCanvas(
   // Said apart from what is wrong in the new text, so a caller that forgives
   // the problems a file already had never forgives this one.
   if (before !== undefined && !was) return refuse("Pragma can't read this canvas, so it can't be changed from chat.");
-  if (was?.readOnly) return refuse(`This canvas can't be changed from chat. ${was.readOnly}`);
+  if (was?.problems.length) return refuse(`This canvas can't be changed from chat. ${was.problems[0]}`);
 
   const wants = parseCanvasFile(content);
   if (!wants?.source) {
@@ -80,7 +80,7 @@ export async function checkCanvas(
       'It isn\'t a canvas Pragma can read: it needs <html data-format="canvas"> and an <ol data-role="layers">.',
     );
   }
-  if (wants.readOnly) return refuse(wants.readOnly);
+  if (wants.problems.length) return refuse(...wants.problems);
   if (was?.source && wants.name !== was.name) return refuse("A canvas's <title> can't be changed. Keep it as it was.");
   const ids = everyLayer(wants.layers).flatMap(({ id }) => (id === undefined ? [] : [id]));
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
@@ -98,7 +98,7 @@ export async function checkCanvas(
   if (problems.length) return refuse(...problems);
 
   const written = was?.source ? laidOver(was, wants, canvasPath) : newCanvasHtml(wants, canvasPath);
-  const unread = parseCanvasFile(written)?.readOnly;
+  const unread = parseCanvasFile(written)?.problems[0];
   return unread ? refuse(unread) : { content: written, problems: [] };
 }
 

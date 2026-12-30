@@ -99,7 +99,7 @@ export function createCanvasProposals({ view, reviews, announce }: CanvasProposa
     window.clearTimeout(recount);
     if (proposals.reviewing()) return;
     const now = compared && view.live();
-    if (!compared || !now || now.readOnly !== undefined) {
+    if (!compared || !now || now.problems.length) {
       controls.close();
       view.stand(undefined);
       return;
@@ -115,10 +115,10 @@ export function createCanvasProposals({ view, reviews, announce }: CanvasProposa
       shown: view.shown,
       announce,
       controls: { open: controls.open, select: controls.select, close: drawPending },
-      // One read only in part would land without the layers it couldn't read.
+      // A proposal must not replace a layer whose settings it can't understand.
       read(text) {
         const canvas = view.read(text);
-        return canvas?.readOnly === undefined ? canvas : undefined;
+        return canvas?.problems.length ? undefined : canvas;
       },
       current: view.current,
       // A blank file says nothing of the size it opens at, so whatever the
@@ -175,7 +175,7 @@ export function createCanvasProposals({ view, reviews, announce }: CanvasProposa
       const path = view.shown();
       // One the set adds has nothing to be compared with.
       const was = text === null ? undefined : view.read(text);
-      compared = path && was && was.readOnly === undefined ? { path, setId, was, outdated } : undefined;
+      compared = path && was && !was.problems.length ? { path, setId, was, outdated } : undefined;
       const look = path === undefined ? undefined : looks.get(path);
       showing = look?.setId === setId ? look.showing : "edited";
       drawPending();

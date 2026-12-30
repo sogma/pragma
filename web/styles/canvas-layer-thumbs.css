@@ -13,6 +13,13 @@
   place-items: center;
 }
 
+.canvas-layer-warning {
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  mask: var(--icon-triangle-alert) center / contain no-repeat;
+}
+
 /* The canvas in miniature, fit to the slot by --canvas-ratio, its width over
    its height, set on the list. */
 .canvas-layer-thumb-canvas {

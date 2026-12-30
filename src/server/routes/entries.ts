@@ -465,7 +465,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
         companion: paired,
         rewritten,
         rewrites,
-        warnings: [],
+        warnings: companion?.warning ? [companion.warning] : [],
       });
     }
 
@@ -532,6 +532,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     } catch {
       references.warnings.push(`Moved “${relative}”, but couldn’t update links in the space.`);
     }
+    if (companion?.warning) references.warnings.push(companion.warning);
 
     // A rewritten document's content changed, so a published copy of it is
     // now out of date — the same reason an ordinary save queues one

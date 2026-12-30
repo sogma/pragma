@@ -306,8 +306,12 @@ describe("layers given depth", () => {
     }
   });
 
-  it("open read-only for a value this version can't draw, never a clamped one", () => {
-    const opened = (kind: string, attributes: string) => read(page(`${kind} ${attributes}`)).readOnly;
+  it("isolates a layer with an invalid extrusion without clamping it", () => {
+    const opened = (kind: string, attributes: string) => {
+      const canvas = read(page(`${kind} ${attributes}`));
+      expect(canvas.readOnly).toBeUndefined();
+      return canvas.problems[0];
+    };
     for (const kind of [IMAGE, TEXT, SHAPE]) {
       expect(opened(kind, NEEDED)).toBeUndefined();
       for (const [name, was, values] of [

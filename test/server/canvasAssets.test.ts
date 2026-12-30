@@ -103,6 +103,45 @@ describe("canvas image imports", () => {
     expect(bytes(asset)).toEqual(data);
   });
 
+  it("keeps an unsupported group's shared picture through edits and restores it on Undo without a layer id", async () => {
+    const original = await drop();
+    const group = `<li data-kind="group" data-name="Group" data-filter="future"><ol><li data-name="Sun" data-src="${asset}"></li></ol></li>`;
+    const mixed = original.replace("<li ", `${group}\n    <li `);
+    writeFileSync(place(owner), mixed);
+    const canvas = parseCanvasFile(mixed);
+    if (!canvas) throw new Error("no canvas");
+    expect(canvas.layers[0].kind).toBe("unsupported");
+    const alone = writeCanvas(canvas, { ...canvas, layers: [canvas.layers[0]] }, owner);
+    expect((await save(alone)).status).toBe(200);
+    expect(bytes(asset)).toEqual(data);
+    expect(bytes(owner).toString()).toContain(group);
+    expect((await prepare()).name).toBe("sun 2.png");
+
+    expect((await save(initial)).status).toBe(200);
+    expect(existsSync(place(folder))).toBe(false);
+    expect((await save(alone)).status).toBe(200);
+    expect(bytes(asset)).toEqual(data);
+  });
+
+  it("keeps an absolute mask on an unsupported layer when its last relative reference is removed", async () => {
+    await drop();
+    const masked = html("sky.png").replace("<li ", `<li data-filter="future" data-mask="/${asset}" `);
+    expect((await save(masked)).status).toBe(200);
+    expect(bytes(asset)).toEqual(data);
+  });
+
+  it("never claims a companion file named only by an unknown attribute", async () => {
+    const original = await drop();
+    const other = "poster.canvas/other.png";
+    writeFileSync(place(other), data);
+    const mixed = original.replace("<li ", `<li data-future="${other}" `);
+    writeFileSync(place(owner), mixed);
+    expect((await save(mixed.replace('data-width="20"', 'data-width="21"'))).status).toBe(200);
+    expect((await save(initial)).status).toBe(409);
+    expect(bytes(other)).toEqual(data);
+    expect(bytes(asset)).toEqual(data);
+  });
+
   it("rebases a historical layer after a paired move while keeping outside sources linked", async () => {
     const { src, token } = await prepare();
     const original = html(src, "sky.png");

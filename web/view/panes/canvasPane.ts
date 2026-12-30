@@ -160,6 +160,7 @@ import {
   blendName,
   duplicateLayers,
   groupLabelColor,
+  hasUnsupportedLayer,
   insertAt,
   isFillLayer,
   isWithin,
@@ -430,6 +431,7 @@ const LAYER_TYPES = {
   adjustment: "Adjustment",
   image: "Image",
   object: "3D object",
+  unsupported: "Unsupported",
 };
 
 // How far each group's layers sit in from it in the list.
@@ -2678,7 +2680,8 @@ export function createCanvasPane(
     side.items.clear();
     side.resample.clear();
     const items = (list: readonly CanvasLayer[], parent: LayerPath, shown = true): HTMLElement[] =>
-      list.map((layer, index) => {
+      list.flatMap((layer, index) => {
+        if (layer.kind === "unsupported") return [];
         const at = [...parent, index];
         // Keep hidden boxes for group drags. The selected layer also
         // needs its dimensions for sizing and linked masks, and Levels
@@ -3003,7 +3006,7 @@ export function createCanvasPane(
   // Whether the layer at `at` takes changes besides its name, visibility,
   // lock, label color and place: the settings show a locked one read-only.
   function canEditLayer(at: LayerPath | undefined): boolean {
-    return canEdit() && at !== undefined && !lockedAt(at);
+    return canEdit() && at !== undefined && !lockedAt(at) && layerAtPath(layers, at)?.kind !== "unsupported";
   }
 
   function currentPart(): LayerPart | undefined {
@@ -3469,7 +3472,7 @@ export function createCanvasPane(
 
   // Whether the selected layer is drawn: shown, in groups that are shown.
   function drawnSelection(layer: CanvasLayer): boolean {
-    if (!selected) return false;
+    if (!selected || layer.kind === "unsupported") return false;
     for (let depth = 1; depth < selected.length; depth++) {
       if (layerAtPath(layers, selected.slice(0, depth))?.hidden) return false;
     }
@@ -5137,10 +5140,18 @@ export function createCanvasPane(
     );
     const read = format.parseCanvasFile(content);
     if (!read) return;
-    // A change the parser then refuses would save a file this pane opens
-    // read-only, the layer it can't read left out.
-    if (read.readOnly !== undefined) {
-      group.announce(`That change can't be saved: ${read.readOnly}`);
+    // An edit can carry an unsupported layer along, but mustn't turn a
+    // working layer into one the pane can't draw.
+    let problem = read.readOnly;
+    if (!problem && read.undrawn.length) {
+      for (const { layer, path } of layerNodes(read.layers)) {
+        if (layer.kind !== "unsupported" || layerAtPath(next, path)?.kind === "unsupported") continue;
+        problem = layer.problem;
+        break;
+      }
+    }
+    if (problem !== undefined) {
+      group.announce(`That change can't be saved: ${problem}`);
       draw();
       return;
     }
@@ -5157,7 +5168,7 @@ export function createCanvasPane(
           (selected || multiple.paths.some((at) => layerAtPath(next, at)?.key !== layerAtPath(layers, at)?.key))
         )
           multiple = undefined;
-        parsed = read;
+        adopt(read);
         layers = [...read.layers];
         unfitted = due && isInfinite() ? layers : undefined;
         carryMarks(next, layers);
@@ -5317,7 +5328,9 @@ export function createCanvasPane(
     if (loading.active() && element.contains(focused)) return false;
     if (edit === "delete") {
       if (stage.contains(focused) && pen.canDeletePoint()) return true;
-      return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
+      return (
+        (stage.contains(focused) || list.contains(focused)) && !!selected && !!selectedLayer() && !lockedAt(selected)
+      );
     }
     if (![element, layersPart, layersActions, controlsPart].some((part) => part.contains(focused))) return false;
     if (edit === "redo") return history.canRedo();
@@ -5557,7 +5570,8 @@ export function createCanvasPane(
   // picture of it in 3D can't be drawn, in place of the user.
   function changeLayer(at: LayerPath, change: LayerChange, refused?: (why: string) => void): void {
     const layer = layerAtPath(layers, at);
-    if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
+    if (!layer || layer.kind === "unsupported") return;
+    if (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key))) return;
     if (layer.kind === "object" || (takesExtrusion(layer) && (layer.extrusion || change.extrusion))) {
       changeIn3D(at, layer, change, { refused });
       return;
@@ -6865,7 +6879,8 @@ export function createCanvasPane(
   }
 
   function startRename(at: LayerPath): void {
-    if (!layerAtPath(layers, at) || !canEdit()) return;
+    const layer = layerAtPath(layers, at);
+    if (!layer || layer.kind === "unsupported" || !canEdit()) return;
     renaming = at;
     drawList();
     const input = list.querySelector<HTMLInputElement>(".canvas-layer-rename");
@@ -7075,6 +7090,15 @@ export function createCanvasPane(
 
   function thumbOf(layer: CanvasLayer): HTMLElement {
     const miniature = () => el("span", "canvas-layer-thumb-canvas");
+    if (layer.kind === "unsupported") {
+      const thumb = el("span", "canvas-layer-thumb unsupported");
+      const warning = el("span", "canvas-layer-warning");
+      warning.setAttribute("role", "img");
+      warning.setAttribute("aria-label", layer.problem);
+      thumb.dataset.tooltip = layer.problem;
+      thumb.append(warning);
+      return thumb;
+    }
     if (layer.kind === "adjustment") {
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
@@ -7251,6 +7275,8 @@ export function createCanvasPane(
         if (layer.kind === "group") {
           row.classList.add("group");
           row.setAttribute("aria-expanded", String(!isFolded(layer)));
+        } else if (layer.kind === "unsupported") {
+          row.classList.add("unsupported");
         } else if (isImage(layer) || layer.kind === "object") {
           const src = layer.kind === "object" ? layer.model : layer.src;
           row.classList.toggle("missing", !drawnFileOf(layer) || !hasSource(layer));
@@ -7269,7 +7295,7 @@ export function createCanvasPane(
           samePath(at, renaming) ? nameField(at, layer) : el("span", "ellipsis canvas-layer-name", layer.name),
         ];
         // One taken out has nothing left to set.
-        if (mark?.kind !== "removed") {
+        if (mark?.kind !== "removed" && layer.kind !== "unsupported") {
           parts.push(
             ...fxButton(at, layer),
             ...(detail ? [el("span", "ellipsis canvas-layer-detail", detail)] : []),
@@ -7458,6 +7484,11 @@ export function createCanvasPane(
         label: "Duplicate",
         glyph: "var(--icon-copy-plus)",
         group: "layer",
+        disabled: () =>
+          paths.some((at) => {
+            const layer = layerAtPath(layers, at);
+            return !layer || hasUnsupportedLayer(layer);
+          }),
         run: () => duplicateRows(paths),
       },
       lock: {
@@ -7481,6 +7512,7 @@ export function createCanvasPane(
     const held = multiple;
     if (!held || !canEdit()) return;
     const { color, duplicate, lock, remove } = layerActions(at, held.paths);
+    const onlyDelete = held.paths.some((at) => layerAtPath(layers, at)?.kind === "unsupported");
     const items = [
       color,
       {
@@ -7499,7 +7531,7 @@ export function createCanvasPane(
       at: point,
       ariaLabel: "Selected layers",
       picker: true,
-      items: items.map((item) => ({
+      items: (onlyDelete ? [remove] : items).map((item) => ({
         ...item,
         run: () => {
           if (held === multiple && canEdit()) return item.run();
@@ -7521,12 +7553,13 @@ export function createCanvasPane(
     const file = layer && fileRows ? linkedFile(layer) : undefined;
     const editable = canEdit();
     if (!layer || (!editable && file === undefined && !more.length)) return;
-    const target = editable && !lockedAt(at) ? effectsTarget(at) : undefined;
+    const settings = editable && layer.kind !== "unsupported";
+    const target = settings && !lockedAt(at) ? effectsTarget(at) : undefined;
     const { color, duplicate, lock, remove } = layerActions(at, [at]);
     deps.contextMenu.open({
       at: point,
       ariaLabel: "Layer",
-      items: editable
+      items: settings
         ? [
             { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
             color,
@@ -7577,7 +7610,7 @@ export function createCanvasPane(
   // the file an export draws.
   function exportRows(at: LayerPath): MenuItem[] {
     const layer = layerAtPath(layers, at);
-    if (!layer || layer.kind === "adjustment" || standIn) return [];
+    if (!layer || layer.kind === "adjustment" || layer.kind === "unsupported" || standIn) return [];
     const missing = missingPart(layer);
     return [
       {
@@ -8038,7 +8071,7 @@ export function createCanvasPane(
   // The selected layer's own. Its mask has neither.
   function layerMix(): Mix | undefined {
     const layer = selectedLayer();
-    if (!selected || !layer || currentMask()) return undefined;
+    if (!selected || !layer || layer.kind === "unsupported" || currentMask()) return undefined;
     return {
       at: selected,
       layer,
@@ -9537,6 +9570,10 @@ export function createCanvasPane(
       drawCanvasFields();
       return;
     }
+    if (layer.kind === "unsupported") {
+      settingsBody.replaceChildren(el("div", "inline-warning", layer.problem));
+      return;
+    }
     // A group has Blend and Opacity alone.
     if (layer.kind === "group") {
       settingsBody.replaceChildren();
@@ -9629,7 +9666,7 @@ export function createCanvasPane(
     settingsType.textContent = !layer ? "Canvas" : mask ? "Mask" : LAYER_TYPES[layer.kind ?? "image"];
     showButton.hidden = !layer || listInSight;
     // A mask's settings have a switch of their own.
-    settingsEye.hidden = !layer || !!mask || isTakenOut(layer);
+    settingsEye.hidden = !layer || layer.kind === "unsupported" || !!mask || isTakenOut(layer);
     settingsHead.classList.toggle("concealed", !!layer && isShut(layer));
     if (selected && layer) showEye(settingsEye, selected, layer);
     paintTint(settingsHead, selected ?? [], layers);
@@ -10268,7 +10305,7 @@ export function createCanvasPane(
 
   // A LUT file that can't be read draws nothing in the picture either, so
   // each drawn one is read before the export says what it leaves out.
-  async function leftOut(own: readonly CanvasLayer[], undrawn: readonly string[]): Promise<LeftOutLayer[]> {
+  async function leftOut(own: readonly CanvasLayer[]): Promise<LeftOutLayer[]> {
     const lutsLeftOut = await Promise.all(
       drawnLuts(own).map(async (layer): Promise<LeftOutLayer[]> => {
         if (isLutMissing(layer)) return [{ name: layer.name, why: "missing LUT" }];
@@ -10288,7 +10325,9 @@ export function createCanvasPane(
         .filter(({ layer, mask }) => !imageAt(mask.src) && (!drawsPicture(layer) || drawnFileOf(layer)))
         .map(({ layer }) => ({ name: layer.name, why: "missing mask" as const })),
       ...lutsLeftOut.flat(),
-      ...undrawn.map((name) => ({ name, why: "undrawn" as const })),
+      ...layerNodes(own, (group) => !!group.hidden).flatMap(({ layer }) =>
+        layer.kind === "unsupported" && !layer.hidden ? [{ name: layer.name, why: "undrawn" as const }] : [],
+      ),
     ];
   }
 
@@ -10334,9 +10373,7 @@ export function createCanvasPane(
     }
     const dialog = () => dialogsOver(deps.dialog(), group.element);
     const own = one ? [{ ...one.layer, hidden: undefined }] : (aside?.layers ?? layers);
-    // Read without the group that holds them, so any group may leave them out.
-    const undrawn = one && one.layer.kind !== "group" ? [] : (parsed?.undrawn ?? []);
-    const left = await leftOut(own, undrawn);
+    const left = await leftOut(own);
     if (path !== opened) return;
     const outOfDate = (format?.drawnImages(own) ?? []).flatMap((layer) =>
       drawsSnapshot(layer) && troubleOf(layer) === "out of date" ? [layer.name] : [],
@@ -10382,7 +10419,7 @@ export function createCanvasPane(
     if (!path) return;
     // The queued copy can supersede the one whose lock came with the fetch.
     noteDocumentLock(path, documentLockFor(read));
-    const problems = read?.problems.map((why, i) => (i === 0 ? `This canvas is read-only. ${why}` : why));
+    const problems = read?.problems.map((why) => (why === read.readOnly ? `This canvas is read-only. ${why}` : why));
     deps.reportProblems(path, problems ?? ["This file isn't a canvas Pragma can read."]);
   }
 
@@ -10595,7 +10632,7 @@ export function createCanvasPane(
         const before = { text: parsed?.html ?? "", view: shownNow() };
         const was = layers;
         const picked = selectedLayer();
-        parsed = canvas;
+        adopt(canvas);
         layers = [...canvas.layers];
         const nowOf = matchLayers(was, layers);
         carryFolds(nowOf);

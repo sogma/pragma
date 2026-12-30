@@ -490,6 +490,23 @@ describe("a canvas's flattened image", () => {
     expect((await app.request(`${url}&layer=1`)).status).toBe(409);
   });
 
+  it("refuses a skipped layer's picture and keeps its neighbors at their own indexes", async () => {
+    const file = "poster.canvas.html";
+    const layers = [
+      { kind: "solid", name: "Red", color: "#ff0000", opacity: 1 } as const,
+      { kind: "solid", name: "Blue", color: "#0000ff", opacity: 1 } as const,
+    ];
+    const content = newCanvasHtml({ width: 4, height: 4, layers }, file);
+    await put(file, content.replace('data-name="Red"', 'data-name="Red" data-unknown="1"'));
+    const url = `/api/canvas/picture?path=${file}`;
+    for (const suffix of ["", "&as=png"]) {
+      const skipped = await app.request(`${url}&layer=0${suffix}`);
+      expect(skipped.status).toBe(422);
+      expect(await skipped.text()).toContain('Layer "Red" uses data-unknown');
+      expect(await topLeft(await app.request(`${url}&layer=1${suffix}`))).toEqual([0, 0, 255, 255]);
+    }
+  });
+
   it("is drawn ahead of others for the editor and a gallery, and in its turn for an export", async () => {
     const processor = createSharpImageProcessor();
     const flatten = vi.fn(processor.flatten);
