@@ -350,7 +350,7 @@ test("Load Canvas draws a wired 3D tag line and cutout like a separate canvas wi
       x: 330,
       y: 52,
       opacity: 1,
-      extrusion,
+      extrusion: { ...extrusion, unlit: true },
     },
   ];
   const size = { width: 640, height: 220 };
@@ -412,6 +412,8 @@ test("Load Canvas draws a wired 3D tag line and cutout like a separate canvas wi
   const output = at(`${folder}/print.png`);
   await expect.poll(() => readdir(at(folder))).toEqual(["print.png"]);
   const saved = await sharp(output).ensureAlpha().raw().toBuffer();
+  const badgeCenter = (100 * size.width + 378) * 4;
+  expect([...saved.subarray(badgeCenter, badgeCenter + 4)]).toEqual([16, 207, 32, 255]);
   expect(await readFile(at(canvasPath), "utf8")).toBe(content);
   expect(await readdir(at(companion))).toEqual([path.basename(snapshot)]);
   expect((await readFile(at(snapshot))).equals(old)).toBe(true);

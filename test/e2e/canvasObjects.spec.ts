@@ -346,6 +346,44 @@ test("lights every object at once, and one Undo takes the light and all three pi
   expect(await canvas.pictures()).toEqual(before);
 });
 
+test("hiding Light shows a model's base color and texture independently on each layer", async ({ page, request }) => {
+  const texture = await solid("#ff4080");
+  const model = glb([{ texture, color: [0.5, 1, 1, 1], metallic: 0.8, roughness: 0.1 }]);
+  const box = { width: 100, height: 100, y: 50 };
+  const layers = [object("One", { ...box, unlit: true }), object("Two", { ...box, x: 100 }), WHITE];
+  const canvas = await open(page, request, layers, { "sides.glb": model });
+  await zoomTo(page, 100);
+  await canvas.row("One").click();
+  const controls = page.locator("#inspector-controls");
+  const light = controls.getByRole("button", { name: "Light enabled", exact: true });
+  await expect(controls.getByRole("textbox", { name: "Shine" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Redraw" }).click();
+  await expect.poll(async () => (await canvas.objects()).every(({ mark }) => mark !== "none")).toBe(true);
+  const colors = (png: Buffer) =>
+    sample(png, [
+      [0.25, 0.5],
+      [0.75, 0.5],
+    ]);
+  const picture = async () => colors(await exported(request, canvas.canvasPath));
+  const [base, lit] = await picture();
+  // The model halves the texture's red in linear space, giving 188 in sRGB.
+  expect(base).toEqual([188, 64, 128]);
+  expect(lit).not.toEqual(base);
+
+  await light.click();
+  await expect.poll(async () => (await canvas.objects())[0].unlit).toBeUndefined();
+  expect(await picture()).toEqual([lit, lit]);
+  await light.click();
+  await expect.poll(canvas.text).toContain('data-shading="unlit"');
+  await expect(canvas.live).toHaveCount(0);
+  await expect.poll(async () => colors(await canvas.box.screenshot())).toEqual([base, lit]);
+  expect(await picture()).toEqual([base, lit]);
+  const disk = await page.context().newPage();
+  await disk.goto(pathToFileURL(canvas.at("poster.canvas.html")).href);
+  await expect.poll(async () => colors(await disk.locator("ol").screenshot())).toEqual([base, lit]);
+  await disk.close();
+});
+
 test("keeps an object's picture when its model is replaced, until Redraw", async ({ page, request }) => {
   const canvas = await open(page, request, [object("Box"), WHITE], { "sides.glb": TWO_SIDED });
   await canvas.row("Box").click();
@@ -478,7 +516,7 @@ test("draws text, images and shapes in 3D alike in the editor, from disk, as a P
     }),
     image("Gone", {
       ...{ x: 110, y: 10, width: 80, height: 80, blend: "multiply" },
-      extrusion: { ...EXTRUSION, ...red },
+      extrusion: { ...EXTRUSION, ...red, unlit: true },
     }),
     // 20 × 20 flat, its picture a band across that a quarter turn stands up.
     text("Turned", {
@@ -814,6 +852,43 @@ test("increasing Depth keeps the front in place and extends the sides behind it"
     expect(apart(front, await inkOf(picture))).toBeLessThan(0.05);
     expect(await side(picture)).toBe("green");
   }
+});
+
+test("hiding Light keeps the original colors of the face, bevel and sides in 3D", async ({ page, request }) => {
+  const extrusion = { ...EXTRUSION, depth: 120, bevel: 12, bevelColor: "#ffbf00", depthColor: "#40d0ff" };
+  const block = shape("Block", { shape: "rectangle", color: "#ff4080", extrusion });
+  const canvas = await open(page, request, [block, WHITE], {});
+  await canvas.row("Block").click();
+  const controls = page.locator("#inspector-controls");
+  const light = page.getByRole("button", { name: "Light enabled", exact: true });
+  const section = controls.locator(".canvas-section").filter({ has: light });
+  const shine = section.locator(".canvas-section-body > :last-child").getByRole("textbox", { name: "Shine" });
+  const colors = (png: Buffer) => sample(png, [CENTER, [0.72, 0.5], [0.83, 0.5]]);
+  const original = [
+    [255, 64, 128],
+    [255, 191, 0],
+    [64, 208, 255],
+  ];
+
+  await light.click();
+  await expect.poll(async () => (await canvas.solids()).Block.extrusion.unlit).toBe(true);
+  await expect(shine).toBeDisabled();
+  await expect(canvas.live).toHaveCount(0);
+  await expect.poll(async () => colors(await canvas.box.screenshot())).toEqual(original);
+  const withShadow = await exported(request, canvas.canvasPath);
+  expect(await colors(withShadow)).toEqual(original);
+  const ground = async (png: Buffer) => isWhite((await sample(png, [[0.95, 0.6]]))[0]);
+  expect(await ground(withShadow)).toBe(false);
+  await controls.getByRole("button", { name: "Ground shadow enabled" }).click();
+  await expect.poll(async () => (await canvas.solids()).Block.extrusion.groundShadow?.hidden).toBe(true);
+  const withoutShadow = await exported(request, canvas.canvasPath);
+  expect(await ground(withoutShadow)).toBe(true);
+  expect(await colors(withoutShadow)).toEqual(original);
+
+  await light.click();
+  await expect.poll(async () => (await canvas.solids()).Block.extrusion.unlit).toBeUndefined();
+  await expect(shine).toBeEnabled();
+  expect(await colors(await exported(request, canvas.canvasPath))).not.toEqual(original);
 });
 
 test("makes an image a box whose sides carry on its edge, or a plate cut to what it shows", async ({

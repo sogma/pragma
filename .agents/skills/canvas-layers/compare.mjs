@@ -364,6 +364,7 @@ function cases() {
       ...fields,
     });
   object("plain", {});
+  object("unlit", { unlit: true });
   for (const blend of BLEND_MODES) object(blend, { blend, opacity: 0.8 });
   object("scaled", { snapshot: "flat.png", width: 120, height: 120 });
   object("turned 90", { rotation: 90 });
@@ -385,6 +386,7 @@ function cases() {
     const extruded = (name, fields) =>
       over(`3D ${kind} ${name}`, { ...layer, name, x: 60, y: 70, opacity: 1, extrusion, ...fields });
     extruded("plain", {});
+    extruded("unlit", { extrusion: { ...extrusion, unlit: true } });
     for (const blend of BLEND_MODES) extruded(blend, { blend, opacity: 0.8 });
     extruded("scaled", { extrusion: { ...extrusion, ...reach("flat.png", 120) } });
     extruded("turned 90", { rotation: 90 });

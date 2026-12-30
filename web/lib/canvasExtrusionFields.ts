@@ -80,15 +80,16 @@ export function createExtrusionFields({ start, preview, change, cancel }: Extrus
   element.append(
     sliderLine(depth.element, depthColor.element),
     sliderLine(bevel.element, edge.element, bevelColor.element),
-    shine.element,
   );
   return {
     element,
+    shine,
     show(form: ExtrusionForm, editable: boolean): void {
       depth.show(form.depth);
       bevel.show(form.bevel);
       shine.show(form.shine);
-      for (const row of [depth, bevel, shine]) row.setDisabled(!editable);
+      depth.setDisabled(!editable);
+      bevel.setDisabled(!editable);
       edge.select(form.edge);
       for (const button of element.querySelectorAll<HTMLButtonElement>(".segmented-option")) {
         button.disabled = !editable;

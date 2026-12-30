@@ -243,6 +243,24 @@ describe("a change to several objects", () => {
     expect(objects()[3]).toBe(own);
   });
 
+  it("redraws only the unlit model whose shadow a new light direction moves", async () => {
+    const chair = object("chair", { unlit: true, groundShadow: { amount: 45, softness: 20 } });
+    const lamp = object("lamp", { unlit: true });
+    const { edits, light, objects, drawings } = setup(chair, lamp);
+    expect(await edits.land(light(SUNSET))).toBe(true);
+    expect(drawings.picture).not.toHaveBeenCalled();
+    const moved = { ...SUNSET, right: 10 };
+    expect(await edits.land(light(moved))).toBe(true);
+    expect(drawings.picture).toHaveBeenCalledOnce();
+    expect(drawings.picture.mock.calls[0][1]).toMatchObject({
+      unlit: true,
+      light: moved,
+      groundShadow: chair.groundShadow,
+    });
+    expect(objects()[0].mark).toBe(snapshotMark(chair, moved, "chair-1"));
+    expect(objects()[1]).toBe(lamp);
+  });
+
   it("changes nothing when the second of three can't be drawn", async () => {
     const { edits, light, land, announce, drawings, now } = setup(...three());
     const before = now();
@@ -263,9 +281,9 @@ describe("a change to several objects", () => {
     const { edits, light, objects, models, drawings, now } = setup(...three());
     delete models["lamp.glb"];
     const opens = drawings.open.getMockImplementation();
-    drawings.open.mockImplementation(async (which, light) => {
+    drawings.open.mockImplementation(async (which, look) => {
       if (which.path.includes("vase")) throw new UnreadableModel("“vase.glb” isn't a 3D file.");
-      await opens?.(which, light);
+      await opens?.(which, look);
     });
     const [, lamp, vase] = objects();
     expect(await edits.land(light(SUNSET))).toBe(true);
@@ -465,7 +483,7 @@ describe("the live drawing", () => {
   it("reuses the same pixels and their mark only for the same view, light, scale, side and model", async () => {
     const chair = object("chair");
     const { edits, drawings, models } = setup(chair);
-    await drawings.open(model("chair"), DEFAULT_LIGHT);
+    await drawings.open(model("chair"), { view: VIEW, light: DEFAULT_LIGHT });
     const tried = turned(chair);
     const live = (layer = tried, light = DEFAULT_LIGHT, scale = 1, side = "stage") =>
       edits.live(layer, light, side, scale)?.canvas;
@@ -487,7 +505,7 @@ describe("the live drawing", () => {
   it("redraws after a failed attempt, a lost context or another canvas opening", async () => {
     const chair = object("chair");
     const { edits, drawings } = setup(chair);
-    await drawings.open(model("chair"), DEFAULT_LIGHT);
+    await drawings.open(model("chair"), { view: VIEW, light: DEFAULT_LIGHT });
     const live = (scale = 1) => edits.live(turned(chair), DEFAULT_LIGHT, "stage", scale)?.canvas;
     const first = live();
     if (!first) throw new Error("No live drawing");
@@ -509,7 +527,7 @@ describe("the live drawing", () => {
   it("keeps a menu preview through the click that chooses it and releases it on dismissal", async () => {
     const chair = object("chair");
     const { edits, drawings } = setup(chair);
-    await drawings.open(model("chair"), DEFAULT_LIGHT);
+    await drawings.open(model("chair"), { view: VIEW, light: DEFAULT_LIGHT });
     const live = (layer: CanvasObjectLayer) => edits.live(layer, DEFAULT_LIGHT, "stage", 1);
     const preview = live(turned(chair));
     expect(live(chair)).toBeUndefined();
@@ -670,6 +688,20 @@ describe("a text or an image given depth", () => {
     );
     expect(await edits.land(change(2, deep(off, { hidden: undefined })))).toBe(true);
     expect(drawings.pictureSolid).toHaveBeenCalledTimes(3);
+  });
+
+  it("redraws unlit layers under a shared light only when their ground shadow moves", async () => {
+    const { edits, light, solids, drawings } = setup(
+      text("HARBOR", { unlit: true }),
+      photo("harbor", { unlit: true, groundShadow: undefined }),
+    );
+    const [title, image] = solids();
+    expect(await edits.land(light(SUNSET))).toBe(true);
+    expect(drawings.pictureSolid).not.toHaveBeenCalled();
+    expect(await edits.land(light({ ...SUNSET, right: 15 }))).toBe(true);
+    expect(drawings.pictureSolid).toHaveBeenCalledTimes(1);
+    expect(solids()[0].extrusion.snapshot).not.toBe(title.extrusion.snapshot);
+    expect(solids()[1]).toBe(image);
   });
 
   it("is switched back on at once while its picture still shows it as it is", () => {

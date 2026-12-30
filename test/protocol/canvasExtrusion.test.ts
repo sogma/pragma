@@ -127,6 +127,18 @@ describe("layers given depth", () => {
     );
   });
 
+  it("switch the light off independently of the layer's own light and the whole effect", () => {
+    const own = { ...SUNSET, hidden: true };
+    const extrusion = { ...PHOTO.extrusion, light: own, unlit: true };
+    const canvas = made([{ ...PHOTO, extrusion }, off({ ...STAR, extrusion })]);
+    expect(canvas.html).toContain('data-extrusion="60 4 round 40 #334455 unlit"');
+    expect(canvas.html).toContain('data-extrusion="60 4 round 40 #334455 unlit hidden"');
+    expect(canvas.layers).toMatchObject([{ extrusion }, { extrusion: { ...extrusion, hidden: true } }]);
+    expect(saved(canvas)).toBe(canvas.html);
+    const lit = saved(canvas, [{ ...PHOTO, key: 0, extrusion: { ...extrusion, unlit: undefined } }, canvas.layers[1]]);
+    expect(lit).toBe(canvas.html.replace('#334455 unlit"', '#334455"'));
+  });
+
   it("draw flat while their depth is off, their values kept", () => {
     const flat = ({ extrusion: _solid, ...layer }: typeof HARBOR | typeof PHOTO | typeof STAR) => layer;
     const drawing = (html: string) => flatTags(html).replace(/ data-[\w-]+="[^"]*"/g, "");
@@ -330,6 +342,9 @@ describe("layers given depth", () => {
             "60.5 4 round 40",
             "60 4 round 40 red",
             "60 4 round 40 off",
+            "60 4 round 40 unlit unlit",
+            "60 4 round 40 hidden unlit",
+            "60 4 round 40 unlit #ff0000",
             "60 4 round 40 none red",
             "60 4 round 40 #000000 #000000 #000000",
           ],
@@ -390,6 +405,10 @@ describe("an extrusion's values", () => {
       "60 4 flat 40 #000000 hidden",
       "60 4 flat 40 #000000 #ffffff",
       "60 4 round 40 none #22305c hidden",
+      "60 4 round 40 unlit",
+      "60 4 round 40 #ff0000 unlit hidden",
+      "60 4 round 40 none #22305c unlit",
+      "60 4 round 40 #112233 #22305c unlit hidden",
     ])
       expect(extrusionValue(parseExtrusion(text) as LayerExtrusion)).toBe(text);
     expect(parseExtrusion("60 4 round 40")).toEqual({ depth: 60, bevel: 4, edge: "round", shine: 40 });
@@ -446,6 +465,7 @@ describe("what a solid's snapshot was drawn from", () => {
       { bevel: 5 },
       { edge: "flat" },
       { shine: 41 },
+      { unlit: true },
       { depthColor: "#000000" },
       { bevelColor: "#000000" },
       { view: { ...SOLID.view, lens: 51 } },
@@ -478,6 +498,18 @@ describe("what a solid's snapshot was drawn from", () => {
     expect(imageMark({ rotation: 1 })).not.toBe(imageMark());
     expect(imageMark({}, "another")).not.toBe(imageMark());
     expect(imageMark({}, "photo", { width: 601, height: 240 })).not.toBe(imageMark());
+  });
+
+  it("uses only the light's direction for an unlit layer with a visible ground shadow", () => {
+    const unlit = { ...SOLID, unlit: true };
+    const mark = (patch: Partial<LayerExtrusion>) => textMark({ extrusion: { ...unlit, ...patch } });
+    expect(mark({ shine: 100 })).toBe(mark({}));
+    expect(mark({ light: { ...SUNSET, key: 0, fillColor: "#00ff00" } })).toBe(mark({}));
+    expect(mark({ light: DEFAULT_LIGHT })).not.toBe(mark({}));
+    expect(mark({ groundShadow: undefined })).not.toBe(mark({}));
+    for (const off of [{ groundShadow: undefined }, { view: DEFAULT_VIEW }]) {
+      expect(mark({ ...off, light: DEFAULT_LIGHT })).toBe(mark(off));
+    }
   });
 
   it("tracks the shape's outline, paint and size, excluding settings the solid doesn't show", () => {

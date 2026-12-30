@@ -104,6 +104,8 @@ describe("an object in a merged change", () => {
     expect(land({ x: 40, opacity: 0.5 }, turned)).toEqual({ ...chair, ...turned, x: 40, opacity: 0.5 });
     // Both redrew it: the user's stays whole.
     expect(land({ rotation: 30, snapshot: "three.png", mark: "3" }, turned)).toEqual({ ...chair, ...turned });
+    expect(land({ unlit: true, snapshot: "three.png", mark: "3" }, turned)).toEqual({ ...chair, ...turned });
+    expect(objectsToDraw([chair], [{ ...chair, unlit: true }])).toMatchObject([{ how: "changed" }]);
     expect(land({ light: LAMP, snapshot: "three.png", mark: "3" }, { name: "Seat" })).toEqual({
       ...chair,
       name: "Seat",
@@ -129,6 +131,7 @@ describe("an object in a merged change", () => {
     expect(holds({ snapshot: "two.png", mark: "2" })).toBe(true);
     expect(holds({ snapshot: "two.png", mark: "2", x: 4 })).toBe(false);
     expect(holds({ view: { turn: 9, tilt: 0, lens: 50 } })).toBe(false);
+    expect(holds({ unlit: true })).toBe(false);
     const inside = (snapshot: string) => [group("g", "Set", [{ ...chair, snapshot }], { locked: true })];
     expect(brokenLocks(inside("one.png"), inside("two.png"))).toEqual([]);
   });

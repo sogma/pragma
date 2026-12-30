@@ -18,7 +18,7 @@ import { LIGHT_SETUPS } from "./lightSetups.ts";
 import { createNumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { followArrows, wrappedTurn } from "./objectBall.ts";
 import { type PickerMenus, wireChoicePicker } from "./picker.ts";
-import { createSliderRow } from "./sliderRow.ts";
+import { createSliderRow, type SliderRow } from "./sliderRow.ts";
 import { createSwitch } from "./toggleRow.ts";
 
 /** What is under a layer new in 3D, and one whose shadow is switched on for the
@@ -43,6 +43,7 @@ export const NEW_VIEW: ObjectView = { turn: VIEW_PRESETS[0].turn, tilt: VIEW_PRE
 export interface ObjectFieldChange {
   view?: ObjectView;
   light?: ObjectLight;
+  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
@@ -51,6 +52,7 @@ export interface ObjectFieldValues {
   /** The light the object uses, the canvas's while `global`. */
   light: ObjectLight;
   global: boolean;
+  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
@@ -62,6 +64,8 @@ export interface ObjectFieldsOptions {
   cancel(): void;
   /** Switches between the canvas's light and the object's own. */
   useGlobal(on: boolean): void;
+  /** Only layers given depth have a Shine setting. */
+  shine?: SliderRow;
 }
 
 export interface ObjectFields {
@@ -123,9 +127,10 @@ const shadowBox = <Key extends "amount" | "softness">(key: Key, letter: string):
 });
 
 export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
-  const { contextMenu, preview, change, cancel, useGlobal } = options;
+  const { contextMenu, preview, change, cancel, useGlobal, shine } = options;
   let values: ObjectFieldValues | undefined;
   let editable = false;
+  let lightEditable = false;
   const fields: ((now: ObjectFieldValues) => void)[] = [];
   // Every change is of the values shown last, which a preview leaves alone.
   const withView = (patch: Partial<ObjectView>): ObjectFieldChange =>
@@ -136,7 +141,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     groundShadow: { ...(values?.groundShadow ?? NEW_GROUND_SHADOW), ...patch },
   });
   const keep = (next: ObjectFieldChange | undefined) => {
-    if (next && editable) change(next);
+    if (next && (next.light ? lightEditable : editable)) change(next);
     else cancel();
   };
 
@@ -248,7 +253,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
       ball.setAttribute("aria-valuetext", `${Math.abs(next.right)}° ${side}, ${next.up}° up`);
     }
     function draw(at: Pick<ObjectLight, "right" | "up">): void {
-      if (!light) return;
+      if (!lightEditable || !light) return;
       show({ ...light, ...at });
       preview(withLight(at));
     }
@@ -260,7 +265,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
       }
     }
     ball.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || !editable) return;
+      if (event.button !== 0 || !lightEditable) return;
       const follow = ({ clientX, clientY }: PointerEvent) => {
         const { left, top, width, height } = ball.getBoundingClientRect();
         draw(lightAt((clientX - left) / width, (clientY - top) / height));
@@ -279,7 +284,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     followArrows(
       ball,
       (right, down) => {
-        if (!editable || !light) return;
+        if (!light) return;
         draw({
           right: held(light.right + right, LIGHT_LIMITS.right),
           up: held(light.up - down, LIGHT_LIMITS.up),
@@ -289,14 +294,15 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     );
     fields.push((now) => {
       show(now.light);
-      ball.tabIndex = editable ? 0 : -1;
-      ball.setAttribute("aria-disabled", String(!editable));
+      ball.tabIndex = lightEditable ? 0 : -1;
+      ball.setAttribute("aria-disabled", String(!lightEditable));
     });
     return ball;
   }
 
   function lightSection(): HTMLElement {
-    const { element, body } = createSettingsSection("Light", []);
+    const eye = createSectionEye("Light", () => keep({ unlit: values?.unlit ? undefined : true }));
+    const { element, body } = createSettingsSection("Light", [eye.element]);
     const global = createSwitch("Global light", true, useGlobal);
     const shared = el("div", "canvas-light-global");
     shared.dataset.tooltip = "One light shared by everything 3D on this canvas";
@@ -336,16 +342,19 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
       sliders.append(sliderLine(slider.element, swatch.element));
       fields.push(({ light }) => {
         slider.show(light[key]);
-        slider.setDisabled(!editable);
-        swatch.show(light[own], editable);
+        slider.setDisabled(!lightEditable);
+        swatch.show(light[own], lightEditable);
       });
     }
     const row = el("div", "canvas-light-row");
     row.append(lightBall(), sliders);
     body.append(shared, setup, row);
+    if (shine) body.append(shine.element);
     fields.push((now) => {
+      eye.show(!now.unlit, editable);
       global.setAttribute("aria-checked", String(now.global));
-      global.disabled = setup.disabled = !editable;
+      global.disabled = setup.disabled = !lightEditable;
+      shine?.setDisabled(!lightEditable);
       picker.show(now.light.setup);
     });
     return element;
@@ -376,6 +385,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     show(next, canEdit) {
       values = next;
       editable = canEdit;
+      lightEditable = canEdit && !next.unlit;
       for (const field of fields) field(next);
     },
   };

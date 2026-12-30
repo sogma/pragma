@@ -257,6 +257,7 @@ describe("what changed in a layer, in words", () => {
       object("a", { x: 30, snapshot: "poster.canvas/b.png", mark: "b" }),
       ["Position: 0, 0 → 30, 0"],
     ],
+    ["an object's light switched off", object("a"), object("a", { unlit: true }), ["Light: Global light → Off"]],
     [
       "how an object is seen and lit",
       object("a"),
@@ -282,6 +283,12 @@ describe("what changed in a layer, in words", () => {
       text("a", { extrusion: EXTRUSION }),
       text("a", { extrusion: { ...EXTRUSION, hidden: true } }),
       ["3D: On → Off"],
+    ],
+    [
+      "3D light switched off",
+      text("a", { extrusion: EXTRUSION }),
+      text("a", { extrusion: { ...EXTRUSION, unlit: true } }),
+      ["3D light: Global light → Off"],
     ],
     [
       "each setting of 3D, its picture unsaid",

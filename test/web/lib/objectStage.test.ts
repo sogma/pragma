@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import * as THREE from "three";
+import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_LIGHT } from "../../../src/protocol/canvasObject.ts";
 import { createObjectStage, type SolidLook } from "../../../web/lib/objectStage.ts";
 import { createSolid } from "../../../web/lib/solidBody.ts";
 import { EXTRUSION } from "../../support/extrusion.ts";
+import { glb } from "../../support/glb.ts";
 
 // Count the shadow maps Three would rebuild, independently of how fast
 // the browser draws them. The meshes, lights and cameras are real.
@@ -22,8 +24,10 @@ vi.mock("three", async (original) => ({
     clearDepth() {}
     dispose() {}
     forceContextLoss() {}
-    render(scene: THREE.Scene) {
-      const { shadow } = scene.getObjectByProperty("isDirectionalLight", true) as THREE.DirectionalLight;
+    render(scene: THREE.Scene, camera: THREE.Camera) {
+      const light = scene.getObjectByProperty("isDirectionalLight", true) as THREE.DirectionalLight;
+      if (!light.layers.test(camera.layers)) return;
+      const { shadow } = light;
       if (shadow.autoUpdate || shadow.needsUpdate) built.push(shadow);
       shadow.needsUpdate = false;
     }
@@ -32,6 +36,7 @@ vi.mock("three", async (original) => ({
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   built.length = 0;
 });
 
@@ -56,6 +61,68 @@ function setup() {
   });
   return { flat, shape };
 }
+
+it("shows a shared model's base colors and alpha, then restores its own materials for a lit layer", async () => {
+  setup();
+  vi.stubGlobal("ImageBitmap", class {});
+  const map = new THREE.Texture(document.createElement("canvas"));
+  const normalMap = new THREE.Texture(document.createElement("canvas"));
+  const masked = new THREE.MeshPhysicalMaterial({
+    color: "#406080",
+    map,
+    normalMap,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    alphaTest: 0.3,
+    metalness: 1,
+  });
+  const glass = new THREE.MeshStandardMaterial({
+    color: "#996644",
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+  });
+  const original = [masked, glass];
+  const box = new THREE.Mesh(new THREE.BoxGeometry(), original);
+  const shared = new THREE.Mesh(new THREE.BoxGeometry(), masked);
+  const scene = new THREE.Group().add(box, shared);
+  vi.spyOn(GLTFLoader.prototype, "parseAsync").mockResolvedValue({ scene } as GLTF);
+  const stage = createObjectStage({ tileSide: 32 });
+  const model = await stage.load(glb().buffer, "boxes.glb");
+  const look = { view: EXTRUSION.view, groundShadow: EXTRUSION.groundShadow, light: DEFAULT_LIGHT };
+  const unlit = { ...look, unlit: true };
+  stage.draw(document.createElement("canvas"), model, unlit, 64);
+  expect(built).toHaveLength(1);
+  const [first, second] = box.material;
+  expect(first).toBe(shared.material);
+  expect(first).toBeInstanceOf(THREE.MeshBasicMaterial);
+  expect(first).toMatchObject({
+    color: masked.color,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    alphaTest: 0.3,
+    toneMapped: false,
+  });
+  expect(first.map).toBe(map);
+  expect(second).toBeInstanceOf(THREE.MeshBasicMaterial);
+  expect(second).toMatchObject({ color: glass.color, transparent: true, opacity: 0.4, depthWrite: false });
+
+  const region = { box: { width: 64, height: 64 }, x: 0, y: 0, width: 32, height: 32, across: 64, down: 64 };
+  stage.detail({ model, look }, region);
+  expect(built).toHaveLength(2);
+  expect(box.material).toBe(original);
+  expect(shared.material).toBe(masked);
+  expect(masked.normalMap).toBe(normalMap);
+  await stage.picture(model, unlit, 64);
+  expect(box.material[0]).toBe(first);
+  expect(box.material[1]).toBe(second);
+  expect(built).toHaveLength(2);
+
+  const disposed = [map, normalMap, masked, glass, first, second].map((each) => vi.spyOn(each, "dispose"));
+  model.dispose();
+  for (const dispose of disposed) expect(dispose).toHaveBeenCalledOnce();
+  stage.dispose();
+});
 
 it("holds the front still and keeps both faces in view at the widest lens", () => {
   const { flat, shape } = setup();
@@ -125,6 +192,8 @@ it("shares each shadow across the probe, tiles and zooms until its shape, pose o
   expect(draw({ groundShadow: { amount: 80, softness: 40 } })).toEqual([]);
   expect(draw({ groundShadow: { amount: 80, softness: 0 } })).toEqual(["ground"]);
   expect(draw({ depth: 30 })).toEqual(both);
+  expect(draw({ unlit: true, depth: 40 })).toEqual(["ground"]);
+  expect(draw({ unlit: undefined })).toEqual(["object"]);
   expect(draw({ edge: "flat" })).toEqual(both);
   expect(draw({ flat: { width: 120, height: 80 } })).toEqual(both);
   expect(draw({ view: { ...look.view, turn: 30 } })).toEqual(both);

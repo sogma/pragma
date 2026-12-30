@@ -72,7 +72,7 @@ describe("a Load Canvas replacement drawn in 3D", () => {
     ).toBe(true);
     const text = open.mock.calls[0][0];
     expect(await text.read()).toMatchObject({ flat, shape: { width: 120, height: 80, loops: [expect.any(Array)] } });
-    expect(open).toHaveBeenCalledWith(text, look.light);
+    expect(open).toHaveBeenCalledWith(text, look);
     expect(draw).toHaveBeenCalledWith(text, look);
     expect(cut).toHaveBeenCalledWith("Photo", expect.objectContaining({ from: "data:image/png;base64,AAAA" }), flat, 2);
     expect(free).toHaveBeenCalledTimes(2);

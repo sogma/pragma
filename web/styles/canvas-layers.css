@@ -265,6 +265,7 @@
   height: 15px;
   background-color: currentColor;
   mask: var(--icon-eye) center / contain no-repeat;
+  forced-color-adjust: preserve-parent-color;
 }
 
 /* A row shows its lock only while the layer is locked, drawn as strong as

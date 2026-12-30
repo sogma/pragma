@@ -5,7 +5,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { CanvasLayerModel } from "../../src/protocol/api.ts";
 import type { SnapshotBox } from "../../src/protocol/canvasExtrusion.ts";
-import { MAX_MODEL_BYTES, type ObjectLight } from "../../src/protocol/canvasObject.ts";
+import { MAX_MODEL_BYTES } from "../../src/protocol/canvasObject.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { rawFileUrl } from "../core/apiClient.ts";
 import { UnreadableModel } from "../lib/modelFile.ts";
@@ -52,14 +52,14 @@ export interface ObjectDrawings {
   /** Opens the model's file, once for each version of it. Rejects with an
    * `UnreadableModel` whose message names the file, a `ModelClosed` or a
    * `No3D`. */
-  open(model: CanvasLayerModel, light: ObjectLight): Promise<void>;
+  open(model: CanvasLayerModel, look: ObjectLook): Promise<void>;
   /** Draws the model in this frame, or says it isn't open. */
   draw(target: HTMLCanvasElement, model: CanvasLayerModel, look: ObjectLook, side: number): boolean;
   /** A picture of the open model, ready to show. */
   picture(model: CanvasLayerModel, look: ObjectLook, side: number): Promise<DrawnPicture>;
   /** Reads the source and makes it solid. Rejects with an `UnreadableModel`
    * whose message names the layer, or a `No3D`. */
-  openSolid(source: SolidSource, light: ObjectLight): Promise<void>;
+  openSolid(source: SolidSource, look: FormedLook): Promise<void>;
   /** Draws the solid in this frame, with this many pixels to one of the
    * canvas's, and answers the box it takes. `exact` is false for one that only
    * stands in for it. Undefined while neither is open. */
@@ -225,18 +225,18 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
   }
 
   return {
-    async open(model, light) {
+    async open(model, { light, unlit }) {
       const { digest } = model;
       const name = basenameOf(model.path);
       if (model.bytes > MAX_MODEL_BYTES) throw new UnreadableModel(`“${name}” is larger than 64 MB.`);
       if (digest === undefined) throw new UnreadableModel(`“${name}” couldn't be read.`);
       const at = await stageNow();
       const geometry = used(digest) ? undefined : openOnce(digest, () => read(at, model, digest));
-      await Promise.all([geometry, at.prepareLight(light)]);
+      await Promise.all([geometry, unlit ? undefined : at.prepareLight(light)]);
     },
     draw(target, model, look, side) {
       const open = used(model.digest);
-      if (!open || !ready?.lightReady(look.light)) return false;
+      if (!open || !ready || (!look.unlit && !ready.lightReady(look.light))) return false;
       ready.draw(target, open, look, side);
       return !ready.lost();
     },
@@ -249,16 +249,16 @@ export function createObjectDrawings(deps: ObjectDrawingsDeps): ObjectDrawings {
       });
       return shown(blob, { width: side, height: side });
     },
-    async openSolid(source, light) {
+    async openSolid(source, { light, unlit }) {
       const at = await stageNow();
       const geometry = solids.has(source.key)
         ? undefined
         : openOnce(`solid ${source.key}`, () => readSolid(at, source));
-      await Promise.all([geometry, at.prepareLight(light)]);
+      await Promise.all([geometry, unlit ? undefined : at.prepareLight(light)]);
     },
     drawSolid(target, source, look, scale) {
       const held = usedSolid(source);
-      if (!held || !ready?.lightReady(look.light)) return undefined;
+      if (!held || !ready || (!look.unlit && !ready.lightReady(look.light))) return undefined;
       const box = ready.drawSolid(target, held.solid, { ...look, flat: flatNow(source, held) }, scale);
       return ready.lost() ? undefined : { box, exact: held.source.key === source.key };
     },

@@ -184,7 +184,7 @@ const extrusionWords = (of: LayerExtrusion): Record<string, string> => ({
   "bevel color": color(of.bevelColor),
   shine: `${of.shine}%`,
   view: viewWords(of.view),
-  light: ownLightWords(of.light),
+  light: of.unlit ? "Off" : ownLightWords(of.light),
   "ground shadow": shadowWords(of.groundShadow),
 });
 
@@ -401,7 +401,9 @@ const OWN: readonly Field[] = [
   field("Image", ["src"], ({ src }) => basenameOf(String(src))),
   field("3D file", ["model"], ({ model }) => basenameOf(String(model))),
   field("View", ["view"], ({ view }) => viewWords(view as ObjectView)),
-  field("Light", ["light"], ({ light }) => ownLightWords(light as OwnLight | undefined)),
+  field("Light", ["light", "unlit"], ({ light, unlit }) =>
+    unlit ? "Off" : ownLightWords(light as OwnLight | undefined),
+  ),
   field("Ground shadow", ["groundShadow"], ({ groundShadow }) => shadowWords(groundShadow as GroundShadow | undefined)),
   {
     label: "Font",

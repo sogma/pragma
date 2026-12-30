@@ -36,7 +36,7 @@ import {
 } from "../protocol/canvasCompile.ts";
 import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
 import { type CanvasExportSettings, canvasExportProblem } from "../protocol/canvasExports.ts";
-import { pictureSrc } from "../protocol/canvasExtrusion.ts";
+import { extrusionOf, pictureSrc } from "../protocol/canvasExtrusion.ts";
 import {
   type CanvasLayer,
   type CanvasPictureLayer,
@@ -234,6 +234,8 @@ export async function findCanvasInText(
   if (canvas.undrawn.length) digest.update("\0undrawn").update(JSON.stringify(canvas.undrawn));
   const all = everyLayer(canvas.layers);
   if (all.some((layer) => layer.kind === "shape" && layer.extrusion)) digest.update("\0shape-extrusion");
+  if (all.some((layer) => (layer.kind === "object" ? layer.unlit : extrusionOf(layer)?.unlit)))
+    digest.update("\0unlit");
   if (
     all.some((layer) =>
       layer.kind === "adjustment"

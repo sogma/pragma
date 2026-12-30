@@ -13,15 +13,14 @@ import { gradientText } from "./canvasGradient.ts";
 import {
   colorWords,
   type GroundShadow,
-  groundShadowValue,
   lightInUse,
-  lightValue,
   markOf,
   type ObjectLight,
   type ObjectView,
   type OwnLight,
   readColors,
   shownGroundShadow,
+  snapshotLighting,
   switchedOff,
   viewValue,
   wordsOf,
@@ -67,6 +66,8 @@ export interface LayerExtrusion {
   bevel: number;
   edge: ExtrusionEdge;
   shine: number;
+  /** Keep the original colors. A ground shadow still follows the light. */
+  unlit?: boolean;
   /** The `#rrggbb` its sides have. Absent, they match the front. */
   depthColor?: string;
   /** The `#rrggbb` its bevel has, front and back. Absent, it shows the front's
@@ -91,12 +92,13 @@ export type ExtrudedLayer = SolidLayer & { extrusion: LayerExtrusion };
 
 /** Both the editor and a run use the light falling on the rotated layer. */
 export function extrusionLook(layer: ExtrudedLayer, global?: ObjectLight) {
-  const { depth, bevel, edge, shine, depthColor, bevelColor, view } = layer.extrusion;
+  const { depth, bevel, edge, shine, unlit, depthColor, bevelColor, view } = layer.extrusion;
   return {
     depth,
     bevel,
     edge,
     shine,
+    unlit,
     depthColor,
     bevelColor,
     view,
@@ -113,16 +115,19 @@ export type SnapshotLayer = CanvasObjectLayer | ExtrudedLayer;
 const WHOLE = /^\d+$/;
 const INTEGER = /^-?\d+$/;
 
-type Written = Pick<LayerExtrusion, "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor" | "hidden">;
+type Written = Pick<
+  LayerExtrusion,
+  "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor" | "unlit" | "hidden"
+>;
 
-/** `depth bevel edge shine`, then the sides' color and the bevel's, `none` for
- * one without, then `hidden` for one switched off. A value out of range is
- * refused. */
+/** The colors come before `unlit`, and `hidden` always switches off the
+ * whole effect, even when its light is off too. */
 export function parseExtrusion(text: string): Written | undefined {
   const { words, off } = switchedOff(wordsOf(text));
   const [depth, bevel, edge, shine, ...colors] = words;
   if (!(EXTRUSION_EDGES as readonly string[]).includes(edge)) return undefined;
-  const own = readColors(colors);
+  const unlit = colors.at(-1) === "unlit";
+  const own = readColors(unlit ? colors.slice(0, -1) : colors);
   if (!own) return undefined;
   const [depthColor, bevelColor] = own;
   const numbers = { depth: Number(depth), bevel: Number(bevel), shine: Number(shine) };
@@ -135,12 +140,14 @@ export function parseExtrusion(text: string): Written | undefined {
     edge: edge as ExtrusionEdge,
     ...(depthColor && { depthColor }),
     ...(bevelColor && { bevelColor }),
+    ...(unlit && { unlit }),
     ...off,
   };
 }
 
-export function extrusionValue({ depth, bevel, edge, shine, depthColor, bevelColor, hidden }: Written): string {
-  return [depth, bevel, edge, shine, ...colorWords(depthColor, bevelColor), ...(hidden ? ["hidden"] : [])].join(" ");
+export function extrusionValue({ depth, bevel, edge, shine, depthColor, bevelColor, unlit, hidden }: Written): string {
+  const form = [depth, bevel, edge, shine, ...colorWords(depthColor, bevelColor)].join(" ");
+  return `${form}${unlit ? " unlit" : ""}${hidden ? " hidden" : ""}`;
 }
 
 /** `left top width height`. */
@@ -265,7 +272,7 @@ export function extrusionMark(
   contents: string,
 ): string {
   const { extrusion } = layer;
-  const shadow = shownGroundShadow(extrusion);
+  const { light, shadow, rotation } = snapshotLighting(extrusion, global, layer.rotation);
   const { width = 0, height = 0 } = flat ?? {};
   const heavy = layer.kind === "text" ? weightValue(layer) : undefined;
   const drawn =
@@ -290,10 +297,10 @@ export function extrusionMark(
     contents,
     ...drawn,
     "depth-behind",
-    extrusionValue({ ...extrusion, hidden: undefined }),
+    extrusionValue({ ...extrusion, shine: extrusion.unlit ? 0 : extrusion.shine, hidden: undefined }),
     viewValue(extrusion.view),
-    lightValue(lightInUse(extrusion, global)),
-    shadow ? groundShadowValue(shadow) : "none",
-    layer.rotation ?? 0,
+    light,
+    shadow,
+    rotation,
   ]);
 }

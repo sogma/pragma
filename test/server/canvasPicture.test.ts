@@ -134,6 +134,15 @@ describe("a canvas's picture version", () => {
     await expectDistinctVersion(shape);
   });
 
+  it("distinguishes an unlit layer from a picture that left it out", async () => {
+    const image = layer("image.png", { extrusion: { ...EXTRUSION, unlit: true } });
+    const file = await canvasAt("poster.canvas.html", [image]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    const missing = createHash("sha256").update(readFileSync(file)).update("\0floats:1").update("\0-");
+    expect(found?.canvas.undrawn).toEqual([]);
+    expect(found?.version).not.toBe(missing.digest("hex").slice(0, 32));
+  });
+
   it("isn't the one of a picture whose steps were rounded", async () => {
     // A missing image is written as `\0-`, without which the two would differ
     // whatever else the version holds.
@@ -559,6 +568,7 @@ describe("a canvas's 3D objects", () => {
     const under = layer("under.png");
     const looks: Partial<CanvasObjectLayer>[] = [
       ...BLEND_MODES.map((blend) => ({ blend })),
+      { unlit: true },
       { mask: { src: "mask.png", x: 1, y: 0, width: 6, height: 6 } },
       { rotation: 30, adjustments: [{ filter: "sepia", amount: 60 }] },
       { width: 4, height: 4, shadow: { angle: 90, distance: 1, blur: 1, color: "#000000", opacity: 1 } },

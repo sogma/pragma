@@ -359,6 +359,8 @@ export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjus
   view: ObjectView;
   /** Used in place of the canvas's light, unless switched off. */
   light?: OwnLight;
+  /** Show the model's base colors and textures while keeping its light settings. */
+  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
@@ -715,6 +717,7 @@ const OBJECT_ATTRIBUTES = new Set([
   "data-rotation",
   "data-view",
   "data-light",
+  "data-shading",
   "data-ground-shadow",
   "data-snapshot",
   "data-snapshot-mark",
@@ -1582,6 +1585,8 @@ function readObject(
   if (!INTEGER.test(y)) return cant("data-y");
   const drawn = readDrawnIn3D(tag);
   if (typeof drawn === "string") return cant(drawn);
+  const shading = written("data-shading") ?? "lit";
+  if (shading !== "lit" && shading !== "unlit") return cant("data-shading");
   const effects = readEffects(tag, label);
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
@@ -1597,6 +1602,7 @@ function readObject(
     height: Number(height),
     ...(read.rotation ? { rotation: read.rotation } : {}),
     ...drawn,
+    ...(shading === "unlit" && { unlit: true }),
     ...adjustments,
     ...effects,
   };
@@ -3673,6 +3679,7 @@ function patchLayer(
   const drawn = pictureDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
     ["data-type", undefined, made],
+    ["data-shading", undefined, made],
     ...extrusionAttributes(layer, was).map(([name, written, changed]): [string, string | undefined, boolean] => [
       name,
       written,
@@ -3887,6 +3894,7 @@ function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [s
     ["data-width", String(layer.width), layer.width !== was?.width],
     ["data-height", String(layer.height), layer.height !== was?.height],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
+    ["data-shading", layer.unlit ? "unlit" : undefined, !!layer.unlit !== !!was?.unlit],
     ...snapshotAttributes(layer, was),
   ];
 }
@@ -4095,7 +4103,17 @@ export function imageDrawing(layer: CanvasImageLayer, canvas: Size, native?: Siz
  * image's file where the layer's own won't do. */
 export function asImage(layer: CanvasPictureLayer, canvas: Size, native?: Size): CanvasImageLayer {
   if (layer.kind === "object") {
-    const { kind: _k, model: _m, mark: _r, view: _v, light: _l, groundShadow: _g, snapshot, ...shared } = layer;
+    const {
+      kind: _k,
+      model: _m,
+      mark: _r,
+      view: _v,
+      light: _l,
+      unlit: _u,
+      groundShadow: _g,
+      snapshot,
+      ...shared
+    } = layer;
     return { ...shared, src: snapshot };
   }
   if (layer.kind === "text") {

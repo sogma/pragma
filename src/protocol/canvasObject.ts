@@ -161,6 +161,7 @@ export function isSnapshotMark(text: string): boolean {
 export interface ObjectSettings {
   view: ObjectView;
   light?: OwnLight;
+  unlit?: boolean;
   groundShadow?: GroundShadow;
   /** The side of its square box. */
   width: number;
@@ -185,16 +186,26 @@ export function markOf(drawnFrom: readonly (string | number)[]): string {
   return bytesToHex(sha256(new TextEncoder().encode(drawnFrom.join("\n")))).slice(0, 16);
 }
 
+/** Only a visible ground shadow needs the light direction and layer rotation
+ * when shading is off. A shared light's color or strength can't change it. */
+export function snapshotLighting(
+  settings: Pick<ObjectSettings, "view" | "light" | "unlit" | "groundShadow">,
+  global: ObjectLight | undefined,
+  rotation = 0,
+) {
+  const { unlit, view } = settings;
+  const light = lightInUse(settings, global);
+  const shadow = unlit && view.tilt <= 0 ? undefined : shownGroundShadow(settings);
+  return {
+    light: !unlit ? lightValue(light) : shadow ? `${light.right} ${light.up}` : "none",
+    shadow: shadow ? groundShadowValue(shadow) : "none",
+    rotation: unlit && !shadow ? 0 : rotation,
+  };
+}
+
 /** What a snapshot of the object was drawn from, `model` a digest of the
  * model's contents. */
 export function snapshotMark(settings: ObjectSettings, global: ObjectLight | undefined, model: string): string {
-  const shadow = shownGroundShadow(settings);
-  return markOf([
-    model,
-    viewValue(settings.view),
-    lightValue(lightInUse(settings, global)),
-    shadow ? groundShadowValue(shadow) : "none",
-    settings.width,
-    settings.rotation ?? 0,
-  ]);
+  const { light, shadow, rotation } = snapshotLighting(settings, global, settings.rotation);
+  return markOf([model, viewValue(settings.view), light, shadow, settings.width, rotation]);
 }

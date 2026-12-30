@@ -15,6 +15,7 @@ import { createSolid, createSolidBody, type Solid, type SolidForm, type SolidSha
 export interface ObjectLook {
   view: ObjectView;
   light: ObjectLight;
+  unlit?: boolean;
   groundShadow?: GroundShadow;
   /** The layer's turn on the canvas, which its light doesn't follow. */
   rotation?: number;
@@ -106,9 +107,60 @@ const STRIPS = 2048;
 
 interface Placed extends ObjectModel {
   /** Holds the model, its middle at the origin and its reach 1. */
-  holder: THREE.Group;
+  holder(unlit?: boolean): THREE.Group;
   /** The height of its lowest point as it leans `roll` radians. */
   floor(roll: number): number;
+}
+
+type Primitive = THREE.Mesh | THREE.Line | THREE.Points;
+const isPrimitive = (each: THREE.Object3D): each is Primitive =>
+  each instanceof THREE.Mesh || each instanceof THREE.Line || each instanceof THREE.Points;
+
+// Layers can share a model and meshes can share a material. Keep both
+// appearances on first use, borrowing textures from the originals.
+function modelMaterials(model: THREE.Object3D) {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  const parts: { mesh: Primitive; lit: Primitive["material"]; unlit: Primitive["material"] }[] = [];
+  let showingPlain = false;
+
+  function plain(source: THREE.Material) {
+    const known = copies.get(source);
+    if (known) return known;
+    // The loader gives lines, points and unlit meshes basic materials.
+    // For a lit mesh keep its base color and all the common alpha and
+    // drawing settings, leaving out maps that describe its lighting.
+    let material: THREE.Material;
+    if (source instanceof THREE.MeshStandardMaterial) {
+      material = new THREE.MeshBasicMaterial({ color: source.color, map: source.map, alphaMap: source.alphaMap });
+      THREE.Material.prototype.copy.call(material, source);
+    } else material = source.clone();
+    material.toneMapped = false;
+    copies.set(source, material);
+    return material;
+  }
+
+  function show(unlit = false) {
+    if (showingPlain === unlit) return;
+    if (!parts.length) {
+      model.traverse((mesh) => {
+        if (!isPrimitive(mesh)) return;
+        const lit = mesh.material;
+        parts.push({ mesh, lit, unlit: Array.isArray(lit) ? lit.map(plain) : plain(lit) });
+      });
+    }
+    for (const part of parts) part.mesh.material = unlit ? part.unlit : part.lit;
+    showingPlain = unlit;
+  }
+
+  return {
+    show,
+    dispose() {
+      // Only the original materials hold every texture that needs freeing.
+      show(false);
+      for (const material of copies.values()) material.dispose();
+      disposeOf(model);
+    },
+  };
 }
 
 // The lowest and the highest point in each upright strip of a model seen from
@@ -166,21 +218,25 @@ function place(model: THREE.Object3D): Placed | undefined {
   holder.scale.setScalar(1 / reach);
   holder.add(model);
   const points = outline.points(middle, 1 / reach);
+  const materials = modelMaterials(model);
   return {
-    holder,
+    holder(unlit) {
+      materials.show(unlit);
+      return holder;
+    },
     floor(roll) {
       const [cos, sin] = [Math.cos(roll), Math.sin(roll)];
       return points.reduce((low, { x, y }) => Math.min(low, y * cos - x * sin), Number.POSITIVE_INFINITY);
     },
-    dispose: () => disposeOf(model),
+    dispose: materials.dispose,
   };
 }
 
 function texturesOf(model: THREE.Object3D): Set<THREE.Texture> {
   const textures = new Set<THREE.Texture>();
   model.traverse((each) => {
-    if (!(each instanceof THREE.Mesh)) return;
-    for (const material of [each.material].flat() as THREE.Material[])
+    if (!isPrimitive(each)) return;
+    for (const material of [each.material].flat())
       for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
   });
   return textures;
@@ -191,11 +247,13 @@ function disposeOf(model: THREE.Object3D): void {
     texture.dispose();
     if (texture.image instanceof ImageBitmap) texture.image.close();
   }
+  const materials = new Set<THREE.Material>();
   model.traverse((each) => {
-    if (!(each instanceof THREE.Mesh)) return;
+    if (!isPrimitive(each)) return;
     each.geometry.dispose();
-    for (const material of [each.material].flat() as THREE.Material[]) material.dispose();
+    for (const material of [each.material].flat()) materials.add(material);
   });
+  for (const material of materials) material.dispose();
 }
 
 /** Where the camera stands before something with a reach of 1. */
@@ -248,7 +306,6 @@ export function createObjectStage({
   key.shadow.blurSamples = 16;
   key.shadow.normalBias = 0.02;
   Object.assign(key.shadow.camera, { left: -2.2, right: 2.2, top: 2.2, bottom: -2.2, near: 0.1, far: 12 });
-  key.layers.enableAll();
   key.shadow.camera.layers.enableAll();
   scene.add(key, key.target);
   // Variance shadows include the ground itself while it is visible. Even at
@@ -283,8 +340,12 @@ export function createObjectStage({
 
   // The light is set as seen on the canvas, so it holds still while the
   // object, its camera or its layer turns.
-  function light({ light, view, rotation = 0 }: ObjectLook): void {
-    scene.environment = lights.environmentOf(light);
+  function light({ light, view, rotation = 0, unlit }: ObjectLook): void {
+    // An unlit object still casts a ground shadow. Skip only the shadow map
+    // for light falling on the object itself.
+    key.layers.set(GROUND);
+    if (!unlit) key.layers.enable(OBJECTS);
+    scene.environment = unlit ? null : lights.environmentOf(light);
     scene.environmentIntensity = light.fill / 100;
     key.color.set(light.keyColor ?? LIGHT_SETUPS[light.setup].key);
     key.intensity = (light.key / 100) * KEY_POWER;
@@ -397,7 +458,15 @@ export function createObjectStage({
     return made;
   }
 
-  const sightOf = ({ view }: ObjectLook): Sight => ({ view, half: 12 / view.lens, distance: distanceOf(view) });
+  function standModel(model: ObjectModel, { view, unlit }: ObjectLook) {
+    const placed = model as Placed;
+    return {
+      holder: placed.holder(unlit),
+      floor: placed.floor(rollOf(view)),
+      sight: { view, half: 12 / view.lens, distance: distanceOf(view) },
+    };
+  }
+
   const boxed = (side: number): Part => ({ side, x: 0, y: 0, width: side, height: side, across: side, down: side });
 
   const body = createSolidBody();
@@ -509,16 +578,16 @@ export function createObjectStage({
     },
     draw(target, model, wanted, side) {
       side = Math.min(side, LIVE_SIDE);
-      const { holder, floor } = model as Placed;
-      ready(holder, wanted, sightOf(wanted), side);
-      drawPart(floor(rollOf(wanted.view)), wanted, boxed(side));
+      const { holder, floor, sight } = standModel(model, wanted);
+      ready(holder, wanted, sight, side);
+      drawPart(floor, wanted, boxed(side));
       show(target, side, side);
       holder.removeFromParent();
     },
     async picture(model, wanted, side) {
-      const { holder, floor } = model as Placed;
-      ready(holder, wanted, sightOf(wanted), Math.min(side, tile));
-      const drawn = pictured((part) => drawPart(floor(rollOf(wanted.view)), wanted, part), boxed(side));
+      const { holder, floor, sight } = standModel(model, wanted);
+      ready(holder, wanted, sight, Math.min(side, tile));
+      const drawn = pictured((part) => drawPart(floor, wanted, part), boxed(side));
       holder.removeFromParent();
       return pngOf(drawn);
     },
@@ -550,15 +619,9 @@ export function createObjectStage({
     },
     detail(subject, { box, ...region }) {
       const wanted = subject.look;
-      const model = (placed: Placed) => ({
-        holder: placed.holder,
-        half: box.width / 2,
-        floor: placed.floor(rollOf(wanted.view)),
-        sight: sightOf(wanted),
-      });
       const { holder, half, floor, sight } =
         "model" in subject
-          ? model(subject.model as Placed)
+          ? { half: box.width / 2, ...standModel(subject.model, wanted) }
           : { holder: body.holder, ...stand(subject.solid as Solid, subject.look) };
       // The saved box is centered on the camera. Its size, unlike the room
       // for a turn, already accounts for what the ground shadow reaches.

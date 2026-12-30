@@ -99,7 +99,7 @@ describe("an object layer", () => {
     });
     const html = flatTags(canvas.html);
     expect(html.match(/data-light="[^"]*"/g)).toEqual(['data-light="studio -40 45 100 100"']);
-    for (const name of ["data-view", "data-ground-shadow", "data-snapshot-mark", "data-rotation"])
+    for (const name of ["data-view", "data-shading", "data-ground-shadow", "data-snapshot-mark", "data-rotation"])
       expect(html).not.toContain(name);
     expect(objectOf(canvas)).toMatchObject({ view: DEFAULT_VIEW, light: DEFAULT_LIGHT });
     // A save made for another reason keeps it.
@@ -113,6 +113,23 @@ describe("an object layer", () => {
     expect(canvas.html).toContain('data-light="sunset -48 34 130 140 hidden"');
     expect(canvas.html).toContain('data-ground-shadow="45 40 hidden"');
     expect(objectOf(canvas)).toMatchObject(off);
+  });
+
+  it("keeps shading independent of the saved light and ground shadow", () => {
+    const groundShadow = { amount: 45, softness: 40 };
+    for (const light of [undefined, SUNSET, { ...SUNSET, hidden: true }]) {
+      const canvas = made([{ ...CHAIR, light, unlit: true, groundShadow }], { light: SUNSET });
+      expect(canvas.html).toContain('data-shading="unlit"');
+      expect(canvas.problems).toEqual([]);
+      const layer = objectOf(canvas);
+      expect(layer.unlit).toBe(true);
+      expect(layer.light).toEqual(light);
+      expect(layer.groundShadow).toEqual(groundShadow);
+      expect(writeCanvas(canvas, { ...SIZE, layers: [layer] }, PATH)).toBe(canvas.html);
+      const lit = writeCanvas(canvas, { ...SIZE, layers: [{ ...layer, unlit: undefined }] }, PATH);
+      expect(lit).not.toContain("data-shading");
+      expect(objectOf(read(lit))).toEqual({ ...layer, unlit: undefined });
+    }
   });
 
   it("writes the canvas's light only while an object is there to light", () => {
@@ -141,7 +158,7 @@ describe("an object layer", () => {
   it("changes nothing but what an edit changed", () => {
     // Defaults a host wrote out, odd spacing and an attribute that isn't data.
     const html = page(
-      `title="hi" ${NEEDED} data-view="  0   0 50 " data-ground-shadow="0  10"`,
+      `title="hi" ${NEEDED} data-view="  0   0 50 " data-ground-shadow="0  10" data-shading="lit"`,
       'data-light="studio -40 45 100 100"',
     );
     const canvas = read(html);
@@ -153,6 +170,7 @@ describe("an object layer", () => {
       `title="hi" ${NEEDED}`,
       'data-view="  0   0 50 "',
       'data-ground-shadow="0  10"',
+      'data-shading="lit"',
       'data-light="studio -40 45 100 100"',
     ])
       expect(same.html).toContain(kept);
@@ -200,6 +218,7 @@ describe("an object layer", () => {
         "0 0 50 1 1",
       ],
       "data-light": ["", "dusk 0 0 100 100", "studio 91 0 100 100", "studio 0 0 201 100", "studio 0 0 100", ...COLORED],
+      "data-shading": ["", "hidden", "none", "unlit lit"],
       "data-ground-shadow": ["", "101 0", "50", "50 -1", "50 50 off"],
       "data-snapshot-mark": ["", "a b", "é", "a".repeat(65)],
     })) {
@@ -244,7 +263,7 @@ describe("an object layer", () => {
 describe("an object made into an image", () => {
   it("stays the same layer, showing the same picture", () => {
     const canvas = made(
-      [{ ...CHAIR, rotation: 30, opacity: 0.5, groundShadow: { amount: 9, softness: 9 }, light: SUNSET }],
+      [{ ...CHAIR, rotation: 30, opacity: 0.5, groundShadow: { amount: 9, softness: 9 }, light: SUNSET, unlit: true }],
       { light: SUNSET },
     );
     const before = objectOf(canvas);
@@ -259,6 +278,7 @@ describe("an object made into an image", () => {
       'data-type="object"',
       "data-view",
       "data-light",
+      "data-shading",
       "data-ground-shadow",
       "data-snapshot",
       CHAIR.model,
@@ -280,6 +300,7 @@ describe("what a picture was drawn from", () => {
       snapshotMark(settings, undefined, "model"),
       snapshotMark({ ...settings, view: { ...settings.view, lens: 51 } }, SUNSET, "model"),
       snapshotMark({ ...settings, light: DEFAULT_LIGHT }, SUNSET, "model"),
+      snapshotMark({ ...settings, unlit: true }, SUNSET, "model"),
       snapshotMark({ ...settings, groundShadow: undefined }, SUNSET, "model"),
       snapshotMark({ ...settings, width: 1001 }, SUNSET, "model"),
       snapshotMark({ ...settings, rotation: 1 }, SUNSET, "model"),
@@ -296,6 +317,18 @@ describe("what a picture was drawn from", () => {
     );
     expect(off).toBe(none);
     expect(snapshotMark({ ...settings, groundShadow: { amount: 0, softness: 7 } }, SUNSET, "model")).toBe(none);
+  });
+
+  it("only tracks an unlit model's lighting when it moves a visible shadow", () => {
+    const own = { ...settings, unlit: true };
+    const lit = snapshotMark(own, SUNSET, "model");
+    expect(snapshotMark(own, { ...SUNSET, key: 0, fillColor: "#112233" }, "model")).toBe(lit);
+    expect(snapshotMark(own, DEFAULT_LIGHT, "model")).not.toBe(lit);
+    expect(snapshotMark({ ...own, rotation: 10 }, SUNSET, "model")).not.toBe(lit);
+    for (const off of [{ groundShadow: undefined }, { view: DEFAULT_VIEW }]) {
+      const before = snapshotMark({ ...own, ...off }, SUNSET, "model");
+      expect(snapshotMark({ ...own, ...off, rotation: 10 }, DEFAULT_LIGHT, "model")).toBe(before);
+    }
   });
 
   it("follows the light in use", () => {

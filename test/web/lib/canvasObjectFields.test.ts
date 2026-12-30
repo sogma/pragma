@@ -142,9 +142,45 @@ describe("the fields", () => {
 
   it("asks for the canvas's light or the object's own", () => {
     const { find, useGlobal } = setup();
+    expect(find("Light enabled").getAttribute("aria-pressed")).toBe("true");
     expect(find("Global light").getAttribute("aria-checked")).toBe("true");
     find("Global light").click();
     expect(useGlobal).toHaveBeenCalledWith(false);
+  });
+
+  it("disables the light's controls alone when the layer is unlit", () => {
+    const { find, change, preview, fields } = setup({ ...VALUES, unlit: true });
+    const eye = find<HTMLButtonElement>("Light enabled");
+    expect(eye.getAttribute("aria-pressed")).toBe("false");
+    for (const name of [
+      "Global light",
+      "Light: Studio",
+      "Key light",
+      "Fill light",
+      "Key light color: none",
+      "Fill light color: none",
+    ]) {
+      expect(find<HTMLInputElement | HTMLButtonElement>(name).disabled).toBe(true);
+    }
+    const ball = find("Light direction");
+    expect(ball.tabIndex).toBe(-1);
+    expect(ball.getAttribute("aria-disabled")).toBe("true");
+    ball.dispatchEvent(new PointerEvent("pointerdown", { button: 0 }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    ball.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    ball.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight" }));
+    expect(preview).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    find("Ground shadow enabled").click();
+    expect(change).toHaveBeenCalledExactlyOnceWith({ groundShadow: { ...VALUES.groundShadow, hidden: true } });
+    eye.click();
+    expect(change).toHaveBeenLastCalledWith({ unlit: undefined });
+    fields.show(VALUES, true);
+    expect(eye.getAttribute("aria-pressed")).toBe("true");
+    expect(find<HTMLButtonElement>("Global light").disabled).toBe(false);
+    expect(ball.tabIndex).toBe(0);
+    eye.click();
+    expect(change).toHaveBeenLastCalledWith({ unlit: true });
   });
 
   it("switches the ground shadow off with its values kept, and on for one that has none", () => {

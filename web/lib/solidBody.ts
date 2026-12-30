@@ -28,6 +28,7 @@ export interface SolidForm {
   bevel: number;
   edge: ExtrusionEdge;
   shine: number;
+  unlit?: boolean;
   /** What a solid with no cover is colored. */
   color: string;
   /** Its sides' own color. Without one they match the front. */
@@ -140,8 +141,11 @@ export function createSolidBody(): SolidBody {
   const frontRim = { value: new THREE.Vector4() };
   const backRim = { value: new THREE.Vector4() };
 
-  function beveled(rim: { value: THREE.Vector4 }): THREE.MeshStandardMaterial {
-    const material = new THREE.MeshStandardMaterial();
+  function surface(unlit: boolean, rim?: typeof frontRim) {
+    // A basic material skips light but still takes the camera's tone curve
+    // unless opted out. Both materials need the same bevel color at the edge.
+    const material = unlit ? new THREE.MeshBasicMaterial({ toneMapped: false }) : new THREE.MeshStandardMaterial();
+    if (!rim) return material;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, { solidMap: map, solidBevel: bevel, solidRim: rim });
       shader.vertexShader = `attribute vec2 place;\nvarying vec2 onMap;\n${shader.vertexShader.replace(
@@ -175,11 +179,17 @@ export function createSolidBody(): SolidBody {
     return material;
   }
 
-  const materials = { front: beveled(frontRim), back: beveled(backRim), wall: new THREE.MeshStandardMaterial() };
+  const materials = (unlit: boolean) => ({
+    front: surface(unlit, frontRim),
+    back: surface(unlit, backRim),
+    wall: surface(unlit),
+  });
+  const lit = materials(false);
+  const unlit = materials(true);
   const meshes = {
-    front: new THREE.Mesh(undefined, materials.front),
-    back: new THREE.Mesh(undefined, materials.back),
-    wall: new THREE.Mesh(undefined, materials.wall),
+    front: new THREE.Mesh(undefined, lit.front),
+    back: new THREE.Mesh(undefined, lit.back),
+    wall: new THREE.Mesh(undefined, lit.wall),
   };
   const about = new THREE.Group();
   const holder = new THREE.Group();
@@ -221,18 +231,20 @@ export function createSolidBody(): SolidBody {
       meshes.wall.position.z = -half / pixels;
       meshes.wall.scale.z = (half - wide) / pixels;
 
-      for (const [part, material] of Object.entries(materials)) {
+      for (const part of ["front", "back", "wall"] as const) {
+        const material = (form.unlit ? unlit : lit)[part];
+        meshes[part].material = material;
         const own = part === "wall" ? form.depthColor : undefined;
         const next = own === undefined ? (cover ?? null) : null;
         if (!!material.map !== !!next) material.needsUpdate = true;
         material.map = next;
         material.color.set(own ?? (cover ? "#ffffff" : form.color));
-        material.roughness = 0.92 - 0.84 * (form.shine / 100);
+        if (material instanceof THREE.MeshStandardMaterial) material.roughness = 0.92 - 0.84 * (form.shine / 100);
       }
       return { reach, radius, hull: outermost.map(({ x, y }) => ({ x: x / reach, y: y / reach })) };
     },
     dispose() {
-      for (const material of Object.values(materials)) material.dispose();
+      for (const material of [...Object.values(lit), ...Object.values(unlit)]) material.dispose();
     },
   };
 }

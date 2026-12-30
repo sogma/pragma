@@ -162,6 +162,7 @@ const lookOf = (layer: CanvasObjectLayer, light: ObjectLight): ObjectLook => {
   return {
     view: layer.view,
     light: lightInUse(layer, light),
+    unlit: layer.unlit,
     groundShadow: shownGroundShadow(layer),
     rotation: layer.rotation,
   };
@@ -255,7 +256,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
       return {
         version: versionOf(model),
         mark: model.digest === undefined ? undefined : snapshotMark(layer, light, model.digest),
-        open: () => drawings.open(model, look.light),
+        open: () => drawings.open(model, look),
         drawRegion: (region) => drawings.detail({ model, look }, region),
         draw(target, scale) {
           const pixels = Math.max(1, Math.ceil(layer.width * scale));
@@ -274,7 +275,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     return {
       version: source.key,
       mark: contents === undefined ? undefined : extrusionMark(layer, deps.flat(layer, scene), light, contents),
-      open: () => drawings.openSolid(source, look.light),
+      open: () => drawings.openSolid(source, look),
       drawRegion: (region) => drawings.detail({ source, look }, region),
       draw(target, scale) {
         const drawn = drawings.drawSolid(target, source, look, scale);

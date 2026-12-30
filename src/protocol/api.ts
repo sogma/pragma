@@ -3267,7 +3267,7 @@ export type FlowCanvasSolid = {
   flat: { width: number; height: number };
   look: Pick<
     LayerExtrusion,
-    "view" | "groundShadow" | "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor"
+    "view" | "groundShadow" | "depth" | "bevel" | "edge" | "shine" | "unlit" | "depthColor" | "bevelColor"
   > & {
     light: ObjectLight;
     color: string;

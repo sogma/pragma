@@ -436,6 +436,7 @@ describe("turning an object", () => {
     expect(ball().hidden).toBe(true);
     for (const name of ["X", "Layer width (px)", "Turn", "Lens"]) expect(field(name)?.disabled ?? true).toBe(true);
     expect((find("Global light") as HTMLButtonElement).disabled).toBe(true);
+    expect(find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
   });
 
   it("redraws for a new size and rotation, and never for its place, opacity or name", async () => {
@@ -454,6 +455,37 @@ describe("turning an object", () => {
 
 describe("the light", () => {
   const three = () => [object("chair"), object("lamp", { locked: true }), object("vase", { hidden: true })];
+
+  it("switches off lighting on one model and restores its saved light", async () => {
+    const own = { ...NEON, hidden: true };
+    const { press, find, field, layers, canvas, drawings, settled, edit } = await setup([
+      object("chair", { light: own }),
+      object("lamp"),
+    ]);
+    const before = layers();
+    press("chair");
+    expect(field("Shine")).toBeNull();
+    find("Light enabled").click();
+    await settled(1);
+    const [unlit] = layers();
+    expect(unlit).toMatchObject({ unlit: true, light: own, mark: snapshotMark(unlit, DEFAULT_LIGHT, digest("chair")) });
+    expect(unlit.snapshot).not.toBe(before[0].snapshot);
+    expect(drawings.picture.mock.calls[0][1]).toMatchObject({ unlit: true });
+    expect(layers()[1]).toEqual(before[1]);
+    expect(canvas()?.light).toBeUndefined();
+    expect(find<HTMLButtonElement>("Global light").disabled).toBe(true);
+    expect(find<HTMLButtonElement>("Ground shadow enabled").disabled).toBe(false);
+    edit("undo");
+    expect(layers()).toEqual(before);
+    edit("redo");
+    expect(layers()[0]).toEqual(unlit);
+    press("chair");
+    find("Light enabled").click();
+    await settled(4);
+    expect(layers()[0].unlit).toBeUndefined();
+    expect(layers()[0]).toMatchObject({ light: own, mark: before[0].mark });
+    expect(find("Global light").getAttribute("aria-checked")).toBe("true");
+  });
 
   it("lights every object from one place, and one Undo takes all of it back", async () => {
     const { press, enter, canvas, settled, edit, layers } = await setup(three());
@@ -594,11 +626,14 @@ describe("an object whose files are not as they were", () => {
 
 describe("where an object can't be drawn", () => {
   it("says to review the assistant's changes first, with every 3D setting off and its place too", async () => {
-    const { press, trouble, field, ball, pane, deps, announce } = await setup([object("chair")], { reviewed: true });
+    const { press, trouble, find, field, ball, pane, deps, announce } = await setup([object("chair")], {
+      reviewed: true,
+    });
     press("chair");
     expect(trouble().textContent).toContain(
       "Review the assistant's changes to this canvas before changing this object.",
     );
+    expect(find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
     expect(field("Turn").disabled).toBe(true);
     expect(ball().hidden).toBe(true);
     pane.addObject();
@@ -874,8 +909,46 @@ describe("3D on text, images and shapes", () => {
       pane.press("sky");
       expect(pane.ball().hidden).toBe(true);
       for (const name of ["Depth", "Bevel", "Shine", "Turn"]) expect(pane.field(name).disabled).toBe(true);
+      expect(pane.find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
       expect((pane.find("Remove 3D") as HTMLButtonElement).disabled).toBe(true);
     });
+
+    it.each([true, false])(
+      "switches lighting off on one layer and restores it with Global light %s",
+      async (global) => {
+        const own = global ? { ...NEON, hidden: true } : NEON;
+        const was = solid(text("Harbor"), { light: own, shine: 67 });
+        const { press, find, field, settled, solids, layers, canvas, drawings, edit } = await setup([
+          was,
+          object("chair"),
+        ]);
+        const before = layers();
+        press("Harbor");
+        const light = find("Light enabled").closest(".canvas-section")?.querySelector(".canvas-section-body");
+        expect(light?.lastElementChild?.contains(field("Shine"))).toBe(true);
+        find("Light enabled").click();
+        await settled(1);
+        const [unlit] = solids();
+        expect(unlit.extrusion).toMatchObject({ unlit: true, light: own, shine: 67, mark: markOf(unlit) });
+        expect(unlit.extrusion.snapshot).not.toBe(was.extrusion.snapshot);
+        expect(drawings.pictureSolid.mock.calls[0][1]).toMatchObject({ unlit: true });
+        expect(layers()[1]).toEqual(before[1]);
+        expect(canvas()?.light).toBeUndefined();
+        expect(find("Global light").getAttribute("aria-checked")).toBe(String(global));
+        expect(field("Shine").disabled).toBe(true);
+        for (const name of ["Depth", "Bevel", "Turn", "Ground shadow amount"]) expect(field(name).disabled).toBe(false);
+        edit("undo");
+        expect(layers()).toEqual(before);
+        edit("redo");
+        expect(solids()[0]).toEqual(unlit);
+        press("Harbor");
+        find("Light enabled").click();
+        await settled(4);
+        expect(solids()[0].extrusion.unlit).toBeUndefined();
+        expect(solids()[0].extrusion).toMatchObject({ light: own, shine: 67, mark: was.extrusion.mark });
+        expect(field("Shine").disabled).toBe(false);
+      },
+    );
 
     it("light everything 3D from one place, and one Undo takes all of it back", async () => {
       const pane = await setup([solid(text("Harbor")), solid(image("sky"), { hidden: true }), object("chair")]);
@@ -1073,6 +1146,8 @@ describe("3D on text, images and shapes", () => {
       const first = "Review the assistant's changes to this canvas before";
       press("Harbor");
       expect(trouble().textContent).toBe(`${first} changing this layer.`);
+      expect(find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
+      expect(field("Shine").disabled).toBe(true);
       expect([field("Depth").disabled, field("Turn").disabled, ball().hidden]).toEqual([true, true, true]);
       expect(find("Bevel's shape").querySelector("button")?.disabled).toBe(true);
       stage()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 30, clientY: 20 }));
