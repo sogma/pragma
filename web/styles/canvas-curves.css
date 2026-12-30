@@ -211,17 +211,21 @@
   flex: auto;
 }
 
+.canvas-curves-fields .number-box-input {
+  width: 3.2ch;
+}
+
 .canvas-slider-reset-glyph.delete-point {
   mask-image: var(--icon-trash);
 }
 
-@container (width < 218px) {
+@container (width < 240px) {
   .canvas-curves-fields {
     gap: 4px;
   }
 
   .canvas-curves-fields .number-box {
     gap: 3px;
-    padding-right: 4px;
+    padding-inline: 4px;
   }
 }

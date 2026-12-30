@@ -69,11 +69,33 @@
   color: var(--text-muted);
 }
 
-/* Each of the first row's boxes holds a chevron, so at the panel's default
-   width the columns fit Size's "999 px", line height's "1.75" and
-   tracking's "-100" between label and chevron. */
+/* The chevrons need room beside the value and the track. At narrow widths
+   Size gets its own row, with line height and tracking side by side. */
 .canvas-text-fields {
   grid-template-columns: minmax(0, 14fr) minmax(0, 11fr) minmax(0, 11fr);
+}
+
+.canvas-text-fields > :first-child .number-box-input,
+.canvas-corner-fields .number-box-input {
+  width: 7ch;
+}
+
+@container layer-settings (width < 340px) {
+  .canvas-text-fields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .canvas-text-fields > .number-box {
+    grid-column: span 2;
+  }
+
+  .canvas-text-fields > .filled {
+    grid-column: span 3;
+  }
+
+  .canvas-text-fields > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .canvas-text-swatch {
@@ -284,12 +306,25 @@
 }
 
 .canvas-rotation .number-box {
+  --fill-origin: 50%;
   flex: 1;
+  gap: 2px;
+}
+
+.canvas-rotation .number-box-input {
+  width: 7ch;
 }
 
 .canvas-rotation .number-box::after {
   content: "°";
   color: var(--text-muted);
+}
+
+/* A signed angle with hundredths needs the room beside a shape's label. */
+@container layer-settings (width < 240px) {
+  .canvas-layer-settings-body.shape .canvas-field:has(> .canvas-rotation) {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
 }
 
 .canvas-slider-reset {

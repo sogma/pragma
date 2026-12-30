@@ -358,39 +358,37 @@ input[type="checkbox"]:not(.toggle-switch):disabled {
   cursor: default;
 }
 
-/* The bordered field, on <input>, <select>, <textarea> and a button that
-   stands in for one, such as a table's date cell. Density is the adopter's:
-   each sets its own padding, font-size and width on top of this.
-
-   An adopter's rule in the components layer outranks this one whatever its
-   specificity, so it sets no border, background or color: those would
-   override the focus and quiet states below as well. */
+/* Adopters set density. A border, background or shadow in the components
+   layer would hide the focus and quiet states below. */
 .form-input {
   font-family: var(--font-default);
   padding: 6px 8px;
   border: 1px solid var(--border-input);
-  border-radius: var(--control-radius);
+  border-radius: var(--input-radius, var(--control-radius));
   background: var(--bg-primary);
   color: var(--text-primary);
   box-shadow: var(--shadow-input);
 }
 
-/* Focus is the border alone: the browser's ring is a heavy near-black or
-   near-white outline that outweighs the field. */
-.form-input:focus {
+/* A composer lights only for its textarea, since its buttons take focus
+   separately. A label can start a drag without focusing the number. */
+.form-input:not(form):focus-within,
+form.form-input:has(textarea:focus),
+.number-box:has(> .field-mark:active):not(:has(:disabled)) {
   outline: none;
   border-color: var(--border-focus);
+
+  @media (forced-colors: none) {
+    border-color: var(--border-field-focus);
+    border-radius: var(--field-focus-radius);
+    background-color: var(--bg-field-focus);
+    box-shadow: var(--shadow-field-focus);
+  }
 }
 
-/* A field that reads as plain text until hovered or focused, for values set
-   out as a list or a grid, where a box around every one would turn reading
-   into a form. The border stays, transparent, so the text holds still when
-   it appears.
-
-   Inside a .form-input-row, a table's row or card, hovering the row shows
-   every field in it, so the row being edited reads as the form it is. Here
-   rather than in a component rule, which would outrank the focus border. */
-.form-input.quiet:not(:hover, :focus, .form-input-row:hover *) {
+/* Reserve the border so revealing a field or its whole row on hover
+   never moves the text. */
+.form-input.quiet:not(:hover, :focus-within, .form-input-row:hover *) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;

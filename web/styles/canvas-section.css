@@ -35,13 +35,7 @@
   gap: 8px;
 }
 
-:is(.canvas-section, .canvas-extrusion) .slider-row-label {
-  font-size: var(--control-font-size);
-  color: var(--text-secondary);
-}
-
-.canvas-section .settings-select:disabled,
-:is(.canvas-section, .canvas-extrusion) .slider-row:has(:disabled) {
+.canvas-section .settings-select:disabled {
   opacity: 0.45;
 }
 
@@ -61,6 +55,14 @@
 
 .canvas-section-numbers .number-box-input {
   text-align: end;
+}
+
+.canvas-section-axes .number-box {
+  padding-inline: 6px;
+}
+
+.canvas-section-axes .number-box-input {
+  width: 5ch;
 }
 
 @container layer-settings (width < 280px) {

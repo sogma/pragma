@@ -151,8 +151,18 @@ export function createLevelsEditor(options: {
     const active = () => editable && !drag && controls.get(key)?.box === box;
     const box = createNumberBox({
       label: LABELS[key],
+      rangeLabel: `${LABELS[key]} field`,
       mark: { letter: key === "gamma" ? "γ" : "" },
+      filled: true,
       ...limits(key, DEFAULT_LEVELS),
+      range: {
+        get min() {
+          return limits(key, saved()).min;
+        },
+        get max() {
+          return limits(key, saved()).max;
+        },
+      },
       reset: DEFAULT_LEVELS[key],
       preview(value) {
         if (active()) update(key, value, false);

@@ -14,7 +14,7 @@ function setup(options: Partial<SliderRowOptions> = {}) {
     typed.dispatchEvent(new Event("input"));
     press("Enter");
   };
-  return { row, typed, slider, preview, change, press, type };
+  return { row, typed, slider, preview, change, cancel, press, type };
 }
 
 describe("a slider row", () => {
@@ -26,6 +26,41 @@ describe("a slider row", () => {
     expect([typed, slider].map((input) => input.getAttribute("aria-label"))).toEqual(["Gain", "Gain"]);
     mark?.querySelector(".field-mark-glyph")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(change).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("drags only the label relatively and restores the fill on cancel", () => {
+    const { row, typed, slider, preview, change, cancel } = setup({ filled: true, min: -100, max: 100 });
+    document.body.append(row.element);
+    row.show(0);
+    const mark = row.element.querySelector<HTMLElement>(".field-mark");
+    if (!mark) throw new Error("Missing drag label");
+    const pointer = (type: string, clientX: number) =>
+      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, button: 0 }));
+    const amount = () => row.element.style.getPropertyValue("--amount");
+    expect(amount()).toBe("0.5");
+    pointer("pointerdown", 12);
+    expect(preview).not.toHaveBeenCalled();
+    pointer("pointermove", 32);
+    expect(preview).toHaveBeenLastCalledWith(10);
+    expect([slider.value, typed.value, amount()]).toEqual(["10", "10%", "0.55"]);
+    pointer("pointercancel", 32);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect([slider.value, amount()]).toEqual(["0", "0.5"]);
+    pointer("pointerdown", 40);
+    pointer("pointermove", 20);
+    pointer("pointerup", 20);
+    expect(change).toHaveBeenCalledExactlyOnceWith(-10);
+    slider.value = "100";
+    slider.dispatchEvent(new Event("input"));
+    expect([typed.value, amount()]).toEqual(["100%", "1"]);
+    slider.dispatchEvent(new Event("change"));
+    expect(change).toHaveBeenLastCalledWith(100);
+    row.setDisabled(true);
+    pointer("pointerdown", 20);
+    pointer("pointermove", 12);
+    pointer("pointerup", 12);
+    expect(change).toHaveBeenCalledTimes(2);
+    row.element.remove();
   });
 
   it("keeps whole numbers by default", () => {
@@ -83,7 +118,7 @@ describe("a logarithmic slider", () => {
   function setup() {
     const calls = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };
     const row = createSliderRow({
-      ...{ label: "Lens", min: 18, max: 200, reset: 50, unit: " mm", logarithmic: true },
+      ...{ label: "Lens", min: 18, max: 200, reset: 50, unit: " mm", logarithmic: true, filled: true },
       ...calls,
     });
     const slider = row.element.querySelector("input[type=range]") as HTMLInputElement;
@@ -91,7 +126,9 @@ describe("a logarithmic slider", () => {
   }
 
   it("goes from end to end, its middle the ends' geometric mean", () => {
-    const { slider, change } = setup();
+    const { row, slider, change } = setup();
+    row.show(60);
+    expect(Number(row.element.style.getPropertyValue("--amount"))).toBeCloseTo(0.5);
     for (const [place, value] of [
       ["0", 18],
       ["500", 60],

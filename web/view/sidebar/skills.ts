@@ -268,7 +268,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     label.append(renderTreeIcon({ glyph: "skill" }, user ? "User skill" : "Skill"));
     if (!user && renaming === skill.folder) {
       label.classList.add("editing");
-      const input = el("input");
+      const input = el("input", "form-input");
       input.type = "text";
       input.value = skill.folder;
       input.maxLength = SKILL_NAME_MAX;

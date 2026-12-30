@@ -97,22 +97,6 @@
   margin: 0;
 }
 
-/* An exposed Prompt's or Text's fill (flow/config.css), which the dark
-   theme's editor background below would cover. */
-html[data-theme="dark"] #editor .flow-text-field:where(:has(> .output > .exposed)) > .cm-editor {
-  background: var(--exposed-fill);
-}
-
-/* A drawn change's fill on the text box it marks (flow/review.css), which
-   the dark theme's editor background below would cover. */
-html[data-theme="dark"]
-  #editor
-  .editor-flow
-  :is(.flow-review-field-changed, .flow-review-field-kept)
-  .flow-node-textbox-area {
-  background: var(--field-fill);
-}
-
 /* Flattens CodeMirror's panel-style gutter: faint numbers and fold arrows on
    the page background, the divider made transparent (not removed, so the
    width holds). Dark mode stays flat too: under a short note the gutter runs
@@ -198,10 +182,9 @@ html[data-theme="dark"]
   color: var(--text-faint);
 }
 
-/* CodeMirror ships a light-only base theme for the editor and cursor; pragma
-   styles these only in dark mode, so this is a dark-only override at the same
-   #editor specificity as above. */
-html[data-theme="dark"] #editor .cm-editor {
+/* CodeMirror supplies a light theme. Flow fields already have a dark
+   surface, with their own focus, exposed output and review fills. */
+html[data-theme="dark"] #editor .cm-editor:not(.form-input) {
   background: var(--bg-primary);
   color: var(--text-primary);
 }
@@ -253,6 +236,13 @@ html[data-theme="dark"] #editor .cm-cursor {
 #editor .cm-textfield:focus {
   outline: none;
   border-color: var(--border-focus);
+
+  @media (forced-colors: none) {
+    border-color: var(--border-field-focus);
+    border-radius: var(--field-focus-radius);
+    background-color: var(--bg-field-focus);
+    box-shadow: var(--shadow-field-focus);
+  }
 }
 
 #editor .cm-button {
@@ -388,11 +378,4 @@ html[data-theme="dark"] #editor .cm-cursor {
 
 .flow-node-textbox .flow-node-textbox-area .cm-content {
   padding: 6px 8px;
-}
-
-/* .form-input's focus, which the CodeMirror box never matches itself: focus
-   lands on the nested .cm-content. */
-.flow-node-textbox .flow-node-textbox-area.cm-focused {
-  outline: none;
-  border-color: var(--border-focus);
 }

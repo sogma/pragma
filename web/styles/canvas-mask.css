@@ -186,6 +186,16 @@
 
 .canvas-mask-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   gap: 6px;
+}
+
+@container layer-settings (width < 256px) {
+  .canvas-mask-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .canvas-mask-fields > .btn {
+    grid-column: 1 / -1;
+  }
 }

@@ -266,18 +266,8 @@ html[data-theme="light"] .gallery-tile-wave {
   width: 100%;
   height: 18px;
   padding: 0 4px;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--control-radius);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-family: var(--font-default);
   font-size: var(--small-font-size);
   text-align: center;
-}
-
-.gallery-tile-field:focus {
-  outline: none;
 }
 
 /* A note's tile: a portrait page, its first picture cropped across the top

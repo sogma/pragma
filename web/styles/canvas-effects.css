@@ -21,6 +21,15 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
+/* A shape's stroke also has a row label. Leave the width enough space
+   between the swatch and the three position buttons. */
+@container layer-settings (width < 300px) {
+  .canvas-layer-settings-body > .canvas-field.canvas-paint:has(> .canvas-effect-stroke) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+}
+
 /* Color, opacity and blur over angle and distance, which sit under the
    two fields; a glow's spread sits under its opacity. */
 .canvas-effect-shadow,

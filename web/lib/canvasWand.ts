@@ -316,6 +316,7 @@ export function createCanvasWand(view: CanvasWandView, deps: CanvasWandDeps): Ca
   const element = el("div", "canvas-wand");
   const tolerance = createSliderRow({
     label: "Tolerance",
+    filled: true,
     min: 0,
     max: MOST_TOLERANCE,
     reset: WAND_DEFAULTS.tolerance,

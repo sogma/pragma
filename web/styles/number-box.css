@@ -9,18 +9,12 @@
   padding: 4px 8px;
 }
 
-.number-box:focus-within {
-  border-color: var(--border-focus);
-}
-
-/* Focus the box holds passes to its number at once; it draws no ring. */
-.number-box:focus {
-  outline: none;
-}
-
 /* The label's handle reaches over the padding on the side it stands on. */
 .number-box.mark-at-end > .field-mark {
   order: 1;
+}
+
+.number-box.mark-at-end:not(.filled) > .field-mark {
   margin: -4px -8px -4px 0;
   padding: 0 8px 0 0;
 }
@@ -60,6 +54,8 @@
 
 .number-box.filled::before {
   --point: calc(var(--amount) * 100%);
+  --fill-start: min(var(--fill-origin, 0%), var(--point));
+  --fill-end: max(var(--fill-origin, 0%), var(--point));
   --tip: var(--color-accent);
   --fill: light-dark(
     color-mix(in srgb, var(--color-accent) 15%, transparent),
@@ -77,7 +73,12 @@
       var(--tip) 82%
     )
     var(--point) center / 2px 100% no-repeat,
-    linear-gradient(to right, var(--fill) var(--point), transparent var(--point));
+    linear-gradient(
+      to right,
+      transparent var(--fill-start),
+      var(--fill) var(--fill-start) var(--fill-end),
+      transparent var(--fill-end)
+    );
 }
 
 .number-box.filled:has(.field-mark:hover, .number-box-range:is(:hover, :focus-visible)):not(:has(:disabled))::before {
@@ -107,6 +108,16 @@
   width: 6ch;
   margin-inline-start: auto;
   text-align: end;
+}
+
+.number-box.filled.mark-at-end > .number-box-input {
+  margin-inline: 0 auto;
+  text-align: start;
+}
+
+.number-box.filled > .number-box-chevron {
+  position: relative;
+  z-index: 1;
 }
 
 .number-box-range {

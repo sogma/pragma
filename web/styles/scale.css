@@ -11,9 +11,8 @@
   --control-font-size: 13px;
   --small-font-size: 12px;
 
-  /* Corners: a control or a row's fill; a small box, such as a menu or a
-     toolbar's action; a panel, such as a card, a popover or a dialog; a
-     pill. */
+  /* Corners from a focused field through a control, box, panel and pill. */
+  --field-focus-radius: 1px;
   --control-radius: 4px;
   --box-radius: 6px;
   --panel-radius: 8px;

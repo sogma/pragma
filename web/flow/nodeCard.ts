@@ -2877,7 +2877,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     function startRename(): void {
       const input = document.createElement("input");
       input.type = "text";
-      input.className = "flow-node-name-input nodrag";
+      input.className = "form-input flow-node-name-input nodrag";
       input.value = flowNode.label || definition.label;
       nameEl.replaceWith(input);
       input.focus();

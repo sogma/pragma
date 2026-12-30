@@ -6556,6 +6556,7 @@ export function createCanvasPane(
     pen.refit(kept);
   };
   const smoothing = createSliderRow({
+    filled: true,
     label: "Smoothing",
     min: 0,
     max: MOST_SMOOTHING,
@@ -6856,7 +6857,7 @@ export function createCanvasPane(
   let renaming: LayerPath | undefined;
 
   function nameField(at: LayerPath, layer: CanvasLayer): HTMLInputElement {
-    const input = el("input", "canvas-layer-rename");
+    const input = el("input", "form-input canvas-layer-rename");
     input.type = "text";
     input.value = layer.name;
     input.spellcheck = false;
@@ -7981,11 +7982,21 @@ export function createCanvasPane(
   }
 
   let rotationField: ReturnType<typeof createNumberBox> | undefined;
+  // Both ends save as 180°. Keep the chosen end when the inspector rebuilds.
+  let negativeHalfTurn: LayerPath | undefined;
+
+  function signedRotation(value: number): number {
+    const angle = normalizeRotation(value);
+    if (angle === 180) return value < 0 ? -180 : 180;
+    return angle > 180 ? -normalizeRotation(-angle) : angle;
+  }
 
   function rotationSetting(at: LayerPath, { showReset = true } = {}) {
     const element = el("div", "canvas-slider canvas-rotation");
     const angle = createNumberBox({
       label: "Rotation",
+      filled: true,
+      range: { min: -180, max: 180, normalize: signedRotation },
       mark: { glyph: "var(--icon-angle)" },
       min: -Number.MAX_SAFE_INTEGER,
       max: Number.MAX_SAFE_INTEGER,
@@ -7998,11 +8009,8 @@ export function createCanvasPane(
         drawStage(replaceAt(shownLayers(), at, changed(at, current, { rotation: normalizeRotation(value) })));
       },
       change(value) {
-        // Enter keeps focus for another adjustment. An image's inspector
-        // replaces its fields on each edit.
-        const focused = element.contains(document.activeElement);
+        negativeHalfTurn = value === -180 ? at : undefined;
         changeLayer(at, { rotation: normalizeRotation(value ?? 0) || undefined });
-        if (focused) rotationField?.element.querySelector("input")?.focus({ preventScroll: true });
       },
       cancel: () => drawStage(),
     });
@@ -8017,7 +8025,8 @@ export function createCanvasPane(
       element,
       show(layer: PlacedLayer) {
         const enabled = canPlace(at, layer) && canReshape(at, layer);
-        angle.show(layer.rotation ?? 0);
+        const rotation = layer.rotation ?? 0;
+        angle.show(rotation === 180 && samePath(negativeHalfTurn, at) ? -180 : rotation);
         angle.setDisabled(!enabled);
         if (reset) reset.disabled = !enabled || !layer.rotation;
         rotationField = angle;
@@ -8921,10 +8930,7 @@ export function createCanvasPane(
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      range: Pick<
-        NumberBoxOptions,
-        "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "compact" | "presets" | "reset"
-      >,
+      range: Omit<NumberBoxOptions, "label" | "mark" | "preview" | "change" | "cancel">,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
@@ -8942,6 +8948,18 @@ export function createCanvasPane(
   }
 
   const isShape = (layer: CanvasLayer): layer is CanvasShapeLayer => layer.kind === "shape";
+
+  // A linked rectangle becomes a pill halfway across its shorter side.
+  // Larger radii are still available by typing or dragging the glyph.
+  function cornerRange(current: () => CanvasShapeLayer | undefined) {
+    return {
+      min: 0,
+      get max() {
+        const layer = current();
+        return layer ? Math.max(1, Math.ceil(Math.min(layer.width, layer.height) / 2)) : 1;
+      },
+    };
+  }
 
   // A rectangle's corner radii and the button that links them. Linking changes
   // none until the next edit, which sets all four.
@@ -8977,6 +8995,8 @@ export function createCanvasPane(
         mark: { glyph: "var(--icon-corner-radius)" },
         markAtEnd: corner.endsWith("right"),
         ...SHAPE_LIMITS.cornerRadii,
+        filled: true,
+        range: cornerRange(current),
         step: 1,
         unit: " px",
         reset: 0,
@@ -9200,7 +9220,14 @@ export function createCanvasPane(
       const box = number(
         label,
         { glyph },
-        { ...SHAPE_LIMITS[setting], step: 1, unit, reset: SHAPE_DEFAULTS[setting] },
+        {
+          ...SHAPE_LIMITS[setting],
+          filled: true,
+          range: setting === "cornerRadius" ? cornerRange(current) : undefined,
+          step: 1,
+          unit,
+          reset: SHAPE_DEFAULTS[setting],
+        },
         (next) => ({ [setting]: next === undefined || next === SHAPE_DEFAULTS[setting] ? undefined : next }),
       );
       return [{ setting, label, box }];
@@ -9422,11 +9449,17 @@ export function createCanvasPane(
     font.append(fontButton, weightButton, color.element, align.element);
     const warning = el("div", "canvas-text-warning");
 
-    const presets = (values: readonly number[], align?: "end") => ({ values, menus: deps.contextMenu, align });
+    // Use the preset scale for direct clicks. The full type limits would
+    // leave most common sizes and spacings within a few pixels of one end.
+    const presets = (values: readonly number[], min: number, align?: "end") => ({
+      filled: true,
+      range: { min, max: values[values.length - 1] },
+      presets: { values, menus: deps.contextMenu, align },
+    });
     const size = number(
       "Size",
       { glyph: "var(--icon-text-size)" },
-      { min: 1, max: MAX_TEXT_SIZE, step: 1, unit: " px", presets: presets(SIZE_PRESETS), reset: defaults.size },
+      { min: 1, max: MAX_TEXT_SIZE, step: 1, unit: " px", ...presets(SIZE_PRESETS, 1), reset: defaults.size },
       (next) => (next === undefined ? {} : { size: next }),
     );
     const lineHeight = number(
@@ -9436,7 +9469,7 @@ export function createCanvasPane(
         min: 0.5,
         max: MAX_LINE_HEIGHT,
         step: 0.05,
-        presets: presets(LINE_HEIGHT_PRESETS),
+        ...presets(LINE_HEIGHT_PRESETS, 0.5),
         reset: defaults.lineHeight,
       },
       (next) => (next === undefined ? {} : { lineHeight: next }),
@@ -9445,7 +9478,7 @@ export function createCanvasPane(
     const tracking = number(
       "Tracking",
       { glyph: "var(--icon-tracking)" },
-      { ...limits.tracking, step: 1, presets: presets(TRACKING_PRESETS, "end"), reset: 0 },
+      { ...limits.tracking, step: 1, ...presets(TRACKING_PRESETS, TRACKING_PRESETS[0], "end"), reset: 0 },
       (next) => ({ tracking: next || undefined }),
     );
     // Left empty, the box is as wide as its longest line.
@@ -9464,8 +9497,6 @@ export function createCanvasPane(
       },
       (next) => ({ width: next }),
     );
-    // Size, line height and tracking, then X, Y and the box's width, in one
-    // grid so the two rows' columns line up.
     const fields = el("div", "canvas-text-row canvas-text-fields");
     fields.append(size.element, lineHeight.element, tracking.element, x.element, y.element, width.element);
     const rotation = rotationSetting(at);
@@ -9642,6 +9673,9 @@ export function createCanvasPane(
     const place = placeFields(at, layer);
     const rotation = rotationSetting(at);
     rotation.show(layer);
+    // Replacing the focused input would send the next arrow key or Redo
+    // outside the canvas. Keep typing and slider focus distinct.
+    const focused = settingsBody.querySelector<HTMLInputElement>(".canvas-rotation input:focus");
     imagePanel = {
       shows,
       nodes: [
@@ -9656,6 +9690,8 @@ export function createCanvasPane(
       },
     };
     settingsBody.replaceChildren(...imagePanel.nodes);
+    if (focused)
+      rotation.element.querySelector<HTMLInputElement>(`input[type="${focused.type}"]`)?.focus({ preventScroll: true });
   }
 
   // A mask goes by its layer's name, as its type.

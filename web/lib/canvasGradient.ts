@@ -133,7 +133,7 @@ export function createGradientEditor(options: {
     change: (color) => commit(changed({ color })),
     cancel,
   });
-  const percent = { min: 0, max: 100, step: 1, unit: "%" };
+  const percent = { min: 0, max: 100, step: 1, unit: "%", filled: true };
   const opacity = createNumberBox({
     label: "Stop opacity",
     mark: { glyph: "var(--icon-opacity)" },

@@ -120,6 +120,10 @@
   flex-basis: 98px;
 }
 
+.canvas-brush-numbers > .number-box:first-child .number-box-input {
+  width: 7ch;
+}
+
 /* As the selection is painted on the canvas. */
 .canvas-selection-brush .canvas-brush-stroke {
   color: var(--canvas-mask-tint);

@@ -128,9 +128,17 @@
   box-shadow: 0 0 0 1px var(--border-input);
 }
 
-@container (width < 218px) {
+.canvas-levels-fields .number-box-input {
+  width: 3.2ch;
+}
+
+.canvas-levels-fields [data-level="gamma"] .number-box-input {
+  width: 4ch;
+}
+
+@container (width < 240px) {
   .canvas-levels-fields .number-box {
     gap: 3px;
-    padding-right: 3px;
+    padding-inline: 6px 3px;
   }
 }

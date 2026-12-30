@@ -117,7 +117,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
 }
 
 .canvas-slider-line > .canvas-text-swatch {
@@ -149,7 +149,7 @@
 
 .canvas-light-sliders {
   display: grid;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -197,7 +197,7 @@
   transform: translate(-50%, -50%);
 }
 
-@container layer-settings (width < 220px) {
+@container layer-settings (width < 256px) {
   .canvas-light-row {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;

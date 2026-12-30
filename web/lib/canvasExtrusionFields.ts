@@ -55,6 +55,7 @@ export function createExtrusionFields({ start, preview, change, cancel }: Extrus
   const slider = (label: string, key: "depth" | "bevel" | "shine", unit: string) =>
     createSliderRow({
       label,
+      filled: true,
       ...EXTRUSION_LIMITS[key],
       unit,
       reset: () => start()[key],

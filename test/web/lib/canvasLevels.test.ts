@@ -59,12 +59,33 @@ describe("Levels editor", () => {
     expect(edits.change).toHaveBeenCalledTimes(1);
   });
 
+  it("previews the field track on the histogram and scrubs from a tone mark by relative steps", () => {
+    const { edits, input, slider, pointer } = setup();
+    const gamma = input("Gamma field");
+    expect(gamma.type).toBe("range");
+    type(gamma, "1.75");
+    expect(input("Gamma").value).toBe("1.75");
+    expect(slider("Gamma").getAttribute("aria-valuenow")).toBe("1.75");
+    expect(edits.change).not.toHaveBeenCalled();
+    gamma.dispatchEvent(new Event("change"));
+    const rgb = { ...DEFAULT_LEVELS, gamma: 1.75 };
+    expect(edits.change).toHaveBeenCalledExactlyOnceWith({ rgb });
+    const mark = must<HTMLElement>('.number-box[data-level="black"] .field-mark');
+    pointer("pointerdown", 15, mark);
+    pointer("pointermove", 25, mark);
+    expect(input("Input black field").value).toBe("5");
+    pointer("pointerup", 25, mark);
+    expect(edits.change).toHaveBeenLastCalledWith({ rgb: { ...rgb, black: 5 } });
+  });
+
   it("clips inputs a byte apart, keeps gamma, and allows reversed output levels", () => {
     const rgb = { ...DEFAULT_LEVELS, black: 10, gamma: 0.75, white: 140 };
     const { edits, input, slider, tracks, pointer } = setup({ rgb });
     type(input("Input black"), "201");
     key(input("Input black"), "Enter");
     expect(input("Input black").value).toBe("139");
+    expect(input("Input black field").max).toBe("139");
+    expect(input("Input white field").min).toBe("140");
     expect(slider("Input white").getAttribute("aria-valuemin")).toBe("140");
     key(slider("Input white"), "Home");
     expect(edits.change).toHaveBeenCalledExactlyOnceWith({ rgb: { ...rgb, black: 139 } });
@@ -139,6 +160,7 @@ describe("Levels editor", () => {
     channel("G").click();
     expect(input("Gamma").value).toBe("2");
     expect(input("Gamma").disabled).toBe(true);
+    expect(input("Gamma field").disabled).toBe(true);
     expect(slider("Gamma").disabled).toBe(true);
     key(slider("Gamma"), "ArrowLeft");
     pointer("pointerdown", 50);

@@ -150,6 +150,13 @@
   gap: 6px;
 }
 
+@container layer-settings (width < 256px) {
+  .canvas-gradient-fields .number-box {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+
 .canvas-gradient-remove {
   display: grid;
   place-items: center;

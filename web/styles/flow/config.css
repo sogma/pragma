@@ -342,19 +342,14 @@
   pointer-events: auto;
 }
 
-/* Exposed, the box shows the tint its hidden label holds, the output being
-   always text: a faint fill, which focus never draws, so the two never look
-   alike, and a border, which focus takes over (codemirror.css). The dark
-   theme's editor background covers the fill, so codemirror.css repaints it.
-
-   :where keeps this under review.css's marks on the same box. */
-.flow-text-field {
-  --exposed-fill: color-mix(in srgb, var(--type-text) 6%, var(--bg-primary));
-}
-
+/* The fill keeps the exposed output visible while focus owns the border.
+   :where keeps both under review.css's marks on the same box. */
 .flow-text-field:where(:has(> .output > .exposed)) > .flow-node-textbox-area {
-  border-color: var(--type-text);
-  background: var(--exposed-fill);
+  background: color-mix(in srgb, var(--type-text) 6%, var(--bg-primary));
+
+  &:where(:not(:focus-within)) {
+    border-color: var(--type-text);
+  }
 }
 
 .flow-text-field.wired {

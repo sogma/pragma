@@ -15,7 +15,7 @@ import { createSectionEye, createSectionPresets, createSettingsSection } from ".
 import { createOptionalSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { LIGHT_SETUPS } from "./lightSetups.ts";
-import { createNumberBox } from "./numberBox.ts";
+import { createNumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { followArrows, wrappedTurn } from "./objectBall.ts";
 import { type PickerMenus, wireChoicePicker } from "./picker.ts";
 import { createSliderRow } from "./sliderRow.ts";
@@ -109,6 +109,7 @@ interface NumberSetting<Key extends string> {
   unit: string;
   min: number;
   max: number;
+  range?: NumberBoxOptions["range"];
   reset: number;
 }
 
@@ -146,16 +147,12 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     show: (now: ObjectFieldValues, key: Key) => { value: number; off?: boolean },
   ): HTMLElement {
     const row = el("div", "canvas-section-numbers");
-    for (const { key, label, letter, unit, min, max, reset } of boxes) {
+    for (const { key, letter, ...setting } of boxes) {
       const box = createNumberBox({
-        label,
+        ...setting,
         mark: { letter },
-        unit,
+        filled: true,
         step: 1,
-        min,
-        max,
-        reset,
-        selectOnFocus: true,
         preview: (value) => preview(set(key, value)),
         change: (value) => keep(value === undefined ? undefined : set(key, value)),
         cancel,
@@ -188,7 +185,11 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
       presets.disabled = !editable;
     });
     const { element, body } = createSettingsSection("View", [presets]);
-    const endless = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
+    const endless = {
+      min: -Number.MAX_SAFE_INTEGER,
+      max: Number.MAX_SAFE_INTEGER,
+      range: { ...VIEW_LIMITS.turn, normalize: wrappedTurn },
+    };
     const axes = numbers(
       body,
       [
@@ -205,6 +206,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     axes.classList.add("canvas-section-axes");
     const lens = createSliderRow({
       label: "Lens",
+      filled: true,
       ...VIEW_LIMITS.lens,
       reset: 50,
       unit: " mm",
@@ -317,6 +319,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     ] as const) {
       const slider = createSliderRow({
         label,
+        filled: true,
         ...LIGHT_LIMITS[key],
         reset: 100,
         preview: (value) => preview(withLight({ [key]: value })),

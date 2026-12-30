@@ -13,6 +13,10 @@ export interface NumberBoxOptions {
   /** A full-width track behind the label and value. The label keeps its
    * relative drag even when the pointer crosses the track. */
   filled?: boolean;
+  /** A shorter scale for a size, or a turn whose value wraps past either end. */
+  range?: { min: number; max: number; normalize?(value: number): number };
+  /** Distinguishes the track from another slider for the same number. */
+  rangeLabel?: string;
   /** The label at the box's end, after the number. */
   markAtEnd?: boolean;
   min: number;
@@ -21,7 +25,7 @@ export interface NumberBoxOptions {
   step: number;
   /** A non-linear drag from the starting value. Arrow keys still use step. */
   drag?(from: number, steps: number): number;
-  /** Select the whole value for replacement on the first click or Tab. */
+  /** Select the whole value for replacement on the first click or Tab. Defaults to filled. */
   selectOnFocus?: boolean;
   /** A typed angle may be finer than its step. Defaults to the step's precision. */
   decimals?: number;
@@ -66,8 +70,13 @@ export function showFieldFill(element: HTMLElement, range: HTMLInputElement): vo
 
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const { min, max, step, empty, unit = "", compact = false } = options;
+  const selectValue = options.selectOnFocus ?? options.filled;
   const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
-  const round = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
+  const normalize = (n: number) => {
+    const scale = options.range;
+    return scale?.normalize && (n < scale.min || n > scale.max) ? scale.normalize(n) : n;
+  };
+  const round = (n: number) => normalize(Number(Math.min(max, Math.max(min, n)).toFixed(decimals)));
   const text = (n: number | undefined) => (n === undefined ? "" : `${n}${unit}`);
   const suffix = unit.trim();
   const label = compact && suffix ? `${options.label} (${suffix})` : options.label;
@@ -93,10 +102,14 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   input.placeholder = empty ?? "";
   input.setAttribute("aria-label", label);
   const range = options.filled ? el("input", "number-box-range") : undefined;
+  const bounds = options.range ?? options;
 
   function display(n: number | undefined): void {
     input.value = shown(n);
     if (!range) return;
+    const { min, max } = bounds;
+    if (range.min !== String(min)) range.min = String(min);
+    if (range.max !== String(max)) range.max = String(max);
     range.value = String(n ?? min);
     range.setAttribute("aria-valuetext", text(n));
     showFieldFill(element, range);
@@ -112,7 +125,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     input.value = shown(value);
     if (all) input.select();
   });
-  if (options.selectOnFocus) selectOnFocus(input);
+  if (selectValue) selectOnFocus(input);
 
   // The number the field reads, held to the ends; null while empty and an
   // empty field is allowed; undefined while it isn't a number.
@@ -199,10 +212,8 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   if (range) {
     element.classList.add("filled");
     range.type = "range";
-    range.min = String(min);
-    range.max = String(max);
     range.step = String(step);
-    range.setAttribute("aria-label", label);
+    range.setAttribute("aria-label", options.rangeLabel ?? label);
     range.addEventListener("input", () => preview(range.valueAsNumber));
     range.addEventListener("change", apply);
     range.addEventListener("pointercancel", drop);
@@ -243,7 +254,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     if (event.key === "Enter") {
       event.preventDefault();
       apply();
-      if (options.selectOnFocus) input.select();
+      if (selectValue) input.select();
     } else if (event.key === "Escape" && pending) {
       event.stopPropagation();
       drop();
@@ -252,7 +263,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       const from = startValue();
       if (from === undefined) return;
       preview(round(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : 1)));
-      if (options.selectOnFocus) input.select();
+      if (selectValue) input.select();
     }
   });
   input.addEventListener("blur", () => {
@@ -264,8 +275,8 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   return {
     element,
     show(next) {
-      value = next;
-      if (!pending) display(next);
+      value = next === undefined ? undefined : normalize(next);
+      if (!pending) display(value);
     },
     setDisabled(disabled) {
       input.disabled = disabled;

@@ -2446,6 +2446,30 @@ describe("scaling a layer", () => {
     expect([selection.style.left, selection.style.top]).toEqual(["19px", "12px"]);
   });
 
+  it("centers zero and wraps a Rotation label drag while keeping the file angle clockwise", async () => {
+    const { pane, saved, stage } = await opened();
+    const track = () => pane.controls?.querySelector<HTMLInputElement>('.canvas-rotation input[type="range"]');
+    const fill = () => track()?.parentElement?.style.getPropertyValue("--amount");
+    expect([track()?.min, track()?.max, track()?.value, fill()]).toEqual(["-180", "180", "0", "0.5"]);
+    enterNumber(pane, "Rotation", "270");
+    expect([numberField(pane, "Rotation")?.value, track()?.value, fill()]).toEqual(["-90", "-90", "0.25"]);
+    expect(saved()).toContain('data-rotation="270"');
+    enterNumber(pane, "Rotation", "178");
+    const label = pane.controls?.querySelector(".canvas-rotation .field-mark");
+    const pointer = (type: string, clientX: number) =>
+      label?.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, button: 0 }));
+    pointer("pointerdown", 10);
+    pointer("pointermove", 22);
+    expect(numberField(pane, "Rotation")?.value).toBe("-176");
+    expect(track()?.value).toBe("-176");
+    expect(stage()[0].style.transform).toBe("rotate(184deg)");
+    expect(saved()).toContain('data-rotation="178"');
+    pointer("pointerup", 22);
+    expect(saved()).toContain('data-rotation="184"');
+    pane.keyEdit("undo");
+    expect(track()?.value).toBe("178");
+  });
+
   it("keeps focus on Enter to let the arrow keys refine a typed angle", async () => {
     const { pane, stage, saved } = await opened();
     const angle = () =>
@@ -3367,7 +3391,7 @@ describe("text layers", () => {
     await open();
     const angle = control<HTMLInputElement>(pane, "Rotation");
     enter(angle, "-12.34");
-    expect(angle.value).toBe("347.66");
+    expect(angle.value).toBe("-12.34");
     expect(stage()[0].style.transform).toBe("rotate(347.66deg)");
     expect(saved()).toContain('data-rotation="347.66"');
     control<HTMLButtonElement>(pane, "Reset rotation").click();
@@ -3380,9 +3404,10 @@ describe("text layers", () => {
     const body = pane.controls?.querySelector(".canvas-layer-settings-body");
     expect(body?.lastElementChild).toBe(control(pane, "Text"));
     const rows = [...(body?.querySelectorAll<HTMLElement>(".canvas-text-row") ?? [])];
-    const named = (row: HTMLElement) =>
-      [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
-    expect(rows.map(named)).toEqual([
+    const named = (row: HTMLElement, selector: string) =>
+      [...row.querySelectorAll(selector)].map((part) => part.getAttribute("aria-label"));
+    expect(named(rows[1], "input[type=range]")).toEqual(["Size", "Line height", "Tracking"]);
+    expect(rows.map((row) => named(row, "[aria-label]:not(input[type=range])"))).toEqual([
       ["Font: DINish", "Weight: Regular", "Text color: #112233", "Align", "Left", "Center", "Right"],
       [
         "Size",
@@ -6868,7 +6893,11 @@ describe("layer effects", () => {
     enter(layerControl<HTMLInputElement>(pane, "Stroke width"), "900");
     expect(saved()).toContain('data-stroke="250 #000000 inside"');
     expect(layerControl<HTMLButtonElement>(pane, "Stroke color: #000000")).toBeTruthy();
-    expect(layerControl<HTMLInputElement>(pane, "Stroke width").value).toBe("250 px");
+    const width = layerControl<HTMLInputElement>(pane, "Stroke width");
+    expect(width.value).toBe("250 px");
+    const track = width.parentElement?.querySelector<HTMLInputElement>("input[type=range]");
+    expect([track?.min, track?.max, track?.value]).toEqual(["1", "100", "100"]);
+    expect(width.parentElement?.style.getPropertyValue("--amount")).toBe("1");
     reset("Stroke width");
     expect(saved()).toContain('data-stroke="3 #000000 inside"');
     pressEffect(pane, "Shadow");
@@ -8628,9 +8657,9 @@ describe("a shape layer's settings", () => {
   };
   const boxes = (pane: CanvasPane) =>
     Object.fromEntries(
-      [...(pane.controls?.querySelectorAll<HTMLInputElement>(".canvas-layer-settings-body input") ?? [])].map(
-        (each) => [each.getAttribute("aria-label"), each.value],
-      ),
+      [
+        ...(pane.controls?.querySelectorAll<HTMLInputElement>(".canvas-layer-settings-body input[type=text]") ?? []),
+      ].map((each) => [each.getAttribute("aria-label"), each.value]),
     );
   // The four radius boxes, clockwise from the top left as the file has them.
   const corners = (...radii: number[]) =>
@@ -8705,6 +8734,26 @@ describe("a shape layer's settings", () => {
     expect(saved()?.match(/data-corner-radius="2"/g)).toHaveLength(3);
     enterNumber(pane, "Corner radius", "0");
     expect(saved()?.match(/data-corner-radius="2"/g)).toHaveLength(2);
+  });
+
+  it("scales corner tracks to the shorter side while still accepting a larger radius by typing", async () => {
+    const { pane, saved, deps } = await opened([CARD]);
+    const tracks = () => [
+      ...(pane.controls?.querySelectorAll<HTMLInputElement>(".canvas-corner-fields input[type=range]") ?? []),
+    ];
+    const [first] = tracks();
+    expect(first.max).toBe("25");
+    first.value = "20";
+    first.dispatchEvent(new Event("input"));
+    expect(tracks().map((track) => track.value)).toEqual(["20", "20", "20", "20"]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    first.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-corner-radius="20"');
+    enterNumber(pane, "Layer height (px)", "80");
+    expect(tracks()[0].max).toBe("40");
+    enterNumber(pane, "Top left radius", "60");
+    expect(tracks()[0].value).toBe("40");
+    expect(boxes(pane)).toMatchObject(corners(60, 60, 60, 60));
   });
 
   it("sets all four of a rectangle's corners while they are linked, and one alone while they aren't", async () => {
@@ -8826,7 +8875,7 @@ describe("a shape layer's settings", () => {
     const paths = () => [...stage()[0].querySelectorAll("path")].map((path) => path.getAttribute("stroke"));
     expect(strokeRow(pane).color.getAttribute("aria-label")).toBe("Stroke color: none");
     expect(strokeRow(pane).color.disabled).toBe(false);
-    expect(strokeRow(pane).rest.map((each) => each.disabled)).toEqual([true, true, true, true]);
+    expect(strokeRow(pane).rest.map((each) => each.disabled)).toEqual([true, true, true, true, true]);
 
     // Looked at, it draws and saves nothing.
     strokeRow(pane).color.click();
@@ -9021,7 +9070,7 @@ describe("a line", () => {
   it("sets its thickness, style and each end in the Controls tab, a default left out of the file", async () => {
     const { pane, deps, saved } = await opened([LINE]);
     expect(heading(pane)).toBe("Shape");
-    const inputs = [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body input") ?? [])];
+    const inputs = [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body input[type=text]") ?? [])];
     expect(inputs.map((each) => each.getAttribute("aria-label"))).toEqual([
       "Stroke width",
       "Thickness",

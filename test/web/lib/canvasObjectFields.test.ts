@@ -55,6 +55,21 @@ describe("where a light stands on its ball", () => {
 });
 
 describe("the fields", () => {
+  it("shows one rotation on the track and keeps turning past its end on a label drag", () => {
+    const { preview, change } = setup({ ...VALUES, view: { ...VALUES.view, turn: 180 } });
+    const track = document.querySelector('input[type=range][aria-label="Turn"]') as HTMLInputElement;
+    expect([track.min, track.max, track.value]).toEqual(["-180", "180", "180"]);
+    const mark = document.querySelector('.field-mark[data-tooltip="Turn"]') as HTMLElement;
+    mark.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 10 }));
+    mark.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 18 }));
+    const next = { view: { ...VALUES.view, turn: -176 } };
+    expect(track.value).toBe("-176");
+    expect(preview).toHaveBeenCalledWith(next);
+    expect(change).not.toHaveBeenCalled();
+    mark.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
+    expect(change).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
   it("changes one value of the view and keeps the others", () => {
     const { enter, change } = setup();
     enter("Turn", "200");

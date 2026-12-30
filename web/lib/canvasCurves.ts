@@ -71,6 +71,14 @@ export function createCurvesEditor(options: {
   let draft: readonly CurvePoint[] | undefined;
   let drag: { id: number; dx: number; dy: number; previous: number; added: boolean; removing: boolean } | undefined;
   const points = () => draft ?? curves[channel] ?? IDENTITY_CURVE;
+  const inputRange = {
+    get min() {
+      return selected > 0 ? points()[selected - 1][0] + 1 : 0;
+    },
+    get max() {
+      return selected >= 0 && selected + 1 < points().length ? points()[selected + 1][0] - 1 : 255;
+    },
+  };
   const canAdd = () => editable && points().length < MAX_CURVE_POINTS;
   const interior = () => selected > 0 && selected < points().length - 1;
   const withoutPoint = () => points().toSpliced(selected, 1);
@@ -129,10 +137,7 @@ export function createCurvesEditor(options: {
   }
 
   function move(x: number, y: number) {
-    const list = points();
-    const min = selected ? list[selected - 1][0] + 1 : 0;
-    const max = selected + 1 < list.length ? list[selected + 1][0] - 1 : 255;
-    return list.with(selected, [clamp(x, min, max), clamp(y)]);
+    return points().with(selected, [clamp(x, inputRange.min, inputRange.max), clamp(y)]);
   }
 
   function resetLevel() {
@@ -181,8 +186,10 @@ export function createCurvesEditor(options: {
     const box = createNumberBox({
       label,
       mark: { letter: label },
+      filled: true,
       min: 0,
       max: 255,
+      range: axis === 0 ? inputRange : undefined,
       step: 1,
       preview: (value) => {
         if (active()) preview(edited(value));

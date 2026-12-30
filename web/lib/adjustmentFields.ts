@@ -146,7 +146,7 @@ export function createAdjustmentFields(
           ? { vignette: plainVignette({ ...shown, [key]: value }) }
           : { [key]: value }) as LookChange;
       const row = createSliderRow({
-        filled: filter === "vignette",
+        filled: true,
         label,
         glyph,
         min,
@@ -180,6 +180,7 @@ export function createAdjustmentFields(
   const kind = adjustmentOf(filter);
   const amount = createNumberBox({
     label: kind.label,
+    filled: true,
     mark: { glyph: kind.glyph },
     min: kind.min,
     max: kind.max,

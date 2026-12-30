@@ -8,7 +8,7 @@
   gap: 4px;
   margin: 0 8px 8px;
   padding: 8px 6px 6px 10px;
-  border-radius: var(--panel-radius);
+  --input-radius: var(--panel-radius);
   cursor: text;
 }
 
@@ -22,10 +22,6 @@
   margin: 0 8px 8px;
   padding: 8px 6px 8px 10px;
   color: var(--text-muted);
-}
-
-#chat-form:has(#chat-input:focus) {
-  border-color: var(--border-focus);
 }
 
 #chat-form.drag-over {

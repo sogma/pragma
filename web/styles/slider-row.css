@@ -33,18 +33,18 @@
   width: calc((var(--slider-row-chars) + 1) * 1ch);
 }
 
-/* A track in colors: each scale sets --slider-track, its first and last
-   colors where the knob's center stops, so the knob sits on its value's
-   color. The ring keeps a white or a black end visible on the panel.
+/* Align the first and last colors with the center of the marker.
+   A filled field carries the scale along its bottom edge. */
+.slider-row.filled[data-track] {
+  --slider-knob-width: 2px;
+}
 
-   The two engines' parts stay in rules of their own: a browser drops a whole
-   rule over one selector it doesn't know. */
-.slider-row-slider[data-track] {
+:is(.slider-row, .slider-row-slider)[data-track] {
   --track-start: calc(var(--slider-knob-width) / 2);
   --track-end: calc(100% - var(--slider-knob-width) / 2);
 }
 
-.slider-row-slider[data-track="hue"] {
+:is(.slider-row, .slider-row-slider)[data-track="hue"] {
   --slider-track: linear-gradient(
     90deg,
     red var(--track-start),
@@ -57,12 +57,21 @@
   );
 }
 
-.slider-row-slider[data-track="gray-color"] {
+:is(.slider-row, .slider-row-slider)[data-track="gray-color"] {
   --slider-track: linear-gradient(90deg, gray var(--track-start), red var(--track-end));
 }
 
-.slider-row-slider[data-track="black-white"] {
+:is(.slider-row, .slider-row-slider)[data-track="black-white"] {
   --slider-track: linear-gradient(90deg, black var(--track-start), white var(--track-end));
+}
+
+.slider-row.filled[data-track]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: var(--slider-track);
 }
 
 .slider-row-slider[data-track]::-webkit-slider-runnable-track {

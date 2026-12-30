@@ -58,7 +58,7 @@ const withHeads = (layer: LineLayer, next: Partial<NonNullable<LineSettings["arr
 export function createLineFields(options: LineFieldsOptions) {
   const { current } = options;
   const number = (
-    shape: Pick<NumberBoxOptions, "label" | "mark" | "min" | "max" | "unit" | "reset" | "compact">,
+    shape: Pick<NumberBoxOptions, "label" | "mark" | "min" | "max" | "unit" | "reset" | "filled">,
     set: (layer: LineLayer, value: number) => LineChange,
   ): NumberBox =>
     createNumberBox({
@@ -77,9 +77,10 @@ export function createLineFields(options: LineFieldsOptions) {
 
   const { label, glyph, unit } = SHAPE_FIELDS.thickness;
   const usual = LINE_DEFAULTS.thickness;
-  const thickness = number({ label, mark: { glyph }, ...LINE_LIMITS.thickness, unit, reset: usual }, (_, value) => ({
-    thickness: value === usual ? undefined : value,
-  }));
+  const thickness = number(
+    { label, mark: { glyph }, ...LINE_LIMITS.thickness, unit, reset: usual, filled: true },
+    (_, value) => ({ thickness: value === usual ? undefined : value }),
+  );
   const style = createSegmented("Line style", STYLES, (value) =>
     options.change({ lineStyle: value === LINE_DEFAULTS.lineStyle ? undefined : value }),
   );
@@ -138,6 +139,7 @@ export function createLineFields(options: LineFieldsOptions) {
     {
       label: "Arrowhead size",
       mark: { glyph: "var(--icon-arrowhead-size)" },
+      filled: true,
       ...LINE_LIMITS.arrowheadSize,
       unit: "%",
       reset: LINE_DEFAULTS.arrowheads.size,

@@ -1075,7 +1075,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   function nameField(value: string, placeholder: string, whole: (value: string) => string) {
     const input = document.createElement("input");
     input.type = "text";
-    input.className = "gallery-tile-field";
+    input.className = "form-input gallery-tile-field";
     input.value = value;
     input.placeholder = placeholder;
     input.spellcheck = false;

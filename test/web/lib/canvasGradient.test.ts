@@ -22,7 +22,7 @@ function setup(stops: readonly GradientStop[], editable = true) {
   const handles = () => [...track.querySelectorAll<HTMLButtonElement>("button")];
   const places = () => handles().map((handle) => Number(handle.getAttribute("aria-valuenow")));
   const current = () => handles().findIndex((handle) => handle.getAttribute("aria-current") === "true");
-  const input = (name: string) => must<HTMLInputElement>(`input[aria-label="Stop ${name}"]`);
+  const input = (name: string) => must<HTMLInputElement>(`input[type=text][aria-label="Stop ${name}"]`);
   const remove = must<HTMLButtonElement>('[aria-label="Remove the stop"]');
   // `at` is a percent of the bar, whose pixels are two to each.
   const pointer = (type: string, at: number, target: HTMLElement = track) =>
@@ -199,6 +199,27 @@ describe("the gradient editor", () => {
     enter("position", "70");
     expect(edits.change).toHaveBeenLastCalledWith([THREE[0], stop("#00ff00", 0.25, 70), THREE[2]]);
     expect(edits.change).toHaveBeenCalledTimes(2);
+  });
+
+  it("previews only the selected stop and keeps its position range between adjacent stops", () => {
+    const { edits, editor, input, places } = setup(THREE);
+    const opacity = must<HTMLInputElement>('input[type=range][aria-label="Stop opacity"]');
+    const position = must<HTMLInputElement>('input[type=range][aria-label="Stop position"]');
+    editor.select(1);
+    opacity.value = "25";
+    opacity.dispatchEvent(new Event("input"));
+    expect(edits.preview).toHaveBeenLastCalledWith([THREE[0], stop("#00ff00", 0.25, 40), THREE[2]]);
+    expect(edits.change).not.toHaveBeenCalled();
+    opacity.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(edits.cancel).toHaveBeenCalledOnce();
+    expect(opacity.value).toBe("100");
+    editor.select(2);
+    position.value = "15";
+    position.dispatchEvent(new Event("input"));
+    expect(places()).toEqual([0, 40, 40]);
+    position.dispatchEvent(new Event("change"));
+    expect(edits.change).toHaveBeenCalledExactlyOnceWith([THREE[0], THREE[1], stop("#0000ff", 1, 40)]);
+    expect([position.value, input("position").value]).toEqual(["40", "40%"]);
   });
 
   it("adds none past 16, and takes the nearest instead", () => {

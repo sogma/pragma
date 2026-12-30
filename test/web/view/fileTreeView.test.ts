@@ -417,10 +417,8 @@ describe("createTreeView — inline rename", () => {
   it("keeps a folder's icon before its rename input", () => {
     const list = drawTree([DIR], "", baseCtx({ editingPath: "projects" }));
     const label = list.querySelector('[data-path="projects"]');
-    expect([...(label?.children ?? [])].map((child) => child.className || child.tagName)).toEqual([
-      "node-icon",
-      "INPUT",
-    ]);
+    expect(label?.children).toHaveLength(2);
+    expect(label?.querySelector(":scope > .node-icon + input.form-input")).toBeTruthy();
   });
 });
 
@@ -429,7 +427,7 @@ describe("createTreeView — pending create row", () => {
     const ctx = baseCtx({ pendingCreate: { parentPath: "", type: "file" } });
     const list = drawTree([FILE], "", ctx);
     const first = list.querySelector(":scope > li:first-child");
-    expect(first?.querySelector("input")).not.toBeNull();
+    expect(first?.querySelector("input.form-input")).not.toBeNull();
     expect(first?.querySelector("input")?.placeholder).toBe("Note name");
   });
 

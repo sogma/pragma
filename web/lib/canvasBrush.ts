@@ -60,6 +60,7 @@ function createBrushBox(name: BrushField, actions: BrushActions) {
   return createNumberBox({
     label,
     mark: { glyph: `var(--icon-${glyph})` },
+    filled: true,
     ...BRUSH_LIMITS[name],
     step: 1,
     unit,

@@ -34,6 +34,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.canvas-line-drawn .number-box-input {
+  width: 7ch;
+}
+
 .canvas-line-end {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
 }

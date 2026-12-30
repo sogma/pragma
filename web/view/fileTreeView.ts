@@ -118,6 +118,7 @@ function renderCreateRow(
   const glyph = pendingCreate.type === "directory" ? "folder" : fileType;
   label.appendChild(renderTreeIcon({ glyph }, undefined));
   const input = document.createElement("input");
+  input.className = "form-input";
   input.type = "text";
   input.placeholder = createPlaceholder(pendingCreate);
   input.value = pendingCreate.initialName ?? "";
@@ -458,6 +459,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       label.classList.add("editing");
       label.draggable = false;
       const input = document.createElement("input");
+      input.className = "form-input";
       input.type = "text";
       input.value = showFullName ? node.name : stripExtension(node.name);
       attachEditInputHandlers(

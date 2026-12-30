@@ -76,6 +76,13 @@
   overflow-y: auto;
 }
 
+/* Extend the scroll area into the panel's padding so the first and last
+   fields have room for the glow without moving the controls. */
+.dialog-body:has(.form-input) {
+  margin: calc(-1 * var(--dialog-gap));
+  padding: var(--dialog-gap);
+}
+
 /* On the way to a new height (lib/easeResize.ts) the content is held at the
    size it ends at, and the panel uncovers or closes in on it. What slides up
    from below the content's own edge is drawn past it, except where the content

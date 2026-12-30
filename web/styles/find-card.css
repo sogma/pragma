@@ -134,10 +134,6 @@
   padding: 0 2px 0 7px;
 }
 
-.find-card-field:focus-within {
-  border-color: var(--border-focus);
-}
-
 .find-card-input {
   flex: 1;
   min-width: 0;

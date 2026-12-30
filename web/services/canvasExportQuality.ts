@@ -44,6 +44,7 @@ export function createQualityField(make: MakePicture): QualityField {
   const element = el("div", "export-quality");
   const changed = () => element.dispatchEvent(new Event("input", { bubbles: true }));
   const row = createSliderRow({
+    filled: true,
     label: "Quality",
     min: EXPORT_QUALITY.min,
     max: EXPORT_QUALITY.max,

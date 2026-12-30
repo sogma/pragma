@@ -75,6 +75,7 @@ export function createMaskFields({ preview, change, cancel, invert }: MaskFields
   const softness = createNumberBox({
     label: "Softness",
     mark: { glyph: "var(--icon-blur)" },
+    filled: true,
     min: 0,
     max: MASK_LIMITS.softness,
     step: 1,
@@ -87,6 +88,7 @@ export function createMaskFields({ preview, change, cancel, invert }: MaskFields
   const opacity = createNumberBox({
     label: "Mask opacity",
     mark: { glyph: "var(--icon-opacity)" },
+    filled: true,
     min: 0,
     max: 100,
     step: 1,

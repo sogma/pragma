@@ -463,7 +463,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     emptied?: { hint: string; submit(): void },
   ): void {
     label.classList.add("editing");
-    const input = el("input");
+    const input = el("input", "form-input");
     input.type = "text";
     input.value = initial;
     input.placeholder = emptied?.hint ?? what;

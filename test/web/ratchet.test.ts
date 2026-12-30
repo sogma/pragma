@@ -41,7 +41,7 @@ const HEX_OUTSIDE_TOKEN_BLOCKS_CEILING = 2;
 // primitive or a token of web/styles/scale.css could carry it. A surface's
 // own size still counts; the counts only go down.
 const FONT_SIZE_PX_CEILING = 34;
-const RADIUS_PX_CEILING = 22;
+const RADIUS_PX_CEILING = 21;
 const SCALE_FILE = "web/styles/scale.css";
 
 // The stylesheet is one file per component under web/styles/, plus a text

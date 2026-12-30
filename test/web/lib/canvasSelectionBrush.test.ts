@@ -39,20 +39,21 @@ describe("the Selection brush", () => {
     const setting = memorySetting(SELECTION_BRUSH_DEFAULTS);
     const preview = vi.fn();
     const panel = createSelectionBrushPanel(setting, preview);
-    const size = must<HTMLInputElement>('input[aria-label="Size"]', panel.element);
+    const size = must<HTMLInputElement>('input[type=text][aria-label="Size"]', panel.element);
     const look = must(".canvas-brush-look", panel.element);
     expect(look.querySelector("canvas.canvas-brush-stroke")).not.toBeNull();
     expect(look.querySelector(".canvas-text-swatch")).toBeNull();
     const mode = must('[aria-label="Selection mode"]', look);
     const [add, subtract] = mode.querySelectorAll("button");
     expect([add, subtract].map((button) => button.getAttribute("aria-label"))).toEqual(["Add", "Subtract"]);
-    const fields = panel.element.querySelectorAll(".canvas-brush-numbers .number-box input");
-    expect([...fields].map((field) => field.getAttribute("aria-label"))).toEqual([
-      "Size",
-      "Hardness",
-      "Overlay opacity",
-    ]);
-    expect(panel.element.querySelector('input[type="range"]')).toBeNull();
+    for (const type of ["text", "range"]) {
+      const fields = panel.element.querySelectorAll(`.canvas-brush-numbers .number-box.filled input[type=${type}]`);
+      expect([...fields].map((field) => field.getAttribute("aria-label"))).toEqual([
+        "Size",
+        "Hardness",
+        "Overlay opacity",
+      ]);
+    }
     expect(add.getAttribute("aria-pressed")).toBe("true");
     subtract.click();
     expect(add.getAttribute("aria-pressed")).toBe("false");
@@ -85,6 +86,28 @@ describe("the Selection brush", () => {
     panel.dispose();
   });
 
+  it("sets the brush size directly on its track and restores the saved size on cancellation", () => {
+    const setting = memorySetting(SELECTION_BRUSH_DEFAULTS);
+    const preview = vi.fn();
+    const panel = createSelectionBrushPanel(setting, preview);
+    const track = must<HTMLInputElement>('input[type=range][aria-label="Size"]', panel.element);
+    const field = must<HTMLInputElement>('input[type=text][aria-label="Size"]', panel.element);
+    expect([track.min, track.max]).toEqual(["1", "1000"]);
+    track.value = "610";
+    track.dispatchEvent(new Event("input"));
+    expect(preview).toHaveBeenLastCalledWith({ ...SELECTION_BRUSH_DEFAULTS, size: 610 });
+    expect(field.value).toBe("610 px");
+    expect(setting.get()).toEqual(SELECTION_BRUSH_DEFAULTS);
+    track.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(preview).toHaveBeenLastCalledWith(undefined);
+    expect([track.value, field.value]).toEqual(["40", "40 px"]);
+    track.value = "1000";
+    track.dispatchEvent(new Event("input"));
+    track.dispatchEvent(new Event("change"));
+    expect(setting.get()).toEqual({ ...SELECTION_BRUSH_DEFAULTS, size: 1000 });
+    panel.dispose();
+  });
+
   it.each([
     ["hardness", "Hardness"],
     ["opacity", "Overlay opacity"],
@@ -92,7 +115,7 @@ describe("the Selection brush", () => {
     const setting = memorySetting(SELECTION_BRUSH_DEFAULTS);
     const preview = vi.fn();
     const panel = createSelectionBrushPanel(setting, preview);
-    const input = must<HTMLInputElement>(`input[aria-label="${label}"]`, panel.element);
+    const input = must<HTMLInputElement>(`input[type=text][aria-label="${label}"]`, panel.element);
     const initial = SELECTION_BRUSH_DEFAULTS[name];
     const changed = { ...SELECTION_BRUSH_DEFAULTS, [name]: initial - 10 };
     expect(input.value).toBe(`${initial}%`);

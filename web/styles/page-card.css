@@ -21,10 +21,6 @@
   padding: 0 7px;
 }
 
-.page-card-field:focus-within {
-  border-color: var(--border-focus);
-}
-
 .page-card-input {
   width: 4ch;
   padding: 0;

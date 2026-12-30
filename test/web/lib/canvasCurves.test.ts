@@ -27,8 +27,8 @@ function setup(curves: Curves = {}, editable = true) {
     if (!found) throw new Error(`No ${label} button`);
     return found;
   };
-  const input = must<HTMLInputElement>('[aria-label="Input"]');
-  const output = must<HTMLInputElement>('[aria-label="Output"]');
+  const input = must<HTMLInputElement>('input[type="text"][aria-label="Input"]');
+  const output = must<HTMLInputElement>('input[type="text"][aria-label="Output"]');
   return { actions, editor, graph, pointer, point, button, input, output };
 }
 
@@ -93,6 +93,34 @@ describe("Curves editor", () => {
         [0, 0],
         [174, 0],
         [175, 230],
+      ],
+    });
+  });
+
+  it("keeps the coordinate tracks in sync with selection, cancellation and neighboring points", () => {
+    const { actions, point, input, output } = setup();
+    const x = must<HTMLInputElement>('input[type="range"][aria-label="Input"]');
+    const y = must<HTMLInputElement>('input[type="range"][aria-label="Output"]');
+    expect(x.disabled && y.disabled).toBe(true);
+    point(0).focus();
+    expect(x.max).toBe("254");
+    y.value = "115";
+    y.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(output.value).toBe("115");
+    expect(point(0).getAttribute("aria-label")).toBe("Point 1, Input 0, Output 115");
+    y.dispatchEvent(new PointerEvent("pointercancel"));
+    expect([output.value, y.value]).toEqual(["0", "0"]);
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
+    x.value = "255";
+    x.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.value).toBe("254");
+    expect(actions.change).not.toHaveBeenCalled();
+    x.dispatchEvent(new Event("change"));
+    expect([input.value, x.value]).toEqual(["254", "254"]);
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith({
+      rgb: [
+        [254, 0],
+        [255, 255],
       ],
     });
   });
@@ -482,7 +510,7 @@ describe("Curves editor", () => {
     );
     output.dispatchEvent(new Event("blur"));
     expect(actions.change).not.toHaveBeenCalled();
-    expect(must<HTMLInputElement>('[aria-label="Output"]').value).toBe("12");
+    expect(must<HTMLInputElement>('input[type="text"][aria-label="Output"]').value).toBe("12");
     expect(button("Reset point").disabled).toBe(false);
   });
 
@@ -507,7 +535,7 @@ describe("Curves editor", () => {
     key(output, "ArrowUp");
     editor.show({}, true);
     output.dispatchEvent(new Event("blur"));
-    expect(must<HTMLInputElement>('[aria-label="Output"]').value).toBe("0");
+    expect(must<HTMLInputElement>('input[type="text"][aria-label="Output"]').value).toBe("0");
     expect(actions.cancel).toHaveBeenCalledTimes(2);
     expect(actions.change).not.toHaveBeenCalled();
   });

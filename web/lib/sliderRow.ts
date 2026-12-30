@@ -84,7 +84,10 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   slider.max = String(logarithmic ? LOG_STEPS : max);
   slider.step = String(logarithmic ? 1 : step);
   slider.setAttribute("aria-label", label);
-  if (track) slider.dataset.track = track;
+  if (track) {
+    slider.dataset.track = track;
+    if (filled) element.dataset.track = track;
+  }
   const name = filled ? draggableLabel() : el("span", "", label);
   name.classList.add("slider-row-label");
   name.setAttribute("aria-hidden", "true");

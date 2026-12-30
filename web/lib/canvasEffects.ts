@@ -126,6 +126,8 @@ export function createStrokeFields(options: StrokeFieldsOptions) {
   });
   const width = createNumberBox({
     label: "Stroke width",
+    filled: true,
+    range: { min: 1, max: Math.min(100, options.maxWidth) },
     min: 1,
     max: options.maxWidth,
     step: 1,
@@ -208,6 +210,7 @@ export function createEffectFields(
   ): NumberBox =>
     createNumberBox({
       ...shape,
+      filled: true,
       step: 1,
       preview: (value) => preview(set(value)),
       change: (value) => {

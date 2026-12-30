@@ -1745,12 +1745,19 @@ test("draws a shape by a drag with the Shape tool, strokes it and places one by 
   await expect(page.locator(".editor-canvas .canvas-selection")).toBeVisible();
 
   // A new shape's stroke is at hand in its settings.
-  const width = page.getByLabel("Stroke width");
+  const width = page.getByRole("textbox", { name: "Stroke width", exact: true });
   await expect(width).toBeDisabled();
   await page.getByRole("button", { name: "Stroke color: none" }).click();
   await page.getByRole("button", { name: "Set custom color" }).click();
   await page.keyboard.type("#ff0000");
   await page.keyboard.press("Enter");
+  const stroke = page.getByRole("slider", { name: "Stroke width", exact: true });
+  await stroke.press("End");
+  await expect(width).toHaveValue("100 px");
+  await width.fill("175");
+  await width.press("Enter");
+  await expect(width).toHaveValue("175 px");
+  await expect(stroke).toHaveValue("100");
   await width.fill("2");
   await width.press("Enter");
   await page.getByRole("button", { name: "Inside", exact: true }).click();
@@ -1827,8 +1834,9 @@ test("draws a line by a drag, pulls an end by its handle and gives it a head, th
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-x="3" data-y="24" data-width="14" data-height="1"/);
 
   const set = async (label: string, value: string) => {
-    await page.getByLabel(label, { exact: true }).fill(value);
-    await page.getByLabel(label, { exact: true }).press("Enter");
+    const input = page.getByRole("textbox", { name: label, exact: true });
+    await input.fill(value);
+    await input.press("Enter");
   };
   await set("Thickness", "2");
   await page.getByRole("button", { name: "End arrowhead: None" }).click();
@@ -1931,8 +1939,8 @@ test("draws a path with the Pen, undoes a point, moves one and closes it, the ed
   await page.getByLabel("Point Y", { exact: true }).fill("36");
   await page.getByLabel("Point Y", { exact: true }).press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-path="M0 0 L100 0 L100 100 L0 100 Z"/);
-  await page.getByLabel("Stroke width", { exact: true }).fill("5");
-  await page.getByLabel("Stroke width", { exact: true }).press("Enter");
+  await page.getByRole("textbox", { name: "Stroke width", exact: true }).fill("5");
+  await page.getByRole("textbox", { name: "Stroke width", exact: true }).press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toContain('data-stroke="5 #000000 center"');
 
   // Its stroke along the top and the left, clear of the selection's own line,
@@ -4652,6 +4660,42 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
     .toEqual(INVERTED);
 });
 
+test("drags a filled adjustment label relatively and sets the value directly just below it", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await canvasPanels(page);
+  await page.locator(".canvas-view .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Hue/Saturation", exact: true }).click();
+  const panel = page.locator("#inspector-controls .canvas-sliders");
+  const slider = panel.getByRole("slider", { name: "Hue" });
+  const label = panel.locator(".field-mark", { hasText: "Hue" });
+  await expect(slider).toHaveValue("0");
+  const mark = await label.boundingBox();
+  const track = await slider.boundingBox();
+  if (!mark || !track) throw new Error("Missing Hue field");
+  const x = mark.x + mark.width / 2;
+  const y = mark.y + mark.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(slider).toHaveValue("0");
+  await page.mouse.move(x + 12, y, { steps: 3 });
+  await page.mouse.up();
+  await expect(slider).toHaveValue("6");
+  await expect.poll(fileText(root, canvasPath)).toContain('data-hue-saturation="6 0 0"');
+  await page.mouse.click(x, track.y + track.height - 2);
+  expect(Number(await slider.inputValue())).toBeLessThan(-90);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(slider).toHaveValue("6");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(slider).toHaveValue("0");
+});
+
 test("previews Levels while preserving the input histogram and undoes the drag in one step", async ({
   page,
   request,
@@ -4674,7 +4718,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   const histogram = editor.locator(".canvas-levels-group > svg path");
   await expect(histogram).toHaveAttribute("d", /^M/);
   const before = await histogram.getAttribute("d");
-  const handle = editor.getByRole("slider", { name: "Gamma" });
+  const handle = editor.getByRole("slider", { name: "Gamma", exact: true });
   await handle.hover();
   const track = await editor.locator(".canvas-levels-track").first().boundingBox();
   if (!track) throw new Error("no input levels");
@@ -5765,6 +5809,19 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await expect.poll(text).toMatch(/data-x="34" data-y="28"[^>]*data-width="24" data-height="48"/);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByLabel("Layer width (%)", { exact: true })).toHaveValue("100");
+  // Both ends are a half turn, but the field should stay at the end chosen.
+  const rotation = page.getByRole("slider", { name: "Rotation", exact: true });
+  await rotation.press("Home");
+  await expect(rotation).toHaveValue("-180");
+  await expect(angle).toHaveValue("-180");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(rotation).toHaveValue("90");
+  await expect(rotation).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(rotation).toHaveValue("-180");
+  await rotation.press("End");
+  await expect(rotation).toHaveValue("180");
+  await expect(angle).toHaveValue("180");
   await angle.fill("45.25");
   await angle.press("Enter");
   await expect.poll(text).toContain('data-rotation="45.25"');
