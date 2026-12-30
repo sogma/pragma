@@ -23,7 +23,7 @@ export async function startMigrations(root: string): Promise<void> {
       continue;
     }
     const count = report.converted.length;
-    if (count) console.log(`Updated ${count} ${count === 1 ? report.singular : report.plural} to the new format`);
+    if (count) console.log(`Migrated ${count} ${count === 1 ? report.singular : report.plural}`);
     if (previous?.converted.length) {
       report.converted = [...new Set([...previous.converted, ...report.converted])];
       report.unkept = [...new Set([...previous.unkept, ...report.unkept])];

@@ -151,6 +151,14 @@ describe("logRunUsage", () => {
 });
 
 describe("logEntry", () => {
+  it("marks confirmations in the Console and in copied text", () => {
+    const { modelConsole, consoleEntries } = setup();
+    modelConsole.logEntry("success", "Notes", "Migrated 1 note", "a.md");
+    const entry = consoleEntries.querySelector(".console-entry-level-success");
+    expect(entry).not.toBeNull();
+    expect(modelConsole.allText()).toBe("[success] Notes  Migrated 1 note\na.md");
+  });
+
   it("writes an entry through with the given level/kind/label/content unchanged", () => {
     const { modelConsole, consoleEntries } = setup();
     modelConsole.logEntry("error", "GIT", "Sync Changes", "Sync failed.");

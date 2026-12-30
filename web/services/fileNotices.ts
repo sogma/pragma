@@ -1,20 +1,18 @@
-// What each open file has to say for itself, counted on its status bar by
-// the Console's three levels: an error a call on it met, what's wrong with it
-// (docs/architecture.md, Feedback and interaction), what a run or a publish of it
-// noticed. Live state, each source's say replacing its own last, so a bar
-// shows what is current; the Console keeps the record.
+// Each source replaces its file's notices so the status bar shows what's
+// current. The Console keeps the record, including confirmations of finished
+// work that don't count toward a file's notices.
 
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { ConsoleEntry, ConsoleEntryLevel } from "./modelConsole.ts";
 
-/** How many things each level says about one file. */
-export type NoticeCounts = Readonly<Record<ConsoleEntryLevel, number>>;
+export type NoticeLevel = Exclude<ConsoleEntryLevel, "success">;
+export type NoticeCounts = Readonly<Record<NoticeLevel, number>>;
 export type NoticesByPath = ReadonlyMap<string, NoticeCounts>;
 
 /** A Console entry about one file, counted on its status bar. */
 export interface FileNotice {
-  level: ConsoleEntryLevel;
+  level: NoticeLevel;
   kind: string;
   label: string;
   content: string;
@@ -26,7 +24,7 @@ export interface FileNotice {
 }
 
 export interface FileNoticesDeps {
-  log(level: ConsoleEntryLevel, kind: string, label: string, content: string, need?: SetupNeed): ConsoleEntry;
+  log(level: NoticeLevel, kind: string, label: string, content: string, need?: SetupNeed): ConsoleEntry;
   showConsole(): void;
 }
 
@@ -43,13 +41,13 @@ export interface FileNotices {
   reportProblems(path: string, problems: readonly string[]): void;
   subscribe(listener: (notices: NoticesByPath) => void): () => void;
   /** Opens the Console at `path`'s first notice of `level`. */
-  reveal(path: string, level: ConsoleEntryLevel): void;
+  reveal(path: string, level: NoticeLevel): void;
 }
 
 // A notice as a bar counts it, with what writes its entry again.
 interface Held {
   source: string;
-  level: ConsoleEntryLevel;
+  level: NoticeLevel;
   count: number;
   write(): ConsoleEntry;
   entry: ConsoleEntry;

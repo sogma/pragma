@@ -14,7 +14,7 @@ import type { SpaceChanges } from "./spaceChanges.ts";
 // No "pending" state: an entry is written once, after the
 // outcome is already known, never created early and mutated in place — a
 // call that's still in flight simply hasn't logged anything yet.
-export type ConsoleEntryLevel = "info" | "warn" | "error";
+export type ConsoleEntryLevel = "info" | "success" | "warn" | "error";
 
 // `context` is what a generation sent as context, as lines, and `warn` that
 // some of it fell short, which marks the entry as a warning; `prompt` the

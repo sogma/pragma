@@ -27,10 +27,9 @@ import {
   readBarPath,
 } from "../services/barPath.ts";
 import type { ReadoutAction } from "../services/editorPanes.ts";
-import type { NoticesByPath } from "../services/fileNotices.ts";
+import type { NoticeLevel, NoticesByPath } from "../services/fileNotices.ts";
 import type { WorkByPath } from "../services/fileWork.ts";
 import type { ContextMenuService } from "../services/menus.ts";
-import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
 import { openRecentList } from "../services/recentList.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
 import type { ThreadReviews } from "../services/threadReviews.ts";
@@ -63,7 +62,7 @@ export interface StatusbarDeps {
   /** The chord that does the same, for the button's tooltip. */
   shortcutFor(direction: Direction): string | undefined;
   /** Opens the Console at `path`'s first notice of `level`. */
-  showNotices(path: string, level: ConsoleEntryLevel): void;
+  showNotices(path: string, level: NoticeLevel): void;
   /** Opens a folder named in the path as a gallery, in the place of the
    * bar's group's tab unless `place` asks otherwise. */
   openFolder(path: string, place?: OpenPlace): void;

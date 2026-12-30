@@ -36,7 +36,7 @@ const [A, B] = ["a.md", "art/b.md"];
 const KEPT = "History keeps the earlier versions for up to 7 days.";
 const UNKEPT = "History has no earlier version of:";
 
-it("opens the Console once for all updates and names each migration's files", async () => {
+it("opens the Console once for all migrations and names each migration's files", async () => {
   expect(await told()).toEqual({ opened: [], logged: [] });
   expect(
     await told(
@@ -46,15 +46,15 @@ it("opens the Console once for all updates and names each migration's files", as
   ).toEqual({
     opened: [true],
     logged: [
-      ["info", "Notes", "Updated 2 notes to the new format", [KEPT, A, B]],
-      ["info", "Stories", "Updated 1 story to the new format", [KEPT, "draft.html"]],
+      ["success", "Notes", "Migrated 2 notes", [A, B, "", KEPT]],
+      ["success", "Stories", "Migrated 1 story", ["draft.html", "", KEPT]],
     ],
   });
 });
 
-it("speaks of History only for the files it kept", async () => {
+it("puts the History note after the files it kept and lists the others separately", async () => {
   const lines = async (unkept: string[]) => (await told({ converted: [A, B], unkept })).logged[0][3];
-  expect(await lines([B])).toEqual([KEPT, A, UNKEPT, B]);
+  expect(await lines([B])).toEqual([A, "", KEPT, "", UNKEPT, B]);
   expect(await lines([A, B])).toEqual([UNKEPT, A, B]);
 });
 
@@ -65,13 +65,6 @@ it("shows each reason without opening the Console when no file changed", async (
   ];
   expect(await told({ left })).toEqual({
     opened: [],
-    logged: [
-      [
-        "warn",
-        "Notes",
-        "2 notes couldn't be updated to the new format",
-        [`${A} — Missing title.`, `${B} — Unknown format.`],
-      ],
-    ],
+    logged: [["warn", "Notes", "Couldn't migrate 2 notes", [`${A} — Missing title.`, `${B} — Unknown format.`]]],
   });
 });
