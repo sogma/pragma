@@ -136,34 +136,21 @@
 
 .color-picker-fields {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) 1ch;
-  gap: 4px 6px;
-  align-items: center;
+  gap: 6px;
   font-size: var(--control-font-size);
-  color: var(--text-secondary);
 }
 
-/* A field's name, dragged sideways to change its value. */
-.color-picker-scrub {
-  padding: 3px 0;
-  cursor: ew-resize;
-  touch-action: none;
-}
+@media (forced-colors: active) {
+  .color-picker .form-input:focus-within {
+    outline: 2px solid Highlight;
+  }
 
-.color-picker-scrub:hover {
-  color: var(--text-primary);
-}
-
-.color-picker-number {
-  width: 100%;
-  padding: 3px 6px;
-  font-size: var(--control-font-size);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.color-picker-unit {
-  color: var(--text-muted);
+  /* These colors are the values being edited. */
+  .color-picker-swatch,
+  .color-picker-compare,
+  .color-picker .color-wheel-knob {
+    forced-color-adjust: none;
+  }
 }
 
 .color-picker-hex-row {

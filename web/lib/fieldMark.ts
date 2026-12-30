@@ -54,9 +54,11 @@ export function createFieldMark(label: string, shape: FieldMarkShape, drag: Fiel
       drag.move(from, Math.round(travel / DRAG_STEP) * (at.shiftKey ? 10 : 1));
     };
     const end = (at: PointerEvent) => {
+      if (at.pointerId !== event.pointerId) return;
       mark.removeEventListener("pointermove", move);
       mark.removeEventListener("pointerup", end);
       mark.removeEventListener("pointercancel", end);
+      document.removeEventListener("lostpointercapture", end, true);
       root.classList.remove("resizing-ew");
       if (moved) drag.end(at.type === "pointerup");
       else if (at.type === "pointerup") drag.click();
@@ -64,6 +66,9 @@ export function createFieldMark(label: string, shape: FieldMarkShape, drag: Fiel
     mark.addEventListener("pointermove", move);
     mark.addEventListener("pointerup", end);
     mark.addEventListener("pointercancel", end);
+    // If Escape removes a popover during a drag, the document receives
+    // the lost capture and must release the resize cursor.
+    document.addEventListener("lostpointercapture", end, true);
   });
   mark.addEventListener("dblclick", () => drag.reset?.());
 

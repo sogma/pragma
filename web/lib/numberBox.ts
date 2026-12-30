@@ -46,6 +46,8 @@ export interface NumberBoxOptions {
   presets?: { values: readonly number[]; menus: PickerMenus; align?: "start" | "end" };
   /** Draw this number, keep nothing. */
   preview(value: number): void;
+  /** Also preview valid numbers as they are typed, leaving the text and caret alone. */
+  previewOnInput?: boolean;
   /** Keep this number. */
   change(value: number | undefined): void;
   /** A preview ended with nothing kept. */
@@ -54,9 +56,8 @@ export interface NumberBoxOptions {
 
 export interface NumberBox {
   element: HTMLDivElement;
-  /** Shows a value, or none. A number typed, stepped or dragged to stays
-   * until it is applied or dropped. */
-  show(value: number | undefined): void;
+  /** Keep a pending edit unless another control has taken over the same value. */
+  show(value: number | undefined, replacePending?: boolean): void;
   setDisabled(disabled: boolean): void;
 }
 
@@ -106,6 +107,10 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   function display(n: number | undefined): void {
     input.value = shown(n);
+    displayRange(n);
+  }
+
+  function displayRange(n: number | undefined): void {
     if (!range) return;
     const { min, max } = bounds;
     if (range.min !== String(min)) range.min = String(min);
@@ -248,6 +253,11 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   input.addEventListener("input", () => {
     pending = true;
     drawn = undefined;
+    if (!options.previewOnInput) return;
+    const n = read();
+    if (typeof n !== "number") return;
+    displayRange(n);
+    options.preview(n);
   });
   input.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
@@ -274,7 +284,11 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   return {
     element,
-    show(next) {
+    show(next, replacePending) {
+      if (replacePending) {
+        pending = false;
+        drawn = undefined;
+      }
       value = next === undefined ? undefined : normalize(next);
       if (!pending) display(value);
     },

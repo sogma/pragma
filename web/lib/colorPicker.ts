@@ -9,6 +9,7 @@ import { createColorWheel } from "./colorWheel.ts";
 import { el, iconButton } from "./dom.ts";
 import { openFlyout } from "./flyout.ts";
 import { LOGO_COLORS } from "./logoColors.ts";
+import { createNumberBox } from "./numberBox.ts";
 import { createSegmented } from "./segmented.ts";
 
 export interface ColorPickerOptions {
@@ -178,6 +179,7 @@ export function openColorPicker({
       previewing = true;
       onPreview(next);
     },
+    onCancel: endPreview,
     onSettle: (next) => {
       if (escaping) return;
       if (next === committed) {
@@ -209,10 +211,10 @@ export function openColorPicker({
   footer.append(toggle, custom.element);
   popover.appendChild(footer);
 
-  // Escape puts back the color the popover opened with, as every change
-  // here has already reached the target. Caught before the app's own Escape,
-  // which closes a popover and keeps what it holds.
-  popover.addEventListener("keydown", (event) => {
+  // Capture Escape before a number field can keep it for its own edit.
+  // All settled changes have reached the target, so put back the opening color.
+  popover.addEventListener("keydown", restoreOnEscape, true);
+  function restoreOnEscape(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
     event.preventDefault();
     escaping = true;
@@ -221,7 +223,7 @@ export function openColorPicker({
       else pick(current);
     }
     flyout.close();
-  });
+  }
 
   // --- Mount, focus --------------------------------------------------------
   const flyout = openFlyout(anchor, popover, () => {
@@ -298,6 +300,7 @@ interface EyeDropperApi {
 function createCustom(opts: {
   original: string;
   onInput: (value: string) => void;
+  onCancel: () => void;
   onSettle: (value: string) => void;
   onDone: () => void;
 }) {
@@ -325,47 +328,42 @@ function createCustom(opts: {
   compare.append(fresh, before);
 
   const fields = el("div", "color-picker-fields");
-  const rows = [0, 1, 2].map((index) => {
-    const label = el("span", "color-picker-scrub");
-    label.dataset.tooltip = "Drag to change";
-    const input = el("input", "form-input color-picker-number");
-    input.type = "text";
-    input.inputMode = "decimal";
-    input.spellcheck = false;
-    const unit = el("span", "color-picker-unit");
-    fields.append(label, input, unit);
-    const spec = () => FIELDS[fieldModel][index];
-
-    input.addEventListener("input", () => {
-      const n = parseFloat(input.value);
-      if (Number.isFinite(n)) show(spec().write(hsb, Math.min(spec().max, Math.max(0, n))), input);
+  function createChannels() {
+    fields.replaceChildren();
+    return FIELDS[fieldModel].map((spec) => {
+      const box = createNumberBox({
+        label: spec.label,
+        mark: { letter: spec.label },
+        filled: true,
+        min: 0,
+        max: spec.max,
+        step: 1,
+        decimals: 6,
+        unit: spec.unit,
+        previewOnInput: true,
+        // Always start from the settled color. An HSL drag through black
+        // would otherwise lose the saturation for the rest of the drag.
+        preview(value) {
+          const next = value === Math.round(spec.read(hsb)) ? hsb : spec.write(hsb, value);
+          draw(next, spec);
+          onInput(hsbToHex(next));
+        },
+        change(value) {
+          if (value === undefined) return;
+          hsb = spec.write(hsb, value);
+          draw(hsb);
+          settle();
+        },
+        cancel() {
+          draw(hsb);
+          opts.onCancel();
+        },
+      });
+      fields.append(box.element);
+      return { spec, box };
     });
-    input.addEventListener("change", () => {
-      showField(index);
-      settle();
-    });
-
-    let scrub: { x: number; value: number } | null = null;
-    label.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      label.setPointerCapture?.(event.pointerId);
-      scrub = { x: event.clientX, value: spec().read(hsb) };
-    });
-    label.addEventListener("pointermove", (event) => {
-      if (!scrub) return;
-      const step = spec().max === 100 ? 0.5 : 1;
-      show(spec().write(hsb, Math.min(spec().max, Math.max(0, scrub.value + (event.clientX - scrub.x) * step))));
-    });
-    const release = (): void => {
-      if (!scrub) return;
-      scrub = null;
-      settle();
-    };
-    label.addEventListener("pointerup", release);
-    label.addEventListener("pointercancel", release);
-    return { label, input, unit };
-  });
+  }
+  let channels = createChannels();
   readout.append(compare, fields);
 
   const hexRow = el("div", "color-picker-hex-row");
@@ -391,9 +389,11 @@ function createCustom(opts: {
       { value: "rgb", label: "RGB", className: "" },
     ],
     (model) => {
+      if (fieldModel === model) return;
       fieldModel = model;
       models.select(model);
-      for (const index of rows.keys()) showField(index);
+      channels = createChannels();
+      draw(hsb);
     },
   );
   models.select(fieldModel);
@@ -428,30 +428,23 @@ function createCustom(opts: {
 
   element.append(wheel.element, readout, hexRow);
 
-  function showField(index: number): void {
-    const spec = FIELDS[fieldModel][index];
-    const row = rows[index];
-    row.label.textContent = spec.label;
-    row.input.setAttribute("aria-label", spec.label);
-    row.input.value = String(Math.round(spec.read(hsb)));
-    row.unit.textContent = spec.unit;
-  }
-
   // `source` is what the change came from, left as the user has it.
   function show(next: Hsb, source?: "wheel" | HTMLInputElement): void {
+    hsb = next;
     draw(next, source);
-    onInput(hsbToHex(hsb));
+    onInput(hsbToHex(next));
   }
 
-  function draw(next: Hsb, source?: "wheel" | HTMLInputElement): void {
-    hsb = next;
-    const hex = hsbToHex(hsb);
-    if (source !== "wheel") wheel.set(hsb);
+  function draw(next: Hsb, source?: "wheel" | HTMLInputElement | FieldSpec): void {
+    const hex = hsbToHex(next);
+    if (source !== "wheel") wheel.set(next);
     fresh.style.background = hex;
     if (source !== hexInput) hexInput.value = hex;
-    rows.forEach((row, index) => {
-      if (row.input !== source) showField(index);
-    });
+    for (const { spec, box } of channels) {
+      // The wheel keeps focus in the field. Replace a pending edit so a
+      // later blur cannot overwrite the color picked on the wheel.
+      if (source !== spec) box.show(Math.round(spec.read(next)), source === "wheel");
+    }
   }
 
   function settle(): void {

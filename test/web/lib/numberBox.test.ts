@@ -104,6 +104,36 @@ describe("createNumberBox", () => {
     expect(decimal.actions.change).toHaveBeenLastCalledWith(1.23);
   });
 
+  it("can preview typed numbers and their fill without replacing the text until it settles", () => {
+    const { field, input, actions } = box({ min: 0, max: 100, unit: "%", filled: true, previewOnInput: true });
+    const amount = () => field.element.style.getPropertyValue("--amount");
+    type(input, "");
+    type(input, "05");
+    expect([input.value, amount()]).toEqual(["05", "0.05"]);
+    type(input, "120");
+    expect([input.value, amount()]).toEqual(["120", "1"]);
+    expect(actions.preview.mock.calls).toEqual([[5], [100]]);
+    expect(actions.change).not.toHaveBeenCalled();
+    key(input, "Escape");
+    expect([input.value, amount()]).toEqual(["40%", "0.4"]);
+    expect(actions.cancel).toHaveBeenCalledOnce();
+
+    const plain = box({ filled: true });
+    type(plain.input, "18");
+    expect(plain.actions.preview).not.toHaveBeenCalled();
+  });
+
+  it("lets another control take over a preview without reapplying the typed value on blur", () => {
+    const { field, input, actions } = box({ filled: true, previewOnInput: true });
+    input.focus();
+    type(input, "25");
+    field.show(72, true);
+    expect(input.value).toBe("72");
+    input.blur();
+    expect(actions.change).not.toHaveBeenCalled();
+    expect(actions.cancel).not.toHaveBeenCalled();
+  });
+
   it("puts the number back and keeps nothing when what was typed isn't a new number", () => {
     const { input, actions } = box();
     type(input, "lots");
@@ -186,6 +216,17 @@ describe("createNumberBox", () => {
     field.show(160);
     key(input, "ArrowUp");
     expect(actions.preview).toHaveBeenLastCalledWith(161);
+  });
+
+  it("releases the drag cursor when the field disappears before pointerup", () => {
+    const { field, mark, actions } = box({ filled: true });
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 120);
+    field.element.remove();
+    document.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }));
+    expect(document.documentElement.classList.contains("resizing-ew")).toBe(false);
+    expect(actions.cancel).toHaveBeenCalledOnce();
+    expect(actions.change).not.toHaveBeenCalled();
   });
 
   it("keeps a filled track in sync with the label, arrows and typed values", () => {

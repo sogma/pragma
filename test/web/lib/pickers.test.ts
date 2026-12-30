@@ -66,9 +66,19 @@ describe("the color picker's first swatch", () => {
 describe("the color picker's custom section", () => {
   const popover = () => document.querySelector(".color-picker");
   const hex = () => document.querySelector<HTMLInputElement>(".color-picker-hex") as HTMLInputElement;
-  const fieldNames = () => [...document.querySelectorAll(".color-picker-scrub")].map((label) => label.textContent);
-  const fieldValues = () =>
-    [...document.querySelectorAll<HTMLInputElement>(".color-picker-number")].map((input) => input.value);
+  const channel = (name: string, type: "text" | "range" = "text") =>
+    document.querySelector<HTMLInputElement>(
+      `.color-picker input[type=${type}][aria-label="${name}"]`,
+    ) as HTMLInputElement;
+  const fields = () =>
+    [...document.querySelectorAll<HTMLInputElement>('.color-picker .filled input[type="text"]')].map((input) => [
+      input.getAttribute("aria-label"),
+      input.value,
+    ]);
+  const selectModel = (model: "HSB" | "HSL" | "RGB") =>
+    [...document.querySelectorAll<HTMLButtonElement>(".color-picker .segmented-option")]
+      .find((b) => b.textContent === model)
+      ?.click();
   const type = (input: HTMLInputElement, text: string) => {
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -82,8 +92,11 @@ describe("the color picker's custom section", () => {
     expect(document.querySelector<HTMLElement>(".color-picker-custom")?.hidden).toBe(false);
     expect(document.querySelector<HTMLElement>(".color-picker-custom-toggle")?.hidden).toBe(true);
     expect(hex().value).toBe("#2f8f83");
-    expect(fieldNames()).toEqual(["Hue", "Saturation", "Brightness"]);
-    expect(fieldValues()).toEqual(["173", "67", "56"]);
+    expect(fields()).toEqual([
+      ["Hue", "173°"],
+      ["Saturation", "67%"],
+      ["Brightness", "56%"],
+    ]);
   });
 
   it("stays shut on a preset until Set custom color opens it", () => {
@@ -151,22 +164,85 @@ describe("the color picker's custom section", () => {
     expect(popover()).toBeNull();
   });
 
-  it("changes the color from a field and from RGB, after switching to it", () => {
+  it("previews typed channels, picks on blur and closes on Enter after switching to RGB", () => {
     const onPick = vi.fn();
-    openColorPicker({ anchor: opener(), value: "#ff0000", onPick });
-    const hue = document.querySelector<HTMLInputElement>(".color-picker-number") as HTMLInputElement;
+    const onPreview = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#ff0000", onPick, onPreview });
+    selectModel("HSB");
+    const hue = channel("Hue");
+    hue.focus();
     type(hue, "240");
-    leave(hue);
-    expect(onPick).toHaveBeenLastCalledWith("#0000ff");
-    [...document.querySelectorAll<HTMLButtonElement>(".segmented-option")]
-      .find((b) => b.textContent === "RGB")
-      ?.click();
-    expect(fieldNames()).toEqual(["Red", "Green", "Blue"]);
-    expect(fieldValues()).toEqual(["0", "0", "255"]);
-    const green = document.querySelectorAll<HTMLInputElement>(".color-picker-number")[1];
+    expect([hue.value, channel("Hue", "range").value, hex().value]).toEqual(["240", "240", "#0000ff"]);
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith("#0000ff");
+    expect(onPick).not.toHaveBeenCalled();
+    hue.blur();
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("#0000ff");
+    selectModel("RGB");
+    expect(fields()).toEqual([
+      ["Red", "0"],
+      ["Green", "0"],
+      ["Blue", "255"],
+    ]);
+    const green = channel("Green");
+    green.focus();
     type(green, "255");
-    leave(green);
-    expect(onPick).toHaveBeenLastCalledWith("#00ffff");
+    press(green, "Enter");
+    expect(onPick.mock.calls).toEqual([["#0000ff"], ["#00ffff"]]);
+    expect(popover()).toBeNull();
+  });
+
+  it("ends a typed channel preview and closes on Escape without picking on blur", () => {
+    const onPick = vi.fn();
+    const onPreviewEnd = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick, onPreview: () => {}, onPreviewEnd });
+    selectModel("RGB");
+    const green = channel("Green");
+    green.focus();
+    type(green, "255");
+    expect(hex().value).toBe("#2fff83");
+    press(green, "Escape");
+    green.dispatchEvent(new Event("blur"));
+    expect(onPreviewEnd).toHaveBeenCalledOnce();
+    expect(onPick).not.toHaveBeenCalled();
+    expect(popover()).toBeNull();
+  });
+
+  it("tracks the hex color in HSL, discards a canceled drag and picks once on release", () => {
+    const onPick = vi.fn();
+    const onPreview = vi.fn();
+    const onPreviewEnd = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#ff0000", onPick, onPreview, onPreviewEnd });
+    selectModel("HSL");
+    const lightness = channel("Lightness", "range");
+    expect([lightness.min, lightness.max, lightness.value]).toEqual(["0", "100", "50"]);
+    type(lightness, "0");
+    expect(hex().value).toBe("#000000");
+    expect(channel("Lightness").value).toBe("0%");
+    lightness.dispatchEvent(new PointerEvent("pointercancel"));
+    expect([hex().value, lightness.value, channel("Saturation").value]).toEqual(["#ff0000", "50", "100%"]);
+    expect(onPreviewEnd).toHaveBeenCalledOnce();
+    type(lightness, "100");
+    type(lightness, "75");
+    expect(onPreview.mock.calls).toEqual([["#000000"], ["#ffffff"], ["#ff8080"]]);
+    expect(onPick).not.toHaveBeenCalled();
+    leave(lightness);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("#ff8080");
+    expect(popover()).not.toBeNull();
+    type(hex(), "#00ff00");
+    expect([channel("Hue", "range").value, lightness.value]).toEqual(["120", "50"]);
+  });
+
+  it("restores the exact color when a drag returns to its rounded starting value", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#fe0000", onPick });
+    selectModel("HSB");
+    const brightness = channel("Brightness", "range");
+    expect(brightness.value).toBe("100");
+    type(brightness, "75");
+    type(brightness, "100");
+    expect(hex().value).toBe("#fe0000");
+    leave(brightness);
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("previews each change as it is made, picks it once settled, and ends a preview no pick replaced", () => {
@@ -191,18 +267,16 @@ describe("the color picker's custom section", () => {
     const onPick = vi.fn();
     const onPreview = vi.fn();
     openColorPicker({ anchor: opener(), value: "#ff0000", onPick, onPreview });
-    [...document.querySelectorAll<HTMLButtonElement>(".segmented-option")]
-      .find((b) => b.textContent === "HSB")
-      ?.click();
-    const hue = document.querySelector<HTMLElement>(".color-picker-scrub") as HTMLElement;
+    selectModel("HSB");
+    const hue = document.querySelector<HTMLElement>(".color-picker .field-mark") as HTMLElement;
     const pointer = (type: string, clientX: number) =>
       hue.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX }));
     pointer("pointerdown", 100);
-    pointer("pointermove", 220);
     pointer("pointermove", 340);
+    pointer("pointermove", 580);
     expect(onPreview.mock.calls).toEqual([["#00ff00"], ["#0000ff"]]);
     expect(onPick).not.toHaveBeenCalled();
-    pointer("pointerup", 340);
+    pointer("pointerup", 580);
     expect(onPick.mock.calls).toEqual([["#0000ff"]]);
   });
 
