@@ -178,6 +178,7 @@ import {
 import { type CanvasFiles, canvasLinks, layerUsing } from "../../core/canvasLinks.ts";
 import { heldIn3D, OBJECT_TROUBLES, type ObjectTrouble, objectTrouble, setIn3D } from "../../core/canvasObjects.ts";
 import { noteDocumentLock } from "../../core/documentLocks.ts";
+import { isSpaceImageMediaType, pastedImageName } from "../../core/imageAttach.ts";
 import { libraryIds, libraryRowOf, onLibraryRows } from "../../core/libraries.ts";
 import { carriesDesktopFiles, desktopFiles, isReadOnlyTab, linkDropEffect, stripExtension } from "../../core/paths.ts";
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
@@ -904,6 +905,7 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   canEdit(): boolean;
   /** Whether it has just opened and waits for its pictures, taking no edit. */
   isLoading(): boolean;
+  focusStage(): void;
   addImage(): void;
   /** Asks for a 3D model and adds it above the selected layer. */
   addObject(): void;
@@ -1661,7 +1663,7 @@ export function createCanvasPane(
     event.preventDefault();
     pen.end();
   });
-  const hint = el("p", "canvas-hint", "Drop an image here from the desktop or the space, or add one with + in Layers.");
+  const hint = el("p", "canvas-hint", "Drop or paste an image here, or use + in Layers.");
   hint.hidden = true;
   // Never `.fades-when-away`: it is read while a slider in the Right Sidebar
   // is dragged, with the pointer outside the group.
@@ -5078,7 +5080,7 @@ export function createCanvasPane(
     };
   }
 
-  // ---- Image drops ----
+  // ---- Dropping and pasting images ----
 
   // A desktop drag names no file before its drop, so any may land.
   const carriesPictures = (event: DragEvent) => carriesDesktopFiles(event) || deps.drags.carriesImages(event);
@@ -5104,9 +5106,21 @@ export function createCanvasPane(
     target.focus({ preventScroll: true });
     stopTyping();
     const at = place?.();
-    void (desktop ? addDesktopImages(files, at) : addImages(linked, at));
+    void (desktop ? importImages(files, at) : addImages(linked, at));
   }
 
+  function pasteImage(event: ClipboardEvent): void {
+    if (event.defaultPrevented || !canEdit() || takesTyping(event.target as Element)) return;
+    if (event.currentTarget === stage && loading.active()) return;
+    const image = [...(event.clipboardData?.files ?? [])].find((file) => isSpaceImageMediaType(file.type));
+    if (!image) return;
+    event.preventDefault();
+    const named = image.name !== "image.png" && imageMediaTypeForPath(image.name) === image.type;
+    const file = named ? image : new File([image], pastedImageName(image.type), { type: image.type });
+    void importImages([file]);
+  }
+
+  stage.addEventListener("paste", pasteImage);
   stage.addEventListener("dragover", (event) => {
     if (carriesPictures(event) && canEdit() && !loading.active()) offerDrop(event);
   });
@@ -5975,7 +5989,7 @@ export function createCanvasPane(
 
   // `to` is a place among the layers as they are, and among those each of the
   // files adds; once anything else changed them it names another.
-  async function addDesktopImages(files: File[], to?: LayerPath): Promise<void> {
+  async function importImages(files: File[], to?: LayerPath): Promise<void> {
     const load = loads;
     let among = layers;
     for (const file of files) {
@@ -5997,8 +6011,8 @@ export function createCanvasPane(
         if (typeof done !== "string") continue;
         group.announce(
           done === "unsaved"
-            ? "Save the canvas before dropping an image."
-            : "The canvas changed. Drop the image again.",
+            ? "Save the canvas before importing an image."
+            : "The canvas changed. Try importing the image again.",
         );
         return;
       } catch (error) {
@@ -6454,6 +6468,7 @@ export function createCanvasPane(
   list.setAttribute("aria-label", "Layers");
   list.setAttribute("aria-multiselectable", "true");
   list.tabIndex = 0;
+  list.addEventListener("paste", pasteImage);
   const dropLine = el("div", "canvas-layer-drop");
   dropLine.hidden = true;
   listWrap.append(list, dropLine);
@@ -11100,6 +11115,7 @@ export function createCanvasPane(
     isOpen: () => parsed !== undefined,
     canEdit: () => canEdit() && !loading.active(),
     isLoading: loading.active,
+    focusStage: () => stage.focus({ preventScroll: true }),
     addImage,
     addObject,
     addText,

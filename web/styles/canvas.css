@@ -264,10 +264,10 @@
 
 .canvas-hint {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
+  inset: auto 16px 56px;
   margin: 0;
+  text-align: center;
+  text-wrap: balance;
   color: var(--text-muted);
   pointer-events: none;
 }

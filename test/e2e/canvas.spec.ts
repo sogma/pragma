@@ -273,6 +273,43 @@ test("cancels removal of a linked image, confirms it and restores the image from
   expect(await readFile(image)).toEqual(bytes);
 });
 
+test("pastes a clipboard image above the selected layer and undoes it in one step", async ({
+  page,
+  request,
+  context,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await context.grantPermissions(["clipboard-write"]);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await canvasPanels(page);
+  await rows.last().click();
+  await page.locator(".editor-canvas .canvas-stage").focus();
+  await page.evaluate(
+    async (bytes) => {
+      const image = new Blob([new Uint8Array(bytes)], { type: "image/png" });
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": image, "text/plain": "Sunset" })]);
+    },
+    Array.from(await solid("#ff8000", 8, 4)),
+  );
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  const text = fileText(root, canvasPath);
+  const src = importedSrc(await text(), 1);
+  const points = [
+    [0.5, 0.5],
+    [0.2, 0.525],
+    [0.5, 0.65],
+  ] as const;
+  expectNear(await asPng(request, canvasPath, points), [[255, 128, 0], BLUE, BLUE], "the pasted image");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(rows).toHaveCount(2);
+  await expect.poll(text).not.toContain(src);
+});
+
 test("owns a desktop drop on the starter poster through undo, redo, reopen and download", async ({
   page,
   request,
@@ -5012,6 +5049,7 @@ test("moves the rail to Canvas for a canvas made in the file tree, and leaves a 
     await page.locator(".size-dialog-name").fill(name);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await expect(page.locator(".editor-tab.active")).toContainText(name);
+    await expect(page.locator(".editor-canvas .canvas-stage")).toBeFocused();
   };
 
   await page.locator("#tree").getByText(folder, { exact: true }).click({ button: "right" });

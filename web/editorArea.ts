@@ -1415,7 +1415,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       if (isReadOnlyTab(workspace.activeTabOf(group))) return;
       const { chrome } = partsFor(group);
       if (chrome.isReadingView()) chrome.setMode("edit");
-      focusedDocumentPane()?.view.focus();
+      const pane = focusedPane();
+      if (pane && isDocumentPane(pane)) pane.view.focus();
+      else if (isCanvasPane(pane)) pane.focusStage();
     },
     announce(text) {
       partsFor(workspace.focusedGroup()).statusbar.announce(text);

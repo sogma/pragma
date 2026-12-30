@@ -1750,6 +1750,56 @@ describe("adding an image", () => {
     token: "import",
   };
 
+  function paste(...files: File[]): boolean {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files } });
+    document.activeElement?.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it("pastes a copied file in Layers and reuses the same image on redo", async () => {
+    const setUp = await openLayers([TOP, UNDER]);
+    const { pane, deps, rows } = setUp;
+    deps.importImage.mockResolvedValue(imported);
+    pressRow(pane, 1);
+    expect(paste(sunset)).toBe(true);
+    await vi.waitFor(() => expect(selectedRow(setUp)).toBe("sunset"));
+    expect(deps.importImage).toHaveBeenCalledWith(PATH, sunset, "r1");
+    expect(rows().map(([name]) => name)).toEqual(["Top", "sunset", "Under"]);
+    pane.keyEdit("undo");
+    expect(rows()).toHaveLength(2);
+    pane.keyEdit("redo");
+    expect(rows()).toHaveLength(3);
+    expect(deps.importImage).toHaveBeenCalledOnce();
+  });
+
+  it("recognizes an unnamed clipboard image by type and leaves other pastes alone", async () => {
+    const { pane, deps } = await openLayers([]);
+    deps.importImage.mockResolvedValue(imported);
+    pane.focusStage();
+    const note = new File(["note"], "note.txt", { type: "text/plain" });
+    expect(paste()).toBe(false);
+    expect(paste(note)).toBe(false);
+    expect(deps.flush).not.toHaveBeenCalled();
+    expect(paste(note, new File(["bytes"], "", { type: "image/jpeg" }))).toBe(true);
+    await vi.waitFor(() => expect(deps.writeImport).toHaveBeenCalledOnce());
+    const file = deps.importImage.mock.calls[0][1];
+    expect(file.name).toMatch(/^Pasted image .*\.jpg$/);
+    expect([file.type, file.size]).toEqual(["image/jpeg", 5]);
+  });
+
+  it("leaves paste to the text layer or layer name being edited", async () => {
+    const { pane, stage, deps } = await openLayers([]);
+    pane.addText();
+    expect(document.activeElement).toBe(stage()[0]);
+    expect(paste(sunset)).toBe(false);
+    pressRow(pane, 0);
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+    expect(document.activeElement).toBe(pane.layers.element.querySelector(".canvas-layer-rename"));
+    expect(paste(sunset)).toBe(false);
+    expect(deps.flush).not.toHaveBeenCalled();
+  });
+
   it("writes a desktop drop once above the selected image and reuses the same layer on redo", async () => {
     const content = newCanvasHtml({ width: 400, height: 200, layers: [TOP, UNDER] }, PATH);
     const { open, pane, deps, replaceImages, rows, stage } = setup(content, BOTH);
@@ -1968,7 +2018,9 @@ describe("adding an image", () => {
     await vi.waitFor(() => expect(deps.importImage).toHaveBeenCalledOnce());
     pane.keyEdit("delete");
     resolve(imported);
-    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("The canvas changed. Drop the image again."));
+    await vi.waitFor(() =>
+      expect(group.announce).toHaveBeenCalledWith("The canvas changed. Try importing the image again."),
+    );
     expect(rows()).toEqual([]);
     expect(deps.scheduleSave).toHaveBeenCalledOnce();
     expect(deps.writeImport).not.toHaveBeenCalled();
