@@ -105,6 +105,8 @@ describe("the space's MCP surface", () => {
   });
 
   it("reads Pragma's spec a section at a time", async () => {
+    const flow = await callText("read_pragma_spec", { section: "flow.md#graph-shape" });
+    expect(flow).toMatch(/^### Graph shape/);
     const section = await callText("read_pragma_spec", { section: "generateImage" });
     expect(section).toMatch(/^### `generateImage`/);
     expect(section.match(/^#+ /gm)).toHaveLength(1);

@@ -1,4 +1,4 @@
-// Match Documents (docs/flow-nodes.md): the documents under a folder a text
+// Match Documents (docs/flow.md): the documents under a folder a text
 // names, read by the same rule a screenplay's action line is, so a Flow
 // finds what a screenplay would link.
 

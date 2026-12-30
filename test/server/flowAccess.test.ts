@@ -153,7 +153,7 @@ describe("Flow access documents", () => {
     expect(await readFlowTarget(space, "notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
   });
 
-  // A clip goes on by reference (protocol.md's Ports and types): its bytes
+  // A clip goes on by reference (docs/flow.md's Ports and types): its bytes
   // are read only by whoever sends them.
   it("reads a clip as its facts and digest, never its bytes", async () => {
     writeFileSync(path.join(space, "clip.mp4"), CLIP);

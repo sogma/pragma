@@ -640,7 +640,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const sync of unusedSyncers.values()) sync(true);
   }
 
-  // Marks the pins nothing flows through (docs/protocol.md, Graph shape),
+  // Marks the pins nothing flows through (docs/flow.md, Graph shape),
   // and each group of rows they leave empty, whether or not the node hides
   // them, so hiding is one class on the card. Answers how many pins it
   // marked, and whether any mark changed.
@@ -1335,7 +1335,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
   // Right-click a widget fallback, an output, a config field, a bespoke
   // picker, or the dot of a pin it belongs to, to mark it exposed for Flow's
-  // App mode form (docs/protocol.md's App mode section). Callers may pass the
+  // App mode form (docs/flow.md's App mode section). Callers may pass the
   // whole row as `contextTarget` so right-clicking anywhere on it works, and
   // `actions` for what the field itself offers there, read as the menu opens.
   //

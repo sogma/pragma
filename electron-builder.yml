@@ -38,7 +38,7 @@ files:
   - templates/**/*
   # The spec tool needs every document to resolve links between sections.
   - docs/protocol.md
-  - docs/flow-nodes.md
+  - docs/flow.md
   - docs/canvas.md
   - bin/**/*
   - dist/web/**/*

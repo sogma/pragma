@@ -67,7 +67,7 @@ export interface JoinedWire {
 
 /** Puts a connection's wire in the graph, or nothing when it is there already. */
 export function joinWire(graph: FlowGraph, connection: Connection): JoinedWire | undefined {
-  // xyflow calls a pin a handle; the saved graph keeps Pragma's own names (protocol.md, Storage).
+  // xyflow calls a pin a handle; the saved graph keeps Pragma's own names (docs/flow.md, Graph shape).
   const { source, sourceHandle: sourcePort, target, targetHandle: targetPort } = connection;
   if (!sourcePort || !targetPort) return undefined;
   const ends = { source, sourcePort, target, targetPort };

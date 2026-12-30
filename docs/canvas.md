@@ -29,7 +29,7 @@ The brush and eraser can edit pixels directly on a raster layer the [Canvas owns
 
 ## Canvas automation
 
-[Load Canvas](flow-nodes.md#loadcanvas) gives each image or text layer with a unique ID an input in a Flow. A replacement applies to one run. The saved composition stays intact, including its metadata. For example, a Table can supply a title and a photograph for each poster. [Image scaling and placement](#image-scaling-and-placement) determine how each photograph fits. The Flow receives a flattened PNG and the saved properties.
+[Load Canvas](flow.md#loadcanvas) gives each image or text layer with a unique ID an input in a Flow. A replacement applies to one run. The saved composition stays intact, including its metadata. For example, a Table can supply a title and a photograph for each poster. [Image scaling and placement](#image-scaling-and-placement) determine how each photograph fits. The Flow receives a flattened PNG and the saved properties.
 
 A rename keeps the wire because the pin uses the layer's `data-id`. In the [Retitle Poster example](../templates/space/projects/getting-started/retitle-poster.flow.html), the title layer's pin is `l_5c0e8a13.text`. A Flow that reads a canvas also needs [access to the assets](protocol.md#capabilities-and-grants) it draws.
 
@@ -200,7 +200,7 @@ Images, text and shapes also take [`data-extrusion`](#3d-objects-and-extrusion).
 ### Layer identity and locks
 
 - **`data-type`** is `image`, the default, `text`, `shape`, `object`, `gradient`, `solid`, `group` or an adjustment: `brightness-contrast`, `grayscale`, `sepia`, `invert`, `hue-saturation`, `levels`, `curves`, `lut`, `vignette` or `film`.
-- **`data-id`** identifies a layer to [Load Canvas](flow-nodes.md#loadcanvas). It holds 1 to 64 ASCII letters, digits, underscores or hyphens. Give each new layer a fresh ID made of `l_` and eight random lowercase hex digits. Never add, change or drop an ID on an existing layer. A shared ID identifies neither layer.
+- **`data-id`** identifies a layer to [Load Canvas](flow.md#loadcanvas). It holds 1 to 64 ASCII letters, digits, underscores or hyphens. Give each new layer a fresh ID made of `l_` and eight random lowercase hex digits. Never add, change or drop an ID on an existing layer. A shared ID identifies neither layer.
 - **`data-name`** is the layer's name; without one, its image's file name without the extension, a text layer's first line that isn't blank, cut to 40 characters, or otherwise `Layer` and its place in the file.
 - **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer isn't drawn and keeps its other values; a hidden group hides its layers.
 - **`data-lock`** is `unlocked`, the default, or `locked`, and changes nothing drawn. An editor changes only a locked layer's name, visibility, lock, label color and place among the layers, and doesn't delete it; an assistant changes nothing. A locked group locks all in it. A locked layer's snapshot, with its mark and its box, may still change: it follows the file it shows and its light.
@@ -221,7 +221,7 @@ An **image layer** draws the first frame with orientation applied. An SVG's nati
 
 - **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`.
 - **`data-width`** and **`data-height`** are positive whole pixels. Text takes only the width, a shape always both, an object both and equal. An image without scaling draws at this size (both or neither, default native) at `data-x`, `data-y`. With scaling, record both native dimensions for standalone HTML.
-- **`data-replacement-fit`** scales linked and [wired](flow-nodes.md#loadcanvas) images to the canvas. `crop` (default) keeps native size, `fit` fits inside proportionally, `fill` covers proportionally and `stretch` matches both dimensions. Discard `original` and `tile`. On infinite canvases **`data-scale-canvas`** fixes the reference width and height as two space-separated pixel counts before refitting.
+- **`data-replacement-fit`** scales linked and [wired](flow.md#loadcanvas) images to the canvas. `crop` (default) keeps native size, `fit` fits inside proportionally, `fill` covers proportionally and `stretch` matches both dimensions. Discard `original` and `tile`. On infinite canvases **`data-scale-canvas`** fixes the reference width and height as two space-separated pixel counts before refitting.
 - **`data-scale-x`** and **`data-scale-y`** multiply the resulting dimensions by positive percentages (default 100, maximum 1600000). Round to whole pixels, at least one.
 - **`data-replacement-align`** aligns matching points on image and canvas. Choose `center` (default), `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left` or `bottom-right`. Round positions down, then add `data-x`, `data-y`.
 - **`data-rotation`** turns an image, text or shape box, a line's excepted, and its effects clockwise about the box center after sizing and layout. It is a decimal angle in degrees from `0` (default, omitted) to less than `360`. Keep the unturned position and size. At `90` or `270` degrees shift both coordinates of an image or a shape by `+0.5` for odd width and even height, `−0.5` for even width and odd height. Quarter turns preserve native image pixels. Filter other turns and scaling with premultiplied alpha.

@@ -459,7 +459,7 @@ export type Tab = (
   | { kind: "class"; path: string }
   // `viewport` is where the canvas was left, saved with the layout and shown
   // over the file's own on every render, since a pan or zoom never saves the
-  // file (docs/protocol.md, Graph shape).
+  // file (docs/flow.md, Graph shape).
   | { kind: "flow"; path: string; viewport?: TabViewport }
   | { kind: "canvas"; path: string }
   | { kind: "applet"; path: string }

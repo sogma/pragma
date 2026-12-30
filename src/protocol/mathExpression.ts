@@ -1,5 +1,5 @@
 // A Math Expression node's arithmetic: a closed grammar read by hand, rules
-// in docs/flow-nodes.md's "mathExpression" entry. Never handed to eval or
+// in docs/flow.md's "mathExpression" entry. Never handed to eval or
 // new Function, and never to a library's evaluator: a Flow is a shared file,
 // so its expression is text from someone else that a host runs.
 

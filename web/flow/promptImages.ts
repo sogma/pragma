@@ -1,4 +1,4 @@
-// A Prompt's own images on its card and in App mode (docs/flow-nodes.md,
+// A Prompt's own images on its card and in App mode (docs/flow.md,
 // prompt): the thumbnails above its text, each of their mentions drawn as
 // its picture, and a tree drop onto the text that adds one. On its card, also
 // the media a prompt wired into it brought.

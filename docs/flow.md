@@ -1,14 +1,233 @@
-# Flow nodes
+# Pragma Flow — open-source visual workflow automation
 
-The built-in node types, the registry a Flow node's `type` names (see [Graph shape](protocol.md#graph-shape)), grouped by category, each under its type id. The `applet` type is the exception: its ports come from its Applet, so it is specified with Applets, under [Applet nodes](protocol.md#applet-nodes).
+Flow is Pragma's local-first tool for automating work with documents, data and media. Connect nodes in a graph, expose the fields someone needs in a form, or put a button beside a draft. The workflow lives in a `.flow.html` file alongside the material it works on.
 
-An entry opens with the type's label and its description, the line a host shows for the type, then lists its ports and config keys, which are wire identifiers, and the capability its config adds to the Flow's derived set (see [Capabilities and grants](protocol.md#capabilities-and-grants)). A widget input has an inline fallback, kept in the node's config under the port's id (see [Ports and types](protocol.md#ports-and-types)), and an input marked optional may go unconnected. A key the config lacks, a fallback included, reads as empty, or unchecked, unless its entry names a default. A checkbox's value is the text `"true"` or `"false"`, and a value given as a new node's is what an editor writes when it creates one. A select widget offers the values its entry lists, and a value off the list, wired or stored, is still used: an editor shows a stored one as it is, never swapping it for one. With no blank option, a blank reads as its new-node value. How a path gets into config is under [Node types](protocol.md#node-types); a node's path input takes it from a wire instead, read and granted as [Wired paths](protocol.md#wired-paths) says. That input is always optional and named `path`, or `folder` on a Generate node, whose `path` output is its result, and on Match Documents. A pick stored from a live list, a folder's child or a Table's row, is never replaced when the list loses it: an editor shows it as missing, and the node fails when it runs. Only a node with nothing picked takes the list's first entry. Where each type lives in Pragma's own source is mapped in [Reference implementation](protocol.md#reference-implementation).
+For example, one Flow can draw a poster for every title in a Table. The same [Canvas](canvas.md#canvas-automation) supplies the layout each time. The Flow can save a folder of finished images without changing the original artwork or calling an AI model.
 
-A path a node reads or adds to, stored or wired, with no file at it fails the node when it runs, a Table's as much as a note's: a gone file never reads as an empty one, though a blank one does. An editor that reads the path ahead of a run shows the same failure on the node, and keeps what the node recorded from the file for when it is back. Every Load node hands on the file it read as `path`, from the root, `/…` or `lib:<id>/…`, so it names that file wherever it is wired, and `""` when it read none or read an image picked from the computer.
+See the [working example](#flow-storage) for a complete file, [App mode](#app-mode) for the form and [built-in Flow nodes](#built-in-flow-nodes) for the inputs, outputs and settings of each step.
 
-Copyright © 2026 SGM DevNet LLC and contributors. This catalog, like the [protocol](protocol.md), is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Copyright © 2026 SGM DevNet LLC and contributors. This reference is part of the [Pragma protocol](protocol.md) and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its examples are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
-#### Numbered slots
+## What you can build with Flow
+
+The [example projects](../templates/space/projects/getting-started/README.md) include three Flows that use different parts of a space.
+
+| Workflow | What goes in | What comes out |
+|---|---|---|
+| [Story Expander](../templates/space/projects/getting-started/story-expander.flow.html) | A story starter from a Table and the tone, pace and point of view set in an Applet | A prompt for a text model and a short scene shown in a form |
+| [Rewrite Selection](../templates/space/projects/getting-started/rewrite-selection.flow.html) | A passage selected in a draft, or the whole document | **Tighten** and **Expand** propose edits. **Save summary** writes a separate note. Only the branch for the chosen button runs. |
+| [Retitle Poster](../templates/space/projects/getting-started/retitle-poster.flow.html) | A new title and a layered Canvas | A preview with the replacement title. Running the image generation step makes a watercolor version in the `images/` folder. |
+
+### Graph mode and forms
+
+Graph mode shows each [node](#node-types) and the wires between its [ports](#ports-and-types). A wire carries a value from one output to one input. For example, a [Choice](#choice) can supply the last part of a [Join Text](#jointext) label. The [sound cue example](#flow-storage) combines a project, a scene and a sound into `Night Watch / Opening / Two rings`.
+
+In [App mode](#app-mode), the same graph can show just the sound picker and the finished label. The layout and exposed fields travel with the file. The exposed fields also define the [inputs and results](protocol.md#run-inputs-and-results) for callers outside the editor.
+
+### Documents, Tables and batch processing
+
+[Load Note](#loadnote) reads the title, properties and body of a Markdown note. [Load Class](#loadclass) collects documents that meet a [Class](protocol.md#classes) filter. A Class can also attach a Flow as a [toolkit](protocol.md#toolkit-resolution) to matching documents. A [Button](#button) starts a branch with the document or selection the user is working on.
+
+To render the poster series, [Load Table](#loadtablerows) supplies rows to [For Each](#foreach). For every row, [Get Field](#getfield) reads the title. Wire that text into the title layer of [Load Canvas](#loadcanvas), then pass the image to [Save Image](#saveimage). [For Each End](#foreachend) collects the saved paths into a list. Expose that list to return the whole batch to a caller. See [For Each zones](protocol.md#for-each-zones) for ordering, failures and generation costs.
+
+### AI models and media
+
+[Template Variables](#templatevariables) combines text with values from a Table, a note or another node. [Prompt](#prompt) carries the resulting text and media to a generator. A Flow can use [Generate Text](#generatetext) to draft a caption, pass it through another Prompt to [Generate Image](#generateimage), then use the picture as a reference for [Generate Video](#generatevideo).
+
+A generation step can select a model or use the host's default. The [provider settings](protocol.md#blind-to-the-provider) and credentials stay with the host. A local Flow can send its inputs to a remote model when the user authorizes that call. The [Adjustments](#adjustments) nodes apply operations such as Levels, Curves and Film directly to an image without a model.
+
+## Running a Flow
+
+A Pragma host runs a Flow on request. Opening the HTML in a browser alone executes nothing. Between runs, the editor can refresh calculations and permitted reads. In Retitle Poster, changing the title updates the preview. A model call, file write or editor action waits for an explicit [run](protocol.md#execution).
+
+### Permissions and unattended runs
+
+A Flow's nodes determine the [permissions it needs](protocol.md#capabilities-and-grants). Reading a poster can require access to linked files as well as the Canvas. Saving the result needs write access. The host checks [paths supplied by wires](protocol.md#wired-paths) when it knows their values.
+
+Grants stay on the host that issued them. Changing what the graph does invalidates its [grants](protocol.md#capability-digest). Moving a card leaves them intact. A person invoking `pragma run` directly can use existing grants. An agent or scheduler also needs [unattended permission](protocol.md#unattended-runs) for that Flow. Only a person reviewing the Flow can grant it.
+
+### Agents and MCP
+
+Pragma's [agent API](https://github.com/sogma/pragma/blob/main/docs/agent-api.md#tools) lets a Model Context Protocol (MCP) client discover tools with `list_runnable_flows` and check a proposed run with `inspect_flow`. Inspection runs no nodes. A write-enabled token can call `run_flow` for an approved Flow. A run without an editor window cannot interact with a live selection or an Applet that needs the window to compute a result.
+
+For the [sound cue example](#flow-storage), passing `{"sound.text":"One knock"}` as the `inputs` argument changes the result `label.text` to `Night Watch / Opening / One knock` for that run. The saved choice stays `Two rings`. A Flow with no [exposed output](protocol.md#run-inputs-and-results) returns no results, even if it writes files.
+
+Use `read_pragma_spec` to request [Flow storage](#flow-storage) and each [node type](#built-in-flow-nodes). For example, `{"section":"joinText"}` returns the Join Text entry. Request `text` for the category and `text-1` for the Text node alone.
+
+## Flow storage
+
+A Flow is a `.flow.html` file containing a graph as JSON. Each node names a type supplied by the host. A Flow carries no executable script. The [graph](#graph-shape) is portable across hosts and editors that implement its types.
+
+The complete example below needs no files, services or model. The [Choice](#choice) node supplies the third input to [Join Text](#jointext). Its default output is `Night Watch / Opening / Two rings`. In [App mode](#app-mode) the exposed input is `sound.text` and the result is `label.text`.
+
+```html
+<!DOCTYPE html>
+<html data-format="flow" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Sound cue</title>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "sound",
+    "type": "choice",
+    "typeVersion": "1.0",
+    "position": {"x":0,"y":0},
+    "config": {
+      "options": "Two rings\nOne knock",
+      "text": "Two rings"
+    },
+    "exposed": ["text"]
+  },
+  {
+    "id": "label",
+    "type": "joinText",
+    "typeVersion": "1.0",
+    "position": {"x":360,"y":0},
+    "config": {
+      "text_1": "Night Watch",
+      "text_2": "Opening",
+      "separator": " / ",
+      "textSlots": [3]
+    },
+    "exposed": ["text"]
+  }
+],
+"edges": [
+  {"id":"wire","source":"sound","sourcePort":"text","target":"label","targetPort":"text_3"}
+],
+"appModeActive": true
+}</script>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>Label a sound for the opening scene of Night Watch.</dd>
+  </dl>
+
+</body>
+</html>
+```
+
+- **`<html data-format>`** must be `"flow"`, or the file reads as an empty graph — read-only, as is one whose graph block isn't valid JSON (see [Format versions and safe writes](protocol.md#format-versions-and-safe-writes)). A missing or blank file, or a blank graph block, reads as an empty graph and opens editable. **`data-format-version`** is the format version.
+- **`<head><title>`** is the Flow's display name — the only place it is stored.
+- **`<dl data-role="metadata">`** is the Flow's [metadata](protocol.md#metadata). No `created`/`modified` counterpart.
+- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order. A writer puts each node field, each config setting and each edge on its own line, with positions and sizes in whole graph units and the viewport's zoom to two decimals; a reader accepts the graph in any JSON layout.
+
+A Flow has **no manifest and no `capabilities` field**. The host derives [capabilities](protocol.md#capabilities-and-grants) from the graph.
+
+### Graph shape
+
+The [Flow file](#flow-storage) stores nodes, edges and optional view settings. A node's `type` names a [node type](#node-types). Each edge connects an output to an input by [port ID](#ports-and-types). [App mode](#app-mode) uses the same node IDs and field names. [Execution](protocol.md#execution) determines which nodes run.
+
+```ts
+FlowGraph {
+  nodes: FlowNodeInstance[]
+  edges: FlowEdgeInstance[]
+  viewport?: { x, y, zoom }
+  runAppModeOrder?: number      // where Run sits among App mode's items
+  runAppModeSize?: { columns, rows }  // Run's span in App mode, in grid cells
+  appModeActive?: boolean       // whether the flow opens in App mode
+}
+
+FlowNodeInstance {
+  id: string
+  type: string                  // a node type; see Node types, below
+  typeVersion?: string          // the type's version when this instance was created
+  position: { x, y }
+  config: Record<string, unknown>
+  size?: { width, height }
+  label?: string                // per-instance display name; absent = the type's label
+  comment?: string              // one line of plain text for the node's users; absent = none
+  color?: string                // "#rrggbb" node color; absent = default
+  buttonLabel?: string          // Button only, the toolkit label
+  buttonIcon?: string           // Button only, a toolkit icon name
+  collapsed?: boolean
+  settingsFolded?: boolean      // the card's set-once settings folded to a summary
+  unusedPinsHidden?: boolean    // the card's unused pins hidden
+  mode?: "disabled"             // a run leaves the node out (see Execution); absent = it runs
+  exposed?: string[]            // port ids / config keys shown in App mode
+  appModeOrder?: number
+  appModeSize?: { columns, rows }  // the node's span in App mode, in grid cells
+}
+
+FlowEdgeInstance { id, source, sourcePort, target, targetPort }
+```
+
+**`viewport` and `appModeActive` are the Flow's default view**: where its graph opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
+
+**`unusedPinsHidden`** hides each unwired output, optional input, and widget input at a new node's value, unless exposed.
+
+**`buttonIcon`** names an icon in the host's collection with `[a-z0-9]+(-[a-z0-9]+)*`. An absent or unknown name leaves the toolkit icon to the host.
+
+`config` is an unvalidated bag per node type. **Port ids and config keys are wire identifiers**: a saved edge references a port by id, so renaming a port id or config key orphans every saved graph that uses it. A built-in port's id is lowercase snake_case (`aspect_ratio`, `image_1`) and is also the name its pin shows; a form for a Flow's users may show it as words. Load Canvas's layer pins are the one exception: a layer's id, a dot and what the pin replaces (`l_e284c7d9.image`), shown by the layer's name. Node labels, categories, and keywords may change freely; ids may not. `typeVersion` and `data-format-version` do not trigger migrations. The file's `data-format-version` still governs the [safe-write guard](protocol.md#format-versions-and-safe-writes).
+
+### Ports and types
+
+Port types are `text`, `image`, `boolean`, `object`, `number`, `video`, and `prompt`.
+
+**A `video` value names a clip without carrying its bytes**: by its digest, the SHA-256 of the clip's bytes as hex, with its media type and the `width`, `height`, `duration` (seconds) and `frameRate` its header gives, each null where the header gives none, and `variableFrameRate`, true where that rate is an average, and by its `path` when the clip is a file in a space or library. A node that sends a clip's bytes on has the host read them where they are used, under the Flow's grants.
+
+**A `prompt` carries text and media.** `@image_N`, `@video_N` and `@audio_N` number each kind from 1. Audio and video travel by path, media type and SHA-256. Only Generate Video accepts them among generators.
+
+**An `image` value leaves a run as its bytes**, for an Applet, a model or a caller: base64, as a JPEG, PNG, GIF or WebP, the types every vision model takes. A host converts an AVIF to WebP there, and refuses any other type. How it hands an image between nodes is its own. A file it reads again for that and finds changed fails the node that needs it, naming the file.
+
+- **Types match exactly.** An edge connects ports of the same type, without coercion. Any conversion belongs to an explicit node in the graph: text reaches a `prompt` input through a Prompt.
+- **An input accepts at most one edge.**
+- **An editor refuses a new edge joining two types.** A saved edge follows the rules under [Run order and failure](protocol.md#run-order-and-failure).
+- **An edge naming an absent port fails its target node**, naming the port. The editor draws that edge to a pin marked missing; the pin permits disconnection only, so the problem can be repaired before a run.
+
+A **widget input** is an input port that also has an inline fallback control (a text box, a checkbox, or a select) used when nothing is connected; the fallback value lives in `config[portId]`. A plain input port with no widget is connect-only: unconnected means empty. A port may be marked `required: false` to say it is optional despite having no widget.
+
+**Text typed on a node has its [date placeholders](protocol.md#date-placeholders) filled when a run reads it**: a text box's fallback, a Prompt's or Choice's own `text`, and Make Object's values. A value that arrives on a wire is used as it arrives, and [`templateVariables`](#templatevariables) is the node that fills wired text.
+
+### Node types
+
+[Built-in Flow nodes](#built-in-flow-nodes) lists the ports, config, capability and execution rules for each type under its ID. An [Applet node](protocol.md#applet-nodes) takes its ports from its Applet.
+
+**Paths in config come only from a drag off a tree**, or for `lut` a pick among [presets](protocol.md#presets), never typed, and are re-read fresh on every run. Every node but `loadImage`, `loadVideo`, `lut`, `prompt`, `generateImage` and `generateVideo` takes space paths only and refuses another root's. A node may also take its path from a wire (see [Wired paths](protocol.md#wired-paths)).
+
+### App mode
+
+Graph mode and App mode share a [graph](#graph-shape). App mode shows a form with exactly the exposed fields of the nodes a [run](protocol.md#execution) includes. Marking is per field, and only for fields that hold a value by themselves — widget inputs, outputs, config fields, and the folder/Table/image/video pickers — never for a connect-only socket. `exposed` on the node instance is the persisted list.
+
+- **Inputs are editable; outputs are read-only and filled by a run.** A field output is the exception: a Prompt's, Text's or Choice's `text` passes on the node's own value, so exposing it gives a text box or dropdown for that value. Where a wire stands in for that value, the output is a result.
+- **An exposed Applet node's `state` shows the Applet itself**, in a frame as tall as its item. The Applet fits itself to that frame.
+- **Each node's exposed fields form one item**, ordered by `appModeOrder`. Run is another item, ordered by `runAppModeOrder`. Missing orders sort last in array order.
+- **Editing a field edits the same `config` the graph reads.** Run is the shared action in both views. See [Run inputs and results](protocol.md#run-inputs-and-results) for caller-supplied values and returned fields.
+- **The selected view is host state.** The default view is the Flow's `appModeActive` (see [Graph shape](#graph-shape)).
+
+**Item sizes are grid spans.** `appModeSize` gives an exposed node's item a span of `columns` by `rows`; `runAppModeSize` does the same for Run. Items fill the grid row by row in App mode order.
+
+- The grid has six columns, or two when narrower than 650 CSS pixels. Three columns span half the six-column row. A width at or beyond the grid's column count spans the whole row.
+- Both dimensions are positive integers. Any other value reads as absent; an absent size uses the host's default for that item.
+- The host determines cell heights, gaps, and defaults, and may cap `rows`. A host presenting App mode as a list may ignore sizes.
+- Sizes never reorder a run's inputs or results.
+
+## Built-in Flow nodes
+
+Each built-in [node type](#node-types) has an entry under its type ID. The `applet` type takes its ports from the [Applet manifest](protocol.md#applet-nodes).
+
+| Category | What the nodes do |
+|---|---|
+| [Data](#data) | Read and write Tables, query Classes, filter documents, loop over lists and calculate values |
+| [Text](#text) | Load and save notes, assemble prompts, offer choices and transform text |
+| [AI](#ai) | Generate text, options, objects, images and video |
+| [Image](#image) | Read pictures, replace Canvas layers and save images |
+| [Video](#video) | Load a video clip |
+| [Adjustments](#adjustments) | Apply color and tonal adjustments to images |
+| [Editor](#editor) | Start a toolkit action, use the active document and propose a change or show a result |
+
+Each entry opens with the label and description a host shows, then lists the [ports](#ports-and-types), config keys and [capabilities](protocol.md#capabilities-and-grants) the node adds to the Flow. The IDs of ports and config keys are wire identifiers. [Reference implementation](protocol.md#reference-implementation) maps the types to Pragma's source.
+
+- **Widget values.** An unconnected widget input takes its fallback from `config` under the port ID. Optional inputs may go unconnected. A missing key, including a widget fallback, reads as empty or unchecked unless the entry specifies a default. A checkbox stores `"true"` or `"false"` as text. A new-node value is what the editor writes on creation.
+- **Select widgets.** The entry lists the offered options. A wired or stored value outside the list still applies. Display a stored value as written. When there is no blank option, a blank takes the new-node value.
+- **Paths.** [Node types](#node-types) specifies how paths enter config. A [wired path](protocol.md#wired-paths) overrides the configured one. The input is optional and named `path`, except on Match Documents and Generate nodes, where it is `folder`. A Generate node's `path` output names its result.
+- **Live lists.** Only a node with nothing picked takes the first entry. If a selected file or Table row disappears, keep the choice, show it as missing and fail the node on a run.
+- **Missing files.** Reading or appending to a missing file fails the node, whether the path is stored or wired. A blank file reads as empty. An editor reading ahead shows the same failure and retains what the node recorded in case the file returns.
+- **Load outputs.** Each Load node returns the file it read as `path`, rooted as `/…` or `lib:<id>/…` so it resolves wherever it is wired. The path is `""` when the node read no file or used an image picked from the computer.
+
+### Numbered slots
 
 Editors and runs use each active slot once, in ascending order. Slot 1 is always active for Get Field, Template Variables and For Each End. Join Text starts with slots 1 and 2 always active, image and video references with none. Each `…Slots` array lists additional slot numbers to keep active, even for empty slots. Only integers in the declared range count.
 
@@ -499,7 +718,7 @@ Saves its image at full size as the file `name` names in the folder `folderPath`
 - **Config:** `videoPath`, `optional`
 - **Capability:** readFile(`videoPath`)
 
-It reads a clip, an MP4, M4V, MOV or WebM file, in the space or a library, stored or wired; a path naming anything else fails the node before anything is asked. It hands the clip on as a `video` value, by reference and never its bytes (see [Ports and types](protocol.md#ports-and-types)). `name` is the filename without extension; `width`, `height`, `duration`, in seconds, and `fps`, a variable rate's average, come from the clip's header, each left out when the header doesn't give it, and `aspect_ratio` is written as [`loadImage`](#loadimage)'s. Only a tree drag stores `videoPath`, and nothing is picked from the computer: a clip goes on as a file the host can read. `optional` works as on [`loadImage`](#loadimage).
+It reads a clip, an MP4, M4V, MOV or WebM file, in the space or a library, stored or wired; a path naming anything else fails the node before anything is asked. It hands the clip on as a `video` value, by reference and never its bytes (see [Ports and types](#ports-and-types)). `name` is the filename without extension; `width`, `height`, `duration`, in seconds, and `fps`, a variable rate's average, come from the clip's header, each left out when the header doesn't give it, and `aspect_ratio` is written as [`loadImage`](#loadimage)'s. Only a tree drag stores `videoPath`, and nothing is picked from the computer: a clip goes on as a file the host can read. `optional` works as on [`loadImage`](#loadimage).
 
 ## Adjustments
 

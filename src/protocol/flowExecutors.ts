@@ -1136,7 +1136,7 @@ function resolveTextInput(
 }
 
 // Typed into a text box: a select's or a model picker's value is a pick, and
-// a value that arrives on a wire is used as it arrives (protocol.md, Ports
+// a value that arrives on a wire is used as it arrives (docs/flow.md, Ports
 // and types).
 function isTextBox(node: FlowNodeInstance, key: string): boolean {
   return FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some((w) => w.portId === key && w.type === "text") ?? false;
@@ -2013,7 +2013,7 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   };
 };
 
-// Where a prompt is put together (docs/flow-nodes.md, prompt). A wire stands
+// Where a prompt is put together (docs/flow.md, prompt). A wire stands
 // in for the typed text, even one that brings an empty prompt. No text needs
 // renumbering: the wired prompt's images come first, where its own text and
 // a wired one name them, and typed text is read only with no prompt wired in.

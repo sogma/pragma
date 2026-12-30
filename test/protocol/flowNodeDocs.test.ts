@@ -4,13 +4,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { FLOW_NODE_REGISTRY, nodeCapabilities } from "../../src/protocol/flowNodes.ts";
+import { findSection, outlineOf } from "../../src/protocol/markdownSections.ts";
 
-// docs/flow-nodes.md against the registry it documents. The assistant and the
+// docs/flow.md against the registry it documents. The assistant and the
 // agent API hand the doc to models that write Flows from it, so an entry
 // that drifts from the registry gets Flows written that don't load or don't
 // run. The rules each entry states in prose stay a reviewer's to check.
 
-const DOC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../docs/flow-nodes.md"), "utf8");
+const DOC = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../docs/flow.md"), "utf8");
 
 interface Entry {
   heading: string;
@@ -137,10 +138,13 @@ function parseConfigKeys(text: string): string[] {
 const CAPABILITY =
   /\b(readCurrentDocument|readFile|readClass|readDocuments|writeDocument|generateImage|generateVideo|generateText)\b(?:\(`(\w+)`\))?/g;
 const FIELDS = ["Inputs", "Outputs", "Config", "Capability", "Action"];
-const entries = parseEntries(DOC);
+const outline = outlineOf(DOC);
+const introduction = findSection(outline, "built-in-flow-nodes");
+if (!introduction) throw new Error("Missing the built-in node catalog in docs/flow.md");
+const entries = parseEntries(outline.lines.slice(introduction.end).join("\n"));
 const typeOf = (entry: Entry) => /^`(\w+)`$/.exec(entry.heading)?.[1];
 
-describe("docs/flow-nodes.md", () => {
+describe("docs/flow.md", () => {
   it("has an entry, headed by its type id, for every built-in type a menu offers but the Applet node", () => {
     const types = Object.keys(FLOW_NODE_REGISTRY).filter(
       (type) => type !== APPLET_NODE_TYPE && !FLOW_NODE_REGISTRY[type].unlisted,

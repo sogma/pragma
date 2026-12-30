@@ -33,22 +33,40 @@ const PROTOCOL = [
   "",
   "Flow storage.",
   "",
+].join("\n");
+
+const FLOW = [
+  "# Pragma Flow",
+  "",
+  "## Flow storage",
+  "",
   "### Node types",
   "",
   "Nodes.",
   "",
+  "## Built-in Flow nodes",
+  "",
+  "### Numbered slots",
+  "",
+  "## Text",
+  "",
+  "### `joinText`",
+  "",
+  "Joins.",
+  "",
 ].join("\n");
 
-const FLOW_NODES = ["# Flow nodes", "", "## Text", "", "### `joinText`", "", "Joins.", ""].join("\n");
 const CANVAS = ["# Canvas", "", "## Canvas layers", "", "### Layer masks", "", "Masks.", ""].join("\n");
 
 describe("parseProtocolSpec", () => {
-  const spec = parseProtocolSpec(PROTOCOL, FLOW_NODES, CANVAS);
+  const spec = parseProtocolSpec(PROTOCOL, FLOW, CANVAS);
 
   it("lists each part with its sections, and the catalog's categories, skipping titles and anything fenced", () => {
     expect(spec.parts).toEqual([
       { anchor: "tables", sections: ["storage"] },
-      { anchor: "flows", sections: ["storage-1", "node-types"] },
+      { anchor: "flows", sections: ["storage-1"] },
+      { anchor: "flow-storage", sections: ["node-types"] },
+      { anchor: "built-in-flow-nodes", sections: ["numbered-slots"] },
       { anchor: "canvas-layers", sections: ["layer-masks"] },
     ]);
     expect(sectionAnchors(spec)).toEqual([
@@ -56,7 +74,10 @@ describe("parseProtocolSpec", () => {
       "storage",
       "flows",
       "storage-1",
+      "flow-storage",
       "node-types",
+      "built-in-flow-nodes",
+      "numbered-slots",
       "canvas-layers",
       "layer-masks",
     ]);
@@ -65,7 +86,7 @@ describe("parseProtocolSpec", () => {
 
   it("offers each part with its sections when a name matches nothing", () => {
     expect(noSuchSection(spec, "nope")).toContain(
-      "Sections: tables (storage); flows (storage-1, node-types); canvas-layers (layer-masks).",
+      "Sections: tables (storage); flows (storage-1); flow-storage (node-types); built-in-flow-nodes (numbered-slots); canvas-layers (layer-masks).",
     );
   });
 
@@ -74,14 +95,14 @@ describe("parseProtocolSpec", () => {
   });
 
   it("reads a subsection alone, by its anchor, title or link", () => {
-    for (const name of ["node-types", "Node types", "#node-types", "protocol.md#node-types"]) {
+    for (const name of ["node-types", "Node types", "#node-types", "flow.md#node-types"]) {
       expect(spec.read(name)).toBe("### Node types\n\nNodes.");
     }
     expect(spec.read("canvas.md#layer-masks")).toBe("### Layer masks\n\nMasks.");
   });
 
   it("reads a node type from the catalog by its type id", () => {
-    for (const name of ["joinText", "jointext", "flow-nodes.md#jointext"]) {
+    for (const name of ["joinText", "jointext", "flow.md#jointext"]) {
       expect(spec.read(name)).toBe("### `joinText`\n\nJoins.");
     }
   });
@@ -92,7 +113,7 @@ describe("parseProtocolSpec", () => {
   });
 
   it("names nothing it doesn't have", () => {
-    for (const name of ["protocol", "flow-nodes", "not-a-heading", "nope"]) expect(spec.read(name)).toBeUndefined();
+    for (const name of ["protocol", "pragma-flow", "not-a-heading", "nope"]) expect(spec.read(name)).toBeUndefined();
   });
 });
 
@@ -108,11 +129,25 @@ describe("the shipped spec", () => {
     const spec = await loadProtocolSpec();
     expect.assert(spec);
     const listed = sectionAnchors(spec);
-    expect(listed).toEqual(expect.arrayContaining(["flows", "tables", "applets", "canvases", "canvas-layers"]));
-    expect(spec.nodeCategories).toEqual(expect.arrayContaining(["text"]));
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        "flows",
+        "flow-storage",
+        "graph-shape",
+        "tables",
+        "applets",
+        "canvases",
+        "canvas-layers",
+      ]),
+    );
+    expect(spec.nodeCategories).toEqual(["data", "text", "ai", "image", "video", "adjustments", "editor"]);
+    expect(listed).not.toContain("text");
+    expect(listed).not.toContain("generateimage");
     for (const anchor of [...listed, ...spec.nodeCategories]) expect(spec.read(anchor), anchor).toBeDefined();
     expect(spec.read("applet-nodes")).toMatch(/^#+ Applet nodes/);
-    expect(spec.read("generateImage")).toMatch(/^### `generateImage`/);
+    expect(spec.read("text")).toMatch(/^## Text/);
+    expect(spec.read("text-1")).toMatch(/^### `text`/);
+    expect(spec.read("flow.md#generateimage")).toMatch(/^### `generateImage`/);
     expect(spec.read("templateVariables")).toMatch(/^### `templateVariables`/);
   });
 });

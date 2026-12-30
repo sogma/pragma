@@ -20,7 +20,7 @@ const windows = process.platform === "win32";
 
 // Read only through the agent API and chat, so checked for presence; they
 // are found from the same root as the files the steps below read.
-const READ_LATER = ["docs/protocol.md", "docs/flow-nodes.md", "docs/canvas.md", "src/server/modelSupport.json"];
+const READ_LATER = ["docs/protocol.md", "docs/flow.md", "docs/canvas.md", "src/server/modelSupport.json"];
 
 // Never read by the app, but every copy has to carry them: Pragma's licence,
 // and the notices the bundled packages' licences ask for.

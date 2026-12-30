@@ -312,7 +312,7 @@ describe("Load Canvas", () => {
   });
 });
 
-// A clip goes on by reference (protocol.md's Ports and types): the run holds
+// A clip goes on by reference (docs/flow.md's Ports and types): the run holds
 // its facts and digest, and the host reads the bytes only where they're sent.
 describe("the Load Video node", () => {
   const CLIP = {

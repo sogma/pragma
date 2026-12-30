@@ -1,4 +1,4 @@
-// A Prompt's text beside its own images (docs/flow-nodes.md, prompt): what
+// A Prompt's text beside its own images (docs/flow.md, prompt): what
 // its `text` output writes for them, and its text once one is added or goes.
 import { markdownLinkText } from "./markdownLinks.ts";
 import { type MentionKind, mediaMentions, referenceMentions } from "./referenceMentions.ts";

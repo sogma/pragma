@@ -354,7 +354,7 @@ export async function fileDigest(filePath: string): Promise<string> {
 }
 
 // A clip's facts and digest, never its bytes: a run hands the clip on by
-// reference, and whoever sends it reads the bytes then (protocol.md's Ports
+// reference, and whoever sends it reads the bytes then (docs/flow.md's Ports
 // and types).
 async function readClip(filePath: string, mediaType: string, shown: string): Promise<ClipFacts> {
   try {

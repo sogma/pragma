@@ -1,4 +1,4 @@
-// App mode: the published-form view of a Flow (see docs/protocol.md's App
+// App mode: the published-form view of a Flow (see docs/flow.md's App
 // Mode section) — a plain form of exactly the exposed fields plus a
 // draggable Run item.
 //
@@ -1041,7 +1041,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     appModeActive = active;
     designing = false;
     // Never copied into the graph: its `appModeActive` is the Flow's default
-    // view, which only setting the default writes (docs/protocol.md, Graph
+    // view, which only setting the default writes (docs/flow.md, Graph
     // shape). Which view shows is this install's.
     deps.elements.pane.hidden = active;
     deps.elements.hud.hidden = active;

@@ -125,7 +125,7 @@ REST returns the searched `folder` (empty for the whole space), `matches` and `r
 
 A file that isn't read as a Flow answers its `path` and one problem, `unreadable`. Codes keep their names: `unknownType`, `missingInput`, `missingOutput`, `missingNode`, `typeMismatch`, `zone`, `loop` and `setting`, a setting the node can't read, are what a run fails a node for; `duplicateId`, `twoWires`, `unknownKey`, `checkbox` and `integer` are what only a file written as text holds.
 
-**The spec** includes the [protocol](protocol.md), [Flow node catalog](flow-nodes.md) and [Canvas reference](canvas.md) shipped with Pragma. Every token reads the same installed files. Request a section by its heading anchor or a node by its type id. A section includes all its subsections, so `GET /spec/canvas-layers` returns the entire layer contract. For just [layer masks](canvas.md#layer-masks), call `read_pragma_spec` with `{"section":"layer-masks"}`.
+**The spec** includes the [protocol](protocol.md), [Flow reference](flow.md) and [Canvas reference](canvas.md) shipped with Pragma. Every token reads the same installed files. Request a section by its heading anchor or a [built-in node](flow.md#built-in-flow-nodes) by its type id. For example, `GET /spec/flow-storage` describes the graph format and `GET /spec/joinText` describes one node. A section includes all its subsections, so `GET /spec/canvas-layers` returns the entire layer contract. For just [layer masks](canvas.md#layer-masks), call `read_pragma_spec` with `{"section":"layer-masks"}`.
 
 ## Revoking
 

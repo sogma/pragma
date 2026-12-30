@@ -16,9 +16,9 @@ export interface SpecPart {
 }
 
 export interface ProtocolSpec {
-  /** The protocol and Canvas parts in reading order. */
+  /** The protocol, Flow and Canvas parts in reading order. */
   parts: SpecPart[];
-  /** flow-nodes.md's `##` sections' anchors: the node categories. */
+  /** The category anchors in the built-in node catalog. */
   nodeCategories: string[];
   /** Any heading's section including its subsections, by anchor or title. */
   read(name: string): string | undefined;
@@ -36,13 +36,18 @@ const partsOf = (doc: MarkdownOutline): SpecPart[] =>
 
 /** Links resolve by anchor alone. scripts/check-docs.mjs keeps anchors
  * unique across the spec. */
-export function parseProtocolSpec(protocol: string, flowNodes: string, canvas: string): ProtocolSpec {
-  const formats = [outlineOf(protocol), outlineOf(canvas)];
-  const nodes = outlineOf(flowNodes);
-  const docs = [...formats, nodes];
+export function parseProtocolSpec(protocol: string, flow: string, canvas: string): ProtocolSpec {
+  const core = outlineOf(protocol);
+  const workflows = outlineOf(flow);
+  const pictures = outlineOf(canvas);
+  const docs = [core, workflows, pictures];
+  // The headings after the catalog introduction are categories. Listing
+  // them as ordinary parts would put every node ID in the tool description.
+  const flowParts = partsOf(workflows);
+  const firstCategory = flowParts.findIndex((part) => part.anchor === "built-in-flow-nodes") + 1;
   return {
-    parts: formats.flatMap(partsOf),
-    nodeCategories: topSections(nodes).map((section) => section.anchor),
+    parts: [...partsOf(core), ...flowParts.slice(0, firstCategory), ...partsOf(pictures)],
+    nodeCategories: flowParts.slice(firstCategory).map((part) => part.anchor),
     read(name) {
       for (const doc of docs) {
         const section = findSection(doc, name);
@@ -58,7 +63,7 @@ let loading: Promise<ProtocolSpec | undefined> | undefined;
 /** Offer the spec only if all its documents are installed. */
 export function loadProtocolSpec(): Promise<ProtocolSpec | undefined> {
   const read = (name: string) => readFile(path.join(DOCS_DIR, name), "utf8");
-  loading ??= Promise.all([read("protocol.md"), read("flow-nodes.md"), read("canvas.md")]).then(
+  loading ??= Promise.all([read("protocol.md"), read("flow.md"), read("canvas.md")]).then(
     (docs) => parseProtocolSpec(...docs),
     () => undefined,
   );

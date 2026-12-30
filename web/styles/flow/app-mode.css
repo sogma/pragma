@@ -1,4 +1,4 @@
-/* App mode (docs/protocol.md): the fields marked Expose, as tiles on a grid.
+/* App mode (docs/flow.md): the fields marked Expose, as tiles on a grid.
    Same absolute-fill footprint as .flow-pane; the two are never visible at
    once. The pane keeps the editor's prose size for the title bar's em
    sizing, and the grid takes the UI size back. No top padding: the title

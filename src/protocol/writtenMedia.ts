@@ -1,5 +1,5 @@
 // The media paths written in a Resolve References' text and template
-// (docs/flow-nodes.md), each swapped for the label its file goes under.
+// (docs/flow.md), each swapped for the label its file goes under.
 
 import { type PathForm, readWrittenPath } from "./relativeReference.ts";
 import type { MediaList } from "./resolveReferencesNode.ts";

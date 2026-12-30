@@ -1,7 +1,7 @@
 // A grid of tiles that fill it row by row in order, each spanning whole
 // cells. Six columns, or two on a narrow grid, unless its caller fixes the
 // count, so a stored width is a share of the row its designer can predict,
-// and a tile wider than the grid spans it whole (docs/protocol.md's App mode
+// and a tile wider than the grid spans it whole (docs/flow.md's App mode
 // section).
 //
 // A tile moves by its handle, resizes by its corner grip, takes Alt with the

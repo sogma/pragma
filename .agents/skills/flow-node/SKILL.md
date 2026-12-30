@@ -5,7 +5,7 @@ description: Add, change, or review built-in Pragma Flow node types, their cards
 
 # Build a Pragma Flow node
 
-Start with the closest existing node. Look up its type in `docs/flow-nodes.md`
+Start with the closest existing node. Look up its type in `docs/flow.md`
 and compare its card and tests. Paths below start at the repository root.
 
 ## Choose how each value enters the node
@@ -81,7 +81,7 @@ at random keeps its pick on a refresh, and only Run picks again.
 - Use `activeSlots` when the run depends on which rows are present and
   `graphSlots` when the edges are available. The list preserves explicit
   empty rows and gaps. A value, exposure or wire can activate an unlisted
-  row. See [numbered slots](../../../docs/flow-nodes.md#numbered-slots).
+  row. See [numbered slots](../../../docs/flow.md#numbered-slots).
 
 ## Verify the change
 
@@ -94,7 +94,7 @@ at random keeps its pick on a refresh, and only Run picks again.
 2. For repeated rows, distinguish hiding from removal. Keep wired pins
    visible when hiding unused pins. Test that removing a slot clears its
    wires, stored value and exposure without disturbing neighbors.
-3. For contract changes, update `docs/flow-nodes.md` in the registry's
+3. For contract changes, update `docs/flow.md` in the registry's
    category. Match the label, description, ports, config and capabilities.
    Check examples in `templates/space/`.
 

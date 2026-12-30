@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { documentsNamedIn, matchedDocument } from "../../src/protocol/matchDocumentsNode.ts";
 
-// docs/flow-nodes.md's matchDocuments: what its text names, and the record
+// docs/flow.md's matchDocuments: what its text names, and the record
 // each document becomes.
 const NAMES: Record<string, string> = {
   lina: "/story/world/Lina.md",

@@ -32,7 +32,7 @@ const SHIPPED = [
   "templates/sizes",
   "templates/luts",
   "docs/protocol.md",
-  "docs/flow-nodes.md",
+  "docs/flow.md",
   "docs/canvas.md",
   "src/server/modelSupport.json",
   "conformance/flows",

@@ -1263,7 +1263,7 @@ export interface GenerateObjectsEnvelope {
   numObjects?: number;
 }
 
-/** A Flow port's type — see docs/protocol.md's "Ports and types" section.
+/** A Flow port's type — see docs/flow.md's "Ports and types" section.
  * `object` and `number` carry real runtime values, never pre-stringified
  * text. Edges match types exactly: converting is a node's job, visible in
  * the graph, never an implicit edge behavior. */
@@ -1358,7 +1358,7 @@ export interface FlowNodeInstance {
   // The card's set-once settings, a Generate node's model and its settings,
   // folded to one summary line, where the wires into them meet.
   settingsFolded?: boolean;
-  // The card hides each pin nothing flows through (docs/protocol.md, Graph
+  // The card hides each pin nothing flows through (docs/flow.md, Graph
   // shape). Display only, like collapsed, so the capability digest leaves
   // it out.
   unusedPinsHidden?: boolean;
@@ -1367,7 +1367,7 @@ export interface FlowNodeInstance {
   // does, so the capability digest covers it.
   mode?: "disabled";
   // The port ids, config keys and picker keys App mode's form shows — see
-  // docs/protocol.md's "App mode" section. Never a connect-only socket's
+  // docs/flow.md's "App mode" section. Never a connect-only socket's
   // port id: it has no value of its own to show.
   exposed?: string[];
   // This node's position among App mode's cards, lowest first and absent
@@ -1405,7 +1405,7 @@ export interface FlowGraph {
   // runAppModeOrder.
   runAppModeSize?: AppModeSize;
   // Whether the flow opens in App mode. With `viewport`, its default view,
-  // written only when someone sets it (docs/protocol.md, Graph shape): a
+  // written only when someone sets it (docs/flow.md, Graph shape): a
   // switch of view is the host's state, never the file's.
   appModeActive?: boolean;
 }

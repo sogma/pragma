@@ -108,7 +108,7 @@ export interface FlowView {
   run(): Promise<void>;
   setRunCount(count: number): void;
   showPermissionsPanel(): void;
-  // App mode: the fields marked Expose as a form (docs/protocol.md's App mode
+  // App mode: the fields marked Expose as a form (docs/flow.md's App mode
   // section). Design mode arranges it, and leaving App mode ends that.
   toggleAppMode(): void;
   isAppModeActive(): boolean;

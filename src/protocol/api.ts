@@ -680,7 +680,7 @@ export function readTabPlace(value: unknown): TabPlace | undefined {
 
 /** Where a Flow tab left its view, in the graph's own `viewport` shape.
  * The tab opens there over the file's `viewport`, which a pan or zoom never
- * writes (docs/protocol.md, Graph shape). */
+ * writes (docs/flow.md, Graph shape). */
 export interface TabViewport {
   x: number;
   y: number;

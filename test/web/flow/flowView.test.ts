@@ -267,7 +267,7 @@ function runnableView() {
 
 // Your view, the graph's place and the App mode switch, is only reported:
 // the file keeps the Flow's default view, which a user sets on purpose
-// (docs/protocol.md, Graph shape).
+// (docs/flow.md, Graph shape).
 describe("flowView default view", () => {
   function viewportView() {
     const elements = createFlowElements();

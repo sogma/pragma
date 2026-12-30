@@ -117,7 +117,7 @@ export interface FlowNodeConfigField {
 }
 
 // An input port that's also editable inline when nothing's wired into it —
-// see docs/protocol.md's "Ports and types" section. `portId` must name one of
+// see docs/flow.md's "Ports and types" section. `portId` must name one of
 // the type's own `inputs`; the fallback lives in `config[portId]`. The model
 // pickers' lists come from the editor's model routes, never from here: this
 // file stays isomorphic, no fetch().
@@ -201,7 +201,7 @@ export interface FlowNodeTypeDefinition {
   type: string;
   label: string;
   // One line on what the node gives, shown over its title and its add-node
-  // row. It is the first line of the type's docs/flow-nodes.md entry, which
+  // row. It is the first line of the type's docs/flow.md entry, which
   // flowNodeDocs.test.ts holds it to.
   description: string;
   // Groups the type in the editor's add-node menu — display-only, never
@@ -241,7 +241,7 @@ export interface FlowNodeTypeDefinition {
   // Every key the type's config can hold but its widget inputs' fallbacks,
   // which sit under their port ids: configFields' keys, and those a picker,
   // a drag or the card writes. A key is a wire identifier, as a port id is,
-  // and docs/flow-nodes.md's Config lines are checked against this list.
+  // and docs/flow.md's Config lines are checked against this list.
   configKeys: string[];
   // Why a run would fail the node over what one of those keys holds, which an
   // editor says before any run.
@@ -349,7 +349,7 @@ function objectPort(id: string, description?: string): FlowPort {
 }
 
 // What a Generate node's call used and got, as one flat record a log can
-// take whole or a field at a time (docs/flow-nodes.md). Flat, since Add Row
+// take whole or a field at a time (docs/flow.md). Flat, since Add Row
 // refuses a list or record in a field.
 function detailsPort(fields: readonly string[]): FlowPort {
   return { ...objectPort("details", "What the call used and got, such as its model."), fields };
@@ -558,7 +558,7 @@ const ROW_OUTPUTS: FlowPort[] = [
 ];
 
 /** Reads a table and exposes one selected row — outputs in
- * docs/flow-nodes.md's "loadRow" section. `tablePath` and `selectedValue`
+ * docs/flow.md's "loadRow" section. `tablePath` and `selectedValue`
  * are deliberately not `configFields`: the editor renders them as one picker,
  * since changing the table repopulates the row dropdown.
  *
@@ -588,7 +588,7 @@ const loadRow: FlowNodeTypeDefinition = {
 
 /** `loadRow` with the row picked at random every Run, weighted by an
  * optional `integer` column — weighting and the uniform fallback are in
- * docs/flow-nodes.md's "loadRandomRow" section. The weight picker lists
+ * docs/flow.md's "loadRandomRow" section. The weight picker lists
  * only `integer` columns. Outputs match `loadRow`'s exactly, so a graph can
  * swap one node for the other without touching anything downstream. */
 const loadRandomRow = withPathInput(
@@ -1011,7 +1011,7 @@ const NOTE_OUTPUTS: FlowPort[] = [
   textPort("raw", "The whole file, as written."),
 ];
 
-/** Reads a markdown note — outputs in docs/flow-nodes.md's "loadNote"
+/** Reads a markdown note — outputs in docs/flow.md's "loadNote"
  * section. Scoped to `.md` although `/api/flow/read` returns any file's
  * raw text, since an applet's source is rarely what a prompt wants. The drop
  * target rejects anything else, and the executor re-checks at Run time in
@@ -1077,7 +1077,7 @@ const IMAGE_OUTPUTS: FlowPort[] = [
 
 /** Loads one image. An OS pick or drop needs no capability and persists
  * nothing; a tree drag stores `imagePath`, read fresh every Run behind a
- * grant (docs/flow-nodes.md's "loadImage" section). That path may name a
+ * grant (docs/flow.md's "loadImage" section). That path may name a
  * library's file, read under the same `readFile` as a space path.
  *
  * Every other picker but Load Video's refuses a non-space path: what sits
@@ -1183,7 +1183,7 @@ const loadFolderImage: FlowNodeTypeDefinition = {
 };
 
 /** Loads one clip by reference: its facts and digest, never its bytes, which
- * the host reads only when a node sends the clip on (docs/flow-nodes.md's
+ * the host reads only when a node sends the clip on (docs/flow.md's
  * "loadVideo" section). A tree drag stores `videoPath`, which may name a
  * library's clip as Load Image's may. No pick from the computer: a run's clip
  * has to be a file the host can read. */
@@ -1287,7 +1287,7 @@ const volume: FlowNodeTypeDefinition = {
 };
 
 /** Saves an image as a new file in a folder, dragged onto the node or named by
- * a wire (docs/flow-nodes.md's "saveImage" section). Not live: only a run or
+ * a wire (docs/flow.md's "saveImage" section). Not live: only a run or
  * the node's own Save writes. */
 const saveImage = withPathInput(
   {
@@ -1444,7 +1444,7 @@ const generationInputs = [
 ];
 
 /** Calls the model through the host's generation call
- * (docs/flow-nodes.md's "generateText" section). Each image port's id
+ * (docs/flow.md's "generateText" section). Each image port's id
  * (`image_1`…), counted after the images a prompt brings, is also the
  * mention inserted before that image in the model call, so a prompt can
  * name one as `@image_2`.
@@ -1496,7 +1496,7 @@ function randomSeed(): string {
 }
 
 /** Generates an image into a folder dragged onto the node or named by a wire
- * (docs/flow-nodes.md's "generateImage" section). Either way its grant is
+ * (docs/flow.md's "generateImage" section). Either way its grant is
  * the generation into that folder, never a write, which would let a Write
  * Folder Note's grant spend credits. `prefix` may arrive on a wire because
  * it only starts a file name inside that folder, never a path.
@@ -1569,7 +1569,7 @@ const VIDEO_RESOLUTIONS = ["480p", "720p", "1080p", "4K"];
 const VIDEO_DURATIONS = ["3", "4", "5", "6", "8", "10", "12", "15", "20", "25", "30"];
 
 /** Generates a clip into a folder dragged onto the node or named by a wire,
- * as generateImage does an image (docs/flow-nodes.md's "generateVideo"
+ * as generateImage does an image (docs/flow.md's "generateVideo"
  * section). The clip leaves by its `path`. No video model takes a seed, so
  * the take never reaches the model and only names each result. */
 const generateVideo = withPathInput(
@@ -1635,7 +1635,7 @@ export function promptImagePaths(config: Record<string, unknown>): string[] {
 
 /** Where a prompt is put together: its text typed, or brought by a wire into
  * `text` or `prompt`, and the images dropped into it after those of the
- * wired prompt (docs/flow-nodes.md's "prompt" section). `configFields` is
+ * wired prompt (docs/flow.md's "prompt" section). `configFields` is
  * deliberately empty: `config.text` gets the editor's card-sized field, with
  * the `text` pins beside it, rather than the generic cramped textarea.
  *
@@ -1791,7 +1791,7 @@ const mathExpression: FlowNodeTypeDefinition = {
 
 /** A text's number on a number wire, so a Table's cell or a loop's last value
  * can reach a Math Expression: edges never convert a type themselves
- * (protocol.md, Ports and types). */
+ * (docs/flow.md, Ports and types). */
 const textToNumber: FlowNodeTypeDefinition = {
   type: "textToNumber",
   label: "Text to Number",
@@ -1815,7 +1815,7 @@ export function numberToTextDigits(config: Record<string, unknown>): number {
 }
 
 /** A number on a text wire, so an Int can count inside a file name or a
- * prompt: edges never convert a type themselves (protocol.md, Ports and
+ * prompt: edges never convert a type themselves (docs/flow.md, Ports and
  * types). */
 const numberToText: FlowNodeTypeDefinition = {
   type: "numberToText",
@@ -1856,7 +1856,7 @@ const comment: FlowNodeTypeDefinition = {
 
 /** Picks `on_true` or `on_false` by `true`, then affixes `text` to the pick
  * when it's wired: "Prepend" puts it in front, "Append" behind
- * (docs/flow-nodes.md's "toggleText" section). One node rather than a toggle
+ * (docs/flow.md's "toggleText" section). One node rather than a toggle
  * feeding an affix node, because the two were never used apart.
  *
  * The position select sits in `text`'s port row, shown only while `text` is
@@ -2090,7 +2090,7 @@ export const TEMPLATE_VARIABLE_SLOTS: VariableSlots = {
 };
 
 /** Splices slot values, else a wired record's fields, into `source`'s
- * `{{name}}` placeholders — rules in docs/flow-nodes.md's
+ * `{{name}}` placeholders — rules in docs/flow.md's
  * "templateVariables" section. `source` has no fallback widget, so a
  * graph's static text is authored in one place, a Text upstream.
  *

@@ -2,7 +2,7 @@
 
 Pragma is a TypeScript application built around a filesystem space. Its hosts share protocol rules and services. Git provides history and sync; the host owns identity, permissions, credentials and preferences.
 
-This document defines implementation boundaries. Formats and capability contracts belong in the [protocol](protocol.md) and [Flow node catalog](flow-nodes.md).
+This document defines implementation boundaries. Formats and capability contracts belong in the [protocol](protocol.md) and [Flow reference](flow.md).
 
 - [Runtime and hosting](#runtime-and-hosting)
 - [Module boundaries](#module-boundaries)

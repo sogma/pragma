@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import type { GenerateResponse } from "../../src/protocol/api.ts";
 import { shortDigest } from "../../src/protocol/canonical.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import type { NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
+import { parseFlowFile } from "../../src/protocol/flowFile.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { applyRunInputs, flowRunInputs, flowRunOutputs } from "../../src/protocol/flowInputs.ts";
 import { type Recall, type RunHooks, runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
@@ -44,6 +48,23 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
     ...overrides,
   };
 }
+
+it("runs the sound cue in docs/flow.md with its saved choice and an input for one run", async () => {
+  const reference = readFileSync(new URL("../../docs/flow.md", import.meta.url), "utf8");
+  const html = /^```html\n([\s\S]*?\n)```$/m.exec(reference)?.[1];
+  expect.assert(html);
+  const file = parseFlowFile(html);
+  expect.assert(file);
+  expect(flowRunInputs(file.graph).map((input) => input.name)).toEqual(["sound.text"]);
+  expect(flowRunOutputs(file.graph).map((output) => output.name)).toEqual(["label.text"]);
+  for (const sound of ["Two rings", "One knock"]) {
+    const graph = sound === "Two rings" ? file.graph : applyRunInputs(file.graph, { "sound.text": sound });
+    const run = await runFlow(graph, context());
+    expect(run.errors.size).toBe(0);
+    expect(run.outputs.get("label")?.text).toEqual({ type: "text", value: `Night Watch / Opening / ${sound}` });
+  }
+  expect(serializeFlowFile(file)).toBe(html);
+});
 
 const noteThenShow: FlowGraph = {
   nodes: [

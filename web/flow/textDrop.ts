@@ -1,5 +1,5 @@
 // A tree entry dropped into a Flow node's text: a Text writes a link to it
-// where it lands (docs/flow-nodes.md, text), and a Prompt its image's
+// where it lands (docs/flow.md, text), and a Prompt its image's
 // mention. Both space what they write from the words beside it.
 import type { EditorState, Extension } from "@codemirror/state";
 import { dropCursor, EditorView } from "@codemirror/view";

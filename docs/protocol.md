@@ -1,10 +1,10 @@
 # Protocol
 
-Pragma's protocol defines document formats, path and context resolution, the `pragma` client, execution, and authority across independent hosts. The [Flow node catalog](flow-nodes.md) and [Canvas reference](canvas.md) are part of the same contract. Every statement should hold for a second implementation written from scratch.
+Pragma's protocol defines document formats, path and context resolution, the `pragma` client, execution, and authority across independent hosts. The [Flow reference](flow.md) and [Canvas reference](canvas.md) are part of the same contract. Every statement should hold for a second implementation written from scratch.
 
 Sections specify required behavior, defaults, choices, and refusals. Examples illustrate storage. [Reference implementation](#reference-implementation) maps Pragma's own source; [Architecture](https://github.com/sogma/pragma/blob/main/docs/architecture.md) describes its boundaries.
 
-Copyright © 2026 SGM DevNet LLC and contributors. This document, the Flow node catalog and the Canvas reference are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and their examples are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+Copyright © 2026 SGM DevNet LLC and contributors. This document, the Flow reference and the Canvas reference are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and their examples are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | Part | Contract |
 |---|---|
@@ -82,7 +82,7 @@ These rules apply across document kinds. The sections cover [versions and safe w
 
 Each format carries a version field — `data-format-version` on the root element where Pragma owns the markup (`.table.html`, `.class.html`, `.flow.html`, `.canvas.html`), manifest `version` where the author does (`.applet.html`). A missing value defaults to `1.0`; a canvas without one is in an [older format](canvas.md#writing-a-canvas). An author's own version for a document, distinct from the format's, exists only as an Applet's manifest `meta.version`.
 
-The version check protecting a write is distinct from migration. No automatic migration is defined; a Flow's `typeVersion` records its node type's version (see [Graph shape](#graph-shape)).
+The version check protecting a write is distinct from migration. No automatic migration is defined; a Flow's `typeVersion` records its node type's version (see [Graph shape](flow.md#graph-shape)).
 
 #### Reading and write protection
 
@@ -94,7 +94,7 @@ A Canvas is patched, never re-serialized, and [Writing a canvas](canvas.md#writi
 
 Every file reader returns a safe empty value on a missing, empty, or malformed file rather than throwing. A brand-new file of any kind reads as "nothing declared yet."
 
-A parser's empty value does not permit an unsafe save. Under the [node catalog](flow-nodes.md), a node reading or adding to a file that does not exist fails; a blank file reads as empty.
+A parser's empty value does not permit an unsafe save. Under the [node catalog](flow.md#built-in-flow-nodes), a node reading or adding to a file that does not exist fails; a blank file reads as empty.
 
 ### Entry names
 
@@ -351,7 +351,7 @@ Any directory with a `README.md` at its root is a boundary; what a space chooses
 
 ### Context of a path
 
-A generation can send the files around a path with its call, through a [`generateText`](flow-nodes.md#generatetext) node's `context`: the path says where to look, the prompt what matters. That path's **context** starts with, in this order:
+A generation can send the files around a path with its call, through a [`generateText`](flow.md#generatetext) node's `context`: the path says where to look, the prompt what matters. That path's **context** starts with, in this order:
 
 1. the `AGENTS.md` of the scope it sits in, the space's own at its root;
 2. the `README.md` [Project context](#project-context) resolves for it, a folder starting the walk at itself;
@@ -361,7 +361,7 @@ The model may then look further before it answers: list, search and read the fil
 
 The `AGENTS.md`, the `README.md` and what the model reads go only from inside the scope's folder; what the path names may also come from another scope's folder, the space's or a library's, that the Flow may [send from](#wired-paths). Never the path's own file and none twice, read as saved; a library's file has no context. A private file stays out, never listed, found or read, and so does all a private note names, since what it names tells what it holds. A host may hold each file, the whole and the looking to limits, cutting or leaving out what is over them, and tells whoever started the run what went, what the model searched for, what was cut or left out, and why it stopped looking.
 
-**A file that goes brings the pictures its text embeds**, each a raster image, under the same rules: once, from the scope's folder or another the Flow may send from, and to the limits a host sets on how many and how large. Each is labeled for the model as an image pin is, `@image_N`, numbered past the node's own images, so the reply can name it, and a [`generateText`](flow-nodes.md#generatetext) hands on those its reply names.
+**A file that goes brings the pictures its text embeds**, each a raster image, under the same rules: once, from the scope's folder or another the Flow may send from, and to the limits a host sets on how many and how large. Each is labeled for the model as an image pin is, `@image_N`, numbered past the node's own images, so the reply can name it, and a [`generateText`](flow.md#generatetext) hands on those its reply names.
 
 ### Presets
 
@@ -393,7 +393,7 @@ A space's templates are what the folders its [presets](#presets) list for `templ
 
 ### Date placeholders
 
-`{{$date}}` and `{{$date:FORMAT}}` write a moment into text wherever a rule fills them: a [template's copy](#copying-a-template), and text typed on a Flow node (see [Ports and types](#ports-and-types)). The `$` marks a value the host fills, as in `{{$title}}`, so none meets a name a user gives a placeholder: `{{date}}` is no date.
+`{{$date}}` and `{{$date:FORMAT}}` write a moment into text wherever a rule fills them: a [template's copy](#copying-a-template), and text typed on a Flow node (see [Ports and types](flow.md#ports-and-types)). The `$` marks a value the host fills, as in `{{$title}}`, so none meets a name a user gives a placeholder: `{{date}}` is no date.
 
 - **The moment is the user's**: what their clock shows, at their offset from UTC, where the host can tell it, else the host's own. One reading serves all that is filled at once, a whole copy or a whole run, so a run that crosses midnight names one day.
 - **`{{$date}}` is the day, `YYYY-MM-DD`, and `{{$date:FORMAT}}` is FORMAT with each directive replaced**, POSIX `strftime`'s in its POSIX locale, so names are English on every host: `%Y` the year and `%y` its last two digits, `%m` the month, `%d` the day, `%H` the hour from 00 to 23 and `%I` from 01 to 12, `%M` the minute, `%S` the second, `%p` `AM` or `PM`, `%j` the day of the year, `%a` and `%A` the weekday as `Mon` and `Monday`, `%b` and `%B` the month as `Nov` and `November`, `%u` the weekday from 1 for Monday to 7, `%V` the ISO week and `%G` its year, `%z` the offset as `+0100`, `%F` for `%Y-%m-%d`, `%T` for `%H:%M:%S`, and `%%` for `%`. A number is zero-padded, and a `-` after the `%` drops the padding: `%-d` gives `9`.
@@ -403,7 +403,7 @@ A space's templates are what the folders its [presets](#presets) list for `templ
 
 ## Document formats
 
-The shared envelope and each document kind define what is stored, how it is read and written, and which effects are permitted. [Execution and authority](#execution-and-authority) governs Flow runs and grants; the [node catalog](flow-nodes.md) defines individual built-in nodes.
+The shared envelope and each document kind define what is stored, how it is read and written, and which effects are permitted. [Execution and authority](#execution-and-authority) governs Flow runs and grants; the [node catalog](flow.md#built-in-flow-nodes) defines individual built-in nodes.
 
 ### Pragma Open Document Format
 
@@ -549,7 +549,7 @@ A card takes its picture from the first `media` column, its title from the first
 
 #### Table row cards
 
-A row's full card shows its fields as tiles on the grid [App mode](#app-mode) lays out. `<ol data-role="card">`, after `<table data-role="data">`, arranges it:
+A row's full card shows its fields as tiles on the grid [App mode](flow.md#app-mode) lays out. `<ol data-role="card">`, after `<table data-role="data">`, arranges it:
 
 ```html
 <ol data-role="card">
@@ -582,7 +582,7 @@ The [safe-write guard](#format-versions-and-safe-writes) applies before any whol
 
 #### New table rows
 
-A row added by a user, [Add Row](flow-nodes.md#addrow) or [Write Table](flow-nodes.md#writetable) fills every column without a supplied value as follows:
+A row added by a user, [Add Row](flow.md#addrow) or [Write Table](flow.md#writetable) fills every column without a supplied value as follows:
 
 | Column | Starting value |
 |---|---|
@@ -783,7 +783,7 @@ The host reads each import and hands it to the frame as a `data:` URL in an impo
 
 #### Applet nodes
 
-An Applet is a node in a Flow through the `ports` its manifest declares: `{ "inputs": [...], "outputs": [...] }`, each port `{ id, type, description }` over the Flow port types but `video` and `prompt` (see [Ports and types](#ports-and-types)), the optional `description` one line on what it carries. The id should follow the built-in style, lowercase snake_case, and is the pin's only name; a `label` is ignored. The node names its Applet by path rather than holding its code, so one Applet serves every Flow that uses it, a fix lands once, and a Flow holds only each use's state. A port without a usable id or type is dropped, as is a repeated id, and every input is optional. **A port id is a wire identifier for every Flow that uses the Applet**, as a built-in node's is.
+An Applet is a node in a Flow through the `ports` its manifest declares: `{ "inputs": [...], "outputs": [...] }`, each port `{ id, type, description }` over the Flow port types but `video` and `prompt` (see [Ports and types](flow.md#ports-and-types)), the optional `description` one line on what it carries. The id should follow the built-in style, lowercase snake_case, and is the pin's only name; a `label` is ignored. The node names its Applet by path rather than holding its code, so one Applet serves every Flow that uses it, a fix lands once, and a Flow holds only each use's state. A port without a usable id or type is dropped, as is a repeated id, and every input is optional. **A port id is a wire identifier for every Flow that uses the Applet**, as a built-in node's is.
 
 The host runs an Applet live in its node while the Flow is open. Its ports decide what a run does with it:
 
@@ -839,130 +839,13 @@ A `.applet.html` file is shared as a space document: copied, versioned in git, o
 
 ### Flows
 
-A **Flow** is a `.flow.html` document holding a node graph: typed nodes connected by typed edges, run on demand by the host. Unlike an Applet, a Flow carries no script of its own — it is inert data. The node types are the host's, and the graph only names them.
+A **Flow** (`.flow.html`) stores a graph of typed nodes and edges. The host runs the graph on request. The [Flow reference](flow.md) specifies [storage](flow.md#flow-storage), [graph shape](flow.md#graph-shape), [ports and types](flow.md#ports-and-types), [App mode](flow.md#app-mode) and the [built-in nodes](flow.md#built-in-flow-nodes).
 
-The layering: the **Flow model** (this section) is the portable program; a graph editor is one view over it; the host's node implementations are its executable building blocks. A different editor or runtime could exist without changing the format.
-
-A run follows [Execution and authority](#execution-and-authority); a toolkit button also follows [Actions](#actions).
-
-#### Flow storage
-
-```html
-<!DOCTYPE html>
-<html data-format="flow" data-format-version="1.0">
-<head>
-  <meta charset="utf-8">
-  <title>Character sheet</title>
-  <script type="application/json" data-role="graph">{
-"nodes": [
-  ...
-],
-"edges": [
-  ...
-],
-"viewport": {"x":0,"y":0,"zoom":1}
-}</script>
-</head>
-<body>
-
-  <dl data-role="metadata">
-    <dt>description</dt><dd>Builds a character sheet from a Table row.</dd>
-  </dl>
-
-</body>
-</html>
-```
-
-- **`<html data-format>`** must be `"flow"`, or the file reads as an empty graph — read-only, as is one whose graph block isn't valid JSON (see [Format versions and safe writes](#format-versions-and-safe-writes)). A missing or blank file, or a blank graph block, reads as an empty graph and opens editable. **`data-format-version`** is the format version.
-- **`<head><title>`** is the Flow's display name — the only place it is stored.
-- **`<dl data-role="metadata">`** is the Flow's [metadata](#metadata). No `created`/`modified` counterpart.
-- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order. A writer puts each node field, each config setting and each edge on its own line, with positions and sizes in whole graph units and the viewport's zoom to two decimals; a reader accepts the graph in any JSON layout.
-
-A Flow has **no manifest and no `capabilities` field**: it carries no script of its own, and its [capabilities](#capabilities-and-grants) are derived from its graph.
-
-#### Graph shape
-
-```ts
-FlowGraph {
-  nodes: FlowNodeInstance[]
-  edges: FlowEdgeInstance[]
-  viewport?: { x, y, zoom }
-  runAppModeOrder?: number      // where Run sits among App mode's items
-  runAppModeSize?: { columns, rows }  // Run's span in App mode, in grid cells
-  appModeActive?: boolean       // whether the flow opens in App mode
-}
-
-FlowNodeInstance {
-  id: string
-  type: string                  // a node type; see Node types, below
-  typeVersion?: string          // the type's version when this instance was created
-  position: { x, y }
-  config: Record<string, unknown>
-  size?: { width, height }
-  label?: string                // per-instance display name; absent = the type's label
-  comment?: string              // one line of plain text for the node's users; absent = none
-  color?: string                // "#rrggbb" node color; absent = default
-  buttonLabel?: string          // Button only, the toolkit label
-  buttonIcon?: string           // Button only, a toolkit icon name
-  collapsed?: boolean
-  settingsFolded?: boolean      // the card's set-once settings folded to a summary
-  unusedPinsHidden?: boolean    // the card's unused pins hidden
-  mode?: "disabled"             // a run leaves the node out (see Execution); absent = it runs
-  exposed?: string[]            // port ids / config keys shown in App mode
-  appModeOrder?: number
-  appModeSize?: { columns, rows }  // the node's span in App mode, in grid cells
-}
-
-FlowEdgeInstance { id, source, sourcePort, target, targetPort }
-```
-
-**`viewport` and `appModeActive` are the Flow's default view**: where its graph opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
-
-**`unusedPinsHidden`** hides each unwired output, optional input, and widget input at a new node's value, unless exposed.
-
-**`buttonIcon`** names an icon in the host's collection with `[a-z0-9]+(-[a-z0-9]+)*`. An absent or unknown name leaves the toolkit icon to the host.
-
-`config` is an unvalidated bag per node type. **Port ids and config keys are wire identifiers**: a saved edge references a port by id, so renaming a port id or config key orphans every saved graph that uses it. A built-in port's id is lowercase snake_case (`aspect_ratio`, `image_1`) and is also the name its pin shows; a form for a Flow's users may show it as words. Load Canvas's layer pins are the one exception: a layer's id, a dot and what the pin replaces (`l_e284c7d9.image`), shown by the layer's name. Node labels, categories, and keywords may change freely; ids may not. `typeVersion` and `data-format-version` do not trigger migrations. The file's `data-format-version` still governs the [safe-write guard](#format-versions-and-safe-writes).
-
-#### Ports and types
-
-Port types are `text`, `image`, `boolean`, `object`, `number`, `video`, and `prompt`. **A `video` value names a clip without carrying its bytes**: by its digest, the SHA-256 of the clip's bytes as hex, with its media type and the `width`, `height`, `duration` (seconds) and `frameRate` its header gives, each null where the header gives none, and `variableFrameRate`, true where that rate is an average, and by its `path` when the clip is a file in a space or library. A node that sends a clip's bytes on has the host read them where they are used, under the Flow's grants. **A `prompt` carries text and media.** `@image_N`, `@video_N` and `@audio_N` number each kind from 1. Audio and video travel by path, media type and SHA-256. Only Generate Video accepts them among generators. **An `image` value leaves a run as its bytes**, for an Applet, a model or a caller: base64, as a JPEG, PNG, GIF or WebP, the types every vision model takes. A host converts an AVIF to WebP there, and refuses any other type. How it hands an image between nodes is its own. A file it reads again for that and finds changed fails the node that needs it, naming the file.
-
-- **Types match exactly.** An edge connects ports of the same type, without coercion. Any conversion belongs to an explicit node in the graph: text reaches a `prompt` input through a Prompt.
-- **An input accepts at most one edge.**
-- **An editor refuses a new edge joining two types.** A saved edge follows the rules under [Run order and failure](#run-order-and-failure).
-- **An edge naming an absent port fails its target node**, naming the port. The editor draws that edge to a pin marked missing; the pin permits disconnection only, so the problem can be repaired before a run.
-
-A **widget input** is an input port that also has an inline fallback control (a text box, a checkbox, or a select) used when nothing is connected; the fallback value lives in `config[portId]`. A plain input port with no widget is connect-only: unconnected means empty. A port may be marked `required: false` to say it is optional despite having no widget.
-
-**Text typed on a node has its [date placeholders](#date-placeholders) filled when a run reads it**: a text box's fallback, a Prompt's or Choice's own `text`, and Make Object's values. A value that arrives on a wire is used as it arrives, and [`templateVariables`](flow-nodes.md#templatevariables) is the node that fills wired text.
-
-#### Node types
-
-The built-in node types are specified in [Flow nodes](flow-nodes.md), each under its type id: its ports, config, capability, and the rules it runs by. An Applet node's ports are its Applet's, not the registry's (see [Applet nodes](#applet-nodes)).
-
-**Paths in config come only from a drag off a tree**, or for `lut` a pick among [presets](#presets), never typed, and are re-read fresh on every run. Every node but `loadImage`, `loadVideo`, `lut`, `prompt`, `generateImage` and `generateVideo` takes space paths only and refuses another root's. A node may also take its path from a wire (see [Wired paths](#wired-paths)).
-
-#### App mode
-
-A Flow has two views over the same graph: the **graph** and **App mode**, a form of exactly the fields marked exposed, on the nodes a run doesn't leave out. Marking is per field, and only for fields that hold a value by themselves — widget inputs, outputs, config fields, and the folder/Table/image/video pickers — never for a connect-only socket. `exposed` on the node instance is the persisted list.
-
-- **Inputs are editable; outputs are read-only and filled by a run.** A field output is the exception: a Prompt's, Text's or Choice's `text` passes on the node's own value, so exposing it gives a text box or dropdown for that value. Where a wire stands in for that value, the output is a result.
-- **An exposed Applet node's `state` shows the Applet itself**, in a frame as tall as its item. The Applet fits itself to that frame.
-- **Each node's exposed fields form one item**, ordered by `appModeOrder`. Run is another item, ordered by `runAppModeOrder`. Missing orders sort last in array order.
-- **Editing a field edits the same `config` the graph reads.** Run is the shared action in both views.
-- **The selected view is host state.** The default view is the Flow's `appModeActive` (see [Graph shape](#graph-shape)).
-
-**Item sizes are grid spans.** `appModeSize` gives an exposed node's item a span of `columns` by `rows`; `runAppModeSize` does the same for Run. Items fill the grid row by row in App mode order.
-
-- The grid has six columns, or two when narrower than 650 CSS pixels. Three columns span half the six-column row. A width at or beyond the grid's column count spans the whole row.
-- Both dimensions are positive integers. Any other value reads as absent; an absent size uses the host's default for that item.
-- The host determines cell heights, gaps, and defaults, and may cap `rows`. A host presenting App mode as a list may ignore sizes.
-- Sizes never reorder a run's inputs or results.
+Every run follows [Execution and authority](#execution-and-authority). A toolkit button also follows [Actions](#actions).
 
 ### Canvases
 
-A **Canvas** (`.canvas.html`) is a layered picture. The file draws itself in a browser. A host can flatten it for a [note](#text-embeds), a [Flow](flow-nodes.md#loadcanvas) or an [image export](canvas.md#canvas-exports).
+A **Canvas** (`.canvas.html`) is a layered picture. The file draws itself in a browser. A host can flatten it for a [note](#text-embeds), a [Flow](flow.md#loadcanvas) or an [image export](canvas.md#canvas-exports).
 
 The [Canvas reference](canvas.md) specifies [storage and assets](canvas.md#canvas-storage), [layers and compositing](canvas.md#canvas-layers) and [how to write a canvas](canvas.md#writing-a-canvas). A [Flow can replace images or text](canvas.md#canvas-automation) for one run without changing the document.
 
@@ -986,7 +869,7 @@ The canvas sizes a host offers are what the folders its [presets](#presets) list
 
 ## Execution and authority
 
-Flows combine host-provided node behavior with human-granted authority. The contract defines what a run may do, how its grants are stored and invalidated, how nodes execute, and how a toolkit action binds a run to a document. The graph format is specified under [Flows](#flows), and individual node behavior under [Flow nodes](flow-nodes.md).
+Flows combine host-provided node behavior with human-granted authority. The contract defines what a run may do, how its grants are stored and invalidated, how nodes execute, and how a toolkit action binds a run to a document. The graph format is specified under [Flow storage](flow.md#flow-storage), and individual node behavior under [Flow nodes](flow.md#built-in-flow-nodes).
 
 ### Grant storage
 
@@ -1004,9 +887,9 @@ A host may carry an entry forward to a Flow's new hash across **a change a user 
 
 Paths and grant keys use [addresses and libraries](#addresses-and-libraries). Grants follow [Grant storage](#grant-storage) and are pinned to the [capability digest](#capability-digest).
 
-A Flow derives its capabilities from the config of each node a run includes (see [Execution](#execution)). `readFile`, `writeDocument`, `generateImage` and `generateVideo` use keys of the form `<type>:<address>`. Each media grant covers both spending credits and writing results in its folder. Image and video grants are independent. [For Each zones](#for-each-zones) add `readColumn:<address>#<column id>` and `writeColumn:<address>#<column id>` for paths from Table columns. [Load Class](flow-nodes.md#loadclass) uses `readClass:<address>` for the Class's rows. [Match Documents](flow-nodes.md#matchdocuments) uses `readDocuments:<address>` for a folder and its subfolders. [Resolve References](flow-nodes.md#resolvereferences) requires the corresponding source read.
+A Flow derives its capabilities from the config of each node a run includes (see [Execution](#execution)). `readFile`, `writeDocument`, `generateImage` and `generateVideo` use keys of the form `<type>:<address>`. Each media grant covers both spending credits and writing results in its folder. Image and video grants are independent. [For Each zones](#for-each-zones) add `readColumn:<address>#<column id>` and `writeColumn:<address>#<column id>` for paths from Table columns. [Load Class](flow.md#loadclass) uses `readClass:<address>` for the Class's rows. [Match Documents](flow.md#matchdocuments) uses `readDocuments:<address>` for a folder and its subfolders. [Resolve References](flow.md#resolvereferences) requires the corresponding source read.
 
-Pathless grants use their type as key. `readCurrentDocument` covers the document the run started from. `generateText` covers text generation. [Generate Text](flow-nodes.md#generatetext) also requires `useClaudeCode`, `useCodex` or `useAntigravity` to send text and images through a local agent and spend account quota. The effective model, including a wire or global default, determines the grant before dispatch. A changed default stops the call. File reads require separate grants.
+Pathless grants use their type as key. `readCurrentDocument` covers the document the run started from. `generateText` covers text generation. [Generate Text](flow.md#generatetext) also requires `useClaudeCode`, `useCodex` or `useAntigravity` to send text and images through a local agent and spend account quota. The effective model, including a wire or global default, determines the grant before dispatch. A changed default stops the call. File reads require separate grants.
 
 A `readFile` may name a declared library's file by its `lib:` address. **Only raster images, audio, video and LUTs can be read from a library.** A host asking for a read says it reaches outside the space. A key holds its path's address, so granting a Flow one image from a library says nothing about any space file, and the same filename in both roots needs a grant for each.
 
@@ -1030,9 +913,9 @@ Which changes may carry an entry to a new digest is set in [Grant storage](#gran
 
 ### Wired paths
 
-A node whose [Flow nodes](flow-nodes.md) entry lists a path input, `path` or a Generate node's or Match Documents' `folder`, takes its path from that input when a wire is connected, in place of its config's; a connected empty value is no path, never the config's. The value is read from the Flow's folder as written, a `#`, `?` or `%20` part of a name, and asked for by its address (see [Addresses and libraries](#addresses-and-libraries)). A wire may not name an entry with a segment starting with `.`, and only `loadImage`'s and `loadVideo`'s may name a library's file, and `generateImage`'s and `generateVideo`'s a library's folder; a path breaking either rule, or leading nowhere, fails the node before anything is asked. One a node only shows to the user who clicked, as [`openToSide`](flow-nodes.md#opentoside)'s, needs no grant: nothing reaches the Flow.
+A node whose [Flow nodes](flow.md#built-in-flow-nodes) entry lists a path input, `path` or a Generate node's or Match Documents' `folder`, takes its path from that input when a wire is connected, in place of its config's; a connected empty value is no path, never the config's. The value is read from the Flow's folder as written, a `#`, `?` or `%20` part of a name, and asked for by its address (see [Addresses and libraries](#addresses-and-libraries)). A wire may not name an entry with a segment starting with `.`, and only `loadImage`'s and `loadVideo`'s may name a library's file, and `generateImage`'s and `generateVideo`'s a library's folder; a path breaking either rule, or leading nowhere, fails the node before anything is asked. One a node only shows to the user who clicked, as [`openToSide`](flow.md#opentoside)'s, needs no grant: nothing reaches the Flow.
 
-**A wired path is no declaration.** The [capability set](#capabilities-and-grants) derives from node configuration, never from a stored path a wire replaces. The derived set can't name a path a run computes, so its grant is per file unless the user allows a folder: `readFile:<address>`, a library file's included, `writeDocument:<address>`, `readClass:<address>` or `readDocuments:<address>`, asked the first time a run names that file and never recorded by a drag; a path a Table's column hands a node in a [For Each zone](#for-each-zones) asks once for the column instead; a path a configured [`loadClass`](flow-nodes.md#loadclass) hands a reading node, from its `path` or a Get Field's `file.path` on its `row` or a For Each item of its `rows`, asks for that Class's `readClass`, valid while the Class holds the note; a folder a [`writeFolderNote`](flow-nodes.md#writefoldernote) writes into is asked for once, as `writeDocument:<address>` of the folder, and a Generate node's folder as the `generateImage:<address>` or `generateVideo:<address>` its drag declares, never as a write. A path wired into a generation's `context` asks instead for `sendContext:<address>`, the address of a scope's folder, so one grant covers every path that scope holds: before its call, a run asks in one prompt for every scope its [context](#context-of-a-path) would send from that the Flow may not yet, the path's own among them, and a denial stops the run. With no user present, the path's own scope must already be granted, and anything from another scope that isn't is left out and reported. A host accepts a canonical key only for access a wired pin can ask for. A [Resolve References](flow-nodes.md#resolvereferences) can also ask to read each image, audio or video file. A read is allowed by a granted declaration or [folder](#capabilities-and-grants) that covers it, as any read is, or by a granted key of its own address. With no user present nothing can be asked, so only a file already granted is read or written. A host lists these grants beside the derived set while the Flow can use them so each can be revoked.
+**A wired path is no declaration.** The [capability set](#capabilities-and-grants) derives from node configuration, never from a stored path a wire replaces. The derived set can't name a path a run computes, so its grant is per file unless the user allows a folder: `readFile:<address>`, a library file's included, `writeDocument:<address>`, `readClass:<address>` or `readDocuments:<address>`, asked the first time a run names that file and never recorded by a drag; a path a Table's column hands a node in a [For Each zone](#for-each-zones) asks once for the column instead; a path a configured [`loadClass`](flow.md#loadclass) hands a reading node, from its `path` or a Get Field's `file.path` on its `row` or a For Each item of its `rows`, asks for that Class's `readClass`, valid while the Class holds the note; a folder a [`writeFolderNote`](flow.md#writefoldernote) writes into is asked for once, as `writeDocument:<address>` of the folder, and a Generate node's folder as the `generateImage:<address>` or `generateVideo:<address>` its drag declares, never as a write. A path wired into a generation's `context` asks instead for `sendContext:<address>`, the address of a scope's folder, so one grant covers every path that scope holds: before its call, a run asks in one prompt for every scope its [context](#context-of-a-path) would send from that the Flow may not yet, the path's own among them, and a denial stops the run. With no user present, the path's own scope must already be granted, and anything from another scope that isn't is left out and reported. A host accepts a canonical key only for access a wired pin can ask for. A [Resolve References](flow.md#resolvereferences) can also ask to read each image, audio or video file. A read is allowed by a granted declaration or [folder](#capabilities-and-grants) that covers it, as any read is, or by a granted key of its own address. With no user present nothing can be asked, so only a file already granted is read or written. A host lists these grants beside the derived set while the Flow can use them so each can be revoked.
 
 ### Execution
 
@@ -1046,7 +929,7 @@ A run follows [order and failure rules](#run-order-and-failure), [disabled-node 
 
 #### Run order and failure
 
-Before starting any node, a host checks the selected run's fixed dependencies under their grants. A missing or unreadable document, wrong file kind, stale wired Canvas layer, incompatible Table pin, invalid Class comparison or taken name typed on a [`saveImage`](flow-nodes.md#saveimage) set to `error` stops the whole run. Skip dependencies of nodes whose results are supplied. Check paths from wires at use and recheck grants on every access.
+Before starting any node, a host checks the selected run's fixed dependencies under their grants. A missing or unreadable document, wrong file kind, stale wired Canvas layer, incompatible Table pin, invalid Class comparison or taken name typed on a [`saveImage`](flow.md#saveimage) set to `error` stops the whole run. Skip dependencies of nodes whose results are supplied. Check paths from wires at use and recheck grants on every access.
 
 Nodes run once their upstream nodes finish. For nodes included by [Execution](#execution) and [Disabled-node propagation](#disabled-node-propagation):
 
@@ -1062,25 +945,25 @@ Nodes run once their upstream nodes finish. For nodes included by [Execution](#e
 
 #### For Each zones
 
-**A For Each runs the nodes between it and its End once per item of a list.** Its zone is every node a [`forEach`](flow-nodes.md#foreach) feeds, however far, short of the [`forEachEnd`](flow-nodes.md#foreachend) whose `forEach` names it, found from the wires alone, so a file stores no membership. A wire from outside the zone gives every item the same value; values leave it only through its End, and it waits for every node outside it that its nodes take a wire from. A zone that holds another For Each, shares a node with another zone or takes a wire from after its End fails at its For Each, with every node it holds.
+**A For Each runs the nodes between it and its End once per item of a list.** Its zone is every node a [`forEach`](flow.md#foreach) feeds, however far, short of the [`forEachEnd`](flow.md#foreachend) whose `forEach` names it, found from the wires alone, so a file stores no membership. A wire from outside the zone gives every item the same value; values leave it only through its End, and it waits for every node outside it that its nodes take a wire from. A zone that holds another For Each, shares a node with another zone or takes a wire from after its End fails at its For Each, with every node it holds.
 
 **Items may run side by side, at most four at once, and each fails alone.** A failed node shows its failure naming the item's place, the item's nodes yet to start never run, and the other items go on. The End collects each finished item's values in item order and a failed item's into none of its lists, so the lists stay aligned; a slot it sums has no value when any item failed, since a short sum would be read as whole, and a node wired to that slot fails while the End's other slots go on. An empty list gives a slot `[]`, or `""` for `join` or `last` and `0` for `sum`. With every item failed, the End gives nothing, and each node it feeds is skipped as a [disabled node's](#disabled-node-propagation) are.
 
-**A zone holding a [`generateText`](flow-nodes.md#generatetext), [`generateOptions`](flow-nodes.md#generateoptions), [`generateImage`](flow-nodes.md#generateimage) or [`generateVideo`](flow-nodes.md#generatevideo) node asks before spending on the rest.** Its items run one at a time until one generates, an item answered by [result reuse](#run-result-reuse) counting for none; before any other item starts, the user who started the run is asked whether to go on, on every run. Stopping ends the run there: what the items made stays, the End and every node after it are skipped, and nothing fails. With no user present nothing is asked, and every item runs.
+**A zone holding a [`generateText`](flow.md#generatetext), [`generateOptions`](flow.md#generateoptions), [`generateImage`](flow.md#generateimage) or [`generateVideo`](flow.md#generatevideo) node asks before spending on the rest.** Its items run one at a time until one generates, an item answered by [result reuse](#run-result-reuse) counting for none; before any other item starts, the user who started the run is asked whether to go on, on every run. Stopping ends the run there: what the items made stays, the End and every node after it are skipped, and nothing fails. With no user present nothing is asked, and every item runs.
 
-**A path a Table's column hands on asks once for the column.** When the zone's list is a [`loadTableRows`](flow-nodes.md#loadtablerows) whose Table the graph names, or a [`button`](flow-nodes.md#button)'s `selected_rows` in a run started from a Table, and a [`getField`](flow-nodes.md#getfield) on the zone's `item` wires a column by its id straight into a node's path, that node asks for `readColumn:<Table address>#<column id>`, or `writeColumn:` for a write, in place of each file's key: derived as a declaration is, and asked for with the run's other grants before any node starts. A Button's Table is the one clicked in, which the graph never names, so a host accepts such a key for any Table of the space while a Button's zone wires that column into a pin of that access. Its grant covers every path the column holds, whatever the value, rows added later included, read as the run hands the column on; a host checks the Table as the node asks. A folder a node writes into keeps its [folder grant](#wired-paths).
+**A path a Table's column hands on asks once for the column.** When the zone's list is a [`loadTableRows`](flow.md#loadtablerows) whose Table the graph names, or a [`button`](flow.md#button)'s `selected_rows` in a run started from a Table, and a [`getField`](flow.md#getfield) on the zone's `item` wires a column by its id straight into a node's path, that node asks for `readColumn:<Table address>#<column id>`, or `writeColumn:` for a write, in place of each file's key: derived as a declaration is, and asked for with the run's other grants before any node starts. A Button's Table is the one clicked in, which the graph never names, so a host accepts such a key for any Table of the space while a Button's zone wires that column into a pin of that access. Its grant covers every path the column holds, whatever the value, rows added later included, read as the run hands the column on; a host checks the Table as the node asks. A folder a node writes into keeps its [folder grant](#wired-paths).
 
 #### Run result reuse
 
-**In a Generate, a node may hand back a result it already has for exactly what it receives, instead of running.** Only a type whose entry says so does: [`generateImage`](flow-nodes.md#generateimage) and [`generateVideo`](flow-nodes.md#generatevideo) find their own results in their folders, and [`generateText`](flow-nodes.md#generatetext), [`generateOptions`](flow-nodes.md#generateoptions) and [`generateObjects`](flow-nodes.md#generateobjects) may be answered from the host's memory of their last run. That memory is the host's, never written into the Flow. A node that reads a document or writes one never reuses: running it again is how an edit is noticed, and the write is its point. Every other run makes each node anew.
+**In a Generate, a node may hand back a result it already has for exactly what it receives, instead of running.** Only a type whose entry says so does: [`generateImage`](flow.md#generateimage) and [`generateVideo`](flow.md#generatevideo) find their own results in their folders, and [`generateText`](flow.md#generatetext), [`generateOptions`](flow.md#generateoptions) and [`generateObjects`](flow.md#generateobjects) may be answered from the host's memory of their last run. That memory is the host's, never written into the Flow. A node that reads a document or writes one never reuses: running it again is how an edit is noticed, and the write is its point. Every other run makes each node anew.
 
-**A node's Generate, in an editor, makes that node anew and what feeds it as cheaply as it can.** It runs the node and every node wired into it, however far, and nothing after it. The node never reuses, and one that finds its own results asks for a new take. Every other node that may reuse does while what it receives repeats, and a [`loadRandomRow`](flow-nodes.md#loadrandomrow) reads its Table again but keeps the row it last picked while that row is still one it could pick. In a [For Each zone](#for-each-zones), the For Each is given the item the zone's last run ended with, so one item runs.
+**A node's Generate, in an editor, makes that node anew and what feeds it as cheaply as it can.** It runs the node and every node wired into it, however far, and nothing after it. The node never reuses, and one that finds its own results asks for a new take. Every other node that may reuse does while what it receives repeats, and a [`loadRandomRow`](flow.md#loadrandomrow) reads its Table again but keeps the row it last picked while that row is still one it could pick. In a [For Each zone](#for-each-zones), the For Each is given the item the zone's last run ended with, so one item runs.
 
-**A [`saveImage`](flow-nodes.md#saveimage)'s Save, in an editor, saves what its card shows and never calls a model.** What feeds it runs again where it only computes or reads, else gives its last result. A generation with none may take the result its folder has for its inputs, while the Flow may generate there. With nothing to save, it says what to generate first.
+**A [`saveImage`](flow.md#saveimage)'s Save, in an editor, saves what its card shows and never calls a model.** What feeds it runs again where it only computes or reads, else gives its last result. A generation with none may take the result its folder has for its inputs, while the Flow may generate there. With nothing to save, it says what to generate first.
 
 #### Node value updates
 
-**A node may move its own value on once a run has used it, and only an editor writes the change.** Only a type whose entry says so does, [`int`](flow-nodes.md#int), and only after a run that editor started, saved as an edit. A run started anywhere else, by a toolkit button or a caller outside the host, uses the value as stored and writes nothing into the Flow.
+**A node may move its own value on once a run has used it, and only an editor writes the change.** Only a type whose entry says so does, [`int`](flow.md#int), and only after a run that editor started, saved as an edit. A run started anywhere else, by a toolkit button or a caller outside the host, uses the value as stored and writes nothing into the Flow.
 
 #### Unattended runs
 
@@ -1090,7 +973,7 @@ Nodes run once their upstream nodes finish. For nodes included by [Execution](#e
 
 #### Run inputs and results
 
-The fields exposed in [App mode](#app-mode) define a run's public inputs and results. The [execution rules](#execution) and [grants](#capabilities-and-grants) apply to every invocation.
+The fields exposed in [App mode](flow.md#app-mode) define a run's public inputs and results. The [execution rules](#execution) and [grants](#capabilities-and-grants) apply to every invocation.
 
 **A run's inputs are its exposed fields that hold a value of their own** — widget inputs, config fields, pickers, and a Prompt's or Choice's own `text`, never a socket or another output — in App mode order, each named `<node id>.<field>`. A caller may supply values. A value applies to that run only and is never written to the file; a name the Flow does not expose is refused before any node runs; a boolean field takes a boolean, a whole-number field a whole number, and every other a string. A supplied path is checked against the grants like any other read, so an input reaches only what was approved.
 
@@ -1104,11 +987,11 @@ Toolkit resolution runs on every read of a text document or Table in the space; 
 
 Toolkit actions follow the [execution rules](#execution), with the branch and document binding defined here.
 
-A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Each [`button`](flow-nodes.md#button) node that a run includes contributes one button. Its toolkit label is the trimmed `buttonLabel`, or `Button` when absent or blank, independent of the node's name (`label`). Each button carries its node's `comment` when present. Buttons are ordered top to bottom by position, then left to right. A repeated label takes ` (2)`, ` (3)` from its second use.
+A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Each [`button`](flow.md#button) node that a run includes contributes one button. Its toolkit label is the trimmed `buttonLabel`, or `Button` when absent or blank, independent of the node's name (`label`). Each button carries its node's `comment` when present. Buttons are ordered top to bottom by position, then left to right. A repeated label takes ` (2)`, ` (3)` from its second use.
 
 **A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as in the graph, after the Button's checks.
 
-**Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow-nodes.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow-nodes.md#showresult), which shows text under the button, and [`openToSide`](flow-nodes.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the user off the document the click was made in.
+**Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow.md#showresult), which shows text under the button, and [`openToSide`](flow.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the user off the document the click was made in.
 
 **A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the user makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run; its results are its exposed outputs in the part that ran. A Button run from its Flow's graph binds the document beside it likewise; no other run has one bound.
 
