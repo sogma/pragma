@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_LIGHT } from "../../../src/protocol/canvasObject.ts";
 import { createObjectStage, type SolidLook } from "../../../web/lib/objectStage.ts";
+import { createSolid } from "../../../web/lib/solidBody.ts";
 import { EXTRUSION } from "../../support/extrusion.ts";
 
 // Count the shadow maps Three would rebuild, independently of how fast
@@ -34,29 +35,75 @@ afterEach(() => {
   built.length = 0;
 });
 
-it("shares each shadow across the probe, tiles and zooms until its shape, pose or light moves", async () => {
+function setup() {
   vi.spyOn(THREE.PMREMGenerator.prototype, "fromScene").mockReturnValue(new THREE.WebGLCubeRenderTarget(1));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage: vi.fn(),
     getImageData: () => ({ data: [] }),
   } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((accept) => accept(new Blob()));
-  const stage = createObjectStage({ tileSide: 32 });
   const flat = { width: 80, height: 80 };
-  const shape = (x: number) =>
-    stage.solid({
-      ...flat,
-      loops: [
-        [
-          { x: -40, y: -40 },
-          { x, y: -40 },
-          { x, y: 40 },
-          { x: -40, y: 40 },
-        ],
+  const shape = (x: number) => ({
+    ...flat,
+    loops: [
+      [
+        { x: -40, y: -40 },
+        { x, y: -40 },
+        { x, y: 40 },
+        { x: -40, y: 40 },
       ],
+    ],
+  });
+  return { flat, shape };
+}
+
+it("holds the front still and keeps both faces in view at the widest lens", () => {
+  const { flat, shape } = setup();
+  const stage = createObjectStage();
+  const target = document.createElement("canvas");
+  const solid = createSolid(shape(40), 1);
+  const front: THREE.Vector3[] = [];
+  vi.spyOn(THREE.WebGLRenderer.prototype, "render").mockImplementation((scene, camera) => {
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    scene.traverse((mesh) => {
+      if (!(mesh instanceof THREE.Mesh) || mesh.geometry !== solid.front) return;
+      for (const { x, y } of solid.mesh.hull) {
+        const point = new THREE.Vector3(x, y, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+        expect(Math.max(...point.toArray().map(Math.abs))).toBeLessThan(1);
+        if (mesh.scale.z > 0) front.push(point);
+      }
     });
-  const first = shape(40);
-  const next = shape(20);
+  });
+  const draw = (turn: number, depth: number) => {
+    const view = { turn, tilt: 20, roll: 17, lens: 8 };
+    const look = {
+      ...EXTRUSION,
+      flat,
+      depth,
+      view,
+      bevel: 0,
+      color: "#ffffff",
+      light: DEFAULT_LIGHT,
+      groundShadow: undefined,
+    };
+    const box = stage.drawSolid(target, solid, look, 1);
+    expect(front).toHaveLength(4);
+    return front.splice(0).flatMap(({ x, y }) => [(x * box.width) / 2, (y * box.height) / 2]);
+  };
+  for (const turn of [-32, 90, 110, 180]) {
+    const shallow = draw(turn, 1);
+    expect(draw(turn, 400)).toEqual(shallow.map((at) => expect.closeTo(at, 6)));
+  }
+  solid.dispose();
+  stage.dispose();
+});
+
+it("shares each shadow across the probe, tiles and zooms until its shape, pose or light moves", async () => {
+  const { flat, shape } = setup();
+  const stage = createObjectStage({ tileSide: 32 });
+  const first = stage.solid(shape(40));
+  const next = stage.solid(shape(20));
   let look: SolidLook = { ...EXTRUSION, flat, light: DEFAULT_LIGHT, color: "#ffffff" };
   const { box } = await stage.pictureSolid(first, look);
   expect(box.width).toBeGreaterThan(32);

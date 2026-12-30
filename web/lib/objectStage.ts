@@ -4,7 +4,7 @@
 // many. Only an edit or a view finer than the saved picture needs it.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type SnapshotBox, snapshotBox, snapshotPixels } from "../../src/protocol/canvasExtrusion.ts";
+import { EXTRUSION_LIMITS, type SnapshotBox, snapshotBox, snapshotPixels } from "../../src/protocol/canvasExtrusion.ts";
 import type { GroundShadow, ObjectLight, ObjectView } from "../../src/protocol/canvasObject.ts";
 import { createLightMaps } from "./lightMaps.ts";
 import { LIGHT_SETUPS } from "./lightSetups.ts";
@@ -403,19 +403,26 @@ export function createObjectStage({
   const body = createSolidBody();
   body.holder.traverse((each) => each.layers.set(OBJECTS));
 
-  // A solid in the body, and how it is seen: the camera stands as far off as the
-  // lens has it, and the solid's front keeps the size its flat layer has.
   function stand(solid: Solid, wanted: SolidLook) {
-    const { reach, front, hull } = body.take(solid, wanted);
-    const shape = [solid.front.id, solid.cut, wanted.flat.width, wanted.flat.height, wanted.depth].join(" ");
-    const distance = distanceOf(wanted.view);
-    const room = Math.max(ROOM, (NEAR_ROOM * distance) / Math.sqrt(distance ** 2 - 1));
-    const [cos, sin] = [Math.cos(rollOf(wanted.view)), Math.sin(rollOf(wanted.view))];
+    const { reach, radius, hull } = body.take(solid, wanted);
+    const { view, depth } = wanted;
+    const shape = [solid.front.id, solid.cut, wanted.flat.width, wanted.flat.height, depth].join(" ");
+    // Keep the camera a fixed number of canvas pixels from the front as depth
+    // changes. From behind, allow for the full travel of the back toward it.
+    const toward = Math.max(0, -Math.cos(view.turn * DEGREES) * Math.cos(view.tilt * DEGREES));
+    const maxZ = (radius + toward * EXTRUSION_LIMITS.depth.max) / reach;
+    const distance = distanceOf(view) * maxZ;
+    // The unit sphere projects widest at z = 1 / distance. A long solid
+    // can put the camera inside that sphere, so stop at the nearest slice
+    // the solid can reach.
+    const z = Math.min(1 / distance, maxZ);
+    const room = Math.max(ROOM, (NEAR_ROOM * Math.sqrt(1 - z ** 2)) / (1 - z / distance));
+    const [cos, sin] = [Math.cos(rollOf(view)), Math.sin(rollOf(view))];
     return {
-      sight: { view: wanted.view, half: room / (distance - front), distance, shape },
+      sight: { view, half: room / distance, distance, shape },
       floor: Math.min(0, ...hull.map(({ x, y }) => y * cos - x * sin)),
       half: room * reach,
-      corners: hull.flatMap(({ x, y }) => [-front, front].map((z) => new THREE.Vector3(x, y, z))),
+      corners: hull.flatMap(({ x, y }) => [new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, -depth / reach)]),
     };
   }
 

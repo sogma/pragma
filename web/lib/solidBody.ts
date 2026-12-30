@@ -52,16 +52,16 @@ export interface Solid {
 
 /** A solid as a body holds it. */
 export interface Stance {
-  /** The canvas's pixels from its middle to the point furthest off. */
+  /** The furthest a point lies from the front's center, in canvas pixels. */
   reach: number;
-  /** How far before its middle its front stands, as a share of its reach. */
-  front: number;
+  /** The same distance on the flat layer alone. */
+  radius: number;
   /** Its outline's outermost points, as shares of its reach. */
   hull: { x: number; y: number }[];
 }
 
 export interface SolidBody {
-  /** Its middle at the origin and its reach 1. */
+  /** The center of its front at the origin and its reach 1. */
   holder: THREE.Group;
   /** Takes a solid's shape and form. */
   take(solid: Solid, form: SolidForm): Stance;
@@ -211,13 +211,14 @@ export function createSolidBody(): SolidBody {
       paint(backRim, form.bevelColor ?? form.depthColor);
 
       const outermost = mesh.hull.map(({ x, y }) => ({ x: x * mesh.unit * across, y: y * mesh.unit * down }));
-      const reach = Math.hypot(Math.max(0, ...outermost.map(({ x, y }) => Math.hypot(x, y))), half) || 1;
+      const radius = Math.max(0, ...outermost.map(({ x, y }) => Math.hypot(x, y))) || 1;
+      const reach = Math.hypot(radius, form.depth);
       about.scale.set((mesh.unit * across) / reach, (mesh.unit * down) / reach, pixels / reach);
       meshes.front.geometry = meshes.back.geometry = solid.front;
       meshes.wall.geometry = solid.wall;
-      meshes.front.position.z = half / pixels;
-      meshes.back.position.z = -half / pixels;
+      meshes.back.position.z = -form.depth / pixels;
       meshes.back.scale.z = -1;
+      meshes.wall.position.z = -half / pixels;
       meshes.wall.scale.z = (half - wide) / pixels;
 
       for (const [part, material] of Object.entries(materials)) {
@@ -228,7 +229,7 @@ export function createSolidBody(): SolidBody {
         material.color.set(own ?? (cover ? "#ffffff" : form.color));
         material.roughness = 0.92 - 0.84 * (form.shine / 100);
       }
-      return { reach, front: half / reach, hull: outermost.map(({ x, y }) => ({ x: x / reach, y: y / reach })) };
+      return { reach, radius, hull: outermost.map(({ x, y }) => ({ x: x / reach, y: y / reach })) };
     },
     dispose() {
       for (const material of Object.values(materials)) material.dispose();

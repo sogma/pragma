@@ -58,9 +58,9 @@ export function snapshotPixels({ width, height }: Pick<SnapshotBox, "width" | "h
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-/** A solid made of what its layer draws, half its `depth` before the flat
- * layer and half behind. Every drawing shows the snapshot of it, a PNG the
- * canvas owns, in the layer's place; only a host that draws 3D makes one. */
+/** The flat layer is the solid's front, with its full `depth` behind it.
+ * The canvas owns a PNG snapshot of the solid so a reader can draw it
+ * without rendering 3D. */
 export interface LayerExtrusion {
   depth: number;
   /** How wide its edges are cut, front and back. */
@@ -289,6 +289,7 @@ export function extrusionMark(
     layer.kind ?? "image",
     contents,
     ...drawn,
+    "depth-behind",
     extrusionValue({ ...extrusion, hidden: undefined }),
     viewValue(extrusion.view),
     lightValue(lightInUse(extrusion, global)),

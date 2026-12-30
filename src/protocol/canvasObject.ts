@@ -179,8 +179,8 @@ export function shownGroundShadow({ groundShadow }: Pick<ObjectSettings, "ground
   return groundShadow && !groundShadow.hidden && groundShadow.amount > 0 ? groundShadow : undefined;
 }
 
-/** The mark of a snapshot drawn from these. It names no version of the
- * drawing, so an update to Pragma never puts a snapshot out of date. */
+/** The mark describes the source and what its settings mean. Including the
+ * app version would put unchanged snapshots out of date on every update. */
 export function markOf(drawnFrom: readonly (string | number)[]): string {
   return bytesToHex(sha256(new TextEncoder().encode(drawnFrom.join("\n")))).slice(0, 16);
 }

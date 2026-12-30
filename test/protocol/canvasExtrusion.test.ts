@@ -440,7 +440,7 @@ describe("what a solid's snapshot was drawn from", () => {
     extrusionMark({ ...STAR, ...over }, undefined, SUNSET, "");
 
   it("is said by what the flat layer shows, how it is made solid, and how it is lit", () => {
-    expect(textMark()).toMatch(/^[0-9a-f]{16}$/);
+    expect(textMark()).toBe("f37bcad2e7c93dd6");
     const solids: Partial<LayerExtrusion>[] = [
       { depth: 61 },
       { bevel: 5 },
@@ -504,10 +504,10 @@ describe("what a solid's snapshot was drawn from", () => {
     );
   });
 
-  // A canvas saved by an earlier version holds this mark. Another for the same
-  // text would say its snapshot is out of date.
-  it("stays as it was for a text of no weight of its own", () => {
-    expect(textMark()).toBe("1c1524f85cd2d460");
+  it("marks snapshots with half the depth in front of the layer as out of date", () => {
+    expect(textMark()).not.toBe("1c1524f85cd2d460");
+    expect(imageMark()).not.toBe("b995ed8c58059c1d");
+    expect(shapeMark()).not.toBe("8c31a5d7e7fc9aaa");
   });
 
   it("is the same for what draws the same", () => {
@@ -520,7 +520,7 @@ describe("what a solid's snapshot was drawn from", () => {
     expect(textMark({ extrusion: { ...SOLID, ...elsewhere } })).toBe(textMark());
     expect(textMark({ extrusion: { ...SOLID, light: SUNSET } })).toBe(textMark());
     expect(textMark({ extrusion: { ...SOLID, light: { ...DEFAULT_LIGHT, hidden: true } } })).toBe(textMark());
-    expect(textMark({ rotation: 0, tracking: 0 })).toBe(textMark());
+    expect(textMark({ rotation: 0, tracking: 0, weight: 400, thicken: 0 })).toBe(textMark());
     expect(textMark({ extrusion: { ...SOLID, groundShadow: { amount: 45, softness: 40, hidden: true } } })).toBe(
       textMark({ extrusion: { ...SOLID, groundShadow: undefined } }),
     );

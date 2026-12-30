@@ -794,6 +794,28 @@ test("makes a shape's gradient and stroke solid and redraws the snapshot as its 
   await expect(controls.getByRole("textbox", { name: "Stroke width" })).toBeDisabled();
 });
 
+test("increasing Depth keeps the front in place and extends the sides behind it", async ({ page, request }) => {
+  const extrusion = { ...EXTRUSION, bevel: 0, depthColor: "#00ff00", groundShadow: undefined };
+  const canvas = await open(page, request, [shape("Block", { shape: "rectangle", extrusion }), WHITE], {});
+  await canvas.row("Block").click();
+  const draw = async (depth: number) => {
+    await canvas.enter("Depth", String(depth));
+    await expect.poll(async () => (await canvas.solids()).Block.extrusion.depth).toBe(depth);
+    await expect(canvas.live).toHaveCount(0);
+    return canvas.box.screenshot();
+  };
+  const shallow = await draw(12);
+  const front = await inkOf(shallow);
+  expect(front.flat().filter(Boolean).length).toBeGreaterThan(200);
+  const side = async (png: Buffer) => colorName((await sample(png, [[0.83, 0.5]]))[0]);
+  expect(await side(shallow)).toBe("ground");
+
+  for (const picture of [await draw(120), await exported(request, canvas.canvasPath)]) {
+    expect(apart(front, await inkOf(picture))).toBeLessThan(0.05);
+    expect(await side(picture)).toBe("green");
+  }
+});
+
 test("makes an image a box whose sides carry on its edge, or a plate cut to what it shows", async ({
   page,
   request,
@@ -828,12 +850,14 @@ test("makes an image a box whose sides carry on its edge, or a plate cut to what
   await canvas.extrude("Photo");
   await canvas.enter("Depth", "80");
   await canvas.look("Top");
-  await expect.poll(() => colors(middles(0.25))).toEqual(["red", "blue"]);
+  // From above the sides extend upward from the center, across the selection's top edge.
+  const top = middles(0.25, 0.35);
+  await expect.poll(() => colors(top)).toEqual(["red", "blue"]);
   await page.getByRole("button", { name: "Depth color: none" }).click();
   await page.locator(".color-picker").getByRole("button", { name: "Green", exact: true }).click();
   await expect.poll(async () => (await canvas.solids()).Photo.extrusion.depthColor).toBe(LOGO_COLORS.green);
   await expect(canvas.live).toHaveCount(0);
-  await expect.poll(async () => new Set(await colors(middles(0.25))).size).toBe(1);
+  await expect.poll(async () => new Set(await colors(top)).size).toBe(1);
 
   // One drawn from another file keeps its picture till it is asked for anew.
   await canvas.look("Front");
