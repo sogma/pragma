@@ -9142,7 +9142,9 @@ export function createCanvasPane(
       return { index, box };
     });
     const element = el("div", "canvas-corner-fields");
-    element.append(link.element, ...boxes.map(({ box }) => box.element));
+    const [topLeft, ...others] = boxes.map(({ box }) => box.element);
+    // Tab reaches the link where it's drawn, between the top two boxes.
+    element.append(topLeft, link.element, ...others);
     return {
       element,
       show(disabled: boolean) {

@@ -8795,6 +8795,9 @@ describe("a shape layer's settings", () => {
     expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%", "Corner radius": "0 px" });
     pressRow(pane, 1);
     expect(boxes(pane)).toEqual({ ...shared, ...corners(8, 8, 8, 8) });
+    // The link stands among the boxes it ties, for Tab as on screen.
+    expect(cornerLink(pane)?.previousElementSibling?.getAttribute("data-corner")).toBe("top-left");
+    expect(cornerLink(pane)?.nextElementSibling?.getAttribute("data-corner")).toBe("top-right");
     expect(info()).toContainEqual(["Layers", "0 images, 2 shapes"]);
   });
 
