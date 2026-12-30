@@ -22,7 +22,7 @@ To keep the buttons beside your text, choose `⋮` › **Tools** while editing. 
 
 ## Try a canvas
 
-Open [[poster.canvas.html|Poster]], a canvas of three linked images and a title. Replacing `images/sky.jpg` changes the poster too. Drag a layer to move it or a corner of the selection to scale it. The birds come from `images/birds.svg`, a vector image that stays sharp at any size.
+Open [[poster.canvas.html|Poster]], a canvas of three linked images and a title. Drag a layer to move it or a corner of the selection to scale it. The birds come from `images/birds.svg`, a vector image that stays sharp at any size.
 
 Open **Canvas** in the left sidebar to see **Layers**. Drag a row to reorder it or move it into a group. Click its eye to hide it, or right-click to rename, duplicate or delete it. Click **+** beside Layers to add an image, text, an adjustment or a group.
 
@@ -34,8 +34,11 @@ Select a row to see its settings in the **Controls** tab on the right. If the la
 - Select **Saturation**. It deepens the colors of the sun and sky beneath it, leaving the birds and title above it alone. Click **Compare** beside Layers and drag the divider to see the poster without Saturation on the left and with it on the right. Click **Compare** again to close the split.
 - Turn on **Levels** and select its row. Drag the gray input handle left to brighten the midtones in the sky or right to darken them. Hide Levels, then turn on **Curves** and select its row. The S-shaped RGB curve deepens the shadows and brightens the highlights. Drag a point or switch to **B** to adjust blue alone.
 - Click the eye beside **Black and white** to see the poster in Panchromatic. Pick another look from the **LUT** list, including a `.cube` file in your space.
+- If you replace `images/sky.jpg`, the poster shows the new sky and marks **Sky** as **Changed** in Layers. To clear the warning, unlock **Sky**, select its row and click **Accept change** in Controls.
 
-Choose `⋮` › **Canvas size…** to resize the canvas around an anchor or pick **Infinite** to let it grow and shrink to fit the layers. **Export…** saves a flattened image as PNG, JPEG or WebP in the space, in a library or on your device.
+Choose `⋮` › **Canvas size…** to resize the canvas around an anchor or pick **Infinite** to let it grow and shrink to fit the layers.
+
+Use `⋮` › **Export…** to save a flattened image as PNG, JPEG, WebP or OpenEXR in the space, in a library or on your device. Under **Bit depth**, PNG offers **8-bit** and **16-bit**. OpenEXR offers **16-bit float** and **32-bit float**.
 
 A note embeds a canvas the way it embeds an image, and shows it as one picture:
 

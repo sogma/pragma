@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { everyLayer, isImageLayer, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { scaffoldSpace } from "../../src/protocol/scaffoldSpace.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -73,6 +75,18 @@ describe("scaffoldSpace", () => {
       "translate-passages.flow.html",
       "translate.flow.html",
     ]);
+  });
+
+  it("ships the starter poster with matching digests for all three linked images", async () => {
+    await scaffoldSpace(target);
+    const folder = path.join(target, "projects/getting-started");
+    const poster = parseCanvasFile(await readFile(path.join(folder, "poster.canvas.html"), "utf8"));
+    const images = everyLayer(poster?.layers ?? []).filter(isImageLayer);
+    expect(images).toHaveLength(3);
+    for (const image of images) {
+      const bytes = await readFile(path.join(folder, image.src));
+      expect(image.srcDigest, image.src).toBe(createHash("sha256").update(bytes).digest("hex"));
+    }
   });
 
   it("leaves the worked examples out, and what pointed at them, when asked", async () => {
