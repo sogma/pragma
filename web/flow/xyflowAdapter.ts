@@ -26,7 +26,7 @@ import type { ModelConsole } from "../services/modelConsole.ts";
 import { createPermissions } from "../services/permissions.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
-import { editorReads } from "./browserEnvironment.ts";
+import { type EnsureAgent, editorReads } from "./browserEnvironment.ts";
 import { createCardMeasures } from "./cardMeasures.ts";
 import { dragConsents, type NodeConfig, wireFlowDrop } from "./flowDrop.ts";
 import type { FlowElements } from "./flowElements.ts";
@@ -53,9 +53,9 @@ export type FlowEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins" | "
 
 export interface FlowViewDeps extends ModelFieldsDeps {
   dialog: DialogService;
+  ensureAgent?: EnsureAgent;
   scheduleSave: (path: string, content: string, onWritten?: () => void, source?: SaveSource) => void;
-  // Writes now and resolves whether the content is on disk. Same queue as
-  // scheduleSave, so the write names its base like every other save.
+  // Immediate writes also need the queue's base revision.
   saveNow: (path: string, content: string) => Promise<boolean>;
   // Writes what that queue still holds for the path, if anything, and
   // resolves whether the file on disk is up to date.

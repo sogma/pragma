@@ -30,7 +30,7 @@ import { failedCallEntry, logRunUsage, type ModelConsole } from "../services/mod
 import type { ModelLists } from "../services/modelLists.ts";
 import type { PermissionSubject, Permissions } from "../services/permissions.ts";
 import { createAppletCalls } from "./appletCalls.ts";
-import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
+import { createFlowContext, type EnsureAgent, type JobStarting } from "./browserEnvironment.ts";
 import { resultTreePath } from "./flowPaths.ts";
 import {
   flowPromptCapabilities,
@@ -80,6 +80,7 @@ export interface ToolkitRun {
 
 export interface ToolkitActionDeps {
   permissions: Permissions;
+  ensureAgent?: EnsureAgent;
   modelLists: ModelLists;
   loadFile(path: string): Promise<FileResponse>;
   modelConsole: Pick<ModelConsole, "logLlmCall" | "logEntry">;
@@ -286,6 +287,7 @@ export async function runToolkitAction(
     flowPath: file.path,
     applets,
     defaultTextModel: selection.defaultTextModel,
+    ensureAgent: deps.ensureAgent,
     run,
     pickedImages: new Map(),
     ensureCapability: async (capability) => deps.permissions.ensure(promptCapability(capability, file.path), subject),

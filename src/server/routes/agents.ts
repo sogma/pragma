@@ -20,15 +20,24 @@ export type AgentSetupFactory = (root: string, changed: () => void) => AgentSetu
 
 const space = z.string().min(1);
 const agent = z.enum(SETUP_AGENTS);
+const provider = z.uuidv4();
 const action = z.union([
-  z.strictObject({ space, action: z.literal("connect"), agent, approval: z.uuidv4() }),
+  z.strictObject({
+    space,
+    action: z.literal("connect"),
+    agent,
+    approval: z.uuidv4(),
+    firstUse: z.literal(true).optional(),
+  }),
   z.strictObject({ space, action: z.literal("disconnect"), agent }),
-  z.strictObject({ space, action: z.literal("sign-out"), agent: z.literal("antigravity") }),
+  z.strictObject({ space, action: z.literal("remove"), agent, provider }),
+  z.strictObject({ space, action: z.literal("sign-out"), agent: z.literal("antigravity"), provider }),
   z.strictObject({ space, action: z.literal("discover-models"), agent }),
   z.strictObject({
     space,
     action: z.literal("select-models"),
     agent,
+    provider,
     enabled: z.array(z.string().refine(isAgentModelId)).max(512),
   }),
   z.strictObject({ space, action: z.enum(["poll", "cancel"]), id: z.uuidv4() }),

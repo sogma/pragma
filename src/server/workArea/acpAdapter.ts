@@ -53,7 +53,7 @@ export interface AcpLaunch {
   cwd: string;
   sessionCwd: string;
   model?: string;
-  onModels?(catalog: AgentModelCatalog): void;
+  onModels?(catalog: AgentModelCatalog): void | Promise<void>;
   scope?: string;
   /** How long the agent may stay silent. A model check is limited to this
    * long in total. */
@@ -429,7 +429,7 @@ async function run(
       const id = sessionId ?? ("sessionId" in opened ? opened.sessionId : undefined);
       if (typeof id !== "string" || !id) return failed("The agent returned no session.");
       if (sessionId === undefined && launch.onModels && opened.configOptions?.some((option) => option.id === "model"))
-        launch.onModels(modelCatalog(opened.configOptions));
+        await launch.onModels(modelCatalog(opened.configOptions));
       if (launch.model !== undefined) {
         const selected = await selectModel(agent, id, opened.configOptions, launch.model).catch(() => false);
         signal.throwIfAborted();

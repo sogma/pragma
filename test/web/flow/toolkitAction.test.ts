@@ -93,6 +93,7 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
   } as unknown as Permissions;
   const deps = {
     permissions,
+    ensureAgent: vi.fn(async () => true),
     loadFile: vi.fn(async () => file),
     modelLists: emptyModelLists(),
     modelConsole: { logLlmCall: vi.fn(), logEntry: vi.fn() },
@@ -331,6 +332,7 @@ describe("runToolkitAction", () => {
       const grants = vi.mocked(permissions.ensureAll).mock.calls[0][0].map((cap) => cap.type);
       expect(grants).toContain("useClaudeCode");
       expect(grants).not.toContain("useCodex");
+      expect(deps.ensureAgent).toHaveBeenCalledExactlyOnceWith("claude-subscription");
       expect(deps.work.callStarted).toHaveBeenCalledWith(model);
     } finally {
       vi.unstubAllGlobals();

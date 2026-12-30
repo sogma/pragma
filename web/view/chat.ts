@@ -54,7 +54,7 @@ import {
   postThreadUndo,
   waitThreadNamed,
 } from "../core/apiClient.ts";
-import { agentName, CHAT_AGENTS } from "../core/chatAgents.ts";
+import { agentName, CHAT_AGENTS, type ChatAgent } from "../core/chatAgents.ts";
 import { agentEditorHint, type ChatScreen, outsideThreadFolders, threadScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
@@ -149,6 +149,8 @@ export interface ChatDeps {
   chatPick: ChatPick;
   onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
+  pendingAgents?: SpaceChanges["pendingAgents"];
+  ensureAgent?(agent: ChatAgent): Promise<boolean>;
   expiredAgents?: SpaceChanges["expiredAgents"];
   agentModels?: SpaceChanges["agentModels"];
   agentSetup?: SpaceChanges["agentSetup"];
@@ -574,6 +576,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const threads = new Map<string, Thread>();
   const opened = new Map<string, Thread>();
   let view = 0;
+  let approving: Thread | undefined;
   let preparingImages: AbortController | undefined;
   // The space's kept threads, newest first, as last read.
   let summaries: ThreadSummary[] | undefined;
@@ -667,8 +670,14 @@ export function wireChat(deps: ChatDeps): Chat {
     if (waiting?.draft) input.value = waiting.draft;
     waiting?.controller?.abort();
     waiting = undefined;
-    input.disabled = false;
-    attachments.clear();
+    // The first approval switches on review. Only the unsent draft that
+    // asked for it can carry its selection and pictures into that view.
+    const keepDraft = showing === approving && !showing.bound;
+    if (!keepDraft) {
+      approving = undefined;
+      input.disabled = false;
+      attachments.clear();
+    }
     for (const thread of opened.values()) {
       deps.turns?.observe(thread.id);
       for (const set of thread.changeSets) set.close();
@@ -677,7 +686,7 @@ export function wireChat(deps: ChatDeps): Chat {
     opened.clear();
     summaries = undefined;
     knownThreads.reset();
-    show(newThread(showing.scope));
+    show(keepDraft ? showing : newThread(showing.scope));
     void readThreads();
   });
   function refreshAgentChoices() {
@@ -1753,6 +1762,26 @@ export function wireChat(deps: ChatDeps): Chat {
     return input.disabled || !!form.hidden || !!threadBusy() || awaitingDefault();
   }
 
+  async function approveAgent(agent: ChatAgent) {
+    const thread = showing;
+    approving = thread;
+    input.disabled = true;
+    refreshAgentChoices();
+    try {
+      return await deps.ensureAgent?.(agent);
+    } catch (error) {
+      if (showing === thread) attachments.say(error instanceof Error ? error.message : "Couldn’t connect the agent.");
+      return false;
+    } finally {
+      if (approving === thread) {
+        approving = undefined;
+        input.disabled = false;
+        refreshAgentChoices();
+        input.focus();
+      }
+    }
+  }
+
   // `said` goes in place of the composer's message, which stays as it is, its
   // attachments with it.
   async function send(said?: string): Promise<void> {
@@ -1764,23 +1793,29 @@ export function wireChat(deps: ChatDeps): Chat {
       return;
     }
 
-    suggestion.dismiss();
+    if (said === undefined && !attachments.canSend(text)) return;
     const thread = showing;
+    const { agent, agentModel } = thread;
+    if (agent && deps.pendingAgents?.get().includes(agent)) {
+      if (!(await approveAgent(agent)) || deps.pendingAgents.get().includes(agent)) return;
+      if (showing !== thread || thread.agent !== agent || thread.agentModel !== agentModel) return;
+      if (input.value !== draft || cannotSend() || deps.chatPick.needsPick()) return;
+    }
+    suggestion.dismiss();
     const ticket = view;
     const wasBound = thread.bound;
-    if (thread.agent && !offeredAgents(thread)?.includes(thread.agent)) return;
+    if (agent && !offeredAgents(thread)?.includes(agent)) return;
     // A different scope can take over the picker while a save or upload is pending.
-    const turn = thread.agent
+    const turn = agent
       ? {
-          agent: thread.agent,
-          agentModel: thread.agentModel,
+          agent,
+          agentModel,
           controller: new AbortController(),
           mode: deps.chatPick.mode(),
           editor: agentEditorHint(deps.screen()),
         }
       : { screen: deps.screen(), pick: deps.chatPick.request(), keepModel: thread.model !== undefined };
     const carries = said === undefined && !attachments.empty();
-    if (said === undefined && !attachments.canSend(text)) return;
     unfold();
     input.disabled = true;
     model.disabled = true;
@@ -1870,7 +1905,7 @@ export function wireChat(deps: ChatDeps): Chat {
     try {
       if (turn.controller) {
         turn.controller.signal.throwIfAborted();
-        if (!offeredAgents(thread)?.includes(turn.agent)) {
+        if (!offeredAgents(thread)?.includes(turn.agent) || deps.pendingAgents?.get().includes(turn.agent)) {
           stopWaiting();
           if (!restoreDraft())
             append(thread, noteCard([`${agentName(turn.agent)} became unavailable before sending.`]));

@@ -271,17 +271,22 @@ function agentLock(space: string, agent: SetupAgent) {
 export function agentFiles(space: string, agent: SetupAgent, roots: readonly string[], prepare = false) {
   return storage(() => {
     const host = normalizedHost(globalSpaceStorageDir(space));
-    checkAgentLocations([directory(normalizedHost(globalConfigDir()))], roots);
+    const config = directory(normalizedHost(globalConfigDir()));
+    checkAgentLocations([config], roots);
+    const provider = path.join(config, `${agent}-provider.json`);
+    const providerLock = path.join(config, `.${agent}-provider.lock`);
+    regular(provider);
+    regular(providerLock);
     const lock = agentLock(space, agent);
-    const trust = path.join(host, `${agent}-trust.json`);
-    const cwd = path.join(host, `${agent}-work`);
+    const trust = path.join(host, `${agent}-approval.json`);
+    const cwd = agent === "antigravity" ? path.join(config, "antigravity-work") : path.join(host, `${agent}-sessions`);
     if (prepare || lstatSync(host, { throwIfNoEntry: false })) {
       directory(host, prepare);
       regular(lock);
       regular(trust);
-      if (prepare) directory(cwd, true);
     }
-    return { lock, trust, cwd };
+    if (prepare || lstatSync(cwd, { throwIfNoEntry: false })) directory(cwd, prepare);
+    return { lock, trust, cwd, provider, providerLock };
   });
 }
 

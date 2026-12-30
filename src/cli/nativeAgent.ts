@@ -167,8 +167,8 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
   const command: AgentCommand = { executable: cli, cwd, env };
   if (agent === "antigravity") {
     assertAgentRuntime([cli], roots);
-    // Login and ACP must see the same private profile. The desktop keyring
-    // and the user's CLI settings would otherwise be shared across spaces.
+    // Share one private Pragma profile across spaces. Both login and ACP
+    // must stay independent of the terminal's account and desktop keyring.
     delete env.XDG_CONFIG_HOME;
     env.HOME = env.USERPROFILE = cwd;
     env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";

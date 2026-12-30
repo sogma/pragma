@@ -90,11 +90,15 @@ pragma start
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
-**Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Choose **Connect**, review the permissions and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
+**Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Choose **Connect**, review the permissions and sign in if prompted. The provider and your model choices are shared across spaces on this computer.
 
-Antigravity requires [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) with ACP support. Sign in with Google in your browser. The CLI keeps credentials in a private local file for each space, separate from your terminal login. To switch accounts, choose **Disconnect**, select the option to sign out, then reconnect.
+In another space, choose the model directly in chat or Generate Text. Pragma asks for permission before the first use of that app in the space. Under **AI Providers**, choose **Disconnect from this space** to revoke that permission or **Remove from all spaces** to forget the provider and its model choices everywhere on this computer.
 
-Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. For Claude Code, Codex or Antigravity, select an enabled model by name. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
+Antigravity requires [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) with ACP support. Sign in with Google in your browser. All spaces on this computer share one Google sign-in in a private Pragma profile, separate from your terminal login. To switch accounts, open Antigravity in **AI Providers** in a connected space, choose **Remove from all spaces**, turn on **Also sign out of Antigravity**, then add it again.
+
+If you set up ACP providers separately in each space, add each app once after updating Pragma and choose its models again. Each space asks for approval on first use. Pragma leaves the old settings and Antigravity profiles on disk without migrating them. Sign in to Google again for the new shared Antigravity profile.
+
+Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. For Claude Code, Codex or Antigravity, select an enabled model by name. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
 
 In the local editor, **Generate Text** can use Claude Code, Codex or Antigravity with a separate permission for each. Each call starts a fresh session without tools or chat history. Pragma uses a [custom Antigravity agent](https://antigravity.google/docs/subagents/) for this isolation.
 
@@ -163,7 +167,7 @@ Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <c
 
 ## Configuration
 
-Use Settings → AI Models to manage providers and Settings → Publishing to manage publishers. These settings and the list of known spaces live in a global `config.json`:
+Use Settings → AI Models to manage providers and Settings → Publishing to manage publishers. Pragma stores local agent settings separately from the global `config.json` that holds other providers, publishers and known spaces.
 
 - Linux: `~/.config/pragma/config.json`, or under `$XDG_CONFIG_HOME` when set
 - macOS: `~/Library/Application Support/pragma/config.json`

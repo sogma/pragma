@@ -2,6 +2,7 @@
 // (src/protocol/flowExecutors.ts). The executors are isomorphic; these are
 // the things they cannot be: HTTP to the Flow access routes, an image decoder,
 // and the space's scopes. A headless runner supplies its own instead.
+import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
 import type {
   AccessKind,
   GenerateImageRequestBody,
@@ -52,6 +53,7 @@ import {
   requestFlowWrite,
   requestFlowWriteTable,
 } from "../core/apiClient.ts";
+import type { ChatAgent } from "../core/chatAgents.ts";
 import { scopesOf } from "../core/spaceTree.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -150,6 +152,8 @@ async function savedJob(
  * started. */
 export type JobStarting = (startId: string) => (job?: string) => void;
 
+export type EnsureAgent = (agent: ChatAgent) => Promise<boolean>;
+
 async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: JobStarting | undefined): Promise<T> {
   if (!jobStarting) return send();
   const startId = randomId();
@@ -247,6 +251,7 @@ export function createFlowContext(
     // The caller's to dispose of once its runs are over.
     applets: Pick<AppletCalls, "compute">;
     jobStarting?: JobStarting;
+    ensureAgent?: EnsureAgent;
     generations: GenerationRecord;
     // Several grants in one prompt, true once all are allowed.
     ensureCapabilities: (needs: readonly FlowCapabilityDeclaration[]) => Promise<boolean>;
@@ -254,7 +259,10 @@ export function createFlowContext(
     run?: string;
   },
 ): NodeExecutionContext {
-  const { applets, jobStarting, generations, ensureCapabilities, run, ...context } = flow;
+  const { applets, jobStarting, generations, ensureAgent, ensureCapabilities, run, ...context } = flow;
+  // A wire can choose a different agent on each iteration. Ask once per
+  // agent in this run, including when the user declines.
+  const approvals = new Map<ChatAgent, Promise<boolean>>();
   const traced = <T extends object>(body: T): T => (run === undefined ? body : { ...body, run });
   return {
     ...context,
@@ -289,7 +297,17 @@ export function createFlowContext(
       saveImage: (kind, path, request) => requestFlowSaveImage(kind, path, traced(request)),
       findImage: (kind, path, body) => requestFlowFindImage(kind, path, traced(body)),
       findVideo: (kind, path, body) => requestFlowFindVideo(kind, path, traced(body)),
-      generate: (kind, path, body, signal) => browserAccess.generate(kind, path, traced(body), signal),
+      generate: async (kind, path, body, signal) => {
+        const choice = flowAgentOf(body.model ?? body.expectedDefault);
+        if (choice && ensureAgent) {
+          signal?.throwIfAborted();
+          const approval = approvals.get(choice.agent) ?? ensureAgent(choice.agent);
+          approvals.set(choice.agent, approval);
+          if (!(await approval)) throw new Error(`Permission denied to use ${choice.name} in this space.`);
+          signal?.throwIfAborted();
+        }
+        return browserAccess.generate(kind, path, traced(body), signal);
+      },
       generateOptions: (kind, path, body, signal) => browserAccess.generateOptions(kind, path, traced(body), signal),
       generateObjects: (kind, path, body, signal) => browserAccess.generateObjects(kind, path, traced(body), signal),
       generateImage: (kind, path, body, signal) => generateImage(kind, path, traced(body), signal, jobStarting),

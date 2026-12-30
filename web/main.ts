@@ -1,4 +1,5 @@
 import { dirnameOf, isLibraryPath } from "../src/protocol/rootedPath.ts";
+import { createAgentAccess } from "./agentAccess.ts";
 import {
   fetchFile,
   fetchLayout,
@@ -547,18 +548,14 @@ async function main(): Promise<void> {
   saveQueue.subscribe(indicators.renderSave);
   guardUnload(saveQueue);
 
-  // Navigation can keep edits in memory. Moves, space switches and Git
-  // actions need the files on disk and report any failed saves.
+  // Moves, space switches and agent approval need pending edits on disk.
   async function flushPendingSave(): Promise<SaveQueueState | undefined> {
     return (await saveQueue.flush()) ? undefined : saveQueue.state();
   }
 
-  // Every modal — a confirmation, a prompt, a pick, or a module's own
-  // content — opens through this one service (web/services/dialog.ts).
   const dialog = createDialogService(document.body, { commands, keybindings, contextMenu });
+  const ensureAgent = createAgentAccess(spaceChanges, dialog, flushPendingSave);
   const spaceTrust = createSpaceTrust({ dialog, fetchSpaceList, postSpaceTrust, store: gitStatusStore });
-  // Owns the Manage Spaces dialog and its row actions, including the
-  // "Manage Spaces…" command the space switcher lists.
   createSpaceManager({
     commands,
     menus,
@@ -572,6 +569,7 @@ async function main(): Promise<void> {
     trust: spaceTrust,
   });
   const toolkitRunner = createToolkitRunner({
+    ensureAgent,
     modelLists,
     dialog,
     contextMenu,
@@ -649,6 +647,7 @@ async function main(): Promise<void> {
   editorPanes.register(
     flowPane({
       ...dataPaneDeps,
+      ensureAgent,
       spaceChanges,
       saveQueue,
       documentWritten: (path) => void tabs.reloadPath(path),
@@ -748,6 +747,7 @@ async function main(): Promise<void> {
   });
 
   const chat = wireChat({
+    ensureAgent,
     chatPick,
     ...spaceChanges,
     handed: createHandedWrites({ queue: saveQueue, tabs, proposals: editorArea }),

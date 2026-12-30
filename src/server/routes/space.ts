@@ -190,6 +190,7 @@ export function mountSpaceRoutes(
   {
     spaceRoot,
     agentSetup,
+    configuredModels,
     spaceSwitcher,
     ownMachine,
     thumbnails,
@@ -555,6 +556,19 @@ export function mountSpaceRoutes(
     if (expired.length) response.expiredAgents = expired;
     const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex || response.antigravity);
     if (includeAcp) response.agentSpace = editorSandbox?.spaceId;
+    if (configuredModels) {
+      for (const agent of ["claude-subscription", "codex", "antigravity"] as const) {
+        if (response[agent === "claude-subscription" ? "claudeSubscription" : agent] || expired.includes(agent))
+          continue;
+        const models = configuredModels(agent);
+        if (!models) continue;
+        response.agentSpace ??= findSpaceId(config, spaceRoot);
+        response.pendingAgents ??= [];
+        response.pendingAgents.push(agent);
+        response.agentModels ??= {};
+        response.agentModels[agent] = models;
+      }
+    }
     const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);
     if (includeAcp || turns.length) response.turns = turns;
     return c.json(response);

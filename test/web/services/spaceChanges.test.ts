@@ -30,6 +30,32 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
+  it("offers shared models before permission and applies approval ahead of a stale poll", async () => {
+    const feed = changes();
+    const onChange = vi.fn();
+    feed.onViewChange(onChange);
+    answer = { space: "1", agentSpace: "one", pendingAgents: ["codex"], agentModels: { codex: { models: [] } } };
+    const stop = feed.followSpace(vi.fn());
+    await tick(0);
+    expect(feed.pendingAgents.get()).toEqual(["codex"]);
+    expect(feed.chatAgents.get()).toEqual(["codex"]);
+    expect(feed.flowAgents.get()).toEqual(["codex"]);
+    const old = answer;
+    const late = Promise.withResolvers<SpaceChangesResponse>();
+    fetch.mockReturnValueOnce(late.promise);
+    await tick();
+    answer = { space: "2", agentSpace: "one", sandbox: "default", codex: true, flowAgents: ["codex"] };
+    await feed.refreshAgents();
+    expect(onChange).toHaveBeenCalledOnce();
+    late.resolve(old);
+    await tick(0);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(feed.pendingAgents.get()).toEqual([]);
+    expect(feed.chatAgents.get()).toEqual(["codex"]);
+    expect(feed.flowAgents.get()).toEqual(["codex"]);
+    stop();
+  });
+
   it("reports a changed global text model and effort without waiting for a tree change", async () => {
     const { textDefault, followSpace } = changes();
     const update = vi.fn();

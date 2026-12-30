@@ -1,7 +1,7 @@
 // What every route family shares: the context a mount is built for, and
 // the error shapes.
 import type { Context } from "hono";
-import type { AgentModelList } from "../../protocol/agentSetup.ts";
+import type { AgentModelList, FlowAgent } from "../../protocol/agentSetup.ts";
 import type { ChatResponse, ErrorBody, ThreadSummary } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { usageOf } from "../../protocol/tokenUsage.ts";
@@ -43,6 +43,7 @@ export interface ClaudeCodeHost extends AcpHost {
 }
 
 export interface AgentHosts {
+  configuredModels?(agent: FlowAgent): AgentModelList | undefined;
   claudeCode?: ClaudeCodeHost;
   codex?: AcpHost;
   antigravity?: AcpHost;

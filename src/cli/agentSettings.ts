@@ -21,6 +21,23 @@ function active(attempt: Attempt) {
   return attempt.result.phase !== "failed" && attempt.result.phase !== "done";
 }
 
+function connectionFailure({ agent, stop, result }: Attempt, firstUse: boolean, error: unknown) {
+  if (stop.signal.aborted) return "Connection cancelled.";
+  if (error instanceof WorkAreaError) {
+    if (firstUse && error.code === "denied")
+      return "Couldn’t verify the shared provider. Reconnect it in Settings → AI Models.";
+    if (error.code === "conflict") return "The agent or space changed. Check again before connecting.";
+  }
+  if (error instanceof AgentTurnBusyError) return "This agent is busy in another window.";
+  if (result.phase === "installing")
+    return "Could not prepare the agent. Check the installation and connection, then try again.";
+  if (agent === "antigravity")
+    return "Couldn’t connect to Antigravity. Update the CLI and sign in with Google on this computer.";
+  if (result.phase === "checking")
+    return "Couldn’t verify your subscription. Check the account in the native app and try again.";
+  return "Sign-in failed or expired. Check the agent and try again.";
+}
+
 export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHost }): AgentSetupFactory {
   return (root, changed) => {
     const space = findSpaceId(loadGlobalConfig(), root);
@@ -66,7 +83,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       changed();
     };
 
-    async function connect(job: Attempt, approval: string) {
+    async function connect(job: Attempt, approval: string, firstUse = false) {
       const { agent, stop } = job;
       try {
         await agents[agent].connect(
@@ -76,23 +93,11 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
             if (!stop.signal.aborted) job.result = result;
           },
           activate,
+          firstUse,
         );
         job.result = { phase: "done" };
       } catch (error) {
-        const message = stop.signal.aborted
-          ? "Connection cancelled."
-          : error instanceof WorkAreaError && error.code === "conflict"
-            ? "The agent or space changed. Check again before connecting."
-            : error instanceof AgentTurnBusyError
-              ? "This agent is busy in another window."
-              : job.result.phase === "installing"
-                ? "Could not prepare the agent. Check the installation and connection, then try again."
-                : agent === "antigravity"
-                  ? "Couldn’t connect to Antigravity. Update the CLI and sign in with Google on this computer."
-                  : job.result.phase === "checking"
-                    ? "Couldn’t verify your subscription. Check the account in the native app and try again."
-                    : "Sign-in failed or expired. Check the agent and try again.";
-        job.result = { phase: "failed", message };
+        job.result = { phase: "failed", message: connectionFailure(job, firstUse, error) };
       }
     }
 
@@ -101,10 +106,17 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
         editorSandbox: sandbox,
         claudeCode: fixed ? flags?.claudeCode : agents.claude.host,
         codex: fixed ? flags?.codex : agents.codex.host,
-        ...(!fixed && { antigravity: agents.antigravity.host }),
+        ...(!fixed && {
+          antigravity: agents.antigravity.host,
+          configuredModels: (agent) => agents[agent === "claude-subscription" ? "claude" : agent].configuredModels(),
+        }),
       }),
       async settings() {
         check(current(), "conflict", "The space changed. Reopen Settings.");
+        if (!sandbox && usesAgentSandbox(space)) {
+          sandbox = true;
+          changed();
+        }
         return {
           space,
           sandbox,
@@ -129,7 +141,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
             const active = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
             const modelList = await agents[agent].models(
               active,
-              action.action === "select-models" ? action.enabled : undefined,
+              action.action === "select-models" ? action : undefined,
             );
             return { phase: "done", modelList };
           } catch (error) {
@@ -142,17 +154,20 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
             return { phase: "failed", message };
           }
         }
-        if (action.action === "disconnect" || action.action === "sign-out") {
+        if (action.action === "disconnect" || action.action === "sign-out" || action.action === "remove") {
           const signOut = action.action === "sign-out";
           try {
             if (signOut) {
               const active = signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
-              await agents[agent].disconnect({ signOut: active });
-            } else await agents[agent].disconnect();
+              await agents[agent].remove(action.provider, active);
+            } else if (action.action === "remove") await agents[agent].remove(action.provider);
+            else await agents[agent].disconnect();
             return { phase: "done" };
           } catch {
             if (signOut)
               return { phase: "failed", message: "Couldn’t confirm sign-out. Check Antigravity and try again." };
+            if (action.action === "remove")
+              return { phase: "failed", message: "Couldn’t remove this provider. Check AI Models and try again." };
             return { phase: "failed", message: "Couldn’t disconnect. Finish any active turn and try again." };
           }
         }
@@ -164,7 +179,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
           finished: Promise.resolve(),
         };
         attempt = job;
-        job.finished = connect(job, action.approval);
+        job.finished = connect(job, action.approval, action.firstUse);
         return { ...job.result, id: job.id };
       },
       close() {

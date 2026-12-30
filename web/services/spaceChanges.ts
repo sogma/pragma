@@ -25,6 +25,8 @@ export interface SpaceChanges {
   onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
   readonly expiredAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  readonly pendingAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  refreshAgents(): Promise<void>;
   readonly flowAgents: Pick<Emitter<readonly FlowAgent[]>, "get" | "subscribe">;
   readonly agentSpace: Pick<Emitter<string | undefined>, "get" | "subscribe">;
   readonly textDefault: Pick<Emitter<TextDefault | undefined>, "subscribe">;
@@ -88,6 +90,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
   const expiredAgents = new Emitter<readonly ChatAgent[]>([]);
+  const pendingAgents = new Emitter<readonly ChatAgent[]>([]);
   const flowAgents = new Emitter<readonly FlowAgent[]>([]);
   const agentSpace = new Emitter<string | undefined>(undefined);
   const textDefault = new Emitter<TextDefault | undefined>(undefined);
@@ -107,12 +110,12 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
 
   // An ask wanted while one is out runs as soon as it is back, so a tree
   // just followed learns where it starts without waiting a whole interval.
-  async function ask(): Promise<void> {
-    if (asking) {
+  async function ask(fresh = false): Promise<void> {
+    if (asking && !fresh) {
       askAgain = true;
       return;
     }
-    if (!following() || document.visibilityState === "hidden") return;
+    if (!fresh && (!following() || document.visibilityState === "hidden")) return;
     const ticket = Symbol();
     asking = ticket;
     // The panel opens one library at a time, and an ask names one.
@@ -134,11 +137,13 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (versions.claudeSubscription && !versions.claudeCode) agents.push("claude-subscription");
       if (versions.codex) agents.push("codex");
       if (versions.antigravity) agents.push("antigravity");
+      const pending = versions.pendingAgents ?? [];
+      setAgents(pendingAgents, pending);
       setAgents(expiredAgents, versions.expiredAgents ?? []);
-      setAgents(chatAgents, agents);
+      setAgents(chatAgents, [...agents, ...pending]);
       if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))
         agentModels.set(versions.agentModels);
-      setAgents(flowAgents, versions.flowAgents ?? []);
+      setAgents(flowAgents, [...(versions.flowAgents ?? []), ...pending]);
       if (versions.agentSpace !== agentSpace.get()) agentSpace.set(versions.agentSpace);
       const model = versions.textDefault;
       const effort = versions.textDefaultEffort ?? null;
@@ -213,6 +218,9 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     },
     chatAgents,
     expiredAgents,
+    pendingAgents,
+    // A poll from before approval could otherwise switch the view mid-send.
+    refreshAgents: () => ask(true),
     flowAgents,
     agentModels,
     agentSpace,

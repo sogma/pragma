@@ -166,6 +166,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     history: { settled: vi.fn() },
     remountNodes: vi.fn(),
     pickedImages: new Map(),
+    ensureAgent: vi.fn(async () => true),
     ensureCapability: vi.fn(async () => true),
     ensureCapabilities: vi.fn(async (): Promise<RunAsk> => ({ allowed: true, asked: [] })),
     openToSide: vi.fn(async () => {}),
@@ -896,6 +897,7 @@ describe("flowRun permissions", () => {
     ready.resolve(true);
     await running;
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: grant }]);
+    expect(deps.ensureAgent).toHaveBeenCalledWith(agent);
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBeUndefined();
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].expectedDefault).toBe(model);
   });
@@ -911,6 +913,7 @@ describe("flowRun permissions", () => {
     graph.nodes[1].config.model = "api/m";
     await flowRun.run();
     expect(ready).toHaveBeenCalledOnce();
+    expect(deps.ensureAgent).not.toHaveBeenCalled();
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBe("api/m");
   });
 
@@ -928,6 +931,7 @@ describe("flowRun permissions", () => {
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "useClaudeCode" });
     expect(deps.ensureCapability).not.toHaveBeenCalledWith({ type: "useCodex" });
+    expect(deps.ensureAgent).toHaveBeenCalledExactlyOnceWith("claude-subscription");
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBe(chosen);
   });
 
@@ -965,6 +969,44 @@ describe("flowRun permissions", () => {
     vi.mocked(requestFlowGenerate).mockClear();
     await flowRun.run();
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useAntigravity" }]);
+    expect(deps.ensureAgent).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+  });
+
+  it("waits for the space's approval once for two generations with the same agent", async () => {
+    const graph = twoGenerates("a kite");
+    const model = agentModelRef("codex", "gpt");
+    graph.nodes[1].config.model = graph.nodes[2].config.model = model;
+    const { flowRun, deps } = setUp(graph);
+    const approval = Promise.withResolvers<boolean>();
+    deps.ensureAgent.mockReturnValueOnce(approval.promise);
+    vi.mocked(requestFlowGenerate).mockReset().mockResolvedValue({ reply: "ok", model });
+    const running = flowRun.run();
+    await vi.waitFor(() => expect(deps.ensureAgent).toHaveBeenCalledWith("codex"));
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+    approval.resolve(true);
+    await running;
+    expect(deps.ensureAgent).toHaveBeenCalledTimes(1);
+    expect(requestFlowGenerate).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no prompt after a declined approval or a run stopped during approval", async () => {
+    const graph = promptToText("a kite");
+    graph.nodes[1].config.model = agentModelRef("codex", "gpt");
+    const { flowRun, deps, lastRuns } = setUp(graph);
+    deps.ensureAgent.mockResolvedValueOnce(false);
+    vi.mocked(requestFlowGenerate).mockClear();
+    await flowRun.generate("generate-2");
+    expect(deps.ensureAgent).toHaveBeenCalledWith("codex");
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+
+    const approval = Promise.withResolvers<boolean>();
+    deps.ensureAgent.mockReturnValueOnce(approval.promise);
+    const retry = flowRun.generate("generate-2");
+    await vi.waitFor(() => expect(deps.ensureAgent).toHaveBeenCalledTimes(2));
+    lastRuns()[0].cancel();
+    approval.resolve(true);
+    await retry;
     expect(requestFlowGenerate).not.toHaveBeenCalled();
   });
 });

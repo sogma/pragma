@@ -77,6 +77,8 @@ export function isAgentModelId(id: unknown): id is string {
 
 export interface AgentStatus {
   state: "available" | "connected" | "missing" | "managed" | "busy" | "expired";
+  /** Shared registration ID. Running it still requires approval in this space. */
+  configured?: string;
   // Startup flags can select API billing for Claude Code or leave an agent disabled.
   connection?: "api" | "subscription";
   detail?: string;
@@ -92,11 +94,12 @@ export interface AgentSettings {
 }
 
 export type AgentAction = { space: string } & (
-  | { action: "connect"; agent: SetupAgent; approval: string }
+  | { action: "connect"; agent: SetupAgent; approval: string; firstUse?: true }
   | { action: "disconnect"; agent: SetupAgent }
-  | { action: "sign-out"; agent: "antigravity" }
+  | { action: "remove"; agent: SetupAgent; provider: string }
+  | { action: "sign-out"; agent: "antigravity"; provider: string }
   | { action: "discover-models"; agent: SetupAgent }
-  | { action: "select-models"; agent: SetupAgent; enabled: string[] }
+  | { action: "select-models"; agent: SetupAgent; provider: string; enabled: string[] }
   | { action: "poll" | "cancel"; id: string }
 );
 

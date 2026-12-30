@@ -101,12 +101,15 @@ function fixture() {
     expect(res.headers.get("cache-control")).toBe("no-store");
     return res.json();
   };
-  const connect = async (agent: SetupAgent = "claude", token?: string) => {
-    const approval = token ?? (await settings()).agents[agent].approval;
+  const select = async (agent: SetupAgent, enabled: string[]) =>
+    run({ action: "select-models", agent, enabled, provider: (await settings()).agents[agent].configured });
+  const connect = async (agent: SetupAgent = "claude", token?: string, firstUse?: true) => {
+    const current = await settings();
+    const approval = token ?? current.agents[agent].approval;
     assert(approval);
-    const { id } = await run({ action: "connect", agent, approval });
+    const { id } = await run({ action: "connect", agent, approval, space: current.space, firstUse });
     assert(id);
-    const poll = () => run({ action: "poll", id });
+    const poll = () => run({ action: "poll", id, space: current.space });
     return {
       id,
       poll,
@@ -145,6 +148,7 @@ function fixture() {
     changes,
     post,
     run,
+    select,
     connect,
     ready,
     chat,
@@ -272,7 +276,7 @@ describe("connected text defaults", () => {
         expect(readdirSync(join(cwd, ".gemini", "config", "agents"))).toEqual([]);
       } else expect(readFileSync(join(cwd, "models"), "utf8")).toContain(pick);
       expect(await (await f.routes().request("/api/threads")).json()).toEqual({ threads: [] });
-      await f.run({ action: "select-models", agent, enabled: [] });
+      await f.select(agent, []);
       const unavailable = await f.generate();
       expect(unavailable.ok).toBe(false);
       expect(await unavailable.text()).toContain("unavailable");
@@ -452,7 +456,7 @@ describe("Claude Code in Generate Text", () => {
     };
     // The agent advertises this alias, but it names no model.
     await refused("default");
-    await f.run({ action: "select-models", agent: "claude", enabled: [] });
+    await f.select("claude", []);
     await refused("opus");
     await f.run({ action: "disconnect", agent: "claude" });
     expect((await f.changes()).flowAgents).toBeUndefined();
@@ -484,6 +488,136 @@ describe("Claude Code in Generate Text", () => {
 });
 
 describe("local agent setup", () => {
+  it.each([
+    ["claude", "claude-subscription", "opus", "sonnet"],
+    ["codex", "codex", "gpt-6-luna", "gpt-6.3-astra"],
+    ["antigravity", "antigravity", "gemini-pro", "gemini-flash"],
+  ] as const)("shares %s models but requires approval in each space", async (agent, tag, model, alternative) => {
+    const f = fixture();
+    await f.ready(agent);
+    await f.select(agent, [model]);
+    const otherRoot = tempSpace();
+    const other = findSpaceId(loadGlobalConfig(), otherRoot);
+    assert(other);
+    f.served.switchTo(otherRoot);
+    f.verify.mockClear();
+    const listed = await f.changes();
+    expect(listed).toMatchObject({
+      pendingAgents: [tag],
+      agentSpace: other,
+      agentModels: { [tag]: { enabled: [model] } },
+    });
+    expect(listed.sandbox).toBeUndefined();
+    expect(listed.flowAgents).toBeUndefined();
+    const { approval, configured, state } = (await f.settings()).agents[agent];
+    assert(configured);
+    expect(state).toBe("available");
+    const run = (action: string, fields: object = {}) => f.run({ action, agent, space: other, ...fields });
+    const setDefault = (choice: string) =>
+      f.routes().request("/api/models/default", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ space: other, model: agentModelRef(tag, choice) }),
+      });
+    expect((await setDefault(model)).status).toBe(204);
+    expect((await setDefault(alternative)).status).toBe(409);
+    expect((await f.send(tag, "Wait", model)).status).toBe(403);
+    expect((await run("discover-models")).phase).toBe("failed");
+    expect((await run("select-models", { provider: configured, enabled: [alternative] })).phase).toBe("done");
+    expect(f.verify).not.toHaveBeenCalled();
+    expect(f.launch).not.toHaveBeenCalled();
+    await (await f.connect(agent, approval, true)).finish();
+    expect((await f.changes()).pendingAgents).toBeUndefined();
+    expect((await f.send(tag, "Blocked", model)).status).toBe(409);
+    expect((await f.send(tag, "Allowed", alternative)).status).toBe(200);
+    expect((await run("disconnect")).phase).toBe("done");
+    expect((await f.changes()).pendingAgents).toEqual([tag]);
+    f.served.switchTo(f.root);
+    expect((await f.changes()).agentModels?.[tag]?.enabled).toEqual([alternative]);
+    expect((await f.send(tag, "Allowed", alternative)).status).toBe(200);
+    expect((await f.run({ action: "remove", agent, provider: configured })).phase).toBe("done");
+    expect((await f.changes()).agentModels).toBeUndefined();
+    expect((await f.send(tag, "Blocked", alternative)).status).toBe(403);
+    f.served.switchTo(otherRoot);
+    expect((await f.settings()).agents[agent].configured).toBeUndefined();
+  });
+
+  it("signs in to Google once and refuses to replace that login through a first-use prompt", async () => {
+    const f = fixture();
+    f.verify.mockResolvedValueOnce(undefined);
+    await f.ready("antigravity");
+    await f.select("antigravity", ["gemini-pro"]);
+    const original = (await f.settings()).agents.antigravity.configured;
+    f.served.switchTo(tempSpace());
+    f.verify.mockResolvedValueOnce("2".repeat(64));
+    await (await f.connect("antigravity", undefined, true)).finish("failed");
+    expect(await f.settings()).toMatchObject({
+      sandbox: false,
+      agents: { antigravity: { configured: original, state: "available", modelList: { enabled: ["gemini-pro"] } } },
+    });
+    await (await f.connect("antigravity", undefined, true)).finish();
+    expect(f.launch).not.toHaveBeenCalled();
+    expect(f.sign).toHaveBeenCalledOnce();
+    expect(new Set(f.verify.mock.calls.map(([, command]) => command.cwd))).toEqual(
+      new Set([f.sign.mock.calls[0][1].cwd]),
+    );
+    expect((await f.send("antigravity")).status).toBe(200);
+  });
+
+  it("requires new approval after re-adding the same account and rejects stale global actions", async () => {
+    const f = fixture();
+    await f.ready();
+    const provider = (await f.settings()).agents.claude.configured;
+    const other = tempSpace();
+    f.served.switchTo(other);
+    await (await f.connect("claude", undefined, true)).finish();
+    expect((await f.changes()).claudeSubscription).toBe(true);
+    f.served.switchTo(f.root);
+    const remove = { agent: "claude", action: "remove", provider };
+    expect((await f.run(remove)).phase).toBe("done");
+    await f.ready();
+    expect((await f.run(remove)).phase).toBe("failed");
+    expect((await f.run({ ...remove, action: "select-models", enabled: [] })).phase).toBe("failed");
+    f.served.switchTo(other);
+    expect((await f.changes()).pendingAgents).toEqual(["claude-subscription"]);
+    expect((await f.send("claude-subscription")).status).toBe(403);
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
+  it("allows approved Claude sessions to run concurrently in separate spaces", async () => {
+    const f = fixture();
+    await f.ready();
+    const other = tempSpace();
+    f.served.switchTo(other);
+    await (await f.connect("claude", undefined, true)).finish();
+    f.served.switchTo(f.root);
+    const second = spaceRoutes(createServedSpace(other), options, localAgents());
+    onTestFinished(second.close);
+    const gate = Promise.withResolvers<string>();
+    f.verify.mockClear().mockReturnValueOnce(gate.promise);
+    const pending = f.send("claude-subscription");
+    try {
+      await vi.waitFor(() => expect(f.verify).toHaveBeenCalledOnce());
+      const response = await second().request("/api/chat", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          thread,
+          message: "Second",
+          mode: "suggesting",
+          scope: "",
+          agent: "claude-subscription",
+          agentModel: "opus",
+        }),
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      gate.resolve(account);
+    }
+    expect((await pending).status).toBe(200);
+    expect(f.launch.mock.calls[0][1]).not.toBe(f.launch.mock.calls[1][1]);
+  });
+
   it("lets the composer retry if saving an image failed before sending the prompt", async () => {
     const f = fixture();
     await f.ready();
@@ -549,7 +683,7 @@ describe("local agent setup", () => {
     async (agent, tag, pick) => {
       const f = fixture();
       const discover = () => f.run({ action: "discover-models", agent });
-      const select = (enabled: string[]) => f.run({ action: "select-models", agent, enabled });
+      const select = (enabled: string[]) => f.select(agent, enabled);
       expect((await discover()).phase).toBe("failed");
       await (await f.connect(agent)).finish();
       if (agent === "antigravity") {
@@ -590,7 +724,7 @@ describe("local agent setup", () => {
       expect((await open()).thread).toMatchObject({ agent: tag, agentModel: pick });
       expect((await f.changes()).agentModels).toEqual({ [tag]: list });
       f.served.switchTo(tempSpace());
-      expect((await f.changes()).agentModels).toBeUndefined();
+      expect(await f.changes()).toMatchObject({ agentModels: { [tag]: list }, pendingAgents: [tag] });
       f.served.switchTo(f.root);
       expect((await f.changes()).agentModels).toEqual({ [tag]: list });
       const unpicked = await f.chat({ agent: tag });
@@ -602,8 +736,8 @@ describe("local agent setup", () => {
       expect(readFileSync(join(session, "models"), "utf8").trim().split("\n")).toEqual([pick, pick]);
       expect((await open()).thread).toMatchObject({ agentModel: pick });
       expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
-      expect((await f.changes()).agentModels).toBeUndefined();
-      expect((await f.settings()).agents[agent].modelList).toBeUndefined();
+      expect(await f.changes()).toMatchObject({ agentModels: { [tag]: list }, pendingAgents: [tag] });
+      expect((await f.settings()).agents[agent].modelList).toEqual(list);
     },
   );
 
@@ -611,7 +745,7 @@ describe("local agent setup", () => {
     const f = fixture();
     await (await f.connect()).finish();
     await f.run({ action: "discover-models", agent: "claude" });
-    await f.run({ action: "select-models", agent: "claude", enabled: ["opus"] });
+    await f.select("claude", ["opus"]);
     f.binary.claudeMode = "retired";
     expect((await f.send("claude-subscription")).ok).toBe(false);
     expect((await f.settings()).agents.claude.modelList).toMatchObject({ models: [{ id: "sonnet" }], enabled: [] });
@@ -623,7 +757,7 @@ describe("local agent setup", () => {
   ] as const)("keeps %s connected across an update and reads its models again once", async (agent, tag, pick) => {
     const f = fixture();
     await f.ready(agent);
-    await f.run({ action: "select-models", agent, enabled: [pick] });
+    await f.select(agent, [pick]);
     f.binary.build = "2";
     expect((await f.settings()).agents[agent]).toMatchObject({ state: "connected" });
     expect((await f.settings()).agents[agent].modelList).toBeUndefined();
@@ -694,7 +828,7 @@ describe("local agent setup", () => {
     const discover = () => f.run({ action: "discover-models", agent: "claude" });
     await (await f.connect()).finish();
     await discover();
-    await f.run({ action: "select-models", agent: "claude", enabled: ["sonnet"] });
+    await f.select("claude", ["sonnet"]);
     f.binary.fingerprint = "moved";
     expect((await f.send("claude-subscription", "Blocked", "sonnet")).status).toBe(403);
     expect(f.launch).toHaveBeenCalledOnce();
@@ -801,13 +935,16 @@ describe("local agent setup", () => {
   it("signs out only the approved Antigravity account and never on an ordinary disconnect", async () => {
     const f = fixture();
     const signOut = vi.spyOn(login, "signOutAntigravity").mockResolvedValue();
-    const action = { action: "sign-out", agent: "antigravity" };
-    expect((await f.post({ ...action, space: f.space, agent: "claude" })).status).toBe(400);
-    expect((await f.run(action)).phase).toBe("failed");
+    const request = { action: "sign-out", agent: "antigravity", provider: randomUUID() };
+    expect((await f.post({ ...request, space: f.space, agent: "claude" })).status).toBe(400);
+    expect((await f.run(request)).phase).toBe("failed");
     await (await f.connect("antigravity")).finish();
+    const registration = (await f.settings()).agents.antigravity.configured;
+    assert(registration);
+    const action = { ...request, provider: registration };
     f.verify.mockResolvedValueOnce("2".repeat(64));
     expect((await f.run(action)).phase).toBe("failed");
-    expect((await f.run({ ...action, action: "disconnect" })).phase).toBe("done");
+    expect((await f.run({ agent: "antigravity", action: "disconnect" })).phase).toBe("done");
     expect(signOut).not.toHaveBeenCalled();
     await (await f.connect("antigravity")).finish();
     expect((await f.run(action)).phase).toBe("done");
@@ -818,6 +955,7 @@ describe("local agent setup", () => {
       expect.any(AbortSignal),
     );
     expect((await f.settings()).agents.antigravity.state).toBe("available");
+    expect((await f.settings()).agents.antigravity.configured).toBeUndefined();
     expect(await f.changes()).not.toHaveProperty("antigravity");
   });
 
@@ -840,14 +978,14 @@ describe("local agent setup", () => {
     expect(f.launch.mock.calls[0][1]).not.toContain(f.root);
     expect(f.verify.mock.calls[0][1].cwd).not.toContain(f.root);
     expect(existsSync(join(f.root, "First.md"))).toBe(false);
-    const receipt = agentFiles(f.space, agent, [f.root]).trust;
-    expect(Object.keys(JSON.parse(readFileSync(receipt, "utf8"))).sort()).toEqual([
-      "account",
-      "build",
-      "catalog",
-      "launch",
-      "revision",
-    ]);
+    const { trust: receipt, provider } = agentFiles(f.space, agent, [f.root]);
+    const saved = JSON.parse(readFileSync(provider, "utf8"));
+    expect(saved).toMatchObject({ account, build: f.binary.build, catalog: { models: expect.any(Array) } });
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({
+      launch: expect.any(String),
+      provider: saved.revision,
+      revision: expect.any(String),
+    });
     expect((await f.changes()).agentModels?.[tag]?.models).toHaveLength(2);
     f.served.switchTo(tempSpace());
     expect(await f.changes()).not.toHaveProperty("sandbox");
@@ -961,6 +1099,21 @@ describe("local agent setup", () => {
     await other.settings();
     await other.run({ action: "disconnect", space: f.space, agent: "claude" });
     expect(await f.changes()).not.toHaveProperty("claudeSubscription");
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("rechecks approval from another window with an existing sandbox = %s", async (sandbox) => {
+    const f = fixture();
+    if (sandbox) await f.ready("codex");
+    const other = spaceRoutes(createServedSpace(f.root), options, localAgents());
+    onTestFinished(other.close);
+    const changes = async () => (await other().request("/api/space/changes")).json();
+    expect(await changes()).not.toHaveProperty("pendingAgents");
+    await f.ready();
+    expect((await changes()).pendingAgents).toEqual(["claude-subscription"]);
+    const settings = await (await other().request("/api/agents")).json();
+    expect(settings.agents.claude.state).toBe("connected");
+    expect(await changes()).toMatchObject({ sandbox: "default", claudeSubscription: true });
     expect(f.launch).not.toHaveBeenCalled();
   });
 

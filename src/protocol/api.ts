@@ -227,6 +227,8 @@ export interface SpaceChangesResponse {
   antigravity?: true;
   /** Connected before, and unavailable until the user reconnects. */
   expiredAgents?: Exclude<NonNullable<ThreadSummary["agent"]>, "claude-code">[];
+  /** Globally configured choices that need approval before their first launch here. */
+  pendingAgents?: FlowAgent[];
   agentModels?: Partial<Record<NonNullable<ThreadSummary["agent"]>, AgentModelList>>;
   agentSpace?: string;
   textDefault?: string | null;

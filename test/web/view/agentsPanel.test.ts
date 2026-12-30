@@ -4,7 +4,7 @@ import type { AgentSettings, AgentSetupResult, SetupAgent } from "../../../src/p
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../../../web/core/apiClient.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
-import { wireAgentsPanel } from "../../../web/view/agentsPanel.ts";
+import { connectAgent, wireAgentsPanel } from "../../../web/view/agentsPanel.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
 import { settingsMarkup } from "../support/settingsMarkup.ts";
 
@@ -23,12 +23,15 @@ const available: AgentSettings = {
     antigravity: { state: "available", executable: "/Users/test/.local/bin/agy", approval: "agy-launch" },
   },
 };
+const provider = "456ce32f-4e17-4e5e-b0ad-8c777d6a34d4";
+const connectedApp = { state: "connected", configured: provider } as const;
 const modelList = {
   models: [
     { id: "model-1", name: "Fast" },
     { id: "model-2", name: "Balanced" },
   ],
 };
+const sharedCodex = { ...available.agents.codex, configured: provider, modelList } as const;
 const settings = vi.mocked(fetchAgentSettings);
 const setup = vi.mocked(postAgentSetup);
 const open = vi.fn();
@@ -53,6 +56,7 @@ const find = (selector: string) => document.querySelector(selector) as HTMLButto
 const row = (name: SetupAgent) => find(`#agents-list [data-agent="${name}"]`);
 const start = () => find("#agents-connect");
 const revoke = () => find("#agents-disconnect");
+const remove = () => find("#agents-remove");
 const proceed = () => find(".dialog-primary");
 const back = () => find('[data-settings-subpage="agent"] .settings-subpage-back');
 const check = () => find("#agents-refresh");
@@ -92,11 +96,11 @@ async function panel(initial?: SetupAgent) {
 }
 
 describe("Settings → AI Models, local apps", () => {
-  it("lists only the app connected in this space and offers the other installed apps in Add provider", async () => {
+  it("lists configured providers and offers the other installed apps in Add provider", async () => {
     settings.mockResolvedValueOnce({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, claude: { state: "connected" } },
+      agents: { ...available.agents, claude: connectedApp },
     });
     const { add, addChoices } = await panel();
     expect(row("claude").textContent).toContain("Connected in this space · Claude account");
@@ -112,17 +116,79 @@ describe("Settings → AI Models, local apps", () => {
     await add("Codex");
     expect(find("#agent-title").textContent).toBe("Codex");
     expect(start().ariaLabel).toBe("Connect Codex");
+    expect(remove().hidden).toBe(true);
     expect(find("#agent-models").hidden).toBe(true);
     expect(setup).not.toHaveBeenCalled();
+  });
+
+  it("shares the saved model choices without launching the app in an unapproved space", async () => {
+    settings.mockResolvedValue({
+      ...available,
+      agents: { ...available.agents, codex: sharedCodex, claude: { state: "missing", configured: provider } },
+    });
+    const { addChoices, dialog } = await panel("codex");
+    expect(row("codex").textContent).toContain("Needs permission in this space");
+    expect(row("claude").textContent).toContain("Installation required");
+    expect(addChoices()).toMatchObject([{ label: "Antigravity" }]);
+    expect(find("#agent-models").hidden).toBe(false);
+    expect(find("#agent-models-refresh").hidden).toBe(true);
+    expect(start().hidden).toBe(false);
+    expect(revoke().hidden).toBe(true);
+    expect(remove().hidden).toBe(false);
+    find("#agent-models-refresh").click();
+    start().click();
+    expect(find('[role="dialog"]').textContent).toContain("Connect Codex in this space?");
+    expect(find('[role="dialog"]').textContent).toContain("Your model choices apply to all spaces");
+    expect(find('[role="dialog"]').textContent).toContain("Switching accounts resets your model choices for Codex");
+    expect(find('[role="dialog"]').textContent).toContain("Other spaces will need your permission again");
+    dialog.escape();
+    await tick();
+    expect(setup).not.toHaveBeenCalled();
+    setup.mockResolvedValueOnce({ phase: "done", modelList: { ...modelList, enabled: ["model-2"] } });
+    modelPills()[0].click();
+    await tick();
+    expect(setup).toHaveBeenCalledExactlyOnceWith({
+      action: "select-models",
+      provider,
+      agent: "codex",
+      space: "space",
+      enabled: ["model-2"],
+    });
+    expect(modelPills()[0].ariaPressed).toBe("false");
+    expect(find("#agent-models-refresh").hidden).toBe(true);
+    row("claude").click();
+    expect(remove().hidden).toBe(false);
+    expect(start().hidden).toBe(true);
+    expect(revoke().hidden).toBe(true);
+    expect(find("#agent-models").hidden).toBe(true);
+  });
+
+  it("marks a first-use approval so a changed account cannot silently replace the configured provider", async () => {
+    const { deps } = await panel();
+    const current = { ...available, agents: { ...available.agents, codex: sharedCodex } };
+    setup.mockResolvedValueOnce({ phase: "failed", message: "Account changed. Reconnect in AI Models." });
+    const approval = connectAgent(deps, current, "codex", "codex-launch", true);
+    expect(find('[role="dialog"]').textContent).not.toContain("Switching accounts");
+    expect(setup).not.toHaveBeenCalled();
+    proceed().click();
+    await expect(approval).rejects.toThrow("Account changed. Reconnect in AI Models.");
+    expect(setup).toHaveBeenCalledExactlyOnceWith({
+      action: "connect",
+      agent: "codex",
+      space: "space",
+      approval: "codex-launch",
+      firstUse: true,
+    });
   });
 
   it("starts with every offered model selected and saves model IDs for chat", async () => {
     settings.mockResolvedValue({
       ...available,
-      agents: { ...available.agents, claude: { state: "connected", modelList } },
+      agents: { ...available.agents, claude: { ...connectedApp, modelList } },
     });
     const { deps } = await panel("claude");
     expect(find("#agent-models").hidden).toBe(false);
+    expect(find("#agent-models-refresh").hidden).toBe(false);
     expect(modelPills().map((pill) => pill.textContent)).toEqual(["Fast", "Balanced"]);
     expect(modelPills().every((pill) => pill.getAttribute("aria-pressed") === "true")).toBe(true);
     setup.mockResolvedValueOnce({ phase: "done", modelList: { ...modelList, enabled: ["model-2"] } });
@@ -131,6 +197,7 @@ describe("Settings → AI Models, local apps", () => {
     await tick();
     expect(setup).toHaveBeenCalledWith({
       action: "select-models",
+      provider,
       agent: "claude",
       space: "space",
       enabled: ["model-2"],
@@ -140,7 +207,13 @@ describe("Settings → AI Models, local apps", () => {
     setup.mockResolvedValueOnce({ phase: "done", modelList: { ...modelList, enabled: [] } });
     modelPills()[1].click();
     await tick();
-    expect(setup).toHaveBeenLastCalledWith({ action: "select-models", agent: "claude", space: "space", enabled: [] });
+    expect(setup).toHaveBeenLastCalledWith({
+      action: "select-models",
+      provider,
+      agent: "claude",
+      space: "space",
+      enabled: [],
+    });
     expect(modelPills().map((pill) => pill.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
     expect(deps.refreshAgents).toHaveBeenCalledTimes(2);
   });
@@ -148,7 +221,7 @@ describe("Settings → AI Models, local apps", () => {
   it("discovers missing models once on open and refreshes without dropping the saved selection on error", async () => {
     settings.mockResolvedValue({
       ...available,
-      agents: { ...available.agents, codex: { state: "connected" } },
+      agents: { ...available.agents, codex: connectedApp },
     });
     const pending = Promise.withResolvers<AgentSetupResult>();
     setup.mockReturnValueOnce(pending.promise);
@@ -182,7 +255,7 @@ describe("Settings → AI Models, local apps", () => {
     const offered = { ...modelList, enabled: ["model-2"] };
     settings.mockResolvedValue({
       ...available,
-      agents: { ...available.agents, codex: { state: "connected", modelList: offered } },
+      agents: { ...available.agents, codex: { ...connectedApp, modelList: offered } },
     });
     const { deps } = await panel("codex");
     const enter = () => search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
@@ -210,6 +283,7 @@ describe("Settings → AI Models, local apps", () => {
     await tick();
     expect(setup).toHaveBeenLastCalledWith({
       action: "select-models",
+      provider,
       agent: "codex",
       space: "space",
       enabled: ["model-1", "model-2"],
@@ -222,7 +296,7 @@ describe("Settings → AI Models, local apps", () => {
   it("ignores a late discovery when the user opens the other app", async () => {
     settings.mockResolvedValue({
       ...available,
-      agents: { ...available.agents, claude: { state: "connected" }, codex: { state: "connected", modelList } },
+      agents: { ...available.agents, claude: connectedApp, codex: { ...connectedApp, modelList } },
     });
     const pending = Promise.withResolvers<AgentSetupResult>();
     setup.mockReturnValueOnce(pending.promise);
@@ -257,6 +331,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(details().hidden).toBe(false);
     expect(details().querySelector("details")?.open).toBe(true);
     expect(details().textContent).toContain("Claude Code can run commands on your computer");
+    expect(remove().hidden).toBe(true);
     expect(start().hidden).toBe(true);
     expect(revoke().hidden).toBe(true);
     expect(row("codex")).toBeNull();
@@ -309,7 +384,7 @@ describe("Settings → AI Models, local apps", () => {
   });
 
   it("keeps keyboard focus in Settings when a refresh loses the last configured app", async () => {
-    const connected: AgentSettings = { ...available, agents: { ...available.agents, claude: { state: "connected" } } };
+    const connected: AgentSettings = { ...available, agents: { ...available.agents, claude: connectedApp } };
     settings
       .mockResolvedValueOnce(connected)
       .mockRejectedValueOnce(new ApiError("Offline", 503))
@@ -360,7 +435,7 @@ describe("Settings → AI Models, local apps", () => {
     find("#providers-add").focus();
     const loading = load();
     const choices = addChoices();
-    result.resolve({ ...available, agents: { ...available.agents, claude: { state: "connected" } } });
+    result.resolve({ ...available, agents: { ...available.agents, claude: connectedApp } });
     await loading;
     expect(await choices).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     expect(document.activeElement).toBe(find("#providers-add"));
@@ -404,12 +479,17 @@ describe("Settings → AI Models, local apps", () => {
       expect(warning).toContain("run commands on your computer");
       expect(warning).toContain("read or change files outside this space");
       expect(warning).toContain("Only edits made through Pragma’s tools wait for review");
-      const billing = find(".dialog-body > .dialog-message").textContent;
+      const [scope, billing] = [...document.querySelectorAll(".dialog-body > .dialog-message")].map(
+        (message) => message.textContent,
+      );
+      expect(scope).toContain(`adds ${name} and your model choices to all spaces`);
+      expect(scope).toContain("Only this space gets permission");
+      expect(modal.textContent).not.toContain("Switching accounts");
       expect(billing).toContain(account);
+      if (key === "antigravity") expect(billing).toContain("All spaces on this computer share one Google account");
       expect(billing).toContain(`${provider} may receive prompts and file contents`);
       expect(billing).toContain("cost extra");
       expect(billing).toContain("no spending cap");
-      expect(document.querySelectorAll(".dialog-body > .dialog-message")).toHaveLength(2);
       const fold = modal.querySelector("details");
       expect(fold?.open).toBe(false);
       expect(find('[role="dialog"] summary').textContent).toBe("Technical details");
@@ -420,7 +500,7 @@ describe("Settings → AI Models, local apps", () => {
       expect(fold?.textContent).toContain("asks again if the program moves");
       expect(fold?.textContent).toContain(
         key === "antigravity"
-          ? "separate Google sign-in for this space in a local file"
+          ? "one Google sign-in for all spaces in a private local Pragma profile"
           : "doesn’t store your credentials",
       );
       expect(fold?.textContent).toContain("other network requests");
@@ -444,7 +524,7 @@ describe("Settings → AI Models, local apps", () => {
   it("warns before the first connection and checks pending saves before starting", async () => {
     const { deps } = await panel("claude");
     start().click();
-    const sandbox = find(".dialog-body > .dialog-message + .dialog-message").textContent;
+    const sandbox = find('[role="dialog"]').textContent;
     expect(sandbox).toContain("permanently enables the review sandbox");
     expect(sandbox).toContain("stay on disk but leave the thread list");
     expect(setup).not.toHaveBeenCalled();
@@ -460,9 +540,9 @@ describe("Settings → AI Models, local apps", () => {
       ...available,
       sandbox: true,
       agents: {
-        claude: { state: "expired", detail: "Install Claude Code first." },
-        codex: { ...available.agents.codex, state: "expired" },
-        antigravity: { ...available.agents.antigravity, state: "expired" },
+        claude: { state: "expired", configured: provider, detail: "Install Claude Code first." },
+        codex: { ...available.agents.codex, state: "expired", configured: provider },
+        antigravity: { ...available.agents.antigravity, state: "expired", configured: provider },
       },
     });
     const { dialog, addChoices } = await panel("claude");
@@ -482,14 +562,14 @@ describe("Settings → AI Models, local apps", () => {
     expect(start().textContent).toBe("Reconnect");
     expect(find("#agent-billing").textContent).toBe("ChatGPT account · Reconnect to renew access");
     expect(warned(find("#agent-billing"))).toBe("Reconnect to renew access");
-    find('[aria-label="Disconnect Codex"]').focus();
-    find('[aria-label="Disconnect Codex"]').click();
+    find('[aria-label="Disconnect Codex from this space"]').focus();
+    find('[aria-label="Disconnect Codex from this space"]').click();
     dialog.escape();
     await tick();
-    expect(document.activeElement).toBe(find('[aria-label="Disconnect Codex"]'));
+    expect(document.activeElement).toBe(find('[aria-label="Disconnect Codex from this space"]'));
     expect(setup).not.toHaveBeenCalled();
     row("claude").click();
-    find('[aria-label="Disconnect Claude Code"]').click();
+    find('[aria-label="Disconnect Claude Code from this space"]').click();
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", space: "space", agent: "claude" });
@@ -503,7 +583,10 @@ describe("Settings → AI Models, local apps", () => {
     const executable = "C:\\Tools\\<new>\\codex.exe";
     settings.mockResolvedValueOnce({
       ...available,
-      agents: { ...available.agents, codex: { state: "expired", executable, approval: "next-launch" } },
+      agents: {
+        ...available.agents,
+        codex: { state: "expired", configured: provider, executable, approval: "next-launch" },
+      },
     });
     setup.mockRejectedValueOnce(new ApiError("The agent changed. Check again.", 409));
     proceed().click();
@@ -579,7 +662,7 @@ describe("Settings → AI Models, local apps", () => {
     settings.mockResolvedValueOnce({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, antigravity: { ...available.agents.antigravity, state: "connected", modelList } },
+      agents: { ...available.agents, antigravity: { ...available.agents.antigravity, ...connectedApp, modelList } },
     });
     await tick(1200);
     expect(row("antigravity").textContent).toContain("Connected in this space · Google account");
@@ -633,7 +716,7 @@ describe("Settings → AI Models, local apps", () => {
     settings.mockResolvedValueOnce({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, claude: { state: "connected" } },
+      agents: { ...available.agents, claude: connectedApp },
     });
     await tick(1200);
     expect(find('[role="dialog"]')).toBeNull();
@@ -641,7 +724,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(document.activeElement).toBe(back());
     expect(revoke().hidden).toBe(false);
     expect(start().hidden).toBe(true);
-    expect(revoke().textContent).toBe("Disconnect");
+    expect(revoke().textContent).toBe("Disconnect from this space");
     expect(find('[data-agent="claude"]').textContent).toContain("Connected in this space · Claude account");
     expect(addChoices()).toMatchObject([{ label: "Codex" }, { label: "Antigravity" }]);
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
@@ -698,7 +781,7 @@ describe("Settings → AI Models, local apps", () => {
       sandbox: true,
       agents: {
         ...available.agents,
-        claude: { ...available.agents.claude, state: "expired" },
+        claude: { ...available.agents.claude, state: "expired", configured: provider },
         codex: { state: "busy" },
       },
     });
@@ -724,27 +807,71 @@ describe("Settings → AI Models, local apps", () => {
     expect(start().textContent).toBe("Reconnect");
   });
 
-  it("moves a disconnected app back to Add provider", async () => {
+  it("keeps a disconnected app and its models in the provider list", async () => {
     settings
       .mockResolvedValueOnce({
         ...available,
         sandbox: true,
-        agents: { ...available.agents, codex: { state: "connected", modelList } },
+        agents: { ...available.agents, codex: { ...connectedApp, modelList } },
       })
-      .mockResolvedValue({ ...available, sandbox: true });
+      .mockResolvedValue({ ...available, sandbox: true, agents: { ...available.agents, codex: sharedCodex } });
     const { addChoices } = await panel("codex");
     expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Antigravity" }]);
     revoke().focus();
     revoke().click();
+    expect(find('[role="dialog"]').textContent).toContain("Other spaces keep their access");
     proceed().click();
     await tick();
-    expect(row("codex")).toBeNull();
-    expect(find("#agent-models").hidden).toBe(true);
+    expect(setup).toHaveBeenCalledExactlyOnceWith({ action: "disconnect", space: "space", agent: "codex" });
+    expect(row("codex").textContent).toContain("Needs permission in this space");
+    expect(find("#agent-models").hidden).toBe(false);
+    expect(find("#agent-models-refresh").hidden).toBe(true);
     expect(installationRow().hidden).toBe(false);
     expect(details().hidden).toBe(true);
+    expect(revoke().hidden).toBe(true);
+    expect(remove().hidden).toBe(false);
+    expect(document.activeElement).toBe(check());
+    expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Antigravity" }]);
+    expect(find("#agents-status").textContent).toContain("Codex disconnected");
+  });
+
+  it("removes a provider from all spaces only after confirmation, even without local approval", async () => {
+    settings.mockResolvedValue({ ...available, agents: { ...available.agents, codex: sharedCodex } });
+    const { dialog, addChoices } = await panel("codex");
+    remove().focus();
+    remove().click();
+    expect(find('[role="dialog"]').textContent).toContain("Remove Codex from all spaces?");
+    expect(find('[role="dialog"]').textContent).toContain("review pending edits");
+    expect(find('[role="dialog"]').textContent).toContain("Your personal sign-in stays in place");
+    expect(find('[role="dialog"] [role="switch"]')).toBeNull();
+    dialog.escape();
+    await tick();
+    expect(document.activeElement).toBe(remove());
+    expect(setup).not.toHaveBeenCalled();
+    remove().click();
+    settings.mockResolvedValueOnce(available);
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledExactlyOnceWith({ action: "remove", provider, space: "space", agent: "codex" });
+    expect(row("codex")).toBeNull();
+    expect(find("#agent-models").hidden).toBe(true);
+    expect(remove().hidden).toBe(true);
     expect(document.activeElement).toBe(check());
     expect(addChoices()).toMatchObject([{ label: "Claude Code" }, { label: "Codex" }, { label: "Antigravity" }]);
-    expect(find("#agents-status").textContent).toContain("Codex disconnected");
+  });
+
+  it("keeps a removal confirmation bound to the provider that opened it", async () => {
+    const current: AgentSettings = { ...available, agents: { ...available.agents, codex: sharedCodex } };
+    settings.mockResolvedValue(current);
+    await panel("codex");
+    remove().click();
+    current.agents.codex = { ...sharedCodex, configured: "7bad3304-985d-43be-9f32-736421cb1a25" };
+    setup.mockResolvedValueOnce({ phase: "failed", message: "Provider changed. Try again." });
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledExactlyOnceWith({ action: "remove", provider, space: "space", agent: "codex" });
+    expect(find("#agents-status").textContent).toBe("Provider changed. Try again.");
+    expect(remove().hidden).toBe(false);
   });
 
   it("offers another check when the status is lost after disconnecting", async () => {
@@ -752,7 +879,7 @@ describe("Settings → AI Models, local apps", () => {
       .mockResolvedValueOnce({
         ...available,
         sandbox: true,
-        agents: { ...available.agents, codex: { state: "connected", modelList } },
+        agents: { ...available.agents, codex: { ...connectedApp, modelList } },
       })
       .mockRejectedValueOnce(new Error("offline"));
     await panel("codex");
@@ -770,7 +897,7 @@ describe("Settings → AI Models, local apps", () => {
     await panel("claude");
     settings.mockResolvedValueOnce({
       ...available,
-      agents: { ...available.agents, claude: { state: "connected", modelList } },
+      agents: { ...available.agents, claude: { ...connectedApp, modelList } },
     });
     check().focus();
     check().click();
@@ -779,33 +906,35 @@ describe("Settings → AI Models, local apps", () => {
     expect(document.activeElement).toBe(back());
   });
 
-  it.each([false, true])("disconnects Antigravity with sign-out set to %s only on confirmation", async (signOut) => {
+  it.each([false, true])("removes Antigravity with sign-out set to %s only on confirmation", async (signOut) => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, antigravity: { state: "connected", modelList } },
+      agents: { ...available.agents, antigravity: { ...connectedApp, modelList } },
     });
     const { dialog } = await panel("antigravity");
     const toggle = () => find('[role="dialog"] [role="switch"]');
-    revoke().focus();
-    revoke().click();
-    expect(toggle().ariaLabel).toBe("Also sign out of Antigravity in this space");
+    remove().focus();
+    remove().click();
+    expect(toggle().ariaLabel).toBe("Also sign out of Antigravity");
     expect(toggle().ariaChecked).toBe("false");
+    expect(find('[role="dialog"]').textContent).toContain("Your personal sign-in stays in place unless you sign out");
     expect(find('[role="dialog"]').textContent).toContain("different Google account");
     toggle().click();
     expect(toggle().ariaChecked).toBe("true");
     dialog.escape();
     await tick();
-    expect(document.activeElement).toBe(revoke());
+    expect(document.activeElement).toBe(remove());
     expect(setup).not.toHaveBeenCalled();
-    revoke().click();
+    remove().click();
     expect(toggle().ariaChecked).toBe("false");
     if (signOut) toggle().click();
     settings.mockResolvedValue({ ...available, sandbox: true });
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledExactlyOnceWith({
-      action: signOut ? "sign-out" : "disconnect",
+      action: signOut ? "sign-out" : "remove",
+      provider,
       agent: "antigravity",
       space: "space",
     });
@@ -813,25 +942,54 @@ describe("Settings → AI Models, local apps", () => {
     expect(row("antigravity")).toBeNull();
   });
 
-  it("only revokes approval for an expired Antigravity connection", async () => {
+  it.each(["connected", "expired"] as const)("only revokes this space’s %s Antigravity approval", async (state) => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, antigravity: { state: "expired" } },
+      agents: { ...available.agents, antigravity: { state, configured: provider, modelList } },
     });
     await panel("antigravity");
     revoke().click();
     expect(find('[role="dialog"] [role="switch"]')).toBeNull();
+    expect(find('[role="dialog"]').textContent).toContain("Other spaces keep their access.");
+    settings.mockResolvedValue({
+      ...available,
+      sandbox: true,
+      agents: { ...available.agents, antigravity: { ...available.agents.antigravity, configured: provider } },
+    });
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledExactlyOnceWith({ action: "disconnect", agent: "antigravity", space: "space" });
+    expect(row("antigravity").textContent).toContain("Needs permission in this space");
   });
+
+  it.each(["available", "expired", "missing"] as const)(
+    "keeps the shared login when removing Antigravity in state %s",
+    async (state) => {
+      settings.mockResolvedValueOnce({
+        ...available,
+        agents: { ...available.agents, antigravity: { state, configured: provider } },
+      });
+      await panel("antigravity");
+      remove().click();
+      expect(find('[role="dialog"] [role="switch"]')).toBeNull();
+      expect(find('[role="dialog"]').textContent).toContain("a space where Antigravity is connected");
+      proceed().click();
+      await tick();
+      expect(setup).toHaveBeenCalledExactlyOnceWith({
+        action: "remove",
+        provider,
+        agent: "antigravity",
+        space: "space",
+      });
+    },
+  );
 
   it("confirms disconnect and preserves the server’s explanation of a refused change", async () => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { ...available.agents, codex: { state: "connected", modelList } },
+      agents: { ...available.agents, codex: { ...connectedApp, modelList } },
     });
     await panel("codex");
     revoke().click();
@@ -846,6 +1004,6 @@ describe("Settings → AI Models, local apps", () => {
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", agent: "codex", space: "space" });
     expect(find("#agents-status").textContent).toBe("Wait for the active turn.");
-    expect(revoke().textContent).toBe("Disconnect");
+    expect(revoke().textContent).toBe("Disconnect from this space");
   });
 });

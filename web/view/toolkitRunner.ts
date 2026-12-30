@@ -21,6 +21,7 @@ export interface ToolkitRunnerDeps extends PermissionsDeps {
   // The Flow's graph, read fresh at each click.
   loadFile(path: string): Promise<FileResponse>;
   modelLists: ToolkitActionDeps["modelLists"];
+  ensureAgent?: ToolkitActionDeps["ensureAgent"];
   modelConsole: ToolkitActionDeps["modelConsole"];
   notices: ToolkitActionDeps["notices"];
   fileWork: Pick<FileWork, "start">;

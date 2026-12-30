@@ -21,7 +21,7 @@ import {
   validateProviderInput,
   withConfigMutationLock,
 } from "../../config/loadConfig.ts";
-import { agentModelOf, hasAgentModel, isAgentModelRef } from "../../protocol/agentSetup.ts";
+import { agentModelOf, hasAgentModel, isAgentModelRef, isFlowAgent } from "../../protocol/agentSetup.ts";
 import {
   type DefaultEffortRequestBody,
   type DefaultModelRequestBody,
@@ -52,8 +52,7 @@ import { chatGptSignIns, chatGptSignInTarget } from "../chatgptSignIn.ts";
 import { listImageModels, listVideoModels, resolveImageModel, resolveVideoModel } from "../mediaModels.ts";
 import { acpHost, checkAgentRequest, type RouteContext } from "./shared.ts";
 
-// The preference is global. Saving a local agent only verifies the space
-// where it was chosen. Every use still needs its own connection and grants.
+// Saving a preference cannot grant permission to launch the provider.
 function mountDefaultRoute(
   app: Hono,
   route: string,
@@ -74,14 +73,15 @@ function mountDefaultRoute(
       if (rejected) return rejected;
       const choice = agentModelOf(ref);
       if (!choice || !body.space || Object.keys(body).some((key) => key !== "model" && key !== "space"))
-        return c.json({ message: "Choose a connected provider and model in this space." }, 400);
+        return c.json({ message: "Choose a configured provider and model." }, 400);
       const { spaceRoot, editorSandbox } = routes;
       if (findSpaceId(config, spaceRoot) !== body.space)
         return c.json({ message: "The space changed. Reopen Settings." }, 409);
       const host = acpHost(routes, choice.agent);
-      if (editorSandbox?.spaceId !== body.space || !host?.available(spaceRoot, editorSandbox))
-        return c.json({ message: "This provider is unavailable in this space." }, 403);
-      if (!hasAgentModel(host.modelList?.(), choice.agentModel))
+      const connected = editorSandbox?.spaceId === body.space && host?.available(spaceRoot, editorSandbox);
+      const configured = isFlowAgent(choice.agent) ? routes.configuredModels?.(choice.agent) : undefined;
+      if (!connected && !configured) return c.json({ message: "This provider is unavailable in this space." }, 403);
+      if (!hasAgentModel(connected ? host?.modelList?.() : configured, choice.agentModel))
         return c.json({ message: "Choose an enabled model or refresh the provider’s models." }, 409);
     } else {
       try {

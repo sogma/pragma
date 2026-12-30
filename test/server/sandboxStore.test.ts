@@ -51,6 +51,56 @@ const begin = (store: Store) => store.locked(async () => store.replaceLog({ ok: 
 const records = (store: Store) => store.locked(async () => store.readLog().records);
 
 describe("sandbox storage", () => {
+  it("keeps Codex approvals and working folders separate from the shared provider and its lock", () => {
+    isolateConfig();
+    const spaces = [tempDir(), tempDir()];
+    const first = agentFiles("one", "codex", spaces, true);
+    const second = agentFiles("two", "codex", spaces, true);
+    expect(second.provider).toBe(first.provider);
+    expect(second.providerLock).toBe(first.providerLock);
+    expect(second.trust).not.toBe(first.trust);
+    expect(second.lock).not.toBe(first.lock);
+    expect(second.cwd).not.toBe(first.cwd);
+    expect(agentFiles("two", "claude", spaces).provider).not.toBe(first.provider);
+    writeFileSync(first.provider, "{}");
+    linkSync(first.provider, path.join(spaces[0], "record"));
+    expect(() => agentFiles("two", "codex", spaces)).toThrow("Unsafe sandbox file");
+  });
+
+  it("shares a fresh Antigravity login across spaces without adopting per-space credentials or approvals", () => {
+    const config = realpathSync.native(isolateConfig());
+    const spaces = [tempDir(), tempDir()];
+    const host = globalSpaceStorageDir("one");
+    const previous = path.join(host, "antigravity-work");
+    mkdirSync(previous, { recursive: true });
+    writeFileSync(path.join(previous, "login"), "private");
+    writeFileSync(path.join(host, "antigravity-trust.json"), '{"account":"one"}');
+    const first = agentFiles("one", "antigravity", spaces, true);
+    expect(first.cwd).toBe(path.join(config, "antigravity-work"));
+    expect(readdirSync(first.cwd)).toEqual([]);
+    expect(first.trust).toBe(path.join(realpathSync.native(host), "antigravity-approval.json"));
+    expect(existsSync(first.trust)).toBe(false);
+    const second = agentFiles("two", "antigravity", spaces);
+    expect(second.cwd).toBe(first.cwd);
+    expect(second.trust).not.toBe(first.trust);
+    expect(second.lock).not.toBe(first.lock);
+    expect(existsSync(globalSpaceStorageDir("two"))).toBe(false);
+    expect(readFileSync(path.join(previous, "login"), "utf8")).toBe("private");
+  });
+
+  it("checks the shared profile against reserved roots and rejects redirection even before space setup", () => {
+    isolateConfig();
+    const space = tempDir();
+    const { cwd } = agentFiles("one", "antigravity", [space]);
+    const inspect = (roots: string[], prepare = false) => agentFiles("one", "antigravity", roots, prepare);
+    expect(() => inspect([space, path.join(cwd, "offline")], true)).toThrow("outside");
+    expect(existsSync(cwd)).toBe(false);
+    symlinkSync(space, cwd, "junction");
+    expect(() => inspect([space])).toThrow("Unsafe sandbox folder");
+    expect(() => inspect([space], true)).toThrow("Unsafe sandbox folder");
+    expect(readdirSync(space)).toEqual([]);
+  });
+
   it("keeps the space registered while its Antigravity setup holds the lock", async () => {
     isolateConfig();
     const id = "spc_1234abcd";

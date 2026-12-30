@@ -76,7 +76,7 @@ function agentDetails(agent: SetupAgent, { executable, state }: AgentStatus, { p
     add(
       "Sign-in",
       agent === "antigravity"
-        ? "Antigravity CLI keeps a separate Google sign-in for this space in a local file, independent of the account in your terminal."
+        ? "Antigravity CLI stores one Google sign-in for all spaces in a private local Pragma profile, separate from your terminal login."
         : "The command-line app manages your sign-in. Pragma doesn’t store your credentials.",
     );
     if (agent === "claude")
@@ -100,27 +100,60 @@ function dataNotice(agent: SetupAgent) {
 
 const COST_NOTICE = "Usage may cost extra, with no spending cap in Pragma.";
 
+const accessLabels = {
+  available: "Needs permission in this space",
+  connected: "Connected in this space",
+  missing: "Not connected",
+  managed: "Managed at startup",
+  busy: "Setup in progress",
+  expired: "Reconnect to renew access",
+};
+
 function billingFor(agent: SetupAgent, { state, connection }: AgentStatus) {
   if (state === "managed" && !connection) return;
   return connection === "api" ? CHAT_AGENTS["claude-code"].billing : agents[agent].billing;
 }
 
-function placement({ state, connection }: AgentStatus) {
+function placement({ state, connection, configured }: AgentStatus) {
   // Startup flags manage all apps, including those they leave disabled.
   if (state === "managed") return connection ? "listed" : undefined;
-  return state === "connected" || state === "expired" ? "listed" : "add";
+  return configured ? "listed" : "add";
 }
 
 // The challenge belongs to one dialog. Keep it out of URLs in the DOM,
 // persistent settings and the status read by other windows.
-async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: SetupAgent, approval: string) {
+export async function connectAgent(
+  deps: Pick<AgentsPanelDeps, "dialog" | "flushPendingSave">,
+  settings: AgentSettings,
+  agent: SetupAgent,
+  approval: string,
+  firstUse = false,
+) {
   const { space, sandbox } = settings;
   const { name, billing } = agents[agent];
+  const { configured } = settings.agents[agent];
+  const account =
+    agent === "antigravity" ? "All spaces on this computer share one Google account." : `You’ll use your ${billing}.`;
   const body = el("div", "dialog-body");
   body.append(
     el("div", "inline-warning", `${computerAccess(name)} Only edits made through Pragma’s tools wait for review.`),
-    el("p", "dialog-message", `You’ll use your ${billing}. ${dataNotice(agent)} ${COST_NOTICE}`),
+    el(
+      "p",
+      "dialog-message",
+      configured
+        ? `Allow Pragma to run ${name} in this space. Your model choices apply to all spaces.`
+        : `This adds ${name} and your model choices to all spaces on this computer. Only this space gets permission to run ${name}.`,
+    ),
+    el("p", "dialog-message", `${account} ${dataNotice(agent)} ${COST_NOTICE}`),
   );
+  if (configured && !firstUse)
+    body.append(
+      el(
+        "p",
+        "dialog-message",
+        `Switching accounts resets your model choices for ${name}. Other spaces will need your permission again.`,
+      ),
+    );
   if (!sandbox)
     body.append(
       el(
@@ -136,7 +169,7 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
   const actions = dialogActions(cancel, proceed);
   body.append(agentDetails(agent, settings.agents[agent]), actions);
   const handle = deps.dialog().open({
-    title: `Connect ${name}?`,
+    title: configured ? `Connect ${name} in this space?` : `Connect ${name}?`,
     content: body,
     className: "dialog-wide",
     initialFocus: cancel,
@@ -165,7 +198,7 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
             if (error instanceof ApiError && error.status < 500) throw error;
             if (++missed > 2) throw new Error("Couldn’t check the sign-in. Try again.");
           })
-        : await postAgentSetup({ action: "connect", space, agent, approval });
+        : await postAgentSetup({ action: "connect", space, agent, approval, ...(firstUse && { firstUse: true }) });
       if (!result) {
         if (!closed) timer = window.setTimeout(() => void update(), 1200);
         return;
@@ -240,6 +273,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   const details = must<HTMLElement>("#agent-details", page);
   const start = must<HTMLButtonElement>("#agents-connect", page);
   const revoke = must<HTMLButtonElement>("#agents-disconnect", page);
+  const remove = must<HTMLButtonElement>("#agents-remove", page);
   const check = must<HTMLButtonElement>("#agents-refresh", page);
   const models = must<HTMLElement>("#agent-models", page);
   const refreshModels = must<HTMLButtonElement>("#agent-models-refresh", models);
@@ -272,11 +306,15 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
 
   async function updateModels(enabled?: string[]) {
     const agent = selected;
-    if (!current || !agent || models.hidden || modelRequest) return;
+    if (!current || !agent || models.hidden || modelRequest || (!enabled && refreshModels.hidden)) return;
+    const provider = current.agents[agent].configured;
+    if (!provider) return;
     message.clear();
     const { space } = current;
     const request = postAgentSetup(
-      enabled ? { action: "select-models", agent, space, enabled } : { action: "discover-models", agent, space },
+      enabled
+        ? { action: "select-models", agent, space, provider, enabled }
+        : { action: "discover-models", agent, space },
     );
     modelRequest = request;
     pills.setAttribute("aria-busy", "true");
@@ -326,11 +364,27 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
 
   async function disconnect(settings: AgentSettings, agent: SetupAgent) {
     const { name } = agents[agent];
-    const permission = `Revoke Pragma’s permission to run ${name} in this space.`;
-    const message: (string | Node)[] = [];
+    const ok = await deps.dialog().confirm({
+      title: `Disconnect ${name} from this space?`,
+      message: `Revoke Pragma’s permission to run ${name} in this space. Other spaces keep their access. Your personal sign-in stays in place and you can still review pending edits.`,
+      confirmLabel: "Disconnect",
+      danger: true,
+    });
+    if (!ok) return;
+    checkResult(await postAgentSetup({ action: "disconnect", space: settings.space, agent }));
+    return `${name} disconnected from this space.`;
+  }
+
+  async function removeProvider(settings: AgentSettings, agent: SetupAgent) {
+    const provider = settings.agents[agent].configured;
+    if (!provider) return;
+    const { name } = agents[agent];
+    const message: (string | Node)[] = [
+      `Pragma will disconnect ${name} in every space on this computer and clear its model choices. Add it again to use it in threads or Flows. You can still review pending edits.`,
+    ];
     let signOut = false;
     if (agent === "antigravity" && settings.agents.antigravity.state === "connected") {
-      const label = "Also sign out of Antigravity in this space";
+      const label = "Also sign out of Antigravity";
       const row = el("label", "dialog-field toggle");
       row.append(
         el("span", "dialog-field-label", label),
@@ -339,23 +393,27 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
         }),
       );
       message.push(
-        `${permission} You can still review pending edits. Sign out to choose a different Google account next time.`,
+        "Your personal sign-in stays in place unless you sign out. Sign out to choose a different Google account next time.",
         row,
       );
-    } else message.push(`${permission} Your personal sign-in stays in place and you can still review pending edits.`);
+    } else {
+      message.push("Your personal sign-in stays in place.");
+      if (agent === "antigravity")
+        message.push("To sign out as well, open this dialog in a space where Antigravity is connected.");
+    }
     const ok = await deps.dialog().confirm({
-      title: `Disconnect ${name}?`,
+      title: `Remove ${name} from all spaces?`,
       message,
-      confirmLabel: "Disconnect",
+      confirmLabel: "Remove from all spaces",
       danger: true,
     });
     if (!ok) return;
     if (agent === "antigravity" && signOut) {
-      checkResult(await postAgentSetup({ action: "sign-out", space: settings.space, agent }));
-      return "Antigravity disconnected and signed out in this space.";
+      checkResult(await postAgentSetup({ action: "sign-out", space: settings.space, agent, provider }));
+      return "Antigravity removed from all spaces and signed out.";
     }
-    checkResult(await postAgentSetup({ action: "disconnect", space: settings.space, agent }));
-    return `${name} disconnected.`;
+    checkResult(await postAgentSetup({ action: "remove", space: settings.space, agent, provider }));
+    return `${name} removed from all spaces.`;
   }
 
   function open(agent: SetupAgent) {
@@ -382,11 +440,10 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     const { state, approval } = settings.agents[agent];
     const { name, vendor } = agents[agent];
     const billing = billingFor(agent, settings.agents[agent]);
-    const status = state === "managed" ? "Managed at startup" : "Connected in this space";
     const sub = el("span", "providers-row-sub");
-    if (state === "expired")
+    if (state === "expired" || state === "missing")
       sub.append(el("span", "provider-attention", approval ? "Reconnect required" : "Installation required"));
-    else sub.textContent = `${status} · ${billing}`;
+    else sub.textContent = `${accessLabels[state]} · ${billing}`;
     const lead = providerLead(name, vendor, "acp", sub);
     const entry = buildOpenRow(`agent/${agent}`, [lead], () => open(agent));
     entry.dataset.agent = agent;
@@ -411,25 +468,21 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       guide.setAttribute("aria-label", `${name} installation guide`);
       installation.append(" ", guide);
     }
-    const access = {
-      available: "Not connected",
-      connected: "Connected in this space",
-      missing: "Not connected",
-      managed: "Managed at startup",
-      busy: "Setup in progress",
-      expired: "Reconnect to renew access",
-    }[state];
+    const access = accessLabels[state];
     account.hidden = !billing;
     must("#agent-billing", page).replaceChildren(
       ...(billing ? [`${billing} · `, state === "expired" ? el("span", "provider-attention", access) : access] : []),
     );
-    models.hidden = !connected;
+    models.hidden = !status.configured || (!connected && !status.modelList);
+    refreshModels.hidden = !connected;
     renderModels(status.modelList);
     start.hidden = !approval || (state !== "available" && state !== "expired");
     start.textContent = state === "expired" ? "Reconnect" : "Connect";
     start.setAttribute("aria-label", `${start.textContent} ${name}`);
     revoke.hidden = !connected && state !== "expired";
-    revoke.setAttribute("aria-label", `Disconnect ${name}`);
+    revoke.setAttribute("aria-label", `Disconnect ${name} from this space`);
+    remove.hidden = !status.configured || state === "busy";
+    remove.setAttribute("aria-label", `Remove ${name} from all spaces`);
     details.hidden = !hasAccess;
     const fold = agentDetails(agent, status, { permissions: true });
     fold.open = managed;
@@ -443,7 +496,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     const { approval } = settings.agents[agent];
     if (!approval) return;
     void change(async () => {
-      if (await connect(deps, settings, agent, approval))
+      if (await connectAgent(deps, settings, agent, approval))
         return `${agents[agent].name} connected. Choose it from the model menu in a new thread.`;
     });
   });
@@ -451,6 +504,11 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     const settings = current;
     const agent = selected;
     if (settings && agent && !revoke.hidden) void change(() => disconnect(settings, agent));
+  });
+  remove.addEventListener("click", () => {
+    const settings = current;
+    const agent = selected;
+    if (settings && agent && !remove.hidden) void change(() => removeProvider(settings, agent));
   });
 
   function load() {
@@ -481,6 +539,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
         if (
           (focused === start && start.hidden) ||
           (focused === revoke && revoke.hidden) ||
+          (focused === remove && remove.hidden) ||
           (focused === check && installationRow.hidden)
         )
           (installationRow.hidden ? back : check).focus({ preventScroll: true });
@@ -496,8 +555,8 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       if (selected) {
         installation.textContent = "Status unavailable";
         installationRow.hidden = false;
-        if (document.activeElement === start || document.activeElement === revoke) check.focus();
-        models.hidden = account.hidden = details.hidden = start.hidden = revoke.hidden = true;
+        if ([start, revoke, remove].some((button) => button === document.activeElement)) check.focus();
+        models.hidden = account.hidden = details.hidden = start.hidden = revoke.hidden = remove.hidden = true;
         modelRequest = undefined;
         message.show(reason, unavailable ? "warning" : "error");
       }

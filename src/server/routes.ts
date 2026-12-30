@@ -110,6 +110,7 @@ export function createSpaceApiRoutes(
   const context: RouteContext = {
     spaceRoot,
     agentSetup: options.ownMachine && options.agentSetup,
+    configuredModels: options.ownMachine ? options.configuredModels : undefined,
     editorSandbox,
     claudeCode: editorSandbox ? options.claudeCode : undefined,
     codex: editorSandbox ? options.codex : undefined,

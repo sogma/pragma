@@ -65,6 +65,7 @@ export interface FlowRunDeps
   extends Pick<
     FlowViewDeps,
     | "modelLists"
+    | "ensureAgent"
     | "saveNow"
     | "flushSave"
     | "modelConsole"
@@ -588,6 +589,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
       const context = createFlowContext({
         flowPath: flow.file.path,
         defaultTextModel: selection.defaultTextModel,
+        ensureAgent: deps.ensureAgent,
         run: logged,
         applets,
         pickedImages: new Map(deps.pickedImages),

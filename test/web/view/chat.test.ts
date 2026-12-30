@@ -616,6 +616,62 @@ describe("the global text default in chat", () => {
   const codex = agentModelRef("codex", "astra");
   const isChecked = (row: MenuItem) => !!row.checked?.({} as never, undefined);
 
+  it("asks once on first send with the global default and keeps the draft when approval is cancelled or fails", async () => {
+    const pendingAgents = availableAgents("claude-subscription");
+    const approval = Promise.withResolvers<boolean>();
+    const ensureAgent = vi
+      .fn<NonNullable<ChatDeps["ensureAgent"]>>()
+      .mockReturnValueOnce(approval.promise)
+      .mockRejectedValueOnce(new Error("Check the account."))
+      .mockImplementationOnce(async () => {
+        pendingAgents.set([]);
+        return true;
+      });
+    setup("viewing", { ...available(), textDefault: new Emitter(opus), pendingAgents, ensureAgent });
+    type("  Review this  ");
+    expect(ensureAgent).not.toHaveBeenCalled();
+    press({});
+    press({});
+    expect(ensureAgent).toHaveBeenCalledExactlyOnceWith("claude-subscription");
+    expect(sendButton().disabled).toBe(true);
+    expect(postAgentChat).not.toHaveBeenCalled();
+    approval.resolve(false);
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(input().value).toBe("  Review this  ");
+    expect(transcript()).toEqual([]);
+    press({});
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(input().value).toBe("  Review this  ");
+    expect(document.querySelector(".chat-attached-note")?.textContent).toContain("Check the account.");
+    expect(postAgentChat).not.toHaveBeenCalled();
+    press({});
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({ ...claude, message: "Review this" });
+    await sendTurn();
+    expect(postAgentChat).toHaveBeenCalledTimes(2);
+    expect(ensureAgent).toHaveBeenCalledTimes(3);
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("leaves the message unsent if the selected model disappears during approval", async () => {
+    const pendingAgents = availableAgents("codex");
+    const providers = available();
+    setup("viewing", {
+      ...providers,
+      textDefault: new Emitter(codex),
+      pendingAgents,
+      ensureAgent: async () => {
+        pendingAgents.set([]);
+        providers.agentModels.set({ ...providers.agentModels.get(), codex: { models: [] } });
+        return true;
+      },
+    });
+    await say("Use Astra");
+    expect(input().value).toBe("Use Astra");
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
   it("applies a saved choice to an empty composer and to new threads without redirecting a conversation", async () => {
     const textDefault = new Emitter("local/text");
     setup("viewing", { ...available(), textDefault });
@@ -2513,6 +2569,40 @@ describe("what a turn carries", () => {
       expect(input().value).toBe("Describe this");
       expect(chips()).toEqual(["@image_1"]);
       expect(postAgentChat).not.toHaveBeenCalled();
+    });
+
+    it("keeps the explicitly chosen model and waits for sandbox activation before reading a picture", async () => {
+      const onViewChange = vi.fn<NonNullable<ChatDeps["onViewChange"]>>();
+      const pendingAgents = availableAgents("codex");
+      const approval = Promise.withResolvers<boolean>();
+      const ensureAgent = vi.fn(() => approval.promise);
+      const deps = setup("suggesting", {
+        chatAgents: availableAgents("codex"),
+        agentModels: new Emitter({ codex: { models: [{ id: "fast", name: "Fast" }] } }),
+        onViewChange,
+        pendingAgents,
+        ensureAgent,
+      });
+      pickModel(deps, "Fast");
+      dropOnComposer({ path: "renders/dawn.png" });
+      vi.mocked(fetchAgentPicture).mockResolvedValueOnce(new Blob(["dawn"], { type: "image/png" }));
+      type("Describe this");
+      sendButton().click();
+      expect(ensureAgent).toHaveBeenCalledExactlyOnceWith("codex");
+      onViewChange.mock.calls[0][0]();
+      expect(fetchAgentPicture).not.toHaveBeenCalled();
+      expect(input().value).toBe("Describe this");
+      expect(chips()).toEqual(["@image_1"]);
+      pendingAgents.set([]);
+      approval.resolve(true);
+      await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
+      expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({
+        agent: "codex",
+        agentModel: "fast",
+        message: "Describe this",
+        agentImages: [{ name: "dawn.png", data: btoa("dawn") }],
+      });
+      expect(postChat).not.toHaveBeenCalled();
     });
 
     it("doesn't send a picture prepared in a previous workspace view or clear a new draft on completion", async () => {

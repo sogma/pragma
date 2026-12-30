@@ -35,6 +35,29 @@ beforeEach(() => {
 });
 
 describe("global default text model", () => {
+  it("lets a local editor choose a shared model without giving the provider access", async () => {
+    const root = tempSpace();
+    const space = registeredSpaceId(root);
+    const configuredModels = vi.fn((agent: string) =>
+      agent === "codex" ? { models: [{ id: "gpt", name: "Shared" }] } : undefined,
+    );
+    const settings = { ...local, configuredModels };
+    const app = createSpaceApiRoutes(root, undefined, settings);
+    const body = { space, model: agentModelRef("codex", "gpt") };
+    expect((await post(app, body)).status).toBe(204);
+    const listing = await read(app);
+    expect(listing).toMatchObject({ pendingAgents: ["codex"], agentSpace: space, textDefault: body.model });
+    expect(listing.codex).toBeUndefined();
+    expect(listing.flowAgents).toBeUndefined();
+    expect(listing.sandbox).toBeUndefined();
+    expect((await post(app, { space, model: agentModelRef("codex", "unknown") })).status).toBe(409);
+    configuredModels.mockClear();
+    const remote = createSpaceApiRoutes(root, undefined, { ...settings, ownMachine: false });
+    expect((await read(remote)).agentModels).toBeUndefined();
+    expect((await post(remote, body)).status).toBe(403);
+    expect(configuredModels).not.toHaveBeenCalled();
+  });
+
   it("uses a single preference across spaces and clears it without a separate chat setting", async () => {
     const first = tempSpace();
     const second = tempSpace();
