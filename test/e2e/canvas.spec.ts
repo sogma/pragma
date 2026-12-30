@@ -282,6 +282,7 @@ test("pastes a clipboard image above the selected layer and undoes it in one ste
   await context.grantPermissions(["clipboard-write"]);
   await page.goto("/");
   await noteTabs(page);
+  await page.getByRole("button", { name: "New tab" }).first().click();
   await inEditor(page, canvasPath);
   const rows = await canvasPanels(page);
   await rows.last().click();
@@ -5052,7 +5053,7 @@ test("moves the rail to Canvas for a canvas made in the file tree, and leaves a 
     await expect(page.locator(".editor-canvas .canvas-stage")).toBeFocused();
   };
 
-  await page.locator("#tree").getByText(folder, { exact: true }).click({ button: "right" });
+  await (await treeRow(page, folder)).click({ button: "right" });
   await page.locator(".context-menu .has-submenu", { hasText: "New" }).hover();
   await page.locator(".context-menu [role^=menuitem]", { hasText: /^Canvas$/ }).click();
   await create("From the tree");
