@@ -52,6 +52,10 @@
   overflow: hidden;
 }
 
+.number-box.filled.centered {
+  --fill-origin: 50%;
+}
+
 .number-box.filled::before {
   --point: calc(var(--amount) * 100%);
   --fill-start: min(var(--fill-origin, 0%), var(--point));

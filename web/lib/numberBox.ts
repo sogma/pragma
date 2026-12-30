@@ -62,10 +62,11 @@ export interface NumberBox {
 }
 
 /** Use the native track's position so the marker also follows a nonlinear scale. */
-export function showFieldFill(element: HTMLElement, range: HTMLInputElement): void {
+export function showFieldFill(element: HTMLElement, range: HTMLInputElement, neutral = 0): void {
   const min = Number(range.min);
   const max = Number(range.max);
   const amount = max === min ? 0 : (range.valueAsNumber - min) / (max - min);
+  element.classList.toggle("centered", min < max && (min + max) / 2 === neutral);
   element.style.setProperty("--amount", String(amount));
 }
 

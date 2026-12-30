@@ -18,6 +18,25 @@ function setup(options: Partial<SliderRowOptions> = {}) {
 }
 
 describe("a slider row", () => {
+  it("centers a neutral midpoint while a preset at the midpoint keeps a left fill", () => {
+    const { row, slider } = setup({ filled: true, min: 0, max: 200, neutral: 100, reset: 100 });
+    const state = () => [row.element.classList.contains("centered"), row.element.style.getPropertyValue("--amount")];
+    row.show(100);
+    expect(state()).toEqual([true, "0.5"]);
+    slider.value = "50";
+    slider.dispatchEvent(new Event("input"));
+    expect(state()).toEqual([true, "0.25"]);
+    slider.value = "150";
+    slider.dispatchEvent(new Event("input"));
+    expect(state()).toEqual([true, "0.75"]);
+    slider.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(state()).toEqual([true, "0.5"]);
+
+    const absolute = setup({ filled: true, min: 0, max: 100, reset: 50 });
+    absolute.row.show(50);
+    expect(absolute.row.element.classList.contains("centered")).toBe(false);
+  });
+
   it("keeps a filled slider's name and double-click reset on an icon", () => {
     const { row, typed, slider, change } = setup({ filled: true, glyph: "var(--icon-vignette)" });
     row.show(-20);

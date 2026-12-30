@@ -26,6 +26,8 @@ export interface SliderRowOptions {
   logarithmic?: boolean;
   /** Put the track behind the label and value in a single field. */
   filled?: boolean;
+  /** Fill outward if this value sits at the middle of the track. Defaults to zero. */
+  neutral?: number;
   /** Use a glyph for a filled field's drag handle, keeping the label as its tooltip. */
   glyph?: string;
   /** Colors along the track. */
@@ -63,6 +65,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   const clamp = (value: number) => Math.min(max, Math.max(min, round(value)));
   const growth = Math.log(max / min);
   const placeOf = (value: number) => (logarithmic ? (LOG_STEPS * Math.log(value / min)) / growth : value);
+  const neutral = options.neutral === undefined ? undefined : placeOf(options.neutral);
   const valueAt = (place: number) => (logarithmic ? clamp(min * Math.exp((growth * place) / LOG_STEPS)) : place);
   let value = typeof options.reset === "number" ? options.reset : min;
   // Text typed since the value was last shown, until it is applied.
@@ -105,7 +108,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   function display(next: number): void {
     if (!typed) input.value = valueText(next);
     slider.setAttribute("aria-valuetext", valueText(next));
-    if (filled) showFieldFill(element, slider);
+    if (filled) showFieldFill(element, slider, neutral);
   }
 
   function show(next: number): void {

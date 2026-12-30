@@ -55,6 +55,18 @@ describe("where a light stands on its ball", () => {
 });
 
 describe("the fields", () => {
+  it("centers the angles and light multipliers, leaving the lens and shadow amounts absolute", () => {
+    setup();
+    const centered = [...document.querySelectorAll(".number-box.centered input[type=range]")];
+    expect(centered.map((input) => input.getAttribute("aria-label"))).toEqual([
+      "Turn",
+      "Tilt",
+      "Roll",
+      "Key light",
+      "Fill light",
+    ]);
+  });
+
   it("shows one rotation on the track and keeps turning past its end on a label drag", () => {
     const { preview, change } = setup({ ...VALUES, view: { ...VALUES.view, turn: 180 } });
     const track = document.querySelector('input[type=range][aria-label="Turn"]') as HTMLInputElement;

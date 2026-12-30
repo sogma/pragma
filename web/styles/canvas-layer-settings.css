@@ -307,7 +307,6 @@
 }
 
 .canvas-rotation .number-box {
-  --fill-origin: 50%;
   flex: 1;
   gap: 2px;
 }

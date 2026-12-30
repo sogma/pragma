@@ -229,6 +229,16 @@ describe("createNumberBox", () => {
     expect(actions.change).not.toHaveBeenCalled();
   });
 
+  it("centers the fill around zero only when it is the midpoint of the visible range", () => {
+    const range = { min: -180, max: 180 };
+    const { field } = box({ filled: true, range, min: -360, max: 360, value: -90 });
+    expect(field.element.classList.contains("centered")).toBe(true);
+    expect(field.element.style.getPropertyValue("--amount")).toBe("0.25");
+    range.min = -90;
+    field.show(0);
+    expect(field.element.classList.contains("centered")).toBe(false);
+  });
+
   it("keeps a filled track in sync with the label, arrows and typed values", () => {
     const { field, input, mark, actions } = box({ filled: true, min: 0, max: 100, unit: "%" });
     const track = field.element.querySelector<HTMLInputElement>('input[type="range"]');

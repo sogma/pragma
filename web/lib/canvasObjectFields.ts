@@ -321,6 +321,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
         label,
         filled: true,
         ...LIGHT_LIMITS[key],
+        neutral: 100,
         reset: 100,
         preview: (value) => preview(withLight({ [key]: value })),
         change: (value) => keep(withLight({ [key]: value })),

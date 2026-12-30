@@ -151,6 +151,7 @@ export function createAdjustmentFields(
         glyph,
         min,
         max,
+        neutral,
         reset: neutral,
         unit,
         track,

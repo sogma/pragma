@@ -112,9 +112,10 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
 - In `createNumberBox`, set `range` when the track differs from the input's
   `min` and `max`. Canvas Stroke uses a 1–100 px track and accepts typed
   widths up to 250 px. Keep the typed value when the marker reaches the end.
-- Fill starts at the left by default. Rotation sets `--fill-origin: 50%`
-  in `web/styles/canvas-layer-settings.css` so the fill grows from zero
-  toward either end of the −180° to 180° track.
+- Fill grows from the center when the track's midpoint is neutral. Signed
+  tracks like Rotation center on zero automatically. For a different
+  midpoint, pass `neutral` to `createSliderRow`, as Brightness does at 100%.
+  An absolute amount fills from the left even when its reset is halfway.
 
 ## Check for drift
 

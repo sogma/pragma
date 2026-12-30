@@ -95,6 +95,17 @@ function release(el: HTMLElement, label: string): void {
 }
 
 describe("an adjustment card's picture", () => {
+  it("fills only two-way adjustments from the center", () => {
+    const { card } = chain(node("hueSaturation"), node("brightnessContrast"), node("vignette"));
+    const centered = (id: string) =>
+      [...card(id).querySelectorAll(".number-box.centered input[type=range]")].map((input) =>
+        input.getAttribute("aria-label"),
+      );
+    expect(centered("hueSaturation-1")).toEqual(["Hue", "Saturation", "Lightness"]);
+    expect(centered("brightnessContrast-1")).toEqual(["Brightness", "Contrast"]);
+    expect(centered("vignette-1")).toEqual(["Roundness"]);
+  });
+
   it("previews the changes up to the chosen card, including a drag not yet saved", () => {
     const first = node("brightnessContrast");
     const second = node("grayscale", {}, { label: "Proof" });
