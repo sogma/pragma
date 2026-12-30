@@ -10,7 +10,7 @@ import {
   newCanvasHtml,
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import type { contentFill } from "../../../../web/lib/contentFill.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { type PaintedImage, paintedImage } from "../../../../web/lib/paint.ts";
@@ -129,6 +129,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),
+      cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
       penPressure: memorySetting(false),
     },
     showStats: memorySetting(false),

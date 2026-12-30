@@ -1,13 +1,64 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrushRing } from "../../../web/lib/canvasBrush.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../web/lib/brushSettings.ts";
+import { createBrushPanel, createBrushRing } from "../../../web/lib/canvasBrush.ts";
 import { must } from "../../../web/lib/dom.ts";
+import { memorySetting } from "../support/editorLayout.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps Clone Stamp settings separate from Brush and Eraser and hides the color picker", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const brush = memorySetting(BRUSH_DEFAULTS);
+  const eraser = memorySetting(ERASER_DEFAULTS);
+  const cloneStamp = memorySetting(CLONE_STAMP_DEFAULTS);
+  const panel = createBrushPanel({ brush, eraser, cloneStamp, penPressure: memorySetting(true) });
+  const swatch = must<HTMLElement>(".canvas-text-swatch", panel.element);
+  const hardness = must<HTMLInputElement>('input[type=range][aria-label="Hardness"]', panel.element);
+  const pressure = must<HTMLButtonElement>('[role="switch"]', panel.element);
+  panel.show("cloneStamp", true, false);
+  expect(swatch.hidden).toBe(true);
+  expect(hardness.valueAsNumber).toBe(CLONE_STAMP_DEFAULTS.hardness);
+  hardness.value = "47";
+  hardness.dispatchEvent(new Event("input"));
+  expect(cloneStamp.get()).toEqual(CLONE_STAMP_DEFAULTS);
+  hardness.dispatchEvent(new Event("change"));
+  pressure.click();
+  expect(cloneStamp.get()).toEqual({ ...CLONE_STAMP_DEFAULTS, hardness: 47, pressure: false });
+  expect(brush.get()).toEqual(BRUSH_DEFAULTS);
+  expect(eraser.get()).toEqual(ERASER_DEFAULTS);
+  panel.show("brush", true, false);
+  expect(swatch.hidden).toBe(false);
+  expect(hardness.valueAsNumber).toBe(BRUSH_DEFAULTS.hardness);
+  panel.show("cloneStamp", false, false);
+  expect(hardness.valueAsNumber).toBe(47);
+  expect(hardness.disabled).toBe(true);
+  expect(pressure.disabled).toBe(true);
+  panel.dispose();
+});
 
 describe("the brush ring", () => {
   const stage = { left: 200.25, top: 40 } as DOMRect;
   const pointer = { x: 300, y: 140 };
+
+  it("fits the clone crosshair inside even a small ring while choosing a source", () => {
+    const ring = createBrushRing();
+    const sign = must<HTMLElement>(".canvas-brush-sign", ring.element);
+    for (const size of [10, 40]) {
+      ring.place(pointer, stage, size, "center");
+      const line = Number.parseFloat(sign.style.getPropertyValue("--line"));
+      const arm = Number.parseFloat(sign.style.getPropertyValue("--arm"));
+      const inset = (size - line) / 2 - arm;
+      expect(inset).toBeGreaterThan(0);
+      expect(sign.style.transform).toBe(`translate(${inset}px, ${inset}px)`);
+    }
+  });
 
   it("hides a circle too small to see, but not the sign beside it, and all of it with no pointer", () => {
     const ring = createBrushRing();

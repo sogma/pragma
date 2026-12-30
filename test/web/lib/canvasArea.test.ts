@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks());
 function made() {
   const changed = vi.fn();
   const kept = vi.fn();
-  const waits: { tool?: AreaTool | "wand" } = {};
+  const waits: { tool?: AreaTool | "wand" | "cloneStamp" } = {};
   const brush: SelectionBrushSettings = { ...SELECTION_BRUSH_DEFAULTS, size: 10 };
   const same = (x: number, y: number) => ({ x, y });
   const area = createCanvasArea({
@@ -583,6 +583,19 @@ describe("one selection, joined by keys", () => {
     move(60, 50);
     expect(sign()).toBeUndefined();
     expect(area.hint("Alt")).toBeUndefined();
+  });
+
+  it("tracks Alt for Clone Stamp without subtracting from a selection, and releases it on blur", () => {
+    const { area, waits, key, changed } = selected();
+    waits.tool = "cloneStamp";
+    const before = area.current();
+    expect(key("keydown", "Alt", ALT).defaultPrevented).toBe(true);
+    expect(area.altHeld()).toBe(true);
+    expect(area.hint("Alt")).toBeUndefined();
+    window.dispatchEvent(new Event("blur"));
+    expect(area.altHeld()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(area.current()).toBe(before);
   });
 
   it("holds Alt back from the browser's menu wherever it would take away", () => {

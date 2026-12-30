@@ -15,7 +15,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { fetchThreadReviewOriginal } from "../../../../web/core/apiClient.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../../web/editProposal.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
@@ -194,6 +194,7 @@ function setup(content = NOW) {
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),
+      cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
       penPressure: memorySetting(false),
     },
     shortcutFor: () => undefined,

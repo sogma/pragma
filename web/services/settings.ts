@@ -1,5 +1,5 @@
 import { CHAT_MODES, type ChatMode } from "../../src/protocol/api.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS, readBrush } from "../lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS, readBrush } from "../lib/brushSettings.ts";
 import type { ColorScope } from "../lib/colorScopes.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { readPen } from "../lib/penSettings.ts";
@@ -258,6 +258,9 @@ function createToolSetting<T>(key: string, read: (stored: string | null) => T): 
 // Each Canvas tool keeps its own settings across groups.
 export const canvasBrush = createToolSetting("pragma:canvas-brush", (stored) => readBrush(stored, BRUSH_DEFAULTS));
 export const canvasEraser = createToolSetting("pragma:canvas-eraser", (stored) => readBrush(stored, ERASER_DEFAULTS));
+export const canvasCloneStamp = createToolSetting("pragma:canvas-clone-stamp", (stored) =>
+  readBrush(stored, CLONE_STAMP_DEFAULTS),
+);
 export const canvasSelectionBrush = createToolSetting("pragma:canvas-selection-brush", readSelectionBrush);
 export const canvasWand = createToolSetting("pragma:canvas-wand", readWand);
 // The last line and path on a Canvas, as web/lib/lastLook.ts writes and reads

@@ -1,4 +1,4 @@
-// How a Canvas's Brush and Eraser are set, each on its own.
+// The Canvas paint tools each keep their own settings.
 
 export interface EraserSettings {
   /** In canvas pixels. */
@@ -29,6 +29,7 @@ export const BRUSH_DEFAULTS: BrushSettings = {
 };
 
 export const ERASER_DEFAULTS: EraserSettings = { size: 100, hardness: 100, opacity: 100, pressure: true };
+export const CLONE_STAMP_DEFAULTS: EraserSettings = { size: 50, hardness: 30, opacity: 100, pressure: true };
 
 /** What was stored, each value that can't be read taken from `fallback`. */
 export function readBrush<T extends EraserSettings>(stored: string | null, fallback: T): T {

@@ -40,6 +40,8 @@ export interface BrushPoint {
 export interface StrokeOptions {
   erase: boolean;
   color: readonly [number, number, number];
+  /** Source minus destination in image pixels, sampled before the stroke. */
+  clone?: { x: number; y: number };
   /** 0 to 1. The most a stroke changes a pixel, however often it crosses it. */
   opacity: number;
   /** 0 to 1: how much of the radius is solid. */
@@ -259,6 +261,12 @@ export function addedBytes(image: PaintedImage, before?: PaintedImage): number {
   return tiles.size * TILE_PIXELS * 4;
 }
 
+function pixelAt(tiles: PaintedImage["tiles"], x: number, y: number): number {
+  const column = Math.floor(x / TILE);
+  const row = Math.floor(y / TILE);
+  return tiles.get(tileKey(column, row))?.[(y - row * TILE) * TILE + x - column * TILE] ?? 0;
+}
+
 /** The image shrunk to fit `side`, each pixel the mean of a few it covers. */
 export function shrunkPixels(image: PaintedImage, side: number) {
   const { frame, tiles } = image;
@@ -278,9 +286,7 @@ export function shrunkPixels(image: PaintedImage, side: number) {
       for (let step = 0; step < steps * steps; step++) {
         const px = frame.left + Math.floor(((x + ((step % steps) + 0.5) / steps) * across) / width);
         const py = frame.top + Math.floor(((y + (Math.floor(step / steps) + 0.5) / steps) * down) / height);
-        const column = Math.floor(px / TILE);
-        const row = Math.floor(py / TILE);
-        const pixel = tiles.get(tileKey(column, row))?.[(py - row * TILE) * TILE + px - column * TILE] ?? 0;
+        const pixel = pixelAt(tiles, px, py);
         const own = pixel >>> 24;
         red += (pixel & 255) * own;
         green += ((pixel >>> 8) & 255) * own;
@@ -300,7 +306,17 @@ const between = (a: BrushPoint, b: BrushPoint, at: number): BrushPoint => ({
 });
 
 export function beginStroke(before: PaintedImage, options: StrokeOptions): BrushStroke {
-  const { erase, opacity, pitch, bounds } = options;
+  const { erase, opacity, pitch, clone } = options;
+  const sourceX = Math.round(clone?.x ?? 0);
+  const sourceY = Math.round(clone?.y ?? 0);
+  const bounds = clone
+    ? clipBox(options.bounds, {
+        left: before.frame.left - sourceX,
+        top: before.frame.top - sourceY,
+        right: before.frame.right - sourceX,
+        bottom: before.frame.bottom - sourceY,
+      })
+    : options.bounds;
   const [red, green, blue] = options.color;
   const ink = (blue << 16) | (green << 8) | red;
   const hardness = Math.min(1, Math.max(0, options.hardness));
@@ -328,6 +344,16 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
   let middle: BrushPoint | undefined;
   let waiting: BrushPoint | undefined;
 
+  function grow(left: number, top: number): boolean {
+    const frame = stepped(joinBoxes(live.frame, clipBox(tileBox(left, top), bounds)));
+    if (!isPaintableSize(boxWidth(frame), boxHeight(frame))) {
+      cut = true;
+      return false;
+    }
+    live.frame = frame;
+    return true;
+  }
+
   function touch(column: number, row: number): StrokeTile | undefined {
     const key = tileKey(column, row);
     const known = touched.get(key);
@@ -336,14 +362,8 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
     if (erase && !held) return undefined;
     const left = column * TILE;
     const top = row * TILE;
-    if (!erase) {
-      const frame = stepped(joinBoxes(live.frame, clipBox(tileBox(left, top), bounds)));
-      if (!isPaintableSize(boxWidth(frame), boxHeight(frame))) {
-        cut = true;
-        return undefined;
-      }
-      live.frame = frame;
-    }
+    if (clone && !tilesDiffer(before, EMPTY_IMAGE, tileBox(left + sourceX, top + sourceY))) return undefined;
+    if (!erase && !clone && !grow(left, top)) return undefined;
     const tile: StrokeTile = {
       left,
       top,
@@ -428,10 +448,11 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
     }
   }
 
-  function blend({ before: under, now, cover, mask }: StrokeTile): void {
+  function blend({ left, top, before: under, now, cover, mask }: StrokeTile): boolean {
+    let active = !clone;
     for (let i = 0; i < TILE_PIXELS; i++) {
       if (!cover[i]) continue;
-      const share = (cover[i] / 255) * opacity * (mask ? mask[i] / 255 : 1);
+      let share = (cover[i] / 255) * opacity * (mask ? mask[i] / 255 : 1);
       const old = under ? under[i] : 0;
       const oldAlpha = old >>> 24;
       if (erase) {
@@ -439,9 +460,20 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
         now[i] = alpha ? (alpha << 24) | (old & 0xffffff) : 0;
         continue;
       }
+      let color = ink;
+      if (clone) {
+        // Read the original even when a drag crosses its own paint. A clear
+        // sample must leave the destination and the live frame alone.
+        const sample = pixelAt(before.tiles, left + sourceX + (i % TILE), top + sourceY + Math.floor(i / TILE));
+        share *= (sample >>> 24) / 255;
+        if (!share) continue;
+        if (!active && !grow(left, top)) return false;
+        active = true;
+        color = sample & 0xffffff;
+      }
       if (!oldAlpha) {
         const alpha = Math.round(share * 255);
-        now[i] = alpha ? (alpha << 24) | ink : 0;
+        now[i] = alpha ? (alpha << 24) | color : 0;
         continue;
       }
       const kept = (oldAlpha / 255) * (1 - share);
@@ -450,10 +482,11 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
       const keep = kept / total;
       now[i] =
         (Math.round(total * 255) << 24) |
-        (Math.round(blue * add + ((old >>> 16) & 255) * keep) << 16) |
-        (Math.round(green * add + ((old >>> 8) & 255) * keep) << 8) |
-        Math.round(red * add + (old & 255) * keep);
+        (Math.round((color >>> 16) * add + ((old >>> 16) & 255) * keep) << 16) |
+        (Math.round(((color >>> 8) & 255) * add + ((old >>> 8) & 255) * keep) << 8) |
+        Math.round((color & 255) * add + (old & 255) * keep);
     }
+    return active;
   }
 
   function lift(): void {
@@ -467,7 +500,7 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
     for (const tile of touched.values()) {
       if (!tile.stale) continue;
       tile.stale = false;
-      blend(tile);
+      if (!blend(tile)) continue;
       const box = tileBox(tile.left, tile.top);
       changed = changed ? joinBoxes(changed, box) : box;
     }

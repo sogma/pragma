@@ -2828,6 +2828,94 @@ test("paints on a dropped photo itself, as a new file, and brings the photo back
   expect(await readFile(path.join(root, folder, "projects", src))).toEqual(photo);
 });
 
+test("Clone Stamp samples the embedded image beneath another layer and paints only inside the selection", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "pragma:canvas-clone-stamp",
+      JSON.stringify({ size: 6, hardness: 100, opacity: 100, pressure: false }),
+    ),
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await canvasPanels(page);
+  const side = rows.last();
+  await side.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Embed", exact: true }).click();
+  const text = fileText(root, canvasPath);
+  await expect.poll(text).toContain("poster.canvas/side.jpg");
+  await side.click();
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const box = stage.locator(".canvas-box");
+  await stage.focus();
+  await page.keyboard.press("m");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+  await page.mouse.move(...point(2, 22));
+  await page.mouse.down();
+  await page.mouse.move(...point(13, 32), { steps: 5 });
+  await page.mouse.up();
+
+  // Dot makes the source look olive. Only the red underneath it belongs to Side.
+  await page.keyboard.press("s");
+  await expect(page.getByRole("button", { name: "Clone Stamp tool" })).toHaveAttribute("aria-pressed", "true");
+  const source = stage.locator(".canvas-brush-sign.clone-source");
+  const atSource = async (x: number, y: number) => {
+    const mark = await source.boundingBox();
+    if (!mark) throw new Error("no clone source");
+    const [left, top] = point(x, y);
+    expect(Math.abs(mark.x + mark.width / 2 - left)).toBeLessThan(2);
+    expect(Math.abs(mark.y + mark.height / 2 - top)).toBeLessThan(2);
+  };
+  await page.mouse.move(...point(10, 19));
+  await expect(source).toBeHidden();
+  await page.keyboard.down("Alt");
+  await atSource(10, 19);
+  await page.mouse.move(...point(7, 13));
+  await atSource(7, 13);
+  await page.mouse.click(...point(7, 13));
+  await page.keyboard.up("Alt");
+  await page.mouse.move(...point(7, 26));
+  await atSource(7, 13);
+  await page.mouse.down();
+  await page.mouse.move(...point(16, 26), { steps: 5 });
+  await atSource(16, 13);
+  await page.mouse.up();
+  await page.keyboard.down("Alt");
+  await atSource(16, 26);
+  await page.keyboard.up("Alt");
+  await atSource(16, 13);
+  await expect.poll(text).not.toContain("poster.canvas/side.jpg");
+  const stamped = importedSrc(await text(), 1);
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain("poster.canvas/side.jpg");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toContain(stamped);
+
+  await page.keyboard.press("ControlOrMeta+d");
+  await page.mouse.move(0, 0);
+  const points = [
+    [7.5 / 20, 13.5 / 40],
+    [7.5 / 20, 26.5 / 40],
+    [11.5 / 20, 26.5 / 40],
+    [16.5 / 20, 26.5 / 40],
+  ] as const;
+  const wanted = [HALF_GREEN_ON_RED, RED, RED, BLUE];
+  expectNear(await sample(await box.screenshot(), points), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), points), wanted, "the file from disk");
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.reload();
+  await expect(page.locator(".editor-canvas .canvas-box > li")).toHaveCount(2);
+  expectNear(await inEditor(page, canvasPath, points), wanted, "the reopened editor");
+});
+
 test("adds a mask from a layer's menu, hides part of the layer with the Eraser, and the editor, the file from disk, the download and the PNG agree", async ({
   page,
   request,

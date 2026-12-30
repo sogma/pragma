@@ -1,20 +1,23 @@
-// The Brush, Eraser and Selection brush share a stroke preview, the
+// The paint tools and Selection brush share a stroke preview, the
 // numbers it follows and the ring over the stage.
 import type { Setting } from "../services/settings.ts";
 import { BRUSH_LIMITS, type BrushSettings, type EraserSettings, pressureShare } from "./brushSettings.ts";
+import type { Point } from "./canvasArea.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { createNumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { beginStroke, EMPTY_IMAGE, readPixels } from "./paint.ts";
 import { createSwitch } from "./toggleRow.ts";
 
-export type PaintTool = "brush" | "eraser";
+export type PaintTool = "brush" | "eraser" | "cloneStamp";
 
-export const isPaintTool = (tool: string): tool is PaintTool => tool === "brush" || tool === "eraser";
+export const isPaintTool = (tool: string): tool is PaintTool =>
+  tool === "brush" || tool === "eraser" || tool === "cloneStamp";
 
 export interface BrushPanelDeps {
   brush: Setting<BrushSettings>;
   eraser: Setting<EraserSettings>;
+  cloneStamp: Setting<EraserSettings>;
   /** Whether a pen that feels pressure was used here. */
   penPressure: Setting<boolean>;
 }
@@ -160,17 +163,17 @@ export function createBrushControls(
   };
 }
 
-export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps): BrushPanel {
+export function createBrushPanel({ brush, penPressure, ...colorless }: BrushPanelDeps): BrushPanel {
   let tool: PaintTool = "brush";
   let editable = true;
   let masking = false;
   // A number being stepped or dragged, or a color pointed at, not kept yet.
   let trying: Partial<BrushSettings> = {};
-  const settings = (): BrushSettings => ({ ...brush.get(), ...(tool === "eraser" && eraser.get()), ...trying });
+  const settings = (): BrushSettings => ({ ...brush.get(), ...(tool !== "brush" && colorless[tool].get()), ...trying });
   function keep(change: Partial<BrushSettings>): void {
     trying = {};
     if (tool === "brush") brush.set({ ...brush.get(), ...change });
-    else eraser.set({ ...eraser.get(), ...change });
+    else colorless[tool].set({ ...colorless[tool].get(), ...change });
   }
   function attempt(change: Partial<BrushSettings>): void {
     trying = change;
@@ -189,7 +192,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
       const { color, pressure, ...numbers } = settings();
       return {
         ...numbers,
-        color: tool === "eraser" || masking ? undefined : color,
+        color: tool === "brush" && !masking ? color : undefined,
         pressure: pressure && penPressure.get(),
       };
     },
@@ -208,7 +211,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
   function draw(): void {
     const now = settings();
     const felt = penPressure.get();
-    swatch.element.hidden = tool === "eraser" || masking;
+    swatch.element.hidden = tool !== "brush" || masking;
     swatch.show(now.color, editable);
     pressure.disabled = !felt || !editable;
     pressure.setAttribute("aria-checked", String(felt && now.pressure));
@@ -218,7 +221,7 @@ export function createBrushPanel({ brush, eraser, penPressure }: BrushPanelDeps)
     controls.show(editable);
   }
 
-  const offs = [brush, eraser, penPressure].map((setting) => setting.subscribe(draw));
+  const offs = [brush, ...Object.values(colorless), penPressure].map((setting) => setting.subscribe(draw));
   return {
     element: controls.element,
     show(next, canEdit, onMask) {
@@ -242,9 +245,9 @@ const SIGN_ROOM = 20;
 
 export interface BrushRing {
   element: HTMLElement;
-  /** Puts it round the pointer on a stage whose frame is given. Says whether
-   * a brush this wide, in screen pixels, has a ring. */
-  place(pointer: { x: number; y: number } | undefined, stage: DOMRect, across: number): boolean;
+  /** The pointer is in window pixels, the clone source in stage pixels.
+   * Says whether a brush this wide, in screen pixels, has a ring. */
+  place(pointer: Point | undefined, stage: DOMRect, across: number, source?: Point | "center"): boolean;
 }
 
 export function createBrushRing(): BrushRing {
@@ -255,10 +258,11 @@ export function createBrushRing(): BrushRing {
   element.hidden = true;
   return {
     element,
-    place(pointer, stage, across) {
+    place(pointer, stage, across, source) {
       const shown = across >= LEAST_RING;
       element.hidden = !across || !pointer;
       circle.hidden = !shown;
+      sign.classList.toggle("clone-source", !!source);
       if (pointer && across) {
         // Everything here is whole screen pixels. Between two, the circle's
         // line pales on one side and the sign's arms come out uneven.
@@ -268,12 +272,21 @@ export function createBrushRing(): BrushRing {
         const [x, y] = [whole(pointer.x - stage.left) - radius, whole(pointer.y - stage.top) - radius];
         element.style.width = element.style.height = `${radius * 2}px`;
         element.style.transform = `translate(${x}px, ${y}px)`;
-        const [line, arm] = [whole(1.5), whole(3.25)];
+        const line = whole(1.5);
+        const arm = whole(source === "center" ? Math.max(1, Math.min(6, radius - 3)) : source ? 6 : 3.25);
         sign.style.setProperty("--line", `${line}px`);
         sign.style.setProperty("--arm", `${arm}px`);
         const inside = -whole(line / 2 + arm);
-        const [right, down] = across < SIGN_ROOM ? [whole(11), whole(10)] : [inside, inside];
-        sign.style.transform = `translate(${radius + right}px, ${radius + down}px)`;
+        let right = radius + inside;
+        let down = radius + inside;
+        if (source && source !== "center") {
+          right = whole(source.x) - x + inside;
+          down = whole(source.y) - y + inside;
+        } else if (!source && across < SIGN_ROOM) {
+          right = radius + whole(11);
+          down = radius + whole(10);
+        }
+        sign.style.transform = `translate(${right}px, ${down}px)`;
       }
       return shown;
     },

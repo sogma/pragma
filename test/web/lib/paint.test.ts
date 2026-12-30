@@ -107,6 +107,61 @@ describe("a painted image halved for a small view", () => {
   });
 });
 
+describe("a clone stroke", () => {
+  it("samples the version before the press, even across tiles and live draws", () => {
+    const data = Uint32Array.from({ length: TILE * 2 }, (_, x) => 0xff112200 + x);
+    const base = paintedImage(data, data.length, 1);
+    const clone = { x: -1.2, y: 0 };
+    const stroke = beginStroke(base, options({ clone }));
+    stroke.move({ x: TILE - 1.5, y: 0.5, radius: 2 });
+    stroke.draw();
+    expect(at(stroke.live, TILE - 1, 0)).toBe(data[TILE - 2]);
+    stroke.move({ x: TILE + 6.5, y: 0.5, radius: 2 });
+    const next = must(stroke.end());
+    for (let x = TILE - 2; x <= TILE + 6; x++) expect(at(next, x, 0)).toBe(data[x - 1]);
+    expect(readPixels(base, base.frame)).toEqual(data);
+    const again = must(paint(next, [[TILE + 0.5, 0.5, 1]], { clone }));
+    expect(at(again, TILE, 0)).toBe(data[TILE - 2]);
+  });
+
+  it("lays a translucent source over the destination at the brush and selection coverage", () => {
+    const blue = 0xffff0000;
+    const data = new Uint32Array(20 * 20).fill(blue).fill(0x8000ff00, 0, 20 * 10);
+    const base = paintedImage(data, 20, 20);
+    const mask = new Uint8Array(TILE * TILE).fill(255, TILE * 10);
+    mask[TILE * 15 + 10] = 128;
+    mask[TILE * 15 + 11] = 0;
+    const next = must(
+      paint(base, [[10.5, 15.5, 4]], { clone: { x: 0, y: -10 }, opacity: 0.5, hardness: 0.5, mask: () => mask }),
+    );
+    expect(at(next, 9, 15)).toBe(0xffbf4000);
+    expect(at(next, 10, 15)).toBe(0xffdf2000);
+    expect(at(next, 11, 15)).toBe(blue);
+    const edge = (at(next, 7, 15) >>> 8) & 255;
+    expect(edge).toBeGreaterThan(0);
+    expect(edge).toBeLessThan(64);
+  });
+
+  it("ignores clear and out-of-frame samples without growing the preview or committing a stroke", () => {
+    const base = paintedImage(new Uint32Array([RED, 0x00ff0000, 0]), 3, 1);
+    for (const x of [1, 2, 3]) {
+      const stroke = beginStroke(base, options({ clone: { x: x - 20, y: 0 } }));
+      stroke.move({ x: 20.5, y: 0.5, radius: 0.5 });
+      expect(stroke.draw()).toBeUndefined();
+      expect(stroke.live.frame).toEqual(base.frame);
+      expect(stroke.end()).toBeUndefined();
+    }
+    expect(paint(base, [[0.5, 0.5, 0.5]], { clone: { x: 1, y: 0 } })).toBeUndefined();
+  });
+
+  it("rounds the offset in image pixels and grows only where the source paints", () => {
+    const base = must(paint(EMPTY_IMAGE, [[-4.5, -2.5, 0.5]], { opacity: 0.5 }));
+    const next = must(paint(base, [[3, 1.75, 10]], { clone: { x: -5.9, y: -6.1 }, pitch: { x: 2, y: 0.5 } }));
+    expect(at(next, 1, 3)).toBe(0x800000ff);
+    expect(next.frame).toEqual({ left: -5, top: -3, right: 2, bottom: 4 });
+  });
+});
+
 describe("a stroke", () => {
   it("makes a frame that hugs its paint, left and above the first corner too", () => {
     const image = must(paint(EMPTY_IMAGE, [[-20, -10, 5]]));

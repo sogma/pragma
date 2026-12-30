@@ -33,8 +33,8 @@ export interface CanvasAreaDeps {
   zoom(): number;
   // The fixed canvas's size, or undefined for an infinite one.
   bounds(): { width: number; height: number } | undefined;
-  // The selection tool picked, while the next press on the stage is its own.
-  waiting(): AreaTool | "wand" | undefined;
+  // Tools whose next press depends on the held modifiers.
+  waiting(): AreaTool | "wand" | "cloneStamp" | undefined;
   /** The brush stays picked while its Controls have focus. */
   brush(): SelectionBrushSettings | undefined;
   // The area, what is being drawn or what a press would do changed: at each
@@ -80,6 +80,7 @@ export interface CanvasArea {
   busy(): boolean;
   /** The Lasso draws straight sides, or would from the next press. */
   straight(): boolean;
+  altHeld(): boolean;
   /** The mode locked at press, or the one a new brush stroke would use. */
   brushMode(): SelectionBrushSettings["mode"];
   /** What the pointer does next, for the status bar; undefined where that is
@@ -174,7 +175,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     if (drawing) return drawing.mode;
     const tool = deps.waiting();
     if (tool === "selectionBrush") return brushMode();
-    return tool ? modeOf(keys) : "new";
+    return tool && tool !== "cloneStamp" ? modeOf(keys) : "new";
   }
 
   function brushMode(): AreaStroke["mode"] {
@@ -519,6 +520,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     return (
       tool === "freehand" ||
       tool === "selectionBrush" ||
+      tool === "cloneStamp" ||
       (tool !== undefined && (drawing !== undefined || area !== undefined))
     );
   };
@@ -666,6 +668,7 @@ export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
     },
     drawing: () => drawing !== undefined && "points" in drawing,
     busy: () => drawing !== undefined,
+    altHeld: () => keys.alt,
     straight() {
       if (drawing) return drawing.tool === "freehand" && drawing.side !== undefined;
       return deps.waiting() === "freehand" && bends() && modeOf(keys) === "new";

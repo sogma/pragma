@@ -11,12 +11,17 @@
   pointer-events: none;
 }
 
-.canvas-stage:is([data-tool="selectionBrush"], [data-tool="brush"], [data-tool="eraser"]).has-ring {
+.canvas-stage:is(
+  [data-tool="selectionBrush"],
+  [data-tool="brush"],
+  [data-tool="eraser"],
+  [data-tool="cloneStamp"]
+).has-ring {
   cursor: none;
 }
 
-/* The brush's size under the pointer, and the Selection brush's + or −: one
-   line, black over a light part of the picture and white over a dark one.
+/* The ring, selection sign and clone source turn black over a light
+   part of the picture and white over a dark one.
 
    The circle and the sign sit side by side in a plain box. Inside an element
    with a filter, a mask or an opacity, a backdrop filter reads that element
@@ -57,11 +62,12 @@
     var(--bar) var(--arm) 0 / var(--line) 100% no-repeat;
 }
 
-.canvas-stage[data-tool="selectionBrush"] .canvas-brush-sign {
+.canvas-stage[data-tool="selectionBrush"] .canvas-brush-sign,
+.canvas-brush-sign.clone-source {
   display: block;
 }
 
-.canvas-stage.is-subtracting .canvas-brush-sign {
+.canvas-stage[data-tool="selectionBrush"].is-subtracting .canvas-brush-sign {
   mask: var(--bar) 0 var(--arm) / 100% var(--line) no-repeat;
 }
 

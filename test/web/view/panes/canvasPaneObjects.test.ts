@@ -22,7 +22,7 @@ import {
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
 import { DEFAULT_LIGHT, type ObjectLight, snapshotMark } from "../../../../src/protocol/canvasObject.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { LOGO_COLORS } from "../../../../web/lib/logoColors.ts";
 import { UnreadableModel } from "../../../../web/lib/modelFile.ts";
@@ -231,6 +231,7 @@ async function setup(
     brushes: {
       brush: memorySetting(BRUSH_DEFAULTS),
       eraser: memorySetting(ERASER_DEFAULTS),
+      cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
       penPressure: memorySetting(false),
     },
     shortcutFor: () => undefined,

@@ -34,6 +34,7 @@ import { setPresets } from "../../../../web/core/presets.ts";
 import {
   BRUSH_DEFAULTS,
   type BrushSettings,
+  CLONE_STAMP_DEFAULTS,
   ERASER_DEFAULTS,
   type EraserSettings,
 } from "../../../../web/lib/brushSettings.ts";
@@ -42,6 +43,7 @@ import { lineOf, type PathLayer } from "../../../../web/lib/canvasPath.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU } from "../../../../web/lib/linkMenus.ts";
+import { readPixels } from "../../../../web/lib/paint.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
 import { SELECTION_BRUSH_DEFAULTS } from "../../../../web/lib/selectionBrushSettings.ts";
@@ -203,6 +205,7 @@ function setup(
   const brushes = {
     brush: memorySetting<BrushSettings>({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100 }),
     eraser: memorySetting<EraserSettings>({ ...ERASER_DEFAULTS, hardness: 100 }),
+    cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
     penPressure: memorySetting(false),
   };
   const deps = {
@@ -274,6 +277,7 @@ function setup(
         "canvas.marqueeTool": "M",
         "canvas.lassoTool": "L",
         "canvas.selectionBrushTool": "Q",
+        "canvas.cloneStampTool": "S",
         "canvas.penTool": "P",
         "canvas.typeTool": "T",
         "canvas.shapeTool": "U",
@@ -8237,6 +8241,7 @@ describe("the Tools column", () => {
       "Selection brush tool",
       "Brush tool",
       "Eraser tool",
+      "Clone Stamp tool",
       "Pen tool",
       "Type tool",
       "Rectangle tool",
@@ -8247,6 +8252,7 @@ describe("the Tools column", () => {
     expect(button(pane, "move")?.getAttribute("aria-pressed")).toBe("true");
     expect(button(pane, "marquee")?.dataset.tooltip).toBe("Rectangle marquee tool (M)");
     expect(button(pane, "selectionBrush")?.dataset.tooltip).toBe("Selection brush tool (Q)");
+    expect(button(pane, "cloneStamp")?.dataset.tooltip).toBe("Clone Stamp tool (S)");
 
     column(pane).querySelector<HTMLButtonElement>(".canvas-tools-close")?.click();
     expect(deps.toolsColumn.get()).toBe(false);
@@ -9964,17 +9970,22 @@ describe("a canvas's Links tab", () => {
   });
 });
 
-describe("the Brush and Eraser tools", () => {
+describe("the paint tools", () => {
   const stroke = (pane: CanvasPane, points: [x: number, y: number][], more?: PointerEventInit) => {
     const [first, ...rest] = points;
     stageOf(pane)?.dispatchEvent(at("pointerdown", ...first, more));
     for (const point of rest) window.dispatchEvent(at("pointermove", ...point, more));
     window.dispatchEvent(at("pointerup", ...(points.at(-1) ?? first), more));
   };
-  const opened = async (layers: CanvasLayer[] = [UNDER], tool: "brush" | "eraser" = "brush", size = 20) => {
+  const opened = async (
+    layers: CanvasLayer[] = [UNDER],
+    tool: "brush" | "eraser" | "cloneStamp" = "brush",
+    size = 20,
+  ) => {
     const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
     setUp.deps.brushes.brush.set({ ...setUp.deps.brushes.brush.get(), size });
     setUp.deps.brushes.eraser.set({ ...setUp.deps.brushes.eraser.get(), size });
+    setUp.deps.brushes.cloneStamp.set({ ...CLONE_STAMP_DEFAULTS, size, hardness: 100 });
     await setUp.open();
     setUp.pane.pickTool(tool);
     const image = () => layersIn(setUp.saved())[0] as CanvasImageLayer;
@@ -10108,6 +10119,90 @@ describe("the Brush and Eraser tools", () => {
     expect(tiles).toBeGreaterThan(0);
   });
 
+  it("keeps the clone offset through separate strokes, until a new source is picked", async () => {
+    const { pane, group, deps, pixels, rows } = await opened();
+    const { brush } = deps.brushes;
+    const pixel = (x: number) => {
+      const image = pixels();
+      return image && readPixels(image, { left: x, top: 100, right: x + 1, bottom: 101 })[0];
+    };
+    stroke(pane, [[100, 100]]);
+    brush.set({ ...brush.get(), color: "#ff0000" });
+    stroke(pane, [[130, 100]]);
+    const history = showHistory(pane);
+    pane.pickTool("cloneStamp");
+    stroke(pane, [[180, 100]]);
+    expect(group.announce).toHaveBeenLastCalledWith("Alt-click to set the clone source");
+    stroke(pane, [[0, 0]], { altKey: true });
+    expect(group.announce).toHaveBeenLastCalledWith("Choose a source inside “Paint”.");
+    stageOf(pane)?.dispatchEvent(at("pointermove", 100, 100));
+    stroke(pane, [[100, 100]], { altKey: true });
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(2);
+    const marker = () => pane.element.querySelector<HTMLElement>(".canvas-brush-sign.clone-source");
+    expect(marker()).not.toBeNull();
+    stroke(pane, [[180, 100]]);
+    stroke(pane, [[210, 100]]);
+    expect([pixel(180), pixel(210)]).toEqual([0xffffffff, 0xff0000ff]);
+    stroke(pane, [[100, 100]], { altKey: true });
+    stroke(pane, [[210, 100]]);
+    expect(pixel(210)).toBe(0xffffffff);
+    expect(rows()).toHaveLength(2);
+    expect(history.labels().slice(-3)).toEqual(Array(3).fill("Clone Stamp Stroke"));
+    undo(pane);
+    expect(pixel(210)).toBe(0xff0000ff);
+    pane.keyEdit("redo");
+    expect(pixel(210)).toBe(0xffffffff);
+  });
+
+  it("offers Embed for a link and forgets the clone source when the layer changes", async () => {
+    const { pane, group, deps } = await opened([UNDER], "cloneStamp");
+    stroke(pane, [[40, 40]], { altKey: true });
+    stroke(pane, [[80, 40]]);
+    expect(group.announce).toHaveBeenLastCalledWith("Use Embed on “Under” before cloning.");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    pane.pickTool("brush");
+    stroke(pane, [[40, 40]]);
+    pane.pickTool("cloneStamp");
+    stroke(pane, [[40, 40]], { altKey: true });
+    pressRow(pane, 1);
+    pressRow(pane, 0);
+    stroke(pane, [[80, 40]]);
+    expect(group.announce).toHaveBeenLastCalledWith("Alt-click to set the clone source");
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the original source when the first clone stroke is dropped or misses the canvas", async () => {
+    const { pane, deps, image } = await opened();
+    stroke(pane, [[40, 40]]);
+    pane.pickTool("cloneStamp");
+    stroke(pane, [[40, 40]], { altKey: true });
+    stageOf(pane)?.dispatchEvent(at("pointerdown", 80, 40));
+    pane.dismissTransient?.();
+    window.dispatchEvent(at("pointerup", 80, 40));
+    stroke(pane, [[500, 40]]);
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    stroke(pane, [[120, 40]]);
+    expect(image()).toMatchObject({ x: 30, y: 30, width: 100, height: 20 });
+  });
+
+  it("clones along the image's own axes on a turned, stretched layer", async () => {
+    const { pane, deps, image, pixels } = await opened();
+    stroke(pane, [[100, 100]]);
+    const { brush } = deps.brushes;
+    brush.set({ ...brush.get(), color: "#ff0000" });
+    stroke(pane, [[130, 100]]);
+    const turned = { ...image(), rotation: 90, width: 100, height: 20 };
+    const file = canvasFile(newCanvasHtml({ ...SIZE, layers: [turned] }, PATH), BOTH);
+    await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true }, file);
+    pane.pickTool("cloneStamp");
+    stroke(pane, [[140, 70]], { altKey: true });
+    stroke(pane, [[140, 130]]);
+    const stamped = pixels();
+    if (!stamped) throw new Error("no stamped image");
+    expect(readPixels(stamped, { left: 130, top: 100, right: 131, bottom: 101 })[0]).toBe(0xffffffff);
+    expect(image()).toMatchObject({ rotation: 90, width: 100, height: 20 });
+  });
+
   it("paints on nothing locked or hidden", async () => {
     const { pane, group, deps, saved } = await opened();
     stroke(pane, [[100, 100]]);
@@ -10122,6 +10217,10 @@ describe("the Brush and Eraser tools", () => {
       const saves = deps.scheduleSave.mock.calls.length;
       stroke(pane, [[100, 100]]);
       expect(group.announce).toHaveBeenLastCalledWith(says);
+      pane.pickTool("cloneStamp");
+      stroke(pane, [[100, 100]], { altKey: true });
+      expect(group.announce).toHaveBeenLastCalledWith(says.replace("paint", "clone"));
+      pane.pickTool("brush");
       expect(deps.scheduleSave).toHaveBeenCalledTimes(saves);
     }
   });
@@ -10139,6 +10238,9 @@ describe("the Brush and Eraser tools", () => {
     expect(find(".canvas-brush-look .canvas-text-swatch")?.hidden).toBe(false);
     pane.pickTool("eraser");
     expect(find(".canvas-brush-section .section-label")?.textContent).toBe("Eraser");
+    expect(find(".canvas-brush-look .canvas-text-swatch")?.hidden).toBe(true);
+    pane.pickTool("cloneStamp");
+    expect(find(".canvas-brush-section .section-label")?.textContent).toBe("Clone Stamp");
     expect(find(".canvas-brush-look .canvas-text-swatch")?.hidden).toBe(true);
     pane.pickTool("move");
     expect(fields()).toBe(shown);
@@ -10172,6 +10274,10 @@ describe("the Brush and Eraser tools", () => {
     expect(deps.brushes.eraser.get().size).toBe(100);
     pane.pickTool("eraser");
     pane.sizeBrush(-1);
+    expect(deps.brushes.eraser.get().size).toBe(87);
+    pane.pickTool("cloneStamp");
+    pane.sizeBrush(1);
+    expect(deps.brushes.cloneStamp.get().size).toBe(115);
     expect(deps.brushes.eraser.get().size).toBe(87);
     pane.pickTool("move");
     expect(pane.paints()).toBe(false);

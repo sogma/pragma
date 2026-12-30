@@ -11,7 +11,7 @@ import {
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
 import { fillName } from "../../../../web/canvasFill.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import { paintedImage, readPixels } from "../../../../web/lib/paint.ts";
 import { PEN_DEFAULTS } from "../../../../web/lib/penSettings.ts";
@@ -154,6 +154,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS }),
       eraser: memorySetting({ ...ERASER_DEFAULTS }),
+      cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
       penPressure: memorySetting(false),
     },
     shortcutFor: () => undefined,

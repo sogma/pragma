@@ -10,7 +10,7 @@ import {
   parseCanvasFile,
 } from "../../../../src/protocol/canvasFile.ts";
 import type { LayerMask } from "../../../../src/protocol/canvasMask.ts";
-import { BRUSH_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
+import { BRUSH_DEFAULTS, CLONE_STAMP_DEFAULTS, ERASER_DEFAULTS } from "../../../../web/lib/brushSettings.ts";
 import { createEntryDrag } from "../../../../web/lib/entryDrag.ts";
 import type { LiveMask, LiveMaskOptions } from "../../../../web/lib/liveMask.ts";
 import type { PaintedImage } from "../../../../web/lib/paint.ts";
@@ -159,6 +159,7 @@ async function setup(layers: CanvasLayer[], { missing = [] as string[] } = {}) {
     brushes: {
       brush: memorySetting({ ...BRUSH_DEFAULTS, hardness: 100, opacity: 100, size: 20 }),
       eraser: memorySetting({ ...ERASER_DEFAULTS, hardness: 100, size: 20 }),
+      cloneStamp: memorySetting(CLONE_STAMP_DEFAULTS),
       penPressure: memorySetting(false),
     },
     shortcutFor: () => undefined,
@@ -327,6 +328,15 @@ describe("painting a mask", () => {
     drag([50, 50]);
     expect(layersNow()).toHaveLength(1);
     expect(layersNow()[0]).toMatchObject({ src: "art/sky.png" });
+  });
+
+  it("keeps Clone Stamp off a selected mask", async () => {
+    const { drag, mask, pane, announce } = await added();
+    const before = mask()?.src;
+    pane.pickTool("cloneStamp");
+    drag([50, 50], [100, 50]);
+    expect(announce).toHaveBeenLastCalledWith("Select the image instead of its mask to clone.");
+    expect(mask()?.src).toBe(before);
   });
 
   it("says why it can't, and changes nothing", async () => {

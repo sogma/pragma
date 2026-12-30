@@ -21,9 +21,9 @@ Copyright © 2026 SGM DevNet LLC and contributors. This reference is licensed un
 
 ## Selections and painting
 
-A selection marks an area for editing. Rectangular and elliptical marquees select regular shapes. The lasso follows a freehand or polygonal outline. The magic wand selects by color on the selected layer. The selection brush adds to or subtracts from the area. A selection can limit a brush or eraser stroke or become a persistent [layer mask](#layer-masks).
+A selection limits where a stroke paints or erases and can become a [layer mask](#layer-masks). Marquees select rectangles or ellipses. The lasso follows a freehand or polygonal outline. The magic wand selects by color on the selected layer. The selection brush adds to or subtracts from the area.
 
-The brush and eraser can edit pixels directly on a raster layer the [Canvas owns](#canvas-storage). Brushing over a linked photo puts the strokes on a new layer above it and leaves the source file alone. On a mask, the brush reveals and the eraser hides.
+The brush, eraser and **Clone Stamp** edit pixels on a raster layer the [Canvas owns](#canvas-storage). Clone Stamp samples that same layer at the start of each stroke, before adjustments, blur, masks and other effects. A selection limits the destination only. Brushing over a linked photo puts the strokes on a new layer above it. On a mask, the brush reveals and the eraser hides.
 
 **Content-Aware Fill** repairs a selection locally using nearby pixels on the selected image. **Generative fill** sends the prompt, image context and mask to a configured image model that supports filling. Layers above the insertion point stay out of the image sent to the model. Both operations put the result on a separate layer.
 

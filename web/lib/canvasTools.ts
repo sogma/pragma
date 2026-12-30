@@ -28,6 +28,7 @@ export type CanvasTool =
   | "selectionBrush"
   | "brush"
   | "eraser"
+  | "cloneStamp"
   | "pen"
   | "type"
   | "shape"
@@ -129,6 +130,14 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
     key: "E",
     adds: true,
     shapes: [{ id: "eraser", name: "Eraser", glyph: "eraser" }],
+  },
+  {
+    tool: "cloneStamp",
+    command: "canvas.cloneStampTool",
+    label: "Clone Stamp tool",
+    key: "S",
+    adds: true,
+    shapes: [{ id: "cloneStamp", name: "Clone Stamp", glyph: "clone-stamp" }],
   },
   {
     tool: "pen",

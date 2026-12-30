@@ -192,7 +192,7 @@ import {
 } from "../../lib/adjustmentFields.ts";
 import { movedSelection, onePart, type SelectedArea } from "../../lib/areaParts.ts";
 import { feelsPressure, pressureShare, steppedSize } from "../../lib/brushSettings.ts";
-import { type AreaTool, createCanvasArea } from "../../lib/canvasArea.ts";
+import { type AreaTool, createCanvasArea, type Point } from "../../lib/canvasArea.ts";
 import {
   type BrushPanelDeps,
   createBrushPanel,
@@ -390,6 +390,7 @@ import { namesIn, pictureLibraries, writableLibraryRows } from "../../services/s
 import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import {
   canvasBrush,
+  canvasCloneStamp,
   canvasEraser,
   canvasFillModel,
   canvasLastLine,
@@ -429,6 +430,7 @@ const COLUMN_CLEARANCE = 28;
 const sections = { settings: true, brush: true, selectionBrush: true, wand: true, pen: true };
 // The adjustments and effects whose sections are folded, on every layer.
 const foldedParts = new Set<PartKind>();
+const PAINT_NAMES = { brush: "Brush", eraser: "Eraser", cloneStamp: "Clone Stamp" };
 
 // What the settings' heading calls each kind of layer.
 const LAYER_TYPES = {
@@ -873,7 +875,7 @@ export interface CanvasPaneDeps {
   solids: LayerSolids;
   /** An edit of `path` is on its way, which its next save waits for. */
   expectEdit(path: string, made: Promise<unknown>): void;
-  /** How the Brush and the Eraser are set, in every group. */
+  /** How each paint tool is set, in every group. */
   brushes: BrushPanelDeps;
   selectionBrush: Setting<SelectionBrushSettings>;
   /** How the Freeform pen is set. */
@@ -1188,7 +1190,7 @@ export function canvasPane(
         drawings: objectDrawings,
         solids: layerSolids,
         expectEdit: saveQueue.expect,
-        brushes: { brush: canvasBrush, eraser: canvasEraser, penPressure },
+        brushes: { brush: canvasBrush, eraser: canvasEraser, cloneStamp: canvasCloneStamp, penPressure },
         selectionBrush: canvasSelectionBrush,
         wand: { settings: canvasWand, reader: createWandReader, picture: fetchCanvasLayerPicture },
         lastLine: canvasLastLine,
@@ -1575,6 +1577,7 @@ export function createCanvasPane(
     waiting: waitingTool,
     brush: () => (tools.tool === "selectionBrush" ? selectionBrush() : undefined),
     changed() {
+      if (tools.tool === "cloneStamp") drawRing();
       drawSelectionMode();
       drawReadout();
       fill.update();
@@ -1621,6 +1624,11 @@ export function createCanvasPane(
     },
   });
   const ring = createBrushRing();
+  // Until the first stroke, the sample stays at one point on the layer.
+  // After it, the source follows the brush by a fixed distance on the canvas.
+  let stamp: { at: LayerPath; layer: CanvasImageLayer; source: Point; offset?: Point } | undefined;
+  const altName = currentPlatform() === "mac" ? "Option" : "Alt";
+  const sampleHint = `${altName}-click to set the clone source`;
   stage.append(viewport, area.element, pen.element, ring.element, wand.tip);
   const toolColumn = createCanvasToolColumn({
     contextMenu: deps.contextMenu,
@@ -4065,15 +4073,24 @@ export function createCanvasPane(
 
   // ---- Painting ----
 
-  const brushOf = (tool: PaintTool) => (tool === "brush" ? deps.brushes.brush : deps.brushes.eraser);
-
   function drawRing(): void {
     const { tool } = tools;
     let size = 0;
     if (tool === "selectionBrush") size = selectionBrush().size;
-    else if (isPaintTool(tool) && canEdit()) size = brushOf(tool).get().size;
+    else if (isPaintTool(tool) && canEdit()) size = deps.brushes[tool].get().size;
     const across = loading.active() ? 0 : size * view.zoom;
-    stage.classList.toggle("has-ring", ring.place(pointer, stage.getBoundingClientRect(), across));
+    const frame = stage.getBoundingClientRect();
+    let source: Point | "center" | undefined;
+    if (tool === "cloneStamp" && pointer) {
+      if (area.altHeld()) source = "center";
+      else if (stamp?.offset) {
+        source = {
+          x: pointer.x - frame.left + stamp.offset.x * view.zoom,
+          y: pointer.y - frame.top + stamp.offset.y * view.zoom,
+        };
+      } else if (stamp) source = stagePoint(stamp.source);
+    }
+    stage.classList.toggle("has-ring", ring.place(pointer, frame, across, source));
   }
 
   // Whether the brush can change the layer's own image: one the canvas owns,
@@ -4108,7 +4125,7 @@ export function createCanvasPane(
   }
 
   function readyBasis(): void {
-    if (!isPaintTool(tools.tool) || !canEdit()) {
+    if (!isPaintTool(tools.tool) || !canEdit() || (tools.tool === "cloneStamp" && currentMask())) {
       basis = undefined;
       return;
     }
@@ -4119,7 +4136,7 @@ export function createCanvasPane(
 
   // How far the tool reaches at each point of a press.
   function reachOf(tool: PaintTool, event: PointerEvent): (at: PointerEvent) => number {
-    const { size, pressure } = brushOf(tool).get();
+    const { size, pressure } = deps.brushes[tool].get();
     // A pen that touches at 0.5 has no sensor: its whole stroke is as wide.
     if (feelsPressure(event)) deps.brushes.penPressure.set(true);
     const feels = pressure && event.pointerType === "pen" && deps.brushes.penPressure.get() && event.pressure !== 0.5;
@@ -4130,21 +4147,27 @@ export function createCanvasPane(
   // layer lands beside the one at `at`, in the same groups.
   function unpaintable(tool: PaintTool, at: LayerPath, own: CanvasImageLayer | undefined): string | undefined {
     if (path && deps.reviews.owner(path)) return "Review the assistant's changes to this canvas before painting on it.";
-    const layer = selectedLayer();
-    if (tool === "eraser" && !own) {
-      if (!layer) return "Select a painted layer or a mask to erase.";
-      if (!isImage(layer) || !imageOf(layer)) return "The eraser works on painted layers.";
-      if (!imageOf(layer)?.owned) return `“${layer.name}” is linked. The eraser can't change it.`;
-      const vector = imageMediaTypeForPath(imageOf(layer)?.path ?? "") === "image/svg+xml";
-      if (vector) return "The eraser works on painted layers.";
+    const action = tool === "brush" ? "paint" : tool === "eraser" ? "erase" : "clone";
+    if (tool === "cloneStamp" && currentMask()) return "Select the image instead of its mask to clone.";
+    if (tool !== "brush" && !own) {
+      const layer = selectedLayer();
+      const clone = tool === "cloneStamp";
+      if (!clone && !layer) return "Select a painted layer or a mask to erase.";
+      const image = isImage(layer) && imageOf(layer);
+      if (!image || imageMediaTypeForPath(image.path) === "image/svg+xml")
+        return clone ? "Select an embedded raster image to clone." : "The eraser works on painted layers.";
+      if (!image.owned)
+        return clone
+          ? `Use Embed on “${layer.name}” before cloning.`
+          : `“${layer.name}” is linked. The eraser can't change it.`;
       return shownExtrusion(layer)
-        ? `Hide the 3D of “${layer.name}” to erase on it.`
-        : `“${layer.name}” is too large to erase.`;
+        ? `Hide the 3D of “${layer.name}” to ${action} on it.`
+        : `“${layer.name}” is too large to ${action}.`;
     }
     for (let depth = 1; depth <= (own ? at.length : at.length - 1); depth++) {
       const holder = layerAtPath(layers, at.slice(0, depth));
       const verb = holder?.locked ? "Unlock" : holder?.hidden ? "Show" : undefined;
-      if (verb) return `${verb} “${holder?.name}” to ${tool === "brush" ? "paint" : "erase"} on it.`;
+      if (verb) return `${verb} “${holder?.name}” to ${action} on it.`;
     }
     return undefined;
   }
@@ -4162,12 +4185,11 @@ export function createCanvasPane(
     return { ...next, x: next.x + rect.x - drawn.x, y: next.y + rect.y - drawn.y };
   }
 
-  // A press paints on the selected layer when the canvas owns its image, else
-  // on a new layer above it: a linked image is never changed. The Eraser only
-  // takes from what is there. One press is one Undo step.
+  // Only the Brush can start a new layer. The Eraser and Clone Stamp
+  // need the selected layer's own pixels. One press is one Undo step.
   function paint(event: PointerEvent, tool: PaintTool): void {
     if (!format || !path || !canEdit() || dragging || dropDrawn) return;
-    if (currentMask()) {
+    if (tool !== "cloneStamp" && currentMask()) {
       paintMask(event, tool);
       return;
     }
@@ -4180,13 +4202,35 @@ export function createCanvasPane(
       group.announce(problem);
       return;
     }
+    const sample = tool === "cloneStamp" ? stamp : undefined;
+    const aligned = sample?.offset;
+    if (tool === "cloneStamp") {
+      if (!own) return;
+      const point = canvasPoint(event.clientX, event.clientY);
+      if (event.altKey) {
+        if (!onCanvas(point) || !covers(own, at, event)) {
+          group.announce(`Choose a source inside “${own.name}”.`);
+          return;
+        }
+        stamp = { at, layer: own, source: point };
+        drawRing();
+        drawReadout();
+        return;
+      }
+      if (!sample) {
+        group.announce(sampleHint);
+        return;
+      }
+      sample.offset ??= { x: sample.source.x - point.x, y: sample.source.y - point.y };
+      drawRing();
+    }
     const folder = ownFolder();
     if (folder === undefined) return;
     const image = own && imageOf(own);
     const before = own ? (paintedAt(own.src) ?? (image && basisOf(image))) : EMPTY_IMAGE;
     if (!before) return;
 
-    const { hardness, opacity } = brushOf(tool).get();
+    const { hardness, opacity } = deps.brushes[tool].get();
     const radius = reachOf(tool, event);
     const selection = area.current();
     const name = own?.name ?? freeName("Paint");
@@ -4229,9 +4273,14 @@ export function createCanvasPane(
         ? { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }
         : boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
       const allowed = selection ? clipBox(whole, boxOnImage(place, areaBox(selection))) : whole;
+      // Only the linear part maps a distance. Rotation and unequal scaling
+      // both change which source pixel lies under the crosshair.
+      const [a, b, c, d] = place.matrix;
+      const offset = sample?.offset;
       return beginStroke(from, {
         erase: tool === "eraser",
         color: hexChannels(deps.brushes.brush.get().color),
+        clone: offset && { x: a * offset.x + c * offset.y, y: b * offset.x + d * offset.y },
         opacity: opacity / 100,
         hardness: hardness / 100,
         pitch: place.pitch,
@@ -4267,15 +4316,17 @@ export function createCanvasPane(
       if (!current) return;
       const now = layerAtPath(layers, at);
       if (!made || !canEdit() || (own && !(now && sameLayer(now, own)))) {
+        if (sample && !aligned) {
+          sample.offset = undefined;
+          drawRing();
+        }
         if (staging) drawStage();
         if (!stroke && keep) group.announce(`“${name}” couldn't be read.`);
         return;
       }
       const next = layerFor(made.frame, `${folder}/${deps.painted.add(made, base)}`);
-      commit(
-        tool === "eraser" ? "Eraser Stroke" : "Brush Stroke",
-        own ? replaceAt(layers, at, next) : insertAt(layers, at, next),
-      );
+      if (sample) sample.layer = next;
+      commit(`${PAINT_NAMES[tool]} Stroke`, own ? replaceAt(layers, at, next) : insertAt(layers, at, next));
       // Its file goes with this save: one that comes back is a new one.
       if (own && deps.painted.of(own.src)) delete images[own.src];
       if (!own) select(at);
@@ -4427,7 +4478,7 @@ export function createCanvasPane(
 
   // The Brush shows the layer where it goes and the Eraser hides it, on the
   // mask that is picked. One press is one Undo step.
-  function paintMask(event: PointerEvent, tool: PaintTool): void {
+  function paintMask(event: PointerEvent, tool: "brush" | "eraser"): void {
     const opened = path;
     const at = selected;
     const layer = selectedLayer();
@@ -4441,7 +4492,7 @@ export function createCanvasPane(
       group.announce(problem ?? unread);
       return;
     }
-    const { hardness, opacity } = brushOf(tool).get();
+    const { hardness, opacity } = deps.brushes[tool].get();
     const radius = reachOf(tool, event);
     const selection = area.current();
     const live = `${folder}/${"0".repeat(32)}.png`;
@@ -6749,10 +6800,22 @@ export function createCanvasPane(
 
   function drawBrush(): void {
     const { tool } = tools;
+    if (stamp) {
+      const layer = selectedLayer();
+      if (
+        !samePath(stamp.at, selected) ||
+        !ownsPixels(layer) ||
+        currentMask() ||
+        layer.id !== stamp.layer.id ||
+        (!layer.id && layer.src !== stamp.layer.src) ||
+        (!stamp.offset && !sameLayer(layer, stamp.layer))
+      )
+        stamp = undefined;
+    }
     if (!parsed || !isPaintTool(tool)) brushPart.remove();
     else {
       if (!brushPart.parentNode) settings.before(brushPart);
-      brushLabel.textContent = tool === "brush" ? "Brush" : "Eraser";
+      brushLabel.textContent = PAINT_NAMES[tool];
       brushPanel.show(tool, canEdit(), currentMask() !== undefined);
     }
     if (!parsed || tool !== "wand") wandPart.remove();
@@ -6767,7 +6830,9 @@ export function createCanvasPane(
     applySections();
     drawRing();
   }
-  const offBrushes = [deps.brushes.brush, deps.brushes.eraser].map((setting) => setting.subscribe(drawRing));
+  const offBrushes = [deps.brushes.brush, deps.brushes.eraser, deps.brushes.cloneStamp].map((setting) =>
+    setting.subscribe(drawRing),
+  );
   applySections();
 
   addButton.addEventListener("click", () => {
@@ -10421,16 +10486,19 @@ export function createCanvasPane(
     return stage.contains(focused) || toolColumn.element.contains(focused);
   }
 
-  // The selection tool picked, while the next press on the stage is its own.
+  // A tool that changes with Shift or Alt, while the next press is its own.
   // Picked in the column, it leaves the keyboard elsewhere, so the pointer over
   // the stage counts too, unless text is being typed.
-  function waitingTool(): AreaTool | "wand" | undefined {
+  function waitingTool(): AreaTool | "wand" | "cloneStamp" | undefined {
     const { tool } = tools;
-    if (!parsed || (tool !== "marquee" && tool !== "lasso" && tool !== "wand" && tool !== "selectionBrush"))
+    if (
+      !parsed ||
+      (tool !== "marquee" && tool !== "lasso" && tool !== "wand" && tool !== "selectionBrush" && tool !== "cloneStamp")
+    )
       return undefined;
     const focused = document.activeElement;
     if (!holdsToolKeys() && !(stage.matches(":hover") && !(focused && takesTyping(focused)))) return undefined;
-    return tool === "wand" || tool === "selectionBrush" ? tool : tools[tool];
+    return tool === "marquee" || tool === "lasso" ? tools[tool] : tool;
   }
 
   // The Type tool's click: on a text layer it types there, elsewhere it
@@ -10467,10 +10535,15 @@ export function createCanvasPane(
       return;
     }
     const sizeAction = { label: "Canvas size", run: () => changeSize() };
-    const altName = currentPlatform() === "mac" ? "Option" : "Alt";
     const next = wand.reading() ? "Reading the layer…" : area.hint(altName);
     if (next) {
       group.reportReadout(next);
+      return;
+    }
+    if (tools.tool === "cloneStamp" && canEdit()) {
+      const layer = selectedLayer();
+      const problem = unpaintable("cloneStamp", above(), ownsPixels(layer) ? layer : undefined);
+      group.reportReadout(problem ?? (stamp ? `Drag to clone · ${sampleHint}` : sampleHint));
       return;
     }
     const picked = area.size();
@@ -10778,6 +10851,7 @@ export function createCanvasPane(
     if (opened) {
       stopTyping();
       dropObjects();
+      stamp = undefined;
     }
     path = file.path;
     images = file.images;
@@ -11141,7 +11215,7 @@ export function createCanvasPane(
       const resize = <T extends { size: number }>(setting: Setting<T>) =>
         setting.set({ ...setting.get(), size: steppedSize(setting.get().size, by) });
       if (tools.tool === "brush") resize(deps.brushes.brush);
-      else if (tools.tool === "eraser") resize(deps.brushes.eraser);
+      else if (tools.tool === "eraser" || tools.tool === "cloneStamp") resize(deps.brushes[tools.tool]);
       else if (tools.tool === "selectionBrush") resize(deps.selectionBrush);
     },
     propose: proposals.propose,
