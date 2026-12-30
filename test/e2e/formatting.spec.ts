@@ -359,7 +359,7 @@ test("keeps a note's syntax hidden at the caret, as Hide format syntax does by d
   await expect(page.locator("#setting-hide-format-syntax")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await (await treeRow(page, name)).click();
-  const prose = page.locator(".editor-cm .cm-line", { hasText: "See" });
+  const prose = page.locator(".editor-cm .cm-line", { hasText: "See this" });
   await prose.click();
   await page.keyboard.press("Home");
   for (let step = 0; step < 8; step++) await page.keyboard.press("ArrowRight");
