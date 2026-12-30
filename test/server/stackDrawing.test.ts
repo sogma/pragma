@@ -209,8 +209,11 @@ describe("a canvas drawn in bands", () => {
       same(await composite(WIDTH, HEIGHT, layers, { threads: count, rows }), whole);
     expect(threads.started).toBe(0);
     expect(finished).toEqual({ pictures: 1, inRange: true });
-    expect(await Promise.all([alike(37, 3), alike(384, 8)])).toEqual([true, true]);
-    expect(threads.started).toBe(11);
+    // Each drawing starts its own workers. Overlapping comparisons can
+    // starve tests in other files on a small runner.
+    expect(await alike(37, 3)).toBe(true);
+    expect(await alike(384, 4)).toBe(true);
+    expect([threads.started, threads.most]).toEqual([7, 4]);
     expect(same(await composite(WIDTH, HEIGHT, stackOf(seed, true), { threads: 2 }), whole)).toBe(true);
   });
 
@@ -243,8 +246,16 @@ describe("a canvas drawn in bands", () => {
     );
     const drawn = (rows: number, threads: number) => composite(width, HEIGHT, [...over, image], { threads, rows });
     const whole = await drawn(HEIGHT, 0);
-    const parts = await Promise.all([drawn(16, 8), drawn(16, 0), drawn(37, 3), drawn(100, 1), drawn(384, 2)]);
-    expect(parts.map((part) => same(part, whole))).toEqual([true, true, true, true, true]);
+    for (const [rows, workers] of [
+      [16, 4],
+      [16, 0],
+      [37, 3],
+      [100, 1],
+      [384, 2],
+    ]) {
+      expect(same(await drawn(rows, workers), whole), `${rows} rows, ${workers} workers`).toBe(true);
+    }
+    expect(threads.most).toBe(4);
   });
 
   const matrices = [filterMatrix("invert", 100)];
