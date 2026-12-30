@@ -9,7 +9,7 @@ const TARGET = "0.5";
 
 export const canvasMigration: FileMigration = {
   id: `canvas-${TARGET}`,
-  display: { label: "Canvas", singular: "canvas", plural: "canvases", lastVersion: "0.7.2" },
+  display: { label: "Canvas", singular: "canvas", plural: "canvases" },
   matches: isCanvasFile,
   migrate,
 };

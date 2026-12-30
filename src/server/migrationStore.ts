@@ -34,12 +34,18 @@ function read(file: string) {
   return state;
 }
 
+const fileOf = (spaceId: string) => path.join(globalSpaceStorageDir(spaceId), "migrations.json");
+
+/** A read-only snapshot for previews. Writers recheck under the host lock. */
+export function readCompletedMigrations(spaceId: string): readonly string[] {
+  return read(fileOf(spaceId)).completed;
+}
+
 export function createFileMigrationStore(): MigrationStore {
-  const fileOf = (spaceId: string) => path.join(globalSpaceStorageDir(spaceId), "migrations.json");
   return {
     async runIfPending(spaceId, migration, run) {
+      if (readCompletedMigrations(spaceId).includes(migration)) return;
       const file = fileOf(spaceId);
-      if (read(file).completed.includes(migration)) return;
       // Another host may finish the migration while we wait for the lock.
       await withHostStateLock(file, async () => {
         const state = read(file);

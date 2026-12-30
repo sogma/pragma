@@ -74,11 +74,9 @@ export interface MigrationReport {
   label: string;
   singular: string;
   plural: string;
-  lastVersion?: string;
   converted: string[];
   unkept: string[];
   left: { path: string; reason: string }[];
-  waiting: string[];
 }
 
 export interface SpaceRef {

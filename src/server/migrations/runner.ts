@@ -14,18 +14,12 @@ export type MigrationResult =
  * written by a partial pass, so migrating its own output must do nothing. */
 export interface FileMigration {
   id: string;
-  display?: Pick<MigrationReport, "label" | "singular" | "plural" | "lastVersion">;
+  display?: Pick<MigrationReport, "label" | "singular" | "plural">;
   matches(path: string): boolean;
   migrate(content: string): MigrationResult;
 }
 
-async function applyToFile(
-  root: string,
-  path: string,
-  migration: FileMigration,
-  enabled: boolean,
-  report: MigrationReport,
-) {
+async function applyToFile(root: string, path: string, migration: FileMigration, report: MigrationReport) {
   try {
     const file = resolveWithinSpace(root, path);
     await withFileLock(file, async () => {
@@ -36,10 +30,6 @@ async function applyToFile(
         return;
       }
       if (result.kind === "unchanged" || result.content === content) return;
-      if (!enabled) {
-        report.waiting.push(path);
-        return;
-      }
       const kept = await writeMigratedDocument(root, file, result.content);
       report.converted.push(path);
       if (kept === undefined) report.unkept.push(path);
@@ -53,15 +43,18 @@ export async function runMigrations(root: string, migrations: readonly FileMigra
   const reports: MigrationReport[] = [];
   if (!migrations.length) return reports;
   try {
-    const spaceId = findSpaceId(loadGlobalConfig(), root);
+    const config = loadGlobalConfig();
+    if (!convertsOlderFiles(config)) return reports;
+    const spaceId = findSpaceId(config, root);
     let files: string[] | undefined;
-    let enabled = true;
     for (const migration of migrations) {
       let blocked = false;
       const run = async () => {
-        // Once a prerequisite ran without writing, later steps must wait
-        // for the next open even if another window enables migration.
-        enabled &&= convertsOlderFiles(loadGlobalConfig());
+        // Another window may have disabled migration while we waited for the lock.
+        if (!convertsOlderFiles(loadGlobalConfig())) {
+          blocked = true;
+          return false;
+        }
         // Only pending work needs a listing. Share names across steps, but
         // read each file again since the previous step may have changed it.
         files ??= (await walkSpace(root, "fail")).files.sort();
@@ -71,16 +64,14 @@ export async function runMigrations(root: string, migrations: readonly FileMigra
           converted: [],
           unkept: [],
           left: [],
-          waiting: [],
         };
         for (const path of files) {
-          if (migration.matches(path)) await applyToFile(root, path, migration, enabled, report);
+          if (migration.matches(path)) await applyToFile(root, path, migration, report);
         }
-        if (report.converted.length || report.left.length || report.waiting.length) reports.push(report);
-        // A later step may need the output of this one. A dry run can
-        // inspect all steps but must never complete one.
-        blocked = enabled && report.left.length > 0;
-        return enabled && !blocked;
+        if (report.converted.length || report.left.length) reports.push(report);
+        // A later step may need the output of this one.
+        blocked = report.left.length > 0;
+        return !blocked;
       };
       if (spaceId === undefined) await run();
       else await migrationStore().runIfPending(spaceId, migration.id, run);

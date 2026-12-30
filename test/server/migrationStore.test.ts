@@ -3,7 +3,7 @@ import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { HostStateParseError } from "../../src/config/hostStateFile.ts";
 import { globalSpaceStorageDir, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { createFileMigrationStore } from "../../src/server/migrationStore.ts";
+import { createFileMigrationStore, readCompletedMigrations } from "../../src/server/migrationStore.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const id = "spc_12345678";
@@ -22,6 +22,15 @@ it("runs each migration once across concurrent opens and preserves the other ids
   await open("second");
   expect(run).toHaveBeenCalledTimes(2);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ completed: ["first", "second"] });
+});
+
+it("previews recorded ids without creating or changing the record", () => {
+  expect(readCompletedMigrations(id)).toEqual([]);
+  expect(existsSync(file)).toBe(false);
+  const saved = '{"completed":["first"],"other":true}';
+  writeFileSync(file, saved);
+  expect(readCompletedMigrations(id)).toEqual(["first"]);
+  expect(readFileSync(file, "utf8")).toBe(saved);
 });
 
 it("leaves incomplete and interrupted passes pending until a successful retry", async () => {

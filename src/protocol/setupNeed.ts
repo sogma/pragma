@@ -14,9 +14,7 @@ export type SetupNeed =
   // A publisher with no API key.
   | { kind: "publisherKey"; publisher: string }
   // A provider that fetches files by link, with no bucket set up to share them from.
-  | { kind: "sharing" }
-  // Files saved in an older format, which the user has the host leave alone.
-  | { kind: "olderFiles" };
+  | { kind: "sharing" };
 
 /** An error a setting fixes. */
 export class SetupError extends Error {
@@ -39,7 +37,7 @@ export function isSetupNeed(value: unknown): value is SetupNeed {
   if (need.kind === "providerKey") return typeof need.provider === "string";
   if (need.kind === "provider") return typeof need.model === "string";
   if (need.kind === "publisherKey") return typeof need.publisher === "string";
-  return need.kind === "publisher" || need.kind === "sharing" || need.kind === "olderFiles";
+  return need.kind === "publisher" || need.kind === "sharing";
 }
 
 /** The need `error` carries, whether thrown as a SetupError or rebuilt from a

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../../src/config/loadConfig.ts";
 import { contentFiles } from "../../../src/server/contentFiles.ts";
 import { historyVersion, historyVersions, writeDocument } from "../../../src/server/history.ts";
+import { migrationStore } from "../../../src/server/migrationStore.ts";
 import { type FileMigration, runMigrations } from "../../../src/server/migrations/runner.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 
@@ -110,37 +111,44 @@ it("reports an unreadable file without exposing its absolute path and retries it
   expect(await runMigrations(root, [first])).toMatchObject([{ converted: ["a.md"] }]);
 });
 
-it("reports waiting files while disabled and leaves even an empty pass pending", async () => {
+it("skips completion checks and scans while disabled, then runs pending steps on reopen", async () => {
   saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+  const check = vi.spyOn(migrationStore(), "runIfPending");
+  const list = vi.spyOn(contentFiles, "list");
+  const readText = vi.spyOn(contentFiles, "readText");
   const open = () => runMigrations(root, [first, second]);
   expect(await open()).toEqual([]);
   write("a.md", "old");
   write("b.md", "middle");
-  expect(await open()).toMatchObject([
-    { id: "start", converted: [], waiting: ["a.md"] },
-    { id: "finish", converted: [], waiting: ["b.md"] },
-  ]);
+  expect(await open()).toEqual([]);
+  expect(check).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+  expect(readText).not.toHaveBeenCalled();
   expect(read("a.md")).toBe("old");
   expect(await historyVersions(root, "a.md")).toEqual([]);
   saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
   expect(await open()).toMatchObject([
-    { converted: ["a.md"], waiting: [] },
-    { converted: ["a.md", "b.md"], waiting: [] },
+    { id: "start", converted: ["a.md"] },
+    { id: "finish", converted: ["a.md", "b.md"] },
   ]);
   expect(read("a.md")).toBe("new");
 });
 
-it("cannot complete a later step if migration is enabled during a dry run", async () => {
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+it("stops before scanning if migration was disabled while waiting for the lock", async () => {
   write("a.md", "old");
-  const enable = vi.spyOn(first, "migrate").mockImplementationOnce(() => {
-    saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
-    return { kind: "updated", content: "middle" };
+  const list = vi.spyOn(contentFiles, "list");
+  const store = migrationStore();
+  const runIfPending = store.runIfPending.bind(store);
+  const check = vi.spyOn(store, "runIfPending").mockImplementationOnce((space, id, run) => {
+    saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+    return runIfPending(space, id, run);
   });
   const open = () => runMigrations(root, [first, second]);
-  expect(await open()).toMatchObject([{ waiting: ["a.md"] }]);
-  enable.mockRestore();
+  expect(await open()).toEqual([]);
+  expect(check).toHaveBeenCalledOnce();
+  expect(list).not.toHaveBeenCalled();
   expect(read("a.md")).toBe("old");
+  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
   expect(await open()).toMatchObject([{ converted: ["a.md"] }, { converted: ["a.md"] }]);
   expect(read("a.md")).toBe("new");
 });

@@ -117,7 +117,7 @@ it("updates the poster before the first read and reports its migration once per 
     expect(versions).toHaveLength(1);
     expect(await historyVersion(root, name, versions[0].id)).toMatchObject({ content: poster("legacy") });
     expect(await take(app)).toEqual({
-      reports: [{ id: "canvas-0.5", ...canvasMigration.display, converted: [name], left: [], waiting: [], unkept: [] }],
+      reports: [{ id: "canvas-0.5", ...canvasMigration.display, converted: [name], left: [], unkept: [] }],
     });
     expect(await take(app)).toEqual({ reports: [] });
     const id = findSpaceId(loadGlobalConfig(), root);
@@ -130,21 +130,33 @@ it("updates the poster before the first read and reports its migration once per 
   }
 });
 
-it("reports waiting and unsupported canvases separately and keeps unreported updates across retries", async () => {
+it("skips older and unsupported canvases until migration is enabled and the space reopens", async () => {
+  isolateConfig();
+  const root = tempSpace();
+  writeFileSync(path.join(root, "broken.canvas.html"), list('<li data-kind="adjustment"></li>'));
+  writeFileSync(path.join(root, name), poster("legacy"));
+  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+  expect(await take(open(root))).toEqual({ reports: [] });
+  expect(readFileSync(path.join(root, name), "utf8")).toBe(poster("legacy"));
+  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
+  expect(await take(open(root))).toMatchObject({
+    reports: [
+      { converted: [name], left: [{ path: "broken.canvas.html", reason: expect.stringMatching(/adjustment/) }] },
+    ],
+  });
+  expect(readFileSync(path.join(root, name), "utf8")).toBe(poster("expected"));
+});
+
+it("keeps unreported updates across retries and clears resolved warnings", async () => {
   isolateConfig();
   const root = tempSpace();
   const broken = path.join(root, "broken.canvas.html");
   writeFileSync(broken, list('<li data-kind="adjustment"></li>'));
   writeFileSync(path.join(root, name), poster("legacy"));
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
-  expect(await take(open(root))).toMatchObject({
-    reports: [{ waiting: [name], left: [{ path: "broken.canvas.html", reason: expect.stringMatching(/adjustment/) }] }],
-  });
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
   await open(root).request("/api/space/info");
   expect(readFileSync(path.join(root, name), "utf8")).toBe(poster("expected"));
   writeFileSync(broken, poster("expected"));
   await open(root).request("/api/space/info");
-  expect(await take(open(root))).toMatchObject({ reports: [{ converted: [name], left: [], waiting: [] }] });
+  expect(await take(open(root))).toMatchObject({ reports: [{ converted: [name], left: [] }] });
   expect(await take(open(root))).toEqual({ reports: [] });
 });

@@ -13,12 +13,13 @@ const untold = new Map<string, MigrationReport[]>();
 export async function startMigrations(root: string): Promise<void> {
   const reports = await runMigrations(root, migrations);
   const prior = untold.get(root);
+  if (!reports.length && !prior) return;
   const pending: MigrationReport[] = [];
   for (const { id } of migrations) {
     const report = reports.find((item) => item.id === id);
     const previous = prior?.find((item) => item.id === id);
     if (!report) {
-      if (previous?.converted.length) pending.push({ ...previous, left: [], waiting: [] });
+      if (previous?.converted.length) pending.push({ ...previous, left: [] });
       continue;
     }
     const count = report.converted.length;

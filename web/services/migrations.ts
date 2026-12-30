@@ -1,5 +1,4 @@
 import type { MigrationReport } from "../../src/protocol/api.ts";
-import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import { takeMigrations } from "../core/apiClient.ts";
 import type { ModelConsole } from "./modelConsole.ts";
 import type { Setting } from "./settings.ts";
@@ -9,28 +8,20 @@ export async function tell(
   modelConsole: Pick<ModelConsole, "logEntry">,
 ): Promise<void> {
   const { reports } = await takeMigrations().catch(() => ({ reports: [] }));
-  // Open before logging so the Console can scroll. Pending files alone
+  // Open before logging so the Console can scroll. Unresolved files alone
   // would reopen it at every start.
   if (reports.some(({ converted }) => converted.length)) showConsole.set(true);
   for (const report of reports) logReport(modelConsole, report);
 }
 
 function logReport(modelConsole: Pick<ModelConsole, "logEntry">, report: MigrationReport): void {
-  const { singular, plural, lastVersion, converted, unkept, left, waiting } = report;
+  const { singular, plural, converted, unkept, left } = report;
   const count = (n: number) => `${n} ${n === 1 ? singular : plural}`;
-  const log = (level: "info" | "warn", label: string, lines: readonly string[], need?: SetupNeed) =>
-    modelConsole.logEntry(level, report.label, label, lines.join("\n"), need);
+  const log = (level: "info" | "warn", label: string, lines: readonly string[]) =>
+    modelConsole.logEntry(level, report.label, label, lines.join("\n"));
   if (left.length) {
     const problems = left.map(({ path, reason }) => `${path} — ${reason}`);
     log("warn", `${count(left.length)} couldn't be updated to the new format`, problems);
-  }
-  if (waiting.length) {
-    const label = `${count(waiting.length)} ${waiting.length === 1 ? "is" : "are"} in an older format`;
-    const how = [
-      `Older ${plural} open read-only. To update them, turn on Automatic file migration and reopen the space.`,
-    ];
-    if (lastVersion) how.push(`Pragma ${lastVersion} is the last version that can migrate these ${plural}.`);
-    log("info", label, [...how, ...waiting], { kind: "olderFiles" });
   }
   if (!converted.length) return;
   const missing = new Set(unkept);
