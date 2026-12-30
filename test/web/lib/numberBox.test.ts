@@ -264,6 +264,58 @@ describe("createNumberBox", () => {
     expect(box().field.element.querySelector('input[type="range"]')).toBeNull();
   });
 
+  it("keeps the quadratic marker under the pointer until a rounded preview ends", () => {
+    const { field, input, actions } = box({ filled: true, quadratic: true, value: 26, max: 101, step: 5, unit: " px" });
+    const track = field.element.querySelector("input[type=range]") as HTMLInputElement;
+    const amount = () => Number(field.element.style.getPropertyValue("--amount"));
+    expect(amount()).toBe(0.5);
+    track.value = "11";
+    track.dispatchEvent(new Event("input"));
+    expect(amount()).toBe(0.1);
+    expect(input.value).toBe("1 px");
+    expect(actions.preview).toHaveBeenCalledWith(1);
+    track.dispatchEvent(new PointerEvent("pointercancel"));
+    expect([input.value, amount()]).toEqual(["26 px", 0.5]);
+    expect(actions.change).not.toHaveBeenCalled();
+
+    for (const end of [1, 101]) {
+      track.valueAsNumber = end;
+      track.dispatchEvent(new Event("input"));
+      track.dispatchEvent(new Event("change"));
+      expect(actions.change).toHaveBeenLastCalledWith(end);
+    }
+  });
+
+  it("steps a quadratic track in the displayed unit at both ends", () => {
+    const { field, input, actions } = box({ filled: true, quadratic: true, value: 1, max: 1000, unit: " px" });
+    const track = field.element.querySelector("input[type=range]") as HTMLInputElement;
+    expect(key(track, "ArrowRight")).toBe(false);
+    expect(actions.change).toHaveBeenLastCalledWith(2);
+    expect(input.value).toBe("2 px");
+    field.show(1000);
+    key(track, "ArrowLeft", { shiftKey: true });
+    expect(actions.change).toHaveBeenLastCalledWith(999);
+    expect(track.getAttribute("aria-valuetext")).toBe("999 px");
+    expect(actions.change).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a typed value past the end of a quadratic track until the marker moves back", () => {
+    const range = { min: 1, max: 500 };
+    const { field, input, actions } = box({ filled: true, quadratic: true, value: 750, max: 1000, range });
+    const track = field.element.querySelector("input[type=range]") as HTMLInputElement;
+    key(track, "ArrowRight");
+    expect(input.value).toBe("750");
+    expect(actions.change).not.toHaveBeenCalled();
+    key(track, "ArrowLeft");
+    expect(actions.change).toHaveBeenCalledWith(499);
+    field.show(500);
+    key(track, "ArrowUp");
+    expect(actions.change).toHaveBeenCalledOnce();
+    key(input, "ArrowUp");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(501);
+  });
+
   it("selects the whole value on the first press when requested, leaving later clicks to the caret", () => {
     const { input } = box({ selectOnFocus: true });
     const press = () => {
