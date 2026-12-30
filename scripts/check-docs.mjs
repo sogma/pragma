@@ -23,14 +23,15 @@ const docsDir = path.join(root, "docs");
 
 // Docs whose prose must stay implementation-free (rule 3). Their only
 // permitted file paths live under the heading named here.
-const SPEC_DOCS = ["protocol.md", "flow-nodes.md"];
+const SPEC_DOCS = ["protocol.md", "flow-nodes.md", "canvas.md"];
 const REFERENCE_SECTION = "Reference implementation";
 
 // Bytes. A doc over its limit fails; a doc not listed gets DEFAULT_LIMIT.
 // Raise a limit deliberately, in the same change that needs it.
 const SIZE_LIMITS = {
   "architecture.md": 33_700,
-  "protocol.md": 169_432,
+  "protocol.md": 127_600,
+  "canvas.md": 51_000,
   "flow-nodes.md": 59_433,
   "publishing.md": 20_487,
   "deployment.md": 10_980,

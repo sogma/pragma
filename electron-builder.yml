@@ -36,10 +36,10 @@ files:
   # Outside src/, so listed on its own. Without it, packaged builds scaffold
   # an empty space (scaffoldSpace.ts).
   - templates/**/*
-  # Read at run time and served to models a section at a time
-  # (protocolSpec.ts); without either, packaged builds offer no spec tool.
+  # The spec tool needs every document to resolve links between sections.
   - docs/protocol.md
   - docs/flow-nodes.md
+  - docs/canvas.md
   - bin/**/*
   - dist/web/**/*
   - dist/agents/*.mjs

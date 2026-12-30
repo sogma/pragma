@@ -1,6 +1,6 @@
 // A gradient layer's gradient, or a shape's: its words in `data-gradient`, and
 // the SVG element that draws it, the same in the file, on the stage and in the
-// server's picture (docs/protocol.md's "Canvas layers"). A layer's has pixels
+// server's picture (docs/canvas.md's "Canvas layers"). A layer's has pixels
 // of its own in that picture, since the SVG's come out rounded.
 
 export const GRADIENT_TYPES = ["linear", "radial"] as const;

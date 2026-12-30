@@ -108,6 +108,8 @@ describe("the space's MCP surface", () => {
     const section = await callText("read_pragma_spec", { section: "generateImage" });
     expect(section).toMatch(/^### `generateImage`/);
     expect(section.match(/^#+ /gm)).toHaveLength(1);
+    const canvas = await callText("read_pragma_spec", { section: "canvas.md#canvas-storage" });
+    expect(canvas).toMatch(/^## Canvas storage/);
 
     const missing = (await client.callTool({ name: "read_pragma_spec", arguments: { section: "nope" } })) as {
       content: { text: string }[];

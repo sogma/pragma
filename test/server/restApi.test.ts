@@ -178,8 +178,11 @@ describe("the REST surface", () => {
 
   it("serves Pragma's spec a section at a time", async () => {
     const listing = (await call("/spec")).body;
-    expect(listing.sections).toEqual(expect.arrayContaining(["tables", "flows"]));
+    expect(listing.sections).toEqual(
+      expect.arrayContaining(["tables", "flows", "canvases", "canvas-layers", "layer-masks"]),
+    );
     expect(listing.nodeCategories).toEqual(expect.arrayContaining(["text", "ai"]));
+    expect((await call("/spec/layer-masks")).body.content).toMatch(/^### Layer masks/);
     const { status, body } = await call("/spec/templateVariables");
     expect(status).toBe(200);
     expect(body.content).toMatch(/^### `templateVariables`/);

@@ -1,4 +1,4 @@
-// A canvas as it leaves Pragma, by download or a drag out (docs/protocol.md's
+// A canvas as it leaves Pragma, by download or a drag out (docs/canvas.md's
 // "Writing a canvas"): its file with every image and mask a layer links and
 // every font file its text is set in inlined, so it draws in any browser wherever
 // it is saved.

@@ -1,5 +1,5 @@
 // Pragma's own looks, which a player shows its picture through and a
-// canvas's LUT layer names (docs/protocol.md's "Canvas layers"): black and
+// canvas's LUT layer names (docs/canvas.md's "Canvas layers"): black and
 // whites, each a mix of red, green and blue, so a color matrix draws one
 // exactly where no LUT can be looked up.
 import { type Lut, UNIT_DOMAIN } from "./lutFile.ts";

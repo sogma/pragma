@@ -1,6 +1,6 @@
 // A canvas shape layer's outline and the SVG that draws it: the same markup
 // in the file, on the stage and in the server's picture, so a stroke lies
-// alike in all three (docs/protocol.md's "Canvas layers").
+// alike in all three (docs/canvas.md's "Canvas layers").
 
 import { shortDigest } from "./canonical.ts";
 import { gradientId, gradientMarkup, type LayerGradient } from "./canvasGradient.ts";

@@ -20,8 +20,8 @@ Prime, Courier Prime Sans and DINish are each licensed under the SIL Open
 Font License, Version 1.1, in the OFL.txt beside them, which also names
 their authors.
 
-The protocol, docs/protocol.md and its Flow node catalog
-docs/flow-nodes.md, is not covered by the notice above either. It is
+The protocol (docs/protocol.md, the Flow node catalog docs/flow-nodes.md
+and the Canvas reference docs/canvas.md) is also excluded. It is
 licensed under the Creative Commons Attribution 4.0 International License,
 <https://creativecommons.org/licenses/by/4.0/>, and its examples are
 dedicated to the public domain under CC0 1.0 Universal,

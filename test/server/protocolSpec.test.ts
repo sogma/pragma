@@ -7,9 +7,8 @@ import {
   specToolDescription,
 } from "../../src/server/protocolSpec.ts";
 
-// How a section is named and where it ends, across both docs, then the
-// shipped spec itself: the anchors the tool cites have to resolve in the real
-// docs, or the tool points models at nothing.
+// Check the shipped spec as well as the fixtures so every anchor the tool
+// offers models resolves in the installed docs.
 
 const PROTOCOL = [
   "# Protocol",
@@ -41,21 +40,33 @@ const PROTOCOL = [
 ].join("\n");
 
 const FLOW_NODES = ["# Flow nodes", "", "## Text", "", "### `joinText`", "", "Joins.", ""].join("\n");
+const CANVAS = ["# Canvas", "", "## Canvas layers", "", "### Layer masks", "", "Masks.", ""].join("\n");
 
 describe("parseProtocolSpec", () => {
-  const spec = parseProtocolSpec(PROTOCOL, FLOW_NODES);
+  const spec = parseProtocolSpec(PROTOCOL, FLOW_NODES, CANVAS);
 
   it("lists each part with its sections, and the catalog's categories, skipping titles and anything fenced", () => {
     expect(spec.parts).toEqual([
       { anchor: "tables", sections: ["storage"] },
       { anchor: "flows", sections: ["storage-1", "node-types"] },
+      { anchor: "canvas-layers", sections: ["layer-masks"] },
     ]);
-    expect(sectionAnchors(spec)).toEqual(["tables", "storage", "flows", "storage-1", "node-types"]);
+    expect(sectionAnchors(spec)).toEqual([
+      "tables",
+      "storage",
+      "flows",
+      "storage-1",
+      "node-types",
+      "canvas-layers",
+      "layer-masks",
+    ]);
     expect(spec.nodeCategories).toEqual(["text"]);
   });
 
   it("offers each part with its sections when a name matches nothing", () => {
-    expect(noSuchSection(spec, "nope")).toContain("Sections: tables (storage); flows (storage-1, node-types).");
+    expect(noSuchSection(spec, "nope")).toContain(
+      "Sections: tables (storage); flows (storage-1, node-types); canvas-layers (layer-masks).",
+    );
   });
 
   it("reads a section with its subsections, up to the next section", () => {
@@ -66,6 +77,7 @@ describe("parseProtocolSpec", () => {
     for (const name of ["node-types", "Node types", "#node-types", "protocol.md#node-types"]) {
       expect(spec.read(name)).toBe("### Node types\n\nNodes.");
     }
+    expect(spec.read("canvas.md#layer-masks")).toBe("### Layer masks\n\nMasks.");
   });
 
   it("reads a node type from the catalog by its type id", () => {
@@ -94,11 +106,13 @@ describe("the shipped spec", () => {
 
   it("resolves every anchor the tool cites", async () => {
     const spec = await loadProtocolSpec();
-    const listed = spec?.parts.flatMap((part) => part.sections);
-    expect(listed).toEqual(expect.arrayContaining(["flows", "tables", "applets"]));
-    expect(spec?.nodeCategories).toEqual(expect.arrayContaining(["text"]));
-    expect(spec?.read("applet-nodes")).toMatch(/^#+ Applet nodes/);
-    expect(spec?.read("generateImage")).toMatch(/^### `generateImage`/);
-    expect(spec?.read("templateVariables")).toMatch(/^### `templateVariables`/);
+    expect.assert(spec);
+    const listed = sectionAnchors(spec);
+    expect(listed).toEqual(expect.arrayContaining(["flows", "tables", "applets", "canvases", "canvas-layers"]));
+    expect(spec.nodeCategories).toEqual(expect.arrayContaining(["text"]));
+    for (const anchor of [...listed, ...spec.nodeCategories]) expect(spec.read(anchor), anchor).toBeDefined();
+    expect(spec.read("applet-nodes")).toMatch(/^#+ Applet nodes/);
+    expect(spec.read("generateImage")).toMatch(/^### `generateImage`/);
+    expect(spec.read("templateVariables")).toMatch(/^### `templateVariables`/);
   });
 });

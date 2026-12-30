@@ -33,6 +33,7 @@ const SHIPPED = [
   "templates/luts",
   "docs/protocol.md",
   "docs/flow-nodes.md",
+  "docs/canvas.md",
   "src/server/modelSupport.json",
   "conformance/flows",
   "README.md",

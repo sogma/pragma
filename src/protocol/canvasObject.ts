@@ -1,5 +1,5 @@
 // How a canvas's 3D object is seen and lit, as its attributes hold it
-// (docs/protocol.md's "Canvas layers"), and the mark that says what its
+// (docs/canvas.md's "Canvas layers"), and the mark that says what its
 // picture was drawn from.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";

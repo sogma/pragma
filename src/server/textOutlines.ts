@@ -1,5 +1,5 @@
 // A text layer's glyphs as an SVG of their outlines, laid out as a browser
-// lays out a canvas's text layer (docs/protocol.md's "Canvas layers"): the
+// lays out a canvas's text layer (docs/canvas.md's "Canvas layers"): the
 // one module that imports a font library, reached only through the image
 // processor, which draws the SVG. The library loads on first use, as the
 // image library does.

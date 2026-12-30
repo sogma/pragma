@@ -94,7 +94,7 @@ export interface StackImage {
   effects?: Effects;
 }
 
-/** Text laid out as a browser lays out a canvas's text layer (docs/protocol.md's
+/** Text laid out as a browser lays out a canvas's text layer (docs/canvas.md's
  * "Canvas layers"), its box's top left corner at `x`, `y`, `width` wide or
  * as wide as its longest line. Each character is set in the first of
  * `fonts` that has it, the first giving the lines their height.

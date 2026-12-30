@@ -1,5 +1,5 @@
 // A text's letters as loops, from the outlines the host draws it with
-// (docs/protocol.md's "Canvas layers"), so what is made solid of a text is
+// (docs/canvas.md's "Canvas layers"), so what is made solid of a text is
 // what its flat layer shows.
 import type { CanvasTextOutlinesResponse } from "../../src/protocol/api.ts";
 import { el } from "./dom.ts";

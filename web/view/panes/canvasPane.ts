@@ -5527,7 +5527,7 @@ export function createCanvasPane(
   }
 
   // An infinite canvas's size is the bounds of what its layers draw, every
-  // layer moved so they start at 0, 0 (docs/protocol.md's "Canvas storage").
+  // layer moved so they start at 0, 0 (docs/canvas.md's "Canvas storage").
   // Text is measured as the stage sets it, so the stage draws `next` first,
   // unless `drawn` says it already does.
   //

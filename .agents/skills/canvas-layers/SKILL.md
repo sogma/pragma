@@ -14,9 +14,9 @@ such as grain only has to look the same, not match pixel for pixel.
 The file on its own may show less. The editor uses the same styles and
 filters, so most settings match there for free: keep those. When one would
 need extra machinery only for the file, write the closest cheap result and say
-in `protocol.md` what it leaves out, as LUT files do.
+in `canvas.md` what it leaves out, as LUT files do.
 
-Read the [Canvas layers rules](../../../docs/protocol.md#canvas-layers), then
+Read the [Canvas layers rules](../../../docs/canvas.md#canvas-layers), then
 follow the closest existing setting through its tests. Paths below start at
 the repository root.
 
@@ -36,7 +36,7 @@ the repository root.
 ## Settle before writing code
 
 State an answer to each of these with the design, and quote the
-`protocol.md` wording it needs.
+`canvas.md` wording it needs.
 
 - **What does it blend with?** An effect is a step in its layer's `filter`,
   so it can blend with its own layer. Only a whole layer can blend with the
@@ -154,7 +154,7 @@ The canvas adds these rules:
 
 ## Keep the rest in step
 
-- In `docs/protocol.md` a drawn setting usually touches four places: its own
+- In `docs/canvas.md` a drawn setting usually touches four places: its own
   bullet, the list of which kinds take it, the drawing order and the derived
   styles. Raise the size cap in `scripts/check-docs.mjs` by what you added.
 - Check whether `templates/space/projects/getting-started/poster.canvas.html`

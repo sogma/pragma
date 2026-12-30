@@ -1,4 +1,4 @@
-// How heavy a canvas's text is drawn (docs/protocol.md's "Canvas layers"): the
+// How heavy a canvas's text is drawn (docs/canvas.md's "Canvas layers"): the
 // weight of its font it is set in, by CSS's own matching, and how much its
 // letters are thickened past that. The picture, the editor and the Weight menu
 // must agree on both, or a pick would save as another weight than it showed.

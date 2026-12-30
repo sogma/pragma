@@ -1,5 +1,5 @@
 // What gives a canvas layer depth, as its attributes hold it
-// (docs/protocol.md's "Canvas layers"), and the mark that says what its
+// (docs/canvas.md's "Canvas layers"), and the mark that says what its
 // snapshot was drawn from.
 import type {
   CanvasImageLayer,

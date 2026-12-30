@@ -1,10 +1,6 @@
-// docs/protocol.md and its Flow node catalog, docs/flow-nodes.md, served to
-// models a section at a time by the assistant and both encodings of the agent
-// API, so one writing a Flow, Table or Applet works from the format, not
-// from an example showing only the node types and fields it happens to use.
-//
-// Read from the install, never a space: a packaged build carries the files
-// only because electron-builder.yml and scripts/pack-npm.mjs list them.
+// The assistant and agent API share the installed spec so a space cannot
+// change the rules models read. Every spec document must ship through
+// electron-builder.yml and scripts/pack-npm.mjs.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -13,20 +9,18 @@ import { findSection, type MarkdownOutline, outlineOf, sectionText } from "../pr
 
 const DOCS_DIR = path.join(PACKAGE_ROOT, "docs");
 
-/** One part of protocol.md, a `##` heading, with the anchors of the `###`
- * sections under it. */
+/** A `##` heading with the anchors of the `###` sections under it. */
 export interface SpecPart {
   anchor: string;
   sections: string[];
 }
 
 export interface ProtocolSpec {
-  /** protocol.md's parts, in order. */
+  /** The protocol and Canvas parts in reading order. */
   parts: SpecPart[];
   /** flow-nodes.md's `##` sections' anchors: the node categories. */
   nodeCategories: string[];
-  /** One section with its subsections, from either doc, named by any
-   * heading's anchor or title; undefined when none matches. */
+  /** Any heading's section including its subsections, by anchor or title. */
   read(name: string): string | undefined;
 }
 
@@ -40,14 +34,15 @@ const partsOf = (doc: MarkdownOutline): SpecPart[] =>
       .map((section) => section.anchor),
   }));
 
-/** Both docs as one spec. A lookup takes the first heading whose anchor
- * matches; scripts/check-docs.mjs keeps an anchor from naming a heading in
- * both. */
-export function parseProtocolSpec(protocol: string, flowNodes: string): ProtocolSpec {
-  const docs = [outlineOf(protocol), outlineOf(flowNodes)];
+/** Links resolve by anchor alone. scripts/check-docs.mjs keeps anchors
+ * unique across the spec. */
+export function parseProtocolSpec(protocol: string, flowNodes: string, canvas: string): ProtocolSpec {
+  const formats = [outlineOf(protocol), outlineOf(canvas)];
+  const nodes = outlineOf(flowNodes);
+  const docs = [...formats, nodes];
   return {
-    parts: partsOf(docs[0]),
-    nodeCategories: topSections(docs[1]).map((section) => section.anchor),
+    parts: formats.flatMap(partsOf),
+    nodeCategories: topSections(nodes).map((section) => section.anchor),
     read(name) {
       for (const doc of docs) {
         const section = findSection(doc, name);
@@ -60,18 +55,16 @@ export function parseProtocolSpec(protocol: string, flowNodes: string): Protocol
 
 let loading: Promise<ProtocolSpec | undefined> | undefined;
 
-/** The spec this install ships, read once. Undefined when the install lacks
- * either doc, and then no surface offers it. */
+/** Offer the spec only if all its documents are installed. */
 export function loadProtocolSpec(): Promise<ProtocolSpec | undefined> {
   const read = (name: string) => readFile(path.join(DOCS_DIR, name), "utf8");
-  loading ??= Promise.all([read("protocol.md"), read("flow-nodes.md")]).then(
-    ([protocol, flowNodes]) => parseProtocolSpec(protocol, flowNodes),
+  loading ??= Promise.all([read("protocol.md"), read("flow-nodes.md"), read("canvas.md")]).then(
+    (docs) => parseProtocolSpec(...docs),
     () => undefined,
   );
   return loading;
 }
 
-/** Every part and section protocol.md has, by anchor, in order. */
 export function sectionAnchors(spec: ProtocolSpec): string[] {
   return spec.parts.flatMap((part) => [part.anchor, ...part.sections]);
 }
@@ -88,7 +81,7 @@ function sectionMenu(spec: ProtocolSpec): string {
 export function specToolDescription(spec: ProtocolSpec): string {
   return (
     "Read Pragma's document rules by section or linked anchor. Before creating or editing a Flow (.flow.html), " +
-    "Table (.table.html), Class (.class.html), Applet (.applet.html) or canvas, read its format. " +
+    "Table (.table.html), Class (.class.html), Applet (.applet.html) or Canvas (.canvas.html), read its format. " +
     "For Flows also read each node type used. Examples may omit fields. " +
     `Sections include ${sectionMenu(spec)}. Node categories include ${spec.nodeCategories.join(", ")}.`
   );

@@ -1,4 +1,4 @@
-// A layer's mask (docs/protocol.md's "Canvas layers"): what its attributes
+// A layer's mask (docs/canvas.md's "Canvas layers"): what its attributes
 // say, and the SVG `<mask>` they derive.
 //
 // A browser draws one alike for every kind of layer only from two boxes

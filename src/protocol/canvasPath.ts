@@ -1,6 +1,6 @@
 // The line of a canvas's path shape: its words in `data-path`, an SVG path's
 // in percent of the layer's box, and the curves it runs along
-// (docs/protocol.md's "Canvas layers").
+// (docs/canvas.md's "Canvas layers").
 
 export interface PathPlace {
   x: number;

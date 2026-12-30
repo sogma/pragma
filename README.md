@@ -13,14 +13,14 @@ We call Pragma a *creative operating environment* because you can shape the tool
 | Class | `.class.html` | Notes, screenplays, Tables, and media from chosen folders, selected by a filter and shown as rows |
 | Flow | `.flow.html` | A visual workflow that can load documents or rows, transform text, and call models to generate text, images, or video |
 | Applet | `.applet.html` | A small sandboxed app with its own interface |
-| Canvas | `.canvas.html` | A layered picture of linked images, text, shapes, gradients, and adjustments |
+| [Canvas](docs/canvas.md) | `.canvas.html` | A layered picture of images, text, shapes, gradients, 3D objects, and adjustments |
 
 Classes connect documents to tools. A Class selects documents by folder, tag, or another value. Its linked Flows become buttons in each document's Tools tab. The [protocol](docs/protocol.md) specifies every format.
 
 ## What you can do
 
 - **Build visual workflows.** Connect nodes in a graph to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its graph or the command line.
-- **Compose a picture.** Arrange layers in the Canvas view and edit the selected layer in the Controls tab. Embed the canvas in a note or use a Flow to try a different title or image without changing the file. Canvas blends layers and applies adjustments at 32-bit floating-point precision for export, reducing banding in gradients. For further editing, export a 16-bit PNG or a 16- or 32-bit OpenEXR file.
+- **Edit photos and design covers.** [Pragma Canvas](docs/canvas.md) combines layer masks, blend modes, brushes, editable type, and vector shapes. Adjust color with Levels, Curves, or a LUT. Embed the picture in a note or use a Flow to try a different title or image without changing the file. Canvas composites at 32-bit floating-point precision for export, including 16-bit PNG and 16- or 32-bit OpenEXR.
 - **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Permissions are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require a permission of their own, and permissions stay with the host that granted them.
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
@@ -219,6 +219,7 @@ npm run pragma -- start
 Start with the [documentation index](docs/README.md) for formats, configuration, integrations, deployment, and architecture.
 
 - [Protocol](docs/protocol.md) — document formats, capabilities, the `pragma` client, and Flow behavior.
+- [Canvas](docs/canvas.md) — image editing, compositing, export formats, and the editable `.canvas.html` format.
 - [Agent API](docs/agent-api.md) — connecting MCP clients and controlling their access.
 
 ## Why Pragma

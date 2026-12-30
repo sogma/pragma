@@ -1,4 +1,4 @@
-// A canvas's compositing math (docs/protocol.md's "Canvas layers"): W3C
+// A canvas's compositing math (docs/canvas.md's "Canvas layers"): W3C
 // Compositing and Blending Level 1 and Filter Effects Level 1's filter
 // functions on sRGB pixels. It imports no image library, so an image processor
 // only decodes the layers and encodes the result around it.

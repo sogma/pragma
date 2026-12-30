@@ -461,7 +461,7 @@ It reads a raster image, a PNG, JPEG, GIF, WebP or AVIF, or a [canvas](protocol.
 
 Flattens the space [canvas](protocol.md#canvases) to a PNG. Wired values replace layer content for this run alone. The file never changes. `properties` holds the saved [metadata](protocol.md#metadata) by key, or `{}` if empty. A key without a value gives `""`, except `tags`, always a list. With no replacements, the picture, `name`, `width`, `height` and `aspect_ratio` match [Load Image](#loadimage).
 
-Each image or text layer with a unique `data-id` gets a pin, top first, including layers in groups and in 3D. Its id joins the layer id, a dot and `image` or `text` (`l_e284c7d9.image`), so renaming a layer keeps its wires. Wired images use their native size with the layer's [scaling and placement](protocol.md#canvas-layers). All layer settings apply. A 3D layer keeps its snapshot unless replaced. A host unable to draw a visible replacement in 3D fails the node and names the layer. The node asks for the scopes of the images, masks, fonts and LUTs it draws from.
+Each image or text layer with a unique `data-id` gets a pin, top first, including layers in groups and in 3D. Its id joins the layer id, a dot and `image` or `text` (`l_e284c7d9.image`), so renaming a layer keeps its wires. Wired images use their native size with the layer's [scaling and placement](canvas.md#image-scaling-and-placement). All layer settings apply. A 3D layer keeps its snapshot unless replaced. A host unable to draw a visible replacement in 3D fails the node and names the layer. The node asks for the scopes of the images, masks, fonts and LUTs it draws from.
 
 `layers` records each `{ id, name, kind }` at the last read so a run and an editor can type edges without reading the canvas. On refresh a missing layer stays while wired, marked `gone: true`. Its pin shows the layer's name and fails the run until disconnected. A wired id matching zero or multiple layers fails the node.
 
@@ -503,7 +503,7 @@ It reads a clip, an MP4, M4V, MOV or WebM file, in the space or a library, store
 
 ## Adjustments
 
-Each node here gives the image it takes with one change: the [canvas](protocol.md#canvas-layers) adjustment of its name, made as an image layer's own is, at the image's full size, so the same settings look alike in both. `adjust` holds them as `data-adjust` writes one adjustment, and blank they are a new node's. Settings a host can't read, another adjustment's or ones switched off fail the node.
+Each node here gives the image it takes with one change: the [Canvas adjustment](canvas.md#color-adjustments) of its name, made as an image layer's own is, at the image's full size, so the same settings look alike in both. `adjust` holds them as `data-adjust` writes one adjustment, and blank they are a new node's. Settings a host can't read, another adjustment's or ones switched off fail the node.
 
 Adjustments in a row are rounded once, as a canvas's are, when their picture is saved or leaves the run. One that leaves is a JPEG if its original is, a WebP if that is a WebP or an AVIF, and otherwise a PNG. An image nothing changed goes on as it is, and an input that brings nothing gives nothing. In a generated result's name an adjusted image counts by its original and its adjustments, never by its pixels, so a result already paid for is found again.
 

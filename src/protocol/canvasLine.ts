@@ -1,6 +1,6 @@
 // A line's outline on a canvas, its dashes and arrowheads part of it, so a
 // color or a gradient fills it and a stroke runs around it as on any other
-// shape (docs/protocol.md's "Canvas layers").
+// shape (docs/canvas.md's "Canvas layers").
 
 export interface Point {
   x: number;
