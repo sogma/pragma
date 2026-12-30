@@ -10,12 +10,12 @@ export async function tell(
   const { reports } = await takeMigrations().catch(() => ({ reports: [] }));
   // Open before logging so the Console can scroll. Unresolved files alone
   // would reopen it at every start.
-  if (reports.some(({ converted }) => converted.length)) showConsole.set(true);
+  if (reports.some(({ migrated }) => migrated.length)) showConsole.set(true);
   for (const report of reports) logReport(modelConsole, report);
 }
 
 function logReport(modelConsole: Pick<ModelConsole, "logEntry">, report: MigrationReport): void {
-  const { singular, plural, converted, unkept, left } = report;
+  const { singular, plural, migrated, unkept, left } = report;
   const count = (n: number) => `${n} ${n === 1 ? singular : plural}`;
   const log = (level: "success" | "warn", label: string, lines: readonly string[]) =>
     modelConsole.logEntry(level, report.label, label, lines.join("\n"));
@@ -23,10 +23,10 @@ function logReport(modelConsole: Pick<ModelConsole, "logEntry">, report: Migrati
     const problems = left.map(({ path, reason }) => `${path} — ${reason}`);
     log("warn", `Couldn't migrate ${count(left.length)}`, problems);
   }
-  if (!converted.length) return;
+  if (!migrated.length) return;
   const missing = new Set(unkept);
-  const kept = converted.filter((path) => !missing.has(path));
-  log("success", `Migrated ${count(converted.length)}`, [
+  const kept = migrated.filter((path) => !missing.has(path));
+  log("success", `Migrated ${count(migrated.length)}`, [
     ...kept,
     ...(kept.length ? ["", "History keeps the earlier versions for up to 7 days."] : []),
     ...(kept.length && unkept.length ? [""] : []),

@@ -74,7 +74,7 @@ export interface MigrationReport {
   label: string;
   singular: string;
   plural: string;
-  converted: string[];
+  migrated: string[];
   unkept: string[];
   left: { path: string; reason: string }[];
 }
@@ -2948,10 +2948,10 @@ export interface FileTypeSettings {
   showAllFileTypes: boolean;
 }
 
-// GET and POST /api/older-files-settings: whether opening a space may rewrite
+// GET and POST /api/file-migration-settings: whether opening a space may rewrite
 // its files saved in an older format, one answer for every space on the host.
-export interface OlderFilesSettings {
-  convertOlderFiles: boolean;
+export interface FileMigrationSettings {
+  migrateFiles: boolean;
 }
 
 // /api/history/* — earlier versions of the space's files, kept as host state.

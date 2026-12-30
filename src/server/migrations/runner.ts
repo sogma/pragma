@@ -1,4 +1,4 @@
-import { convertsOlderFiles, findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
+import { findSpaceId, loadGlobalConfig, migratesFiles } from "../../config/loadConfig.ts";
 import type { MigrationReport } from "../../protocol/api.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { writeMigratedDocument } from "../history.ts";
@@ -31,7 +31,7 @@ async function applyToFile(root: string, path: string, migration: FileMigration,
       }
       if (result.kind === "unchanged" || result.content === content) return;
       const kept = await writeMigratedDocument(root, file, result.content);
-      report.converted.push(path);
+      report.migrated.push(path);
       if (kept === undefined) report.unkept.push(path);
     });
   } catch {
@@ -44,14 +44,14 @@ export async function runMigrations(root: string, migrations: readonly FileMigra
   if (!migrations.length) return reports;
   try {
     const config = loadGlobalConfig();
-    if (!convertsOlderFiles(config)) return reports;
+    if (!migratesFiles(config)) return reports;
     const spaceId = findSpaceId(config, root);
     let files: string[] | undefined;
     for (const migration of migrations) {
       let blocked = false;
       const run = async () => {
         // Another window may have disabled migration while we waited for the lock.
-        if (!convertsOlderFiles(loadGlobalConfig())) {
+        if (!migratesFiles(loadGlobalConfig())) {
           blocked = true;
           return false;
         }
@@ -61,14 +61,14 @@ export async function runMigrations(root: string, migrations: readonly FileMigra
         const report: MigrationReport = {
           id: migration.id,
           ...(migration.display ?? { label: "Migration", singular: "file", plural: "files" }),
-          converted: [],
+          migrated: [],
           unkept: [],
           left: [],
         };
         for (const path of files) {
           if (migration.matches(path)) await applyToFile(root, path, migration, report);
         }
-        if (report.converted.length || report.left.length) reports.push(report);
+        if (report.migrated.length || report.left.length) reports.push(report);
         // A later step may need the output of this one.
         blocked = report.left.length > 0;
         return !blocked;

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { convertsOlderFiles, findSpaceId, keepsHistory, loadGlobalConfig } from "../../../src/config/loadConfig.ts";
+import { findSpaceId, keepsHistory, loadGlobalConfig, migratesFiles } from "../../../src/config/loadConfig.ts";
 import { contentFiles } from "../../../src/server/contentFiles.ts";
 import { readCompletedMigrations } from "../../../src/server/migrationStore.ts";
 import { migrations } from "../../../src/server/migrations/index.ts";
@@ -14,7 +14,7 @@ const selected = positionals[0] ?? config.spacePath;
 if (!selected) throw new Error("Pass a space path or select a space in Pragma.");
 const root = path.resolve(selected);
 const spaceId = findSpaceId(config, root);
-const enabled = convertsOlderFiles(config);
+const enabled = migratesFiles(config);
 const summary = {
   root,
   mode: values["if-enabled"] ? "if-enabled" : "next-open",

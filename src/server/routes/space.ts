@@ -1,10 +1,10 @@
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import {
-  convertsOlderFiles,
   findSpaceId,
   loadGlobalConfig,
   MAX_RECENT_SPACES,
+  migratesFiles,
   type PragmaGlobalConfig,
   rememberKnownSpace,
   saveGlobalConfig,
@@ -18,6 +18,7 @@ import type {
   ClassRowsResponse,
   ContextPicksRequestBody,
   ContextPicksResponse,
+  FileMigrationSettings,
   FileTypeSettings,
   FlowAppModeRequestBody,
   FolderEntry,
@@ -35,7 +36,6 @@ import type {
   LibraryLabelRequestBody,
   LibraryOffer,
   LocalSortRequestBody,
-  OlderFilesSettings,
   RecentFlowsResponse,
   RootPathsResponse,
   SpaceChangesResponse,
@@ -377,14 +377,14 @@ export function mountSpaceRoutes(
   });
 
   // Install-global too, since it is read before any window opens.
-  app.all("/api/older-files-settings", async (c) => {
+  app.all("/api/file-migration-settings", async (c) => {
     if (c.req.method === "GET") {
-      return c.json<OlderFilesSettings>({ convertOlderFiles: convertsOlderFiles(loadGlobalConfig()) });
+      return c.json<FileMigrationSettings>({ migrateFiles: migratesFiles(loadGlobalConfig()) });
     }
     if (c.req.method !== "POST") return c.body(null, 405);
-    const { convertOlderFiles } = (await c.req.json()) as Partial<OlderFilesSettings>;
-    if (typeof convertOlderFiles !== "boolean") return c.text("convertOlderFiles must be true or false", 400);
-    saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: convertOlderFiles ? undefined : false });
+    const { migrateFiles } = (await c.req.json()) as Partial<FileMigrationSettings>;
+    if (typeof migrateFiles !== "boolean") return c.text("migrateFiles must be true or false", 400);
+    saveGlobalConfig({ ...loadGlobalConfig(), migrateFiles: migrateFiles ? undefined : false });
     return c.body(null, 204);
   });
 

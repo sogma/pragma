@@ -56,13 +56,12 @@ it("finishes migrations before removing spaces that never received a request", (
 it("saves the host's automatic migration preference and omits its default", async () => {
   isolateConfig();
   const app = createSpaceApiRoutes(tempSpace(), undefined, { ownMachine: true });
-  const url = "/api/older-files-settings";
-  const set = (convertOlderFiles: unknown) =>
-    app.request(url, { method: "POST", body: JSON.stringify({ convertOlderFiles }) });
-  expect(await (await app.request(url)).json()).toEqual({ convertOlderFiles: true });
+  const url = "/api/file-migration-settings";
+  const set = (migrateFiles: unknown) => app.request(url, { method: "POST", body: JSON.stringify({ migrateFiles }) });
+  expect(await (await app.request(url)).json()).toEqual({ migrateFiles: true });
   expect((await set("no")).status).toBe(400);
   expect((await set(false)).status).toBe(204);
-  expect(await (await app.request(url)).json()).toEqual({ convertOlderFiles: false });
+  expect(await (await app.request(url)).json()).toEqual({ migrateFiles: false });
   expect((await set(true)).status).toBe(204);
-  expect(loadGlobalConfig()).not.toHaveProperty("convertOlderFiles");
+  expect(loadGlobalConfig()).not.toHaveProperty("migrateFiles");
 });

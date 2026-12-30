@@ -73,6 +73,7 @@ import type {
   ExistingSogmaSite,
   FileDescriptionResponse,
   FileInfoResponse,
+  FileMigrationSettings,
   FileResponse,
   FileSha256Response,
   FileTypeSettings,
@@ -171,7 +172,6 @@ import type {
   NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
-  OlderFilesSettings,
   PassageResults,
   PixelFormatResponse,
   PragmaLutsResponse,
@@ -1330,16 +1330,16 @@ export async function postFileTypeSettings(showAllFileTypes: boolean): Promise<v
   });
 }
 
-export async function fetchOlderFilesSettings(): Promise<OlderFilesSettings> {
-  return request<OlderFilesSettings>("/api/older-files-settings", {
+export async function fetchFileMigrationSettings(): Promise<FileMigrationSettings> {
+  return request<FileMigrationSettings>("/api/file-migration-settings", {
     fallback: "Failed to load the Automatic file migration setting",
   });
 }
 
-export async function postOlderFilesSettings(convertOlderFiles: boolean): Promise<void> {
-  await requestVoid("/api/older-files-settings", {
+export async function postFileMigrationSettings(migrateFiles: boolean): Promise<void> {
+  await requestVoid("/api/file-migration-settings", {
     method: "POST",
-    body: { convertOlderFiles } satisfies OlderFilesSettings,
+    body: { migrateFiles } satisfies FileMigrationSettings,
     fallback: "Couldn't save the Automatic file migration setting",
   });
 }

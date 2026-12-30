@@ -47,7 +47,7 @@ export interface PragmaGlobalConfig {
   keepHistory?: boolean;
   // Whether opening a space may rewrite its files saved in an older format
   // (Settings → Advanced). Absent is on: only an explicit false stops it.
-  convertOlderFiles?: boolean;
+  migrateFiles?: boolean;
   // Whether model calls are kept in each space's generation log (Settings →
   // AI Models). Absent is on: only an explicit false stops it.
   keepGenerationLog?: boolean;
@@ -954,8 +954,8 @@ export function keepsHistory(config: PragmaGlobalConfig): boolean {
   return config.keepHistory !== false;
 }
 
-export function convertsOlderFiles(config: PragmaGlobalConfig): boolean {
-  return config.convertOlderFiles !== false;
+export function migratesFiles(config: PragmaGlobalConfig): boolean {
+  return config.migrateFiles !== false;
 }
 
 export function keepsGenerationLog(config: PragmaGlobalConfig): boolean {

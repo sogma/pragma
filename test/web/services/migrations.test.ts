@@ -11,7 +11,7 @@ async function told(...results: Partial<MigrationReport>[]) {
       label: "Notes",
       singular: "note",
       plural: "notes",
-      converted: [],
+      migrated: [],
       unkept: [],
       left: [],
       ...result,
@@ -40,8 +40,8 @@ it("opens the Console once for all migrations and names each migration's files",
   expect(await told()).toEqual({ opened: [], logged: [] });
   expect(
     await told(
-      { converted: [A, B] },
-      { id: "stories", label: "Stories", singular: "story", plural: "stories", converted: ["draft.html"] },
+      { migrated: [A, B] },
+      { id: "stories", label: "Stories", singular: "story", plural: "stories", migrated: ["draft.html"] },
     ),
   ).toEqual({
     opened: [true],
@@ -53,7 +53,7 @@ it("opens the Console once for all migrations and names each migration's files",
 });
 
 it("puts the History note after the files it kept and lists the others separately", async () => {
-  const lines = async (unkept: string[]) => (await told({ converted: [A, B], unkept })).logged[0][3];
+  const lines = async (unkept: string[]) => (await told({ migrated: [A, B], unkept })).logged[0][3];
   expect(await lines([B])).toEqual([A, "", KEPT, "", UNKEPT, B]);
   expect(await lines([A, B])).toEqual([UNKEPT, A, B]);
 });

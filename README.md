@@ -195,7 +195,7 @@ Settings manages the other fields on every host:
 - `sharing`: `{ kind: "s3", endpoint, bucket, region?, accessKeyId }`, an S3-compatible bucket (Settings → Files → Sharing) that frames and references go through for a provider that takes them only as links. Each file is reached by a link that expires after a day and deleted when its job ends. Its secret access key rests with the API keys.
 - `moveToTrash`: whether Delete moves files to the trash (Settings → Files). On when absent.
 - `showAllFileTypes`: whether the space lists every file, to the assistant and agents too (Settings → Files). Off when absent.
-- `convertOlderFiles` controls **Automatic file migration** in Settings → Advanced. It defaults to on. Pragma records completed migrations in `spaceStorage/<id>/migrations.json` under the configuration directory. When off, Pragma skips the completion check and file scan. Turn it back on and reopen the space to run pending migrations.
+- `migrateFiles` controls **Automatic file migration** in Settings → Advanced. It defaults to on. Pragma records completed migrations in `spaceStorage/<id>/migrations.json` under the configuration directory. When off, Pragma skips the completion check and file scan. Turn it back on and reopen the space to run pending migrations.
 - `spaces` and `recentSpaceIds`: the registry of known spaces, `id → { path, label, trusted }`, which also records where each library a space declares sits on this machine, and the switcher's short list of ids.
 
 Publish targets go in `publishers`, described in [publisher configuration](docs/publishing.md#publisher-configuration).

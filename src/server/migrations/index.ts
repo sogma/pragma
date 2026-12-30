@@ -19,13 +19,13 @@ export async function startMigrations(root: string): Promise<void> {
     const report = reports.find((item) => item.id === id);
     const previous = prior?.find((item) => item.id === id);
     if (!report) {
-      if (previous?.converted.length) pending.push({ ...previous, left: [] });
+      if (previous?.migrated.length) pending.push({ ...previous, left: [] });
       continue;
     }
-    const count = report.converted.length;
+    const count = report.migrated.length;
     if (count) console.log(`Migrated ${count} ${count === 1 ? report.singular : report.plural}`);
-    if (previous?.converted.length) {
-      report.converted = [...new Set([...previous.converted, ...report.converted])];
+    if (previous?.migrated.length) {
+      report.migrated = [...new Set([...previous.migrated, ...report.migrated])];
       report.unkept = [...new Set([...previous.unkept, ...report.unkept])];
     }
     pending.push(report);

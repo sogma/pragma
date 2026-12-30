@@ -1,4 +1,4 @@
-import { fetchOlderFilesSettings, postOlderFilesSettings } from "./core/apiClient.ts";
+import { fetchFileMigrationSettings, postFileMigrationSettings } from "./core/apiClient.ts";
 import { must } from "./lib/dom.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { type ServiceSettingsDeps, servicePages } from "./serviceSettings.ts";
@@ -85,14 +85,14 @@ export function createSettingsPages(deps: SettingsPagesDeps): MountSettingsPage 
     advanced(root) {
       bindToggle(must("#setting-stats", root), settings.showStats);
       bindToggle(must("#setting-console", root), settings.showConsole);
-      const convertOlderFiles = createServerSetting({
+      const migrateFiles = createServerSetting({
         initial: true,
-        fetch: async () => (await fetchOlderFilesSettings()).convertOlderFiles,
-        save: postOlderFilesSettings,
+        fetch: async () => (await fetchFileMigrationSettings()).migrateFiles,
+        save: postFileMigrationSettings,
         onSaveFailed: (error) => window.alert(error instanceof Error ? error.message : "Couldn't save the setting"),
       });
-      bindToggle(must("#setting-convert-older-files", root), convertOlderFiles);
-      return convertOlderFiles.refresh;
+      bindToggle(must("#setting-file-migration", root), migrateFiles);
+      return migrateFiles.refresh;
     },
   };
   return (category, root) => {

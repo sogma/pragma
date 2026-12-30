@@ -42,8 +42,8 @@ it("lists once, applies pending migrations in registration order and skips the n
   const list = vi.spyOn(contentFiles, "list");
   const open = () => runMigrations(root, [first, second]);
   expect(await open()).toMatchObject([
-    { id: "start", converted: ["a.md"] },
-    { id: "finish", converted: ["a.md"] },
+    { id: "start", migrated: ["a.md"] },
+    { id: "finish", migrated: ["a.md"] },
   ]);
   expect(read("a.md")).toBe("new");
   expect(read("c.txt")).toBe("old");
@@ -80,14 +80,14 @@ it("finishes a partial migration before running later steps", async () => {
   write("b.md", "old");
   const open = () => runMigrations(root, [first, second]);
   expect(await open()).toMatchObject([
-    { id: "start", converted: ["b.md"], left: [{ path: "a.md", reason: "Missing title" }] },
+    { id: "start", migrated: ["b.md"], left: [{ path: "a.md", reason: "Missing title" }] },
   ]);
   expect(read("a.md")).toBe("broken");
   expect(read("b.md")).toBe("middle");
   write("a.md", "old");
   expect(await open()).toMatchObject([
-    { id: "start", converted: ["a.md"] },
-    { id: "finish", converted: ["a.md", "b.md"] },
+    { id: "start", migrated: ["a.md"] },
+    { id: "finish", migrated: ["a.md", "b.md"] },
   ]);
   expect(await open()).toEqual([]);
 });
@@ -98,21 +98,21 @@ it("retries after an unreadable folder", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   expect(await runMigrations(root, [first])).toEqual([]);
   expect(warn).toHaveBeenCalledOnce();
-  expect(await runMigrations(root, [first])).toMatchObject([{ converted: ["a.md"] }]);
+  expect(await runMigrations(root, [first])).toMatchObject([{ migrated: ["a.md"] }]);
 });
 
 it("reports an unreadable file without exposing its absolute path and retries it", async () => {
   write("a.md", "old");
   vi.spyOn(contentFiles, "readText").mockRejectedValueOnce(new Error(path.join(root, "a.md")));
   const reports = await runMigrations(root, [first]);
-  expect(reports).toMatchObject([{ converted: [], left: [{ path: "a.md", reason: expect.any(String) }] }]);
+  expect(reports).toMatchObject([{ migrated: [], left: [{ path: "a.md", reason: expect.any(String) }] }]);
   expect(reports[0].left[0].reason).not.toContain(root);
   expect(read("a.md")).toBe("old");
-  expect(await runMigrations(root, [first])).toMatchObject([{ converted: ["a.md"] }]);
+  expect(await runMigrations(root, [first])).toMatchObject([{ migrated: ["a.md"] }]);
 });
 
 it("skips completion checks and scans while disabled, then runs pending steps on reopen", async () => {
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+  saveGlobalConfig({ ...loadGlobalConfig(), migrateFiles: false });
   const check = vi.spyOn(migrationStore(), "runIfPending");
   const list = vi.spyOn(contentFiles, "list");
   const readText = vi.spyOn(contentFiles, "readText");
@@ -126,10 +126,10 @@ it("skips completion checks and scans while disabled, then runs pending steps on
   expect(readText).not.toHaveBeenCalled();
   expect(read("a.md")).toBe("old");
   expect(await historyVersions(root, "a.md")).toEqual([]);
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
+  saveGlobalConfig({ ...loadGlobalConfig(), migrateFiles: true });
   expect(await open()).toMatchObject([
-    { id: "start", converted: ["a.md"] },
-    { id: "finish", converted: ["a.md", "b.md"] },
+    { id: "start", migrated: ["a.md"] },
+    { id: "finish", migrated: ["a.md", "b.md"] },
   ]);
   expect(read("a.md")).toBe("new");
 });
@@ -140,7 +140,7 @@ it("stops before scanning if migration was disabled while waiting for the lock",
   const store = migrationStore();
   const runIfPending = store.runIfPending.bind(store);
   const check = vi.spyOn(store, "runIfPending").mockImplementationOnce((space, id, run) => {
-    saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: false });
+    saveGlobalConfig({ ...loadGlobalConfig(), migrateFiles: false });
     return runIfPending(space, id, run);
   });
   const open = () => runMigrations(root, [first, second]);
@@ -148,15 +148,15 @@ it("stops before scanning if migration was disabled while waiting for the lock",
   expect(check).toHaveBeenCalledOnce();
   expect(list).not.toHaveBeenCalled();
   expect(read("a.md")).toBe("old");
-  saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: true });
-  expect(await open()).toMatchObject([{ converted: ["a.md"] }, { converted: ["a.md"] }]);
+  saveGlobalConfig({ ...loadGlobalConfig(), migrateFiles: true });
+  expect(await open()).toMatchObject([{ migrated: ["a.md"] }, { migrated: ["a.md"] }]);
   expect(read("a.md")).toBe("new");
 });
 
 it("keeps the exact pre-migration text even right after an edit", async () => {
   write("a.md", "before");
   await writeDocument(root, path.join(root, "a.md"), "old", { source: "edit" });
-  expect(await runMigrations(root, [first])).toMatchObject([{ converted: ["a.md"], unkept: [] }]);
+  expect(await runMigrations(root, [first])).toMatchObject([{ migrated: ["a.md"], unkept: [] }]);
   const versions = await historyVersions(root, "a.md");
   expect(versions).toHaveLength(2);
   expect(await historyVersion(root, "a.md", versions[0].id)).toMatchObject({ content: "old" });
@@ -165,7 +165,7 @@ it("keeps the exact pre-migration text even right after an edit", async () => {
 it("reports updates without an earlier version when History is off", async () => {
   saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });
   write("a.md", "old");
-  expect(await runMigrations(root, [first])).toMatchObject([{ converted: ["a.md"], unkept: ["a.md"] }]);
+  expect(await runMigrations(root, [first])).toMatchObject([{ migrated: ["a.md"], unkept: ["a.md"] }]);
   expect(await historyVersions(root, "a.md")).toEqual([]);
   expect(await runMigrations(root, [first])).toEqual([]);
 });
