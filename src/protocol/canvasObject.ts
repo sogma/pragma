@@ -37,6 +37,13 @@ export interface OwnLight extends ObjectLight {
   hidden?: boolean;
 }
 
+export interface ObjectShading {
+  /** Show the model's base colors and textures while keeping its light settings. */
+  unlit?: boolean;
+  /** From each material's own roughness toward matte at -100 or glossy at 100. */
+  shine?: number;
+}
+
 /** The shadow an object casts on the ground, in whole percent. */
 export interface GroundShadow {
   amount: number;
@@ -51,6 +58,7 @@ export const VIEW_LIMITS = {
   lens: { min: 8, max: 200 },
 } as const;
 const ROLL_LIMITS = { roll: { min: -180, max: 180 } } as const;
+export const OBJECT_SHINE_LIMITS = { min: -100, max: 100 } as const;
 export const LIGHT_LIMITS = {
   right: { min: -90, max: 90 },
   up: { min: -90, max: 90 },
@@ -143,6 +151,19 @@ export function ownLightValue(light: OwnLight): string {
   return `${lightValue(light)}${light.hidden ? " hidden" : ""}`;
 }
 
+export function parseShading(text: string): ObjectShading | undefined {
+  const [mode, ...rest] = wordsOf(text);
+  if (mode !== "lit" && mode !== "unlit") return undefined;
+  const value = rest.length ? readNumbers(rest, { shine: OBJECT_SHINE_LIMITS }) : { shine: 0 };
+  if (!value) return undefined;
+  return { ...(mode === "unlit" && { unlit: true }), ...(value.shine && value) };
+}
+
+export function shadingValue({ unlit, shine }: ObjectShading): string | undefined {
+  if (!shine) return unlit ? "unlit" : undefined;
+  return `${unlit ? "unlit" : "lit"} ${shine}`;
+}
+
 export function parseGroundShadow(text: string): GroundShadow | undefined {
   const { words, off } = switchedOff(wordsOf(text));
   const numbers = readNumbers(words, GROUND_SHADOW_LIMITS);
@@ -158,10 +179,9 @@ export function isSnapshotMark(text: string): boolean {
 }
 
 /** What an object's snapshot is drawn from, its model aside. */
-export interface ObjectSettings {
+export interface ObjectSettings extends ObjectShading {
   view: ObjectView;
   light?: OwnLight;
-  unlit?: boolean;
   groundShadow?: GroundShadow;
   /** The side of its square box. */
   width: number;
@@ -207,5 +227,6 @@ export function snapshotLighting(
  * model's contents. */
 export function snapshotMark(settings: ObjectSettings, global: ObjectLight | undefined, model: string): string {
   const { light, shadow, rotation } = snapshotLighting(settings, global, settings.rotation);
-  return markOf([model, viewValue(settings.view), light, shadow, settings.width, rotation]);
+  const shine = !settings.unlit && settings.shine ? [settings.shine] : [];
+  return markOf([model, viewValue(settings.view), light, shadow, settings.width, rotation, ...shine]);
 }

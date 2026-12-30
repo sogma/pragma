@@ -365,7 +365,7 @@ import {
 import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import type { SelectionBrushSettings } from "../../lib/selectionBrushSettings.ts";
-import { createSliderRow, type SliderRow } from "../../lib/sliderRow.ts";
+import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
@@ -494,7 +494,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasLutLayer, "lut">> &
   Partial<Pick<CanvasFilmLayer, "film">> &
   Partial<Pick<CanvasVignetteLayer, "vignette">> &
-  Partial<Pick<CanvasObjectLayer, "model" | "view" | "light" | "unlit" | "groundShadow">> &
+  Partial<Pick<CanvasObjectLayer, "model" | "view" | "light" | "unlit" | "shine" | "groundShadow">> &
   Partial<Pick<CanvasTextLayer, "extrusion">> &
   LayerAdjustments &
   LayerEffects & {
@@ -669,7 +669,7 @@ const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 10
 // those of its depth.
 const settingNames = (...names: (keyof LayerChange)[]): ReadonlySet<string> => new Set(names);
 const REDRAWS: Record<SnapshotLayer["kind"] & string, ReadonlySet<string>> = {
-  object: settingNames("model", "view", "light", "unlit", "groundShadow", "width", "height", "rotation"),
+  object: settingNames("model", "view", "light", "unlit", "shine", "groundShadow", "width", "height", "rotation"),
   shape: settingNames(...SHAPE_SOLID_FIELDS, "rotation"),
   text: settingNames(
     ...(["text", "font", "fontFamily", "weight", "thicken", "size", "lineHeight", "tracking"] as const),
@@ -9069,7 +9069,7 @@ export function createCanvasPane(
 
   // How a layer is seen and lit in 3D, which the settings of an object end with
   // as a solid's 3D does, and what is wrong with its picture.
-  function settingsIn3D(at: () => LayerPath, shine?: SliderRow) {
+  function settingsIn3D(at: () => LayerPath, kind: "object" | "extrusion") {
     const current = () => layerAtPath(shownLayers(), at());
     const held = () => {
       const layer = current();
@@ -9085,8 +9085,8 @@ export function createCanvasPane(
       return layer ? (setIn3D(layer, light ? { ...rest, light } : rest) as LayerChange) : {};
     };
     const fields = createObjectFields({
+      kind,
       contextMenu: deps.contextMenu,
-      shine,
       preview(change) {
         if (change.light && usesGlobal()) {
           lightTried = change.light;
@@ -9123,13 +9123,14 @@ export function createCanvasPane(
         said = wrong?.key;
         const own = heldIn3D(layer);
         if (!own) return;
-        const { view, light, unlit, groundShadow } = own;
+        const { view, light, unlit, shine, groundShadow } = own;
         fields.show(
           {
             view,
             light: lightInUse(own, shownLight()),
             global: !light || !!light.hidden,
             unlit,
+            shine,
             groundShadow,
           },
           editable,
@@ -9175,7 +9176,7 @@ export function createCanvasPane(
       change: (change) => changeLayer(at(), formed(change)),
       cancel: () => drawStage(),
     });
-    const seen = settingsIn3D(at, form.shine);
+    const seen = settingsIn3D(at, "extrusion");
     element.append(seen.trouble, form.element, ...seen.elements);
     return {
       element,
@@ -9593,7 +9594,7 @@ export function createCanvasPane(
     place.append(x.element, y.element, width.element, lock.element, height.element, reset);
     const rotation = rotationSetting(at);
     const linked = el("div", "canvas-object-link");
-    const seen = settingsIn3D(() => at);
+    const seen = settingsIn3D(() => at, "object");
     let linkedTo: string | undefined;
     return {
       at,

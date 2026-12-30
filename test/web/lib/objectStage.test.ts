@@ -124,6 +124,54 @@ it("shows a shared model's base colors and alpha, then restores its own material
   stage.dispose();
 });
 
+it("adjusts the sampled roughness per layer without changing the shared model or recompiling", async () => {
+  setup();
+  vi.stubGlobal("ImageBitmap", class {});
+  const roughnessMap = new THREE.Texture(document.createElement("canvas"));
+  const coat = new THREE.MeshPhysicalMaterial({ roughness: 0.8, roughnessMap, clearcoat: 0.4 });
+  const metal = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 1 });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(), [coat, metal]);
+  const scene = new THREE.Group().add(box);
+  vi.spyOn(GLTFLoader.prototype, "parseAsync").mockResolvedValue({ scene } as GLTF);
+  const stage = createObjectStage();
+  const model = await stage.load(glb().buffer, "paint.glb");
+  const target = document.createElement("canvas");
+  const look = { view: EXTRUSION.view, light: DEFAULT_LIGHT };
+  stage.draw(target, model, look, 64);
+
+  const versions = box.material.map((each) => each.version);
+  const [finish, other] = box.material.map((material) => {
+    const shader = {
+      uniforms: {},
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    } as THREE.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader, new THREE.WebGLRenderer());
+    expect(shader.fragmentShader).toMatch(/#include <roughnessmap_fragment>\s+roughnessFactor = .*modelFinish/);
+    return shader.uniforms.modelFinish.value as THREE.Vector2;
+  });
+  expect(other).toBe(finish);
+  expect(finish.toArray()).toEqual([1, 0]);
+  stage.draw(target, model, { ...look, shine: 75 }, 64);
+  expect(finish.toArray()).toEqual([0.25, 0]);
+  const region = { box: { width: 64, height: 64 }, x: 0, y: 0, width: 32, height: 32, across: 64, down: 64 };
+  stage.detail({ model, look: { ...look, shine: -25 } }, region);
+  expect(finish.toArray()).toEqual([0.75, 0.25]);
+  await stage.picture(model, { ...look, shine: -100 }, 64);
+  expect(finish.toArray()).toEqual([0, 1]);
+  stage.draw(target, model, { ...look, unlit: true, shine: 75 }, 64);
+  expect(box.material[0]).toBeInstanceOf(THREE.MeshBasicMaterial);
+  stage.draw(target, model, { ...look, shine: 100 }, 64);
+  expect(finish.toArray()).toEqual([0, 0]);
+  stage.draw(target, model, look, 64);
+  expect(finish.toArray()).toEqual([1, 0]);
+  expect(box.material.map((each) => each.version)).toEqual(versions);
+  expect(coat).toMatchObject({ roughness: 0.8, clearcoat: 0.4 });
+  expect(coat.roughnessMap).toBe(roughnessMap);
+  expect(metal).toMatchObject({ roughness: 0.2, metalness: 1 });
+  model.dispose();
+  stage.dispose();
+});
+
 it("holds the front still and keeps both faces in view at the widest lens", () => {
   const { flat, shape } = setup();
   const stage = createObjectStage();

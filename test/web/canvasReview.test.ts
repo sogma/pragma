@@ -258,6 +258,7 @@ describe("what changed in a layer, in words", () => {
       ["Position: 0, 0 → 30, 0"],
     ],
     ["an object's light switched off", object("a"), object("a", { unlit: true }), ["Light: Global light → Off"]],
+    ["an object's shine", object("a"), object("a", { shine: -65 }), ["Shine: 0% → -65%"]],
     [
       "how an object is seen and lit",
       object("a"),

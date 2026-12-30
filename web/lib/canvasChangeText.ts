@@ -404,6 +404,7 @@ const OWN: readonly Field[] = [
   field("Light", ["light", "unlit"], ({ light, unlit }) =>
     unlit ? "Off" : ownLightWords(light as OwnLight | undefined),
   ),
+  field("Shine", ["shine"], ({ shine }) => `${shine ?? 0}%`),
   field("Ground shadow", ["groundShadow"], ({ groundShadow }) => shadowWords(groundShadow as GroundShadow | undefined)),
   {
     label: "Font",

@@ -346,17 +346,24 @@ test("lights every object at once, and one Undo takes the light and all three pi
   expect(await canvas.pictures()).toEqual(before);
 });
 
-test("hiding Light shows a model's base color and texture independently on each layer", async ({ page, request }) => {
-  const texture = await solid("#ff4080");
-  const model = glb([{ texture, color: [0.5, 1, 1, 1], metallic: 0.8, roughness: 0.1 }]);
+function lightFields(page: Page) {
+  const light = page.getByRole("button", { name: "Light enabled", exact: true });
+  const section = page.locator("#inspector-controls .canvas-section").filter({ has: light });
+  const last = section.locator(".canvas-section-body > :last-child");
+  return { light, last, shine: last.getByRole("textbox", { name: "Shine" }) };
+}
+
+async function sharedModel(
+  page: Page,
+  request: APIRequestContext,
+  model: Uint8Array,
+  first: Partial<CanvasObjectLayer>,
+) {
   const box = { width: 100, height: 100, y: 50 };
-  const layers = [object("One", { ...box, unlit: true }), object("Two", { ...box, x: 100 }), WHITE];
+  const layers = [object("One", { ...box, ...first }), object("Two", { ...box, x: 100 }), WHITE];
   const canvas = await open(page, request, layers, { "sides.glb": model });
   await zoomTo(page, 100);
   await canvas.row("One").click();
-  const controls = page.locator("#inspector-controls");
-  const light = controls.getByRole("button", { name: "Light enabled", exact: true });
-  await expect(controls.getByRole("textbox", { name: "Shine" })).toHaveCount(0);
   await page.getByRole("button", { name: "Redraw" }).click();
   await expect.poll(async () => (await canvas.objects()).every(({ mark }) => mark !== "none")).toBe(true);
   const colors = (png: Buffer) =>
@@ -365,6 +372,14 @@ test("hiding Light shows a model's base color and texture independently on each 
       [0.75, 0.5],
     ]);
   const picture = async () => colors(await exported(request, canvas.canvasPath));
+  return { canvas, colors, picture, ...lightFields(page) };
+}
+
+test("hiding Light shows a model's base color and texture independently on each layer", async ({ page, request }) => {
+  const texture = await solid("#ff4080");
+  const model = glb([{ texture, color: [0.5, 1, 1, 1], metallic: 0.8, roughness: 0.1 }]);
+  const { canvas, colors, picture, light, shine } = await sharedModel(page, request, model, { unlit: true });
+  await expect(shine).toBeDisabled();
   const [base, lit] = await picture();
   // The model halves the texture's red in linear space, giving 188 in sRGB.
   expect(base).toEqual([188, 64, 128]);
@@ -372,6 +387,7 @@ test("hiding Light shows a model's base color and texture independently on each 
 
   await light.click();
   await expect.poll(async () => (await canvas.objects())[0].unlit).toBeUndefined();
+  await expect(shine).toBeEnabled();
   expect(await picture()).toEqual([lit, lit]);
   await light.click();
   await expect.poll(canvas.text).toContain('data-shading="unlit"');
@@ -382,6 +398,44 @@ test("hiding Light shows a model's base color and texture independently on each 
   await disk.goto(pathToFileURL(canvas.at("poster.canvas.html")).href);
   await expect.poll(async () => colors(await disk.locator("ol").screenshot())).toEqual([base, lit]);
   await disk.close();
+});
+
+test("Shine changes one copy of a model under global light and resets to its own material", async ({
+  page,
+  request,
+}) => {
+  const model = glb([{ color: [0.8, 0.1, 0.3, 1], metallic: 0.7, roughness: 0.5 }]);
+  const { canvas, colors, picture, light, last, shine } = await sharedModel(page, request, model, {});
+  const slider = last.getByRole("slider", { name: "Shine" });
+  await expect(last).toHaveClass(/\bcentered\b/);
+  await expect(slider).toHaveAttribute("min", "-100");
+  await expect(slider).toHaveAttribute("max", "100");
+  await expect(shine).toHaveValue("0%");
+  const before = await picture();
+  expect(before[0]).toEqual(before[1]);
+
+  const change = async (value: number) => {
+    await canvas.enter("Shine", String(value));
+    await expect.poll(canvas.text).toContain(`data-shading="lit ${value}"`);
+    const changed = await picture();
+    expect(changed[0]).not.toEqual(before[0]);
+    expect(changed[1]).toEqual(before[1]);
+    await expect.poll(async () => colors(await canvas.box.screenshot())).toEqual(changed);
+    return changed[0];
+  };
+  const glossy = await change(80);
+  expect(await change(-80)).not.toEqual(glossy);
+  await expect(page.getByRole("switch", { name: "Global light" })).toBeChecked();
+  await light.click();
+  await expect.poll(canvas.text).toContain('data-shading="unlit -80"');
+  await expect(shine).toBeDisabled();
+  await light.click();
+  await expect.poll(canvas.text).toContain('data-shading="lit -80"');
+  await expect(slider).toHaveValue("-80");
+  await last.locator(".field-mark").dblclick();
+  await expect.poll(canvas.text).not.toContain("data-shading");
+  await expect(shine).toHaveValue("0%");
+  expect(await picture()).toEqual(before);
 });
 
 test("keeps an object's picture when its model is replaced, until Redraw", async ({ page, request }) => {
@@ -860,9 +914,7 @@ test("hiding Light keeps the original colors of the face, bevel and sides in 3D"
   const canvas = await open(page, request, [block, WHITE], {});
   await canvas.row("Block").click();
   const controls = page.locator("#inspector-controls");
-  const light = page.getByRole("button", { name: "Light enabled", exact: true });
-  const section = controls.locator(".canvas-section").filter({ has: light });
-  const shine = section.locator(".canvas-section-body > :last-child").getByRole("textbox", { name: "Shine" });
+  const { light, shine } = lightFields(page);
   const colors = (png: Buffer) => sample(png, [CENTER, [0.72, 0.5], [0.83, 0.5]]);
   const original = [
     [255, 64, 128],

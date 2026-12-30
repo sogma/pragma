@@ -166,6 +166,17 @@ describe("a change to one object", () => {
     expect(drawings.picture).not.toHaveBeenCalled();
   });
 
+  it("uses the saved shine on redraw without changing a model's unlit picture", async () => {
+    const chair = object("chair", { unlit: true });
+    const { edits, drawings, change, objects } = setup(chair);
+    expect(await edits.land(change(0, { shine: -50 }))).toBe(true);
+    expect(objects()[0]).toMatchObject({ shine: -50, snapshot: chair.snapshot, mark: chair.mark });
+    expect(drawings.picture).not.toHaveBeenCalled();
+    expect(await edits.land(change(0, { unlit: undefined }))).toBe(true);
+    expect(drawings.picture.mock.calls[0][1].shine).toBe(-50);
+    expect(objects()[0].mark).toBe(snapshotMark(objects()[0], DEFAULT_LIGHT, "chair-1"));
+  });
+
   it("shows the change until it lands, with an edit tried out on top of it", async () => {
     const { edits, now, change, drawings, objects } = setup(object("chair"));
     drawings.held = true;

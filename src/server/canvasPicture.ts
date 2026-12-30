@@ -236,6 +236,7 @@ export async function findCanvasInText(
   if (all.some((layer) => layer.kind === "shape" && layer.extrusion)) digest.update("\0shape-extrusion");
   if (all.some((layer) => (layer.kind === "object" ? layer.unlit : extrusionOf(layer)?.unlit)))
     digest.update("\0unlit");
+  if (all.some((layer) => layer.kind === "object" && layer.shine)) digest.update("\0object-shine");
   if (
     all.some((layer) =>
       layer.kind === "adjustment"

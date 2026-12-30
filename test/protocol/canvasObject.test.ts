@@ -132,6 +132,32 @@ describe("an object layer", () => {
     }
   });
 
+  it("keeps signed shine with the model when lighting is switched off and back on", () => {
+    for (const shine of [-100, -1, 1, 100]) {
+      const canvas = made([{ ...CHAIR, shine, light: SUNSET }]);
+      const layer = objectOf(canvas);
+      expect(canvas.problems).toEqual([]);
+      expect(layer.shine).toBe(shine);
+      expect(canvas.html).toContain(`data-shading="lit ${shine}"`);
+      const off = read(writeCanvas(canvas, { ...SIZE, layers: [{ ...layer, unlit: true }] }, PATH));
+      expect(off.html).toBe(canvas.html.replace('data-shading="lit ', 'data-shading="unlit '));
+      expect(objectOf(off)).toMatchObject({ shine, unlit: true, light: SUNSET });
+      const back = writeCanvas(off, { ...SIZE, layers: [{ ...objectOf(off), unlit: undefined }] }, PATH);
+      expect(back).toBe(canvas.html);
+      const reset = writeCanvas(canvas, { ...SIZE, layers: [{ ...layer, shine: 0 }] }, PATH);
+      expect(reset).not.toContain("data-shading");
+    }
+  });
+
+  it("omits zero shine and preserves an explicit zero on unrelated edits", () => {
+    const off = made([{ ...CHAIR, unlit: true, shine: 0 }]);
+    expect(off.html).toContain('data-shading="unlit"');
+    const written = off.html.replace('data-shading="unlit"', 'data-shading="unlit   0"');
+    const canvas = read(written);
+    expect(objectOf(canvas).shine).toBeUndefined();
+    expect(writeCanvas(canvas, { ...SIZE, layers: canvas.layers }, PATH)).toBe(written);
+  });
+
   it("writes the canvas's light only while an object is there to light", () => {
     const image = { name: "Sky", src: "sky.png", x: 0, y: 0, opacity: 1 };
     const lit = made(
@@ -218,7 +244,7 @@ describe("an object layer", () => {
         "0 0 50 1 1",
       ],
       "data-light": ["", "dusk 0 0 100 100", "studio 91 0 100 100", "studio 0 0 201 100", "studio 0 0 100", ...COLORED],
-      "data-shading": ["", "hidden", "none", "unlit lit"],
+      "data-shading": ["", "hidden", "none", "unlit lit", "lit 101", "unlit -101", "lit 1.2", "lit 30 40", "50"],
       "data-ground-shadow": ["", "101 0", "50", "50 -1", "50 50 off"],
       "data-snapshot-mark": ["", "a b", "é", "a".repeat(65)],
     })) {
@@ -263,11 +289,22 @@ describe("an object layer", () => {
 describe("an object made into an image", () => {
   it("stays the same layer, showing the same picture", () => {
     const canvas = made(
-      [{ ...CHAIR, rotation: 30, opacity: 0.5, groundShadow: { amount: 9, softness: 9 }, light: SUNSET, unlit: true }],
+      [
+        {
+          ...CHAIR,
+          rotation: 30,
+          opacity: 0.5,
+          groundShadow: { amount: 9, softness: 9 },
+          light: SUNSET,
+          unlit: true,
+          shine: -40,
+        },
+      ],
       { light: SUNSET },
     );
     const before = objectOf(canvas);
     const image = asImage(before, SIZE);
+    expect(image).not.toHaveProperty("shine");
     const html = writeCanvas(canvas, { ...SIZE, layers: [image] }, PATH);
     const after = read(html);
     expect(after.readOnly).toBeUndefined();
@@ -317,6 +354,13 @@ describe("what a picture was drawn from", () => {
     );
     expect(off).toBe(none);
     expect(snapshotMark({ ...settings, groundShadow: { amount: 0, softness: 7 } }, SUNSET, "model")).toBe(none);
+  });
+
+  it("marks shine only where it changes the model's appearance", () => {
+    const of = (shine: number, unlit = false) => snapshotMark({ ...settings, shine, unlit }, SUNSET, "model");
+    expect(of(0)).toBe(mark);
+    expect(new Set([of(-40), of(0), of(40)]).size).toBe(3);
+    expect(of(-40, true)).toBe(of(40, true));
   });
 
   it("only tracks an unlit model's lighting when it moves a visible shadow", () => {

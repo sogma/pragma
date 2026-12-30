@@ -56,13 +56,16 @@ import {
   isSnapshotMark,
   lightValue,
   type ObjectLight,
+  type ObjectShading,
   type ObjectView,
   type OwnLight,
   ownLightValue,
   parseGroundShadow,
   parseLight,
   parseOwnLight,
+  parseShading,
   parseView,
+  shadingValue,
   viewValue,
 } from "./canvasObject.ts";
 import { parsePath, pathText } from "./canvasPath.ts";
@@ -341,7 +344,7 @@ export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjust
 /** A 3D model shown through a snapshot of it, a PNG the canvas owns. Every
  * drawing stretches that snapshot to the box; only a host that draws 3D reads
  * the model, to make a new one. */
-export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjustments {
+export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjustments, ObjectShading {
   kind: "object";
   /** The model's path as the file writes it, read from the canvas's folder. */
   model: string;
@@ -359,8 +362,6 @@ export interface CanvasObjectLayer extends LayerFields, LayerEffects, LayerAdjus
   view: ObjectView;
   /** Used in place of the canvas's light, unless switched off. */
   light?: OwnLight;
-  /** Show the model's base colors and textures while keeping its light settings. */
-  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
@@ -1585,8 +1586,8 @@ function readObject(
   if (!INTEGER.test(y)) return cant("data-y");
   const drawn = readDrawnIn3D(tag);
   if (typeof drawn === "string") return cant(drawn);
-  const shading = written("data-shading") ?? "lit";
-  if (shading !== "lit" && shading !== "unlit") return cant("data-shading");
+  const shading = parseShading(written("data-shading") ?? "lit");
+  if (!shading) return cant("data-shading");
   const effects = readEffects(tag, label);
   if ("problem" in effects) return refuse(effects.problem);
   const adjustments = readAdjustments(tag, label);
@@ -1602,7 +1603,7 @@ function readObject(
     height: Number(height),
     ...(read.rotation ? { rotation: read.rotation } : {}),
     ...drawn,
-    ...(shading === "unlit" && { unlit: true }),
+    ...shading,
     ...adjustments,
     ...effects,
   };
@@ -3887,6 +3888,7 @@ function extrusionAttributes(
 // What an object layer's element says about its object, its place and its
 // picture, as typeAttributes says a text's type.
 function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [string, string | undefined, boolean][] {
+  const shading = shadingValue(layer);
   return [
     ["data-src", layer.model, layer.model !== was?.model],
     ["data-x", String(layer.x), layer.x !== was?.x],
@@ -3894,7 +3896,7 @@ function objectAttributes(layer: CanvasObjectLayer, was?: CanvasObjectLayer): [s
     ["data-width", String(layer.width), layer.width !== was?.width],
     ["data-height", String(layer.height), layer.height !== was?.height],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
-    ["data-shading", layer.unlit ? "unlit" : undefined, !!layer.unlit !== !!was?.unlit],
+    ["data-shading", shading, shading !== (was && shadingValue(was))],
     ...snapshotAttributes(layer, was),
   ];
 }
@@ -4110,6 +4112,7 @@ export function asImage(layer: CanvasPictureLayer, canvas: Size, native?: Size):
       view: _v,
       light: _l,
       unlit: _u,
+      shine: _s,
       groundShadow: _g,
       snapshot,
       ...shared

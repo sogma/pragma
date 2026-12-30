@@ -163,6 +163,7 @@ const lookOf = (layer: CanvasObjectLayer, light: ObjectLight): ObjectLook => {
     view: layer.view,
     light: lightInUse(layer, light),
     unlit: layer.unlit,
+    shine: layer.shine,
     groundShadow: shownGroundShadow(layer),
     rotation: layer.rotation,
   };

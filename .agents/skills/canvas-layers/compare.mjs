@@ -365,6 +365,8 @@ function cases() {
     });
   object("plain", {});
   object("unlit", { unlit: true });
+  object("matte", { shine: -100 });
+  object("glossy", { shine: 100 });
   for (const blend of BLEND_MODES) object(blend, { blend, opacity: 0.8 });
   object("scaled", { snapshot: "flat.png", width: 120, height: 120 });
   object("turned 90", { rotation: 90 });

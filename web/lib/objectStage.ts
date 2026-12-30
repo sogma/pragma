@@ -16,6 +16,8 @@ export interface ObjectLook {
   view: ObjectView;
   light: ObjectLight;
   unlit?: boolean;
+  /** Signed percent on a model, with zero keeping the file's finish. */
+  shine?: number;
   groundShadow?: GroundShadow;
   /** The layer's turn on the canvas, which its light doesn't follow. */
   rotation?: number;
@@ -107,7 +109,7 @@ const STRIPS = 2048;
 
 interface Placed extends ObjectModel {
   /** Holds the model, its middle at the origin and its reach 1. */
-  holder(unlit?: boolean): THREE.Group;
+  holder(unlit?: boolean, shine?: number): THREE.Group;
   /** The height of its lowest point as it leans `roll` radians. */
   floor(roll: number): number;
 }
@@ -122,6 +124,23 @@ function modelMaterials(model: THREE.Object3D) {
   const copies = new Map<THREE.Material, THREE.Material>();
   const parts: { mesh: Primitive; lit: Primitive["material"]; unlit: Primitive["material"] }[] = [];
   let showingPlain = false;
+
+  // Apply the scale and offset after sampling the texture. Changing only
+  // the material's roughness would leave a black texel glossy even at -100.
+  const finish = { value: new THREE.Vector2(1, 0) };
+  const adjust: THREE.Material["onBeforeCompile"] = (shader) => {
+    shader.uniforms.modelFinish = finish;
+    shader.fragmentShader = `uniform vec2 modelFinish;\n${shader.fragmentShader.replace(
+      "#include <roughnessmap_fragment>",
+      `#include <roughnessmap_fragment>
+      roughnessFactor = roughnessFactor * modelFinish.x + modelFinish.y;`,
+    )}`;
+  };
+  model.traverse((mesh) => {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    for (const material of [mesh.material].flat())
+      if (material instanceof THREE.MeshStandardMaterial) material.onBeforeCompile = adjust;
+  });
 
   function plain(source: THREE.Material) {
     const known = copies.get(source);
@@ -139,7 +158,8 @@ function modelMaterials(model: THREE.Object3D) {
     return material;
   }
 
-  function show(unlit = false) {
+  function show(unlit = false, shine = 0) {
+    finish.value.set(1 - Math.abs(shine) / 100, Math.max(0, -shine) / 100);
     if (showingPlain === unlit) return;
     if (!parts.length) {
       model.traverse((mesh) => {
@@ -220,8 +240,8 @@ function place(model: THREE.Object3D): Placed | undefined {
   const points = outline.points(middle, 1 / reach);
   const materials = modelMaterials(model);
   return {
-    holder(unlit) {
-      materials.show(unlit);
+    holder(unlit, shine) {
+      materials.show(unlit, shine);
       return holder;
     },
     floor(roll) {
@@ -458,10 +478,10 @@ export function createObjectStage({
     return made;
   }
 
-  function standModel(model: ObjectModel, { view, unlit }: ObjectLook) {
+  function standModel(model: ObjectModel, { view, unlit, shine }: ObjectLook) {
     const placed = model as Placed;
     return {
-      holder: placed.holder(unlit),
+      holder: placed.holder(unlit, shine),
       floor: placed.floor(rollOf(view)),
       sight: { view, half: 12 / view.lens, distance: distanceOf(view) },
     };

@@ -23,7 +23,7 @@ const VALUES: ObjectFieldValues = {
 function setup(values = VALUES, editable = true) {
   const contextMenu = fakeContextMenu();
   const calls = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn(), useGlobal: vi.fn() };
-  const fields = createObjectFields({ contextMenu, ...calls });
+  const fields = createObjectFields({ kind: "object", contextMenu, ...calls });
   document.body.append(...fields.elements);
   fields.show(values, editable);
   const find = <T extends HTMLElement>(name: string) => document.querySelector<T>(`[aria-label="${name}"]`) as T;
@@ -55,7 +55,7 @@ describe("where a light stands on its ball", () => {
 });
 
 describe("the fields", () => {
-  it("centers the angles and light multipliers, leaving the lens and shadow amounts absolute", () => {
+  it("centers the angles, light multipliers and model shine, leaving the lens and shadow amounts absolute", () => {
     setup();
     const centered = [...document.querySelectorAll(".number-box.centered input[type=range]")];
     expect(centered.map((input) => input.getAttribute("aria-label"))).toEqual([
@@ -64,7 +64,25 @@ describe("the fields", () => {
       "Roll",
       "Key light",
       "Fill light",
+      "Shine",
     ]);
+  });
+
+  it("previews and commits model shine on either side of zero and resets to the model's own materials", () => {
+    const { change, preview, enter } = setup();
+    const track = document.querySelector('input[type=range][aria-label="Shine"]') as HTMLInputElement;
+    expect([track.min, track.max, track.value]).toEqual(["-100", "100", "0"]);
+    track.value = "-75";
+    track.dispatchEvent(new Event("input"));
+    expect(preview).toHaveBeenCalledExactlyOnceWith({ shine: -75 });
+    expect(change).not.toHaveBeenCalled();
+    track.dispatchEvent(new Event("change"));
+    expect(change).toHaveBeenCalledExactlyOnceWith({ shine: -75 });
+    enter("Shine", "120");
+    expect(change).toHaveBeenLastCalledWith({ shine: 100 });
+    track.dispatchEvent(new MouseEvent("dblclick"));
+    expect(change).toHaveBeenLastCalledWith({ shine: undefined });
+    expect(track.value).toBe("0");
   });
 
   it("shows one rotation on the track and keeps turning past its end on a label drag", () => {
@@ -159,6 +177,7 @@ describe("the fields", () => {
       "Fill light",
       "Key light color: none",
       "Fill light color: none",
+      "Shine",
     ]) {
       expect(find<HTMLInputElement | HTMLButtonElement>(name).disabled).toBe(true);
     }

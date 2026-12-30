@@ -1,13 +1,16 @@
 // The settings in the Controls tab of a layer drawn in 3D, an object or a text
 // or an image given depth: how it is seen, how it is lit and the shadow it casts
 // on the ground.
+import { EXTRUSION_LIMITS } from "../../src/protocol/canvasExtrusion.ts";
 import {
   GROUND_SHADOW_LIMITS,
   type GroundShadow,
   LIGHT_LIMITS,
   OBJECT_SETUPS,
+  OBJECT_SHINE_LIMITS,
   type ObjectLight,
   type ObjectSetup,
+  type ObjectShading,
   type ObjectView,
   VIEW_LIMITS,
 } from "../../src/protocol/canvasObject.ts";
@@ -18,12 +21,13 @@ import { LIGHT_SETUPS } from "./lightSetups.ts";
 import { createNumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { followArrows, wrappedTurn } from "./objectBall.ts";
 import { type PickerMenus, wireChoicePicker } from "./picker.ts";
-import { createSliderRow, type SliderRow } from "./sliderRow.ts";
+import { createSliderRow } from "./sliderRow.ts";
 import { createSwitch } from "./toggleRow.ts";
 
 /** What is under a layer new in 3D, and one whose shadow is switched on for the
  * first time. */
 export const NEW_GROUND_SHADOW: GroundShadow = { amount: 45, softness: 40 };
+export const NEW_EXTRUSION_SHINE = 40;
 
 /** The views the menu offers, by name. The first is that of a layer new in
  * 3D. */
@@ -39,24 +43,23 @@ export const VIEW_PRESETS = [
 /** How a layer new in 3D is seen. */
 export const NEW_VIEW: ObjectView = { turn: VIEW_PRESETS[0].turn, tilt: VIEW_PRESETS[0].tilt, lens: 50 };
 
-/** One setting changed: the view, the light in use, or the shadow. */
-export interface ObjectFieldChange {
+/** One setting changed: the view, the light in use, shine or the shadow. */
+export interface ObjectFieldChange extends ObjectShading {
   view?: ObjectView;
   light?: ObjectLight;
-  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
-export interface ObjectFieldValues {
+export interface ObjectFieldValues extends ObjectShading {
   view: ObjectView;
   /** The light the object uses, the canvas's while `global`. */
   light: ObjectLight;
   global: boolean;
-  unlit?: boolean;
   groundShadow?: GroundShadow;
 }
 
 export interface ObjectFieldsOptions {
+  kind: "object" | "extrusion";
   contextMenu: PickerMenus;
   /** Draws a change and keeps nothing. */
   preview(change: ObjectFieldChange): void;
@@ -64,8 +67,6 @@ export interface ObjectFieldsOptions {
   cancel(): void;
   /** Switches between the canvas's light and the object's own. */
   useGlobal(on: boolean): void;
-  /** Only layers given depth have a Shine setting. */
-  shine?: SliderRow;
 }
 
 export interface ObjectFields {
@@ -127,7 +128,7 @@ const shadowBox = <Key extends "amount" | "softness">(key: Key, letter: string):
 });
 
 export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
-  const { contextMenu, preview, change, cancel, useGlobal, shine } = options;
+  const { kind, contextMenu, preview, change, cancel, useGlobal } = options;
   let values: ObjectFieldValues | undefined;
   let editable = false;
   let lightEditable = false;
@@ -141,7 +142,7 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     groundShadow: { ...(values?.groundShadow ?? NEW_GROUND_SHADOW), ...patch },
   });
   const keep = (next: ObjectFieldChange | undefined) => {
-    if (next && (next.light ? lightEditable : editable)) change(next);
+    if (next && (next.light || "shine" in next ? lightEditable : editable)) change(next);
     else cancel();
   };
 
@@ -348,13 +349,25 @@ export function createObjectFields(options: ObjectFieldsOptions): ObjectFields {
     }
     const row = el("div", "canvas-light-row");
     row.append(lightBall(), sliders);
-    body.append(shared, setup, row);
-    if (shine) body.append(shine.element);
+    // An object's zero leaves each material alone. An extrusion's zero is matte.
+    const model = kind === "object";
+    const withShine = (value: number) => ({ shine: model && value === 0 ? undefined : value });
+    const shine = createSliderRow({
+      label: "Shine",
+      filled: true,
+      ...(model ? OBJECT_SHINE_LIMITS : EXTRUSION_LIMITS.shine),
+      reset: model ? 0 : NEW_EXTRUSION_SHINE,
+      preview: (value) => preview(withShine(value)),
+      change: (value) => keep(withShine(value)),
+      cancel,
+    });
+    body.append(shared, setup, row, shine.element);
     fields.push((now) => {
       eye.show(!now.unlit, editable);
       global.setAttribute("aria-checked", String(now.global));
       global.disabled = setup.disabled = !lightEditable;
-      shine?.setDisabled(!lightEditable);
+      shine.show(now.shine ?? 0);
+      shine.setDisabled(!lightEditable);
       picker.show(now.light.setup);
     });
     return element;

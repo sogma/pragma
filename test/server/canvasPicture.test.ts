@@ -561,6 +561,15 @@ describe("a canvas's 3D objects", () => {
       .png()
       .toBuffer();
 
+  it("distinguishes model shine from a cached picture that skipped the model", async () => {
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [{ ...CHAIR, shine: -50 }], SIZE);
+    const found = await findCanvas(root, name, file);
+    const missing = createHash("sha256").update(readFileSync(file)).update("\0floats:1").update("\0-");
+    expect(found?.canvas.undrawn).toEqual([]);
+    expect(found?.version).not.toBe(missing.digest("hex").slice(0, 32));
+  });
+
   it("draw as an image of their picture does, in every blend mode, with a mask, a turn and a look", async () => {
     await put("poster.canvas/one.png", await picture());
     await put("under.png", await solid("#40a0e0", 8, 8));
@@ -569,6 +578,8 @@ describe("a canvas's 3D objects", () => {
     const looks: Partial<CanvasObjectLayer>[] = [
       ...BLEND_MODES.map((blend) => ({ blend })),
       { unlit: true },
+      { shine: -100 },
+      { shine: 100 },
       { mask: { src: "mask.png", x: 1, y: 0, width: 6, height: 6 } },
       { rotation: 30, adjustments: [{ filter: "sepia", amount: 60 }] },
       { width: 4, height: 4, shadow: { angle: 90, distance: 1, blur: 1, color: "#000000", opacity: 1 } },

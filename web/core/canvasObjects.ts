@@ -2,9 +2,9 @@
 // lit, and what is wrong with its file or its picture, as its row, its settings
 // and an export say it.
 import { extrusionOf, type LayerExtrusion } from "../../src/protocol/canvasExtrusion.ts";
-import type { CanvasLayer } from "../../src/protocol/canvasFile.ts";
+import type { CanvasLayer, CanvasObjectLayer } from "../../src/protocol/canvasFile.ts";
 
-type HeldIn3D = Pick<LayerExtrusion, "view" | "light" | "unlit" | "groundShadow">;
+type HeldIn3D = Pick<CanvasObjectLayer, "view" | "light" | "unlit" | "shine" | "groundShadow">;
 
 /** An object holds its view and lighting directly. A solid keeps both in its
  * extrusion, even when switched off. */

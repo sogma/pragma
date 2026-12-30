@@ -437,6 +437,7 @@ describe("turning an object", () => {
     for (const name of ["X", "Layer width (px)", "Turn", "Lens"]) expect(field(name)?.disabled ?? true).toBe(true);
     expect((find("Global light") as HTMLButtonElement).disabled).toBe(true);
     expect(find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
+    expect(field("Shine").disabled).toBe(true);
   });
 
   it("redraws for a new size and rotation, and never for its place, opacity or name", async () => {
@@ -456,20 +457,52 @@ describe("turning an object", () => {
 describe("the light", () => {
   const three = () => [object("chair"), object("lamp", { locked: true }), object("vase", { hidden: true })];
 
-  it("switches off lighting on one model and restores its saved light", async () => {
-    const own = { ...NEON, hidden: true };
-    const { press, find, field, layers, canvas, drawings, settled, edit } = await setup([
-      object("chair", { light: own }),
+  it("sets shine on one model using Global light, and resets it to the model's own materials", async () => {
+    const { press, find, field, enter, layers, canvas, drawings, settled, edit } = await setup([
+      object("chair"),
       object("lamp"),
     ]);
     const before = layers();
     press("chair");
-    expect(field("Shine")).toBeNull();
+    const light = find("Light enabled").closest(".canvas-section")?.querySelector(".canvas-section-body");
+    expect(light?.lastElementChild?.contains(field("Shine"))).toBe(true);
+    expect(field("Shine").value).toBe("0%");
+    enter("Shine", "-55");
+    await settled(1);
+    const [matte] = layers();
+    expect(matte).toMatchObject({ shine: -55, mark: snapshotMark(matte, DEFAULT_LIGHT, digest("chair")) });
+    expect(matte.snapshot).not.toBe(before[0].snapshot);
+    expect(drawings.picture.mock.calls[0][1]).toMatchObject({ shine: -55 });
+    expect(layers()[1]).toEqual(before[1]);
+    expect(canvas()?.light).toBeUndefined();
+    edit("undo");
+    expect(layers()).toEqual(before);
+    edit("redo");
+    expect(layers()[0]).toEqual(matte);
+    press("chair");
+    const track = field("Shine").closest(".slider-row")?.querySelector("input[type=range]");
+    track?.dispatchEvent(new MouseEvent("dblclick"));
+    await settled(4);
+    expect(layers()[0].shine).toBeUndefined();
+    expect(layers()[0].mark).toBe(before[0].mark);
+  });
+
+  it("switches off lighting on one model and restores its saved light", async () => {
+    const own = { ...NEON, hidden: true };
+    const { press, find, field, layers, canvas, drawings, settled, edit } = await setup([
+      object("chair", { light: own, shine: 68 }),
+      object("lamp"),
+    ]);
+    const before = layers();
+    press("chair");
+    expect(field("Shine").value).toBe("68%");
     find("Light enabled").click();
     await settled(1);
     const [unlit] = layers();
     expect(unlit).toMatchObject({ unlit: true, light: own, mark: snapshotMark(unlit, DEFAULT_LIGHT, digest("chair")) });
     expect(unlit.snapshot).not.toBe(before[0].snapshot);
+    expect(unlit.shine).toBe(68);
+    expect(field("Shine").disabled).toBe(true);
     expect(drawings.picture.mock.calls[0][1]).toMatchObject({ unlit: true });
     expect(layers()[1]).toEqual(before[1]);
     expect(canvas()?.light).toBeUndefined();
@@ -484,6 +517,8 @@ describe("the light", () => {
     await settled(4);
     expect(layers()[0].unlit).toBeUndefined();
     expect(layers()[0]).toMatchObject({ light: own, mark: before[0].mark });
+    expect(field("Shine").disabled).toBe(false);
+    expect(field("Shine").value).toBe("68%");
     expect(find("Global light").getAttribute("aria-checked")).toBe("true");
   });
 
@@ -634,6 +669,7 @@ describe("where an object can't be drawn", () => {
       "Review the assistant's changes to this canvas before changing this object.",
     );
     expect(find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
+    expect(field("Shine").disabled).toBe(true);
     expect(field("Turn").disabled).toBe(true);
     expect(ball().hidden).toBe(true);
     pane.addObject();
@@ -902,6 +938,19 @@ describe("3D on text, images and shapes", () => {
       expect(solids()[0].extrusion.view).toEqual({ ...VIEW, turn: -12 });
       edit("undo");
       expect(solids()[0].extrusion).toEqual(was.extrusion);
+    });
+
+    it("keeps shine absolute with a matte zero and resets it to 40 percent", async () => {
+      const { press, field, enter, solids, settled } = await setup([solid(text("Harbor"))]);
+      press("Harbor");
+      const track = field("Shine").closest(".slider-row")?.querySelector<HTMLInputElement>("input[type=range]");
+      expect([track?.min, track?.max]).toEqual(["0", "100"]);
+      enter("Shine", "-50");
+      await settled(1);
+      expect(solids()[0].extrusion.shine).toBe(0);
+      track?.dispatchEvent(new MouseEvent("dblclick"));
+      await settled(2);
+      expect(solids()[0].extrusion.shine).toBe(40);
     });
 
     it("are off while the layer is locked, the ball gone", async () => {

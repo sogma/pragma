@@ -1,15 +1,14 @@
-// What gives a canvas's text or image its depth, in the Controls tab: how deep
-// it is and how its edges are cut, each with a color of its own or none, and
-// how much it shines.
+// What gives a canvas layer its depth in the Controls tab: how deep it is and
+// how its edges are cut, each with a color of its own or none.
 import { EXTRUSION_LIMITS, type ExtrusionEdge, type LayerExtrusion } from "../../src/protocol/canvasExtrusion.ts";
-import { NEW_GROUND_SHADOW, NEW_VIEW, sliderLine } from "./canvasObjectFields.ts";
+import { NEW_EXTRUSION_SHINE, NEW_GROUND_SHADOW, NEW_VIEW, sliderLine } from "./canvasObjectFields.ts";
 import { createOptionalSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { createSegmented, type SegmentedOption } from "./segmented.ts";
 import { createSliderRow } from "./sliderRow.ts";
 
 /** What of an extrusion these fields set. */
-export type ExtrusionForm = Pick<LayerExtrusion, "depth" | "bevel" | "edge" | "shine" | "depthColor" | "bevelColor">;
+export type ExtrusionForm = Pick<LayerExtrusion, "depth" | "bevel" | "edge" | "depthColor" | "bevelColor">;
 
 // Depth and bevel start as a share of the layer's smaller side, within these
 // ends in pixels.
@@ -27,7 +26,7 @@ export function newExtrusion({ width, height }: { width: number; height: number 
     depth: startOf(START.depth),
     bevel: startOf(START.bevel),
     edge: "round",
-    shine: 40,
+    shine: NEW_EXTRUSION_SHINE,
     view: { ...NEW_VIEW },
     groundShadow: { ...NEW_GROUND_SHADOW },
     snapshot: "",
@@ -52,12 +51,12 @@ export interface ExtrusionFieldsOptions {
 
 export function createExtrusionFields({ start, preview, change, cancel }: ExtrusionFieldsOptions) {
   const element = el("div", "canvas-extrusion");
-  const slider = (label: string, key: "depth" | "bevel" | "shine", unit: string) =>
+  const slider = (label: string, key: "depth" | "bevel") =>
     createSliderRow({
       label,
       filled: true,
       ...EXTRUSION_LIMITS[key],
-      unit,
+      unit: " px",
       reset: () => start()[key],
       preview: (value) => preview({ [key]: value }),
       change: (value) => change({ [key]: value }),
@@ -70,24 +69,21 @@ export function createExtrusionFields({ start, preview, change, cancel }: Extrus
       change: (color) => change({ [key]: color }),
       cancel,
     });
-  const depth = slider("Depth", "depth", " px");
+  const depth = slider("Depth", "depth");
   const depthColor = swatch("Depth color", "depthColor");
-  const bevel = slider("Bevel", "bevel", " px");
+  const bevel = slider("Bevel", "bevel");
   const edge = createSegmented("Bevel's shape", EDGES, (value) => change({ edge: value }));
   edge.setCompact(true);
   const bevelColor = swatch("Bevel color", "bevelColor");
-  const shine = slider("Shine", "shine", "%");
   element.append(
     sliderLine(depth.element, depthColor.element),
     sliderLine(bevel.element, edge.element, bevelColor.element),
   );
   return {
     element,
-    shine,
     show(form: ExtrusionForm, editable: boolean): void {
       depth.show(form.depth);
       bevel.show(form.bevel);
-      shine.show(form.shine);
       depth.setDisabled(!editable);
       bevel.setDisabled(!editable);
       edge.select(form.edge);
