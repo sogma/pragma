@@ -486,6 +486,13 @@ function sectionOf(pane: { controls?: HTMLElement }, name: string) {
   };
 }
 
+// The files Controls says the selected layer is drawn from.
+const linkedFiles = (pane: { controls?: HTMLElement }) =>
+  [...(pane.controls?.querySelectorAll(".canvas-linked-row") ?? [])].map((row) => [
+    row.querySelector('[role="img"]')?.getAttribute("aria-label"),
+    row.querySelector<HTMLElement>(".path-label")?.dataset.path,
+  ]);
+
 const numberField = (pane: { controls?: HTMLElement }, label: string) =>
   pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
 
@@ -2288,7 +2295,8 @@ describe("groups and blend modes", () => {
     );
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
-    ).toEqual(["Rotation", "Linked"]);
+    ).toEqual(["Rotation"]);
+    expect(linkedFiles(pane)).toEqual([["Linked image", "art/top.png"]]);
     pane.layers.element
       .querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
       ?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
@@ -4246,6 +4254,7 @@ describe("LUT layers", () => {
     );
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(picker(pane)?.textContent).toBe("Panchromatic");
+    expect(linkedFiles(pane)).toEqual([]);
   });
 
   it("links a LUT file by its path from the canvas's folder", async () => {
@@ -4264,7 +4273,7 @@ describe("LUT layers", () => {
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(row(lutMenu(pane, deps), "warm").checked?.()).toBe(true);
-    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
+    expect(linkedFiles(pane)).toEqual([["Linked LUT", "looks/warm.cube"]]);
     expect(info()).toContainEqual(["Linked", "2 files"]);
   });
 
@@ -5233,6 +5242,24 @@ describe("embedding a linked file", () => {
       expect(pane.canKeyEdit("undo")).toBe(false);
     },
   );
+
+  it.each<[string, CanvasLayer, string, string]>([
+    ["an image", OVER, "Linked image", "art/top.png"],
+    ["a LUT layer", LOOK, "Linked LUT", "looks/warm.cube"],
+    ["a 3D object", CHAIR, "Linked 3D model", "models/chair.glb"],
+  ])("names %s's file in its settings, which a click opens, until it is embedded", async (_, own, kind, from) => {
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [own] }, PATH));
+    const { deps, pane } = setUp;
+    pressRow(pane, 0);
+    expect(linkedFiles(pane)).toEqual([[kind, from]]);
+    expect(pane.controls?.querySelector<HTMLElement>(".canvas-linked-mark")?.dataset.tooltip).toBe(kind);
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-linked")?.click();
+    expect(deps.openPath).toHaveBeenCalledExactlyOnceWith(from);
+
+    embed(setUp, own.name);
+    await vi.waitFor(() => expect(isBadged(setUp, own.name)).toBe(false));
+    expect(linkedFiles(pane)).toEqual([]);
+  });
 
   it("gives a layer written without an id one, which its file is found by again", async () => {
     const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [OVER] }, PATH));
@@ -7481,8 +7508,7 @@ describe("a layer's own adjustments", () => {
       await vi.waitFor(() => expect(saved()).toContain("curves(rgb(0 0, 255 255)); lut(looks/warm.cube)"));
       expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves", "LUT"]);
-      const { element } = sectionOf(pane, "LUT");
-      expect(element.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
+      expect(linkedFiles({ controls: sectionOf(pane, "LUT").element })).toEqual([["Linked LUT", "looks/warm.cube"]]);
     } finally {
       setPresets({ folders: [] });
     }
@@ -7765,7 +7791,7 @@ describe("layer thumbnails", () => {
     ]);
   });
 
-  it("shows the badge and Linked field only for outside images and follows ownership changes", async () => {
+  it("shows the badge and the linked file only for outside images and follows ownership changes", async () => {
     const src = "poster.canvas/sun.png";
     const sun = layer({ name: "Sun", src });
     const content = newCanvasHtml({ width: 4, height: 4, layers: [sun, UNDER] }, PATH);
@@ -7780,7 +7806,7 @@ describe("layer thumbnails", () => {
     pressRow(pane, 0);
     expect(badges()).toEqual([false, true]);
     expect(details()?.textContent).toContain("Rotation");
-    expect(details()?.textContent).not.toContain("Linked");
+    expect(linkedFiles(pane)).toEqual([]);
     expect(info()).toContainEqual(["Linked", "1 file"]);
     pressRow(pane, 1);
     details()?.querySelector<HTMLButtonElement>(".canvas-linked")?.click();
@@ -7789,7 +7815,7 @@ describe("layer thumbnails", () => {
     replaceImages({ ...BOTH, [src]: image });
     pane.spaceChanged?.();
     await vi.waitFor(() => expect(badges()).toEqual([true, true]));
-    expect(details()?.textContent).toContain("Linked");
+    expect(linkedFiles(pane)).toEqual([["Linked image", src]]);
     expect(info()).toContainEqual(["Linked", "2 files"]);
   });
 

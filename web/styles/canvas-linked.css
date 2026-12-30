@@ -1,0 +1,30 @@
+/* The file a layer or a look is drawn from, in a canvas's Controls tab: a link
+   icon in place of a label, so the path has the room. */
+.canvas-linked-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-linked-mark {
+  width: 14px;
+  height: 14px;
+  background-color: var(--text-muted);
+  mask: var(--icon-link) center / contain no-repeat;
+}
+
+.canvas-linked {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.canvas-linked:hover {
+  color: var(--text-primary);
+}

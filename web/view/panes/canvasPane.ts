@@ -8845,11 +8845,13 @@ export function createCanvasPane(
     if (isLutMissing(look)) {
       return [picker, el("div", "inline-warning", `${file} isn't in the space. The canvas draws without it.`)];
     }
+    const found = isLutFile(look.lut) ? lutFileOf(look) : undefined;
+    const fields = [picker, ...(found && !found.owned ? [linkedFileRow("LUT", found.path)] : [])];
     const read = cubeOf(look);
     if (typeof read === "object" && "problem" in read) {
-      return [picker, el("div", "inline-warning", `${basenameOf(file)} can't be drawn. ${read.problem}`)];
+      fields.push(el("div", "inline-warning", `${basenameOf(file)} can't be drawn. ${read.problem}`));
     }
-    return [picker];
+    return fields;
   }
 
   // What a section holds: an adjustment's settings, or an effect's, its Blend
@@ -9447,7 +9449,7 @@ export function createCanvasPane(
         reset.disabled = !redraws || layer.width === newObjectSide();
         rotation.show(layer);
         const file = linkedSrc(layer) === undefined ? undefined : linkedFile(layer);
-        if (file !== linkedTo) linked.replaceChildren(...(file === undefined ? [] : [linkedFileField(file)]));
+        if (file !== linkedTo) linked.replaceChildren(...(file === undefined ? [] : [linkedFileRow("3D model", file)]));
         linkedTo = file;
         seen.show(layer, redraws);
       },
@@ -9812,7 +9814,7 @@ export function createCanvasPane(
         ...changedSource(at, layer),
         place.element,
         field("Rotation", rotation.element),
-        ...(image.owned ? [] : [linkedFileField(image.path)]),
+        ...(image.owned ? [] : [linkedFileRow("image", image.path)]),
         fitting,
       ],
       show(now) {
@@ -9856,12 +9858,19 @@ export function createCanvasPane(
     });
   }
 
-  function linkedFileField(file: string): HTMLElement {
+  // The file a layer or a look is drawn from, which a click opens.
+  function linkedFileRow(kind: "image" | "3D model" | "LUT", file: string): HTMLElement {
+    const mark = el("span", "canvas-linked-mark");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", `Linked ${kind}`);
+    mark.dataset.tooltip = `Linked ${kind}`;
     const linked = el("button", "canvas-linked");
     linked.type = "button";
     linked.append(createPathLabel(file, pathNames, { type: "file" }));
     linked.addEventListener("click", () => void deps.openPath(file));
-    return field("Linked", linked);
+    const row = el("div", "canvas-linked-row");
+    row.append(mark, linked);
+    return row;
   }
 
   function drawLook(at: LayerPath, look: AdjustmentLook): void {
