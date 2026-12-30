@@ -1394,6 +1394,11 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   const zoom = at.width / SIZE.width;
   await page.mouse.click(at.x + 2 * zoom, at.y + 30 * zoom, { button: "right" });
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(layerMenu.locator(":scope > :nth-last-child(-n+3) > .context-menu-name")).toHaveText([
+    "Reveal in space",
+    "Copy path",
+    "Delete",
+  ]);
 
   // Off every layer, it opens the canvas's rows and keeps the selection.
   await page.keyboard.press("Escape");

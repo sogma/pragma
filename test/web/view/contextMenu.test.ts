@@ -53,27 +53,27 @@ describe("contextMenu", () => {
       "new",
       "NewTable",
       "rename",
-      "delete",
       "Reading view",
       "Just a note",
+      "delete",
     ]);
-    // A separator only where the group changes; the last two rows are both groupless.
+    // Reading view and the note are both groupless.
     expect(rows.map((row) => row.classList.contains("menu-item-separated"))).toEqual([
       false,
       true,
       true,
-      false,
       true,
       false,
+      true,
     ]);
     expect(rows[1].classList.contains("has-submenu")).toBe(true);
     expect(rows[1].querySelector(".context-submenu button")?.textContent).toBe("Table");
-    expect(rows[3].classList.contains("danger")).toBe(true);
-    expect(rows[4].getAttribute("role")).toBe("menuitemcheckbox");
-    expect(rows[4].getAttribute("aria-checked")).toBe("true");
-    expect(rows[4].querySelector(".menu-item-check")).not.toBeNull();
-    expect(rows[5].tagName).toBe("DIV");
-    expect(rows[5].classList.contains("context-menu-label")).toBe(true);
+    expect(rows[3].getAttribute("role")).toBe("menuitemcheckbox");
+    expect(rows[3].getAttribute("aria-checked")).toBe("true");
+    expect(rows[3].querySelector(".menu-item-check")).not.toBeNull();
+    expect(rows[4].tagName).toBe("DIV");
+    expect(rows[4].classList.contains("context-menu-label")).toBe(true);
+    expect(rows[5].classList.contains("danger")).toBe(true);
   });
 
   it("a picked item closes the menu and runs its command with the context and argument", async () => {
@@ -229,7 +229,7 @@ describe("contextMenu", () => {
     expect(menu()).toBeNull();
   });
 
-  it("draws inline items, then the menu's, then the items after it, then the destructive and last rows", () => {
+  it("keeps Copy path below text actions and above destructive actions", () => {
     const { contextMenu } = setup();
     contextMenu.open({
       items: [
@@ -253,9 +253,16 @@ describe("contextMenu", () => {
       "delete",
     ]);
 
-    contextMenu.open({ menu: "tree", at: { x: 0, y: 0 } });
-    const alone = [...(menu() as HTMLElement).children].map((row) => row.textContent);
-    expect(alone).toEqual(["new", "NewTable", "rename", "delete", "Reading view", "Just a note"]);
+    contextMenu.open({
+      items: [{ label: "Reveal in space" }, { label: "Copy path", last: true }],
+      itemsAfter: [{ command: "delete", danger: true }],
+      at: { x: 0, y: 0 },
+    });
+    expect([...(menu() as HTMLElement).children].map((row) => row.textContent)).toEqual([
+      "Reveal in space",
+      "Copy path",
+      "delete",
+    ]);
   });
 
   it("inline items run their own action; icon, data, detail, and style decorate a row", async () => {

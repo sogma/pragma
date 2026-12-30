@@ -707,13 +707,14 @@ describe("editor area", () => {
     const installed = installCopyPath({
       commands,
       systemPath: async (path) => `/home/you/space/${path}`,
-      spaceName: undefined,
+      spaceName: () => "Notes",
     });
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
     const labels = (arg: unknown) => menus.resolve(FILE_CHIP_MENU, context, arg).map((item) => item.label);
     expect(labels({ file: "a.md" }).at(-1)).toBe("Copy path");
     const copy = menus.resolve(FILE_CHIP_MENU, context, { file: "a.md" }).at(-1);
     expect(copy?.submenu?.map((row) => [row.command, row.arg])).toEqual([
+      [COPY_PRAGMA_URL, { file: "a.md" }],
       [COPY_PATH, { file: "a.md" }],
       [COPY_SYSTEM_PATH, { file: "a.md" }],
     ]);
@@ -838,7 +839,7 @@ describe("editor area", () => {
     installCopyPath({
       commands,
       systemPath: async (path) => `/home/you/space/${path}`,
-      spaceName: async () => "Notes",
+      spaceName: () => "Notes",
     });
   }
 
@@ -1210,7 +1211,7 @@ describe("editor area", () => {
     installCopyPath({
       commands,
       systemPath: async (path) => `/home/you/space/${path}`,
-      spaceName: undefined,
+      spaceName: () => "Notes",
     });
     return reveal;
   };
@@ -1234,6 +1235,7 @@ describe("editor area", () => {
     await commands.run("space.reveal", context, items.at(-2)?.arg);
     expect(reveal).toHaveBeenCalledWith(context, expect.objectContaining({ file: "b.mp4" }));
     expect(items.at(-1)?.submenu?.map((row) => [row.label, row.command, row.arg])).toEqual([
+      ["as Pragma URL", COPY_PRAGMA_URL, expect.objectContaining({ file: "b.mp4" })],
       ["from space folder", COPY_PATH, expect.objectContaining({ file: "b.mp4" })],
       ["from system root", COPY_SYSTEM_PATH, expect.objectContaining({ file: "b.mp4" })],
     ]);

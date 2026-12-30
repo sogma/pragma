@@ -14,17 +14,27 @@ import {
   pickedCompletion,
 } from "@codemirror/autocomplete";
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { holdsProse } from "../src/protocol/inlineTags.ts";
+import { markdownLinkText } from "../src/protocol/markdownLinks.ts";
+import { MAX_PRAGMA_URL_LENGTH, type PragmaLink } from "../src/protocol/pragmaUrl.ts";
 import { dirnameOf, isLibraryPath, parseRootedPath } from "../src/protocol/rootedPath.ts";
 import { isAppletFile, isClassFile, isFlowFile, isMarkdownFile, isTableFile } from "../src/protocol/types.ts";
-import { escapePipes, formatWikilinkLabel, unescapePipes, wikilinkName } from "../src/protocol/wikilink.ts";
+import {
+  escapePipes,
+  formatWikilink,
+  formatWikilinkLabel,
+  unescapePipes,
+  wikilinkName,
+} from "../src/protocol/wikilink.ts";
 import type { FileResponse } from "./core/apiClient.ts";
 import { displayTitleOf } from "./core/documentContent.ts";
 import { type LinkOffer, linkOffers } from "./core/linkOffers.ts";
 import { type LinkScope, writePathFrom } from "./core/spaceTree.ts";
+import { asPragmaUrl } from "./lib/externalLinks.ts";
 
 export interface WikilinkCompletionDeps {
   // The open document's path, rooted as its tab holds it.
@@ -52,7 +62,7 @@ interface PendingPipe {
   id: number;
   at: number;
 }
-const addPending = StateEffect.define<PendingPipe>();
+const addPending = StateEffect.define<PendingPipe & { paste?: { path: string; target: string; name?: string } }>();
 const settlePending = StateEffect.define<number>();
 let nextPendingId = 0;
 
@@ -115,14 +125,14 @@ async function loadTitle(deps: WikilinkCompletionDeps, path: string): Promise<st
   }
 }
 
-// A bracket or backslash in a Markdown link's text would end it early or
-// escape what follows, so each is escaped.
-const markdownLinkText = (text: string): string => text.replace(/[[\]\\]/g, "\\$&");
-
-// The same for a link written at `pos`, where a table's pipes need it too.
+// A link written at `pos` also escapes pipes inside a table.
 function linkTextAt(state: EditorState, pos: number, text: string): string {
   const escaped = markdownLinkText(text);
   return inTable(state, pos) ? escapePipes(escaped) : escaped;
+}
+
+function linkNameAt(state: EditorState, pos: number, offer: LinkOffer): string {
+  return linkTextAt(state, pos, wikilinkName(offer.folder ? `${offer.path}/` : offer.path));
 }
 
 function addPipe(view: EditorView, id: number, target: string, title: string | undefined): void {
@@ -183,7 +193,7 @@ function insertMarkdownLink(
       end = closed + closeAt + 2;
     }
   }
-  const name = kept || linkTextAt(view.state, from, wikilinkName(offer.folder ? `${offer.path}/` : offer.path));
+  const name = kept || linkNameAt(view.state, from, offer);
   const link = `[${name}](${destination})`;
   const start = from - 2;
   const id = nextPendingId++;
@@ -281,4 +291,89 @@ export function wikilinkSource(deps: WikilinkCompletionDeps) {
 
 export function wikilinkCompletion(deps: WikilinkCompletionDeps): Extension {
   return [pendingPipes, markdownLanguage.data.of({ autocomplete: wikilinkSource(deps) })];
+}
+
+// Check the paste in place. Empty code spans and angle-bracketed URLs
+// only become their Markdown nodes when the pasted text fills them.
+function pastedInProse(state: EditorState, from: number): boolean {
+  const tree = ensureSyntaxTree(state, from + 1);
+  if (!tree) return false;
+  for (let node: SyntaxNode | null = tree.resolveInner(from + 1); node; node = node.parent) {
+    // A bare browser link may itself form a URL node. Its enclosing
+    // Markdown still decides whether the paste is in prose.
+    if (node.name === "URL" && node.from === from) continue;
+    if (!holdsProse(node.name)) return false;
+  }
+  const before = state.sliceDoc(state.doc.lineAt(from).from, from);
+  return !OPEN_LINK.test(before) && !/(?:\]\([^)]*|[<!\\])$/.test(before);
+}
+
+/** Keyboard and menu paste both arrive as one edit. Leave a literal paste
+ * alone, as well as text that merely contains a URL. */
+export function pragmaLinkPaste(
+  deps: WikilinkCompletionDeps,
+  currentPragmaLink: (url: string) => PragmaLink | undefined,
+): Extension {
+  let literal = false;
+  return [
+    EditorView.domEventObservers({
+      keydown(event) {
+        literal = event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v";
+      },
+      keyup() {
+        literal = false;
+      },
+      blur() {
+        literal = false;
+      },
+    }),
+    EditorState.transactionFilter.of((tr) => {
+      const state = tr.startState;
+      if (literal || !tr.isUserEvent("input.paste") || state.readOnly || state.selection.ranges.length !== 1) return tr;
+      const { from } = state.selection.main;
+      const end = tr.newSelection.main.head;
+      if (end <= from || end - from > MAX_PRAGMA_URL_LENGTH + window.location.origin.length) return tr;
+      const url = asPragmaUrl(tr.newDoc.sliceString(from, end));
+      if (!url || /[\s<>`[\]"]/.test(url)) return tr;
+      const entry = currentPragmaLink(url);
+      if (!entry?.path || !pastedInProse(tr.state, from)) return tr;
+      const path = deps.docPath();
+      const scope = path === undefined ? undefined : deps.scope(path);
+      if (!scope) return tr;
+      const wiki = deps.writesWikilinks() && !/[[\]|]/.test(entry.path);
+      const target = written(scope, entry, wiki ? "wikilink" : "markdown");
+      if (target === undefined) return tr;
+      const title = !entry.folder && hasTitle(entry.path);
+      const name = wiki ? undefined : linkNameAt(state, from, entry);
+      let insert = `[[${target}]]`;
+      if (name !== undefined) insert = `[${name}](${target})`;
+      else if (!title) insert = formatWikilink(target, undefined, inTable(state, from));
+      const effects = title
+        ? addPending.of({
+            id: nextPendingId++,
+            at: from + (wiki ? target.length + 2 : 1),
+            paste: { path: entry.path, target, name },
+          })
+        : [];
+      return [
+        tr,
+        { sequential: true, changes: { from, to: end, insert }, selection: { anchor: from + insert.length }, effects },
+      ];
+    }),
+    EditorView.updateListener.of(({ transactions, view }) => {
+      for (const tr of transactions) {
+        for (const effect of tr.effects) {
+          if (!effect.is(addPending) || !effect.value.paste) continue;
+          const {
+            id,
+            paste: { path, target, name },
+          } = effect.value;
+          void loadTitle(deps, path).then((title) => {
+            if (name === undefined) addPipe(view, id, target, title);
+            else addTitle(view, id, name, title);
+          });
+        }
+      }
+    }),
+  ];
 }

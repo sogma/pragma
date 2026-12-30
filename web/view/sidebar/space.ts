@@ -9,7 +9,7 @@
 // tabs after a delete all arrive as dependencies, so this view stays
 // correct whatever the editor does with the paths it hands over.
 import { isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
-import type { SpaceInfoResponse } from "../../../src/protocol/api.ts";
+import type { SpaceRef } from "../../../src/protocol/api.ts";
 import { entryNameKey, isNamed } from "../../../src/protocol/entryName.ts";
 import { toSortValue } from "../../../src/protocol/folderSort.ts";
 import { editFrontmatter, isPrivate, readFrontmatter } from "../../../src/protocol/frontmatter.ts";
@@ -40,7 +40,7 @@ import {
   fetchLayout,
   fetchLibraryTree,
   fetchPragmaTemplates,
-  fetchSpaceInfo,
+  fetchSpaceList,
   fetchTrash,
   postCreateEntry,
   postDeleteFromTrash,
@@ -905,10 +905,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // space is and what it holds. The tooltip waits for the first listing, or it
   // would count an empty tree, and counts the whole listing: the templates
   // folder is never a row of the tree, but it is the space's all the same.
-  let info: SpaceInfoResponse | undefined;
+  let info: SpaceRef | undefined;
   async function loadName(): Promise<void> {
     try {
-      info = await fetchSpaceInfo();
+      info = (await fetchSpaceList()).current;
     } catch {
       // Best-effort: the header stays blank and has no tooltip.
       return;

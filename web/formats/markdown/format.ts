@@ -10,15 +10,16 @@ import { mathSyntax } from "../../../src/protocol/mathSyntax.ts";
 import { wikilinkSyntax } from "../../../src/protocol/wikilinkSyntax.ts";
 import type { FileResponse } from "../../core/apiClient.ts";
 import { droppedLinkFor } from "../../core/imageAttach.ts";
+import { currentPragmaLink } from "../../core/pragmaLinks.ts";
 import type { DocumentLinks, LinkScope, readingResolvers } from "../../core/spaceTree.ts";
 import type { TagVocabulary } from "../../core/tagVocabulary.ts";
 import { addCodeBlockCopyButtons } from "../../lib/dom.ts";
 import { keepingAnswers, renderMarkdown } from "../../markdownRender.ts";
-import type { TextFormat } from "../../services/formats.ts";
+import type { FormatContext, TextFormat } from "../../services/formats.ts";
 import { singleLineBreaks, useWikilinks } from "../../services/settings.ts";
 import { tagCompletion } from "../../tagCompletion.ts";
 import { webAutolink, webLinks } from "../../webLinks.ts";
-import { inTable, wikilinkCompletion } from "../../wikilinkCompletion.ts";
+import { inTable, pragmaLinkPaste, wikilinkCompletion } from "../../wikilinkCompletion.ts";
 import { markdownActions } from "./actions.ts";
 import { formattingChanged, markdownFormatting } from "./formatting.ts";
 import { markdownProposalLook } from "./proposalLook.ts";
@@ -41,6 +42,13 @@ export interface MarkdownFormatDeps {
 }
 
 export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
+  const linkWriting = (context: FormatContext) => ({
+    docPath: () => context.path(),
+    scope: (docPath: string) => deps.links.linkScope(docPath),
+    libraryFiles: () => deps.links.libraryFiles(),
+    loadFile: (path: string) => deps.loadFile(path),
+    writesWikilinks: () => useWikilinks.get(),
+  });
   // On :root, not on a pane as the layout's classes are: a note's preview,
   // outside any pane, keeps its line breaks as reading view does.
   singleLineBreaks.subscribe((on) => document.documentElement.classList.toggle("single-line-breaks", on));
@@ -63,17 +71,12 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
         ],
       }),
       webLinks,
-      wikilinkCompletion({
-        docPath: () => context.path(),
-        scope: (docPath) => deps.links.linkScope(docPath),
-        libraryFiles: () => deps.links.libraryFiles(),
-        loadFile: (path) => deps.loadFile(path),
-        writesWikilinks: () => useWikilinks.get(),
-      }),
+      wikilinkCompletion(linkWriting(context)),
       tagCompletion(deps.tags),
     ],
     formatting: (context) => [
       markdownProposalLook,
+      pragmaLinkPaste(linkWriting(context), currentPragmaLink),
       markdownFormatting({
         resolvers: () => {
           const path = context.path();

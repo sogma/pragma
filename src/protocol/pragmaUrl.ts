@@ -8,8 +8,9 @@
 // its percent codes are decoded, and every check runs on the decoded names,
 // so an encoded `..` or slash can't slip past.
 
+import { entryNameKey } from "./entryName.ts";
 import { isHiddenPath } from "./relativeReference.ts";
-import { formatRootedPath, parseRootedPath, type RootedPath } from "./rootedPath.ts";
+import { formatRootedPath, hasPathScheme, parseRootedPath, type RootedPath } from "./rootedPath.ts";
 
 /** The longest link read: one from a web page is untrusted, so its size is
  * bounded before any work is done on it. */
@@ -25,6 +26,19 @@ export interface PragmaLink {
 }
 
 export type PragmaLinkRead = { link: PragmaLink } | { refusal: string };
+
+/** An exact id wins, then a display name, then a folder name. Keep every
+ * match at the winning level so a host never guesses between namesakes. */
+export function pragmaSpacesNamed<T extends { id?: string; name: string; label?: string }>(
+  spaces: readonly T[],
+  name: string,
+): T[] {
+  const byId = spaces.find((space) => space.id === name);
+  if (byId) return [byId];
+  const key = entryNameKey(name);
+  const displayed = spaces.filter((space) => entryNameKey(space.label || space.name) === key);
+  return displayed.length ? displayed : spaces.filter((space) => entryNameKey(space.name) === key);
+}
 
 const SCHEME = /^pragma:\/\//i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a control character in a link is what this refuses
@@ -84,6 +98,11 @@ export function parsePragmaUrl(input: string): PragmaLinkRead {
     rooted = parseRootedPath(names.join("/"));
   } catch (error) {
     return { refusal: error instanceof Error ? error.message : `Not a Pragma link: "${input}"` };
+  }
+  // Dropping an explicit space: must never turn a space path into an
+  // address in a different root when the entry opens.
+  if (rooted.root === "space" && hasPathScheme(rooted.path)) {
+    return { refusal: `A Pragma link can't name two roots: "${input}"` };
   }
   if (isHiddenPath(rooted.path)) return { refusal: `A Pragma link can't name a hidden entry: "${input}"` };
   return { link: { space, path: formatRootedPath(rooted), folder } };

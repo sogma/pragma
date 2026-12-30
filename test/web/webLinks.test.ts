@@ -36,7 +36,7 @@ describe("webLinksIn", () => {
     expect(linksIn("[d](<https://d.com>)")).toEqual([{ text: "[d](<https://d.com>)", href: "https://d.com" }]);
   });
 
-  // The desktop app takes a Pragma link itself; a bare one in prose is no link.
+  // A bare Pragma URL in prose stays text.
   it("finds a Pragma link written as a link or an autolink", () => {
     expect(linksIn("[scene](pragma://Notes/a.md) <pragma://Notes/b/> pragma://Notes/c.md")).toEqual([
       { text: "[scene](pragma://Notes/a.md)", href: "pragma://Notes/a.md" },

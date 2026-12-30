@@ -14,7 +14,7 @@ import {
 } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
-import { COPY_PATH, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
+import { COPY_PATH, COPY_PRAGMA_URL, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
 import { readPictureSize } from "../../../web/lib/pictureSize.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import {
@@ -1416,6 +1416,7 @@ describe("Icons on the tree's menu", () => {
     "tree.zoomIn",
     "tree.context",
     "search.inFolder",
+    COPY_PRAGMA_URL,
     COPY_PATH,
     COPY_SYSTEM_PATH,
   ];

@@ -58,6 +58,8 @@ export function createSpaceSwitch(flush: () => Promise<SaveQueueState | undefine
       const unsaved = await flush();
       if (unsaved) return window.alert(describeUnsaved(unsaved, "switching spaces"));
       await postSwitchSpace(path);
+      // Reloading a shared link would ask the next space for the previous one's file.
+      if (window.location.hash.startsWith("#/")) window.history.replaceState(null, "", "/");
       window.location.reload();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Failed to switch space.");

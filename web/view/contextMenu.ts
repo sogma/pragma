@@ -6,7 +6,8 @@
 // A picked item closes the menu first, then runs its command, or its own
 // action, with the context the menu was opened in.
 
-import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
+import { getSystemPath } from "../core/apiClient.ts";
+import { currentSpaceName } from "../core/pragmaLinks.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { buildSpinner, el, keyLabel, labelPill, setEntryIcon } from "../lib/dom.ts";
@@ -232,7 +233,10 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   function renderItems(items: ResolvedMenuItem[], into: HTMLElement, context: CommandContext, picker = false): void {
     const checkable = items.some((item) => item.checked !== undefined);
     let previousGroup: string | undefined;
-    items.forEach((item, index) => {
+    // Sort the combined rows before adding separators so Delete stays
+    // below Copy path whichever part of the menu supplied it.
+    const rows = items.toSorted((a, b) => Number(a.danger) - Number(b.danger));
+    rows.forEach((item, index) => {
       const separated = index > 0 && item.group !== previousGroup;
       previousGroup = item.group;
       let row: HTMLElement;
@@ -840,10 +844,10 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         ...(options.menu ? deps.menus.resolve(options.menu, context, options.arg) : []),
       ];
       const after = options.itemsAfter ? deps.menus.resolveItems(options.itemsAfter, context, options.arg) : [];
-      // A destructive or `last` row still ends the menu below the rows a
-      // surface adds after it, a text menu's Copy or a header's Reset.
-      const ends = (item: ResolvedMenuItem) => item.danger || item.last === true;
-      const items = after.length === 0 ? lead : [...lead.filter((item) => !ends(item)), ...after, ...lead.filter(ends)];
+      const items =
+        after.length === 0
+          ? lead
+          : [...lead.filter((item) => !item.last), ...after, ...lead.filter((item) => item.last)];
       // Rows sit directly in the menu; a searchable menu wraps them so the
       // search box can swap the whole list for its results.
       const body = options.search ? el("div", "context-menu-items") : element;
@@ -1036,14 +1040,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       store.dispose();
     },
   };
-  // Only the desktop app opens a Pragma link, so only it offers to copy one.
-  const spaceName = window.pragmaElectron
-    ? async () => {
-        const info = await fetchSpaceInfo();
-        return info.label || info.name;
-      }
-    : undefined;
-  store.add(installCopyPath({ commands: deps.commands, systemPath: getSystemPath, spaceName }));
+  store.add(installCopyPath({ commands: deps.commands, systemPath: getSystemPath, spaceName: currentSpaceName }));
   // A right-click on a path chip opens the chip's menu, and one on text that
   // selects, which nothing nearer has taken, opens the text menu in the
   // browser's place. The chip's listener goes first, or a chip in a chat

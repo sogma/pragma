@@ -77,10 +77,9 @@ const SAFE_URL = /^(https?:|mailto:)/i;
 // data-space-path, which every click handler reads instead.
 const inSpaceHref = (spacePath: string) => `#${encodeURIComponent(spacePath)}`;
 
-/** Whether a link to `href` leaves the space: reading view gives it a live
- * href, where any other target must resolve to a space file. A Pragma link
- * is one, which the desktop app opens itself and a browser hands to the
- * system; an image never loads from one. */
+/** Reading view gives these URLs a live href. Other targets must resolve
+ * to a space file. A Pragma URL opens through the host's link handler and
+ * can never be an image source. */
 export function isSafeHref(href: string): boolean {
   return SAFE_URL.test(href) || hasPragmaScheme(href);
 }

@@ -7715,8 +7715,6 @@ export function createCanvasPane(
 
   // The layer's own rows where the canvas can change, and the file chips'
   // rows for the file it links where the space holds it, read-only or not.
-  // Delete rides in `itemsAfter`: only there does a destructive row move
-  // below a registered menu's rows.
   function openLayerMenu(
     at: LayerPath,
     point: { x: number; y: number },

@@ -377,6 +377,61 @@ test("keeps a note's syntax hidden at the caret, as Hide format syntax does by d
   await expect.poll(content).toContain("See **this bold!** word.");
 });
 
+test("copies a Pragma URL in the browser, pastes a wikilink and opens the URL in a Pragma tab", async ({
+  page,
+  request,
+  context,
+  baseURL,
+}) => {
+  const stamp = Date.now();
+  const note = `links-${stamp}.md`;
+  const draft = `Draft ${stamp}.md`;
+  const { name, label } = await (await request.get("/api/space/info")).json();
+  const url = new URL(`/#/${encodeURIComponent(label || name)}/${encodeURIComponent(draft)}`, baseURL).href;
+  for (const data of [
+    { name: note, content: `# Links\n\nSee [the draft](${url}).\n\nAlso see \n` },
+    { name: draft, content: "# Outline\n\nOpening scene.\n" },
+  ]) {
+    const created = await request.post("/api/space/create", { data: { ...data, parentPath: "", type: "file" } });
+    expect(created.ok()).toBe(true);
+  }
+
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addLocatorHandler(page.getByRole("button", { name: "Don't trust" }), (button) => button.click());
+  await page.goto("/");
+  await openFromTree(page, note);
+  await (await treeRow(page, draft)).click({ button: "right" });
+  await page.locator(".context-menu").getByText("Copy path", { exact: true }).hover();
+  await page.getByRole("menuitem", { name: "as Pragma URL" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+
+  await page.locator(".editor-cm .cm-line", { hasText: "Also see" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect
+    .poll(async () => (await (await request.get(`/api/file?path=${note}`)).json()).content)
+    .toContain(`[[Draft ${stamp}|Outline]]`);
+
+  // Open the shared URL before the draft has ever been in the saved layout.
+  const recipient = await context.newPage();
+  await recipient.goto(url);
+  await expect(recipient.locator(".editor-cm")).toContainText("Opening scene.");
+  await recipient.close();
+
+  const tabs = page.locator(".editor-group-tabs").first().locator(".editor-tab");
+  const before = await tabs.count();
+  await page.locator(".editor-cm .cm-web-link", { hasText: "the draft" }).click();
+  await expect(tabs).toHaveCount(before + 1);
+  await expect(page.locator(".editor-cm")).toContainText("Opening scene.");
+  expect(context.pages()).toHaveLength(1);
+
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+  await expect(tabs).toHaveCount(before);
+  for (const path of [draft, note]) {
+    expect((await request.post("/api/space/delete", { data: { path, trash: false } })).ok()).toBe(true);
+  }
+});
+
 test("opens a link's menu above Cut, Copy and Paste, the link kept folded, and opens it in a new tab", async ({
   page,
   request,

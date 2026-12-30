@@ -36,9 +36,9 @@ export interface MenuItem {
   when?(context: CommandContext, arg: unknown): boolean;
   // Consecutive items of different groups get a separator between them.
   group?: string;
+  // Destructive actions always appear at the bottom of their menu.
   danger?: boolean;
-  // Ends the menu below the rows a surface adds after it, as a destructive
-  // row does: a Copy path, under a text menu's Copy.
+  // Goes below added rows, such as a text menu's Copy, but above destructive actions.
   last?: boolean;
   // Renders as a checkbox item.
   checked?(context: CommandContext, arg: unknown): boolean;
@@ -210,9 +210,8 @@ export interface MenuSearch {
 }
 
 export interface MenuOpenOptions {
-  // A registered menu, inline items, or both: inline items first, then the
-  // menu's, then `itemsAfter`, then the first two's destructive and `last`
-  // rows.
+  // Inline items precede the registered menu. Extra rows go after both,
+  // before any rows marked `last` and the destructive actions.
   menu?: string;
   items?: MenuItem[];
   itemsAfter?: MenuItem[];

@@ -160,6 +160,8 @@ describe("reading a Pragma link", () => {
     expect(refused("pragma://Notes/foo:bar/a.md")).toBe(true);
     expect(refused("pragma://Notes/lib:Bad_Id/a.md")).toBe(true);
     expect(refused("pragma://Notes/Lib:refs/a.md")).toBe(true);
+    expect(refused("pragma://Notes/space:lib:refs/a.md")).toBe(true);
+    expect(refused("pragma://Notes/space%3Auser%3Aa.md")).toBe(true);
   });
 
   it("refuses an overlong link before reading it", () => {

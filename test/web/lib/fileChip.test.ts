@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as pragmaLinks from "../../../web/core/pragmaLinks.ts";
 import { copyPathItem } from "../../../web/lib/copyPath.ts";
 import { FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import { createPathLabel } from "../../../web/lib/pathLabel.ts";
@@ -20,6 +21,7 @@ let contextMenu: ContextMenu;
 beforeEach(() => {
   document.body.replaceChildren();
   clipboard.writeText.mockClear();
+  vi.spyOn(pragmaLinks, "currentSpaceName").mockReturnValue("My Notes");
   // jsdom computes no user-select, so an element states its own in
   // data-select, and the body stands for the interface's `none`.
   vi.spyOn(window, "getComputedStyle").mockImplementation(
@@ -48,7 +50,11 @@ function rightClick(target: Element): MouseEvent {
 }
 
 const menu = () => document.querySelector<HTMLElement>(".context-menu");
-const rows = () => [...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((row) => row.textContent);
+const rows = () => [...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+const pick = (label: string) =>
+  rows()
+    .find((row) => row.textContent === label)
+    ?.click();
 
 // A note in the thread: text that selects, with a path chip in it.
 function note(...parts: (string | Node)[]): HTMLElement {
@@ -60,6 +66,14 @@ function note(...parts: (string | Node)[]): HTMLElement {
 }
 
 describe("a path chip's right-click", () => {
+  it("copies a Pragma URL in the browser during the click", () => {
+    const chip = createPathLabel("notes/My Draft.md", names);
+    note(chip);
+    rightClick(chip);
+    pick("as Pragma URL");
+    expect(clipboard.writeText).toHaveBeenCalledWith(`${location.origin}/#/My%20Notes/notes/My%20Draft.md`);
+  });
+
   it("copies the chip's whole path, however little of it shows, ahead of the text menu", async () => {
     const chip = createPathLabel("notes/drafts/act-one/a.md", names, { compact: true, after: "." });
     note("Applied edit to ", chip);
@@ -68,9 +82,9 @@ describe("a path chip's right-click", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(menu()?.getAttribute("aria-label")).toBe("File");
     expect(menu()?.querySelector(".has-submenu")?.firstChild?.textContent).toBe("Copy path");
-    expect(rows()).toEqual(["from space folder", "from system root"]);
+    expect(rows().map((row) => row.textContent)).toEqual(["as Pragma URL", "from space folder", "from system root"]);
 
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
+    pick("from space folder");
     await tick();
     expect(clipboard.writeText).toHaveBeenCalledWith("notes/drafts/act-one/a.md");
   });
@@ -79,14 +93,14 @@ describe("a path chip's right-click", () => {
     note(createPathLabel("notes/drafts", names, { type: "directory" }));
     rightClick(document.querySelector(".path-label") as Element);
     expect(menu()?.getAttribute("aria-label")).toBe("Folder");
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
+    pick("from space folder");
     await tick();
     expect(clipboard.writeText).toHaveBeenLastCalledWith("notes/drafts");
 
     document.body.replaceChildren();
     note(createPathLabel("lib:personas/Lina/tester.png", names));
     rightClick(document.querySelector(".path-label") as Element);
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
+    pick("from library folder");
     await tick();
     expect(clipboard.writeText).toHaveBeenLastCalledWith("lib:personas/Lina/tester.png");
   });

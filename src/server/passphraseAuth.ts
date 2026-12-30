@@ -84,7 +84,7 @@ function loginPageHtml(error: boolean): string {
         body: JSON.stringify({ passphrase }),
       });
       if (response.ok) {
-        location.href = "/";
+        location.href = "/" + location.hash;
         return;
       }
       const error = document.getElementById("login-error");

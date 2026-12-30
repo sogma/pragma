@@ -1,7 +1,7 @@
 // Copy path, one control wherever a menu names an entry or a path chip: a
-// flyout holding the entry's Pragma link, in the desktop app, which alone
-// opens one; the path from the space's or the library's folder; and the path
-// from the system root, which the server works out, for a missing file too.
+// flyout holding the entry's Pragma link, the path from the space's or the
+// library's folder and the path from the system root, which the server
+// works out for a missing file too.
 //
 // A chip copies its whole path as its tooltip shows it, `lib:<id>/…` for a
 // library's, however much of it the chip shows.
@@ -12,11 +12,11 @@ import {
   parseSkillAddress,
   skillFolderPath,
 } from "../../src/protocol/agentsAddress.ts";
-import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { MenuItem } from "../services/menus.ts";
 import { type Disposable, DisposableStore } from "./disposable.ts";
+import { pragmaUrlForHost } from "./externalLinks.ts";
 
 export const COPY_PATH = "path.copy";
 export const COPY_SYSTEM_PATH = "path.copySystemPath";
@@ -91,9 +91,9 @@ export interface CopyPathDeps {
   /** Where a space or `lib:` path sits on disk, as the system spells it,
    * whether or not anything is there. */
   systemPath(path: string): Promise<string>;
-  /** The open space's name, for its Pragma links: undefined where nothing
-   * opens one, in the browser. */
-  spaceName: (() => Promise<string>) | undefined;
+  /** Read synchronously so the browser still counts the clipboard write
+   * as part of the user's click. */
+  spaceName(): string | undefined;
 }
 
 export function installCopyPath(deps: CopyPathDeps): Disposable {
@@ -122,24 +122,21 @@ export function installCopyPath(deps: CopyPathDeps): Disposable {
       },
     }),
   );
-  const { spaceName } = deps;
-  if (spaceName) {
-    store.add(
-      deps.commands.register({
-        id: COPY_PRAGMA_URL,
-        label: "Copy as Pragma URL",
-        // No Pragma link opens a skill's file.
-        when: (_, arg) => {
-          const path = menuEntryOf(arg)?.path;
-          return path !== undefined && !isSkillAddress(path);
-        },
-        run: async (_, arg) => {
-          const entry = menuEntryOf(arg);
-          const space = entry === undefined ? undefined : await spaceName().catch(() => undefined);
-          if (entry !== undefined && space !== undefined) await copy(formatPragmaUrl({ space, ...entry }));
-        },
-      }),
-    );
-  }
+  store.add(
+    deps.commands.register({
+      id: COPY_PRAGMA_URL,
+      label: "Copy as Pragma URL",
+      // No Pragma link opens a skill's file.
+      when: (_, arg) => {
+        const path = copiedPathOf(arg);
+        return path !== undefined && !isSkillAddress(path) && deps.spaceName() !== undefined;
+      },
+      run: (_, arg) => {
+        const entry = menuEntryOf(arg);
+        const space = deps.spaceName();
+        if (entry && space !== undefined) return copy(pragmaUrlForHost({ space, ...entry }));
+      },
+    }),
+  );
   return store;
 }

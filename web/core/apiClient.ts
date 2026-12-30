@@ -304,6 +304,7 @@ import { randomId } from "../lib/randomId.ts";
 import type { ChangeView } from "./changeView.ts";
 import { agentName } from "./chatAgents.ts";
 import { noteDocumentLock } from "./documentLocks.ts";
+import { setLinkSpaces } from "./pragmaLinks.ts";
 import { notifyWritten } from "./written.ts";
 
 // The wire contract's shapes, re-exported so a caller imports a request or
@@ -876,7 +877,9 @@ declare global {
 }
 
 export async function fetchSpaceList(): Promise<SpaceListResponse> {
-  return request<SpaceListResponse>("/api/space/list", { fallback: "Failed to load spaces" });
+  const list = await request<SpaceListResponse>("/api/space/list", { fallback: "Failed to load spaces" });
+  setLinkSpaces(list);
+  return list;
 }
 
 export async function postSwitchSpace(spacePath: string): Promise<void> {

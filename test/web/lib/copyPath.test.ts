@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment-options {"url":"https://studio.lan:8443/"}
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COPY_PATH,
   COPY_PRAGMA_URL,
@@ -19,9 +20,11 @@ beforeEach(() => {
   clipboard.writeText.mockClear();
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("Copy path in an entry's menu", () => {
   const onDisk = () => vi.fn(async (path: string): Promise<string> => `/home/you/space/${path}`);
-  function setup(systemPath = onDisk(), spaceName?: () => Promise<string>) {
+  function setup(systemPath = onDisk(), spaceName: () => string | undefined = () => "My Notes") {
     const commands = createCommands();
     const menus = createMenus(commands);
     const installed = installCopyPath({ commands, systemPath, spaceName });
@@ -34,7 +37,7 @@ describe("Copy path in an entry's menu", () => {
     const { commands, items, installed, systemPath } = setup();
     const resolved = items({ node: { type: "directory", path: "projects" } });
     expect(resolved.map((item) => [item.label, item.command])).toEqual([["Copy path", undefined]]);
-    const [fromSpace, fromSystem] = resolved[0].submenu ?? [];
+    const [, fromSpace, fromSystem] = resolved[0].submenu ?? [];
     expect([fromSpace.label, fromSystem.label]).toEqual(["from space folder", "from system root"]);
 
     await commands.run(COPY_PATH, context, fromSpace.arg);
@@ -53,7 +56,7 @@ describe("Copy path in an entry's menu", () => {
       root: { library: "personas" },
       node: { type: "file", path: "lib:personas/Lina/tester.png" },
     });
-    const [fromLibrary, fromSystem] = flyout.submenu ?? [];
+    const [, fromLibrary, fromSystem] = flyout.submenu ?? [];
     expect(fromLibrary.label).toBe("from library folder");
 
     await commands.run(COPY_PATH, context, fromLibrary.arg);
@@ -72,21 +75,23 @@ describe("Copy path in an entry's menu", () => {
       [false, undefined, undefined],
       [false, undefined, undefined],
       [false, undefined, undefined],
+      [false, undefined, undefined],
     ]);
     const iconed = (arg: unknown) => menus.resolve("iconed", context, arg)[0];
     const inSpace = iconed({ node: { type: "directory", path: "projects" } });
     expect([inSpace, ...(inSpace.submenu ?? [])].map(icons)).toEqual([
       [true, "var(--icon-copy)", undefined],
+      [true, "var(--icon-link)", undefined],
       [true, "var(--icon-space)", undefined],
       [true, "var(--icon-hard-drive)", undefined],
     ]);
     const inLibrary = iconed({ root: { library: "personas" }, node: { type: "file", path: "lib:personas/a.png" } });
-    expect(inLibrary.submenu?.[0].glyph).toBe("var(--icon-library)");
+    expect(inLibrary.submenu?.[1].glyph).toBe("var(--icon-library)");
     installed.dispose();
   });
 
   it("copies a skill's file from the space's folder, and offers no Pragma link for it", async () => {
-    const { commands, items, installed, systemPath } = setup(onDisk(), async () => "My Notes");
+    const { commands, items, installed, systemPath } = setup();
     const rows = items({ file: ".agents/skills/review/SKILL.md" })[0].submenu ?? [];
     expect(rows.map((row) => row.label)).toEqual(["from space folder", "from system root"]);
     await commands.run(COPY_PATH, context, rows[0].arg);
@@ -114,35 +119,33 @@ describe("Copy path in an entry's menu", () => {
     installed.dispose();
   });
 
-  // Only the desktop app opens a Pragma link, so only it hands over the
-  // space's name the row needs.
-  it("leads with the entry's Pragma link in the desktop app", async () => {
-    const { commands, items, installed } = setup(onDisk(), async () => "My Notes");
+  it.each([
+    ["desktop", "pragma://"],
+    ["browser", "https://studio.lan:8443/#/"],
+  ])("leads with the entry's Pragma link on %s", async (host, prefix) => {
+    if (host === "desktop") vi.stubGlobal("pragmaElectron", {});
+    const { commands, items, installed } = setup();
     const rows = (arg: unknown) => items(arg)[0].submenu ?? [];
     const file = rows({ node: { type: "file", path: "projects/My Draft.md" } });
     expect(file.map((row) => row.label)).toEqual(["as Pragma URL", "from space folder", "from system root"]);
 
     await commands.run(COPY_PRAGMA_URL, context, file[0].arg);
-    expect(clipboard.writeText).toHaveBeenLastCalledWith("pragma://My%20Notes/projects/My%20Draft.md");
+    expect(clipboard.writeText).toHaveBeenLastCalledWith(`${prefix}My%20Notes/projects/My%20Draft.md`);
     await commands.run(COPY_PRAGMA_URL, context, rows({ folder: "projects" })[0].arg);
-    expect(clipboard.writeText).toHaveBeenLastCalledWith("pragma://My%20Notes/projects/");
+    expect(clipboard.writeText).toHaveBeenLastCalledWith(`${prefix}My%20Notes/projects/`);
     const library = { root: { library: "personas" }, node: { type: "file", path: "lib:personas/Lina/tester.png" } };
     await commands.run(COPY_PRAGMA_URL, context, rows(library)[0].arg);
-    expect(clipboard.writeText).toHaveBeenLastCalledWith("pragma://My%20Notes/lib:personas/Lina/tester.png");
+    expect(clipboard.writeText).toHaveBeenLastCalledWith(`${prefix}My%20Notes/lib:personas/Lina/tester.png`);
     installed.dispose();
   });
 
-  it("offers no Pragma link in the browser, and copies none when the space's name can't be read", async () => {
-    const browser = setup();
-    expect(browser.items({ file: "a.md" })[0].submenu?.map((row) => row.label)).toEqual([
-      "from space folder",
-      "from system root",
-    ]);
-    browser.installed.dispose();
-
-    const unread = setup(onDisk(), async () => Promise.reject(new Error("Failed to load space info")));
-    await unread.commands.run(COPY_PRAGMA_URL, context, { file: "a.md" });
-    expect(clipboard.writeText).not.toHaveBeenCalled();
-    unread.installed.dispose();
+  it("offers the link only once the space's name is known", () => {
+    let name: string | undefined;
+    const { items, installed } = setup(onDisk(), () => name);
+    const labels = () => items({ file: "a.md" })[0].submenu?.map((row) => row.label);
+    expect(labels()).toEqual(["from space folder", "from system root"]);
+    name = "Notes";
+    expect(labels()?.[0]).toBe("as Pragma URL");
+    installed.dispose();
   });
 });

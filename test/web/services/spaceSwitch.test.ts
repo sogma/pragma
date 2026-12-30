@@ -6,17 +6,18 @@ import { createSpaceSwitch } from "../../../web/services/spaceSwitch.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(hash = "") {
   const saved = Promise.withResolvers<SaveQueueState | undefined>();
   const switchSpace = createSpaceSwitch(() => saved.promise);
   const request = vi.fn(async () => new Response(null, { status: 204 }));
   const reload = vi.fn();
+  const replaceState = vi.fn();
   const alert = vi.fn();
   const body = { inert: false };
-  vi.stubGlobal("window", { location: { reload }, alert });
+  vi.stubGlobal("window", { location: { hash, reload }, history: { replaceState }, alert });
   vi.stubGlobal("document", { body });
   vi.stubGlobal("fetch", request);
-  return { saved, switchSpace, request, reload, alert, body };
+  return { saved, switchSpace, request, reload, replaceState, alert, body };
 }
 
 describe("changing spaces", () => {
@@ -37,12 +38,21 @@ describe("changing spaces", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it("clears a shared address before reloading in a different space", async () => {
+    const { saved, switchSpace, replaceState, reload } = setup("#/First/Plan.md");
+    saved.resolve(undefined);
+    await switchSpace("/second");
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/");
+    expect(replaceState).toHaveBeenCalledBefore(reload);
+  });
+
   it("keeps the editor usable in its original space on a failed flush", async () => {
-    const { saved, switchSpace, request, reload, alert, body } = setup();
+    const { saved, switchSpace, request, reload, replaceState, alert, body } = setup("#/First/Plan.md");
     const switching = switchSpace("/second");
     saved.resolve({ failedPaths: [], conflictPaths: ["chapter.md"] });
     await switching;
     expect(request).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledWith(expect.stringContaining("chapter.md"));
     expect(body.inert).toBe(false);

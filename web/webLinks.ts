@@ -67,7 +67,6 @@ export function webLinksIn(state: EditorState, from: number, to: number): WebLin
         case "Autolink": {
           const url = node.name === "Link" ? linkDestination(node.node) : node.node.getChild("URL");
           const href = url ? destinationText(state.sliceDoc(url.from, url.to)) : "";
-          // A Pragma link opens as a web link does: the desktop app takes it.
           if (WEB_URL.test(href) || hasPragmaScheme(href)) links.push({ from: node.from, to: node.to, href });
           return false;
         }
