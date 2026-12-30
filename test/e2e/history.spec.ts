@@ -72,6 +72,8 @@ test("opens a file's history from its tab, its changes shown and its row flashed
 
   await page.goto("/");
   await (await treeRow(page, `${name}.md`)).click();
+  // The previous note can also say "second draft". Switching tabs closes its menu.
+  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(name);
   await expect(page.locator(".editor-cm")).toContainText("second draft");
   await page.locator(".editor-tab.active").click({ button: "right" });
   await page.locator(".context-menu button", { hasText: "Open history" }).click();

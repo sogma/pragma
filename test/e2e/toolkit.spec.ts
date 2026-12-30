@@ -195,11 +195,13 @@ test("a Table's Tools column runs its linked button on just the ticked rows", as
   await expect(page.getByRole("menuitemcheckbox", { name: "Format", exact: true })).toHaveCount(0);
   await tools.click();
 
-  const tool = group.locator(".format-column-tool:visible");
+  const column = group.getByRole("toolbar", { name: "Tools", exact: true });
+  await expect(column).toBeVisible();
+  await expect(column).not.toHaveClass(/is-opening/);
+  const tool = column.locator(".format-column-tool:visible");
   await tool.hover();
   await expect(page.getByRole("tooltip")).toHaveText("List titles");
   const grid = group.locator(".editor-table table.data-table");
-  const column = group.getByRole("toolbar", { name: "Tools", exact: true });
   const edge = await grid.evaluate((el) => el.getBoundingClientRect().right);
   expect(edge).toBeLessThan(await column.evaluate((el) => el.getBoundingClientRect().left));
   const mask = await tool.locator(".toolbar-column-glyph").evaluate((el) => getComputedStyle(el).maskImage);
