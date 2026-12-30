@@ -3567,9 +3567,11 @@ export function createCanvasPane(
   // Whether this press added a shape, and whether the one before it did.
   let added = false;
   let addedBefore = false;
-  // Whether this press, on nothing that takes one itself, is close enough to a
-  // line or a path to take that. The class keeps the pan from starting there.
-  let nearLine = false;
+  // Whether this press, on nothing that takes one itself, goes to a layer all
+  // the same: a line or a path it is close to, or the selected layer where the
+  // canvas crops it. Any other cropped layer leaves it to the pan, or a drag
+  // would move what can't be seen. The class keeps the pan from starting.
+  let reachesLayer = false;
   stage.addEventListener(
     "pointerdown",
     (event) => {
@@ -3579,10 +3581,10 @@ export function createCanvasPane(
       if (tools.tool === "move") {
         stage.classList.remove("nopan");
         const takes = canEdit() && !loading.active() && !(event.target as Element).closest(".nopan");
-        const at = takes ? layerAt(event) : undefined;
+        const at = takes ? pressedLayer(event, "drag") : undefined;
         const pressed = at && layerAtPath(layers, at);
-        nearLine = isLine(pressed) || isPath(pressed);
-        stage.classList.toggle("nopan", nearLine);
+        reachesLayer = isLine(pressed) || isPath(pressed) || (!!at && samePath(at, selected));
+        stage.classList.toggle("nopan", reachesLayer);
       }
       if (editing && (event.button === 1 || editing.item.contains(event.target as Node))) return;
       stage.focus({ preventScroll: true });
@@ -3658,7 +3660,7 @@ export function createCanvasPane(
   // picks the individual layer, even when a lock prevents the group moving.
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !canEdit() || !format || loading.active()) return;
-    if (!nearLine && !(event.target as Element).closest(".canvas-box li")) return;
+    if (!reachesLayer && !(event.target as Element).closest(".canvas-box li")) return;
     if (editing?.item.contains(event.target as Node)) return;
     stopTyping();
     const at = pressedLayer(event, "drag");

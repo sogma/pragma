@@ -1755,6 +1755,42 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("moves the selected layer by a part the canvas crops, and pans from any other's", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  // Dot past the canvas's right edge, all of it.
+  const file = path.join(root, ...canvasPath.split("/"));
+  const parsed = parseCanvasFile(await readFile(file, "utf8"));
+  if (!parsed) throw new Error("no canvas");
+  const [dot, side] = parsed.layers as CanvasImageLayer[];
+  await writeFile(file, newCanvasHtml({ ...SIZE, layers: [{ ...dot, x: 24 }, side] }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, []);
+  const rows = await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const box = page.locator(".editor-canvas .canvas-box");
+  const drag = async (x: number, y: number, by: number) => {
+    const at = await box.boundingBox();
+    if (!at) throw new Error("no canvas box");
+    const zoom = at.width / SIZE.width;
+    const start = [at.x + x * zoom, at.y + y * zoom] as const;
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(start[0] + by * zoom, start[1], { steps: 4 });
+    await page.mouse.up();
+    return (((await box.boundingBox())?.x ?? 0) - at.x) / zoom;
+  };
+
+  await rows.filter({ hasText: "Side" }).click();
+  expect(await drag(29, 13, -4)).toBeCloseTo(-4, 0);
+  expect(await text()).toBe(written);
+
+  await rows.filter({ hasText: "Dot" }).click();
+  expect(await drag(29, 13, -14)).toBe(0);
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-x="10"/);
+});
+
 test("draws a shape by a drag with the Shape tool, strokes it and places one by a click, Move picked after each, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

@@ -6480,6 +6480,62 @@ describe("a drag on the stage", () => {
     expect(placed(stage()[0].querySelector("li") as HTMLElement)).toEqual(["35px", "22px"]);
   });
 
+  // The canvas crops what lies past its edge, so a press there lands on the
+  // stage. The canvas here is 100 by 80.
+  it("drags the selected layer by a part the canvas crops, and leaves any other's to the pan", async () => {
+    const out = layer({ name: "Out", src: "art/top.png", x: 120, y: 10, width: 60, height: 40 });
+    const locked = { ...out, name: "Locked", y: 60, locked: true };
+    const html = newCanvasHtml({ width: 100, height: 80, layers: [out, locked, SMALL] }, PATH);
+    const setUp = setup(html, BOTH);
+    const { open, pane, stage, saved } = setUp;
+    await open();
+    const ground = stageOf(pane) as HTMLElement;
+    const pans = () => !ground.classList.contains("nopan");
+    const drag = (x: number, y: number) => {
+      press(ground, x, y);
+      const panned = pans();
+      moveTo(x - 50, y + 5);
+      letGo();
+      return panned;
+    };
+
+    pressRow(pane, 2);
+    expect(drag(130, 20)).toBe(true);
+    expect(selectedRow(setUp)).toBe("Small");
+    pressRow(pane, 1);
+    expect(drag(130, 70)).toBe(true);
+    expect(saved()).toBeUndefined();
+
+    pressRow(pane, 0);
+    expect(drag(110, 20)).toBe(true);
+    expect(saved()).toBeUndefined();
+    expect(drag(130, 20)).toBe(false);
+    expect(placed(stage()[0])).toEqual(["70px", "15px"]);
+    expect(saved()).toMatch(/data-name="Out"[^>]*data-x="70" data-y="15"/);
+  });
+
+  it("drags a selected group by a layer the canvas crops, not by the gap between two", async () => {
+    const far = { ...SMALL, x: 150, y: 10 };
+    const { open, pane, saved } = setup(
+      newCanvasHtml({ width: 100, height: 80, layers: [folder([BIG, far])] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    const ground = stageOf(pane) as HTMLElement;
+    const drag = (x: number, y: number) => {
+      press(ground, x, y);
+      moveTo(x - 10, y);
+      letGo();
+    };
+    drag(120, 15);
+    expect(ground.classList.contains("nopan")).toBe(false);
+    expect(saved()).toBeUndefined();
+    drag(155, 15);
+    expect(saved()).toMatch(/data-name="Big"[^>]*data-x="10"/);
+    expect(saved()).toMatch(/data-name="Small"[^>]*data-x="140"/);
+  });
+
   it("moves only the selected subgroup, keeping its aligned image and adjustment in place through an infinite refit", async () => {
     const inner = folder([WARM, { ...BIG, replacementFit: "crop" }, SMALL], "Inside");
     const layers = [folder([inner, { ...SMALL, name: "Outside", x: 90, y: 70 }])];
