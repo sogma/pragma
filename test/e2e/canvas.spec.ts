@@ -2848,6 +2848,7 @@ test("Clone Stamp samples the embedded image beneath another layer and paints on
   await page.getByRole("menuitem", { name: "Embed", exact: true }).click();
   const text = fileText(root, canvasPath);
   await expect.poll(text).toContain("poster.canvas/side.jpg");
+  const embedded = await text();
   await side.click();
   const stage = page.locator(".editor-canvas .canvas-stage");
   const box = stage.locator(".canvas-box");
@@ -2883,7 +2884,23 @@ test("Clone Stamp samples the embedded image beneath another layer and paints on
   await page.keyboard.up("Alt");
   await page.mouse.move(...point(7, 26));
   await atSource(7, 13);
+  const preview = stage.locator(".canvas-clone-preview");
+  const destination = async () => sample(await box.screenshot(), [[7.5 / 20, 26.5 / 40]]);
+  await expect(preview).toBeVisible();
+  expectNear(await destination(), [RED], "the clone preview");
+  await page.keyboard.down("Alt");
+  await expect(preview).toBeHidden();
+  await page.keyboard.up("Alt");
+  await expect(preview).toBeVisible();
+  expectNear(await destination(), [RED], "the restored preview");
+  await page.mouse.move(0, 0);
+  await expect(preview).toBeHidden();
+  expectNear(await destination(), [BLUE], "the unpainted destination");
+  expect(await text()).toBe(embedded);
+
+  await page.mouse.move(...point(7, 26));
   await page.mouse.down();
+  await expect(preview).toBeHidden();
   await page.mouse.move(...point(16, 26), { steps: 5 });
   await atSource(16, 13);
   await page.mouse.up();
@@ -2892,6 +2909,11 @@ test("Clone Stamp samples the embedded image beneath another layer and paints on
   await page.keyboard.up("Alt");
   await atSource(16, 13);
   await expect.poll(text).not.toContain("poster.canvas/side.jpg");
+  await expect(preview).toBeVisible();
+  expectNear(await sample(await box.screenshot(), [[16.5 / 20, 26.5 / 40]]), [BLUE], "outside the selection");
+  await page.mouse.move(...point(7, 30));
+  await atSource(7, 17);
+  expectNear(await sample(await box.screenshot(), [[7.5 / 20, 30.5 / 40]]), [RED], "the next stamp preview");
   const stamped = importedSrc(await text(), 1);
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
   await page.keyboard.press("ControlOrMeta+z");

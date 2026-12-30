@@ -1,8 +1,10 @@
 // Where a layer draws its image on the canvas, for a brush that moves in
 // canvas pixels over an image that may be scaled, stretched or turned.
+import { type AreaShape, coveredRows } from "../../src/protocol/canvasArea.ts";
 import { rotatePoint } from "../../src/protocol/canvasTransform.ts";
+import type { EraserSettings } from "./brushSettings.ts";
 import type { Point } from "./canvasArea.ts";
-import { boxHeight, boxWidth, type PaintBox } from "./paint.ts";
+import { boxHeight, boxWidth, brushCoverage, cloneSource, type PaintBox, type PaintedImage } from "./paint.ts";
 
 export interface CanvasRect extends Point {
   width: number;
@@ -71,6 +73,56 @@ export const NEW_PAINT: PaintPlace = {
   matrix: [1, 0, 0, 1, 0, 0],
   step: { x: 1, y: 1 },
 };
+
+/** Only the linear part maps a distance. Rotation and unequal scaling both
+ * change which source pixel lies under the crosshair. */
+export function cloneOffset({ matrix: [a, b, c, d] }: PaintPlace, offset: Point): Point {
+  return { x: a * offset.x + c * offset.y, y: b * offset.x + d * offset.y };
+}
+
+/** Sample through the ring in screen order. A small brush on a scaled-down
+ * layer can cover millions of image pixels. */
+export function clonePixels(
+  side: number,
+  image: PaintedImage,
+  place: PaintPlace,
+  dab: { point: Point; offset: Point; bounds: PaintBox; brush: EraserSettings; selection?: AreaShape },
+): Uint32Array<ArrayBuffer> {
+  const { point, offset, brush, selection } = dab;
+  const {
+    pitch,
+    matrix: [a, b, c, d],
+  } = place;
+  const center = place.toBrush(point);
+  const source = cloneSource(image, cloneOffset(place, offset), dab.bounds);
+  const { left, top, right, bottom } = source.bounds;
+  const { size } = brush;
+  const pixel = (pitch.x + pitch.y) / 2;
+  const radius = (size + pixel) / 2;
+  const step = size / side;
+  const pixels = new Uint32Array(side * side);
+  const row = (y: number, shares?: Float64Array) => {
+    const dy = (y + 0.5) * step - size / 2;
+    for (let x = 0; x < side; x++) {
+      const dx = (x + 0.5) * step - size / 2;
+      const px = Math.floor(center.x / pitch.x + a * dx + c * dy);
+      const py = Math.floor(center.y / pitch.y + b * dx + d * dy);
+      if (px < left || px >= right || py < top || py >= bottom) continue;
+      const u = (px + 0.5) * pitch.x - center.x;
+      const v = (py + 0.5) * pitch.y - center.y;
+      const cover = Math.floor(brushCoverage(u * u + v * v, radius, brush.hardness / 100, pixel));
+      if (!cover) continue;
+      const color = source.at(px, py);
+      const alpha = Math.round((color >>> 24) * (cover / 255) * (brush.opacity / 100) * (shares?.[x] ?? 1));
+      if (alpha) pixels[y * side + x] = (alpha << 24) | (color & 0xffffff);
+    }
+  };
+  if (selection) {
+    const box = { x: point.x - size / 2, y: point.y - size / 2, width: size, height: size };
+    coveredRows(selection, box, { width: side, height: side }, row);
+  } else for (let y = 0; y < side; y++) row(y);
+  return pixels;
+}
 
 /** The image pixels around a part of the canvas. */
 export function boxOnImage({ matrix: [a, b, c, d, e, f] }: PaintPlace, rect: CanvasRect): PaintBox {

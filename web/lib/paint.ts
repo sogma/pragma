@@ -305,18 +305,32 @@ const between = (a: BrushPoint, b: BrushPoint, at: number): BrushPoint => ({
   radius: a.radius + (b.radius - a.radius) * at,
 });
 
+/** Round the distance once so the preview and every dab sample the same grid. */
+export function cloneSource(before: PaintedImage, offset: { x: number; y: number }, bounds: PaintBox) {
+  const x = Math.round(offset.x);
+  const y = Math.round(offset.y);
+  const { left, top, right, bottom } = before.frame;
+  return {
+    x,
+    y,
+    bounds: clipBox(bounds, { left: left - x, top: top - y, right: right - x, bottom: bottom - y }),
+    at: (px: number, py: number) => pixelAt(before.tiles, px + x, py + y),
+  };
+}
+
+/** Coverage at a squared distance, allowing at least one pixel for the edge. */
+export function brushCoverage(far: number, radius: number, hardness: number, pixel: number): number {
+  if (far >= radius * radius) return 0;
+  const inner = Math.min(radius - pixel, radius * hardness);
+  if (inner >= 0 && far <= inner * inner) return 255;
+  const u = (radius - Math.sqrt(far)) / (radius - inner);
+  return (radius - inner <= pixel * 1.01 ? u : u * u * (3 - 2 * u)) * 255;
+}
+
 export function beginStroke(before: PaintedImage, options: StrokeOptions): BrushStroke {
-  const { erase, opacity, pitch, clone } = options;
-  const sourceX = Math.round(clone?.x ?? 0);
-  const sourceY = Math.round(clone?.y ?? 0);
-  const bounds = clone
-    ? clipBox(options.bounds, {
-        left: before.frame.left - sourceX,
-        top: before.frame.top - sourceY,
-        right: before.frame.right - sourceX,
-        bottom: before.frame.bottom - sourceY,
-      })
-    : options.bounds;
+  const { erase, opacity, pitch } = options;
+  const clone = options.clone && cloneSource(before, options.clone, options.bounds);
+  const bounds = clone?.bounds ?? options.bounds;
   const [red, green, blue] = options.color;
   const ink = (blue << 16) | (green << 8) | red;
   const hardness = Math.min(1, Math.max(0, options.hardness));
@@ -362,7 +376,7 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
     if (erase && !held) return undefined;
     const left = column * TILE;
     const top = row * TILE;
-    if (clone && !tilesDiffer(before, EMPTY_IMAGE, tileBox(left + sourceX, top + sourceY))) return undefined;
+    if (clone && !tilesDiffer(before, EMPTY_IMAGE, tileBox(left + clone.x, top + clone.y))) return undefined;
     if (!erase && !clone && !grow(left, top)) return undefined;
     const tile: StrokeTile = {
       left,
@@ -431,13 +445,7 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
             const dy = py - t * down;
             const far = dx * dx + dy * dy;
             const radius = a.radius + t * growth + pixel / 2;
-            if (far >= radius * radius) continue;
-            const inner = Math.min(radius - pixel, radius * hardness);
-            let covered = 255;
-            if (inner < 0 || far > inner * inner) {
-              const u = (radius - Math.sqrt(far)) / (radius - inner);
-              covered = (radius - inner <= pixel * 1.01 ? u : u * u * (3 - 2 * u)) * 255;
-            }
+            const covered = brushCoverage(far, radius, hardness, pixel);
             if (covered > had) {
               cover[i] = covered;
               tile.stale = true;
@@ -464,7 +472,7 @@ export function beginStroke(before: PaintedImage, options: StrokeOptions): Brush
       if (clone) {
         // Read the original even when a drag crosses its own paint. A clear
         // sample must leave the destination and the live frame alone.
-        const sample = pixelAt(before.tiles, left + sourceX + (i % TILE), top + sourceY + Math.floor(i / TILE));
+        const sample = clone.at(left + (i % TILE), top + Math.floor(i / TILE));
         share *= (sample >>> 24) / 255;
         if (!share) continue;
         if (!active && !grow(left, top)) return false;

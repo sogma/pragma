@@ -1,11 +1,57 @@
 import { describe, expect, it } from "vitest";
-import { boxOnImage, NEW_PAINT, placePaint, regrown } from "../../../web/lib/paintPlace.ts";
+import { CLONE_STAMP_DEFAULTS } from "../../../web/lib/brushSettings.ts";
+import { beginStroke, paintedImage, readPixels } from "../../../web/lib/paint.ts";
+import { boxOnImage, cloneOffset, clonePixels, NEW_PAINT, placePaint, regrown } from "../../../web/lib/paintPlace.ts";
 
 const frame = (width: number, height: number, left = 0, top = 0) => ({
   left,
   top,
   right: left + width,
   bottom: top + height,
+});
+
+describe("the Clone Stamp preview", () => {
+  it("matches a single dab on clear pixels, including source alpha, opacity and the soft edge", () => {
+    const source = new Uint32Array(24 * 12);
+    for (let y = 0; y < 12; y++) source.fill(0x80ef6712, y * 24, y * 24 + 12);
+    const image = paintedImage(source, 24, 12);
+    const brush = { ...CLONE_STAMP_DEFAULTS, size: 10, hardness: 35, opacity: 65 };
+    const point = { x: 18, y: 6 };
+    const offset = { x: -12.25, y: 0 };
+    const preview = clonePixels(10, image, NEW_PAINT, { point, offset, brush, bounds: image.frame });
+    const stroke = beginStroke(image, {
+      clone: offset,
+      color: [0, 0, 0],
+      erase: false,
+      pitch: NEW_PAINT.pitch,
+      bounds: image.frame,
+      hardness: brush.hardness / 100,
+      opacity: brush.opacity / 100,
+    });
+    stroke.move({ ...point, radius: brush.size / 2 });
+    stroke.draw();
+    expect(preview[55]).toBe(0x53ef6712);
+    expect(preview).toEqual(readPixels(stroke.live, frame(10, 10, 13, 1)));
+  });
+
+  it("follows a rotated, stretched source and clips to the destination selection", () => {
+    const source = Uint32Array.from({ length: 144 }, (_, i) => 0xff000000 + i);
+    const image = paintedImage(source, 12, 12);
+    const place = placePaint({ x: 40, y: 60, width: 24, height: 12 }, 90, image.frame, true);
+    const offset = { x: 2, y: -3.8 };
+    const preview = clonePixels(9, image, place, {
+      point: { x: 51.5, y: 67 },
+      brush: { ...CLONE_STAMP_DEFAULTS, size: 9, hardness: 100 },
+      bounds: image.frame,
+      offset,
+      selection: { kind: "rectangle", x: 51, y: 60, width: 10, height: 20 },
+    });
+    expect(cloneOffset(place, offset).x).toBeCloseTo(-1.9);
+    expect(preview[4 * 9 + 3]).toBe(0);
+    expect(preview[4 * 9 + 4]).toBe(source[4 * 12 + 4]);
+    expect(preview[4 * 9 + 5]).toBe(source[3 * 12 + 4]);
+    expect(preview[6 * 9 + 4]).toBe(source[4 * 12 + 5]);
+  });
 });
 
 describe("where a brush lands on an image", () => {

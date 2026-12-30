@@ -242,20 +242,28 @@ export function createBrushPanel({ brush, penPressure, ...colorless }: BrushPane
 const LEAST_RING = 6;
 // A narrower ring has no room for the sign, which sits beside the pointer.
 const SIGN_ROOM = 20;
+// Limit the work per pointer frame even at the highest zoom.
+const PREVIEW_SIDE = 512;
 
 export interface BrushRing {
   element: HTMLElement;
   /** The pointer is in window pixels, the clone source in stage pixels.
    * Says whether a brush this wide, in screen pixels, has a ring. */
   place(pointer: Point | undefined, stage: DOMRect, across: number, source?: Point | "center"): boolean;
+  preview(draw?: (side: number) => Uint32Array<ArrayBuffer> | undefined): void;
 }
 
 export function createBrushRing(): BrushRing {
   const element = el("div", "canvas-brush-ring");
+  const preview = el("canvas", "canvas-clone-preview");
+  preview.setAttribute("aria-hidden", "true");
+  preview.hidden = true;
   const circle = el("span", "canvas-brush-circle");
   const sign = el("span", "canvas-brush-sign");
-  element.append(circle, sign);
+  element.append(preview, circle, sign);
   element.hidden = true;
+  let side = 0;
+  let frame = 0;
   return {
     element,
     place(pointer, stage, across, source) {
@@ -269,6 +277,7 @@ export function createBrushRing(): BrushRing {
         const sharp = window.devicePixelRatio || 1;
         const whole = (value: number) => Math.round(value * sharp) / sharp;
         const radius = whole(across / 2);
+        side = Math.min(PREVIEW_SIDE, Math.round(radius * 2 * sharp));
         const [x, y] = [whole(pointer.x - stage.left) - radius, whole(pointer.y - stage.top) - radius];
         element.style.width = element.style.height = `${radius * 2}px`;
         element.style.transform = `translate(${x}px, ${y}px)`;
@@ -289,6 +298,24 @@ export function createBrushRing(): BrushRing {
         sign.style.transform = `translate(${right}px, ${down}px)`;
       }
       return shown;
+    },
+    preview(draw) {
+      if (!draw) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        if (!preview.hidden) preview.hidden = true;
+        return;
+      }
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const pixels = draw(side);
+        const context = pixels && preview.getContext("2d");
+        preview.hidden = !pixels || !context;
+        if (!pixels || !context) return;
+        if (preview.width !== side || preview.height !== side) preview.width = preview.height = side;
+        context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), side, side), 0, 0);
+      });
     },
   };
 }

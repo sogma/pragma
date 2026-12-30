@@ -20,7 +20,7 @@ import type {
   CanvasLayerModel,
 } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
-import { areaBox } from "../../../src/protocol/canvasArea.ts";
+import { type AreaShape, areaBox } from "../../../src/protocol/canvasArea.ts";
 import { type CanvasExportSettings, canvasExportQuery } from "../../../src/protocol/canvasExports.ts";
 import {
   drawsPicture,
@@ -348,7 +348,16 @@ import {
   readPicture,
   readPictureFile,
 } from "../../lib/paintedCanvas.ts";
-import { boxOnImage, type CanvasRect, NEW_PAINT, placePaint, regrown } from "../../lib/paintPlace.ts";
+import {
+  boxOnImage,
+  type CanvasRect,
+  cloneOffset,
+  clonePixels,
+  NEW_PAINT,
+  type PaintPlace,
+  placePaint,
+  regrown,
+} from "../../lib/paintPlace.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { penCursor } from "../../lib/penCursor.ts";
@@ -4090,7 +4099,27 @@ export function createCanvasPane(
         };
       } else if (stamp) source = stagePoint(stamp.source);
     }
-    stage.classList.toggle("has-ring", ring.place(pointer, frame, across, source));
+    const shown = ring.place(pointer, frame, across, source);
+    stage.classList.toggle("has-ring", shown);
+    ring.preview(shown && source && source !== "center" && !dropDrawn ? drawClone : undefined);
+  }
+
+  function drawClone(side: number): Uint32Array<ArrayBuffer> | undefined {
+    if (!pointer || !stamp) return;
+    const layer = selectedLayer();
+    if (!ownsPixels(layer) || unpaintable("cloneStamp", stamp.at, layer)) return;
+    const before = paintPixels(layer);
+    if (!before || before instanceof Promise) return;
+    const { place } = paintPlacement(layer, before.frame);
+    const point = canvasPoint(pointer.x, pointer.y);
+    const selection = area.current();
+    return clonePixels(side, before, place, {
+      point,
+      offset: stamp.offset ?? { x: stamp.source.x - point.x, y: stamp.source.y - point.y },
+      bounds: paintBounds(place, before.frame, selection),
+      brush: deps.brushes.cloneStamp.get(),
+      selection,
+    });
   }
 
   // Whether the brush can change the layer's own image: one the canvas owns,
@@ -4116,12 +4145,18 @@ export function createCanvasPane(
     pixels.then(
       (read) => {
         asked.pixels = read;
+        if (basis === asked && stamp && tools.tool === "cloneStamp") drawRing();
       },
       () => {
         if (basis === asked) basis = undefined;
       },
     );
     return pixels;
+  }
+
+  function paintPixels(layer: CanvasImageLayer) {
+    const image = imageOf(layer);
+    return paintedAt(layer.src) ?? (image && basisOf(image));
   }
 
   function readyBasis(): void {
@@ -4185,6 +4220,30 @@ export function createCanvasPane(
     return { ...next, x: next.x + rect.x - drawn.x, y: next.y + rect.y - drawn.y };
   }
 
+  function paintPlacement(layer: CanvasImageLayer, frame: PaintBox) {
+    const size = sizeOf(layer) ?? { width: boxWidth(frame), height: boxHeight(frame) };
+    const { rotation, ...drawn } = boxOf(layer, size);
+    const place = placePaint(drawn, rotation, frame, true);
+    const { step } = place;
+    if (!step) return { drawn, place };
+    const wider = {
+      left: frame.left - step.x,
+      top: frame.top - step.y,
+      right: frame.right + step.x,
+      bottom: frame.bottom + step.y,
+    };
+    if (!placedAt(layer, regrown(drawn, place, frame, wider), wider)) place.step = undefined;
+    return { drawn, place };
+  }
+
+  function paintBounds(place: PaintPlace, frame: PaintBox, selection?: AreaShape): PaintBox {
+    const whole = isInfinite()
+      ? { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }
+      : boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
+    const allowed = selection ? clipBox(whole, boxOnImage(place, areaBox(selection))) : whole;
+    return place.step ? allowed : clipBox(allowed, frame);
+  }
+
   // Only the Brush can start a new layer. The Eraser and Clone Stamp
   // need the selected layer's own pixels. One press is one Undo step.
   function paint(event: PointerEvent, tool: PaintTool): void {
@@ -4222,12 +4281,10 @@ export function createCanvasPane(
         return;
       }
       sample.offset ??= { x: sample.source.x - point.x, y: sample.source.y - point.y };
-      drawRing();
     }
     const folder = ownFolder();
     if (folder === undefined) return;
-    const image = own && imageOf(own);
-    const before = own ? (paintedAt(own.src) ?? (image && basisOf(image))) : EMPTY_IMAGE;
+    const before = own ? paintPixels(own) : EMPTY_IMAGE;
     if (!before) return;
 
     const { hardness, opacity } = deps.brushes[tool].get();
@@ -4252,39 +4309,15 @@ export function createCanvasPane(
 
     const begin = (from: PaintedImage): BrushStroke => {
       base = from;
-      if (own) {
-        const across = sizeOf(own) ?? { width: boxWidth(from.frame), height: boxHeight(from.frame) };
-        const offset = offsetOf(own, across);
-        const { x, y } = placed(own);
-        drawn = { x: x + offset.x, y: y + offset.y, ...across };
-        place = placePaint(drawn, own.rotation ?? 0, from.frame, true);
-        const { step } = place;
-        const { left, top, right, bottom } = from.frame;
-        const wider = step && {
-          left: left - step.x,
-          top: top - step.y,
-          right: right + step.x,
-          bottom: bottom + step.y,
-        };
-        const grows = wider && placedAt(own, regrown(drawn, place, from.frame, wider), wider);
-        if (!grows) place = { ...place, step: undefined };
-      }
-      const whole = isInfinite()
-        ? { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }
-        : boxOnImage(place, { x: 0, y: 0, ...canvasSize() });
-      const allowed = selection ? clipBox(whole, boxOnImage(place, areaBox(selection))) : whole;
-      // Only the linear part maps a distance. Rotation and unequal scaling
-      // both change which source pixel lies under the crosshair.
-      const [a, b, c, d] = place.matrix;
-      const offset = sample?.offset;
+      if (own) ({ drawn, place } = paintPlacement(own, from.frame));
       return beginStroke(from, {
         erase: tool === "eraser",
         color: hexChannels(deps.brushes.brush.get().color),
-        clone: offset && { x: a * offset.x + c * offset.y, y: b * offset.x + d * offset.y },
+        clone: sample?.offset && cloneOffset(place, sample.offset),
         opacity: opacity / 100,
         hardness: hardness / 100,
         pitch: place.pitch,
-        bounds: place.step ? allowed : clipBox(allowed, from.frame),
+        bounds: paintBounds(place, from.frame, selection),
         step: place.step,
         mask: selection && maskOf(selection, place.matrix),
       });
@@ -4316,8 +4349,8 @@ export function createCanvasPane(
       if (!current) return;
       const now = layerAtPath(layers, at);
       if (!made || !canEdit() || (own && !(now && sameLayer(now, own)))) {
-        if (sample && !aligned) {
-          sample.offset = undefined;
+        if (sample) {
+          sample.offset = aligned;
           drawRing();
         }
         if (staging) drawStage();
@@ -4341,6 +4374,7 @@ export function createCanvasPane(
       drawn: show,
       end,
     });
+    if (sample) drawRing();
   }
 
   // ---- A mask's pixels ----
@@ -11228,6 +11262,8 @@ export function createCanvasPane(
       offLoss();
       resolution?.removeEventListener?.("change", displayChanged);
       path = undefined;
+      basis = undefined;
+      ring.preview();
       clearPictures();
       edited.pictures.clear();
       loading.end();
