@@ -38,7 +38,7 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 > [!NOTE]
 > Pragma is in beta. APIs, the protocol, and CLI commands can change between releases.
 
-<!-- TODO(0.7.3): remove this section with src/server/canvasConversion.ts. -->
+<!-- TODO(0.7.3): remove this section with the canvas-0.5 migration. -->
 ### Upgrading to 0.7.1 or 0.7.2
 
 **Open each of your spaces once in 0.7.1 or 0.7.2.** Pragma migrates older canvases to the new file format and lists them in the Console. When History is on, it keeps the earlier versions for up to 7 days. Canvases in read-only libraries and in the Trash aren't updated.

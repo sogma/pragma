@@ -773,7 +773,7 @@ async function main(): Promise<void> {
   await tabs.showRestored();
   takeLinkRequests(window.pragmaElectron, { tabs, switchSpace, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();
-  void import("./services/canvasConversion.ts").then(({ tell }) => tell(settings.showConsole, modelConsole)); // TODO(0.7.3): remove
+  void import("./services/migrations.ts").then(({ tell }) => tell(settings.showConsole, modelConsole));
   void publishers.refresh();
   void files.moveToTrash.refresh();
   // Not awaited: /api/git/status runs a `git fetch`, which must not block first paint.

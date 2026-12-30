@@ -865,15 +865,15 @@ export interface ParsedCanvas extends CanvasFile {
 /** The canvas format version this build writes. */
 export const CANVAS_FORMAT_VERSION = "0.5";
 
-/** How a canvas's format version stands to the one this build writes. Below
+/** How a canvas's format version stands to the target. Below
  * 1.0 a new minor can break, so minors are compared too. 1.x, which a file
  * naming no version has, is an older format than 0.5. One that isn't a number
  * is taken for this build's own, so a typo never locks a canvas. */
-export function canvasVersionAge(version: string): "older" | "current" | "newer" {
+export function canvasVersionAge(version: string, target = CANVAS_FORMAT_VERSION): "older" | "current" | "newer" {
   const [major, minor] = version.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isInteger(major)) return "current";
   if (major > 0) return major === 1 ? "older" : "newer";
-  const [, own] = CANVAS_FORMAT_VERSION.split(".").map(Number);
+  const [, own] = target.split(".").map(Number);
   if (minor > own) return "newer";
   return minor < own ? "older" : "current";
 }
@@ -890,9 +890,15 @@ export function canvasLockFor(canvas: ParsedCanvas | undefined): DocumentLock | 
  * a canvas is undefined, never an empty canvas, which a save would write
  * over it (docs/protocol.md's "Reading and write protection"). */
 export function parseCanvasFile(html: string): ParsedCanvas | undefined {
+  return parseCanvasFileAtVersion(html, CANVAS_FORMAT_VERSION);
+}
+
+/** A migration checks its output against its own target even if another
+ * migration would take it further. Editor writes use the build's format. */
+export function parseCanvasFileAtVersion(html: string, target: string): ParsedCanvas | undefined {
   if (!html.trim())
     return {
-      version: CANVAS_FORMAT_VERSION,
+      version: target,
       metadata: [],
       ...DEFAULT_CANVAS_SIZE,
       layers: [],
@@ -938,7 +944,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
 
   const listTag = readStartTag(html, list.range[0]);
   const problems: string[] = [];
-  const age = canvasVersionAge(version);
+  const age = canvasVersionAge(version, target);
   if (age === "newer") problems.push(`It is format version ${version}, newer than this Pragma writes.`);
   if (age === "older") {
     problems.push("It is in an older canvas format. Pragma 0.7.1 and 0.7.2 can update it.");

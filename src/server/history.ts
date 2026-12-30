@@ -67,6 +67,18 @@ export async function writeDocument(
 ): Promise<void> {
   await keepVersion(spaceRoot, filePath, content, change, imageChange);
   await publishImages?.();
+  await replaceText(spaceRoot, filePath, content);
+}
+
+/** A migration needs a separate snapshot even minutes after an edit, and
+ * the report must say if History couldn't keep the exact original. */
+export async function writeMigratedDocument(spaceRoot: string, filePath: string, content: string) {
+  const kept = await keepVersion(spaceRoot, filePath, content, { source: "edit" }, true);
+  await replaceText(spaceRoot, filePath, content);
+  return kept;
+}
+
+async function replaceText(spaceRoot: string, filePath: string, content: string) {
   noteKnown(spaceRoot, filePath, content);
   await writeFileAtomic(filePath, content);
 }

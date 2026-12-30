@@ -22,7 +22,6 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
-  CanvasConversionResponse,
   CanvasDigestsResponse,
   CanvasEmbedRequestBody,
   CanvasEmbedResponse,
@@ -232,6 +231,7 @@ import type {
   SpaceLabelRequestBody,
   SpaceLibrariesResponse,
   SpaceListResponse,
+  SpaceMigrationsResponse,
   SpacePresetChangeRequestBody,
   SpacePresetsResponse,
   SpaceSearchResponse,
@@ -782,6 +782,13 @@ export async function deleteLibrary(id: string): Promise<void> {
 
 export async function fetchSpaceInfo(): Promise<SpaceInfoResponse> {
   return request<SpaceInfoResponse>("/api/space/info", { fallback: "Failed to load space info" });
+}
+
+export async function takeMigrations(): Promise<SpaceMigrationsResponse> {
+  return request<SpaceMigrationsResponse>("/api/space/migrations", {
+    method: "POST",
+    fallback: "Failed to read file migration results",
+  });
 }
 
 // electron/preload.ts's contextBridge surface — present only inside the
@@ -1650,14 +1657,6 @@ export function heldCanvasTileUrl(path: string, version: string): string {
 // Opening the editor must never trigger a full render to make a thumbnail.
 export function cachedCanvasTileUrl(path: string, revision: string): string {
   return `${canvasPictureUrl(path)}&copy=tile&held=current&revision=${encodeURIComponent(revision)}`;
-}
-
-// TODO(0.7.3): remove with src/server/canvasConversion.ts.
-export async function takeCanvasConversion(): Promise<CanvasConversionResponse> {
-  return request<CanvasConversionResponse>("/api/canvas/conversion", {
-    method: "POST",
-    fallback: "Failed to read what was converted",
-  });
 }
 
 // The space's canvases edited last, newest first.

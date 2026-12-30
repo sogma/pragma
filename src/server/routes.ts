@@ -11,9 +11,9 @@ import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { SPACE_HEADER } from "../protocol/api.ts";
 import type { AuthCheck } from "./auth.ts";
-import { mountCanvasConversion } from "./canvasConversion.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
+import { startMigrations } from "./migrations/index.ts";
 import { shippedContextSources } from "./modules.ts";
 import { hasProxyHeaders } from "./remoteAccess.ts";
 import { mountActivityRoutes } from "./routes/activity.ts";
@@ -86,6 +86,7 @@ export function createSpaceApiRoutes(
   spaceRoot: string,
   spaceSwitcher: SpaceSwitcher | undefined,
   options: RouteOptions,
+  migrations = startMigrations(spaceRoot),
 ): SpaceApp {
   const app = new Hono();
   // An empty body, so a miss says nothing beyond "no such route".
@@ -99,8 +100,10 @@ export function createSpaceApiRoutes(
     c.header(SPACE_HEADER, space);
     await next();
   });
-  // TODO(0.7.3): remove with src/server/canvasConversion.ts.
-  mountCanvasConversion(app, spaceRoot);
+  app.use(async (_, next) => {
+    await migrations;
+    await next();
+  });
   app.use(nameWrites);
   const editorSandbox = options.ownMachine && options.editorSandbox ? createEditorSandbox(spaceRoot) : undefined;
   if (editorSandbox) app.use(editorSandbox.read);
@@ -133,10 +136,12 @@ export function spaceRoutes(served: ServedSpace, options: RouteOptions, agents?:
   let setup: AgentSetup | undefined;
   function open(root: string) {
     setup?.close();
+    // Rebuilding routes after a settings change isn't another space open.
+    const migrations = startMigrations(root);
     const owner = options.ownMachine ? agents?.(root, rebuild) : undefined;
     function rebuild() {
       if (owner !== setup) return;
-      app = createSpaceApiRoutes(root, served, { ...options, ...setup?.hosts(), agentSetup: !!setup });
+      app = createSpaceApiRoutes(root, served, { ...options, ...setup?.hosts(), agentSetup: !!setup }, migrations);
       if (setup) mountAgentSetup(app, setup);
     }
     setup = owner;

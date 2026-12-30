@@ -44,6 +44,7 @@ import type {
   SpaceLabelRequestBody,
   SpaceLibrariesResponse,
   SpaceListResponse,
+  SpaceMigrationsResponse,
   SpaceRef,
   SpaceSearchResponse,
   SpaceSiteEntry,
@@ -103,6 +104,7 @@ import {
 } from "../layout.ts";
 import { isAccess, isAssistantAccess, libraryRows, readLibraries } from "../libraries.ts";
 import { folderSortState, saveFlowAppMode, saveLocalSort, saveTableLayout } from "../localSorts.ts";
+import { takeMigrationReports } from "../migrations/index.ts";
 import { notePicture } from "../notePicture.ts";
 import { recentFiles } from "../recentFiles.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
@@ -216,6 +218,11 @@ export function mountSpaceRoutes(
       label: id ? config.spaces?.[id]?.label : undefined,
       path: spaceRoot,
     });
+  });
+
+  app.all("/api/space/migrations", (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    return c.json<SpaceMigrationsResponse>({ reports: takeMigrationReports(spaceRoot) });
   });
 
   // Every registered space (Manage Spaces) and the switcher's short list in

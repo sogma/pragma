@@ -63,6 +63,24 @@ export interface SpaceInfoResponse {
   path?: string;
 }
 
+// POST /api/space/migrations takes the reports for this space once. Paths
+// are space-relative. Only a changed file without a History copy is unkept.
+export interface SpaceMigrationsResponse {
+  reports: MigrationReport[];
+}
+
+export interface MigrationReport {
+  id: string;
+  label: string;
+  singular: string;
+  plural: string;
+  lastVersion?: string;
+  converted: string[];
+  unkept: string[];
+  left: { path: string; reason: string }[];
+  waiting: string[];
+}
+
 export interface SpaceRef {
   // The registry id (config.spaces). Absent only for a space this process is
   // serving that was never registered — a path passed straight to the CLI on
@@ -1323,18 +1341,6 @@ export interface CanvasImagesResponse {
 // it reads every one whole.
 export interface CanvasDigestsResponse {
   digests: Record<string, { version: string; digest: string }>;
-}
-
-// POST /api/canvas/conversion — what converting the space's canvases came to
-// as it opened, answered once, as paths: those that were, the ones among them
-// History kept no earlier version of, those it can't convert, and those left
-// because the user has the host leave older files alone.
-// TODO(0.7.3): remove with src/server/canvasConversion.ts.
-export interface CanvasConversionResponse {
-  converted: string[];
-  unkept: string[];
-  left: string[];
-  waiting: string[];
 }
 
 // GET /api/canvas/recent — the space's canvases edited last, newest first,

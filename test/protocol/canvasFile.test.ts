@@ -32,6 +32,7 @@ import {
   mergeRange,
   type ParsedCanvas,
   parseCanvasFile,
+  parseCanvasFileAtVersion,
   writeCanvas as patchCanvas,
   shadowOffset,
   stackPositions,
@@ -153,6 +154,13 @@ describe("reading a canvas", () => {
       expect(canvasLockFor(at(version))).toBe("unsupported-content");
     }
     expect(canvasLockFor(undefined)).toBe("unreadable");
+  });
+
+  it("checks a migration target independently of the editor's write guard", () => {
+    const html = made([]).html.replace(/data-format-version="[^"]*"/, 'data-format-version="0.4"');
+    expect(parseCanvasFileAtVersion(html, "0.4")?.readOnly).toBeUndefined();
+    expect(parseCanvasFileAtVersion(html, "0.3")?.readOnly).toContain("newer");
+    expect(canvasLockFor(parseCanvasFile(html))).toBe("unsupported-content");
   });
 
   it("names every layer it can't draw, which a picture leaves out and an export lists", () => {
