@@ -7,6 +7,7 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type {
+  CanvasDigestsResponse,
   CanvasEmbedRequestBody,
   CanvasEmbedResponse,
   CanvasFillRequestBody,
@@ -44,6 +45,7 @@ import {
   layerFiles,
   pictureForMerge,
   pictureOfLayer,
+  sourceDigests,
   UndrawableCanvas,
 } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
@@ -230,6 +232,19 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvas
     return c.json<CanvasImagesResponse>(
       await layerFiles(spaceRoot, resolved, c.req.queries("src") ?? [], { extruded }),
     );
+  });
+
+  app.get("/api/canvas/digests", async (c) => {
+    const target = c.req.query("path");
+    if (!target) return c.text("Missing path query parameter", 400);
+    const resolved = resolveRootedPath(spaceRoot, target, "read");
+    if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
+    const digests = await sourceDigests(
+      spaceRoot,
+      formatWithinRoot(resolved, resolved.filePath),
+      c.req.queries("src") ?? [],
+    );
+    return c.json<CanvasDigestsResponse>({ digests });
   });
 
   // The space's canvases edited last, for the Canvas app's list.

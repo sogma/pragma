@@ -449,10 +449,10 @@ describe.each(workAreas)("a Flow over what it uses, in $storage", ({ create: set
 
   it("follows a canvas changed after it", async () => {
     const poster = (...names: string[]) =>
-      `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="1.0"><body><ol data-role="layers" data-width="4" data-height="4">${names
+      `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">${names
         .map(
           (name) =>
-            `<li data-id="l_${name}" data-name="${name}" data-kind="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
+            `<li data-id="l_${name}" data-name="${name}" data-type="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
         )
         .join("\n")}</ol></body></html>`;
     const { turn, now, keep } = await fixture(setup, { ...files, "Notes/Poster.canvas.html": poster("title") });

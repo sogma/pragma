@@ -617,12 +617,13 @@ describe("API contract", () => {
   });
 
   it("GET /api/file reports a canvas's lock without losing the file's text", async () => {
-    const page = (layer: string, version = "1.0") =>
+    const page = (layer: string, version = "0.5") =>
       `<html data-format="canvas" data-format-version="${version}"><ol data-role="layers" data-width="4" data-height="4">${layer}</ol></html>`;
     const cases = [
       ["not a canvas", "unreadable"],
       [page("", "99.0"), "newer-format"],
-      [page('<li data-kind="unknown"></li>'), undefined],
+      [page("", "1.0"), "unsupported-content"],
+      [page('<li data-type="unknown"></li>'), undefined],
       [page("").replace("data-width", 'data-unsupported="true" data-width'), "unsupported-content"],
       [page(""), undefined],
       ["", undefined],

@@ -773,10 +773,10 @@ async function main(): Promise<void> {
   await tabs.showRestored();
   takeLinkRequests(window.pragmaElectron, { tabs, switchSpace, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();
+  void import("./services/canvasConversion.ts").then(({ tell }) => tell(settings.showConsole, modelConsole)); // TODO(0.7.3): remove
   void publishers.refresh();
   void files.moveToTrash.refresh();
-  // Fire-and-forget — /api/git/status runs a `git fetch`, so it must not
-  // block first paint; the badge and panel just populate when it lands.
+  // Not awaited: /api/git/status runs a `git fetch`, which must not block first paint.
   void gitStatusStore.refresh();
 }
 

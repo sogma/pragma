@@ -60,6 +60,7 @@ function placeOf(need: SetupNeed, lists: Pick<ModelLists, "get">): { list?: stri
   if (need.kind === "publisherKey") {
     return { list: "#publishers-list", item: need.publisher, control: "#publishers-add" };
   }
+  if (need.kind === "olderFiles") return { control: "#setting-convert-older-files" };
   if (need.kind === "sharing") return { list: "#sharing-list", item: "sharing", control: "#sharing-list" };
   return { control: need.kind === "provider" ? "#providers-add" : "#publishers-add" };
 }

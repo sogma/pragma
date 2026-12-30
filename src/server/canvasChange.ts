@@ -4,13 +4,17 @@
 // laid over the text it was made from, which keeps every other byte.
 import { takesLight } from "../protocol/canvasExtrusion.ts";
 import {
+  CANVAS_FORMAT_VERSION,
   type CanvasLayer,
   canvasPaths,
+  canvasVersionAge,
+  drawsSource,
   everyLayer,
   layerAddress,
   newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
+  sourcePath,
   writeCanvas,
   writeCanvasMetadata,
 } from "../protocol/canvasFile.ts";
@@ -19,16 +23,19 @@ import { DEFAULT_LIGHT, lightValue, type ObjectLight } from "../protocol/canvasO
 import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../protocol/types.ts";
 
+const ROOT_TAG = `<html data-format="canvas" data-format-version="${CANVAS_FORMAT_VERSION}">`;
+
 /** What the model is told of the format before it changes a canvas. */
 export const CANVAS_GUIDE =
-  'A canvas (.canvas.html) is a stack of layers: each `<li>` in `<ol data-role="layers">` is one, top layer first, ' +
+  `A canvas (.canvas.html) opens with \`${ROOT_TAG}\` and is a stack of layers: ` +
+  'each `<li>` in `<ol data-role="layers">` is one, top layer first, ' +
   "and its `data-*` attributes say all of it. Write only those, and a text layer's text: Pragma fills in every " +
   "`style`, `<img>`, `<svg>`, font face and filter from them. Keep each layer's `data-id` as it is, and give a new " +
   "layer none. Every layer takes `data-name`, `data-opacity` (0 to 1), `data-blend` and `data-visibility` " +
   "(`visible` or `hidden`). An image layer names its file in `data-src`, one that is there already; a text layer is " +
-  '`data-kind="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
+  '`data-type="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
   "`data-font-family`, `data-weight` (as CSS counts one: `700` is bold), and `data-width` to wrap; a shape is " +
-  '`data-kind="shape"` with `data-shape` (`rectangle`, ' +
+  '`data-type="shape"` with `data-shape` (`rectangle`, ' +
   "`ellipse`, `triangle`, `polygon`, `star`, `line` or `path`), `data-width`, `data-height` and `data-color`. These sit " +
   "at `data-x` and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A line has no rotation: " +
   "`data-direction` (`right`, `left`, `up`, `down`, or two as in `down-right`) says which way it runs through its box, " +
@@ -36,13 +43,14 @@ export const CANVAS_GUIDE =
   '`data-arrowheads="none triangle"` puts a head on its end. A path is drawn by `data-path`, an SVG path in percent of ' +
   "its box, as in `M0 100 C20 40 60 0 100 0 L100 100 Z`: an M, then L and C, and a Z to close it. One color over the " +
   "whole canvas, as " +
-  'for a background, is `data-kind="solid"` with `data-color`. A group is ' +
-  '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
-  'as `data-filter="grayscale(100%)"`, over everything beneath it. The user locks a layer with `data-lock="locked"` ' +
+  'for a background, is `data-type="solid"` with `data-color`. A group is ' +
+  '`data-type="group"` holding an `<ol>` of its own. An adjustment, over everything beneath it, is a type of its own ' +
+  'with its values in `data-settings`, such as `data-type="grayscale"` with `data-settings="100%"`; one of type `lut` ' +
+  'names its LUT file in `data-src` or a look in `data-look` instead. Pragma keeps `data-src-digest`. The user locks a layer with `data-lock="locked"` ' +
   "to hold it: leave one, and everything in a locked group, exactly as it is, and if the request needs it changed, " +
   "ask them to unlock it. A layer's `data-mask` names a picture that hides part of it, and `data-mask-box` (`x y " +
   "width height`, whole pixels of the canvas) is the mask's own place: move it with the layer, unless " +
-  '`data-mask-link` is `unlinked`. A 3D object is `data-kind="object"`, shown through a picture that only the editor ' +
+  '`data-mask-link` is `unlinked`. A 3D object is `data-type="object"`, shown through a picture that only the editor ' +
   "can draw. Move, name, order, blend, hide, mask or adjust one as you would any layer, or delete it, but leave its " +
   "`data-src`, `data-view`, `data-light`, `data-ground-shadow`, `data-width`, `data-height`, `data-rotation`, " +
   "`data-snapshot` and `data-snapshot-mark` as they are, and `data-light` on the list. To change those, or to add an " +
@@ -75,12 +83,11 @@ export async function checkCanvas(
   if (was?.problems.length) return refuse(`This canvas can't be changed from chat. ${was.problems[0]}`);
 
   const wants = parseCanvasFile(content);
-  if (!wants?.source) {
-    return refuse(
-      'It isn\'t a canvas Pragma can read: it needs <html data-format="canvas"> and an <ol data-role="layers">.',
-    );
+  if (!wants?.source || canvasVersionAge(wants.version) !== "current") {
+    return refuse(`It isn't a canvas Pragma can read: it needs ${ROOT_TAG} and an <ol data-role="layers">.`);
   }
   if (wants.problems.length) return refuse(...wants.problems);
+  keepDigests(was, wants);
   if (was?.source && wants.name !== was.name) return refuse("A canvas's <title> can't be changed. Keep it as it was.");
   const ids = everyLayer(wants.layers).flatMap(({ id }) => (id === undefined ? [] : [id]));
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
@@ -100,6 +107,17 @@ export async function checkCanvas(
   const written = was?.source ? laidOver(was, wants, canvasPath) : newCanvasHtml(wants, canvasPath);
   const unread = parseCanvasFile(written)?.problems[0];
   return unread ? refuse(unread) : { content: written, problems: [] };
+}
+
+// A digest says which contents of a file the user has accepted. The model can't
+// read one from the file, so a layer keeps what the canvas had for its file: a
+// new file's is left out, and a change nobody accepted stays one.
+function keepDigests(was: ParsedCanvas | undefined, wants: ParsedCanvas): void {
+  const held = everyLayer(was?.layers ?? []).filter(drawsSource);
+  for (const layer of everyLayer(wants.layers).filter(drawsSource)) {
+    const same = held.filter((each) => sourcePath(each) === sourcePath(layer));
+    if (!same.some(({ srcDigest }) => srcDigest === layer.srcDigest)) layer.srcDigest = same[0]?.srcDigest;
+  }
 }
 
 const lightOf = ({ light }: { light?: ObjectLight }): string => lightValue(light ?? DEFAULT_LIGHT);

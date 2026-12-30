@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AdjustmentLook,
   adjustmentChange,
+  CANVAS_FORMAT_VERSION,
   type CanvasAdjustmentLayer,
   type CanvasGroup,
   type CanvasImageLayer,
@@ -10,6 +11,7 @@ import {
   type CanvasShapeLayer,
   type CanvasTextLayer,
   canvasFilters,
+  canvasLockFor,
   canvasPaths,
   cssString,
   derivedSrc,
@@ -95,23 +97,25 @@ describe("reading a canvas", () => {
 
   it("reads blank text as a new canvas and other text as none", () => {
     expect(parseCanvasFile("  \n")).toMatchObject({ layers: [], problems: [] });
-    expect(parseCanvasFile('<html data-format="canvas"></html>')?.problems).toEqual(["It has no layer list."]);
+    expect(parseCanvasFile('<html data-format="canvas" data-format-version="0.5"></html>')?.problems).toEqual([
+      "It has no layer list.",
+    ]);
     expect(parseCanvasFile("<html data-format='table'></html>")).toBeUndefined();
     expect(parseCanvasFile("just text")).toBeUndefined();
   });
 
   it("names a layer it has no name for after its image", () => {
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="art/My%20Logo.png"></li></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="art/My%20Logo.png"></li></ol></body></html>`;
     expect(parseCanvasFile(page)?.layers[0].name).toBe("My Logo");
   });
 
   it("reports layer problems and explains what prevents writing the canvas", () => {
     const page = (li: string, list = 'data-width="10" data-height="10"') =>
-      `<html data-format="canvas"><body><ol data-role="layers" ${list}>${li}</ol></body></html>`;
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" ${list}>${li}</ol></body></html>`;
     expect(
       parseCanvasFile(page('<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>'))?.problems[0],
     ).toBe('Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.');
-    expect(parseCanvasFile(page('<li data-kind="frame" data-name="Box"></li>'))?.problems[0]).toBe(
+    expect(parseCanvasFile(page('<li data-type="frame" data-name="Box"></li>'))?.problems[0]).toBe(
       'Layer "Box" is a frame layer, which this version of Pragma can\'t draw.',
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-opacity="2"></li>'))?.problems[0]).toBe(
@@ -128,15 +132,34 @@ describe("reading a canvas", () => {
     expect(parseCanvasFile(page("", 'data-width="10" data-height="10" data-ppi="72.5"'))?.readOnly).toBe(
       'Its layer list sets data-ppi to "72.5", which this version of Pragma can\'t read.',
     );
-    const newer = page("").replace('data-format="canvas"', 'data-format="canvas" data-format-version="2.0"');
-    expect(parseCanvasFile(newer)?.readOnly).toContain("version 2.0");
+  });
+
+  it("compares minors below 1.0, takes 1.x and a file with no version for an older format, and locks only by age", () => {
+    const { html } = made([]);
+    const at = (version?: string) =>
+      parseCanvasFile(
+        html.replace(/ data-format-version="[^"]*"/, version === undefined ? "" : ` data-format-version="${version}"`),
+      );
+    for (const version of [CANVAS_FORMAT_VERSION, "0.5.3", "draft"]) {
+      expect(at(version)?.readOnly, version).toBeUndefined();
+      expect(canvasLockFor(at(version)), version).toBeUndefined();
+    }
+    for (const version of ["0.6", "0.10", "2.0", "99"]) {
+      expect(at(version)?.readOnly).toBe(`It is format version ${version}, newer than this Pragma writes.`);
+      expect(canvasLockFor(at(version))).toBe("newer-format");
+    }
+    for (const version of [undefined, "1.0", "1.2", "0.4"]) {
+      expect(at(version)?.readOnly, version).toContain("It is in an older canvas format.");
+      expect(canvasLockFor(at(version))).toBe("unsupported-content");
+    }
+    expect(canvasLockFor(undefined)).toBe("unreadable");
   });
 
   it("names every layer it can't draw, which a picture leaves out and an export lists", () => {
     const canvas = parseCanvasFile(
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">` +
         `<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>` +
-        `<li data-kind="frame" data-name="Box"></li>` +
+        `<li data-type="frame" data-name="Box"></li>` +
         `<li data-src="art/logo.png" data-blend="dissolve"></li>` +
         `<li data-src="art/sky.png"></li>` +
         `</ol></body></html>`,
@@ -154,22 +177,22 @@ describe("reading a canvas", () => {
   });
 
   it("keeps a canvas editable for an attribute outside data-* and a metadata key it doesn't know", () => {
-    const page = `<html data-format="canvas"><body><dl data-role="metadata"><dt>mood</dt><dd>sunny</dd></dl><ol data-role="layers" data-width="10" data-height="10" class="x"><li data-src="a.png" title="hi" id="a"></li></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><dl data-role="metadata"><dt>mood</dt><dd>sunny</dd></dl><ol data-role="layers" data-width="10" data-height="10" class="x"><li data-src="a.png" title="hi" id="a"></li></ol></body></html>`;
     const canvas = parseCanvasFile(page);
     expect(canvas?.readOnly).toBeUndefined();
     expect(canvas?.metadata).toEqual([{ key: "mood", values: ["sunny"] }]);
   });
 
   it("refuses to write a read-only canvas", () => {
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="bad" data-height="10"><li data-src="a.png" data-filter="blur(2px)"></li></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="bad" data-height="10"><li data-src="a.png" data-filter="blur(2px)"></li></ol></body></html>`;
     const canvas = parseCanvasFile(page) as ParsedCanvas;
     expect(() => writeCanvas(canvas, { width: 10, height: 10, layers: [] }, PATH)).toThrow(/read-only/);
   });
 
   it("opens read-only for a layer or a layer list that leaves out its end tag", () => {
     const list = (items: string, end = "</ol>") =>
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${items}${end}</body></html>`;
-    const text = (name: string, said: string) => `<li data-kind="text" data-name="${name}" data-size="20">${said}`;
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${items}${end}</body></html>`;
+    const text = (name: string, said: string) => `<li data-type="text" data-name="${name}" data-size="20">${said}`;
     expect(parseCanvasFile(list(`${text("Headline", "Hello")}\n${text("Credit", "From Ben")}</li>`))?.readOnly).toBe(
       'Layer "Headline" leaves out its </li> end tag.',
     );
@@ -178,15 +201,15 @@ describe("reading a canvas", () => {
     );
     expect(parseCanvasFile(list('<li data-src="a.png"></li>', ""))?.readOnly).toBe("It has no layer list.");
     expect(
-      parseCanvasFile(list('<li data-kind="group" data-name="Set"><ol><li data-src="a.png"></li></li>'))?.readOnly,
+      parseCanvasFile(list('<li data-type="group" data-name="Set"><ol><li data-src="a.png"></li></li>'))?.readOnly,
     ).toBe("It has no layer list.");
   });
 
   it("reads an end tag with spaces before its > or in capitals, and patches around it", () => {
     const canvas = parseCanvasFile(
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">\n` +
-        `<li data-kind="text" data-name="Headline" data-size="20">Hello</li >\n` +
-        `<LI data-kind="text" data-name="Credit" data-size="20">From Ben</LI>\n</ol ></body></html>`,
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">\n` +
+        `<li data-type="text" data-name="Headline" data-size="20">Hello</li >\n` +
+        `<LI data-type="text" data-name="Credit" data-size="20">From Ben</LI>\n</ol ></body></html>`,
     ) as ParsedCanvas;
     const said = (html: string) => parseCanvasFile(html)?.layers.map((layer) => (layer as CanvasTextLayer).text);
     const [headline, credit] = canvas.layers as CanvasTextLayer[];
@@ -369,7 +392,7 @@ describe("writing a canvas", () => {
 
   it("opens read-only for an extent it doesn't know", () => {
     const page =
-      '<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10" data-extent="endless"></ol></body></html>';
+      '<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10" data-extent="endless"></ol></body></html>';
     expect(parseCanvasFile(page)?.readOnly).toBe(
       'Its layer list sets data-extent to "endless", which this version of Pragma can\'t draw.',
     );
@@ -384,7 +407,7 @@ describe("writing a canvas", () => {
   });
 
   it("gives a layer without an image element one", () => {
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="a.png"></li></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="a.png"></li></ol></body></html>`;
     const canvas = parseCanvasFile(page) as ParsedCanvas;
     expect(writeCanvas(canvas, canvas, "a.canvas.html")).toContain(
       '<li data-src="a.png" style="left: 0px; top: 0px; z-index: 1"><img src="a.png" alt=""></li>',
@@ -403,13 +426,13 @@ const group = (layers: CanvasLayer[], fields: Partial<CanvasGroup> = {}): Canvas
 });
 
 describe("unsupported layers", () => {
-  const vignette = `<li data-id="effect" data-kind='adjustment'
-       data-name="Vignette" data-vignette="-50 77 58" style="backdrop-filter: url('#old')"></li>`;
+  const vignette = `<li data-id="effect" data-type='vignette'
+       data-name="Vignette" data-settings="-50 77 58" style="backdrop-filter: url('#old')"></li>`;
   const image = '<li data-src="sky.png"></li>';
   const filters = '<svg data-role="filters"><filter id="old"><feBlend mode="screen"/></filter></svg>';
   const read = (items: string) =>
     parseCanvasFile(
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${items}</ol>${filters}</body></html>`,
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${items}</ol>${filters}</body></html>`,
     ) as ParsedCanvas;
 
   it("keeps a problem in stack order but leaves it out of pictures and live filters", () => {
@@ -467,10 +490,10 @@ describe("unsupported layers", () => {
 
   it("holds files and locks inside an undrawn group without editing the group", () => {
     const markup =
-      '<li data-kind="group" data-extra="1" data-mask="mask.png"><ol>' +
+      '<li data-type="group" data-extra="1" data-mask="mask.png"><ol>' +
       '<li data-src="a.png" data-snapshot="snapshot.png" data-lock=" locked "></li>' +
-      '<li data-kind="text" data-font="abc.ttf">Hello</li>' +
-      '<li data-kind="adjustment" data-lut="color.cube"></li></ol></li>';
+      '<li data-type="text" data-font="abc.ttf">Hello</li>' +
+      '<li data-type="lut" data-src="color.cube"></li></ol></li>';
     const canvas = read(markup + image);
     const [bad] = canvas.layers;
     if (bad.kind !== "unsupported") throw new Error("Expected the unsupported group");
@@ -502,14 +525,14 @@ describe("unsupported layers", () => {
 
   it("blocks malformed lists and layers even after a local problem or inside an unsupported group", () => {
     const unclosed = `<li data-src="a.png">${image}`;
-    for (const items of [vignette + unclosed, `<li data-kind="group" data-extra="x"><ol>${unclosed}</ol></li>`]) {
+    for (const items of [vignette + unclosed, `<li data-type="group" data-extra="x"><ol>${unclosed}</ol></li>`]) {
       const canvas = read(items);
       expect(canvas.problems).toHaveLength(2);
       expect(canvas.readOnly).toContain("</li>");
       expect(() => patchCanvas(canvas, canvas, PATH)).toThrow(/read-only/);
       expect(() => writeCanvasMetadata(canvas, [], PATH)).toThrow(/read-only/);
     }
-    expect(read(`<li data-kind="group"><ol data-extra="yes">${image}</ol></li>`).readOnly).toContain("data-extra");
+    expect(read(`<li data-type="group"><ol data-extra="yes">${image}</ol></li>`).readOnly).toContain("data-extra");
   });
 });
 
@@ -561,7 +584,7 @@ describe("groups and blend modes", () => {
       },
       { ...BEACH, key: 3 },
     ]);
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-kind="group" data-name="G"></li><li data-kind="image" data-src="b.png"></li></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10"><li data-type="group" data-name="G"></li><li data-type="image" data-src="b.png"></li></ol></body></html>`;
     expect(parseCanvasFile(page)?.layers).toEqual([
       { kind: "group", name: "G", opacity: 1, isolation: "isolate", layers: [], key: 0 },
       { name: "b", src: "b.png", x: 0, y: 0, opacity: 1, key: 1 },
@@ -570,22 +593,22 @@ describe("groups and blend modes", () => {
 
   it("reports a mode it doesn't know or an attribute the kind doesn't take, inside a group too", () => {
     const page = (li: string) =>
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
     expect(
       parseCanvasFile(page('<li data-name="Shade" data-src="a.png" data-blend="dissolve"></li>'))?.problems[0],
     ).toBe('Layer "Shade" sets data-blend to "dissolve", which this version of Pragma can\'t draw.');
-    expect(parseCanvasFile(page('<li data-kind="group" data-name="G" data-isolation="auto"></li>'))?.problems[0]).toBe(
+    expect(parseCanvasFile(page('<li data-type="group" data-name="G" data-isolation="auto"></li>'))?.problems[0]).toBe(
       'Layer "G" sets data-isolation to "auto", which this version of Pragma can\'t draw.',
     );
     expect(
       parseCanvasFile(page('<li data-name="S" data-src="a.png" data-isolation="isolate"></li>'))?.problems[0],
     ).toBe('Layer "S" uses data-isolation, which this version of Pragma can\'t draw.');
-    expect(parseCanvasFile(page('<li data-kind="group" data-name="G" data-src="a.png"></li>'))?.problems[0]).toBe(
+    expect(parseCanvasFile(page('<li data-type="group" data-name="G" data-src="a.png"></li>'))?.problems[0]).toBe(
       'Layer "G" uses data-src, which this version of Pragma can\'t draw.',
     );
     const inner = parseCanvasFile(
       page(
-        '<li data-kind="group" data-name="G"><ol><li data-kind="shape" data-name="T"></li><li data-src="b.png"></li></ol></li>',
+        '<li data-type="group" data-name="G"><ol><li data-type="shape" data-name="T"></li><li data-src="b.png"></li></ol></li>',
       ),
     );
     expect(inner?.problems[0]).toContain('Layer "T"');
@@ -597,7 +620,7 @@ describe("groups and blend modes", () => {
     const html = made([group([SHADE, BOTTLE]), BEACH]).html;
     expect(html).toContain(
       [
-        '    <li data-kind="group" data-name="Things" data-isolation="pass-through">',
+        '    <li data-type="group" data-name="Things" data-isolation="pass-through">',
         "      <ol>",
         '        <li data-name="Shade" data-src="art/shade.png" data-blend="multiply" style="left: 0px; top: 0px; mix-blend-mode: multiply; z-index: 3"><img src="art/shade.png" alt=""></li>',
         '        <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>',
@@ -607,7 +630,7 @@ describe("groups and blend modes", () => {
       ].join("\n"),
     );
     expect(made([group([], { isolation: "isolate", name: "Empty" })]).html).toContain(
-      '<li data-kind="group" data-name="Empty" style="z-index: 1">\n      <ol>\n      </ol>\n    </li>',
+      '<li data-type="group" data-name="Empty" style="z-index: 1">\n      <ol>\n      </ol>\n    </li>',
     );
   });
 
@@ -638,7 +661,7 @@ describe("groups and blend modes", () => {
     const out = writeCanvas(canvas, { ...canvas, layers: [group([canvas.layers[0]]), canvas.layers[1]] }, PATH);
     expect(flatTags(out)).toContain(
       [
-        '    <li data-kind="group" data-name="Things" data-isolation="pass-through">',
+        '    <li data-type="group" data-name="Things" data-isolation="pass-through">',
         "      <ol>",
         `        <li title='kept' data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2">`,
       ].join("\n"),
@@ -651,7 +674,7 @@ describe("groups and blend modes", () => {
     const shade = { ...things.layers[0], blend: "normal" } as CanvasLayer;
     const reset: CanvasGroup = { ...things, isolation: "isolate", blend: undefined, layers: [shade] };
     const out = writeCanvas(canvas, { ...canvas, layers: [reset] }, PATH);
-    expect(out).toContain('<li data-kind="group" data-name="Things" style="z-index: 1">');
+    expect(out).toContain('<li data-type="group" data-name="Things" style="z-index: 1">');
     expect(out).toContain('<li data-name="Shade" data-src="art/shade.png" style="left: 0px; top: 0px; z-index: 1">');
   });
 
@@ -785,7 +808,7 @@ describe("a layer's size", () => {
 
   it("reports a group given a size", () => {
     const group: CanvasGroup = { kind: "group", name: "Light", opacity: 1, isolation: "isolate", layers: [BOTTLE] };
-    const html = made([group]).html.replace('data-kind="group"', 'data-kind="group" data-width="8" data-height="8"');
+    const html = made([group]).html.replace('data-type="group"', 'data-type="group" data-width="8" data-height="8"');
     expect(parseCanvasFile(html)?.problems[0]).toBe(
       `Layer "Light" uses data-width, which this version of Pragma can't draw.`,
     );
@@ -885,7 +908,7 @@ const TITLE: CanvasTextLayer = {
   opacity: 1,
 };
 const TITLE_HTML =
-  '<li data-kind="text" data-name="Title" data-x="40" data-y="60" data-width="500" data-font="../fonts/Display%20Bold.woff2" data-font-family="India Sans" data-size="64" data-color="#c0392b" data-align="center" style="left: 40px; top: 60px; width: 500px; font-family: \'../fonts/Display%20Bold.woff2\', \'India Sans\', sans-serif; font-size: 64px; line-height: 1.2; color: #c0392b; text-align: center; z-index: 1">Summer &amp; &lt;sale&gt;\nAll week</li>';
+  '<li data-type="text" data-name="Title" data-x="40" data-y="60" data-width="500" data-font="../fonts/Display%20Bold.woff2" data-font-family="India Sans" data-size="64" data-color="#c0392b" data-align="center" style="left: 40px; top: 60px; width: 500px; font-family: \'../fonts/Display%20Bold.woff2\', \'India Sans\', sans-serif; font-size: 64px; line-height: 1.2; color: #c0392b; text-align: center; z-index: 1">Summer &amp; &lt;sale&gt;\nAll week</li>';
 const FACES =
   "  <style data-role=\"fonts\">\n@font-face { font-family: '../fonts/Display%20Bold.woff2'; src: url('../fonts/Display%20Bold.woff2'); }\n</style>\n";
 
@@ -925,12 +948,12 @@ describe("layer rotation", () => {
     for (const fields of [
       'data-src="pic.png" data-rotation="-10"',
       'data-src="pic.png" data-rotation="90deg"',
-      'data-kind="text" data-rotation="360"',
-      'data-kind="text" data-rotation="NaN"',
-      'data-kind="group" data-rotation="1"',
-      'data-kind="adjustment" data-filter="invert(1)" data-rotation="15"',
+      'data-type="text" data-rotation="360"',
+      'data-type="text" data-rotation="NaN"',
+      'data-type="group" data-rotation="1"',
+      'data-type="invert" data-settings="1" data-rotation="15"',
     ]) {
-      const html = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li ${fields}></li></ol></body></html>`;
+      const html = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10"><li ${fields}></li></ol></body></html>`;
       const read = parseCanvasFile(html);
       expect(read?.problems[0]).toContain("data-rotation");
       expect(read?.undrawn).toHaveLength(1);
@@ -940,7 +963,7 @@ describe("layer rotation", () => {
 
 describe("a text layer", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
 
   it("writes its text as the element's content and its type as data-*, reading back as written", () => {
     const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [TITLE] }, PATH);
@@ -952,13 +975,13 @@ describe("a text layer", () => {
     const plain = { ...TITLE, x: 0, y: 0, width: undefined, font: undefined, fontFamily: undefined, ...TEXT_DEFAULTS };
     const html = newCanvasHtml({ width: 10, height: 10, layers: [{ ...plain, text: "Hi" }] }, PATH);
     expect(flatTags(html)).toContain(
-      '<li data-kind="text" data-name="Title" data-size="48" data-color="#000000" style="left: 0px; top: 0px; width: max-content; font-family: sans-serif; font-size: 48px; line-height: 1.2; color: #000000; text-align: left; z-index: 1">Hi</li>',
+      '<li data-type="text" data-name="Title" data-size="48" data-color="#000000" style="left: 0px; top: 0px; width: max-content; font-family: sans-serif; font-size: 48px; line-height: 1.2; color: #000000; text-align: left; z-index: 1">Hi</li>',
     );
     expect(html).not.toContain('data-role="fonts"');
   });
 
   it("reads one written with no type but its kind at the defaults, named by its first line with words", () => {
-    const canvas = parseCanvasFile(page('<li data-kind="text">\n  \n  Hello   there,  world \nagain</li>'));
+    const canvas = parseCanvasFile(page('<li data-type="text">\n  \n  Hello   there,  world \nagain</li>'));
     expect(canvas?.problems[0]).toBeUndefined();
     expect(canvas?.layers).toEqual([
       {
@@ -972,18 +995,18 @@ describe("a text layer", () => {
         ...TEXT_DEFAULTS,
       },
     ]);
-    expect(parseCanvasFile(page('<li data-kind="text"></li>'))?.layers[0].name).toBe("Layer 1");
+    expect(parseCanvasFile(page('<li data-type="text"></li>'))?.layers[0].name).toBe("Layer 1");
   });
 
   it("reports markup in its text, or a type it can't draw", () => {
     const refused = (li: string) => parseCanvasFile(page(li))?.problems[0];
-    expect(refused('<li data-kind="text" data-name="T">a <b>bold</b> word</li>')).toBe(
+    expect(refused('<li data-type="text" data-name="T">a <b>bold</b> word</li>')).toBe(
       'Layer "T" holds markup, which this version of Pragma can\'t draw.',
     );
-    expect(refused('<li data-kind="text" data-name="T" data-slant="10">a</li>')).toBe(
+    expect(refused('<li data-type="text" data-name="T" data-slant="10">a</li>')).toBe(
       'Layer "T" uses data-slant, which this version of Pragma can\'t draw.',
     );
-    expect(refused('<li data-kind="text" data-name="T" data-src="a.png">a</li>')).toContain("uses data-src");
+    expect(refused('<li data-type="text" data-name="T" data-src="a.png">a</li>')).toContain("uses data-src");
     for (const [attribute, value] of [
       ["data-size", "0"],
       ["data-size", "big"],
@@ -992,7 +1015,7 @@ describe("a text layer", () => {
       ["data-align", "justify"],
       ["data-width", "0"],
     ]) {
-      expect(refused(`<li data-kind="text" data-name="T" ${attribute}="${value}">a</li>`)).toBe(
+      expect(refused(`<li data-type="text" data-name="T" ${attribute}="${value}">a</li>`)).toBe(
         `Layer "T" sets ${attribute} to "${value}", which this version of Pragma can't draw.`,
       );
     }
@@ -1094,7 +1117,7 @@ describe("a text layer", () => {
       PATH,
     );
     expect(reset).not.toMatch(/data-tracking|letter-spacing: -/);
-    expect(parseCanvasFile(page('<li data-kind="text" data-tracking="0">a</li>'))?.layers[0]).not.toHaveProperty(
+    expect(parseCanvasFile(page('<li data-type="text" data-tracking="0">a</li>'))?.layers[0]).not.toHaveProperty(
       "tracking",
     );
   });
@@ -1102,11 +1125,11 @@ describe("a text layer", () => {
   it("reports tracking that isn't a whole number from -1000 to 10000", () => {
     for (const value of ["10.5", "-1001", "10001", "0.1em", ""]) {
       expect(
-        parseCanvasFile(page(`<li data-kind="text" data-name="T" data-tracking="${value}">a</li>`))?.problems[0],
+        parseCanvasFile(page(`<li data-type="text" data-name="T" data-tracking="${value}">a</li>`))?.problems[0],
       ).toBe(`Layer "T" sets data-tracking to "${value}", which this version of Pragma can't draw.`);
     }
     for (const value of ["-1000", "10000"]) {
-      const read = parseCanvasFile(page(`<li data-kind="text" data-tracking="${value}">a</li>`));
+      const read = parseCanvasFile(page(`<li data-type="text" data-tracking="${value}">a</li>`));
       expect(read?.problems[0]).toBeUndefined();
       expect(read?.layers[0]).toMatchObject({ tracking: Number(value) });
     }
@@ -1145,14 +1168,14 @@ describe("a text layer", () => {
 
   it("keeps a weight written at its default, and one no edit touched, as written", () => {
     for (const value of ["400", " 400  0", "700", "700 1.50"]) {
-      const canvas = parseCanvasFile(page(`<li data-kind="text" data-weight="${value}">a</li>`)) as ParsedCanvas;
+      const canvas = parseCanvasFile(page(`<li data-type="text" data-weight="${value}">a</li>`)) as ParsedCanvas;
       expect(canvas.readOnly).toBeUndefined();
       const [layer] = canvas.layers;
       const moved = writeCanvas(canvas, { ...canvas, layers: [{ ...layer, x: 5 } as CanvasLayer] }, PATH);
       expect(moved).toContain(`data-weight="${value}"`);
       expect(moved).toContain('data-x="5"');
     }
-    const { layers } = parseCanvasFile(page('<li data-kind="text" data-weight="400 0">a</li>')) as ParsedCanvas;
+    const { layers } = parseCanvasFile(page('<li data-type="text" data-weight="400 0">a</li>')) as ParsedCanvas;
     expect(layers[0]).not.toHaveProperty("weight");
     expect(layers[0]).not.toHaveProperty("thicken");
   });
@@ -1160,7 +1183,7 @@ describe("a text layer", () => {
   it("reports a weight past its limits, or on another kind", () => {
     const refused = (li: string) => parseCanvasFile(page(li))?.problems[0];
     for (const value of ["", "bold", "0", "1001", "650.5", "400 11", "400 1 1"])
-      expect(refused(`<li data-kind="text" data-name="T" data-weight="${value}">a</li>`)).toBe(
+      expect(refused(`<li data-type="text" data-name="T" data-weight="${value}">a</li>`)).toBe(
         `Layer "T" sets data-weight to "${value}", which this version of Pragma can't draw.`,
       );
     expect(refused('<li data-name="P" data-src="a.png" data-weight="700"></li>')).toContain("uses data-weight");
@@ -1181,7 +1204,7 @@ describe("a text layer", () => {
 
 describe("a shape layer", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const SQUARE: CanvasShapeLayer = {
     kind: "shape",
     name: "Square",
@@ -1194,7 +1217,7 @@ describe("a shape layer", () => {
     opacity: 1,
   };
   const SQUARE_HTML =
-    '<li data-kind="shape" data-name="Square" data-shape="rectangle" data-x="20" data-y="30" data-width="100" data-height="80" data-color="#c0392b" style="left: 20px; top: 30px; z-index: 1">' +
+    '<li data-type="shape" data-name="Square" data-shape="rectangle" data-x="20" data-y="30" data-width="100" data-height="80" data-color="#c0392b" style="left: 20px; top: 30px; z-index: 1">' +
     '<svg width="100" height="80" aria-hidden="true" style="display: block; overflow: visible"><path d="M0 0L100 0L100 80L0 80Z" fill="#c0392b"/></svg></li>';
 
   it("writes its box, color and drawing, reading back as written under the stylesheet every canvas has", () => {
@@ -1232,7 +1255,7 @@ describe("a shape layer", () => {
     expect(parseCanvasFile(html)?.layers).toEqual(layers.map((layer, key) => ({ ...layer, key })));
     const defaults = parseCanvasFile(
       page(
-        '<li data-kind="shape" data-shape="star" data-width="4" data-height="4" data-points="5" data-inner-radius="38"></li>',
+        '<li data-type="shape" data-shape="star" data-width="4" data-height="4" data-points="5" data-inner-radius="38"></li>',
       ),
     );
     expect(defaults?.problems[0]).toBeUndefined();
@@ -1268,7 +1291,7 @@ describe("a shape layer", () => {
     expect(span).toContain('data-line-style="dotted" data-arrowheads="bar open 250"');
     expect(parseCanvasFile(html)?.layers).toEqual(layers.map((layer, key) => ({ ...layer, key })));
     const defaults = page(
-      '<li data-kind="shape" data-name="S" data-shape="line" data-width="9" data-height="1" data-direction="right" data-thickness="4" data-line-style="solid" data-arrowheads="none none 100"></li>',
+      '<li data-type="shape" data-name="S" data-shape="line" data-width="9" data-height="1" data-direction="right" data-thickness="4" data-line-style="solid" data-arrowheads="none none 100"></li>',
     );
     expect(parseCanvasFile(defaults)?.layers).toEqual([
       {
@@ -1297,7 +1320,7 @@ describe("a shape layer", () => {
       { ...path, rotation: 30, key: 1 },
     ]);
     const spelled = page(
-      '<li data-kind="shape" data-name="S" data-shape="path" data-width="9" data-height="9" data-path="M0,0L50 , 5"></li>',
+      '<li data-type="shape" data-name="S" data-shape="path" data-width="9" data-height="9" data-path="M0,0L50 , 5"></li>',
     );
     expect(parseCanvasFile(spelled)?.layers[0]).toMatchObject({ path: "M0 0 L50 5" });
     const written = parseCanvasFile(spelled) as ParsedCanvas;
@@ -1308,7 +1331,7 @@ describe("a shape layer", () => {
   it("reads four radii alike as one, four zeros as none, and keeps the bytes they were written in", () => {
     const rectangle = (radius: string) =>
       page(
-        `<li data-kind="shape" data-name="S" data-shape="rectangle" data-width="4" data-height="4" data-corner-radius="${radius}"></li>`,
+        `<li data-type="shape" data-name="S" data-shape="rectangle" data-width="4" data-height="4" data-corner-radius="${radius}"></li>`,
       );
     const radiiOf = (radius: string) =>
       (parseCanvasFile(rectangle(radius))?.layers[0] as CanvasShapeLayer | undefined)?.cornerRadii;
@@ -1354,7 +1377,7 @@ describe("a shape layer", () => {
 
   it("reports a shape, a value or a setting it can't draw", () => {
     const refused = (attributes: string) =>
-      parseCanvasFile(page(`<li data-kind="shape" data-name="S" ${attributes}></li>`))?.problems[0];
+      parseCanvasFile(page(`<li data-type="shape" data-name="S" ${attributes}></li>`))?.problems[0];
     const box = 'data-width="4" data-height="4"';
     expect(refused(box)).toBe('Layer "S" names no shape.');
     expect(refused('data-shape="star" data-width="4"')).toBe('Layer "S" needs data-width and data-height.');
@@ -1466,7 +1489,7 @@ describe("a shape layer", () => {
 
 describe("a gradient layer", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const stop = (opacity: number, place: number) => ({ color: "#000000", opacity, place });
   const FADE = {
     kind: "gradient",
@@ -1483,7 +1506,7 @@ describe("a gradient layer", () => {
     const html = newCanvasHtml({ ...SIZE, layers: [FADE] }, PATH);
     const { width, height } = SIZE;
     expect(flatTags(html)).toContain(
-      `<li data-kind="gradient" data-name="Fade" data-gradient="${TEXT}" data-opacity="0.5" data-blend="multiply" style="opacity: 0.5; mix-blend-mode: multiply; z-index: 1"><svg width="${width}" height="${height}"`,
+      `<li data-type="gradient" data-name="Fade" data-gradient="${TEXT}" data-opacity="0.5" data-blend="multiply" style="opacity: 0.5; mix-blend-mode: multiply; z-index: 1"><svg width="${width}" height="${height}"`,
     );
     expect(html).toContain(`<path d="M0 0L${width} 0L${width} ${height}L0 ${height}Z" fill="url(#gradient-`);
     expect(parseCanvasFile(html)?.layers).toEqual([{ ...FADE, key: 0 }]);
@@ -1510,7 +1533,7 @@ describe("a gradient layer", () => {
 
   it("reports a gradient it can't draw, a box, an adjustment or an effect", () => {
     const refused = (attributes: string) =>
-      parseCanvasFile(page(`<li data-kind="gradient" data-name="G" ${attributes}></li>`))?.problems[0];
+      parseCanvasFile(page(`<li data-type="gradient" data-name="G" ${attributes}></li>`))?.problems[0];
     expect(refused(`data-gradient="${TEXT}"`)).toBeUndefined();
     expect(refused("")).toBe('Layer "G" names no gradient.');
     for (const [attribute, value] of [
@@ -1533,14 +1556,14 @@ describe("a gradient layer", () => {
 
 describe("a solid layer", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const BLUE = { kind: "solid", name: "Blue", opacity: 1, color: "#3366cc" } as const satisfies CanvasLayer;
   const { width, height } = SIZE;
 
   it("writes its color with no box, drawn over the whole canvas, and reads back as written", () => {
     const html = newCanvasHtml({ ...SIZE, layers: [BLUE] }, PATH);
     expect(flatTags(html)).toContain(
-      `<li data-kind="solid" data-name="Blue" data-color="#3366cc" style="z-index: 1"><svg width="${width}" height="${height}"`,
+      `<li data-type="solid" data-name="Blue" data-color="#3366cc" style="z-index: 1"><svg width="${width}" height="${height}"`,
     );
     expect(html).toContain(`<path d="M0 0L${width} 0L${width} ${height}L0 ${height}Z" fill="#3366cc"/>`);
     expect(html).not.toContain("<filter");
@@ -1563,7 +1586,7 @@ describe("a solid layer", () => {
 
   it("is black without a color, and reports one it can't draw, a box, an adjustment or an effect", () => {
     const read = (attributes: string) =>
-      parseCanvasFile(page(`<li data-kind="solid" data-name="B" ${attributes}></li>`));
+      parseCanvasFile(page(`<li data-type="solid" data-name="B" ${attributes}></li>`));
     expect(read("")?.layers[0]).toMatchObject({ kind: "solid", color: "#000000" });
     expect(read('data-color=" #AABBCC "')?.layers[0]).toMatchObject({ color: "#aabbcc" });
     for (const color of ["", "none", "blue", "#abc", "#11223344", "#xy1234"]) {
@@ -1581,7 +1604,7 @@ describe("a solid layer", () => {
 
 describe("an adjustment layer", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const GRAY: CanvasAdjustmentLayer = {
     kind: "adjustment",
@@ -1594,10 +1617,10 @@ describe("an adjustment layer", () => {
   it("writes its filter function in percent, and reads back as written", () => {
     const html = newCanvasHtml({ width: 900, height: 1200, layers: [WARM, GRAY, BEACH] }, PATH);
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="Warm" data-filter="sepia(50%)" style="width: 900px; height: 1200px; backdrop-filter: sepia(50%); z-index: 3"></li>',
+      '<li data-type="sepia" data-name="Warm" data-settings="50%" style="width: 900px; height: 1200px; backdrop-filter: sepia(50%); z-index: 3"></li>',
     );
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="Gray" data-filter="grayscale(16%)" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: grayscale(16%); opacity: 0.5; z-index: 2"></li>',
+      '<li data-type="grayscale" data-name="Gray" data-settings="16%" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: grayscale(16%); opacity: 0.5; z-index: 2"></li>',
     );
     expect(parseCanvasFile(html)?.layers).toEqual([
       { ...WARM, key: 0 },
@@ -1607,10 +1630,11 @@ describe("an adjustment layer", () => {
   });
 
   it("reads an amount written as a number or a percentage", () => {
-    const read = (filter: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-filter="${filter}"></li>`));
-    expect(read("sepia(.25)")?.layers[0]).toMatchObject({ filter: "sepia", amount: 25, name: "Layer 1" });
-    expect(read(" invert(.5) ")?.layers[0]).toMatchObject({ filter: "invert", amount: 50 });
-    expect(read("brightness(250%) contrast(.5)")?.layers[0]).toMatchObject({
+    const read = (type: string, settings: string) =>
+      parseCanvasFile(page(`<li data-type="${type}" data-settings="${settings}"></li>`));
+    expect(read("sepia", ".25")?.layers[0]).toMatchObject({ filter: "sepia", amount: 25, name: "Layer 1" });
+    expect(read("invert", " .5 ")?.layers[0]).toMatchObject({ filter: "invert", amount: 50 });
+    expect(read("brightness-contrast", "250% .5")?.layers[0]).toMatchObject({
       filter: "brightness-contrast",
       brightness: 250,
       contrast: 50,
@@ -1619,32 +1643,32 @@ describe("an adjustment layer", () => {
 
   it("reports a filter it can't draw, markup inside it, or what its kind doesn't take", () => {
     const refused = (li: string) => parseCanvasFile(page(li))?.problems[0];
-    for (const filter of [
-      "blur(2px)",
-      "grayscale(150%)",
-      "saturate(120%)",
-      "hue-rotate(10deg)",
-      "contrast(2) invert(1)",
-      "brightness(120%)",
-      "contrast(80%)",
-      "contrast(80%) brightness(120%)",
+    for (const [type, settings] of [
+      ["grayscale", "150%"],
+      ["grayscale", "grayscale(50%)"],
+      ["sepia", "20% 30%"],
+      ["invert", ""],
+      ["brightness-contrast", "120%"],
+      ["brightness-contrast", "120% 80% 100%"],
+      ["brightness-contrast", "brightness(110%) contrast(125%)"],
     ]) {
-      expect(refused(`<li data-kind="adjustment" data-name="A" data-filter="${filter}"></li>`)).toBe(
-        `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
+      expect(refused(`<li data-type="${type}" data-name="A" data-settings="${settings}"></li>`)).toBe(
+        `Layer "A" sets data-settings to "${settings}", which this version of Pragma can't draw.`,
       );
     }
-    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
-      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels, vignette or Film.',
+    expect(refused('<li data-type="blur" data-name="A" data-settings="2px"></li>')).toBe(
+      'Layer "A" is a blur layer, which this version of Pragma can\'t draw.',
     );
-    expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
+    expect(refused('<li data-type="invert" data-name="A"></li>')).toBe('Layer "A" has no data-settings.');
+    expect(refused('<li data-type="invert" data-name="A" data-settings="1" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
     );
-    expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)"><img src="a.png"></li>')).toBe(
+    expect(refused('<li data-type="invert" data-name="A" data-settings="1"><img src="a.png"></li>')).toBe(
       'Layer "A" holds markup, which this version of Pragma can\'t draw.',
     );
-    expect(
-      refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-blend="plus-lighter"></li>'),
-    ).toBe('Layer "A" sets data-blend to "plus-lighter", which this version of Pragma can\'t draw.');
+    expect(refused('<li data-type="invert" data-name="A" data-settings="1" data-blend="plus-lighter"></li>')).toBe(
+      'Layer "A" sets data-blend to "plus-lighter", which this version of Pragma can\'t draw.',
+    );
   });
 
   it("stops at the canvas, and at an isolated group holding one, but not at a group passing it through", () => {
@@ -1659,10 +1683,10 @@ describe("an adjustment layer", () => {
     expect(made([WARM, BEACH]).html).toContain('style="width: 900px; height: 1200px; filter: opacity(1)">');
     const through = made([inside("pass-through"), BEACH]).html;
     expect(through).toContain('style="width: 900px; height: 1200px; filter: opacity(1)">');
-    expect(through).toContain('<li data-kind="group" data-name="Inside" data-isolation="pass-through">');
+    expect(through).toContain('<li data-type="group" data-name="Inside" data-isolation="pass-through">');
     const isolated = made([inside("isolate"), BEACH]).html;
     expect(isolated).toContain('style="width: 900px; height: 1200px">');
-    expect(isolated).toContain('<li data-kind="group" data-name="Inside" style="filter: opacity(1); z-index: 2">');
+    expect(isolated).toContain('<li data-type="group" data-name="Inside" style="filter: opacity(1); z-index: 2">');
   });
 
   it("writes brightness and contrast as one pair, drawn by its backdrop filter, or byte tables in a blend mode", () => {
@@ -1676,7 +1700,7 @@ describe("an adjustment layer", () => {
     };
     const canvas = made([pair, BEACH]);
     expect(flatTags(canvas.html)).toContain(
-      'data-filter="brightness(110%) contrast(80.5%)" style="width: 900px; height: 1200px; backdrop-filter: brightness(110%) contrast(80.5%); z-index: 2"></li>',
+      'data-settings="110% 80.5%" style="width: 900px; height: 1200px; backdrop-filter: brightness(110%) contrast(80.5%); z-index: 2"></li>',
     );
     expect(canvas.layers[0]).toEqual({ ...pair, key: 0 });
     const blended = writeCanvas(
@@ -1713,7 +1737,7 @@ describe("an adjustment layer", () => {
   it("writes hue, saturation and lightness as one value, drawn through an SVG filter, and reads back as written", () => {
     const canvas = made([TONE, BEACH]);
     expect(flatTags(canvas.html)).toContain(
-      `data-hue-saturation="20 30 -10" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-hue-saturation-20-30-m10-normal'); z-index: 2"></li>`,
+      `data-settings="20 30 -10" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-hue-saturation-20-30-m10-normal'); z-index: 2"></li>`,
     );
     // Turned and scaled as one matrix, held to [0, 1], then darkened.
     expect(canvas.html).toContain(
@@ -1729,21 +1753,14 @@ describe("an adjustment layer", () => {
 
   it("reads hue, saturation and lightness as whole numbers within their ends, and reports others", () => {
     const read = (value: string) =>
-      parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" data-hue-saturation="${value}"></li>`));
+      parseCanvasFile(page(`<li data-type="hue-saturation" data-name="A" data-settings="${value}"></li>`));
     expect(read(" -180 100 100 ")?.layers[0]).toMatchObject({ hue: -180, saturation: 100, lightness: 100 });
     expect(read("-0 0 0")?.layers[0]).toMatchObject({ hue: 0, saturation: 0, lightness: 0 });
     for (const value of ["181 0 0", "0 -101 0", "0 0 101", "1.5 0 0", "+5 0 0", "0 0", "0 0 0 0", ""]) {
       expect(read(value)?.problems[0]).toBe(
-        `Layer "A" sets data-hue-saturation to "${value}", which this version of Pragma can't draw.`,
+        `Layer "A" sets data-settings to "${value}", which this version of Pragma can't draw.`,
       );
     }
-    expect(
-      parseCanvasFile(
-        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-hue-saturation="0 0 0"></li>'),
-      )?.problems[0],
-    ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-vignette and data-film.',
-    );
   });
 
   it("draws a blend mode through an SVG filter after the list, written and taken away as the modes change", () => {
@@ -1785,13 +1802,13 @@ describe("an adjustment layer", () => {
     const none: CanvasAdjustmentLayer = { ...FILM, name: "None", lut: "", opacity: 1 };
     const html = newCanvasHtml({ width: 900, height: 1200, layers: [PAN, FILM, none, BEACH] }, PATH);
     expect(flatTags(html)).toContain(
-      `<li data-kind="adjustment" data-name="Pan" data-lut="panchromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 4"></li>`,
+      `<li data-type="lut" data-name="Pan" data-look="panchromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 4"></li>`,
     );
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="Film" data-lut="../looks/film.cube" data-opacity="0.5" style="width: 900px; height: 1200px; opacity: 0.5; z-index: 3"></li>',
+      '<li data-type="lut" data-name="Film" data-src="../looks/film.cube" data-opacity="0.5" style="width: 900px; height: 1200px; opacity: 0.5; z-index: 3"></li>',
     );
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="None" data-lut="" style="width: 900px; height: 1200px; z-index: 2"></li>',
+      '<li data-type="lut" data-name="None" style="width: 900px; height: 1200px; z-index: 2"></li>',
     );
     expect(flatTags(html)).toContain(
       '<filter id="adjustment-lut-panchromatic-normal" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="normal"/><feComposite in2="SourceGraphic" operator="in"/></filter>',
@@ -1805,39 +1822,77 @@ describe("an adjustment layer", () => {
     ]);
   });
 
-  it("reads a LUT's name trimmed, and reports one it can't draw or one beside a filter", () => {
+  it("reads a LUT's name trimmed, and reports one it can't draw or a file beside a look", () => {
     const read = (li: string) => parseCanvasFile(page(li));
-    expect(read('<li data-kind="adjustment" data-lut=" orthochromatic "></li>')?.layers[0]).toMatchObject({
+    expect(read('<li data-type="lut" data-look=" orthochromatic "></li>')?.layers[0]).toMatchObject({
       filter: "lut",
       lut: "orthochromatic",
     });
-    for (const lut of ["sepia", "look.png", "constructor"]) {
-      expect(read(`<li data-kind="adjustment" data-name="A" data-lut="${lut}"></li>`)?.problems[0]).toBe(
-        `Layer "A" sets data-lut to "${lut}", which this version of Pragma can't draw.`,
+    for (const [attribute, value] of [
+      ["data-look", "sepia"],
+      ["data-look", "constructor"],
+      ["data-look", "film.cube"],
+      ["data-look", ""],
+      ["data-src", "look.png"],
+      ["data-src", "panchromatic"],
+    ]) {
+      expect(read(`<li data-type="lut" data-name="A" ${attribute}="${value}"></li>`)?.problems[0]).toBe(
+        `Layer "A" sets ${attribute} to "${value}", which this version of Pragma can't draw.`,
       );
     }
     expect(
-      read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')
-        ?.problems[0],
-    ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-vignette and data-film.',
-    );
+      read('<li data-type="lut" data-name="A" data-src="film.cube" data-look="panchromatic"></li>')?.problems[0],
+    ).toBe('Layer "A" sets both data-src and data-look.');
+    expect(read('<li data-type="lut" data-src="looks/film.cube"></li>')?.layers[0]).toMatchObject({
+      lut: "looks/film.cube",
+      name: "film",
+    });
   });
 
-  it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
+  it("changes its type and swaps its values when a filter becomes a LUT, the look's filter written beside", () => {
     const canvas = made([WARM, BEACH]);
     const looked = { ...canvas.layers[0], filter: "lut", lut: "orthochromatic" } as CanvasLayer;
     const html = writeCanvas(canvas, { width: 900, height: 1200, layers: [looked, canvas.layers[1]] }, PATH);
     expect(html).toContain(
-      `<li data-kind="adjustment" data-name="Warm" data-lut="orthochromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-orthochromatic-normal'); z-index: 2"></li>`,
+      `<li data-type="lut" data-name="Warm" data-look="orthochromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-orthochromatic-normal'); z-index: 2"></li>`,
     );
     expect(html).toContain('<filter id="adjustment-lut-orthochromatic-normal"');
     const read = parseCanvasFile(html);
     if (!read) throw new Error("not a canvas");
     const film = { ...read.layers[0], lut: "film.cube" } as CanvasLayer;
     const filmed = writeCanvas(read, { width: 900, height: 1200, layers: [film, read.layers[1]] }, PATH);
-    expect(filmed).toContain('data-lut="film.cube" style="width: 900px; height: 1200px; z-index: 2"></li>');
+    expect(filmed).toContain('data-src="film.cube" style="width: 900px; height: 1200px; z-index: 2"></li>');
+    expect(filmed).not.toContain("data-look");
     expect(filmed).not.toContain("<svg");
+  });
+
+  it("keeps the digest of a linked image or LUT file as written, and takes it away with the link", () => {
+    const [was, now] = ["a".repeat(64), "b".repeat(64)];
+    const film = { ...FILM, srcDigest: was };
+    const beach = { ...BEACH, srcDigest: was };
+    const canvas = made([film, beach]);
+    expect(flatTags(canvas.html)).toContain(`data-src="../looks/film.cube" data-src-digest="${was}"`);
+    expect(flatTags(canvas.html)).toContain(`data-src="generated/beach-04.png" data-src-digest="${was}"`);
+    expect(canvas.layers).toEqual([
+      { ...film, key: 0 },
+      { ...beach, key: 1 },
+    ]);
+    expect(writeCanvas(canvas, canvas, PATH)).toBe(canvas.html);
+    const [lut, image] = canvas.layers as [CanvasAdjustmentLayer, CanvasImageLayer];
+    const saved = (layers: CanvasLayer[]) => writeCanvas(canvas, { ...canvas, layers }, PATH);
+    const accepted = saved([
+      { ...lut, srcDigest: now },
+      { ...image, srcDigest: now },
+    ] as CanvasLayer[]);
+    expect(accepted).toBe(canvas.html.replaceAll(was, now));
+    expect(saved([{ ...lut, lut: "panchromatic" } as CanvasLayer, { ...image, srcDigest: undefined }])).not.toContain(
+      "data-src-digest",
+    );
+    expect(parseCanvasFile(page('<li data-type="object" data-src-digest="a"></li>'))?.problems[0]).toContain(
+      "data-src-digest",
+    );
+    const moved = mapLayerPaths(canvas.layers, (path) => `moved/${path}`);
+    expect(moved).toMatchObject([{ srcDigest: was }, { srcDigest: was }]);
   });
 
   it("holds and moves its LUT file's path, never its look's name", () => {
@@ -1877,7 +1932,7 @@ describe("an adjustment layer", () => {
   it("keeps the control points and draws the resulting three sRGB tables in the file", () => {
     const canvas = made([CURVES, BEACH]);
     expect(canvas.layers[0]).toEqual({ ...CURVES, key: 0 });
-    expect(canvas.html).toContain(`data-curves="${POINTS}"`);
+    expect(canvas.html).toContain(`data-settings="${POINTS}"`);
     expect(canvas.html).toContain('color-interpolation-filters="sRGB"><feComponentTransfer in="SourceGraphic">');
     const tables = [...canvas.html.matchAll(/<feFunc([RGB]) type="table" tableValues="([^"]+)"/g)];
     expect(tables.map((match) => match[1])).toEqual(["R", "G", "B"]);
@@ -1891,7 +1946,7 @@ describe("an adjustment layer", () => {
 
   it("draws no backdrop for neutral curves in Normal mode, including a point on the diagonal", () => {
     const neutral = made([{ ...CURVES, curves: {} }, BEACH]);
-    expect(neutral.html).toContain('data-curves="rgb(0 0, 255 255)"');
+    expect(neutral.html).toContain('data-settings="rgb(0 0, 255 255)"');
     expect(neutral.html).not.toContain("backdrop-filter");
     expect(neutral.html).not.toContain("<svg");
     const anchored: CanvasAdjustmentLayer = {
@@ -1905,7 +1960,7 @@ describe("an adjustment layer", () => {
       },
     };
     const anchoredHtml = made([anchored, BEACH]).html;
-    expect(anchoredHtml).toContain('data-curves="r(0 0, 16 16, 255 255)"');
+    expect(anchoredHtml).toContain('data-settings="r(0 0, 16 16, 255 255)"');
     expect(anchoredHtml).not.toContain("backdrop-filter");
     expect(made([{ ...anchored, blend: "multiply" }, BEACH]).html).toContain(
       '<feBlend in2="SourceGraphic" mode="multiply"/>',
@@ -1929,27 +1984,23 @@ describe("an adjustment layer", () => {
   it("leaves an unchanged curve as written and patches the points and derived filter together", () => {
     const original = made([CURVES, BEACH]).html.replace(POINTS, ` ${POINTS} `);
     const canvas = parseCanvasFile(original) as ParsedCanvas;
-    expect(writeCanvas(canvas, { ...canvas, width: 500 }, PATH)).toContain(`data-curves=" ${POINTS} "`);
+    expect(writeCanvas(canvas, { ...canvas, width: 500 }, PATH)).toContain(`data-settings=" ${POINTS} "`);
     const edited = { ...CURVES, key: 0, curves: { r: CURVES.curves.r } };
     const html = writeCanvas(canvas, { ...canvas, layers: [edited, canvas.layers[1]] }, PATH);
-    expect(html).toContain('data-curves="r(0 255, 255 0)"');
+    expect(html).toContain('data-settings="r(0 255, 255 0)"');
     expect(html).toBe(made([edited, BEACH]).html);
     expect(parseCanvasFile(html)?.layers[0]).toEqual(edited);
     const lut = writeCanvas(canvas, { ...canvas, layers: [{ ...FILM, key: 0 }, canvas.layers[1]] }, PATH);
-    expect(lut).not.toContain("data-curves");
+    expect(lut).not.toContain("data-settings");
     expect(lut).not.toContain("<svg");
     expect(parseCanvasFile(lut)?.layers[0]).toEqual({ ...FILM, key: 0 });
   });
 
-  it("reports malformed curves or curves alongside another adjustment", () => {
-    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+  it("reports malformed curves", () => {
     for (const value of ["", "rgb(0 0, 0 100)", "r(0 0, 255 256)", "x(0 0, 255 255)"]) {
-      const canvas = read(`data-curves="${value}"`);
-      expect(canvas?.problems[0]).toContain('Layer "A" sets data-curves');
+      const canvas = parseCanvasFile(page(`<li data-type="curves" data-name="A" data-settings="${value}"></li>`));
+      expect(canvas?.problems[0]).toContain('Layer "A" sets data-settings');
       expect(canvas?.undrawn).toEqual(["A"]);
-    }
-    for (const other of ['data-filter="invert(1)"', 'data-lut=""']) {
-      expect(read(`data-curves="${POINTS}" ${other}`)?.problems[0]).toContain('Layer "A" sets more than one');
     }
   });
 
@@ -1961,8 +2012,8 @@ describe("an adjustment layer", () => {
     expect(canvas.html).toContain('data-adjust="solid-color(#3366cc); solid-color(#ffffff) hidden"');
     expect(canvas.html).toContain("filter: url('#solid-color-3366cc')");
     expect(canvas.html.match(/<filter id=/g)).toHaveLength(1);
-    const over = parseCanvasFile(page('<li data-kind="adjustment" data-name="A" data-solid-color="#3366cc"></li>'));
-    expect(over?.problems[0]).toBe('Layer "A" uses data-solid-color, which this version of Pragma can\'t draw.');
+    const over = parseCanvasFile(page('<li data-type="solid-color" data-name="A" data-settings="#3366cc"></li>'));
+    expect(over?.problems[0]).toBe('Layer "A" is a solid-color layer, which this version of Pragma can\'t draw.');
   });
 
   it("stores Film as an adjustment layer and in the order of a layer's own adjustments", () => {
@@ -1984,8 +2035,8 @@ describe("an adjustment layer", () => {
       { ...over, key: 0 },
       { ...image, key: 1 },
     ]);
-    expect(canvas.html.match(/data-film=/g)).toHaveLength(1);
-    expect(canvas.html).toContain(`data-film="${value}"`);
+    expect(canvas.html.match(/data-type="film"/g)).toHaveLength(1);
+    expect(canvas.html).toContain(`data-settings="${value}"`);
     expect(canvas.html).toContain(`data-adjust="invert(30%); film(${value}); grayscale(75%); film(${value}) hidden"`);
     expect(canvas.html).toMatch(/backdrop-filter: url\('#adjustment-film-[^']+-screen'\)/);
     expect(canvas.html).toMatch(/filter: invert\(30%\) url\('#film-[^']+'\) grayscale\(75%\) blur\(2px\)/);
@@ -2039,18 +2090,18 @@ describe("an adjustment layer", () => {
 
   it("preserves untouched Film values and refuses malformed settings and Film as an effect", () => {
     const value = filmValue(DEFAULT_FILM);
-    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="L" ${attrs}></li>`));
+    const read = (settings: string) =>
+      parseCanvasFile(page(`<li data-type="film" data-name="L" data-settings="${settings}"></li>`));
     const written = value.replace("1.1", "1.100").replace("#ff4821", "#FF4821");
-    const parsed = read(`data-film="${written}"`);
+    const parsed = read(written);
     if (!parsed) throw new Error("missing canvas");
     expect(parsed.layers[0]).toMatchObject({ filter: "film", film: DEFAULT_FILM });
     const renamed = writeCanvas(parsed, { ...SIZE, layers: [{ ...parsed.layers[0], name: "Other" }] }, PATH);
-    expect(renamed).toContain(`data-film="${written}"`);
+    expect(renamed).toContain(`data-settings="${written}"`);
     expect(renamed).not.toContain("data-blend");
     expect(renamed).not.toContain("data-opacity");
-    expect(read(`data-film="${value}" data-lut=""`)?.problems[0]).toContain("sets more than one");
     const image = (attrs: string) => parseCanvasFile(page(`<li data-src="a.png" ${attrs}></li>`));
-    expect(image(`data-film="${value}"`)?.problems[0]).toContain("uses data-film");
+    expect(image(`data-settings="${value}"`)?.problems[0]).toContain("uses data-settings");
     for (const bad of [
       "",
       value.replace("unbacked", "constructor"),
@@ -2065,7 +2116,7 @@ describe("an adjustment layer", () => {
       `${value} 0.6 screen`,
       `${value} hidden`,
     ]) {
-      expect(read(`data-film="${bad}"`)?.problems[0], bad).toContain("sets data-film");
+      expect(read(bad)?.problems[0], bad).toContain("sets data-settings");
       expect(image(`data-adjust="film(${bad})"`)?.problems[0], bad).toContain("sets data-adjust");
     }
   });
@@ -2079,7 +2130,7 @@ describe("an adjustment layer", () => {
     const canvas = made([over, { ...group, adjustments: [OVAL] }]);
     expect(canvas.layers[0]).toEqual({ ...over, key: 0 });
     expect(canvas.layers[1]).toMatchObject({ adjustments: [OVAL], layers: [{ adjustments: image.adjustments }] });
-    expect(canvas.html).toContain('data-vignette="#125ec4 50 75 50"');
+    expect(canvas.html).toContain('data-settings="#125ec4 50 75 50"');
     expect(canvas.html).toContain('data-adjust="vignette(#125ec4 50 75 50); vignette(#125ec4 50 75 50) hidden"');
     expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-125ec4-50-75-50-normal')");
     expect(canvas.html).toContain("filter: url('#vignette-125ec4-50-75-50')");
@@ -2110,7 +2161,7 @@ describe("an adjustment layer", () => {
     const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Edges", opacity: 1, ...round(-40) };
     const canvas = made([over, { ...BEACH, adjustments: [round(40), round(-40)] }]);
     expect(canvas.layers).toMatchObject([round(-40), { adjustments: [round(40), round(-40)] }]);
-    expect(canvas.html).toContain('data-vignette="#125ec4 50 75 50 -40"');
+    expect(canvas.html).toContain('data-settings="#125ec4 50 75 50 -40"');
     expect(canvas.html).toContain('data-adjust="vignette(#125ec4 50 75 50 40); vignette(#125ec4 50 75 50 -40)"');
     expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-125ec4-50-75-50-m40-normal')");
     expect(canvas.html).toContain("filter: url('#vignette-125ec4-50-75-50-40') url('#vignette-125ec4-50-75-50-m40')");
@@ -2129,7 +2180,7 @@ describe("an adjustment layer", () => {
     const none = { filter: "vignette", vignette: { ...OVAL.vignette, amount: 0 } } as const;
     const layer: CanvasAdjustmentLayer = { kind: "adjustment", name: "None", opacity: 1, ...none };
     const canvas = made([layer, { ...BEACH, adjustments: [none] }]);
-    expect(canvas.html).toContain('data-vignette="#125ec4 0 75 50"');
+    expect(canvas.html).toContain('data-settings="#125ec4 0 75 50"');
     expect(canvas.layers).toMatchObject([none, { adjustments: [none] }]);
     expect(canvas.html).not.toContain("<filter id=");
     expect(canvas.html).not.toContain("url('#");
@@ -2138,8 +2189,7 @@ describe("an adjustment layer", () => {
     );
   });
 
-  it("refuses a vignette out of range and a second adjustment beside one", () => {
-    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+  it("refuses a vignette out of range", () => {
     for (const value of [
       "",
       "-50 75 50",
@@ -2153,9 +2203,9 @@ describe("an adjustment layer", () => {
       "#000000 1.5 75 50",
       "#000000 0 75 50 101",
     ]) {
-      expect(read(`data-vignette="${value}"`)?.problems[0]).toContain('Layer "A" sets data-vignette');
+      const canvas = parseCanvasFile(page(`<li data-type="vignette" data-name="A" data-settings="${value}"></li>`));
+      expect(canvas?.problems[0]).toContain('Layer "A" sets data-settings');
     }
-    expect(read('data-vignette="#125ec4 0 75 50" data-lut=""')?.problems[0]).toContain('Layer "A" sets more than one');
   });
 
   const LEVELS: CanvasAdjustmentLayer = {
@@ -2173,7 +2223,7 @@ describe("an adjustment layer", () => {
     const canvas = made([LEVELS, BEACH]);
     expect(canvas.layers[0]).toEqual({ ...LEVELS, key: 0 });
     const written = "rgb(20 2 220 10 210) r(0 0.5 140 0 70)";
-    expect(canvas.html).toContain(`data-levels="${written}"`);
+    expect(canvas.html).toContain(`data-settings="${written}"`);
     expect(canvas.html).toContain('<feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer><feBlend');
     expect(canvas.html).toContain(
       "backdrop-filter: url('#adjustment-levels-rgb-20-2-220-10-210-r-0-0_5-140-0-70-normal')",
@@ -2187,10 +2237,10 @@ describe("an adjustment layer", () => {
       [110, 210],
     ]);
     const padded = parseCanvasFile(canvas.html.replace(written, ` ${written} `)) as ParsedCanvas;
-    expect(writeCanvas(padded, { ...padded, width: 500 }, PATH)).toContain(`data-levels=" ${written} "`);
+    expect(writeCanvas(padded, { ...padded, width: 500 }, PATH)).toContain(`data-settings=" ${written} "`);
     const neutral = { ...LEVELS, key: 0, levels: {} };
     const reset = writeCanvas(padded, { ...padded, layers: [neutral, padded.layers[1]] }, PATH);
-    expect(reset).toContain('data-levels="rgb(0 1 255 0 255)"');
+    expect(reset).toContain('data-settings="rgb(0 1 255 0 255)"');
     expect(reset).not.toContain("backdrop-filter");
     expect(reset).not.toContain("<svg");
     expect(made([{ ...neutral, blend: "multiply" }, BEACH]).html).toContain(
@@ -2198,15 +2248,11 @@ describe("an adjustment layer", () => {
     );
   });
 
-  it("reports malformed levels or levels alongside another adjustment", () => {
-    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+  it("reports malformed levels", () => {
     for (const value of ["", "rgb(0 1 0 0 255)", "r(0 -1 255 0 255)"]) {
-      const canvas = read(`data-levels="${value}"`);
-      expect(canvas?.problems[0]).toContain('Layer "A" sets data-levels');
+      const canvas = parseCanvasFile(page(`<li data-type="levels" data-name="A" data-settings="${value}"></li>`));
+      expect(canvas?.problems[0]).toContain('Layer "A" sets data-settings');
       expect(canvas?.undrawn).toEqual(["A"]);
-    }
-    for (const other of ['data-filter="invert(1)"', 'data-lut=""', `data-curves="${POINTS}"`]) {
-      expect(read(`data-levels="rgb(0 1 255 0 255)" ${other}`)?.problems[0]).toContain('Layer "A" sets more than one');
     }
   });
 
@@ -2242,19 +2288,19 @@ describe("an adjustment layer", () => {
     expect(createHash("sha256").update(filters).digest("hex").slice(0, 16)).toBe("15e89b2b0072ec43");
   });
 
-  it("patches only data-filter and style for a new amount, and its style alone for a new size", () => {
+  it("patches only data-settings and style for a new amount, and its style alone for a new size", () => {
     const canvas = made([WARM, BEACH]);
     const edit = (layer: CanvasLayer, size = { width: 900, height: 1200 }) =>
       writeCanvas(canvas, { ...size, layers: [layer, canvas.layers[1]] }, PATH);
     expect(lineDiff(canvas.html, edit({ ...canvas.layers[0], amount: 80 } as CanvasLayer))).toEqual([
       [
-        expect.stringContaining('data-filter="sepia(50%)"'),
-        '    <li data-kind="adjustment" data-name="Warm" data-filter="sepia(80%)" style="width: 900px; height: 1200px; backdrop-filter: sepia(80%); z-index: 2"></li>',
+        expect.stringContaining('data-settings="50%"'),
+        '    <li data-type="sepia" data-name="Warm" data-settings="80%" style="width: 900px; height: 1200px; backdrop-filter: sepia(80%); z-index: 2"></li>',
       ],
     ]);
     const resized = edit(canvas.layers[0], { width: 300, height: 200 });
     expect(resized).toContain(
-      'data-filter="sepia(50%)" style="width: 300px; height: 200px; backdrop-filter: sepia(50%); z-index: 2"',
+      'data-settings="50%" style="width: 300px; height: 200px; backdrop-filter: sepia(50%); z-index: 2"',
     );
   });
 });
@@ -2279,7 +2325,7 @@ describe("a layer's style", () => {
 
 describe("a layer's effects", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const STROKE = { width: 4, color: "#ffffff", position: "outside" } as const;
   const SHADOW = { angle: 90, distance: 8, blur: 12, color: "#102030", opacity: 0.5 };
   const TEXT: CanvasTextLayer = {
@@ -2303,12 +2349,12 @@ describe("a layer's effects", () => {
     expect(read('data-shadow="300 8 0 #102030 .5 hidden"')).toMatchObject({
       shadow: { angle: 300, distance: 8, blur: 0, color: "#102030", opacity: 0.5, hidden: true },
     });
-    expect(read('data-stroke="1 #000000 inside hidden"', ' data-kind="text"')).toMatchObject({
+    expect(read('data-stroke="1 #000000 inside hidden"', ' data-type="text"')).toMatchObject({
       kind: "text",
       stroke: { width: 1, color: "#000000", position: "inside", hidden: true },
     });
     const grouped = parseCanvasFile(
-      page('<li data-kind="group" data-name="G" data-stroke="250 #000000 center"><ol></ol></li>'),
+      page('<li data-type="group" data-name="G" data-stroke="250 #000000 center"><ol></ol></li>'),
     );
     expect(grouped?.layers[0]).toMatchObject({ kind: "group", stroke: { width: 250, position: "center" } });
     expect(read("")).not.toHaveProperty("stroke");
@@ -2361,7 +2407,7 @@ describe("a layer's effects", () => {
     }
     expect(
       parseCanvasFile(
-        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-stroke="4 #000000 outside"></li>'),
+        page('<li data-type="invert" data-name="A" data-settings="1" data-stroke="4 #000000 outside"></li>'),
       )?.problems[0],
     ).toBe('Layer "A" uses data-stroke, which this version of Pragma can\'t draw.');
   });
@@ -2605,7 +2651,7 @@ describe("a layer's effects", () => {
 
 describe("a layer's own adjustments", () => {
   const page = (li: string) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
   const CURVE = {
     rgb: [
       [0, 0],
@@ -2651,12 +2697,12 @@ describe("a layer's own adjustments", () => {
         { filter: "lut", lut: "" },
       ],
     });
-    expect(read('data-adjust="invert(1)"', ' data-kind="text"')).toMatchObject({
+    expect(read('data-adjust="invert(1)"', ' data-type="text"')).toMatchObject({
       kind: "text",
       adjustments: [{ filter: "invert", amount: 100 }],
     });
     const grouped = parseCanvasFile(
-      page('<li data-kind="group" data-name="G" data-adjust="grayscale(1)"><ol></ol></li>'),
+      page('<li data-type="group" data-name="G" data-adjust="grayscale(1)"><ol></ol></li>'),
     );
     expect(grouped?.layers[0]).toMatchObject({ kind: "group", adjustments: [{ filter: "grayscale", amount: 100 }] });
     expect(read("")).not.toHaveProperty("adjustments");
@@ -2714,9 +2760,8 @@ describe("a layer's own adjustments", () => {
       ).toBe(`Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`);
     }
     expect(
-      parseCanvasFile(
-        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-adjust="invert(1)"></li>'),
-      )?.problems[0],
+      parseCanvasFile(page('<li data-type="invert" data-name="A" data-settings="1" data-adjust="invert(1)"></li>'))
+        ?.problems[0],
     ).toBe('Layer "A" uses data-adjust, which this version of Pragma can\'t draw.');
   });
 
@@ -2887,12 +2932,12 @@ describe("layer ids", () => {
     expect(read).toHaveLength(5);
     for (const id of read) expect(id).toMatch(ID);
     expect(new Set(read).size).toBe(5);
-    expect(html).toContain(`<li data-id="${read[1]}"\n      data-kind="text"`);
+    expect(html).toContain(`<li data-id="${read[1]}"\n      data-type="text"`);
   });
 
   it("keeps a layer's id through a rename, a move into a group and back, and never gives a layer already there one", () => {
     const html = writeNewCanvas({ width: 900, height: 1200, layers: [BOTTLE, group([])] }, PATH).replace(
-      / data-id="l_[0-9a-f]{8}"(\s*data-kind="group")/,
+      / data-id="l_[0-9a-f]{8}"(\s*data-type="group")/,
       "$1",
     );
     const canvas = parseCanvasFile(html) as ParsedCanvas;
@@ -2935,7 +2980,7 @@ describe("layer ids", () => {
 
   it("names a layer by its id only when no other layer has it", () => {
     const html = made([TITLE, group([SHADE]), BEACH])
-      .html.replace('<li data-kind="text"', '<li data-id="l_00000001" data-kind="text"')
+      .html.replace('<li data-type="text"', '<li data-id="l_00000001" data-type="text"')
       .replace('<li data-name="Shade"', '<li data-id="l_00000002" data-name="Shade"')
       .replace('<li data-name="Background"', '<li data-id="l_00000002" data-name="Background"');
     const { layers } = parseCanvasFile(html) as ParsedCanvas;
@@ -2975,12 +3020,12 @@ describe("a layer's lock", () => {
     expect(unlocked?.problems[0]).toBeUndefined();
     expect(unlocked?.layers[0]).toEqual({ ...BOTTLE, key: 0 });
     const page = (li: string) =>
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
     for (const li of [
       '<li data-src="a.png" data-lock="yes"></li>',
-      '<li data-kind="text" data-size="12" data-lock="yes">Hi</li>',
-      '<li data-kind="adjustment" data-filter="invert(1)" data-lock="yes"></li>',
-      '<li data-kind="group" data-lock="yes"><ol></ol></li>',
+      '<li data-type="text" data-size="12" data-lock="yes">Hi</li>',
+      '<li data-type="invert" data-settings="1" data-lock="yes"></li>',
+      '<li data-type="group" data-lock="yes"><ol></ol></li>',
     ]) {
       expect(parseCanvasFile(page(li))?.problems[0]).toMatch(/sets data-lock to "yes", which this version/);
     }
@@ -3036,12 +3081,12 @@ describe("a layer's label color", () => {
     expect(renamed).toContain('data-name="Flask" data-label-color="#ECB72B"');
 
     const page = (li: string) =>
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
     for (const li of [
       '<li data-src="a.png" data-label-color="red"></li>',
-      '<li data-kind="text" data-size="12" data-label-color="red">Hi</li>',
-      '<li data-kind="adjustment" data-filter="invert(1)" data-label-color="red"></li>',
-      '<li data-kind="group" data-label-color="red"><ol></ol></li>',
+      '<li data-type="text" data-size="12" data-label-color="red">Hi</li>',
+      '<li data-type="invert" data-settings="1" data-label-color="red"></li>',
+      '<li data-type="group" data-label-color="red"><ol></ol></li>',
     ]) {
       expect(parseCanvasFile(page(li))?.problems[0]).toMatch(/sets data-label-color to "red", which this version/);
     }
@@ -3089,7 +3134,7 @@ describe("a canvas's metadata", () => {
   it("adds the block just before the layer list of a canvas with none", () => {
     const bare = [
       "<!DOCTYPE html>",
-      '<html data-format="canvas" data-format-version="1.0">',
+      '<html data-format="canvas" data-format-version="0.5">',
       "<body>",
       '  <ol data-role="layers" data-width="4" data-height="4">',
       '    <li data-name="Background" data-src="generated/beach-04.png"></li>',
@@ -3120,7 +3165,7 @@ describe("a canvas's metadata", () => {
   it("refuses a canvas read read-only", () => {
     const parsed = parseCanvasFile(
       newCanvasHtml({ width: 4, height: 4, layers: [] }, PATH).replace(
-        'data-format-version="1.0"',
+        'data-format-version="0.5"',
         'data-format-version="9.0"',
       ),
     );

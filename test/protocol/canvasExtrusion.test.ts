@@ -86,11 +86,11 @@ const read = (html: string): ParsedCanvas => {
 const made = (layers: CanvasLayer[], extra: Partial<Parameters<typeof newCanvasHtml>[0]> = {}) =>
   read(newCanvasHtml({ ...SIZE, layers, ...extra }, PATH));
 const page = (attributes: string, text = "") =>
-  `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
+  `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10">` +
   `<li data-name="L" ${attributes}>${text}</li></ol></body></html>`;
 const IMAGE = 'data-src="a.png"';
-const TEXT = 'data-kind="text"';
-const SHAPE = 'data-kind="shape" data-shape="ellipse" data-width="4" data-height="4"';
+const TEXT = 'data-type="text"';
+const SHAPE = 'data-type="shape" data-shape="ellipse" data-width="4" data-height="4"';
 const NEEDED = 'data-extrusion="60 4 round 40" data-snapshot="b.png" data-snapshot-box="0 0 4 4"';
 const saved = (canvas: ParsedCanvas, layers: CanvasLayer[] = canvas.layers) =>
   writeCanvas(canvas, { width: canvas.width, height: canvas.height, layers }, PATH);
@@ -353,7 +353,7 @@ describe("layers given depth", () => {
       for (const alone of ['data-view="0 0 50"', 'data-snapshot="b.png"', 'data-snapshot-box="0 0 4 4"'])
         expect(opened(kind, alone)).toContain("without data-extrusion");
     }
-    expect(opened('data-kind="group"', NEEDED)).toContain("uses data-extrusion");
+    expect(opened('data-type="group"', NEEDED)).toContain("uses data-extrusion");
   });
 
   it("can be what an object becomes in one save", () => {

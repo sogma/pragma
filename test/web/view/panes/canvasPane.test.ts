@@ -208,6 +208,7 @@ function setup(
   const deps = {
     loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts, models)),
     embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
+    fetchDigests: vi.fn<CanvasPaneDeps["fetchDigests"]>(async () => ({})),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
@@ -1491,7 +1492,7 @@ describe("Compare", () => {
 
 describe("a canvas Pragma can't fully draw", () => {
   const multiply = `<!DOCTYPE html>
-<html data-format="canvas" data-format-version="1.0">
+<html data-format="canvas" data-format-version="0.5">
 <body>
   <ol data-role="layers" data-width="4" data-height="4">
     <li data-name="Shadow" data-src="art/top.png" data-filter="blur(2px)"></li>
@@ -1591,7 +1592,7 @@ describe("a canvas Pragma can't fully draw", () => {
 
   it("reports every unreadable layer and clears the report when the file is fixed", async () => {
     const { open, pane, deps } = setup(
-      multiply.replace('data-name="Under"', 'data-name="Under" data-kind="frame"'),
+      multiply.replace('data-name="Under"', 'data-name="Under" data-type="frame"'),
       BOTH,
     );
     await open();
@@ -1608,7 +1609,7 @@ describe("a canvas Pragma can't fully draw", () => {
   });
 
   it("leaves Add layer out of a read-only canvas's toolbar menu", async () => {
-    const { open, pane } = setup(multiply.replace('data-format-version="1.0"', 'data-format-version="99.0"'), BOTH);
+    const { open, pane } = setup(multiply.replace('data-format-version="0.5"', 'data-format-version="99.0"'), BOTH);
     await open();
     expect(pane.canEdit()).toBe(false);
     const labels = toolbarMenu(pane).map((item) => item.label);
@@ -1878,7 +1879,10 @@ describe("adding an image", () => {
     });
 
     it("takes none on a canvas it can't edit", async () => {
-      const setUp = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH).replace("1.0", "9.0"), FILES);
+      const setUp = setup(
+        newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH).replace('version="0.5"', 'version="9.0"'),
+        FILES,
+      );
       await setUp.open();
       expect(setUp.pane.layers.takesImages()).toBe(false);
       expect(await setUp.pane.layers.addImages(["art/a.png"])).toBe(false);
@@ -2078,7 +2082,7 @@ describe("groups and blend modes", () => {
   it("draws a pass-through group unstyled, its layers stacked with those around it", async () => {
     const { open, pane, stage, rows, info, group } = setup(nested(), BOTH);
     await open();
-    expect(stage().map((item) => [item.dataset.name, item.dataset.kind, item.getAttribute("style")])).toEqual([
+    expect(stage().map((item) => [item.dataset.name, item.dataset.type, item.getAttribute("style")])).toEqual([
       ["Things", "group", null],
       ["Under", undefined, "left: 0px; top: 0px; z-index: 1"],
     ]);
@@ -2212,7 +2216,7 @@ describe("groups and blend modes", () => {
       ["Under", "1"],
     ]);
     expect(saved()).toContain(
-      '    <li data-kind="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
+      '    <li data-type="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
     );
     expect(heading(pane)).toBe("Group");
     expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(0);
@@ -2244,12 +2248,12 @@ describe("groups and blend modes", () => {
       ["Darken", "Darken"],
     ]);
     row(modes, "Normal").run();
-    expect(saved()).toContain('<li data-kind="group" data-name="Things" style="z-index: 2">');
+    expect(saved()).toContain('<li data-type="group" data-name="Things" style="z-index: 2">');
     expect(rows()[0]).toEqual(["Things", "Isolated"]);
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
     row(menu(deps, picker(pane, "Blend mode")), "Multiply").run();
     expect(saved()).toContain(
-      '<li data-kind="group" data-name="Things" data-blend="multiply" style="mix-blend-mode: multiply; z-index: 2">',
+      '<li data-type="group" data-name="Things" data-blend="multiply" style="mix-blend-mode: multiply; z-index: 2">',
     );
     row(menu(deps, picker(pane, "Blend mode")), "Pass through").run();
     expect(saved()).toBe(flatTags(nested()));
@@ -2869,7 +2873,7 @@ describe("scaling a text box", () => {
     // 8 characters at 40 px is 160 wide, so 80 more is half as large again.
     drag(handle(pane, "bottom-right"), { x: 80, y: 0 });
     expect(saved()).toContain('data-name="Big sale" data-x="10" data-y="20" data-size="60"');
-    expect(saved()).not.toMatch(/data-kind="text"[^>]*data-width/);
+    expect(saved()).not.toMatch(/data-type="text"[^>]*data-width/);
   });
 
   it("sets its width from a side, the side across from it held, its size kept", async () => {
@@ -3198,7 +3202,7 @@ describe("canvas settings", () => {
   });
 
   it("shows a read-only canvas's settings in place of Canvas Size, Change Size… off", async () => {
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4" data-blend="x"></ol></body></html>`;
+    const page = `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4" data-blend="x"></ol></body></html>`;
     const { open, pane, group } = setup(page);
     await open();
     pane.changeSize();
@@ -3250,7 +3254,7 @@ describe("text layers", () => {
       .find((item) => item.label === "Text")
       ?.run();
     expect(saved()).toContain(
-      '<li data-kind="text" data-name="Text" data-x="60" data-y="180" data-width="480" data-size="33" data-color="#000000" data-align="center"',
+      '<li data-type="text" data-name="Text" data-x="60" data-y="180" data-width="480" data-size="33" data-color="#000000" data-align="center"',
     );
     const typed = stage()[0];
     expect(typed.getAttribute("contenteditable")).toBe("plaintext-only");
@@ -3346,7 +3350,7 @@ describe("text layers", () => {
     enter(control<HTMLInputElement>(pane, "X"), "30");
     expect(saved()).toContain('data-x="30"');
     enter(control<HTMLInputElement>(pane, "Box width"), "");
-    expect(saved()).not.toMatch(/data-kind="text"[^>]*data-width/);
+    expect(saved()).not.toMatch(/data-type="text"[^>]*data-width/);
     expect(saved()).toContain("width: max-content");
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
   });
@@ -3739,7 +3743,7 @@ describe("adjustment layers", () => {
     ]);
     expect(heading(pane)).toBe("Adjustment");
     expect(saved()).toContain(
-      '<li data-kind="adjustment" data-name="Invert" data-filter="invert(100%)" style="width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4"></li>',
+      '<li data-type="invert" data-name="Invert" data-settings="100%" style="width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4"></li>',
     );
     expect(saved()).toContain(
       '<ol data-role="layers" data-width="4" data-height="4" style="width: 4px; height: 4px; filter: opacity(1)">',
@@ -3801,7 +3805,7 @@ describe("adjustment layers", () => {
     expect(pane.layers.element.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
     expect(rows()[1]).toEqual(["Levels", ""]);
     const neutral = saved();
-    expect(neutral).toContain('data-levels="rgb(0 1 255 0 255)"');
+    expect(neutral).toContain('data-settings="rgb(0 1 255 0 255)"');
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
     const editor = pane.controls?.querySelector(".canvas-levels");
@@ -3821,7 +3825,7 @@ describe("adjustment layers", () => {
     [...editor.querySelectorAll("button")].find((button) => button.textContent === "G")?.click();
     enter(gamma(), "0.75");
     const changed = saved();
-    expect(changed).toContain('data-levels="rgb(0 1.25 255 0 255) g(0 0.75 255 0 255)"');
+    expect(changed).toContain('data-settings="rgb(0 1.25 255 0 255) g(0 0.75 255 0 255)"');
     expect(rows()[1]).toEqual(["Levels", ""]);
     const reset = control<HTMLButtonElement>(pane, "Reset all channels");
     reset.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
@@ -3843,7 +3847,7 @@ describe("adjustment layers", () => {
     addAdjustment(pane, deps, "Curves").run();
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
     const neutral = saved();
-    expect(neutral).toContain('data-curves="rgb(0 0, 255 255)"');
+    expect(neutral).toContain('data-settings="rgb(0 0, 255 255)"');
     expect(rows()[1]).toEqual(["Curves", ""]);
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
@@ -3863,7 +3867,7 @@ describe("adjustment layers", () => {
     expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: url(");
     point("pointerup", 200);
     const changed = saved();
-    expect(changed).toContain('data-curves="r(0 0, 128 200, 255 255)"');
+    expect(changed).toContain('data-settings="r(0 0, 128 200, 255 255)"');
     expect(rows()[1]).toEqual(["Curves", ""]);
     expect(deps.scheduleSave).toHaveBeenCalledTimes(2);
     expect(pane.canKeyEdit("delete")).toBe(false);
@@ -3896,7 +3900,7 @@ describe("adjustment layers", () => {
     expect(saved()).toBeUndefined();
     pointer("pointerup", 80);
     expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
-      '    <li data-kind="adjustment" data-name="Warm" data-filter="sepia(40%)" style="width: 4px; height: 4px; backdrop-filter: sepia(40%); z-index: 3"></li>',
+      '    <li data-type="sepia" data-name="Warm" data-settings="40%" style="width: 4px; height: 4px; backdrop-filter: sepia(40%); z-index: 3"></li>',
     ]);
     expect(rows()[0]).toEqual(["Warm", ""]);
     expect(control(pane, "Sepia")).toBe(amount);
@@ -3909,11 +3913,11 @@ describe("adjustment layers", () => {
     const amount = control<HTMLInputElement>(pane, "Sepia");
     amount.focus();
     enter(amount, "40");
-    expect(saved()).toContain('data-filter="sepia(40%)"');
+    expect(saved()).toContain('data-settings="40%"');
     expect([control(pane, "Sepia"), document.activeElement]).toEqual([amount, amount]);
     expect(amount.value).toBe("40%");
     enter(amount, "500%");
-    expect(saved()).toContain('data-filter="sepia(100%)"');
+    expect(saved()).toContain('data-settings="100%"');
     expect(pane.controls?.querySelector(".canvas-slider-reset")).toBeNull();
 
     control<HTMLButtonElement>(pane, "Show sepia presets").click();
@@ -3921,7 +3925,7 @@ describe("adjustment layers", () => {
     expect(items.map((item) => item.label)).toEqual(["0%", "10%", "25%", "50%", "75%", "90%", "100%"]);
     expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["100%"]);
     items.find((item) => item.label === "0%")?.run?.();
-    expect(saved()).toContain('data-filter="sepia(0%)"');
+    expect(saved()).toContain('data-settings="0%"');
     expect(amount.value).toBe("0%");
   });
 
@@ -3933,7 +3937,7 @@ describe("adjustment layers", () => {
     await open();
     pressRow(pane, 1);
     addAdjustment(pane, deps, "Brightness/Contrast").run();
-    expect(saved()).toContain('data-name="Brightness/Contrast" data-filter="brightness(100%) contrast(100%)"');
+    expect(saved()).toContain('data-name="Brightness/Contrast" data-settings="100% 100%"');
     expect(rows()[1]).toEqual(["Brightness/Contrast", ""]);
     const slider = (label: string) =>
       control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
@@ -3948,17 +3952,17 @@ describe("adjustment layers", () => {
     expect(control<HTMLInputElement>(pane, "Brightness").value).toBe("130%");
     expect(saved()).toBe(neutral);
     brightness.dispatchEvent(new Event("change"));
-    expect(saved()).toContain('data-filter="brightness(130%) contrast(100%)"');
+    expect(saved()).toContain('data-settings="130% 100%"');
     expect(rows()[1]).toEqual(["Brightness/Contrast", ""]);
 
     enter(control<HTMLInputElement>(pane, "Contrast"), "80");
-    expect(saved()).toContain('data-filter="brightness(130%) contrast(80%)"');
+    expect(saved()).toContain('data-settings="130% 80%"');
     expect(slider("Contrast")?.value).toBe("80");
     enter(control<HTMLInputElement>(pane, "Contrast"), "500%");
-    expect(saved()).toContain('data-filter="brightness(130%) contrast(200%)"');
+    expect(saved()).toContain('data-settings="130% 200%"');
 
     brightness.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-filter="brightness(100%) contrast(200%)"');
+    expect(saved()).toContain('data-settings="100% 200%"');
     expect([slider("Brightness"), brightness.value]).toEqual([brightness, "100"]);
   });
 
@@ -3970,7 +3974,7 @@ describe("adjustment layers", () => {
     await open();
     pressRow(pane, 1);
     addAdjustment(pane, deps, "Hue/Saturation").run();
-    expect(saved()).toContain('data-name="Hue/Saturation" data-hue-saturation="0 0 0"');
+    expect(saved()).toContain('data-name="Hue/Saturation" data-settings="0 0 0"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
     const slider = (label: string) =>
       control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
@@ -3990,20 +3994,20 @@ describe("adjustment layers", () => {
     expect(control<HTMLInputElement>(pane, "Hue").value).toBe("\u221216°");
     expect(saved()).toBe(neutral);
     hue.dispatchEvent(new Event("change"));
-    expect(saved()).toContain('data-hue-saturation="-16 0 0"');
+    expect(saved()).toContain('data-settings="-16 0 0"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
 
     enter(control<HTMLInputElement>(pane, "Lightness"), "-10");
-    expect(saved()).toContain('data-hue-saturation="-16 0 -10"');
+    expect(saved()).toContain('data-settings="-16 0 -10"');
     expect(control<HTMLInputElement>(pane, "Lightness").value).toBe("\u221210");
     enter(control<HTMLInputElement>(pane, "Saturation"), "\u221230");
-    expect(saved()).toContain('data-hue-saturation="-16 -30 -10"');
+    expect(saved()).toContain('data-settings="-16 -30 -10"');
     expect(slider("Saturation")?.value).toBe("-30");
     enter(control<HTMLInputElement>(pane, "Saturation"), "500");
-    expect(saved()).toContain('data-hue-saturation="-16 100 -10"');
+    expect(saved()).toContain('data-settings="-16 100 -10"');
 
     hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-hue-saturation="0 100 -10"');
+    expect(saved()).toContain('data-settings="0 100 -10"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
   });
 
@@ -4019,7 +4023,7 @@ describe("adjustment layers", () => {
       .find((item) => item.label === "Screen")
       ?.run();
     const file = saved();
-    expect(file).toContain('data-film="unbacked 35 ');
+    expect(file).toContain('data-settings="unbacked 35 ');
     expect(file).toContain("grain(42 2.1 ");
     expect(file).toContain('data-opacity="0.6"');
     expect(file).toContain('data-blend="screen"');
@@ -4034,7 +4038,7 @@ describe("adjustment layers", () => {
     await open();
     pressRow(pane, 1);
     addAdjustment(pane, deps, "Vignette").run();
-    expect(saved()).toContain('data-name="Vignette" data-vignette="#000000 50 75 50"');
+    expect(saved()).toContain('data-name="Vignette" data-settings="#000000 50 75 50"');
     expect(rows()[1]).toEqual(["Vignette", ""]);
     expect(pane.layers.element.querySelector(".canvas-layer-adjustment-glyph.vignette")).not.toBeNull();
     const slider = (label: string) => {
@@ -4061,11 +4065,11 @@ describe("adjustment layers", () => {
     expect(stage()[1].getAttribute("style")).toContain("adjustment-vignette-000000-50-75-50-normal");
     control<HTMLButtonElement>(pane, "Vignette color: #000000").click();
     document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
-    expect(saved()).toContain('data-vignette="#9751d7 50 75 50"');
+    expect(saved()).toContain('data-settings="#9751d7 50 75 50"');
     pane.keyEdit("undo");
     expect(saved()).toBe(original);
     pane.keyEdit("redo");
-    expect(saved()).toContain('data-vignette="#9751d7 50 75 50"');
+    expect(saved()).toContain('data-settings="#9751d7 50 75 50"');
 
     const before = saved();
     slider("Amount").value = "30";
@@ -4075,20 +4079,20 @@ describe("adjustment layers", () => {
     expect(pane.element.querySelector(`.canvas-filters svg filter#${id}`)).not.toBeNull();
     expect(saved()).toBe(before);
     slider("Amount").dispatchEvent(new Event("change"));
-    expect(saved()).toContain('data-vignette="#9751d7 30 75 50"');
+    expect(saved()).toContain('data-settings="#9751d7 30 75 50"');
     enter(control<HTMLInputElement>(pane, "Size"), "40");
     enter(control<HTMLInputElement>(pane, "Softness"), "0");
-    expect(saved()).toContain('data-vignette="#9751d7 30 40 1"');
+    expect(saved()).toContain('data-settings="#9751d7 30 40 1"');
     slider("Softness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-vignette="#9751d7 30 40 50"');
+    expect(saved()).toContain('data-settings="#9751d7 30 40 50"');
     enter(control<HTMLInputElement>(pane, "Roundness"), "-25");
-    expect(saved()).toContain('data-vignette="#9751d7 30 40 50 -25"');
+    expect(saved()).toContain('data-settings="#9751d7 30 40 50 -25"');
     enter(control<HTMLInputElement>(pane, "Size"), "60");
-    expect(saved()).toContain('data-vignette="#9751d7 30 60 50 -25"');
+    expect(saved()).toContain('data-settings="#9751d7 30 60 50 -25"');
     slider("Roundness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(saved()).toContain('data-vignette="#9751d7 30 60 50"');
+    expect(saved()).toContain('data-settings="#9751d7 30 60 50"');
     slider("Amount").parentElement?.querySelector(".field-mark")?.dispatchEvent(new MouseEvent("dblclick"));
-    expect(saved()).toContain('data-vignette="#9751d7 0 60 50"');
+    expect(saved()).toContain('data-settings="#9751d7 0 60 50"');
     expect(control<HTMLInputElement>(pane, "Amount").value).toBe("0%");
     expect(control<HTMLButtonElement>(pane, "Vignette color: #9751d7").disabled).toBe(false);
   });
@@ -4202,9 +4206,7 @@ describe("LUT layers", () => {
       ["Top", ""],
       ["Under", ""],
     ]);
-    expect(saved()).toContain(
-      '<li data-kind="adjustment" data-name="LUT" data-lut="" style="width: 4px; height: 4px; z-index: 3"></li>',
-    );
+    expect(saved()).toContain('<li data-type="lut" data-name="LUT" style="width: 4px; height: 4px; z-index: 3"></li>');
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 3");
     expect(picker(pane)?.textContent).toBe("None");
     expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
@@ -4240,7 +4242,7 @@ describe("LUT layers", () => {
 
     row(items, "Panchromatic").run?.();
     expect(saved()).toContain(
-      `<li data-kind="adjustment" data-name="Film" data-lut="panchromatic" style="width: 4px; height: 4px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 2"></li>`,
+      `<li data-type="lut" data-name="Film" data-look="panchromatic" style="width: 4px; height: 4px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 2"></li>`,
     );
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(picker(pane)?.textContent).toBe("Panchromatic");
@@ -4256,7 +4258,7 @@ describe("LUT layers", () => {
     await open();
     pressRow(pane, 0);
     row(lutMenu(pane, deps), "warm").run?.();
-    await vi.waitFor(() => expect(saved()).toContain('data-lut="looks/warm.cube"'));
+    await vi.waitFor(() => expect(saved()).toContain('data-src="looks/warm.cube"'));
 
     expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
@@ -5294,6 +5296,110 @@ describe("embedding a linked file", () => {
   });
 });
 
+describe("a linked file that changed", () => {
+  const WAS = "a".repeat(64);
+  const NOW = "b".repeat(64);
+  const LOOK: CanvasAdjustmentLayer = {
+    ...{ kind: "adjustment", name: "Look", filter: "lut", lut: "looks/warm.cube", opacity: 0.5 },
+  };
+  const FACTS = {
+    ...BOTH,
+    "poster.canvas/top.png": { path: "poster.canvas/top.png", version: "e1", owned: true as const },
+  };
+
+  // Every linked file here holds what NOW is the digest of.
+  async function opened(layers: CanvasLayer[], content = writeNewCanvas({ width: 100, height: 80, layers }, PATH)) {
+    const luts = { "looks/warm.cube": { path: "looks/warm.cube", version: "w1" } };
+    const files: Record<string, { version: string }> = { ...FACTS, ...luts };
+    const setUp = setup(content, FACTS, undefined, { luts });
+    setUp.deps.fetchDigests.mockImplementation(async (_path, srcs) =>
+      Object.fromEntries(srcs.map((src) => [src, { version: files[src].version, digest: NOW }])),
+    );
+    await setUp.open();
+    await vi.waitFor(() => expect(setUp.deps.fetchDigests).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done));
+    return { ...setUp, content };
+  }
+  const settings = (pane: Pane) => pane.controls as HTMLElement;
+  const accept = (pane: Pane) =>
+    [...settings(pane).querySelectorAll("button")].find((button) => button.textContent === "Accept change");
+  const digestsIn = (html: string | undefined) =>
+    parseCanvasFile(html ?? "")?.layers.map((layer) => ("srcDigest" in layer ? layer.srcDigest : undefined));
+
+  it.each<[string, CanvasLayer, string]>([
+    ["an image", { ...OVER, srcDigest: WAS } as CanvasLayer, "top.png"],
+    ["a LUT layer", { ...LOOK, srcDigest: WAS } as CanvasLayer, "warm.cube"],
+  ])("marks %s Changed till the change is accepted, in one Undo step", async (_, layer, name) => {
+    const { pane, rows, deps, content } = await opened([layer]);
+    expect(rows()[0]).toEqual([layer.name, "Changed"]);
+    pressRow(pane, 0);
+    expect(settings(pane).querySelector(".inline-warning")?.textContent).toBe(
+      `“${name}” has changed. The canvas draws the new version.`,
+    );
+    accept(pane)?.click();
+    await vi.waitFor(() => expect(rows()[0]).not.toContain("Changed"));
+    const saved = () => deps.scheduleSave.mock.calls.at(-1)?.[1];
+    await vi.waitFor(() => expect(saved()).toBe(content.replace(WAS, NOW)));
+    expect(accept(pane)).toBeUndefined();
+
+    pressRow(pane, 0);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+    expect(rows()[0]).toEqual([layer.name, "Changed"]);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it("says nothing of a file that is as it was, or was never noted", async () => {
+    const { pane, rows, saved } = await opened([{ ...OVER, srcDigest: NOW } as CanvasLayer, UNDER]);
+    expect(rows().flat()).not.toContain("Changed");
+    pressRow(pane, 0);
+    expect(accept(pane)).toBeUndefined();
+    expect(saved()).toBeUndefined();
+  });
+
+  it("notes a file at the next edit of its layer, and never takes a change by itself", async () => {
+    const { pane, deps } = await opened([OVER, { ...UNDER, srcDigest: WAS } as CanvasLayer]);
+    const saved = () => digestsIn(deps.scheduleSave.mock.calls.at(-1)?.[1]);
+    const edit = (row: number) => {
+      pressRow(pane, row);
+      enter(numberField(pane, "X") as HTMLInputElement, "7");
+    };
+    edit(1);
+    expect(saved()).toEqual([undefined, WAS]);
+    edit(0);
+    expect(saved()).toEqual([NOW, WAS]);
+  });
+
+  it("notes an image as it is linked", async () => {
+    const { pane, deps } = await opened([OVER]);
+    naturalSizes.set(stillFileUrl(BOTH["art/under.png"].path, BOTH["art/under.png"].version), [40, 40]);
+    pane.addImage();
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/under.png");
+    await vi.waitFor(() => expect(deps.scheduleSave).toHaveBeenCalled());
+    expect(digestsIn(deps.scheduleSave.mock.calls[0][1])?.sort()).toEqual([NOW, undefined]);
+  });
+
+  it("drops the digest from a layer whose file is embedded", async () => {
+    const setUp = await opened([{ ...OVER, srcDigest: WAS } as CanvasLayer]);
+    const { deps } = setUp;
+    deps.embedFile.mockResolvedValue({ name: "top.png", src: "poster.canvas/top.png", token: "t" });
+    rowNamed(setUp, "Over").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items: readonly MenuItem[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
+    const embed = items.find((item) => item.label === "Embed");
+    embed?.run?.({} as never, undefined);
+    await vi.waitFor(() => expect(deps.writeImport).toHaveBeenCalled());
+    expect(deps.writeImport.mock.calls[0][1]).not.toContain("data-src-digest");
+  });
+
+  it("shows on a locked layer, which can't accept it", async () => {
+    const { pane, rows } = await opened([{ ...OVER, srcDigest: WAS, locked: true } as CanvasLayer]);
+    expect(rows()[0]).toContain("Changed");
+    pressRow(pane, 0);
+    expect(accept(pane)?.disabled).toBe(true);
+  });
+});
+
 describe("exporting one layer", () => {
   const ART: CanvasGroup = {
     kind: "group",
@@ -5381,7 +5487,7 @@ describe("exporting one layer", () => {
 
   it("names a layer Pragma can't draw for a group, which may hold it, and never for one layer", async () => {
     const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP, ART] }, PATH);
-    const setUp = setup(content.replace("</ol>", '<li data-name="Glow" data-kind="glow"></li></ol>'), BOTH);
+    const setUp = setup(content.replace("</ol>", '<li data-name="Glow" data-type="glow"></li></ol>'), BOTH);
     await setUp.open();
     expect(setUp.pane.canEdit()).toBe(true);
     await exportFrom(setUp, "Top");
@@ -6302,7 +6408,7 @@ describe("a drag on the stage", () => {
     await open();
     pressRow(pane, 1);
     const outline = pane.element.querySelector(".canvas-selection") as HTMLElement;
-    const items = () => [...stage()[1].querySelectorAll<HTMLElement>("li:not([data-kind=group])")];
+    const items = () => [...stage()[1].querySelectorAll<HTMLElement>("li:not([data-type=group])")];
     const moved = [
       ["37px", "16px"],
       ["32px", "6px"],
@@ -7771,7 +7877,7 @@ describe("a canvas's properties", () => {
   });
 
   it("shows a read-only canvas's properties with nothing to edit", async () => {
-    const newer = withProperties.replace('data-format-version="1.0"', 'data-format-version="9.0"');
+    const newer = withProperties.replace('data-format-version="0.5"', 'data-format-version="9.0"');
     const { open, pane } = setup(newer, BOTH);
     await open();
     expect(pane.canEdit()).toBe(false);
@@ -8353,7 +8459,7 @@ describe("the Shape tool", () => {
 
   it("adds nothing to a canvas that can't change, its button off", async () => {
     const newer = newCanvasHtml({ ...SIZE, layers: [UNDER] }, PATH).replace(
-      'data-format-version="1.0"',
+      'data-format-version="0.5"',
       'data-format-version="2.0"',
     );
     const { open, pane, deps, stage } = setup(newer, BOTH);
@@ -8595,7 +8701,7 @@ describe("the Gradient tool", () => {
     row(menu(deps, picker(pane, "Type")), "Radial").run();
     expect(saved()).toContain('data-gradient="radial 0 50 100 50,');
 
-    press(pane, 200, 100, stageOf(pane)?.querySelector('li[data-kind="shape"]') ?? null);
+    press(pane, 200, 100, stageOf(pane)?.querySelector('li[data-type="shape"]') ?? null);
     moveTo(210, 100);
     letGo(pane, 210, 100);
     expect(pane.layers.element.querySelector('.canvas-layer-row[aria-selected="true"]')?.textContent).toContain("Card");
@@ -8616,7 +8722,7 @@ describe("the Gradient tool", () => {
 
     // Stretched over a layer dragged past the edge, before the canvas grows.
     pane.pickTool("move");
-    press(pane, 50, 50, stageOf(pane)?.querySelector('li[data-kind="shape"]') ?? null);
+    press(pane, 50, 50, stageOf(pane)?.querySelector('li[data-type="shape"]') ?? null);
     moveTo(50, 90);
     expect(stage()[0].querySelector("svg")?.getAttribute("height")).toBe("140");
     letGo(pane, 50, 50);
@@ -8624,7 +8730,7 @@ describe("the Gradient tool", () => {
 
   it("adds nothing to a canvas that can't change, its button off", async () => {
     const newer = newCanvasHtml({ ...SIZE, layers: [CARD] }, PATH).replace(
-      'data-format-version="1.0"',
+      'data-format-version="0.5"',
       'data-format-version="2.0"',
     );
     const { open, pane, deps } = setup(newer, BOTH);

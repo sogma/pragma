@@ -110,7 +110,6 @@ import {
   weightName,
 } from "../../../src/protocol/textWeight.ts";
 import {
-  documentLockFor,
   fontMediaTypeForPath,
   imageMediaTypeForPath,
   isLutFile,
@@ -136,6 +135,7 @@ import {
   cachedCanvasTileUrl,
   canvasPictureUrl,
   type FileResponse,
+  fetchCanvasDigests,
   fetchCanvasFonts,
   fetchCanvasImages,
   fetchCanvasLayerPicture,
@@ -458,6 +458,7 @@ type LayerChange = Partial<
     CanvasImageLayer,
     | "name"
     | "src"
+    | "srcDigest"
     | "x"
     | "y"
     | "width"
@@ -755,6 +756,7 @@ export interface CanvasPaneDeps {
   reportProblems(path: string, problems: readonly string[]): void;
   /** Where each of `srcs` lands, those in `extruded` with a digest too. */
   fetchImages(path: string, srcs: readonly string[], extruded?: readonly string[]): Promise<CanvasImagesResponse>;
+  fetchDigests: typeof fetchCanvasDigests;
   importImage: typeof postCanvasImport;
   embedFile: typeof postCanvasEmbed;
   mergeLayers: typeof postCanvasMerge;
@@ -1086,6 +1088,7 @@ export function canvasPane(
         readBacklinks: getBacklinks,
         loadFile: fetchFile,
         fetchImages: fetchCanvasImages,
+        fetchDigests: fetchCanvasDigests,
         importImage: postCanvasImport,
         embedFile: postCanvasEmbed,
         mergeLayers: postCanvasMerge,
@@ -2697,7 +2700,7 @@ export function createCanvasPane(
         item.dataset.name = layer.name;
         side.items.set(pathKey(at), item);
         if (layer.kind === "group") {
-          item.dataset.kind = "group";
+          item.dataset.type = "group";
           const style = drawn.groupStyle(layer, stacks.get(layer), { width, height });
           if (style) item.setAttribute("style", style);
           const inner = el("ol");
@@ -2708,7 +2711,8 @@ export function createCanvasPane(
         if (layer.kind === "adjustment") {
           // It covers the canvas but takes no press: the layers under it do.
           item.classList.remove("nopan");
-          item.dataset.kind = "adjustment";
+          item.classList.add("canvas-covering");
+          item.dataset.type = layer.filter;
           item.setAttribute("style", drawn.adjustmentStyle(layer, stacks.get(layer) ?? 1, width, height));
           // A LUT file's look is a canvas drawn as a layer, which blends as
           // one does; the file has no backdrop filter to blend.
@@ -2717,13 +2721,14 @@ export function createCanvasPane(
           return item;
         }
         if (isFillLayer(layer)) {
-          item.dataset.kind = layer.kind;
+          item.dataset.type = layer.kind;
           // A fill covers the canvas but takes no press, as an adjustment.
           item.classList.remove("nopan");
+          item.classList.add("canvas-covering");
           placeLayer(item, layer, at, stacks.get(layer) ?? 1, side);
           return item;
         }
-        if (layer.kind === "object" || layer.kind === "text" || layer.kind === "shape") item.dataset.kind = layer.kind;
+        if (layer.kind === "object" || layer.kind === "text" || layer.kind === "shape") item.dataset.type = layer.kind;
         const live = liveIn(item, layer, side, needed);
         const shows = asDrawn(item, layer);
         if (!drawsPicture(shows)) {
@@ -3361,7 +3366,7 @@ export function createCanvasPane(
   function measureText(layer: CanvasTextLayer): Size | undefined {
     if (!format) return undefined;
     const item = el("li");
-    item.dataset.kind = "text";
+    item.dataset.type = "text";
     item.setAttribute("style", format.textStyle(layer, 0, stageFamily(layer)));
     item.textContent = layer.text;
     box.append(item);
@@ -5108,7 +5113,7 @@ export function createCanvasPane(
   // Imports write the exact HTML we prepared, including its new layer id.
   // Keep the stage and undo history unchanged until that write succeeds.
   function prepareChange(
-    next: readonly CanvasLayer[],
+    asked: readonly CanvasLayer[],
     size: Size,
     {
       ppi,
@@ -5130,6 +5135,7 @@ export function createCanvasPane(
   ) {
     if (!format || !parsed || !path || !canEdit()) return;
     const opened = path;
+    const next = withDigests(asked);
     const before = { text: parsed.html, view: shownNow() };
     const fit = (infinite ?? isInfinite()) ? refit(next, false, imported) : undefined;
     if (imported && staged !== layers) drawStage();
@@ -5765,6 +5771,8 @@ export function createCanvasPane(
       return undefined;
     }
     images = { ...images, [src]: found };
+    await learnDigests([src]);
+    if (opened !== path) return undefined;
     return { src, image: found };
   }
 
@@ -6722,6 +6730,7 @@ export function createCanvasPane(
     }
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
     if (layer.mask && !images[layer.mask.src] && !paintedAt(layer.mask.src)) return "Missing mask";
+    if (changedDigest(layer) !== undefined) return "Changed";
     if (layer.kind === "group" && format?.isIsolated(layer)) return "Isolated";
     return layer.kind === "adjustment" ? lookDetail(layer) : "";
   }
@@ -7281,7 +7290,8 @@ export function createCanvasPane(
         } else if (isImage(layer) || layer.kind === "object") {
           const src = layer.kind === "object" ? layer.model : layer.src;
           row.classList.toggle("missing", !drawnFileOf(layer) || !hasSource(layer));
-          row.dataset.tooltip = hasSource(layer) ? src : `${src}, missing`;
+          const wrong = !hasSource(layer) ? ", missing" : changedDigest(layer) === undefined ? "" : ", changed";
+          row.dataset.tooltip = `${src}${wrong}`;
         } else if (drawsSnapshot(layer)) row.classList.toggle("missing", !drawnFileOf(layer));
         // A detail is drawn only with text: an empty one would take a gap of
         // its own between the icons on either side.
@@ -7327,6 +7337,7 @@ export function createCanvasPane(
     addButton.disabled = !canEdit();
     // A change under review has an original of its own.
     compareButton.disabled = standIn !== undefined || !layers.length;
+    checkSources();
     if (!held) return;
     const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
     (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
@@ -7718,6 +7729,120 @@ export function createCanvasPane(
     if (layer.kind === "adjustment") return layer.filter === "lut" ? lutFileOf(layer)?.path : undefined;
     if (layer.kind === "object") return models[layer.model]?.path;
     return imageOf(layer)?.path;
+  }
+
+  // ---- Linked files that changed ----
+
+  // The digest of each linked file as read here, by its place and version, so a
+  // replaced file is read anew. One that couldn't be read is asked for again
+  // when the canvas next opens.
+  const digests = new Map<string, string>();
+  const digestsAsked = new Map<string, Promise<void>>();
+  type SourceFile = Pick<CanvasLayerLut, "path" | "version">;
+  const digestKey = ({ path, version }: SourceFile) => `${path}\0${version}`;
+
+  // The file a layer's digest speaks of, while the layer links one that is there.
+  function sourceFileOf(layer: CanvasLayer): SourceFile | undefined {
+    if (linkedSrc(layer) === undefined) return undefined;
+    if (isImage(layer)) return imageOf(layer);
+    return layer.kind === "adjustment" && layer.filter === "lut" ? lutFileOf(layer) : undefined;
+  }
+
+  // What the file's digest is now, where that isn't what the layer accepted.
+  function changedDigest(layer: CanvasLayer): string | undefined {
+    if (!("srcDigest" in layer) || layer.srcDigest === undefined) return undefined;
+    const file = sourceFileOf(layer);
+    const now = file && digests.get(digestKey(file));
+    return now === layer.srcDigest ? undefined : now;
+  }
+
+  async function learnDigests(srcs: readonly string[]): Promise<void> {
+    const opened = path;
+    if (!opened) return;
+    const files = new Map(
+      srcs.flatMap((src) => {
+        const file = images[src] ?? luts[src];
+        return file && !file.owned && !digests.has(digestKey(file)) ? [[src, digestKey(file)] as const] : [];
+      }),
+    );
+    const unasked = [...files].filter(([, key]) => !digestsAsked.has(key));
+    if (unasked.length) {
+      const read = deps
+        .fetchDigests(
+          opened,
+          unasked.map(([src]) => src),
+        )
+        .then(
+          (found) => {
+            for (const [src, { version, digest }] of Object.entries(found)) {
+              const file = images[src] ?? luts[src];
+              if (opened === path && file) digests.set(digestKey({ path: file.path, version }), digest);
+            }
+          },
+          () => undefined,
+        );
+      for (const [, key] of unasked) digestsAsked.set(key, read);
+    }
+    await Promise.all([...files.values()].map((key) => digestsAsked.get(key)));
+  }
+
+  // Reads what the linked files' digests are, and says which of them changed.
+  function checkSources(): void {
+    const load = loads;
+    const srcs = layerNodes(layers).flatMap(({ layer }) => {
+      const file = sourceFileOf(layer);
+      return file && !digests.has(digestKey(file)) && !digestsAsked.has(digestKey(file))
+        ? [linkedSrc(layer) ?? ""]
+        : [];
+    });
+    if (!srcs.length) return;
+    void learnDigests([...new Set(srcs)]).then(() => {
+      if (load !== loads || !layerNodes(layers).some(({ layer }) => changedDigest(layer) !== undefined)) return;
+      drawList();
+      drawSettings();
+    });
+  }
+
+  // Each layer `list` changes with the digest of the file it links: the one it
+  // has while it keeps its file, the file's own when it takes another or has
+  // none. A file that changed keeps the digest that says so.
+  function withDigests(list: readonly CanvasLayer[]): readonly CanvasLayer[] {
+    const held = new Map(layerNodes(layers).map(({ layer }) => [layer.id ?? layer.key, layer]));
+    const srcOf = (layer: CanvasLayer | undefined) =>
+      layer &&
+      (isImage(layer) ? layer.src : layer.kind === "adjustment" && layer.filter === "lut" ? layer.lut : undefined);
+    const follow = (layer: CanvasLayer): CanvasLayer => {
+      const was = held.get(layer.id ?? layer.key);
+      if (was === layer) return layer;
+      if (layer.kind === "group") return { ...layer, layers: layer.layers.map(follow) };
+      if (srcOf(layer) === undefined) return layer;
+      const { srcDigest } = layer as CanvasImageLayer | CanvasLutLayer;
+      const stale =
+        was !== undefined && srcOf(was) !== srcOf(layer) && "srcDigest" in was && was.srcDigest === srcDigest;
+      const file = sourceFileOf(layer);
+      const own = linkedSrc(layer) === undefined || stale ? undefined : srcDigest;
+      const digest = own ?? (file && digests.get(digestKey(file)));
+      return digest === srcDigest ? layer : ({ ...layer, srcDigest: digest } as CanvasLayer);
+    };
+    return list.map(follow);
+  }
+
+  // Says that a layer's file changed, and takes it as it is now. The canvas
+  // draws the new one either way.
+  function changedSource(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    const now = changedDigest(layer);
+    const file = now === undefined ? undefined : sourceFileOf(layer);
+    if (!file) return [];
+    const warning = el(
+      "div",
+      "inline-warning",
+      `“${basenameOf(file.path)}” has changed. The canvas draws the new version.`,
+    );
+    const button = el("button", "btn", "Accept change");
+    button.type = "button";
+    button.disabled = !canEditLayer(at);
+    button.addEventListener("click", () => changeLater(at, layer, { srcDigest: now }));
+    return [warning, button];
   }
 
   // A rename asked from the stage types in the layer's row.
@@ -8644,7 +8769,8 @@ export function createCanvasPane(
       return undefined;
     }
     luts = { ...luts, [src]: found };
-    return src;
+    await learnDigests([src]);
+    return opened === path ? src : undefined;
   }
 
   async function copyLut(address: string): Promise<string | undefined> {
@@ -9648,7 +9774,7 @@ export function createCanvasPane(
     const kept = image === undefined && shownExtrusion(layer) !== undefined && drawnFileOf(layer) !== undefined;
     const shows = JSON.stringify([
       ...[path, at, { ...layer, key: undefined, extrusion: undefined }, canvasSize(), isInfinite(), layerLock],
-      ...[image?.path, image?.version, image?.owned, ownSize(layer), kept],
+      ...[image?.path, image?.version, image?.owned, ownSize(layer), kept, changedDigest(layer)],
       ...[canEditLayer(at), canReshape(at, layer), canPlace(at, layer)],
     ]);
     if (shows === imagePanel?.shows && settingsBody.firstChild === imagePanel.nodes[0]) {
@@ -9679,6 +9805,7 @@ export function createCanvasPane(
     imagePanel = {
       shows,
       nodes: [
+        ...changedSource(at, layer),
         place.element,
         field("Rotation", rotation.element),
         ...(image.owned ? [] : [linkedFileField(image.path)]),
@@ -9735,7 +9862,8 @@ export function createCanvasPane(
 
   function drawLook(at: LayerPath, look: AdjustmentLook): void {
     if (look.filter === "lut") {
-      settingsBody.replaceChildren(...lutSettings({ at }, look));
+      const layer = layerAtPath(layers, at);
+      settingsBody.replaceChildren(...(layer ? changedSource(at, layer) : []), ...lutSettings({ at }, look));
       return;
     }
     if (settingsBody.firstChild !== adjustmentPanel?.element) {
@@ -10454,7 +10582,7 @@ export function createCanvasPane(
     parsed = shownCanvas(read);
     if (!path) return;
     // The queued copy can supersede the one whose lock came with the fetch.
-    noteDocumentLock(path, documentLockFor(read));
+    noteDocumentLock(path, format?.canvasLockFor(read));
     const problems = read?.problems.map((why) => (why === read.readOnly ? `This canvas is read-only. ${why}` : why));
     deps.reportProblems(path, problems ?? ["This file isn't a canvas Pragma can read."]);
   }
@@ -10464,6 +10592,7 @@ export function createCanvasPane(
     loading.dropTile();
     swap(undefined);
     const opened = file.path !== path;
+    digestsAsked.clear();
     format = loaded;
     sheet.textContent = loaded.CANVAS_STYLESHEET;
     if (opened) {

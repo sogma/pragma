@@ -16,14 +16,14 @@ import {
 } from "../../src/protocol/flowLibrary.ts";
 
 it("renders wired text in the layer's font and passes the saved canvas properties to Get Field", async () => {
-  const canvas = parseCanvasFile(`<html data-format="canvas"><body>
+  const canvas = parseCanvasFile(`<html data-format="canvas" data-format-version="0.5"><body>
     <dl data-role="metadata">
       <dt>description</dt><dd>Morning light</dd>
       <dt>tags</dt><dd>poster</dd>
       <dt>colors</dt><dd>red</dd><dd>blue</dd>
     </dl>
     <ol data-role="layers" data-width="320" data-height="180">
-      <li data-id="title" data-kind="text" data-name="Title" data-font="display.woff2">Draft</li>
+      <li data-id="title" data-type="text" data-name="Title" data-font="display.woff2">Draft</li>
     </ol></body></html>`);
   assert.isDefined(canvas);
   const config = { canvasPath: "card.canvas.html", layers: [{ id: "title", name: "Title", kind: "text" }] };

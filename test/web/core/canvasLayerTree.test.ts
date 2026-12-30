@@ -50,7 +50,7 @@ describe("a canvas's layer tree", () => {
       opacity: 1,
       key: 1,
       references: [],
-      markup: '<li data-kind="unknown"></li>',
+      markup: '<li data-type="unknown"></li>',
       problem: "Unknown layer",
     };
     const layers = [group("Things", [unsupported]), image("Sky")];

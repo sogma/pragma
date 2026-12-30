@@ -79,7 +79,7 @@ describe("a browser Flow's dependency checks", () => {
     writeFileSync(path.join(space, "sky.svg"), svg);
     writeFileSync(
       path.join(space, canvas.canvasPath),
-      `<html data-format="canvas"><head><title>${content}</title></head><body>
+      `<html data-format="canvas" data-format-version="0.5"><head><title>${content}</title></head><body>
         <ol data-role="layers" data-width="4" data-height="4">
           <li data-id="face" data-name="Portrait" data-src="art/face.svg"></li>
           <li data-id="sky" data-name="Sky" data-src="sky.svg"></li>
@@ -127,7 +127,7 @@ describe("a browser Flow's dependency checks", () => {
     for (const file of ["art/face.png", "sky.png", "frame/border.png"]) writeFileSync(path.join(space, file), png);
     writeFileSync(
       path.join(space, canvas.canvasPath),
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">
         <li data-id="face" data-name="Portrait" data-src="art/face.png"></li>
         <li data-id="sky" data-name="Sky" data-src="sky.png"></li>
         <li data-id="border" data-name="Border" data-src="frame/border.png"></li>
@@ -174,8 +174,8 @@ describe("a browser Flow's dependency checks", () => {
     }
     writeFileSync(
       path.join(space, canvas.canvasPath),
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
-        <li data-kind="text" data-name="Tag line" data-id="title" data-size="4" data-font="fonts/face.ttf"
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">
+        <li data-type="text" data-name="Tag line" data-id="title" data-size="4" data-font="fonts/face.ttf"
             data-extrusion="12 2 flat 40" data-snapshot="art/title.png" data-snapshot-box="0 0 4 4"
             data-mask="masks/hide.png" data-mask-box="0 0 4 4">Old</li>
       </ol></body></html>`,

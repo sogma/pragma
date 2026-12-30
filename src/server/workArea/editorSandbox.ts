@@ -61,6 +61,7 @@ const reads = new Set([
   "canvas/picture",
   "chat/picture",
   "canvas/images",
+  "canvas/digests",
 ]);
 
 function digest(parts: unknown[]) {

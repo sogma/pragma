@@ -168,6 +168,7 @@ async function setup(
   const deps = {
     loadFile: vi.fn(async () => file),
     embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
+    fetchDigests: vi.fn<CanvasPaneDeps["fetchDigests"]>(async () => ({})),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
     mergeLayers: vi.fn<CanvasPaneDeps["mergeLayers"]>(),
     writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),

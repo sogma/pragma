@@ -354,10 +354,10 @@ describe("checkProposal", () => {
   // Nothing here has a control on its card, so a model can't set it either.
   describe("what a node records for itself", () => {
     const canvas = (...names: string[]) =>
-      `<html data-format="canvas" data-format-version="1.0"><body><ol data-role="layers" data-width="4" data-height="4">${names
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">${names
         .map(
           (name) =>
-            `<li data-id="l_${name}" data-name="${name}" data-kind="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
+            `<li data-id="l_${name}" data-name="${name}" data-type="text" data-x="0" data-y="0" data-size="12" data-color="#000000">${name}</li>`,
         )
         .join("")}</ol></body></html>`;
     const last = node("t", "text", { text: "160" });

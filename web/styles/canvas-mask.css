@@ -23,8 +23,8 @@
 }
 
 /* A text layer's glyphs are placed over its box, which nothing fills. */
-[data-role="layers"] li[data-kind="text"] > [data-role="mask"],
-[data-role="layers"] li[data-kind="text"] > [data-role="mask"] > div {
+[data-role="layers"] li[data-type="text"] > [data-role="mask"],
+[data-role="layers"] li[data-type="text"] > [data-role="mask"] > div {
   height: 100%;
 }
 

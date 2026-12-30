@@ -38,6 +38,13 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 > [!NOTE]
 > Pragma is in beta. APIs, the protocol, and CLI commands can change between releases.
 
+<!-- TODO(0.7.3): remove this section with src/server/canvasConversion.ts. -->
+### Upgrading to 0.7.1 or 0.7.2
+
+Canvases have a new file format. Pragma updates every canvas in a space when it opens the space and lists them in the Console. When History is on, it keeps the earlier versions for up to 7 days. **Open each of your spaces once in 0.7.1 or 0.7.2.** Later releases open canvases in the old format as read-only. Canvases in read-only libraries and in the Trash aren't updated.
+
+To have Pragma leave the files of other spaces alone, turn off **Convert older files automatically** in Settings → Advanced before opening them.
+
 ### Upgrading from 0.6 to 0.7.0
 
 **Before updating**, let pending chat images finish and save any images or conversation text you want to keep. Pragma 0.7.0 leaves earlier conversations and their files in `spaceStorage/<id>/chatSessions` under the [configuration directory](#configuration). They disappear from the Threads list. Pragma skips unfinished chat image jobs and leaves their records on disk. The provider may still charge for them.

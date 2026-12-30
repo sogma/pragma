@@ -73,6 +73,7 @@ async function setup(content = page([image("grade"), image("sky")])) {
   const deps = {
     loadFile: vi.fn(async () => file),
     embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
+    fetchDigests: vi.fn<CanvasPaneDeps["fetchDigests"]>(async () => ({})),
     importImage: vi.fn(),
     mergeLayers: vi.fn(),
     writeImport: vi.fn(),

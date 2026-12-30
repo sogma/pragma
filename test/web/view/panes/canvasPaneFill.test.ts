@@ -96,6 +96,7 @@ async function setup(content = TWO, { models = FILL_MODELS as ImageModelsRespons
   const deps = {
     loadFile: vi.fn(async (path: string) => file(path, files.get(path) ?? "")),
     embedFile: vi.fn<CanvasPaneDeps["embedFile"]>(),
+    fetchDigests: vi.fn<CanvasPaneDeps["fetchDigests"]>(async () => ({})),
     importImage: vi.fn<CanvasPaneDeps["importImage"]>(async () => {
       const name = `${++imports}.png`;
       return { name, src: `poster.canvas/${name}`, size: { width: 512, height: 512 }, token: name };

@@ -22,6 +22,8 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
+  CanvasConversionResponse,
+  CanvasDigestsResponse,
   CanvasEmbedRequestBody,
   CanvasEmbedResponse,
   CanvasFillRequestBody,
@@ -170,6 +172,7 @@ import type {
   NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
+  OlderFilesSettings,
   PassageResults,
   PixelFormatResponse,
   PragmaLutsResponse,
@@ -1317,6 +1320,20 @@ export async function postFileTypeSettings(showAllFileTypes: boolean): Promise<v
   });
 }
 
+export async function fetchOlderFilesSettings(): Promise<OlderFilesSettings> {
+  return request<OlderFilesSettings>("/api/older-files-settings", {
+    fallback: "Failed to load the older files setting",
+  });
+}
+
+export async function postOlderFilesSettings(convertOlderFiles: boolean): Promise<void> {
+  await requestVoid("/api/older-files-settings", {
+    method: "POST",
+    body: { convertOlderFiles } satisfies OlderFilesSettings,
+    fallback: "Couldn't save the older files setting",
+  });
+}
+
 export async function postSetOrder(dir: string, order: string[]): Promise<void> {
   await requestVoid("/api/space/order", {
     method: "POST",
@@ -1635,6 +1652,14 @@ export function cachedCanvasTileUrl(path: string, revision: string): string {
   return `${canvasPictureUrl(path)}&copy=tile&held=current&revision=${encodeURIComponent(revision)}`;
 }
 
+// TODO(0.7.3): remove with src/server/canvasConversion.ts.
+export async function takeCanvasConversion(): Promise<CanvasConversionResponse> {
+  return request<CanvasConversionResponse>("/api/canvas/conversion", {
+    method: "POST",
+    fallback: "Failed to read what was converted",
+  });
+}
+
 // The space's canvases edited last, newest first.
 export async function fetchRecentCanvases(): Promise<RecentCanvasesResponse> {
   return request<RecentCanvasesResponse>("/api/canvas/recent", { fallback: "Failed to list the canvases" });
@@ -1662,6 +1687,18 @@ export async function fetchCanvasImages(
   return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
     fallback: "Failed to find the canvas's images",
   });
+}
+
+export async function fetchCanvasDigests(
+  path: string,
+  srcs: readonly string[],
+): Promise<CanvasDigestsResponse["digests"]> {
+  const query = srcs.map((src) => `&src=${encodeURIComponent(src)}`).join("");
+  const { digests } = await request<CanvasDigestsResponse>(
+    `/api/canvas/digests?path=${encodeURIComponent(path)}${query}`,
+    { fallback: "Failed to read the canvas's files" },
+  );
+  return digests;
 }
 
 // The bytes stay staged until the corresponding save supplies the layer.

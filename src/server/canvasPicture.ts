@@ -10,6 +10,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import type {
+  CanvasDigestsResponse,
   CanvasImagesResponse,
   CanvasLayerFont,
   CanvasLayerImage,
@@ -515,11 +516,31 @@ function keptByVersion<T>(read: (filePath: string) => Promise<T>) {
   };
 }
 
-const contentDigest = keptByVersion(async (filePath) => {
+const fileDigest = keptByVersion(async (filePath) => {
   const hash = createHash("sha256");
   await pipeline(contentFiles.stream(filePath), hash);
-  return hash.digest("hex").slice(0, 32);
+  return hash.digest("hex");
 });
+
+// Half of it, which is what a snapshot's mark is made from.
+const contentDigest = async (filePath: string, version: string): Promise<string> =>
+  (await fileDigest(filePath, version)).slice(0, 32);
+
+/** The digest a layer drawn from each of `srcs` accepts it by, for the images
+ * and LUT files that are there. One at a time: each is read whole. */
+export async function sourceDigests(
+  spaceRoot: string,
+  canvasPath: string,
+  srcs: readonly string[],
+): Promise<CanvasDigestsResponse["digests"]> {
+  const digests: CanvasDigestsResponse["digests"] = {};
+  for (const src of new Set(srcs)) {
+    const file = findImage(spaceRoot, src, canvasPath) ?? findLut(spaceRoot, src, canvasPath);
+    const digest = file && (await fileDigest(file.filePath, file.version).catch(() => undefined));
+    if (file && digest) digests[src] = { version: file.version, digest };
+  }
+  return digests;
+}
 
 const fontWeights = keptByVersion(async (filePath) =>
   imageProcessor().fontWeights?.(await contentFiles.readBytes(filePath)),

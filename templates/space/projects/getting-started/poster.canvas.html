@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html data-format="canvas" data-format-version="1.0">
+<html data-format="canvas" data-format-version="0.5">
 <head>
   <meta charset="utf-8">
   <title>Poster</title>
@@ -8,7 +8,7 @@ ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; paddin
 ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }
 ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }
 ol[data-role="layers"] li > img { display: block; max-width: none; }
-ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }
+ol[data-role="layers"] li[data-type="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }
 </style>
 </head>
 <body>
@@ -25,9 +25,9 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
       height: 320px;
       filter: opacity(1)">
     <li data-id="l_26092ab3"
-      data-kind="adjustment"
+      data-type="lut"
       data-name="Black and white"
-      data-lut="panchromatic"
+      data-look="panchromatic"
       data-visibility="hidden"
       style="
         width: 480px;
@@ -36,7 +36,7 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
         visibility: hidden;
         z-index: 8"></li>
     <li data-id="l_5c0e8a13"
-      data-kind="text"
+      data-type="text"
       data-name="Morning light"
       data-x="40"
       data-y="236"
@@ -70,9 +70,9 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
         top: 36px;
         z-index: 6"><img src="images/birds.svg" alt="" width="180" height="90"></li>
     <li data-id="l_10aa3fcb"
-      data-kind="adjustment"
+      data-type="levels"
       data-name="Levels"
-      data-levels="rgb(12 1.35 243 0 255)"
+      data-settings="rgb(12 1.35 243 0 255)"
       data-visibility="hidden"
       style="
         width: 480px;
@@ -81,9 +81,9 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
         visibility: hidden;
         z-index: 5"></li>
     <li data-id="l_90bc42cb"
-      data-kind="adjustment"
+      data-type="curves"
       data-name="Curves"
-      data-curves="rgb(0 0, 64 48, 192 208, 255 255)"
+      data-settings="rgb(0 0, 64 48, 192 208, 255 255)"
       data-visibility="hidden"
       style="
         width: 480px;
@@ -92,16 +92,16 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
         visibility: hidden;
         z-index: 4"></li>
     <li data-id="l_cd5cb713"
-      data-kind="adjustment"
+      data-type="hue-saturation"
       data-name="Saturation"
-      data-hue-saturation="0 30 0"
+      data-settings="0 30 0"
       style="
         width: 480px;
         height: 320px;
         backdrop-filter: url('#adjustment-hue-saturation-0-30-0-normal');
         z-index: 3"></li>
     <li data-id="l_77ac7ec5"
-      data-kind="group"
+      data-type="group"
       data-name="Light"
       data-label-color="#ecb72b"
       data-isolation="pass-through">

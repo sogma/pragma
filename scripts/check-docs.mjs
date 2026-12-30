@@ -29,8 +29,8 @@ const REFERENCE_SECTION = "Reference implementation";
 // Bytes. A doc over its limit fails; a doc not listed gets DEFAULT_LIMIT.
 // Raise a limit deliberately, in the same change that needs it.
 const SIZE_LIMITS = {
-  "architecture.md": 33_580,
-  "protocol.md": 168_544,
+  "architecture.md": 33_700,
+  "protocol.md": 169_432,
   "flow-nodes.md": 59_433,
   "publishing.md": 20_487,
   "deployment.md": 10_980,

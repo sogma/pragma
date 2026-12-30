@@ -6,7 +6,7 @@ import {
   parseCanvasFile,
 } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_LIGHT } from "../../src/protocol/canvasObject.ts";
-import { checkCanvas } from "../../src/server/canvasChange.ts";
+import { CANVAS_GUIDE, checkCanvas } from "../../src/server/canvasChange.ts";
 import { EXTRUSION } from "../support/extrusion.ts";
 
 const PATH = "posters/dawn.canvas.html";
@@ -34,7 +34,7 @@ const BEFORE = newCanvasHtml(
 const there = () => undefined;
 const listItem = (html: string) => `<ol data-role="layers" data-width="480" data-height="320">${html}</ol>`;
 const page = (body: string, name = "Dawn") =>
-  `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="1.0">\n<head><title>${name}</title></head>\n<body>${body}</body>\n</html>\n`;
+  `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="0.5">\n<head><title>${name}</title></head>\n<body>${body}</body>\n</html>\n`;
 
 describe("a canvas the assistant writes", () => {
   it("fills in what a layer's own attributes come to, and leaves every other byte", async () => {
@@ -49,7 +49,7 @@ describe("a canvas the assistant writes", () => {
   it("writes a layer given by its attributes alone, with an id of its own", async () => {
     const asked = BEFORE.replace(
       "<li data-id",
-      '<li data-id="mine" data-kind="text" data-name="Date" data-x="130" data-size="24" data-color="#ffffff">21 June</li><li data-id',
+      '<li data-id="mine" data-type="text" data-name="Date" data-x="130" data-size="24" data-color="#ffffff">21 June</li><li data-id',
     );
     const { content, problems } = await checkCanvas(asked, PATH, BEFORE, there);
     expect(problems).toEqual([]);
@@ -61,7 +61,7 @@ describe("a canvas the assistant writes", () => {
   });
 
   it("writes a new canvas whole", async () => {
-    const asked = page(listItem('<li data-kind="shape" data-shape="ellipse" data-width="10" data-height="10"></li>'));
+    const asked = page(listItem('<li data-type="shape" data-shape="ellipse" data-width="10" data-height="10"></li>'));
     const { content, problems } = await checkCanvas(asked, PATH, undefined, there);
     expect(problems).toEqual([]);
     expect(parseCanvasFile(content)).toMatchObject({ name: "Dawn", width: 480, layers: [{ shape: "ellipse" }] });
@@ -89,9 +89,37 @@ describe("a canvas the assistant writes", () => {
     expect(content).toBe(asked);
   });
 
+  it("asks a new canvas to name the format version", async () => {
+    const asked = page(listItem("")).replace(' data-format-version="0.5"', "");
+    const { problems } = await checkCanvas(asked, PATH, undefined, there);
+    expect(problems).toEqual([expect.stringContaining('data-format-version="0.5"')]);
+    expect(CANVAS_GUIDE).toContain('<html data-format="canvas" data-format-version="0.5">');
+  });
+
+  it("keeps the digest the canvas had for a layer's file, and takes none from the text", async () => {
+    const digest = "a".repeat(64);
+    const noted = BEFORE.replace('data-src="sky.png"', `data-src="sky.png" data-src-digest="${digest}"`);
+    const said = async (asked: string) => {
+      const { content, problems } = await checkCanvas(asked, PATH, noted, there);
+      expect(problems).toEqual([]);
+      return parseCanvasFile(content)?.layers.find((layer) => layer.name === "Sky");
+    };
+    const moved = noted.replace('data-src="sky.png"', 'data-src="sky.png" data-x="5"');
+    for (const asked of [
+      moved,
+      moved.replace(` data-src-digest="${digest}"`, ""),
+      moved.replace(digest, "b".repeat(64)),
+    ])
+      expect(await said(asked)).toMatchObject({ x: 5, srcDigest: digest });
+    const other = noted.replace('data-src="sky.png"', 'data-src="dusk.png"');
+    const relinked = await said(other);
+    expect(relinked).toMatchObject({ src: "dusk.png" });
+    expect(relinked).not.toHaveProperty("srcDigest");
+  });
+
   it("refuses two layers with one id", async () => {
     const { id } = parseCanvasFile(BEFORE)?.layers[0] ?? {};
-    const asked = BEFORE.replace("<li data-id", `<li data-id="${id}" data-kind="text">Copy</li><li data-id`);
+    const asked = BEFORE.replace("<li data-id", `<li data-id="${id}" data-type="text">Copy</li><li data-id`);
     expect((await checkCanvas(asked, PATH, BEFORE, there)).problems).toEqual([expect.stringContaining(`"${id}"`)]);
   });
 
@@ -114,7 +142,7 @@ describe("a canvas the assistant writes", () => {
       expect(canvas?.light).toEqual(light);
       expect(canvas?.layers[0]).toMatchObject({ ...chair, name: "Seat", x: 60, blend: "multiply" });
 
-      const gone = await check(lit.replace(/<li data-id="[^"]*"\s+data-kind="object"[\s\S]*?<\/li>/, ""));
+      const gone = await check(lit.replace(/<li data-id="[^"]*"\s+data-type="object"[\s\S]*?<\/li>/, ""));
       expect(gone.problems).toEqual([]);
       expect(gone.content).not.toContain("data-light");
     });
@@ -253,7 +281,7 @@ describe("a canvas the assistant writes", () => {
   });
 
   it("refuses to change a canvas Pragma can't read", async () => {
-    const newer = BEFORE.replace('data-format-version="1.0"', 'data-format-version="9.0"');
+    const newer = BEFORE.replace('data-format-version="0.5"', 'data-format-version="9.0"');
     expect((await checkCanvas(BEFORE, PATH, newer, there)).problems).toEqual([
       expect.stringMatching(/can't be changed from chat/),
     ]);

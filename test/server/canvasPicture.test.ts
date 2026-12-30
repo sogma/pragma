@@ -97,8 +97,8 @@ describe("a canvas's picture version", () => {
   it("doesn't reuse a picture that drew a vignette without a color", async () => {
     const file = await put(
       "poster.canvas.html",
-      '<html data-format="canvas"><ol data-role="layers" data-width="4" data-height="4">' +
-        '<li data-kind="adjustment" data-name="Edges" data-vignette="-50 75 50"></li></ol></html>',
+      '<html data-format="canvas" data-format-version="0.5"><ol data-role="layers" data-width="4" data-height="4">' +
+        '<li data-type="vignette" data-name="Edges" data-settings="-50 75 50"></li></ol></html>',
     );
     const found = await findCanvas(root, "poster.canvas.html", file);
     expect(found?.canvas.undrawn).toEqual(["Edges"]);
@@ -457,7 +457,10 @@ describe("a canvas's picture", () => {
 
   it("refuses a canvas with no size to draw, an image it can't read, or a size too large to draw", async () => {
     const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
-    const listless = await put("a.canvas.html", '<html data-format="canvas"><body></body></html>');
+    const listless = await put(
+      "a.canvas.html",
+      '<html data-format="canvas" data-format-version="0.5"><body></body></html>',
+    );
     const none = await findCanvas(root, "a.canvas.html", listless);
     if (!none) throw new Error("no canvas");
     await expect(canvasPicture(none, root, listless, store)).rejects.toThrow(UndrawableCanvas);

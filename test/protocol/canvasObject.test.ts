@@ -51,8 +51,8 @@ const read = (html: string): ParsedCanvas => {
 const made = (layers: CanvasLayer[], extra: Partial<Parameters<typeof newCanvasHtml>[0]> = {}) =>
   read(newCanvasHtml({ ...SIZE, layers, ...extra }, PATH));
 const page = (attributes: string, list = "") =>
-  `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10" ${list}>` +
-  `<li data-kind="object" data-name="O" ${attributes}></li></ol></body></html>`;
+  `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="10" data-height="10" ${list}>` +
+  `<li data-type="object" data-name="O" ${attributes}></li></ol></body></html>`;
 const NEEDED = 'data-src="a.glb" data-snapshot="a.png" data-width="4" data-height="4"';
 const objectOf = (canvas: ParsedCanvas | undefined) => canvas?.layers[0] as CanvasObjectLayer;
 
@@ -256,7 +256,7 @@ describe("an object made into an image", () => {
     expect(after.layers[0].id).toBe(before.id);
     expect((after.layers[0] as CanvasImageLayer).src).toBe(CHAIR.snapshot);
     for (const gone of [
-      'data-kind="object"',
+      'data-type="object"',
       "data-view",
       "data-light",
       "data-ground-shadow",

@@ -451,8 +451,9 @@ const SHARED: readonly Field[] = [
 const EVERY = [NAME, ...OWN, ...SHARED];
 const isSaidBy = ({ keys }: Field, changed: readonly string[]) => keys.some((key) => changed.includes(key));
 // A look or effect a layer holds; or what an infinite canvas measures an
-// image against and an object's snapshot, which are no values a user set.
-const APART = new Set<string>(["adjustments", "scaleCanvas", "snapshot", "mark", ...EFFECT_ORDER]);
+// image against, a linked file's digest and an object's snapshot, which are no
+// values a user set.
+const APART = new Set<string>(["adjustments", "scaleCanvas", "srcDigest", "snapshot", "mark", ...EFFECT_ORDER]);
 const unnamed = (keys: readonly string[]) =>
   keys.filter((key) => !APART.has(key) && !EVERY.some((each) => each.keys.includes(key)));
 

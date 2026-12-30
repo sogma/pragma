@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import {
+  convertsOlderFiles,
   findSpaceId,
   loadGlobalConfig,
   MAX_RECENT_SPACES,
@@ -34,6 +35,7 @@ import type {
   LibraryLabelRequestBody,
   LibraryOffer,
   LocalSortRequestBody,
+  OlderFilesSettings,
   RecentFlowsResponse,
   RootPathsResponse,
   SpaceChangesResponse,
@@ -363,6 +365,18 @@ export function mountSpaceRoutes(
     const { showAllFileTypes } = (await c.req.json()) as Partial<FileTypeSettings>;
     if (typeof showAllFileTypes !== "boolean") return c.text("showAllFileTypes must be true or false", 400);
     saveGlobalConfig({ ...loadGlobalConfig(), showAllFileTypes: showAllFileTypes ? true : undefined });
+    return c.body(null, 204);
+  });
+
+  // Install-global too, since it is read before any window opens.
+  app.all("/api/older-files-settings", async (c) => {
+    if (c.req.method === "GET") {
+      return c.json<OlderFilesSettings>({ convertOlderFiles: convertsOlderFiles(loadGlobalConfig()) });
+    }
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const { convertOlderFiles } = (await c.req.json()) as Partial<OlderFilesSettings>;
+    if (typeof convertOlderFiles !== "boolean") return c.text("convertOlderFiles must be true or false", 400);
+    saveGlobalConfig({ ...loadGlobalConfig(), convertOlderFiles: convertOlderFiles ? undefined : false });
     return c.body(null, 204);
   });
 

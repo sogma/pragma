@@ -39,7 +39,7 @@
     "package": "npm run build && npm run build:preload && electron-builder --publish never",
     "release": "npm run build && npm run build:preload && electron-builder --publish always",
     "pack:npm": "node scripts/pack-npm.mjs",
-    "preversion": "npm run typecheck",
+    "preversion": "node scripts/due-removals.ts && npm run typecheck",
     "postversion": "git push --follow-tags",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",

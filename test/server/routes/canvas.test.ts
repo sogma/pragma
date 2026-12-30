@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -5,6 +6,7 @@ import { FloatType } from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
+  CanvasDigestsResponse,
   CanvasFileResponse,
   CanvasFontFamily,
   CanvasImagesResponse,
@@ -388,7 +390,7 @@ describe("merging canvas layers", () => {
     expect((await request(content, { revision: "stale" })).status).toBe(409);
     for (const at of [[1], [3], [4], [0, 0]]) expect((await request(content, { at })).status).toBe(422);
     expect(await readFile(path.join(space, file), "utf8")).toBe(content);
-    const readOnly = content.replace('data-kind="solid"', 'data-kind="solid" data-unknown="1"');
+    const readOnly = content.replace('data-type="solid"', 'data-type="solid" data-unknown="1"');
     await put(file, readOnly);
     expect((await request(readOnly)).status).toBe(422);
   });
@@ -526,7 +528,7 @@ describe("a canvas's flattened image", () => {
   it("refuses what isn't a canvas, and says why one can't be drawn", async () => {
     await put("note.md", "# Note\n");
     await put("broken.canvas.html", "<p>Not a canvas</p>");
-    await put("listless.canvas.html", '<html data-format="canvas"><body></body></html>');
+    await put("listless.canvas.html", '<html data-format="canvas" data-format-version="0.5"><body></body></html>');
     expect((await pictureOf("note.md")).status).toBe(400);
     expect((await pictureOf("broken.canvas.html")).status).toBe(422);
     expect((await pictureOf("gone.canvas.html")).status).toBe(404);
@@ -1182,6 +1184,34 @@ describe("an open canvas", () => {
     expect(found.images["../art/dune.png"].digest).toMatch(/^[0-9a-f]{32}$/);
     expect(found.images["../art/dune.png"].size).toEqual({ width: 4, height: 4 });
     expect(found.images["../art/dune.png"].digest).not.toBe(digestOf("beach"));
+  });
+
+  it("gives the digest of each linked image and LUT file, anew once one is replaced", async () => {
+    const canvasPath = "projects/poster.canvas.html";
+    await put(canvasPath, newCanvasHtml({ width: 4, height: 4, layers: [] }, canvasPath));
+    const lut = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    const [red, blue] = [await solid("#ff0000"), await solid("#0000ff", 5, 5)];
+    await put("art/beach.png", red);
+    await put("looks/warm.cube", lut);
+    await put("note.md", "# Note\n");
+    const query = ["../art/beach.png", "../looks/warm.cube", "../note.md", "../gone.png"].map((src) => `src=${src}`);
+    const asked = async () => {
+      const response = await app.request(
+        `/api/canvas/digests?path=${encodeURIComponent(canvasPath)}&${query.join("&")}`,
+      );
+      return ((await response.json()) as CanvasDigestsResponse).digests;
+    };
+    const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+    const version = expect.any(String);
+    const first = await asked();
+    expect(first).toEqual({
+      "../art/beach.png": { version, digest: sha256(red) },
+      "../looks/warm.cube": { version, digest: sha256(lut) },
+    });
+    await put("art/beach.png", blue);
+    expect((await asked())["../art/beach.png"]).toEqual({ version, digest: sha256(blue) });
+    expect((await app.request("/api/canvas/digests")).status).toBe(400);
+    expect((await app.request("/api/canvas/digests?path=note.md")).status).toBe(400);
   });
 
   it("lists the font families installed where its picture is drawn, with the weights of each", async () => {

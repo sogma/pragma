@@ -35,7 +35,7 @@ import type {
 import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
 import { contentHashFor, parseAppletFile } from "../../protocol/appletFile.ts";
 import { extrudedPaths } from "../../protocol/canvasExtrusion.ts";
-import { canvasPaths, parseCanvasFile } from "../../protocol/canvasFile.ts";
+import { canvasLockFor, canvasPaths, parseCanvasFile } from "../../protocol/canvasFile.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { flowActions } from "../../protocol/flowActions.ts";
 import { capabilityDigest, emptyFlowFile, parseFlowFile } from "../../protocol/flowFile.ts";
@@ -819,7 +819,7 @@ export function mountFileRoutes(
           kind: "canvas",
           path: relativePath,
           revision,
-          locked: documentLockFor(canvas),
+          locked: canvasLockFor(canvas),
           ...(canvas?.name ? { name: canvas.name } : {}),
           content: text,
           ...placed(),

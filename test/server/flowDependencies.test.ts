@@ -112,7 +112,7 @@ describe("headless Flow dependency checks", () => {
   it("checks a wired text replacement against the live Canvas before writing", async () => {
     writeFileSync(
       path.join(space, "card.canvas.html"),
-      '<html data-format="canvas"><body><ol data-role="layers" data-width="320" data-height="180"></ol></body></html>',
+      '<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="320" data-height="180"></ol></body></html>',
     );
     const config = { canvasPath: "card.canvas.html", layers: [{ id: "title", kind: "text", name: "Headline" }] };
     const run = await runWith(
@@ -134,7 +134,7 @@ describe("headless Flow dependency checks", () => {
     config: { canvasPath: cardPath, layers: [{ id: "title", kind: "text", name: "Tag line" }] },
   };
   const words = { id: "title", source: "source", sourcePort: "text", target: "card", targetPort: "title.text" };
-  const solid = async (hidden = false, content = 'data-kind="text" data-size="4"') => {
+  const solid = async (hidden = false, content = 'data-type="text" data-size="4"') => {
     writeFileSync(
       path.join(space, "title.png"),
       await sharp({ create: { width: 4, height: 4, channels: 4, background: "red" } })
@@ -143,8 +143,8 @@ describe("headless Flow dependency checks", () => {
     );
     writeFileSync(
       path.join(space, cardPath),
-      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
-        <li data-kind="group"${hidden ? ' data-visibility="hidden"' : ""}><ol>
+      `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">
+        <li data-type="group"${hidden ? ' data-visibility="hidden"' : ""}><ol>
           <li ${content} data-name="Tag line" data-id="title" ${snapshot}>Old</li>
         </ol></li>
       </ol></body></html>`,

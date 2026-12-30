@@ -109,12 +109,13 @@ const SIZE = ["width", "height"];
 const SNAPSHOT = ["snapshot", "mark"];
 const OBJECT = ["model", "view", "light", "groundShadow", ...SIZE, "rotation", ...SNAPSHOT];
 const SCALING = [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"];
+const SOURCE = ["src", "srcDigest"];
 const FONT = ["font", "fontFamily"];
 const TYPE = ["text", ...FONT, "weight", "thicken", "size", "lineHeight", "tracking", "width", "color", "align"];
 const SOLID_SHAPE = ["extrusion", "rotation", ...SHAPE_SOLID_FIELDS];
 // Values that mean something only together, merged as one.
 const COUPLED: Record<string, readonly (readonly string[])[]> = {
-  image: [PLACE, SCALING],
+  image: [PLACE, SOURCE, SCALING],
   text: [PLACE, FONT],
   // A snapshot must stay with everything it shows.
   object: [PLACE, OBJECT],

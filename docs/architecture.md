@@ -313,4 +313,5 @@ App icons are centralized monochrome SVG line art at stroke 1.5 in a 24-unit box
 Except as noted in the README for the 0.7.0 upgrade, releases keep saved space and host data working and document any legacy reads or migrations. Only derived data and layouts may otherwise reset.
 
 - **Fail loudly.** Unknown shapes produce an explicit error, never guessed values, dropped content or silent defaults.
+- **Respect the switch.** A conversion that rewrites space files on its own runs only while the user's setting allows it.
 - **Delete completely.** Removing a compatibility path also removes its fields, tests and documentation in the same change.

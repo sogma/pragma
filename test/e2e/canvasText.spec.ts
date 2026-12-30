@@ -530,7 +530,7 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await page.goto("/");
   await openFolder(page, folder);
   await (await treeRow(page, canvasPath)).click();
-  await page.locator(".canvas-box li[data-kind='text']").dblclick();
+  await page.locator(".canvas-box li[data-type='text']").dblclick();
   const typed = page.locator(".canvas-box li.editing");
   await expect(typed).toBeFocused();
   await page.keyboard.press("End");
@@ -555,8 +555,8 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await angle.fill("90");
   await angle.press("Enter");
   await expect.poll(onDisk).toContain('data-width="150" data-height="300" data-extent="infinite"');
-  expect(await onDisk()).toMatch(/data-kind="text"[^>]*data-width="300"[^>]*>One\nTwo\nThree<\/li>/);
-  await page.locator(".canvas-box li[data-kind='text']").dblclick();
+  expect(await onDisk()).toMatch(/data-type="text"[^>]*data-width="300"[^>]*>One\nTwo\nThree<\/li>/);
+  await page.locator(".canvas-box li[data-type='text']").dblclick();
   await expect(typed).toBeFocused();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.press("Enter");

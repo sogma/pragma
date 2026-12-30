@@ -1828,9 +1828,9 @@ describe("a Load Canvas node's card", () => {
   const layer = (id: string, name: string): string =>
     `<li data-id="${id}" data-name="${name}" data-src="${name}.png"><img src="${name}.png" alt=""></li>`;
   const text = (id: string, name: string): string =>
-    `<li data-id="${id}" data-kind="text" data-name="${name}" data-size="20">Hello</li>`;
+    `<li data-id="${id}" data-type="text" data-name="${name}" data-size="20">Hello</li>`;
   const canvas = (items: string[]) =>
-    `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">${items.join("")}</ol></body></html>`;
+    `<html data-format="canvas" data-format-version="0.5"><body><ol data-role="layers" data-width="4" data-height="4">${items.join("")}</ol></body></html>`;
   const reading = (deps: NodeCardDeps, content: string, path = POSTER) => {
     deps.loadFile = vi.fn(async () => ({
       kind: "canvas",

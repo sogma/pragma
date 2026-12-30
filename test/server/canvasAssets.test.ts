@@ -105,7 +105,7 @@ describe("canvas image imports", () => {
 
   it("keeps an unsupported group's shared picture through edits and restores it on Undo without a layer id", async () => {
     const original = await drop();
-    const group = `<li data-kind="group" data-name="Group" data-filter="future"><ol><li data-name="Sun" data-src="${asset}"></li></ol></li>`;
+    const group = `<li data-type="group" data-name="Group" data-filter="future"><ol><li data-name="Sun" data-src="${asset}"></li></ol></li>`;
     const mixed = original.replace("<li ", `${group}\n    <li `);
     writeFileSync(place(owner), mixed);
     const canvas = parseCanvasFile(mixed);
@@ -198,7 +198,7 @@ describe("canvas image imports", () => {
     expect((await stage("test.txt")).status).toBe(400);
     expect((await stage("test.jpg")).status).toBe(400);
     expect((await stage("test.png", data.subarray(0, 30))).status).toBe(400);
-    writeFileSync(place(owner), initial.replace('data-format-version="1.0"', 'data-format-version="99.0"'));
+    writeFileSync(place(owner), initial.replace('data-format-version="0.5"', 'data-format-version="99.0"'));
     expect((await stage()).status).toBe(400);
     expect(existsSync(place(folder))).toBe(false);
   });

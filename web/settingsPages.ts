@@ -1,7 +1,9 @@
+import { fetchOlderFilesSettings, postOlderFilesSettings } from "./core/apiClient.ts";
 import { must } from "./lib/dom.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { type ServiceSettingsDeps, servicePages } from "./serviceSettings.ts";
 import { codeMirrorChords, currentPlatform } from "./services/keybindings.ts";
+import { createServerSetting } from "./services/serverSetting.ts";
 import * as settings from "./services/settings.ts";
 import type { RegisteredApp } from "./services/sidebarViews.ts";
 import { addSettingsPage } from "./settings/markup.ts";
@@ -83,6 +85,14 @@ export function createSettingsPages(deps: SettingsPagesDeps): MountSettingsPage 
     advanced(root) {
       bindToggle(must("#setting-stats", root), settings.showStats);
       bindToggle(must("#setting-console", root), settings.showConsole);
+      const convertOlderFiles = createServerSetting({
+        initial: true,
+        fetch: async () => (await fetchOlderFilesSettings()).convertOlderFiles,
+        save: postOlderFilesSettings,
+        onSaveFailed: (error) => window.alert(error instanceof Error ? error.message : "Couldn't save the setting"),
+      });
+      bindToggle(must("#setting-convert-older-files", root), convertOlderFiles);
+      return convertOlderFiles.refresh;
     },
   };
   return (category, root) => {

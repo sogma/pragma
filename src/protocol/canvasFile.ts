@@ -9,6 +9,7 @@
 // stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import type { DocumentLock } from "./api.ts";
 import { rgbOf } from "./canvasColor.ts";
 import {
   drawsPicture,
@@ -100,7 +101,7 @@ import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
 import { linesLetters, parseWeight, type TextWeight, weightValue } from "./textWeight.ts";
-import { imageMediaTypeForPath, isLutFile, isModelFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+import { imageMediaTypeForPath, isLutFile, isModelFile, type MetadataEntry } from "./types.ts";
 import { formatVignette, parseVignette, type Vignette, type VignetteFrame, vignetteSteps } from "./vignette.ts";
 
 /** The blend modes a layer composites with, by their W3C names: CSS's
@@ -251,7 +252,14 @@ export type ReplacementAlign = keyof typeof REPLACEMENT_ANCHORS;
 
 /** X and Y place a free image or offset an aligned image from its anchor.
  * The saved dimensions give standalone HTML the source size for scaling. */
-export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjustments {
+/** A layer drawn from a file that others may change. */
+interface LinkedSource {
+  /** The SHA-256 of the file as it was when last accepted, as hex. Another
+   * value than the file's own means it changed since. */
+  srcDigest?: string;
+}
+
+export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjustments, LinkedSource {
   kind?: "image";
   /** The image's path as the file writes it, read from the canvas's folder. */
   src: string;
@@ -423,7 +431,7 @@ export const HUE_SATURATION_LIMITS = {
 /** What lies beneath it, as a filter's, looked up in a LUT: `lut` is a
  * `.cube` file's path as the file writes it, one of Pragma's looks by name,
  * or empty for none, which changes nothing. */
-export interface CanvasLutLayer extends LayerFields {
+export interface CanvasLutLayer extends LayerFields, LinkedSource {
   kind: "adjustment";
   filter: "lut";
   lut: string;
@@ -493,6 +501,10 @@ export type AdjustmentLook =
 
 /** A look an adjustment layer can have. */
 export type AdjustmentLayerLook = Exclude<AdjustmentLook, SolidColorLook>;
+
+/** A look whose values `data-settings` holds: every one but a LUT, which is a
+ * file or one of Pragma's looks. */
+type SettingsLook = Exclude<AdjustmentLayerLook, Pick<CanvasLutLayer, "filter" | "lut">>;
 
 /** One of a layer's own adjustments: a look its pixels go through, as an
  * adjustment layer's goes through what lies beneath it. Switched off, it
@@ -577,10 +589,20 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }',
   'ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }',
   'ol[data-role="layers"] li > img { display: block; max-width: none; }',
-  'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
+  'ol[data-role="layers"] li[data-type="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
-const KINDS = new Set(["image", "text", "shape", "object", "gradient", "solid", "adjustment", "group"]);
+const LAYER_TYPES = new Set(["image", "text", "shape", "object", "gradient", "solid", "group"]);
+const SETTINGS_TYPES = [
+  ...ADJUSTMENT_FILTERS,
+  "brightness-contrast",
+  "hue-saturation",
+  "levels",
+  "curves",
+  "vignette",
+  "film",
+] as const satisfies readonly SettingsLook["filter"][];
+const ADJUSTMENT_TYPES: ReadonlySet<string> = new Set<AdjustmentLayerLook["filter"]>([...SETTINGS_TYPES, "lut"]);
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent", "data-light"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 // What `data-extrusion` needs or takes beside it, read with it alone.
@@ -594,9 +616,10 @@ const EXTRUSION_ATTRIBUTES = [
 ];
 const LAYER_ATTRIBUTES = new Set([
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-src",
+  "data-src-digest",
   "data-x",
   "data-y",
   "data-width",
@@ -624,7 +647,7 @@ const LAYER_ATTRIBUTES = new Set([
 ]);
 const TEXT_ATTRIBUTES = new Set([
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-x",
   "data-y",
@@ -655,7 +678,7 @@ const TEXT_ATTRIBUTES = new Set([
 ]);
 const SHAPE_ATTRIBUTES = new Set([
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-shape",
   "data-x",
@@ -682,7 +705,7 @@ const SHAPE_ATTRIBUTES = new Set([
 ]);
 const OBJECT_ATTRIBUTES = new Set([
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-src",
   "data-x",
@@ -724,7 +747,7 @@ const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
 };
 const FILL_ATTRIBUTES = [
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-opacity",
   "data-visibility",
@@ -735,27 +758,11 @@ const FILL_ATTRIBUTES = [
 ];
 const GRADIENT_ATTRIBUTES = new Set(["data-gradient", ...FILL_ATTRIBUTES]);
 const SOLID_ATTRIBUTES = new Set(["data-color", ...FILL_ATTRIBUTES]);
-const ADJUSTMENT_ATTRIBUTES = new Set([
-  "data-id",
-  "data-kind",
-  "data-name",
-  "data-opacity",
-  "data-visibility",
-  "data-lock",
-  "data-label-color",
-  "data-blend",
-  "data-filter",
-  "data-hue-saturation",
-  "data-lut",
-  "data-curves",
-  "data-levels",
-  "data-vignette",
-  "data-film",
-  ...MASK_ATTRIBUTES,
-]);
+const ADJUSTMENT_ATTRIBUTES = new Set(["data-settings", ...FILL_ATTRIBUTES]);
+const LUT_ATTRIBUTES = new Set(["data-src", "data-src-digest", "data-look", ...FILL_ATTRIBUTES]);
 const GROUP_ATTRIBUTES = new Set([
   "data-id",
-  "data-kind",
+  "data-type",
   "data-name",
   "data-opacity",
   "data-visibility",
@@ -855,12 +862,44 @@ export interface ParsedCanvas extends CanvasFile {
   };
 }
 
+/** The canvas format version this build writes. */
+export const CANVAS_FORMAT_VERSION = "0.5";
+
+/** How a canvas's format version stands to the one this build writes. Below
+ * 1.0 a new minor can break, so minors are compared too. 1.x, which a file
+ * naming no version has, is an older format than 0.5. One that isn't a number
+ * is taken for this build's own, so a typo never locks a canvas. */
+export function canvasVersionAge(version: string): "older" | "current" | "newer" {
+  const [major, minor] = version.split(".").map((part) => Number.parseInt(part, 10));
+  if (!Number.isInteger(major)) return "current";
+  if (major > 0) return major === 1 ? "older" : "newer";
+  const [, own] = CANVAS_FORMAT_VERSION.split(".").map(Number);
+  if (minor > own) return "newer";
+  return minor < own ? "older" : "current";
+}
+
+/** Why a canvas can't be saved, as documentLockFor says it of the documents
+ * that share a version. */
+export function canvasLockFor(canvas: ParsedCanvas | undefined): DocumentLock | undefined {
+  if (!canvas) return "unreadable";
+  if (canvasVersionAge(canvas.version) === "newer") return "newer-format";
+  return canvas.readOnly === undefined ? undefined : "unsupported-content";
+}
+
 /** Reads a canvas: blank text is a new, empty one; non-blank text that isn't
  * a canvas is undefined, never an empty canvas, which a save would write
  * over it (docs/protocol.md's "Reading and write protection"). */
 export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   if (!html.trim())
-    return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html, problems: [], undrawn: [] };
+    return {
+      version: CANVAS_FORMAT_VERSION,
+      metadata: [],
+      ...DEFAULT_CANVAS_SIZE,
+      layers: [],
+      html,
+      problems: [],
+      undrawn: [],
+    };
   let root: HTMLElement;
   try {
     root = parse(html);
@@ -899,7 +938,11 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
 
   const listTag = readStartTag(html, list.range[0]);
   const problems: string[] = [];
-  if (isNewerFormatVersion(version)) problems.push(`It is format version ${version}, newer than this Pragma writes.`);
+  const age = canvasVersionAge(version);
+  if (age === "newer") problems.push(`It is format version ${version}, newer than this Pragma writes.`);
+  if (age === "older") {
+    problems.push("It is in an older canvas format. Pragma 0.7.1 and 0.7.2 can update it.");
+  }
   const unknownOnList = listTag.attributes.find((a) => a.name.startsWith("data-") && !LIST_ATTRIBUTES.has(a.name));
   if (unknownOnList)
     problems.push(`Its layer list uses ${unknownOnList.name}, which this version of Pragma can't draw.`);
@@ -1092,16 +1135,16 @@ function readLayer(
 ): CanvasLayer | { problem: string; name: string } {
   const named = value(tag, "data-name");
   const src = value(tag, "data-src")?.trim();
-  const kind = value(tag, "data-kind")?.trim();
-  const fallback = kind === "text" ? textName(content ?? "") : src ? imageName(src) : undefined;
+  const type = value(tag, "data-type")?.trim();
+  const fallback = type === "text" ? textName(content ?? "") : src ? imageName(src) : undefined;
   const name = named || fallback || `Layer ${key + 1}`;
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
   const refuse = (problem: string) => ({ problem, name });
   // The parser ends such an element at its start tag, so its content and
   // where the next layer starts aren't known.
   if (content === undefined) return refuse(`${label} leaves out its </li> end tag.`);
-  if (kind !== undefined && !KINDS.has(kind)) {
-    return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
+  if (type !== undefined && !LAYER_TYPES.has(type) && !ADJUSTMENT_TYPES.has(type)) {
+    return refuse(`${label} is a ${type} layer, which this version of Pragma can't draw.`);
   }
   const id = value(tag, "data-id");
   if (id !== undefined && !LAYER_ID.test(id)) {
@@ -1109,7 +1152,7 @@ function readLayer(
   }
   const { mask, problem } = readMask((attribute) => value(tag, attribute));
   if (problem) return refuse(maskProblem(tag, label, problem));
-  const read = readKind(tag, key, { named, name, label, refuse, content, marked, kind, src });
+  const read = readType(tag, key, { named, name, label, refuse, content, marked, type, src });
   return mask && !("problem" in read) ? { ...read, mask } : read;
 }
 
@@ -1123,8 +1166,8 @@ function maskProblem(tag: StartTag, label: string, attribute: string): string {
   return `${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`;
 }
 
-// What a layer's element says as its kind, or why the host can't draw it.
-function readKind(
+// What a layer's element says as its type, or why the host can't draw it.
+function readType(
   tag: StartTag,
   key: number,
   read: {
@@ -1134,23 +1177,25 @@ function readKind(
     refuse: (problem: string) => { problem: string; name: string };
     content: string;
     marked: boolean;
-    kind: string | undefined;
+    type: string | undefined;
     src: string | undefined;
   },
 ): CanvasLayer | { problem: string; name: string } {
-  const { named, name, label, refuse, content, marked, kind, src } = read;
-  if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
-  if (kind === "gradient") return readGradient(tag, key, { name, label, refuse });
-  if (kind === "solid") return readSolid(tag, key, { name, label, refuse });
+  const { named, name, label, refuse, content, marked, type, src } = read;
+  if (type === "lut") return readLut(tag, key, { name, label, refuse, marked });
+  const settings = SETTINGS_TYPES.find((each) => each === type);
+  if (settings) return readAdjustment(tag, key, { name, label, refuse, marked, filter: settings });
+  if (type === "gradient") return readGradient(tag, key, { name, label, refuse });
+  if (type === "solid") return readSolid(tag, key, { name, label, refuse });
   const angle = value(tag, "data-rotation") ?? "0";
   const rotation = Number(angle);
   if (!DECIMAL.test(angle.trim()) || rotation >= 360) {
     return refuse(`${label} sets data-rotation to "${angle}", which this version of Pragma can't draw.`);
   }
-  if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked, rotation });
-  if (kind === "shape") return readShape(tag, key, { name, label, refuse, rotation });
-  if (kind === "object") return readObject(tag, key, { name, label, refuse, rotation });
-  const group = kind === "group";
+  if (type === "text") return readText(tag, key, { name, label, refuse, content, marked, rotation });
+  if (type === "shape") return readShape(tag, key, { name, label, refuse, rotation });
+  if (type === "object") return readObject(tag, key, { name, label, refuse, rotation });
+  const group = type === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
   if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
@@ -1235,6 +1280,7 @@ function readKind(
     ...fields,
     name: named ?? imageName(src as string),
     src: src as string,
+    ...digestField(tag),
     x: Number(x),
     y: Number(y),
     ...(rotation ? { rotation } : {}),
@@ -1774,36 +1820,18 @@ function readLook(entry: string): LayerAdjustment | undefined {
   const text = entry.trim();
   const off = SWITCHED_OFF.exec(text);
   const written = off ? off[1] : text;
-  const inside = (name: string) =>
-    written.startsWith(`${name}(`) && written.endsWith(")") ? written.slice(name.length + 1, -1) : undefined;
+  const [, name, inside] = /^([a-z-]+)\(([\s\S]*)\)$/.exec(written) ?? [];
   let look: AdjustmentLook | undefined;
-  const points = inside("curves");
-  const settings = inside("levels");
-  const color = inside("solid-color");
-  const oval = inside("vignette");
-  const emulsion = inside("film");
-  const turned = inside("hue-saturation");
-  const lut = inside("lut")
-    ?.trim()
-    .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-  if (points !== undefined) {
-    const curves = parseCurves(points);
-    look = curves && { filter: "curves", curves };
-  } else if (settings !== undefined) {
-    const levels = parseLevels(settings);
-    look = levels && { filter: "levels", levels };
-  } else if (color !== undefined) {
-    look = COLOR.test(color.trim()) ? { filter: "solid-color", color: color.trim().toLowerCase() } : undefined;
-  } else if (oval !== undefined) {
-    const vignette = parseVignette(oval);
-    look = vignette && { filter: "vignette", vignette };
-  } else if (emulsion !== undefined) {
-    const film = parseFilm(emulsion);
-    look = film && { filter: "film", film };
-  } else if (turned !== undefined) {
-    look = readHueSaturation(turned);
-  } else if (lut !== undefined) {
-    look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: "lut", lut } : undefined;
+  const settings = SETTINGS_TYPES.find((each) => each === name);
+  if (name === "solid-color") {
+    look = COLOR.test(inside.trim()) ? { filter: name, color: inside.trim().toLowerCase() } : undefined;
+  } else if (name === "lut") {
+    const lut = inside
+      .trim()
+      .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+    look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: name, lut } : undefined;
+  } else if (settings && settings !== "brightness-contrast") {
+    look = readSettings(settings, inside);
   } else {
     look = readFilter(written);
   }
@@ -1819,13 +1847,9 @@ export function adjustValue(adjustments: readonly LayerAdjustment[]): string {
 // look or the list early: each is percent-encoded, as a link's may be, and
 // so is `%`, so a path naming `%28` reads back as written.
 function lookValue(look: AdjustmentLook): string {
-  if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
-  if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
   if (look.filter === "solid-color") return `solid-color(${look.color})`;
-  if (look.filter === "vignette") return `vignette(${formatVignette(look.vignette)})`;
-  if (look.filter === "film") return `film(${filmValue(look.film)})`;
-  if (look.filter === "hue-saturation") return `hue-saturation(${hueSaturationValue(look)})`;
-  if (look.filter !== "lut") return filterCss(look);
+  if (isFunctionLook(look)) return filterCss(look);
+  if (look.filter !== "lut") return `${look.filter}(${settingsValue(look)})`;
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `lut(${path})`;
 }
@@ -1901,73 +1925,105 @@ function readSolid(
   return { kind: "solid", ...unboxed, color: color.toLowerCase() };
 }
 
+type AdjustmentRead = {
+  name: string;
+  label: string;
+  refuse: (problem: string) => { problem: string; name: string };
+  marked: boolean;
+};
+
 // An adjustment layer's element as one, or why the host can't draw it.
 function readAdjustment(
   tag: StartTag,
   key: number,
-  read: {
-    name: string;
-    label: string;
-    refuse: (problem: string) => { problem: string; name: string };
-    marked: boolean;
-  },
+  read: AdjustmentRead & { filter: SettingsLook["filter"] },
 ): CanvasAdjustmentLayer | { problem: string; name: string } {
+  const { label, refuse, filter } = read;
+  const covering = readCovering(tag, key, read, ADJUSTMENT_ATTRIBUTES);
+  if ("problem" in covering) return covering;
+  const written = value(tag, "data-settings");
+  if (written === undefined) return refuse(`${label} has no data-settings.`);
+  const look = readSettings(filter, written);
+  if (!look) {
+    return refuse(`${label} sets data-settings to "${written}", which this version of Pragma can't draw.`);
+  }
+  return { ...covering, ...look };
+}
+
+// A LUT layer's element as one, or why the host can't draw it: one naming
+// both a file and a look is refused, never drawn as either.
+function readLut(tag: StartTag, key: number, read: AdjustmentRead): CanvasLutLayer | { problem: string; name: string } {
   const { label, refuse } = read;
-  const unboxed = readUnboxed(tag, key, read, ADJUSTMENT_ATTRIBUTES);
+  const covering = readCovering(tag, key, read, LUT_ATTRIBUTES);
+  if ("problem" in covering) return covering;
+  const src = value(tag, "data-src")?.trim();
+  const look = value(tag, "data-look")?.trim();
+  if (src && look !== undefined) return refuse(`${label} sets both data-src and data-look.`);
+  const cant = (attribute: string, written: string) =>
+    refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
+  if (src && !isLutFile(src)) return cant("data-src", src);
+  if (look !== undefined && !isBuiltInLook(look)) return cant("data-look", look);
+  return { ...covering, filter: "lut", lut: src || (look ?? ""), ...(src ? digestField(tag) : {}) };
+}
+
+// What every adjustment layer says besides its look, or why the host can't
+// draw it.
+function readCovering(
+  tag: StartTag,
+  key: number,
+  read: AdjustmentRead,
+  known: ReadonlySet<string>,
+): (LayerFields & { kind: "adjustment" }) | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const unboxed = readUnboxed(tag, key, read, known);
   if ("problem" in unboxed) return unboxed;
   if (read.marked) return refuse(`${label} holds markup, which this version of Pragma can't draw.`);
-  const cant = (attribute: string) =>
-    refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
-  if (unboxed.blend === "plus-lighter") return cant("data-blend");
-  const written = value(tag, "data-filter");
-  const lut = value(tag, "data-lut");
-  const points = value(tag, "data-curves");
-  const settings = value(tag, "data-levels");
-  const oval = value(tag, "data-vignette");
-  const emulsion = value(tag, "data-film");
-  const turned = value(tag, "data-hue-saturation");
-  if ([written, turned, lut, points, settings, oval, emulsion].filter((each) => each !== undefined).length > 1) {
-    return refuse(
-      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-vignette and data-film.`,
-    );
+  if (unboxed.blend === "plus-lighter") {
+    return refuse(`${label} sets data-blend to "plus-lighter", which this version of Pragma can't draw.`);
   }
-  const fields = { kind: "adjustment" as const, ...unboxed };
-  if (lut !== undefined) {
-    const named = lut.trim();
-    if (named !== "" && !isBuiltInLook(named) && !isLutFile(named)) return cant("data-lut");
-    return { ...fields, filter: "lut", lut: named };
+  return { kind: "adjustment", ...unboxed };
+}
+
+function digestField(tag: StartTag): LinkedSource {
+  const srcDigest = value(tag, "data-src-digest")?.trim();
+  return srcDigest ? { srcDigest } : {};
+}
+
+// A look's values as `data-settings` and a layer's own adjustments write
+// them, or undefined for any this host can't draw.
+function readSettings(filter: SettingsLook["filter"], written: string): SettingsLook | undefined {
+  if (filter === "curves") {
+    const curves = parseCurves(written);
+    return curves && { filter, curves };
   }
-  if (points !== undefined) {
-    const curves = parseCurves(points);
-    if (!curves) return cant("data-curves");
-    return { ...fields, filter: "curves", curves };
+  if (filter === "levels") {
+    const levels = parseLevels(written);
+    return levels && { filter, levels };
   }
-  if (settings !== undefined) {
-    const levels = parseLevels(settings);
-    if (!levels) return cant("data-levels");
-    return { ...fields, filter: "levels", levels };
+  if (filter === "vignette") {
+    const vignette = parseVignette(written);
+    return vignette && { filter, vignette };
   }
-  if (oval !== undefined) {
-    const vignette = parseVignette(oval);
-    if (!vignette) return cant("data-vignette");
-    return { ...fields, filter: "vignette", vignette };
+  if (filter === "film") {
+    const film = parseFilm(written);
+    return film && { filter, film };
   }
-  if (emulsion !== undefined) {
-    const film = parseFilm(emulsion);
-    if (!film) return cant("data-film");
-    return { ...fields, filter: "film", film };
+  if (filter === "hue-saturation") return readHueSaturation(written);
+  if (filter !== "brightness-contrast") return readFilter(`${filter}(${written.trim()})`);
+  const amounts = written.trim().split(/\s+/);
+  return amounts.length === 2 ? readFilter(`brightness(${amounts[0]}) contrast(${amounts[1]})`) : undefined;
+}
+
+function settingsValue(look: SettingsLook): string {
+  if (look.filter === "curves") return formatCurves(look.curves);
+  if (look.filter === "levels") return formatLevels(look.levels);
+  if (look.filter === "vignette") return formatVignette(look.vignette);
+  if (look.filter === "film") return filmValue(look.film);
+  if (look.filter === "hue-saturation") return hueSaturationValue(look);
+  if (look.filter === "brightness-contrast") {
+    return `${formatNumber(look.brightness)}% ${formatNumber(look.contrast)}%`;
   }
-  if (turned !== undefined) {
-    const look = readHueSaturation(turned);
-    if (!look) return cant("data-hue-saturation");
-    return { ...fields, ...look };
-  }
-  if (written === undefined) {
-    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, vignette or Film.`);
-  }
-  const filter = readFilter(written.trim());
-  if (!filter) return cant("data-filter");
-  return { ...fields, ...filter };
+  return `${formatNumber(look.amount)}%`;
 }
 
 // Whole numbers within their ends, or undefined. Adding 0 reads "-0" as 0,
@@ -1981,7 +2037,7 @@ function readHueSaturation(text: string): HueSaturationLook | undefined {
   return keys.every((key) => Math.abs(look[key]) <= HUE_SATURATION_LIMITS[key].max) ? look : undefined;
 }
 
-/** A hue and saturation as `data-hue-saturation` writes it. */
+/** A hue and saturation as `data-settings` writes it. */
 export function hueSaturationValue(look: Omit<HueSaturationLook, "filter">): string {
   return `${look.hue} ${look.saturation} ${look.lightness}`;
 }
@@ -2226,9 +2282,9 @@ function decodeURIComponentSafe(text: string): string {
 }
 
 /** Every layer's `data-src`, `data-snapshot`, `data-mask`, `data-font` and LUT
- * file's `data-lut` or `lut()` in `data-adjust` as written, one this host
- * can't draw included: the paths the canvas holds, as a delete's warning and
- * a move read them. */
+ * file's `lut()` in `data-adjust` as written, one this host can't draw
+ * included: the paths the canvas holds, as a delete's warning and a move read
+ * them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
   const tags = canvas.source?.layers;
   if (!tags) return [];
@@ -2238,16 +2294,33 @@ export function canvasPaths(canvas: ParsedCanvas): string[] {
   });
 }
 
+/** Whether a layer is drawn from the file `data-src-digest` speaks of: an
+ * image, or a LUT layer with a LUT file. */
+export function drawsSource(layer: CanvasLayer): layer is CanvasImageLayer | CanvasLutLayer {
+  return isImageLayer(layer) || (layer.kind === "adjustment" && layer.filter === "lut" && isLutPath(layer.lut));
+}
+
+export function sourcePath(layer: CanvasImageLayer | CanvasLutLayer): string {
+  return layer.kind === "adjustment" ? layer.lut : layer.src;
+}
+
 export function unsupportedPaths(layer: UnsupportedLayer): string[] {
   return layer.references.map(({ path }) => path);
 }
 
 function layerReferences(tag: StartTag): LayerReference[] {
+  const source = value(tag, "data-type")?.trim() === "lut" ? "lut" : "picture";
   return [
-    ...["data-src", "data-snapshot", "data-mask", "data-font", "data-lut"].flatMap<LayerReference>((name) => {
+    ...(
+      [
+        ["data-src", source],
+        ["data-snapshot", "picture"],
+        ["data-mask", "picture"],
+        ["data-font", "font"],
+      ] as const
+    ).flatMap<LayerReference>(([name, kind]) => {
       const path = value(tag, name)?.trim();
-      if (!path || (name === "data-lut" && !isLutPath(path))) return [];
-      return [{ kind: name === "data-font" ? "font" : name === "data-lut" ? "lut" : "picture", path }];
+      return path ? [{ kind, path }] : [];
     }),
     ...(value(tag, "data-adjust")?.split(";") ?? []).flatMap<LayerReference>((entry) => {
       const look = readLook(entry);
@@ -3402,14 +3475,17 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
   return patchLayer(writing, from, was, layer);
 }
 
-function adjustmentAttribute(layer: AdjustmentLayerLook): [string, string] {
-  if (layer.filter === "lut") return ["data-lut", layer.lut];
-  if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
-  if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
-  if (layer.filter === "vignette") return ["data-vignette", formatVignette(layer.vignette)];
-  if (layer.filter === "film") return ["data-film", filmValue(layer.film)];
-  if (layer.filter === "hue-saturation") return ["data-hue-saturation", hueSaturationValue(layer)];
-  return ["data-filter", filterCss(layer)];
+// What an adjustment layer's element says about its look, as `[name, value]`:
+// undefined for what its type has no use for.
+function lookAttributes(layer: CanvasAdjustmentLayer): [string, string | undefined][] {
+  const lut = layer.filter === "lut" ? layer : undefined;
+  const file = lut && isLutPath(lut.lut);
+  return [
+    ["data-settings", layer.filter === "lut" ? undefined : settingsValue(layer)],
+    ["data-src", file ? lut.lut : undefined],
+    ["data-src-digest", file ? lut.srcDigest : undefined],
+    ["data-look", file ? undefined : lut?.lut || undefined],
+  ];
 }
 
 function patchAdjustment(
@@ -3420,8 +3496,7 @@ function patchAdjustment(
 ): string {
   const { html, size } = writing;
   const element = html.slice(from.start, from.end);
-  const [oldName, oldValue] = adjustmentAttribute(was);
-  const [name, next] = adjustmentAttribute(layer);
+  const before = new Map(lookAttributes(was));
   const style = adjustmentStyle(
     layer,
     writing.stacks.get(layer) ?? 1,
@@ -3430,9 +3505,13 @@ function patchAdjustment(
     writing.masks.get(layer),
   );
   const tag = patchTag(html, from.tag, [
+    ["data-type", layer.filter, layer.filter !== was.filter],
     ...drawingAttributes(layer, was),
-    [oldName, undefined, oldName !== name],
-    [name, next, oldName !== name || oldValue !== next],
+    ...lookAttributes(layer).map(([name, next]): [string, string | undefined, boolean] => [
+      name,
+      next,
+      next !== before.get(name),
+    ]),
     ...maskAttributes(layer, was),
     ["style", style, true],
   ]);
@@ -3587,7 +3666,7 @@ function patchLayer(
   const was = made ? asImage(before, writing.size) : before;
   const drawn = pictureDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
-    ["data-kind", undefined, made],
+    ["data-type", undefined, made],
     ...extrusionAttributes(layer, was).map(([name, written, changed]): [string, string | undefined, boolean] => [
       name,
       written,
@@ -3595,6 +3674,7 @@ function patchLayer(
     ]),
     ...drawingAttributes(layer, was),
     ["data-src", layer.src, made || layer.src !== was.src],
+    ["data-src-digest", layer.srcDigest, layer.srcDigest !== was.srcDigest],
     ["data-x", String(layer.x), layer.x !== was.x],
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
@@ -3835,7 +3915,7 @@ function patchFill(writing: Writing, from: LayerSource, was: CanvasFillLayer, la
 
 // A shape switches between its SVG and its snapshot in the same place.
 function drawnEdits(from: LayerSource, text: string, slot: "svg" | "image" = "svg") {
-  const held = from[slot] ?? (value(from.tag, "data-kind")?.trim() === "shape" ? (from.svg ?? from.image) : undefined);
+  const held = from[slot] ?? (value(from.tag, "data-type")?.trim() === "shape" ? (from.svg ?? from.image) : undefined);
   const { start, end } = held ?? { start: from.contentEnd, end: from.contentEnd };
   return [{ start, end, text }];
 }
@@ -4097,10 +4177,11 @@ function newLayerHtml(
   if (isFillLayer(layer)) return newFillHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
   const attributes: [string, string][] = [["data-id", context.newId()]];
-  if (layer.kind === "group") attributes.push(["data-kind", "group"]);
+  if (layer.kind === "group") attributes.push(["data-type", "group"]);
   attributes.push(["data-name", layer.name]);
   if (layer.kind !== "group") {
     attributes.push(["data-src", layer.src]);
+    if (layer.srcDigest) attributes.push(["data-src-digest", layer.srcDigest]);
     if (layer.x !== 0) attributes.push(["data-x", String(layer.x)]);
     if (layer.y !== 0) attributes.push(["data-y", String(layer.y)]);
     if (layer.width !== undefined && layer.height !== undefined) {
@@ -4151,9 +4232,9 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, context: NewLayers, ind
   const { stacks, masks, size, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
-    ["data-kind", "adjustment"],
+    ["data-type", layer.filter],
     ["data-name", layer.name],
-    adjustmentAttribute(layer),
+    ...lookAttributes(layer).flatMap(([name, held]): [string, string][] => (held === undefined ? [] : [[name, held]])),
     ...drawingPairs(layer),
     ...statePairs(layer),
     ...maskPairs(layer),
@@ -4166,7 +4247,7 @@ function newFillHtml(layer: CanvasFillLayer, context: NewLayers, indent: string)
   const { stacks, masks, size, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
-    ["data-kind", layer.kind],
+    ["data-type", layer.kind],
     ["data-name", layer.name],
     fillAttribute(layer),
     ...drawingPairs(layer),
@@ -4180,7 +4261,7 @@ function newFillHtml(layer: CanvasFillLayer, context: NewLayers, indent: string)
 function newTextHtml(layer: CanvasTextLayer, context: NewLayers, indent: string): string {
   const attributes: [string, string][] = [
     ["data-id", context.newId()],
-    ["data-kind", "text"],
+    ["data-type", "text"],
     ["data-name", layer.name],
   ];
   attributes.push(...placedPairs(layer, [...typeAttributes(layer), ...extrusionAttributes(layer)]));
@@ -4192,7 +4273,7 @@ function newShapeHtml(layer: CanvasShapeLayer, context: NewLayers, indent: strin
   const drawn = fileShape(context, layer);
   const attributes: [string, string][] = [
     ["data-id", context.newId()],
-    ["data-kind", "shape"],
+    ["data-type", "shape"],
     ["data-name", layer.name],
     ...placedPairs(layer, [...shapeAttributes(layer), ...extrusionAttributes(layer)]),
     ["style", drawn.style],
@@ -4205,7 +4286,7 @@ function newObjectHtml(layer: CanvasObjectLayer, context: NewLayers, indent: str
   const { stacks, canvasPath, newId } = context;
   const attributes: [string, string][] = [
     ["data-id", newId()],
-    ["data-kind", "object"],
+    ["data-type", "object"],
     ["data-name", layer.name],
     ...placedPairs(layer, objectAttributes(layer)),
     ["style", layerStyle(layer, stacks.get(layer) ?? 1)],
@@ -4293,7 +4374,7 @@ export function newCanvasHtml(
   const faces = fontFaces(canvas.layers, canvasPath);
   const filters = canvasFilters(canvas.layers, canvas, context.masks);
   return `<!DOCTYPE html>
-<html data-format="canvas" data-format-version="1.0">
+<html data-format="canvas" data-format-version="${CANVAS_FORMAT_VERSION}">
 <head>
   <meta charset="utf-8">
   <title>${escapeHtml(canvas.name ?? "")}</title>

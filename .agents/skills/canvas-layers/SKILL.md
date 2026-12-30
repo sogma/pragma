@@ -68,7 +68,10 @@ All in `src/protocol/canvasFile.ts`:
 - Add the attribute to the set of each kind that takes it
   (`LAYER_ATTRIBUTES`, `OBJECT_ATTRIBUTES`, `TEXT_ATTRIBUTES`,
   `SHAPE_ATTRIBUTES`, `GRADIENT_ATTRIBUTES`, `SOLID_ATTRIBUTES`, `GROUP_ATTRIBUTES`,
-  `ADJUSTMENT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
+  `ADJUSTMENT_ATTRIBUTES`, `LUT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
+- A new adjustment is a `data-type` of its own with its values in
+  `data-settings`, listed in `SETTINGS_TYPES`. A new type drawn from a file
+  names it in `data-src`.
 - An effect is read in `readEffects` and written in `effectAttributes`. Its
   last word `hidden` switches it off and keeps its values.
 - A setting that names a file also goes through `mapLayerPaths`,

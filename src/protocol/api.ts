@@ -1317,6 +1317,26 @@ export interface CanvasImagesResponse {
   models: Record<string, CanvasLayerModel>;
 }
 
+// GET /api/canvas/digests — the SHA-256, as hex, of each image and LUT file
+// `src` names, read from the canvas at `path` and by the version it was taken
+// of; one that isn't there is absent. Apart from where the files land, as
+// it reads every one whole.
+export interface CanvasDigestsResponse {
+  digests: Record<string, { version: string; digest: string }>;
+}
+
+// POST /api/canvas/conversion — what converting the space's canvases came to
+// as it opened, answered once, as paths: those that were, the ones among them
+// History kept no earlier version of, those it can't convert, and those left
+// because the user has the host leave older files alone.
+// TODO(0.7.3): remove with src/server/canvasConversion.ts.
+export interface CanvasConversionResponse {
+  converted: string[];
+  unkept: string[];
+  left: string[];
+  waiting: string[];
+}
+
 // GET /api/canvas/recent — the space's canvases edited last, newest first,
 // each with what its picture is shown by, as a folder's listing has it.
 export type RecentCanvas = Pick<FolderEntry, "path" | "modified" | "canvasPicture" | "canvasTile" | "width" | "height">;
@@ -2920,6 +2940,12 @@ export interface SkillSettings {
 // not only those Pragma opens, one answer for every browser on the host.
 export interface FileTypeSettings {
   showAllFileTypes: boolean;
+}
+
+// GET and POST /api/older-files-settings: whether opening a space may rewrite
+// its files saved in an older format, one answer for every space on the host.
+export interface OlderFilesSettings {
+  convertOlderFiles: boolean;
 }
 
 // /api/history/* — earlier versions of the space's files, kept as host state.

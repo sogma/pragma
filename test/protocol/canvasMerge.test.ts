@@ -252,6 +252,20 @@ describe("a canvas change merged with the live canvas", () => {
     expect(kept).toEqual([{ kind: "value", layer: layerNamed(live.layers, "Sun"), keys: ["y"] }]);
   });
 
+  it("takes an image's file and its digest as one", () => {
+    const [was, now] = ["a", "b"].map((digit) => digit.repeat(64));
+    const base = canvas([image("i", "Sky", { srcDigest: was })]);
+    const accepted = canvas([image("i", "Sky", { srcDigest: now })]);
+    const relinked = canvas([image("i", "Sky", { src: "dusk.png", srcDigest: undefined })]);
+    expect(mergeCanvasChange(base, relinked, accepted).canvas.layers[0]).toMatchObject({
+      src: "Sky.png",
+      srcDigest: now,
+    });
+    expect(
+      mergeCanvasChange(base, canvas([image("i", "Sky", { srcDigest: was, x: 9 })]), accepted).canvas.layers[0],
+    ).toMatchObject({ x: 9, srcDigest: now });
+  });
+
   it("takes a line's two ends as one, and what it looks like apart from them", () => {
     const line = (over: object = {}): CanvasLayer => ({
       ...{ kind: "shape", shape: "line", id: "l", name: "Line", color: "#000000", opacity: 1 },

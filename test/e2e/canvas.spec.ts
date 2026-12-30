@@ -459,6 +459,38 @@ test("leaves self-contained when downloaded, drawing from a folder that holds no
   expectNear(await fromDisk(page, file), DRAWN, "the downloaded file from disk");
 });
 
+test("marks a linked image Changed once its file is replaced, till the change is accepted", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await put(root, `${folder}/art/side.png`, await solid("#ff0000", 20, 20));
+  const layer: CanvasLayer = { name: "Side", src: `/${folder}/art/side.png`, x: 0, y: 0, opacity: 1 };
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers: [layer] }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, 1);
+  const row = await canvasPanels(page);
+  const settings = page.getByRole("tabpanel", { name: "Controls" });
+  const digest = async () => /data-src-digest="([^"]*)"/.exec(await fileText(root, canvasPath)())?.[1];
+  await row.click();
+  await settings.getByLabel("X", { exact: true }).fill("4");
+  await page.keyboard.press("Enter");
+  await expect.poll(digest).toMatch(/^[0-9a-f]{64}$/);
+  const first = await digest();
+  await expect(row).not.toContainText("Changed");
+
+  await put(root, `${folder}/art/side.png`, await solid("#0000ff", 20, 20));
+  await expect(row).toContainText("Changed");
+  expect(await digest()).toBe(first);
+  await page.reload();
+  await expect(row).toContainText("Changed");
+  await row.click();
+  await settings.getByRole("button", { name: "Accept change" }).click();
+  await expect(row).not.toContainText("Changed");
+  await expect.poll(digest).not.toBe(first);
+});
+
 test("keeps an opacity edit over an image replaced under it, and exports what the pane shows", async ({
   page,
   request,
@@ -955,8 +987,8 @@ test("keeps an unsupported Vignette intact until deleted and restores it on undo
   const { root, canvasPath } = await made(request);
   const file = path.join(root, canvasPath);
   const read = () => readFile(file, "utf8");
-  const raw = `<li data-id="l_5e9c9e0e" data-name="Vignette" data-kind="adjustment"
-        data-vignette="-50 77 58" data-opacity="1"></li>`;
+  const raw = `<li data-id="l_5e9c9e0e" data-name="Vignette" data-type="vignette"
+        data-settings="-50 77 58" data-opacity="1"></li>`;
   await writeFile(
     file,
     (await read()).replace(/<li [^>]*data-name="Side"/, (side) => `${raw}\n    ${side}`),
@@ -975,7 +1007,7 @@ test("keeps an unsupported Vignette intact until deleted and restores it on undo
   await expect(page.locator(".editor-tab.active .editor-tab-lock")).toHaveCount(0);
   await vignette.click();
   await expect(page.getByRole("tabpanel", { name: "Controls" }).locator(".inline-warning")).toContainText(
-    'sets data-vignette to "-50 77 58"',
+    'sets data-settings to "-50 77 58"',
   );
   await rows.first().locator(".canvas-layer-eye").click();
   await expect.poll(read).toContain('data-visibility="hidden"');
@@ -1008,7 +1040,7 @@ test("lists a read-only canvas's problems in the Console and clears its tab lock
   await writeFile(
     file,
     original
-      .replace('data-format-version="1.0"', 'data-format-version="99.0"')
+      .replace('data-format-version="0.5"', 'data-format-version="99.0"')
       .replace('data-name="Side"', 'data-name="Side" data-blend="dissolve"'),
   );
   await page.goto("/");
@@ -1198,7 +1230,7 @@ test("drags the selected group together, then picks an individual layer with a c
   expectNear(await sample(await box.screenshot(), points), moved, "during the drag");
   await page.mouse.up();
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
-  await expect.poll(fileText(root, canvasPath)).toMatch(/data-name="Right"[^>]*data-x="30" data-y="10"/);
+  await expect.poll(fileText(root, canvasPath)).toMatch(/data-name="Right"[^>]*data-x="30"[^>]*data-y="10"/);
   expectNear(await asPng(request, canvasPath, points), moved, "the PNG");
   await page.mouse.click(at.x + 35 * zoom, at.y + 15 * zoom);
   await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
@@ -2083,7 +2115,7 @@ test("fills the canvas from + › Solid color, clear parts too, alike in the edi
   await rows.first().locator(".canvas-layer-name").click();
   await expect(swatch).toBeVisible();
   const text = fileText(root, canvasPath);
-  await expect.poll(text).toMatch(/data-kind="solid"\s+data-name="Solid color"\s+data-color="#000000"/);
+  await expect.poll(text).toMatch(/data-type="solid"\s+data-name="Solid color"\s+data-color="#000000"/);
 
   const black: Rgb[] = POINTS.map(() => [0, 0, 0]);
   expectNear(await asPng(request, canvasPath), black, "the PNG");
@@ -3448,7 +3480,7 @@ test("Film as an adjustment layer spreads light across layers and matches the ex
   await expect(editor.locator(".canvas-film-detail")).toBeVisible();
   await editor.getByRole("button", { name: "Grain enabled" }).click();
   await editor.getByRole("button", { name: "Bloom enabled" }).click();
-  await expect.poll(text).toContain('data-film="unbacked 35 ');
+  await expect.poll(text).toContain('data-settings="unbacked 35 ');
   await expect.poll(text).toContain("bloom(23 40 73 off)");
   const png = await asPng(request, canvasPath, points);
   expect(png[1][0] - plain[1][0]).toBeGreaterThan(30);
@@ -4687,7 +4719,7 @@ test("drags a filled adjustment label relatively and sets the value directly jus
   await page.mouse.move(x + 12, y, { steps: 3 });
   await page.mouse.up();
   await expect(slider).toHaveValue("6");
-  await expect.poll(fileText(root, canvasPath)).toContain('data-hue-saturation="6 0 0"');
+  await expect.poll(fileText(root, canvasPath)).toContain('data-settings="6 0 0"');
   await page.mouse.click(x, track.y + track.height - 2);
   expect(Number(await slider.inputValue())).toBeLessThan(-90);
   await page.keyboard.press("ControlOrMeta+z");
@@ -4711,7 +4743,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Levels", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Levels", "Dot", "Side"]);
-  const neutral = 'data-levels="rgb(0 1 255 0 255)"';
+  const neutral = 'data-settings="rgb(0 1 255 0 255)"';
   await expect.poll(text).toContain(neutral);
   const editor = page.locator("#inspector-controls .canvas-levels");
   await editor.getByRole("button", { name: "R", exact: true }).click();
@@ -4727,7 +4759,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   expect((await sample(await box.screenshot()))[1][0]).toBeLessThan(64);
   expect(await text()).toContain(neutral);
   await page.mouse.up();
-  await expect.poll(text).toContain('data-levels="r(');
+  await expect.poll(text).toContain('data-settings="r(');
   await expect(histogram).toHaveAttribute("d", before ?? "");
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toContain(neutral);
@@ -4735,7 +4767,7 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   const gamma = editor.getByRole("textbox", { name: "Gamma" });
   await gamma.fill("2");
   await gamma.press("Enter");
-  await expect.poll(text).toContain('data-levels="r(0 2 255 0 255)"');
+  await expect.poll(text).toContain('data-settings="r(0 2 255 0 255)"');
   const adjusted = [RED, [181, 128, 0] as const, RED, BLUE];
   expectNear(await sample(await box.screenshot()), adjusted, "the editor");
   expectNear(await fromDisk(page, path.join(root, canvasPath)), adjusted, "the file from disk");
@@ -5022,7 +5054,7 @@ test("makes a canvas for an image dropped on New Canvas with none open, and puts
   await expect(layers).toHaveText(["red"]);
   await expect
     .poll(fileText(root, `${folder}/art/red.canvas.html`))
-    .toContain('data-name="red" data-src="red.png" data-width="60" data-height="30"');
+    .toMatch(/data-name="red" data-src="red\.png" data-src-digest="[0-9a-f]{64}" data-width="60" data-height="30"/);
 
   // Dropped on the icon itself, it asks too, over the tree. Escape shuts the
   // folder picker alone, and a canvas made in another folder finds the image.
@@ -5390,7 +5422,7 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Curves", "Dot", "Side"]);
-  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await expect.poll(text).toContain('data-settings="rgb(0 0, 255 255)"');
   const editor = page.locator("#inspector-controls .canvas-curves");
   await expect(editor.getByRole("button", { name: /^(Add|Delete) point$/ })).toHaveCount(0);
   const resetAll = editor.getByRole("button", { name: "Reset all channels" });
@@ -5407,12 +5439,12 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await page.mouse.move(area.x + area.width / 2, area.y + area.height * 0.85, { steps: 4 });
   const red = async () => (await sample(await box.screenshot()))[1][0];
   expect(await red()).toBeLessThan(50);
-  expect(await text()).toContain('data-curves="rgb(0 0, 255 255)"');
+  expect(await text()).toContain('data-settings="rgb(0 0, 255 255)"');
   await page.mouse.up();
   const output = editor.getByRole("textbox", { name: "Output" });
   await output.fill("64");
   await output.press("Enter");
-  await expect.poll(text).toMatch(/data-curves="r\(0 0, \d+ 64, 255 255\)"/);
+  await expect.poll(text).toMatch(/data-settings="r\(0 0, \d+ 64, 255 255\)"/);
   const adjusted = [RED, [64, 128, 0] as const, RED, BLUE];
   expectNear(await sample(await box.screenshot()), adjusted, "the editor");
   expectNear(await fromDisk(page, path.join(root, canvasPath)), adjusted, "the file from disk");
@@ -5424,10 +5456,10 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await page.mouse.move(area.x - 40, area.y + area.height / 2, { steps: 4 });
   await expect(points.nth(1)).toHaveCSS("opacity", "0");
   expectNear(await sample(await box.screenshot()), DRAWN, "the deletion preview");
-  expect(await text()).toContain('data-curves="r(');
+  expect(await text()).toContain('data-settings="r(');
   await page.mouse.up();
   await expect(points).toHaveCount(2);
-  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await expect.poll(text).toContain('data-settings="rgb(0 0, 255 255)"');
   await page.keyboard.press("ControlOrMeta+z");
   await expect(points).toHaveCount(3);
   expectNear(await sample(await box.screenshot()), adjusted, "the restored point");
@@ -5444,11 +5476,11 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
 
   await reset.click();
   await expect(output).toHaveValue(input);
-  await expect.poll(text).toContain(`data-curves="r(0 0, ${input} ${input}, 255 255)"`);
+  await expect.poll(text).toContain(`data-settings="r(0 0, ${input} ${input}, 255 255)"`);
   expectNear(await sample(await box.screenshot()), DRAWN, "the point on the diagonal");
   await remove.click();
   await expect(points).toHaveCount(2);
-  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await expect.poll(text).toContain('data-settings="rgb(0 0, 255 255)"');
   await page.keyboard.press("ControlOrMeta+z");
   await expect(points).toHaveCount(3);
   await points.nth(1).click();
@@ -5461,7 +5493,7 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await expect(reset).toBeDisabled();
   await expect(resetAll).toBeDisabled();
   await expect(points).toHaveCount(2);
-  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await expect.poll(text).toContain('data-settings="rgb(0 0, 255 255)"');
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");
 });
 
@@ -5480,7 +5512,7 @@ test("adds an adjustment from the list of layers, its amount picked from its lis
   await page.locator(".canvas-view .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Invert", exact: true }).click();
-  await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="adjustment" data-name="Invert"');
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-type="invert" data-name="Invert"');
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Invert", "Dot", "Side"]);
   const inverted: Rgb[] = [
     [0, 255, 255],
@@ -5497,7 +5529,7 @@ test("adds an adjustment from the list of layers, its amount picked from its lis
   // Half inverted is a middle gray, whatever lay beneath.
   await page.getByRole("button", { name: "Show invert presets" }).click();
   await page.getByRole("menuitemradio", { name: "50%", exact: true }).click();
-  await expect.poll(text, { timeout: 10_000 }).toContain('data-filter="invert(50%)"');
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-settings="50%"');
   const gray: Rgb[] = [
     [128, 128, 128],
     [128, 128, 128],
@@ -5566,7 +5598,7 @@ test("sets a blend mode and wraps a layer in a group from the sidebars", async (
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu .has-submenu", { hasText: "Add layer" }).hover();
   await page.getByRole("menuitem", { name: "Group", exact: true }).click();
-  await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="group" data-name="Group 1"');
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-type="group" data-name="Group 1"');
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Group 1", "Dot", "Side"]);
   await expect(rows.nth(1)).toHaveAttribute("aria-level", "2");
   expectNear(await sample(await box.screenshot()), multiplied, "the editor, passed through");
@@ -5575,7 +5607,7 @@ test("sets a blend mode and wraps a layer in a group from the sidebars", async (
   await expect(blend).toHaveAttribute("aria-label", "Blend mode: Pass through");
   await blend.click();
   await mode("Normal").click();
-  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-kind="group" data-name="Group 1" style="z-index: 2"/);
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-type="group" data-name="Group 1" style="z-index: 2"/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor, isolated");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk, isolated");
   expectNear(await asPng(request, canvasPath), DRAWN, "the PNG, isolated");
@@ -5868,7 +5900,7 @@ test("adds an SVG from Add layer at its own size, and the editor, the file from 
   await expect
     .poll(text, { timeout: 10_000 })
     .toMatch(
-      /data-name="mark" data-src="[^"]*\/art\/mark\.svg" data-width="10" data-height="20" data-replacement-fit="crop"[^>]*left: 5px; top: 10px/,
+      /data-name="mark" data-src="[^"]*\/art\/mark\.svg" data-src-digest="[0-9a-f]{64}" data-width="10" data-height="20" data-replacement-fit="crop"[^>]*left: 5px; top: 10px/,
     );
 
   const points: readonly (readonly [number, number])[] = [

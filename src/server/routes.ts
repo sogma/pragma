@@ -11,6 +11,7 @@ import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { SPACE_HEADER } from "../protocol/api.ts";
 import type { AuthCheck } from "./auth.ts";
+import { mountCanvasConversion } from "./canvasConversion.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
 import { shippedContextSources } from "./modules.ts";
@@ -98,6 +99,8 @@ export function createSpaceApiRoutes(
     c.header(SPACE_HEADER, space);
     await next();
   });
+  // TODO(0.7.3): remove with src/server/canvasConversion.ts.
+  mountCanvasConversion(app, spaceRoot);
   app.use(nameWrites);
   const editorSandbox = options.ownMachine && options.editorSandbox ? createEditorSandbox(spaceRoot) : undefined;
   if (editorSandbox) app.use(editorSandbox.read);
