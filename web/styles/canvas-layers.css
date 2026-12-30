@@ -68,6 +68,7 @@
 .canvas-layer-block {
   --canvas-row-state: var(--bg-panel);
   --canvas-row-tint: 8%;
+  position: relative;
 }
 
 :is(.canvas-layer-block, .canvas-layer-row, .canvas-layer-part) {
@@ -96,6 +97,7 @@
    block. Its tint covers the list's gap instead of closing it: the rows keep
    their places, and two filled rows still don't touch. */
 .canvas-layer-block.joined {
+  --canvas-guide-reach: 1px;
   margin-top: -1px;
   padding-top: 1px;
   border-start-start-radius: 0;
@@ -105,6 +107,24 @@
 .canvas-layer-block:has(+ .joined) {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
+}
+
+/* A line under each open group's folder, down every layer in it, drawn
+   block by block. Last in its block, so it lies over the rows' fills. Each
+   reaches up over the gap and 1px into the block before: at a fractional
+   scale two ends that only meet can round apart. */
+.canvas-layer-guide {
+  position: absolute;
+  inset-block: calc(-1 * var(--canvas-guide-reach, 2px)) 0;
+  /* The folder's left edge, not its middle: a layer's thumbnail starts 4px
+     further in, and a nested group's chevron ends just before. */
+  inset-inline-start: calc(27.5px + var(--indent, 0px));
+  border-inline-start: 1px solid var(--indent-guide);
+  pointer-events: none;
+}
+
+.canvas-layer-guide.active {
+  border-color: var(--indent-guide-active);
 }
 
 /* --indent is set per row: how many groups hold the layer. */

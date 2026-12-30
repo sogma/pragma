@@ -7245,6 +7245,23 @@ export function createCanvasPane(
     return isFxFolded(layer) || isTakenOut(layer) ? [] : partsOf(layer);
   }
 
+  // The groups whose guides are darker: those directly holding a selected
+  // layer. A selected adjustment or effect darkens its own list's guide alone.
+  function markedGroups(): Set<string> {
+    const picked = multiple ? pickedRows.selected() : selected && !currentPart() ? [selected] : [];
+    return new Set(picked.map((at) => pathKey(at.slice(0, -1))));
+  }
+
+  // A guide for each group around the layer at `at`, the outermost first.
+  function groupGuides(at: LayerPath, marked: ReadonlySet<string>): HTMLElement[] {
+    return at.slice(1).map((_, depth) => {
+      const guide = el("span", "canvas-layer-guide");
+      guide.style.setProperty("--indent", `${depth * INDENT}px`);
+      guide.classList.toggle("active", marked.has(pathKey(at.slice(0, depth + 1))));
+      return guide;
+    });
+  }
+
   // The rows the list shows, in order: each layer, then its adjustments
   // and its effects while they are unfolded.
   function shownRows(): { node: LayerNode; part?: LayerPart }[] {
@@ -7272,6 +7289,7 @@ export function createCanvasPane(
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     const thumbMasks: ShownMask[] = [];
+    const marked = markedGroups();
     list.replaceChildren(
       ...(standIn?.said.length ? [canvasChangeRow(standIn.said, !selectedLayer())] : []),
       ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
@@ -7329,6 +7347,7 @@ export function createCanvasPane(
           if (first) block.append(partsLabel(depth, "adjust" in part));
           block.append(partRow(at, depth, layer, part));
         }
+        block.append(...groupGuides(at, marked));
         return block;
       }),
     );

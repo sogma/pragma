@@ -6098,6 +6098,57 @@ describe("a locked layer", () => {
   });
 });
 
+describe("the guides of open groups", () => {
+  const group = (name: string, layers: CanvasLayer[], fields: Partial<CanvasGroup> = {}): CanvasGroup => ({
+    kind: "group",
+    name,
+    opacity: 1,
+    isolation: "pass-through",
+    layers,
+    ...fields,
+  });
+  const LAST = { ...BENEATH, name: "Last" };
+  // Each layer's guides, the outermost group's first: | a line, # a darker one.
+  const guides = ({ pane }: SetUp) =>
+    Object.fromEntries(
+      [...pane.layers.element.querySelectorAll<HTMLElement>(".canvas-layer-block")].map((block) => [
+        block.querySelector(".canvas-layer-name")?.textContent,
+        [...block.querySelectorAll(".canvas-layer-guide")]
+          .map((guide) => (guide.classList.contains("active") ? "#" : "|"))
+          .join(""),
+      ]),
+    );
+
+  it("draws one for each group around a layer, darker for the group directly holding the selected one", async () => {
+    const setUp = await openLayers([group("Outer", [OVER, group("Inner", [BENEATH])]), LAST]);
+    setUp.pane.showCanvasSettings();
+    expect(guides(setUp)).toEqual({ Outer: "", Over: "|", Inner: "|", Beneath: "||", Last: "" });
+    pressRow(setUp.pane, 3);
+    expect(guides(setUp)).toEqual({ Outer: "", Over: "|", Inner: "|", Beneath: "|#", Last: "" });
+    pressRow(setUp.pane, 2);
+    expect(guides(setUp)).toEqual({ Outer: "", Over: "#", Inner: "#", Beneath: "#|", Last: "" });
+    pressRow(setUp.pane, 0);
+    expect(guides(setUp)).toEqual({ Outer: "", Over: "|", Inner: "|", Beneath: "||", Last: "" });
+  });
+
+  it("darkens the guide of every group that holds one of several selected layers", async () => {
+    const setUp = await openLayers([group("One", [OVER]), group("Two", [BENEATH]), group("Three", [LAST])]);
+    pressRow(setUp.pane, 1);
+    pressRow(setUp.pane, 5, { ctrlKey: true });
+    expect(guides(setUp)).toEqual({ One: "", Over: "#", Two: "", Beneath: "|", Three: "", Last: "#" });
+  });
+
+  it("leaves the group's own effects clear, and a selected effect darkens its own list's guide alone", async () => {
+    const blur = { radius: 4, edges: "soft" as const };
+    const setUp = await openLayers([group("Things", [{ ...OVER, blur }], { blur })]);
+    const effects = () => [...setUp.pane.layers.element.querySelectorAll(".canvas-layer-part")];
+    expect(effects()).toHaveLength(2);
+    effects()[1].dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
+    expect(guides(setUp)).toEqual({ Things: "", Over: "|" });
+    expect(effects().map((row) => row.classList.contains("guide-active"))).toEqual([false, true]);
+  });
+});
+
 describe("a layer's label color", () => {
   const blockOf = (setUp: SetUp, name: string) => {
     const block = rowNamed(setUp, name).closest<HTMLElement>(".canvas-layer-block");
