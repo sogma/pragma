@@ -41,9 +41,11 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 <!-- TODO(0.7.3): remove this section with src/server/canvasConversion.ts. -->
 ### Upgrading to 0.7.1 or 0.7.2
 
-Canvases have a new file format. Pragma updates every canvas in a space when it opens the space and lists them in the Console. When History is on, it keeps the earlier versions for up to 7 days. **Open each of your spaces once in 0.7.1 or 0.7.2.** Later releases open canvases in the old format as read-only. Canvases in read-only libraries and in the Trash aren't updated.
+**Open each of your spaces once in 0.7.1 or 0.7.2.** Pragma migrates older canvases to the new file format and lists them in the Console. When History is on, it keeps the earlier versions for up to 7 days. Canvases in read-only libraries and in the Trash aren't updated.
 
-To have Pragma leave the files of other spaces alone, turn off **Convert older files automatically** in Settings → Advanced before opening them.
+Once the migration succeeds, Pragma skips the scan on this machine. Older canvases added or restored afterward open read-only. Later releases open all canvases in the old format as read-only.
+
+To leave older files unchanged in other spaces, turn off **Automatic file migration** in Settings → Advanced before opening those spaces.
 
 ### Upgrading from 0.6 to 0.7.0
 
@@ -189,6 +191,7 @@ Settings manages the other fields on every host:
 - `sharing`: `{ kind: "s3", endpoint, bucket, region?, accessKeyId }`, an S3-compatible bucket (Settings → Files → Sharing) that frames and references go through for a provider that takes them only as links. Each file is reached by a link that expires after a day and deleted when its job ends. Its secret access key rests with the API keys.
 - `moveToTrash`: whether Delete moves files to the trash (Settings → Files). On when absent.
 - `showAllFileTypes`: whether the space lists every file, to the assistant and agents too (Settings → Files). Off when absent.
+- `convertOlderFiles` controls **Automatic file migration** in Settings → Advanced. It defaults to on. Pragma records completed migrations in `spaceStorage/<id>/migrations.json` under the configuration directory. Disabled or incomplete migrations stay pending.
 - `spaces` and `recentSpaceIds`: the registry of known spaces, `id → { path, label, trusted }`, which also records where each library a space declares sits on this machine, and the switcher's short list of ids.
 
 Publish targets go in `publishers`, described in [publisher configuration](docs/publishing.md#publisher-configuration).

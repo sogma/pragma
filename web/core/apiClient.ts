@@ -1322,7 +1322,7 @@ export async function postFileTypeSettings(showAllFileTypes: boolean): Promise<v
 
 export async function fetchOlderFilesSettings(): Promise<OlderFilesSettings> {
   return request<OlderFilesSettings>("/api/older-files-settings", {
-    fallback: "Failed to load the older files setting",
+    fallback: "Failed to load the Automatic file migration setting",
   });
 }
 
@@ -1330,7 +1330,7 @@ export async function postOlderFilesSettings(convertOlderFiles: boolean): Promis
   await requestVoid("/api/older-files-settings", {
     method: "POST",
     body: { convertOlderFiles } satisfies OlderFilesSettings,
-    fallback: "Couldn't save the older files setting",
+    fallback: "Couldn't save the Automatic file migration setting",
   });
 }
 

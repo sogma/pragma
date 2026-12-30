@@ -46,7 +46,7 @@ it("names the canvases left as they are without opening the Console", async () =
     [
       "info",
       "2 canvases are in an older format",
-      [expect.any(String), expect.any(String), A, B],
+      [expect.stringContaining("turn on Automatic file migration and reopen the space"), expect.any(String), A, B],
       { kind: "olderFiles" },
     ],
   ]);

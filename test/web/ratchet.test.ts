@@ -523,6 +523,7 @@ const STORE_MODULES = [
   "src/server/historyStore.ts",
   "src/server/jobs.ts",
   "src/server/layoutStore.ts",
+  "src/server/migrationStore.ts",
   "src/server/thumbnailStore.ts",
   "src/server/uploadIds.ts",
   "src/server/waveformStore.ts",

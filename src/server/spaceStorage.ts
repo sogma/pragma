@@ -5,6 +5,7 @@ import { removeSpaceStorage } from "../config/loadConfig.ts";
 import { grantStore } from "./grantStore.ts";
 import { historyStore } from "./historyStore.ts";
 import { layoutStore } from "./layoutStore.ts";
+import { migrationStore } from "./migrationStore.ts";
 import { threadStore } from "./threadStore.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
 import { withSandboxRecords } from "./workArea/sandboxStore.ts";
@@ -29,6 +30,7 @@ export async function forgetSpaceStorage(spaceId: string, unregister?: () => voi
         grantStore().clear(spaceId),
         historyStore().clear(spaceId),
         layoutStore().clear(spaceId),
+        migrationStore().clear(spaceId),
       ]);
       await removeSpaceStorage(spaceId);
     },

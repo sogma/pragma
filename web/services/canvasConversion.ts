@@ -24,8 +24,8 @@ export async function tell(
   if (waiting.length) {
     const label = `${count(waiting)} ${waiting.length === 1 ? "is" : "are"} in an older format`;
     const how = [
-      "Older canvases open read-only. To update them, turn on Convert older files automatically and reopen the space.",
-      "Pragma 0.7.2 is the last version that can.",
+      "Older canvases open read-only. To update them, turn on Automatic file migration and reopen the space.",
+      "Pragma 0.7.2 is the last version that can migrate these canvases.",
     ];
     log("info", label, [...how, ...waiting], { kind: "olderFiles" });
   }

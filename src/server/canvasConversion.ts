@@ -2,7 +2,7 @@
 // Turns canvases saved before 0.7.1 into the current format.
 import type { Hono } from "hono";
 import { type HTMLElement, parse } from "node-html-parser";
-import { convertsOlderFiles, loadGlobalConfig } from "../config/loadConfig.ts";
+import { convertsOlderFiles, findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { CanvasConversionResponse } from "../protocol/api.ts";
 import { CANVAS_FORMAT_VERSION, canvasVersionAge, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { isBuiltInLook } from "../protocol/looks.ts";
@@ -10,6 +10,7 @@ import { type Attribute, readStartTag } from "../protocol/startTag.ts";
 import { isCanvasFile } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { keepVersion, writeDocument } from "./history.ts";
+import { migrationStore } from "./migrationStore.ts";
 import { withFileLock } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 
@@ -35,7 +36,7 @@ export function convertCanvas(html: string): string | undefined {
   try {
     root = parse(html);
   } catch {
-    return html;
+    return undefined;
   }
   const page = root.querySelector("html");
   if (page?.getAttribute("data-format") !== "canvas") return html;
@@ -104,12 +105,9 @@ function layerEdits(html: string, start: number): Edit[] | undefined {
   return one ? [typed(one[1]), settings(one[2].trim())] : undefined;
 }
 
-/** Converts every canvas in the space, each file whole, unless the user has
- * older files left alone. One that can't be converted is left as it is. */
-export async function convertCanvases(spaceRoot: string): Promise<CanvasConversionResponse> {
-  const converts = convertsOlderFiles(loadGlobalConfig());
+async function scanCanvases(spaceRoot: string, converts: boolean): Promise<CanvasConversionResponse> {
   const [converted, unkept, left, waiting]: string[][] = [[], [], [], []];
-  const { files } = await walkSpace(spaceRoot, "skip");
+  const { files } = await walkSpace(spaceRoot, "fail");
   for (const canvas of files.filter(isCanvasFile).sort()) {
     const filePath = contentFiles.path(spaceRoot, canvas);
     await withFileLock(filePath, async () => {
@@ -135,6 +133,26 @@ export async function convertCanvases(spaceRoot: string): Promise<CanvasConversi
   return { converted, unkept, left, waiting };
 }
 
+const emptyReport = (): CanvasConversionResponse => ({ converted: [], unkept: [], left: [], waiting: [] });
+
+export async function convertCanvases(spaceRoot: string): Promise<CanvasConversionResponse> {
+  let report = emptyReport();
+  const run = async () => {
+    const enabled = convertsOlderFiles(loadGlobalConfig());
+    report = await scanCanvases(spaceRoot, enabled);
+    return enabled && report.left.length === 0;
+  };
+  try {
+    const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
+    if (spaceId === undefined) await run();
+    else await migrationStore().runIfPending(spaceId, "canvas-0.5", run);
+  } catch (error) {
+    // If saving the completion failed, still tell the user which files changed.
+    console.warn("Couldn't finish the canvas migration", error);
+  }
+  return report;
+}
+
 // What each space's conversion came to, till a window has said so. Kept by
 // space, not by app: a change of the assistant's settings rebuilds the app.
 const untold = new Map<string, CanvasConversionResponse>();
@@ -142,20 +160,25 @@ const untold = new Map<string, CanvasConversionResponse>();
 /** Converts the space's canvases as `app` opens, and holds every request till
  * that is done, so nothing reads one in the old format. */
 export function mountCanvasConversion(app: Hono, spaceRoot: string): void {
-  const done = convertCanvases(spaceRoot).then(
-    (outcome) => {
-      const count = outcome.converted.length;
-      if (count) console.log(`Updated ${count} ${count === 1 ? "canvas" : "canvases"} to the new format`);
-      untold.set(spaceRoot, outcome);
-    },
-    () => undefined,
-  );
+  const done = convertCanvases(spaceRoot).then((outcome) => {
+    const count = outcome.converted.length;
+    if (count) console.log(`Updated ${count} ${count === 1 ? "canvas" : "canvases"} to the new format`);
+    // A retry replaces the warnings, but a window still needs to hear about
+    // every file changed before it could ask.
+    const prior = untold.get(spaceRoot);
+    if (prior?.converted.length) {
+      outcome.converted = [...new Set([...prior.converted, ...outcome.converted])];
+      outcome.unkept = [...new Set([...prior.unkept, ...outcome.unkept])];
+    }
+    if (outcome.converted.length || outcome.left.length || outcome.waiting.length) untold.set(spaceRoot, outcome);
+    else untold.delete(spaceRoot);
+  });
   app.use(async (_, next) => {
     await done;
     await next();
   });
   app.post("/api/canvas/conversion", (c) => {
-    const told = untold.get(spaceRoot) ?? { converted: [], unkept: [], left: [], waiting: [] };
+    const told = untold.get(spaceRoot) ?? emptyReport();
     untold.delete(spaceRoot);
     return c.json<CanvasConversionResponse>(told);
   });
