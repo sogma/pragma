@@ -203,12 +203,14 @@ import {
 import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMarks.ts";
 import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
 import { createCanvasChangeSaid } from "../../lib/canvasChangeSaid.ts";
+import { fieldNames } from "../../lib/canvasChangeText.ts";
 import { createCompareLine, layersWithout } from "../../lib/canvasCompare.ts";
 import {
   addEffectItems,
   createEffectFields,
   createStrokeFields,
   EFFECT_NAMES,
+  EFFECT_ORDER,
   type EffectKey,
   effectKeys,
   effectList,
@@ -228,6 +230,7 @@ import {
   snapLine,
   type TurnedBox,
 } from "../../lib/canvasGradientLine.ts";
+import { createCanvasHistory } from "../../lib/canvasHistory.ts";
 import {
   isNumberSetting,
   LAYER_LOOKS,
@@ -269,7 +272,12 @@ import { createPathFields } from "../../lib/canvasPathFields.ts";
 import { createCanvasPen, type PenShown } from "../../lib/canvasPen.ts";
 import { magnifyBitmap } from "../../lib/canvasPixels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
-import { type CanvasLayersPart, type CanvasReader, createCanvasReader } from "../../lib/canvasReader.ts";
+import {
+  type CanvasHistoryPart,
+  type CanvasLayersPart,
+  type CanvasReader,
+  createCanvasReader,
+} from "../../lib/canvasReader.ts";
 import type { RepairTarget } from "../../lib/canvasRepair.ts";
 import { createSelectionBrushPanel } from "../../lib/canvasSelectionBrush.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
@@ -291,7 +299,7 @@ import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { downloadFile } from "../../lib/download.ts";
-import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
+import { createEditHistory, type EditHistoryEntry, type EditStep } from "../../lib/editHistory.ts";
 import { drawsHtml } from "../../lib/elementCanvas.ts";
 import type { ImageDrag } from "../../lib/entryDrag.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
@@ -592,6 +600,43 @@ function lookFields(layer: CanvasLayer, index: number | undefined, change: LookC
   };
 }
 
+function partEditLabel(name: string, was?: { hidden?: boolean }, now?: { hidden?: boolean }): string {
+  if (!was) return `Add ${name}`;
+  if (!now) return `Remove ${name}`;
+  if (!!now.hidden !== !!was.hidden) return `${now.hidden ? "Hide" : "Show"} ${name}`;
+  return `Change ${name}`;
+}
+
+// Name the requested change before a linked mask, an automatic text name
+// or a refit of the canvas adds other changes to the same step.
+function layerEditLabel(layer: CanvasLayer, change: LayerChange): string {
+  if ("text" in change) return "Edit Text";
+  if ("name" in change) return "Rename Layer";
+  if ("hidden" in change) return change.hidden ? "Hide Layer" : "Show Layer";
+  if ("locked" in change) return change.locked ? "Lock Layer" : "Unlock Layer";
+  if ("src" in change) return "Replace Image";
+  if ("srcDigest" in change) return "Update Source";
+  if ("replacementFit" in change) return "Fit Image";
+  if ("path" in change) return "Edit Path";
+  if ("width" in change || "height" in change || "scaleX" in change || "scaleY" in change) return "Resize Layer";
+  if ("x" in change || "y" in change) return "Move Layer";
+  if ("rotation" in change) return "Rotate Layer";
+  if ("blend" in change) return "Change Blend Mode";
+  if ("mask" in change) return partEditLabel("Mask", layer.mask, change.mask);
+  if ("adjustments" in change && takesEffects(layer)) {
+    const before = layer.adjustments ?? [];
+    const after = change.adjustments ?? [];
+    const removed = before.find((look) => !after.includes(look));
+    const added = after.find((look) => !before.includes(look));
+    const look = added ?? removed;
+    return look ? partEditLabel(lookItem(look.filter).label, removed, added) : "Reorder Adjustments";
+  }
+  const effect = EFFECT_ORDER.find((key) => key in change);
+  if (effect) return partEditLabel(EFFECT_NAMES[effect], effectOf(layer, effect), change[effect]);
+  if (layer.kind === "adjustment" && !("opacity" in change)) return `Change ${lookItem(layer.filter).label}`;
+  return `Change ${fieldNames(Object.keys(change))[0] ?? "Layer"}`;
+}
+
 // A row the list shows under its layer: one of its adjustments, by its
 // place in the layer's list, or one of its effects.
 type LayerPart = { adjust: number } | { effect: EffectKey };
@@ -845,6 +890,7 @@ export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" 
   readonly reader: CanvasReader;
   /** The list of its layers, for such a view to show. */
   readonly layers: CanvasLayersPart;
+  readonly history: CanvasHistoryPart;
   /** Selects the topmost layer using the file at `file` and shows it. */
   revealFile(file: string): void;
   /** Shows a line of the assistant's change to the canvas. */
@@ -1318,6 +1364,7 @@ export function createCanvasPane(
   // they are on screen.
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
+  const historyList = createCanvasHistory(history, jumpHistory);
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
   const shownNow = (): ShownEdit => ({
     selected,
@@ -1343,12 +1390,12 @@ export function createCanvasPane(
       while (dragging || dropDrawn || pressing) await new Promise((resolve) => window.setTimeout(resolve, 30));
       if (waits) stopTyping();
     },
-    land({ layers: next, light, width, height, ppi, infinite }, beforeApply) {
+    land({ layers: next, light, width, height, ppi, infinite }, { label, beforeApply }) {
       const change = prepareChange(next, { width, height }, { light, ppi, infinite });
       if (!change) return false;
       const was = snapshotsOf(layers);
       beforeApply?.();
-      change.apply();
+      change.apply(label);
       // Its file goes with this save: one that comes back is a new one.
       const kept = snapshotsOf(layers);
       for (const src of was) if (!kept.has(src) && deps.painted.picture(src)) delete images[src];
@@ -1521,7 +1568,7 @@ export function createCanvasPane(
       toolColumn.straighten(area.straight());
     },
     kept(was) {
-      history.viewed({ ...shownNow(), area: was }, shownNow());
+      history.viewed({ ...shownNow(), area: was }, shownNow(), area.selected() ? "Select Area" : "Deselect");
     },
   });
   const wand = createCanvasWand(
@@ -2394,7 +2441,7 @@ export function createCanvasPane(
     if (pressing || (focused && inPanels && takesTyping(focused))) return;
     if (unfitted === layers && !loading.active()) {
       unfitted = undefined;
-      prepareChange(layers, canvasSize(), { finishing: true })?.apply();
+      prepareChange(layers, canvasSize(), {})?.apply(null);
     }
     if (!landedDue) return;
     const due = landedDue;
@@ -3706,7 +3753,7 @@ export function createCanvasPane(
       const shown = layerAtPath(shownLayers(), at);
       const moved = keep && (offset.x || offset.y) && canEditLayer(at);
       if (moved && now && shown && sameLayer(shown, layer)) {
-        commit(replaceAt(layers, at, translated(now, offset.x, offset.y)));
+        commit("Move Layer", replaceAt(layers, at, translated(now, offset.x, offset.y)));
       } else drawStage();
     };
     const up = () => stop(true);
@@ -3891,7 +3938,7 @@ export function createCanvasPane(
       }
       const at = above();
       added = true;
-      commit(insertAt(layers, at, layer));
+      commit("Draw Shape", insertAt(layers, at, layer));
       pickTool("move");
       select(at);
     };
@@ -3987,7 +4034,7 @@ export function createCanvasPane(
     const change = prepareChange(next, canvasSize(), {});
     if (!change) return;
     beforeApply();
-    change.apply();
+    change.apply(!layer ? "Delete Path" : fresh ? "Draw Path" : "Edit Path");
   }
 
   // Selects what the path goes around, for a fill or a mask.
@@ -4212,7 +4259,10 @@ export function createCanvasPane(
         return;
       }
       const next = layerFor(made.frame, `${folder}/${deps.painted.add(made, base)}`);
-      commit(own ? replaceAt(layers, at, next) : insertAt(layers, at, next));
+      commit(
+        tool === "eraser" ? "Eraser Stroke" : "Brush Stroke",
+        own ? replaceAt(layers, at, next) : insertAt(layers, at, next),
+      );
       // Its file goes with this save: one that comes back is a new one.
       if (own && deps.painted.of(own.src)) delete images[own.src];
       if (!own) select(at);
@@ -4263,13 +4313,20 @@ export function createCanvasPane(
 
   // Gives the layer at `at` a mask with these pixels, made from `before`. One
   // drawn live as `live` stays till the layer's own drawing has it.
-  function setMask(at: LayerPath, layer: CanvasLayer, made: PlacedMask, before?: PaintedImage, live?: LiveMask): void {
+  function setMask(
+    label: string,
+    at: LayerPath,
+    layer: CanvasLayer,
+    made: PlacedMask,
+    before?: PaintedImage,
+    live?: LiveMask,
+  ): void {
     const folder = ownFolder();
     if (folder === undefined) return;
     const src = `${folder}/${deps.painted.add(made.image, before)}`;
     if (live) liveMask = { live, at, src };
     const was = layer.mask?.src;
-    commit(replaceAt(layers, at, { ...layer, mask: maskWith(layer.mask, made, src) }));
+    commit(label, replaceAt(layers, at, { ...layer, mask: maskWith(layer.mask, made, src) }));
     // Its file goes with this save: one that comes back is a new one.
     if (was !== undefined && deps.painted.of(was)) delete images[was];
     if (!live) return;
@@ -4281,7 +4338,12 @@ export function createCanvasPane(
 
   // Redraws the picked mask by `edit`, once its picture is read. `done` hears
   // that it landed.
-  function editMask(edit: (placed: PlacedMask) => PaintedImage | undefined, onGrid: boolean, done?: () => void): void {
+  function editMask(
+    label: string,
+    edit: (placed: PlacedMask) => PaintedImage | undefined,
+    onGrid: boolean,
+    done?: () => void,
+  ): void {
     const at = selected;
     const layer = selectedLayer();
     const mask = currentMask();
@@ -4297,7 +4359,7 @@ export function createCanvasPane(
       const now = layerAtPath(layers, at);
       if (!now || !sameLayer(now, layer) || !canEditLayer(at) || dragging) return;
       const image = edit(placed);
-      if (image) setMask(at, now, { image, box: placed.box }, placed.image);
+      if (image) setMask(label, at, now, { image, box: placed.box }, placed.image);
       done?.();
     };
     if (before instanceof Promise) before.then(land, () => group.announce(unread));
@@ -4325,7 +4387,7 @@ export function createCanvasPane(
     // Picked ahead of the edit, so a Redo picks it too.
     selected = maskPicked = at;
     selectedPart = undefined;
-    setMask(at, layer, made);
+    setMask("Add Mask", at, layer, made);
     select(at, undefined, true);
   }
 
@@ -4333,6 +4395,7 @@ export function createCanvasPane(
     const shape = area.current();
     if (shape) {
       editMask(
+        shows ? "Reveal Selection" : "Hide Selection",
         (placed) => withArea(placed, shape, shows),
         true,
         () => void area.clear(),
@@ -4340,7 +4403,7 @@ export function createCanvasPane(
     }
   }
 
-  const invertMask = () => editMask(({ image }) => invertedMask(image), false);
+  const invertMask = () => editMask("Invert Mask", ({ image }) => invertedMask(image), false);
 
   // Removing a mask selects its layer, all of which shows.
   function removeMask(at = selected): void {
@@ -4437,7 +4500,14 @@ export function createCanvasPane(
         const now = layerAtPath(layers, at);
         if (made && base && now && canEditLayer(at) && sameLayer(now, layer)) {
           // One that failed since the last step is gone from the stage.
-          setMask(at, now, { image: made, box: base.box }, base.image, liveMask?.live === shown ? shown : undefined);
+          setMask(
+            tool === "eraser" ? "Erase Mask" : "Paint Mask",
+            at,
+            now,
+            { image: made, box: base.box },
+            base.image,
+            liveMask?.live === shown ? shown : undefined,
+          );
           return;
         }
         dropLiveMask();
@@ -4550,7 +4620,7 @@ export function createCanvasPane(
         changeLater(at, holder, { gradient: next });
         return;
       }
-      commit(insertAt(layers, at, { ...holder, gradient: next }));
+      commit("Draw Gradient", insertAt(layers, at, { ...holder, gradient: next }));
       select(at);
     });
   }
@@ -4970,7 +5040,7 @@ export function createCanvasPane(
     measuring = undefined;
     if (dragging || edit?.tree !== layers || staged !== layers || !canEdit()) return;
     edit.anchor?.();
-    if (edit.tree === layers && isInfinite()) commit(layers);
+    if (edit.tree === layers && isInfinite()) commit("Fit Canvas", layers);
   }
 
   function resizeText(
@@ -5104,12 +5174,13 @@ export function createCanvasPane(
   // left out keeps the file's, and `infinite` the file's extent. An infinite
   // canvas is refitted to its layers first, the view kept where it was.
   function commit(
+    label: string,
     next: readonly CanvasLayer[],
     size: Size = canvasSize(),
     ppi?: number | null,
     infinite?: boolean,
   ): void {
-    prepareChange(next, size, { ppi, infinite })?.apply();
+    prepareChange(next, size, { ppi, infinite })?.apply(label);
   }
 
   // Imports write the exact HTML we prepared, including its new layer id.
@@ -5123,7 +5194,6 @@ export function createCanvasPane(
       light,
       imported,
       source,
-      finishing,
     }: {
       ppi?: number | null;
       infinite?: boolean;
@@ -5131,8 +5201,6 @@ export function createCanvasPane(
       light?: ObjectLight;
       imported?: CanvasLayer;
       source?: SaveSource;
-      /** The rest of the last edit, which one Undo takes back with it. */
-      finishing?: boolean;
     },
   ) {
     if (!format || !parsed || !path || !canEdit()) return;
@@ -5167,7 +5235,8 @@ export function createCanvasPane(
     return {
       content,
       layers: read.layers,
-      apply() {
+      // A null label finishes the last edit once its images have loaded.
+      apply(label: string | null) {
         const due = !fit && loading.active() && (changed || unfitted === layers);
         // A structural edit can leave a different layer at a selected path.
         // The saved list gets fresh keys, so compare the ones from the edit.
@@ -5184,8 +5253,10 @@ export function createCanvasPane(
         draw();
         measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
         if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
-        if (changed && finishing) history.replaced(content);
-        else if (changed) history.changed(before, { text: content, view: shownNow() });
+        if (changed) {
+          if (label === null) history.replaced(content);
+          else history.changed(before, { text: content, view: shownNow() }, label);
+        }
         deps.painted.use(opened, content);
         if (fit?.capped)
           group.announce(`A canvas stops at ${MAX_CANVAS_SIDE} pixels a side, so its picture leaves out the rest.`);
@@ -5325,8 +5396,7 @@ export function createCanvasPane(
     );
   }
 
-  // Keys are the canvas's while focus is on its stage, its layers or its
-  // settings, never in a field that takes typing, which keeps its own Undo and Delete.
+  // Fields that take typing keep their own Undo and Delete.
   // Delete takes a layer only from the stage or the list of layers: a
   // focused slider or button keeps the key. The stage takes none of them
   // while the canvas loads.
@@ -5340,7 +5410,8 @@ export function createCanvasPane(
         (stage.contains(focused) || list.contains(focused)) && !!selected && !!selectedLayer() && !lockedAt(selected)
       );
     }
-    if (![element, layersPart, layersActions, controlsPart].some((part) => part.contains(focused))) return false;
+    if (![element, layersPart, layersActions, controlsPart, historyList.element].some((part) => part.contains(focused)))
+      return false;
     if (edit === "redo") return history.canRedo();
     return history.canUndo() || area.busy() || pen.canTakeBack() || objects.busy();
   }
@@ -5384,6 +5455,26 @@ export function createCanvasPane(
     let step = take();
     while (step && changesNothing(step)) step = take();
     if (step) restore(step);
+  }
+
+  // Text losing focus or a 3D drawing landing can add a step or trim the
+  // list. Follow the entry that was picked, even if its position changes.
+  function jumpHistory(entry: EditHistoryEntry): void {
+    if (!canEdit()) return;
+    fill.cancelRepair();
+    stopTyping();
+    if (area.busy()) area.clear();
+    dropDrawing();
+    dropDrag?.();
+    if (pen.canTakeBack()) pen.takeBack();
+    const load = loads;
+    const jump = () => {
+      if (load !== loads || !canEdit()) return;
+      const step = history.jump(entry, shownNow());
+      if (step) restore(step);
+    };
+    if (objects.busy()) void objects.settled().then(jump);
+    else jump();
   }
 
   // Fixed resizing already moves aligned images with their canvas anchor.
@@ -5484,7 +5575,7 @@ export function createCanvasPane(
       draw();
       return;
     }
-    commit(layers, canvasSize(), ppi, on);
+    commit("Change Canvas Mode", layers, canvasSize(), ppi, on);
     if (fitted) fitCanvas();
   }
 
@@ -5569,7 +5660,7 @@ export function createCanvasPane(
   function moveTo(from: LayerPath, to: LayerPath): void {
     const moved = moveLayer(layers, from, to);
     if (samePath(moved.at, from)) return;
-    commit(moved.layers);
+    commit("Reorder Layer", moved.layers);
     select(moved.at);
   }
 
@@ -5584,7 +5675,7 @@ export function createCanvasPane(
       changeIn3D(at, layer, change, { refused });
       return;
     }
-    commit(replaceAt(layers, at, changed(at, layer, change)));
+    commit(layerEditLabel(layer, change), replaceAt(layers, at, changed(at, layer, change)));
     noteLook(layer, at);
   }
 
@@ -5623,6 +5714,7 @@ export function createCanvasPane(
 
     const next = made(layers);
     if (!next) return;
+    const label = layerEditLabel(from, change);
     const redraws = [
       ...Object.keys(rest).filter((name) => REDRAWS[kind].has(name)),
       ...("extrusion" in change ? Object.keys(values ?? { extrusion }) : []),
@@ -5632,11 +5724,12 @@ export function createCanvasPane(
     // Shown again by the picture it has, while no other can be drawn.
     const keeps = hold !== undefined && redraws.join() === "hidden" && !!snapshotOf(next.layer)?.snapshot;
     if (!redraws.length || (!objects.busy() && (!draws || keeps))) {
-      commit(replaceAt(layers, next.path, next.layer));
+      commit(label, replaceAt(layers, next.path, next.layer));
       noteLook(layer, next.path);
     } else if (hold) (refused ?? ((why: string) => group.announce(why)))(hold);
     else
       void objects.land({
+        label,
         // A move adds up, so only what replaces an earlier value can take its
         // place.
         key: by.x || by.y ? undefined : [id ?? pathKey(at), ...redraws].join(),
@@ -5688,7 +5781,7 @@ export function createCanvasPane(
     const { layers: next, copies } = duplicateLayers(layers, paths);
     const change = prepareChange(next, canvasSize(), {});
     if (!change || !copies.length) return;
-    change.apply();
+    change.apply(copies.length === 1 ? "Duplicate Layer" : "Duplicate Layers");
     const last = copies[copies.length - 1];
     pickedRows.replace(copies.slice(0, -1));
     pickedRows.pick(last, { toggle: true });
@@ -5711,7 +5804,7 @@ export function createCanvasPane(
     if (cannotDelete(paths)) return;
     const change = prepareChange(paths.reduceRight(removeAt, layers), canvasSize(), {});
     if (!change) return;
-    change.apply();
+    change.apply(paths.length === 1 ? "Delete Layer" : "Delete Layers");
     const at = paths[0];
     const parent = at.slice(0, -1);
     const index = at[at.length - 1];
@@ -5735,7 +5828,7 @@ export function createCanvasPane(
       isolation: "pass-through",
       layers: wrapped ? [wrapped] : [],
     };
-    commit(wrapped ? replaceAt(layers, at, group) : insertAt(layers, at, group));
+    commit("New Group", wrapped ? replaceAt(layers, at, group) : insertAt(layers, at, group));
     select(at);
   }
 
@@ -5811,6 +5904,7 @@ export function createCanvasPane(
     if (!found.length || opened !== path || !canEdit()) return false;
     const to = at && layers === among ? at : above();
     commit(
+      found.length === 1 ? "Add Image" : "Add Images",
       found.reduceRight<readonly CanvasLayer[]>(
         (tree, { target, src, size }) => insertAt(tree, to, newImage(target, src, size)),
         layers,
@@ -5831,7 +5925,7 @@ export function createCanvasPane(
   async function importLayer<Staged extends CanvasEmbedResponse>(
     stage: (path: string, revision: string) => Promise<Staged>,
     added: (staged: Staged) => { layer: CanvasLayer; layers: CanvasLayer[] } | undefined,
-    landed: (apply: () => void) => void,
+    landed: (apply: (label: string) => void) => void,
     ready?: (staged: Staged) => Promise<void>,
   ): Promise<readonly CanvasLayer[] | "unsaved" | "changed" | "closed"> {
     const opened = path;
@@ -5881,7 +5975,7 @@ export function createCanvasPane(
             return { layer, layers: insertAt(layers, at, layer) };
           },
           (apply) => {
-            apply();
+            apply("Import Image");
             among = layers;
             select(at);
           },
@@ -5923,7 +6017,7 @@ export function createCanvasPane(
         },
         (apply) => {
           history.begin();
-          apply();
+          apply("Embed File");
           group.announce(`Embedded ${basenameOf(linkedFile(embedded) ?? src)} in ${basenameOf(companionOf(opened))}`);
         },
         async (staged) => {
@@ -6040,7 +6134,7 @@ export function createCanvasPane(
         if (!change) return;
         history.begin();
         area.set(undefined);
-        change.apply();
+        change.apply("Content-Aware Fill");
         select(at);
       },
     };
@@ -6080,11 +6174,12 @@ export function createCanvasPane(
       (apply) => {
         history.begin();
         // Opens the step the layer joins, so one Undo gives the area back too.
-        if (asked && !area.selected()) history.viewed({ ...shownNow(), area: onePart(asked) }, shownNow());
+        if (asked && !area.selected())
+          history.viewed({ ...shownNow(), area: onePart(asked) }, shownNow(), "Generative Fill");
         if (selected) selected = afterInsertion(selected, at);
         if (selectedPart) selectedPart = { ...selectedPart, at: afterInsertion(selectedPart.at, at) };
         if (maskPicked) maskPicked = afterInsertion(maskPicked, at);
-        apply();
+        apply("Generative Fill");
         if (picks) select(at);
       },
     );
@@ -6133,7 +6228,7 @@ export function createCanvasPane(
       opacity: 1,
     };
     const at = selected && selectedLayer() ? selected : [0];
-    commit(insertAt(layers, at, layer));
+    commit("Add Text", insertAt(layers, at, layer));
     select(at);
     startTyping(at, true);
   }
@@ -6150,7 +6245,10 @@ export function createCanvasPane(
   function addSolidColor(): void {
     if (!canEdit()) return;
     const at = selected && selectedLayer() ? selected : [0];
-    commit(insertAt(layers, at, { kind: "solid", name: freeName("Solid color"), opacity: 1, color: SOLID_COLOR }));
+    commit(
+      "Add Solid Color",
+      insertAt(layers, at, { kind: "solid", name: freeName("Solid color"), opacity: 1, color: SOLID_COLOR }),
+    );
     select(at);
     revealSettings();
   }
@@ -6159,8 +6257,12 @@ export function createCanvasPane(
   function addAdjustment(kind: LayerLookKind): void {
     if (!canEdit()) return;
     const look = newLook(kind);
+    const { label } = lookItem(kind);
     const at = selected && selectedLayer() ? selected : [0];
-    commit(insertAt(layers, at, { kind: "adjustment", name: freeName(lookItem(kind).label), opacity: 1, ...look }));
+    commit(
+      `Add ${label} Layer`,
+      insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }),
+    );
     select(at);
     if (look.filter === "levels" || look.filter === "curves" || look.filter === "film") revealSettings();
   }
@@ -6210,6 +6312,7 @@ export function createCanvasPane(
     };
     let at = above();
     void objects.land({
+      label: "Add 3D Object",
       waits: true,
       apply(scene) {
         at = above();
@@ -6274,6 +6377,7 @@ export function createCanvasPane(
     const { id } = layer;
     let where = at;
     const change: ObjectChange = {
+      label: "Add 3D",
       apply(scene) {
         const node =
           id === undefined
@@ -6301,7 +6405,7 @@ export function createCanvasPane(
     const node = id === undefined ? { path: at, layer: layerAtPath(layers, at) } : nodeOf(id);
     if (load !== loads || node?.layer?.kind !== "object" || !canEditLayer(node.path)) return;
     if (!format || !imageOf(node.layer)) return;
-    commit(replaceAt(layers, node.path, format.asImage(node.layer, canvasSize())));
+    commit("Convert to Image", replaceAt(layers, node.path, format.asImage(node.layer, canvasSize())));
     if (samePath(node.path, selected)) select(node.path);
   }
 
@@ -6393,7 +6497,7 @@ export function createCanvasPane(
           history.begin();
           multiple = undefined;
           selected = at;
-          apply();
+          apply("Merge Layers");
           revealRow();
         },
       );
@@ -7046,7 +7150,10 @@ export function createCanvasPane(
       if (load !== loads || !canEdit()) return;
       const now = targets();
       if (asked.some((layer, i) => !layer || !now[i] || !sameLayer(now[i], layer))) return;
-      commit(updatedRows(paths, (index) => ({ labelColor: color(index) })));
+      commit(
+        "Change Label Color",
+        updatedRows(paths, (index) => ({ labelColor: color(index) })),
+      );
       asked = targets();
     };
     openColorPicker({
@@ -7511,6 +7618,7 @@ export function createCanvasPane(
 
   function layerActions(at: LayerPath, paths: readonly LayerPath[]) {
     const unlock = paths.every((path) => layerAtPath(layers, path)?.locked);
+    const lockAction = unlock ? "Unlock" : "Lock";
     return {
       color: { label: "Color…", glyph: "var(--icon-droplet)", group: "name", run: () => pickLabelColor(at, paths) },
       duplicate: {
@@ -7525,10 +7633,14 @@ export function createCanvasPane(
         run: () => duplicateRows(paths),
       },
       lock: {
-        label: unlock ? "Unlock" : "Lock",
+        label: lockAction,
         glyph: "var(--icon-lock)",
         group: "layer",
-        run: () => commit(updatedRows(paths, () => ({ locked: unlock ? undefined : true }))),
+        run: () =>
+          commit(
+            `${lockAction} ${paths.length === 1 ? "Layer" : "Layers"}`,
+            updatedRows(paths, () => ({ locked: unlock ? undefined : true })),
+          ),
       },
       remove: {
         label: "Delete",
@@ -8957,7 +9069,8 @@ export function createCanvasPane(
       change(change) {
         const { light } = change;
         lightTried = undefined;
-        if (light && usesGlobal()) void objects.land({ key: "light", apply: (scene) => ({ ...scene, light }) });
+        if (light && usesGlobal())
+          void objects.land({ label: "Change Global Light", key: "light", apply: (scene) => ({ ...scene, light }) });
         else changeLayer(at(), asked(change));
       },
       cancel() {
@@ -9547,7 +9660,7 @@ export function createCanvasPane(
         button.disabled = !enabled;
         button.addEventListener("click", () => {
           if (relinks) pickOtherModel(at, button);
-          else void objects.land({ redraws: true, apply: (scene) => scene });
+          else void objects.land({ label: "Update 3D", redraws: true, apply: (scene) => scene });
         });
         return [warning, button];
       },
@@ -10005,7 +10118,7 @@ export function createCanvasPane(
     sizing.anchor = [choice.anchor[0], choice.anchor[1]];
     const ppi = choice.ppi ?? null;
     if (choice.infinite) {
-      if (isInfinite()) commit(layers, canvasSize(), ppi);
+      if (isInfinite()) commit("Change Resolution", layers, canvasSize(), ppi);
       else setInfinite(true, ppi);
       return;
     }
@@ -10044,7 +10157,7 @@ export function createCanvasPane(
       if (fitted) fitCanvas();
     };
     const land = () => {
-      commit(shifted(layers), next, ppi, infinite);
+      commit("Resize Canvas", shifted(layers), next, ppi, infinite);
       done();
     };
     // An image scaled to the canvas is another solid at another size.
@@ -10059,6 +10172,7 @@ export function createCanvasPane(
       return;
     }
     void objects.land({
+      label: "Resize Canvas",
       waits: true,
       apply: (scene) => ({ ...scene, ...next, ppi, infinite, layers: shifted(scene.layers) }),
       landed: done,
@@ -10816,7 +10930,7 @@ export function createCanvasPane(
         if (!change) return was;
         const now = picked && nowOf.get(picked);
         selected = now && layerNodes(canvas.layers).find(({ layer }) => layer === now)?.path;
-        change.apply();
+        change.apply("Apply Changes");
         if (JSON.stringify(canvas.metadata) !== JSON.stringify(was.metadata)) {
           setMetadata(canvas.metadata, source);
           showProperties();
@@ -10840,7 +10954,7 @@ export function createCanvasPane(
         }
         draw();
         showProperties();
-        history.changed(before, { text: canvas.html, view: shownNow() });
+        history.changed(before, { text: canvas.html, view: shownNow() }, "Revert Changes");
         if (fitted && !isInfinite()) fitCanvas();
         if (unlooked()) void refreshImages();
         return canvas;
@@ -10926,6 +11040,7 @@ export function createCanvasPane(
     },
     path: () => path,
     reader: reading.reader,
+    history: historyList,
     layers: {
       element: layersPart,
       actions: layersActions,
@@ -11040,6 +11155,7 @@ export function createCanvasPane(
       guides.dispose();
       textInk.prune();
       proof.clear();
+      historyList.setInSight(false);
       history.dispose();
     },
   };

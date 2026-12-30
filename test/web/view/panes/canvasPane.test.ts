@@ -4668,6 +4668,23 @@ describe("an infinite canvas", () => {
   });
 });
 
+function showHistory(pane: CanvasPane) {
+  const { element } = pane.history;
+  document.body.append(element);
+  pane.history.setInSight(true);
+  onTestFinished(() => pane.dispose());
+  const steps = () => [...element.querySelectorAll("button")];
+  return {
+    labels: () => steps().map((step) => step.textContent),
+    current: () => element.querySelector('[aria-current="step"]')?.textContent,
+    jump(index: number) {
+      const step = steps()[index];
+      step.focus();
+      step.click();
+    },
+  };
+}
+
 describe("selecting, deleting and taking edits back", () => {
   const BIG = layer({ name: "Big", src: "art/top.png", x: 20, y: 10, width: 60, height: 40 });
   const SMALL = layer({ name: "Small", src: "art/under.png", width: 10, height: 10 });
@@ -4825,6 +4842,54 @@ describe("selecting, deleting and taking edits back", () => {
     pane.keyEdit("redo");
     expect(saved()).toBe(deleted);
     expect(pane.canKeyEdit("redo")).toBe(false);
+  });
+
+  it("jumps through History in one save, follows keyboard Redo and replaces future steps on a new edit", async () => {
+    const { pane, deps, saved } = await opened();
+    const history = showHistory(pane);
+    const eye = () => pane.layers.element.querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
+    eye();
+    const hidden = saved();
+    enterNumber(pane, "Opacity", "50");
+    expect(history.labels()).toEqual(["Open", "Hide Layer", "Change Opacity"]);
+    expect(history.current()).toBe("Change Opacity");
+
+    deps.scheduleSave.mockClear();
+    history.jump(0);
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    expect(saved()).toBe(flatTags(content));
+    expect(history.current()).toBe("Open");
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    pane.keyEdit("redo");
+    expect(saved()).toBe(hidden);
+    expect(history.current()).toBe("Hide Layer");
+
+    eye();
+    expect(history.labels()).toEqual(["Open", "Hide Layer", "Show Layer"]);
+    expect(history.current()).toBe("Show Layer");
+    expect(pane.canKeyEdit("redo")).toBe(false);
+  });
+
+  it("restores and clears a marquee selection from History without saving the file", async () => {
+    const setUp = await opened();
+    const { pane, deps } = setUp;
+    const history = showHistory(pane);
+    pane.pickTool("marquee");
+    press(stageAt(setUp), 5, 5);
+    for (const type of ["pointermove", "pointerup"]) {
+      window.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX: 35, clientY: 25 }));
+    }
+    expect(pane.hasArea()).toBe(true);
+    press(stageAt(setUp), 50, 50);
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 50, clientY: 50 }));
+    expect(pane.hasArea()).toBe(false);
+    expect(history.labels()).toEqual(["Open", "Select Area", "Deselect"]);
+
+    history.jump(1);
+    expect(pane.hasArea()).toBe(true);
+    history.jump(2);
+    expect(pane.hasArea()).toBe(false);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
 
   it("leaves the keyboard with the stage as typing on it ends, so Undo takes back the text, then the layer", async () => {
@@ -9879,6 +9944,22 @@ describe("the Brush and Eraser tools", () => {
     pane.keyEdit("redo");
     pane.keyEdit("redo");
     expect(image()).toMatchObject({ src: second.src, width: 110 });
+  });
+
+  it("jumps over painted layers and back to each stroke's pixels in History", async () => {
+    const { pane, rows, pixels } = await opened();
+    const history = showHistory(pane);
+    stroke(pane, [[100, 100]]);
+    const first = pixels();
+    stroke(pane, [[50, 60]]);
+    const second = pixels();
+    expect(history.labels()).toEqual(["Open", "Brush Stroke", "Brush Stroke"]);
+    history.jump(0);
+    expect(rows()).toHaveLength(1);
+    history.jump(2);
+    expect(pixels()).toBe(second);
+    history.jump(1);
+    expect(pixels()).toBe(first);
   });
 
   it("is no link in the Links tab, which lists what the canvas draws from outside itself", async () => {

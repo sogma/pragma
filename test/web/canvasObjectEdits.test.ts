@@ -103,6 +103,7 @@ function setup(...layers: CanvasLayer[]) {
     expect: expectEdit,
   });
   const change = (at: number, patch: object, key?: string): ObjectChange => ({
+    label: "Change Object",
     key,
     apply: (now) => ({
       ...now,
@@ -111,7 +112,11 @@ function setup(...layers: CanvasLayer[]) {
   });
   return {
     ...{ edits, drawings, land, lookUp, announce, changed, models, gone, contents, expectEdit, press, painted, change },
-    light: (light: ObjectLight): ObjectChange => ({ key: "light", apply: (now) => ({ ...now, light }) }),
+    light: (light: ObjectLight): ObjectChange => ({
+      label: "Change Light",
+      key: "light",
+      apply: (now) => ({ ...now, light }),
+    }),
     now: () => scene as ObjectScene,
     objects: () => (scene as ObjectScene).layers as CanvasObjectLayer[],
     solids: () => (scene as ObjectScene).layers as ExtrudedLayer[],
@@ -300,7 +305,7 @@ describe("a change to several objects", () => {
 });
 
 describe("redrawing", () => {
-  const redraw: ObjectChange = { redraws: true, apply: (scene) => scene };
+  const redraw: ObjectChange = { label: "Update 3D", redraws: true, apply: (scene) => scene };
 
   it("covers what is out of date or has no picture, and leaves the rest", async () => {
     const { edits, objects, models, gone, land } = setup(object("chair"), object("lamp"), object("vase"));
@@ -677,6 +682,7 @@ describe("a text or an image given depth", () => {
   it("is drawn anew with what else a new size of the canvas sets", async () => {
     const { edits, solids, land, now } = setup(photo("harbor"));
     const made = edits.land({
+      label: "Resize Canvas",
       waits: true,
       apply: (scene) => ({
         ...{ ...scene, width: 500, height: 400, ppi: 300, infinite: false },

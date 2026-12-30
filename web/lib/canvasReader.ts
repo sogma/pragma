@@ -64,13 +64,18 @@ export interface CanvasLayersPart {
   addImages(paths: readonly string[], place?: "top"): Promise<boolean>;
 }
 
+export interface CanvasHistoryPart {
+  readonly element: HTMLElement;
+  setInSight(inSight: boolean): void;
+}
+
 /** The canvas on screen. */
 export interface OpenCanvas {
   path: string;
-  /** Undefined, as `layers` is, for a file that isn't a canvas Pragma can
-   * read. */
+  /** Like the two lists, absent for a file Pragma can't read. */
   reader: CanvasReader | undefined;
   layers: CanvasLayersPart | undefined;
+  history: CanvasHistoryPart | undefined;
   /** Gives its editor group the focus, as a press on the canvas does. */
   focus(): void;
 }

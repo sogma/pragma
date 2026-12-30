@@ -37,6 +37,7 @@ beforeEach(() => {
   undo = [() => getContext.mockRestore(), () => width.mockRestore(), () => height.mockRestore()];
   settings.canvasScope.set("histogram");
   settings.canvasScopesAll.set(false);
+  settings.canvasHistoryOpen.set(false);
   for (const open of [
     settings.canvasLayersOpen,
     settings.canvasScopesOpen,
@@ -117,14 +118,16 @@ function fakeLayers(name = "Sky") {
   return { layers, setInSight, wanted, takesImages, addImages };
 }
 
-// A canvas as the editor hands it out: one of a file that can't be read has
-// neither a reader nor layers.
+// A file that can't be read has neither a reader nor lists.
 const openCanvas = (path: string, reader?: CanvasReader, layers = reader && fakeLayers().layers) => ({
   path,
   reader,
   layers,
+  history: reader && { element: document.createElement("div"), setInSight: vi.fn() },
   focus: vi.fn(),
 });
+
+const SECTIONS = ["Layers", "History", "Navigator", "Scopes", "Color", "Recent"];
 
 const SAMPLE: CanvasSample = {
   bitmap: document.createElement("canvas"),
@@ -237,10 +240,10 @@ describe("the Canvas view", () => {
     });
   });
 
-  it("holds the canvas's Layers over Navigator, Scopes, Color and Recent, and only the last with none open", async () => {
+  it("puts History just below Layers and shows only Recent with no canvas open", async () => {
     const { $, canvas, sections, button } = setup();
     expect($(".sidebar-title").textContent).toBe("Canvas");
-    expect(sections()).toEqual(["Layers", "Navigator", "Scopes", "Color", "Recent"]);
+    expect(sections()).toEqual(SECTIONS);
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
     canvas.set(undefined);
     await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
@@ -274,6 +277,29 @@ describe("the Canvas view", () => {
     expect(setInSight).toHaveBeenLastCalledWith(false);
   });
 
+  it("follows the visible canvas's History only while the section and sidebar are open", () => {
+    const { canvas, shown, sidebar, state, button, $ } = setup();
+    const list = $(".canvas-view-history");
+    expect(list.firstElementChild).toBe(shown?.history?.element);
+    expect(button("History").getAttribute("aria-expanded")).toBe("false");
+    expect(shown?.history?.setInSight).toHaveBeenLastCalledWith(false);
+    button("History").click();
+    expect(settings.canvasHistoryOpen.get()).toBe(true);
+    expect(shown?.history?.setInSight).toHaveBeenLastCalledWith(true);
+    sidebar.set(state("space"));
+    expect(shown?.history?.setInSight).toHaveBeenLastCalledWith(false);
+    sidebar.set(state(CANVAS_VIEW_ID));
+    expect(shown?.history?.setInSight).toHaveBeenLastCalledWith(true);
+    const next = openCanvas("b.canvas.html", fakeReader().reader);
+    canvas.set(next);
+    expect(shown?.history?.setInSight).toHaveBeenLastCalledWith(false);
+    expect(list.firstElementChild).toBe(next.history?.element);
+    expect(next.history?.setInSight).toHaveBeenLastCalledWith(true);
+    canvas.set(undefined);
+    expect(next.history?.setInSight).toHaveBeenLastCalledWith(false);
+    expect(list.childElementCount).toBe(0);
+  });
+
   it("comes up with the section open when the canvas asks for its list", () => {
     settings.canvasLayersOpen.set(false);
     const { wanted, sidebar, button } = setup({ showing: false });
@@ -283,7 +309,7 @@ describe("the Canvas view", () => {
     expect(button("Layers").getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("gives the canvas's group the focus from a press or the keyboard in its layers, not in its measures", () => {
+  it("focuses the canvas's group from a press or the keyboard in Layers or History", () => {
     const { button, shown } = setup();
     const press = (name: string) => button(name).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     press("Navigator");
@@ -294,6 +320,14 @@ describe("the Canvas view", () => {
     expect(shown?.focus).toHaveBeenCalledTimes(2);
     button("Sky").focus();
     expect(shown?.focus).toHaveBeenCalledTimes(3);
+    button("History").click();
+    const step = document.createElement("button");
+    step.textContent = "Move layer";
+    shown?.history?.element.append(step);
+    press("Move layer");
+    expect(shown?.focus).toHaveBeenCalledTimes(4);
+    step.focus();
+    expect(shown?.focus).toHaveBeenCalledTimes(5);
   });
 
   it("listens to the canvas only while it shows, and only for its open sections", () => {
@@ -449,9 +483,9 @@ describe("the Canvas view", () => {
     // Its layers can still be worked on.
     canvas.set(openCanvas("a.canvas.html", fakeReader(false).reader));
     expect(reason.textContent).toBe("This browser can't read a canvas's colors. The desktop app can.");
-    expect(sections()).toEqual(["Layers", "Recent"]);
+    expect(sections()).toEqual(["Layers", "History", "Recent"]);
     canvas.set(openCanvas("a.canvas.html", fakeReader().reader));
-    expect([reason.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
+    expect([reason.hidden, sections()]).toEqual([true, SECTIONS]);
   });
 
   it("lists the recent canvases, the one on screen marked, and opens the one clicked", async () => {
@@ -534,7 +568,7 @@ describe("the Canvas view", () => {
     button("New Canvas").click();
     expect(newCanvas).toHaveBeenCalledTimes(2);
     canvas.set(openCanvas("lib:art/poster.canvas.html", fakeReader().reader));
-    expect([empty.hidden, sections()]).toEqual([true, ["Layers", "Navigator", "Scopes", "Color", "Recent"]]);
+    expect([empty.hidden, sections()]).toEqual([true, SECTIONS]);
     expect(button("New Canvas").closest("[hidden]")).not.toBeNull();
     const message = $(".document-app-recent > .section-message");
     expect([message.hidden, message.textContent]).toEqual([false, "No canvases in this space yet."]);

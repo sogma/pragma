@@ -660,6 +660,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         path: shown.path,
         reader: read?.reader,
         layers: read?.layers,
+        history: read?.history,
         focus: shown.focus,
       },
     );

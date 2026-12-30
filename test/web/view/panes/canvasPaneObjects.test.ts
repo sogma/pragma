@@ -405,6 +405,31 @@ describe("turning an object", () => {
     expect(layers()[0].view).toEqual(VIEW);
   });
 
+  it("waits for a pending 3D edit before jumping to the History step picked", async () => {
+    const was = object("chair");
+    const { enter, press, pane, drawings, layers, settled, saves } = await setup([was]);
+    const { element } = pane.history;
+    document.body.append(element);
+    pane.history.setInSight(true);
+    press("chair");
+    enter("X", "90");
+    await settled(1);
+    drawings.held = true;
+    enter("Turn", "45");
+    await vi.waitFor(() => expect(drawings.pending).toHaveLength(1));
+    const steps = () => [...element.querySelectorAll("button")];
+    expect(steps().map((step) => step.textContent)).toEqual(["Open", "Move Layer"]);
+    steps()[0].click();
+    expect(saves()).toBe(1);
+    drawings.pending[0].done();
+    await settled(3);
+    expect(steps()[0].getAttribute("aria-current")).toBe("step");
+    expect(layers()[0]).toMatchObject({ x: was.x, view: VIEW });
+    expect(steps()[2].textContent).toBe("Change View");
+    steps()[2].click();
+    expect(layers()[0]).toMatchObject({ x: 90, view: { turn: 45 } });
+  });
+
   it("keeps its settings and its ball off while it is locked, and its place too", async () => {
     const { press, field, ball, find } = await setup([object("chair", { locked: true })]);
     press("chair");

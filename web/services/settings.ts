@@ -284,10 +284,10 @@ export const skillsSectionHeight = createSizeSetting("pragma:skills-section-heig
 export const historySectionOpen = createBooleanSetting("pragma:history-section-open", (stored) => stored === "true");
 export const historySectionHeight = createSizeSetting("pragma:history-section-height");
 
-// The Canvas view's sections, and what its Scopes show. Scopes, Color and the
-// recent canvases under an open one start folded, which leaves the layers their
-// room. With none open the recent ones are all there is, so they start open.
+// Leave the layers room by opening only Layers and Navigator. With no canvas
+// open the recent ones are all there is, so they start open.
 export const canvasLayersOpen = createBooleanSetting("pragma:canvas-layers-open", (stored) => stored !== "false");
+export const canvasHistoryOpen = createBooleanSetting("pragma:canvas-history-open", (stored) => stored === "true");
 export const canvasNavigatorOpen = createBooleanSetting("pragma:canvas-navigator-open", (stored) => stored !== "false");
 export const canvasScopesOpen = createBooleanSetting("pragma:canvas-scopes-open", (stored) => stored === "true");
 export const canvasColorOpen = createBooleanSetting("pragma:canvas-color-open", (stored) => stored === "true");

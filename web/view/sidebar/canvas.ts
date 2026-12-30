@@ -48,14 +48,14 @@ export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
   let canvas: OpenCanvas | undefined;
   let showing = false;
 
-  // ---- Layers ----
+  // ---- Layers and History ----
 
-  // The canvas's own list and heading buttons, moved in while it is the one
-  // on screen. Its keys and its settings are the focused group's, so a press
-  // or the keyboard here takes the focus to its group.
+  // The canvas's keys and settings belong to the focused group, so a press
+  // or the keyboard in either list takes the focus to its group.
   const layersBody = el("div", "canvas-view-layers");
   const layersActions = el("span");
-  for (const part of [layersBody, layersActions]) {
+  const historyBody = el("div", "canvas-view-history");
+  for (const part of [layersBody, layersActions, historyBody]) {
     part.addEventListener("pointerdown", () => canvas?.focus(), { capture: true });
     part.addEventListener("focusin", () => canvas?.focus());
   }
@@ -69,8 +69,20 @@ export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
   });
   layers.element.classList.add("document-app-main");
 
+  const history = createSection({
+    title: "History",
+    glyph: "history",
+    body: historyBody,
+    open: settings.canvasHistoryOpen,
+    onToggle: tellHistoryInSight,
+  });
+
   function tellInSight(): void {
     canvas?.layers?.setInSight(showing && settings.canvasLayersOpen.get());
+  }
+
+  function tellHistoryInSight(): void {
+    canvas?.history?.setInSight(showing && settings.canvasHistoryOpen.get());
   }
 
   let unwatch: (() => void) | undefined;
@@ -311,10 +323,16 @@ export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
       was?.layers?.setInSight(false);
       mountLayers();
     }
+    if (next?.history !== was?.history) {
+      was?.history?.setInSight(false);
+      historyBody.replaceChildren(...(next?.history ? [next.history.element] : []));
+      tellHistoryInSight();
+    }
     const unread = next && unreadable(next.reader);
     reason.hidden = !unread;
     reason.textContent = unread ?? "";
     layers.element.hidden = !next?.layers;
+    history.element.hidden = !next?.history;
     for (const { element } of measures) element.hidden = !next || unread !== undefined;
     drawColor(undefined);
     navigator.cover(undefined);
@@ -340,11 +358,12 @@ export function createCanvasView(deps: CanvasViewDeps): DocumentApp {
       kind: "canvas",
       document: deps.canvas,
       rail: { always: settings.canvasOnRail, description: "Show even when no canvas is open." },
-      sections: [layers.element, reason, ...measures.map(({ element }) => element)],
+      sections: [layers.element, history.element, reason, ...measures.map(({ element }) => element)],
       onDocument: setCanvas,
       onShowing(now) {
         showing = now;
         tellInSight();
+        tellHistoryInSight();
         follow();
       },
       create: {

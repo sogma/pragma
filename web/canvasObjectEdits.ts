@@ -47,6 +47,7 @@ export interface ObjectScene extends Size {
 }
 
 export interface ObjectChange {
+  label: string;
   /** Changes with one key set the same thing: a later one replaces one that
    * is still waiting for its turn. */
   key?: string;
@@ -94,7 +95,7 @@ export interface ObjectEditsDeps {
    * `waits`, text being typed in is kept first: its layer may move. */
   still(waits: boolean): Promise<void>;
   /** Makes one edit of it, or says it couldn't. */
-  land(next: ObjectScene, beforeApply?: () => void): boolean;
+  land(next: ObjectScene, change: ObjectChange): boolean;
   /** An edit is on its way, which a save has to wait for. */
   expect(path: string, made: Promise<unknown>): void;
   /** What `shown` answers has changed, or with `tried` only what `live` does,
@@ -487,7 +488,7 @@ export function createObjectEdits(deps: ObjectEditsDeps): ObjectEdits {
     // No longer on its way, or the stage would draw it twice over.
     waiting = waiting.filter((each) => each !== change);
     version++;
-    const landed = deps.land({ ...next, layers }, change.beforeApply);
+    const landed = deps.land({ ...next, layers }, change);
     if (landed) change.landed?.();
     return landed;
   }

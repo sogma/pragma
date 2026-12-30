@@ -16,6 +16,52 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent);
 }
 
+/* ---- History ---- */
+
+.canvas-view-history.fold-section-body {
+  padding: 2px 0 8px;
+}
+
+.canvas-history {
+  --step-height: 24px;
+  position: relative;
+  max-height: calc(6 * var(--step-height));
+  overflow-y: auto;
+  padding-inline: 8px;
+}
+
+.canvas-history-step {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  height: var(--step-height);
+  padding-inline: 2px 6px;
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+  outline-offset: -2px;
+}
+
+.canvas-history-step::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.canvas-history-step[aria-current] {
+  background: var(--bg-selected);
+  color: var(--text-selected, var(--text-primary));
+}
+
+.canvas-history-step[aria-current]::before {
+  background-color: currentColor;
+  mask: var(--icon-arrow-right) center / contain no-repeat;
+}
+
+.canvas-history-step[aria-current] ~ .canvas-history-step:not(:hover, :focus-visible) {
+  color: var(--text-muted);
+}
+
 /* ---- Scopes ---- */
 
 /* Its four names share the row, which is narrower than they are padded. */

@@ -4863,7 +4863,7 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
 
   // Open, it has its layers first and the list folded last.
   await rows.first().click();
-  await expect(headings).toHaveText(["Layers", "Navigator", "Scopes", "Color", "Recent"]);
+  await expect(headings).toHaveText(["Layers", "History", "Navigator", "Scopes", "Color", "Recent"]);
   await expect(view.locator(".canvas-layer-name")).toHaveText(["Dot", "Side"]);
   await expect(rows.first()).toBeHidden();
   await view.getByRole("button", { name: "Recent", exact: true }).click();
@@ -4873,6 +4873,72 @@ test("lists the space's canvases by last edit on the rail's Canvas app, folded u
   await expect(headings).toHaveText(["Recent"]);
   await view.getByRole("button", { name: "New Canvas" }).click();
   await expect(page.locator(".dialog-title")).toContainText("New Canvas");
+});
+
+test("Canvas History jumps across edits, follows Undo and Redo and branches from the selected step", async ({
+  page,
+  request,
+}) => {
+  const { canvasPath, root } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const layers = await canvasPanels(page);
+  const view = page.locator(".canvas-view");
+  const toggle = view.getByRole("button", { name: "History", exact: true });
+  const steps = view.getByRole("group", { name: "Canvas history" }).getByRole("button");
+  const current = view.locator('[aria-current="step"]');
+  const hidden = view.locator(".canvas-layer-row.concealed .canvas-layer-name");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await layers.first().getByRole("button", { name: "Hide Dot" }).click();
+  await toggle.click();
+  await expect(steps).toHaveText(["Open", "Hide Layer"]);
+  await layers.last().getByRole("button", { name: "Hide Side" }).click();
+  await expect(steps).toHaveText(["Open", "Hide Layer", "Hide Layer"]);
+  await expect(steps.last()).toHaveAttribute("aria-current", "step");
+  await steps.first().click();
+  await expect(hidden).toHaveCount(0);
+  await expect(current).toHaveText("Open");
+  await page.keyboard.press("End");
+  await expect(steps.last()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(hidden).toHaveText(["Dot", "Side"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(hidden).toHaveText(["Dot"]);
+  await expect(steps.nth(1)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(hidden).toHaveText(["Dot", "Side"]);
+  await steps.nth(1).click();
+  await layers.first().getByRole("button", { name: "Show Dot" }).click();
+  await expect(steps).toHaveText(["Open", "Hide Layer", "Show Layer"]);
+  await expect(current).toHaveText("Show Layer");
+  await expect.poll(fileText(root, canvasPath)).not.toContain("data-visibility");
+});
+
+test("a click in Canvas History finishes typing and reaches the step pressed before the list grew", async ({
+  page,
+  request,
+}) => {
+  const { canvasPath, root } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const layers = await canvasPanels(page);
+  const view = page.locator(".canvas-view");
+  await view.getByRole("button", { name: "History", exact: true }).click();
+  await view.locator(".canvas-layers-add").click();
+  await page.getByRole("menuitem", { name: "Text", exact: true }).click();
+  await expect(page.locator(".canvas-box li.editing")).toBeFocused();
+  await page.keyboard.type("Sun");
+  const steps = view.getByRole("group", { name: "Canvas history" }).getByRole("button");
+  await expect(steps).toHaveText(["Open", "Add Text"]);
+  await steps.first().click();
+  await expect(steps).toHaveText(["Open", "Add Text", "Edit Text"]);
+  await expect(steps.first()).toHaveAttribute("aria-current", "step");
+  await expect(layers).toHaveCount(2);
+  await steps.last().click();
+  await expect(layers.first().locator(".canvas-layer-name")).toHaveText("Sun");
+  await expect.poll(fileText(root, canvasPath)).toContain(">Sun</li>");
 });
 
 test("slides Layers and content-sized sections open and shut with their contents visible to the edge", async ({
