@@ -5336,7 +5336,8 @@ test("sets a layer's adjustments and effects in sections under its settings, the
   await inEditor(page, canvasPath);
   const rows = await canvasPanels(page);
   const tab = page.locator("#inspector-controls .canvas-controls");
-  const head = (name: string) => tab.getByRole("group", { name, exact: true }).locator(".canvas-part-head");
+  const section = (name: string) => tab.getByRole("group", { name, exact: true });
+  const head = (name: string) => section(name).locator(".canvas-part-head");
   const fold = (name: string) => head(name).getByRole("button", { name, exact: true });
   const part = (name: string) => page.locator(".canvas-view .canvas-layer-part", { hasText: name }).first();
   // How far a section's heading lies below the layer's, which is at the tab's
@@ -5363,6 +5364,22 @@ test("sets a layer's adjustments and effects in sections under its settings, the
     await expect.poll(scrolled).toBe(from + 120);
   };
   await part("Curves").click();
+  const tint = await section("Curves")
+    .locator(".canvas-layer-settings-body")
+    .evaluate((body) => {
+      const style = getComputedStyle(body, "::before");
+      return {
+        animation: style.animation,
+        opacity: Number(style.opacity),
+        zIndex: Number(style.zIndex),
+        pointerEvents: style.pointerEvents,
+      };
+    });
+  expect(tint.opacity).toBeGreaterThan(0);
+  expect(tint.opacity).toBeLessThan(1);
+  expect(tint.zIndex).toBeGreaterThan(0);
+  expect(tint.pointerEvents).toBe("none");
+  await expect(head("Curves")).toHaveCSS("animation", tint.animation);
   await expect.poll(() => gap("Curves")).toBe(PINNED);
   await readOn();
   expect(await gap("Curves")).toBe(PINNED);

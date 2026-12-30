@@ -82,6 +82,7 @@
   /* A tooltip fading in, and what shows as one does: the canvas's selected
      layer name. */
   --tooltip-fade-duration: 100ms;
+  --flash-animation: flash 0.8s ease-in-out 0.4s both;
   /* Read by #rail and both header panel toggles, so the sidebar toggle can't
      drift from the rail below it, nor the right sidebar toggle from the sidebar
      toggle it mirrors. */

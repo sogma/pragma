@@ -1,12 +1,10 @@
 // The mark an action leaves on an item it reveals in an unexpected place
 // (architecture.md, Feedback and interaction). An element takes the class; editor
 // text takes a decoration carrying it, since the editor draws its own lines.
-// The look, its hold and its fade are all in utilities.css.
 import { type EditorState, StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
-// When the class comes off: the stylesheet's hold plus its fade. Shorter
-// cuts the fade short.
+// Keep the class for the hold plus the fade in scale.css, or the fade cuts off.
 const FLASH_MS = 1200;
 
 const pending = new WeakMap<Element, number>();

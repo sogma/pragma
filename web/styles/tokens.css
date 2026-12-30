@@ -241,6 +241,8 @@
   --find-match-bg: #ffff55;
   --find-current-bg: #ff9632;
   --find-match-fg: currentcolor;
+  /* A flash over controls needs more of the match color on a light panel. */
+  --flash-tint-opacity: 0.2;
   /* A panel's resize strip under the pointer and mid-drag: a fixed purple in
      both themes, deliberately not the accent. */
   --resize-handle-hover: #8a5cf5;
@@ -368,6 +370,7 @@ html[data-theme="dark"] [data-color-theme] {
   --syntax-variable: #9cdcfe;
   --syntax-type: #4ec9b0;
   --find-match-fg: var(--bg-primary);
+  --flash-tint-opacity: 0.1;
   --diff-add-bg: #265f3b;
   --diff-add-fg: #4ade80;
   --diff-del-bg: #73272a;

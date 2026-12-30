@@ -96,7 +96,27 @@
    which here share the tab's height with a second heading. */
 .canvas-part-section > .canvas-layer-settings-body {
   --canvas-part-room: 32px;
+  position: relative;
   padding-top: 4px;
+}
+
+/* Keep the tint above the fields and below the pinned bar. Let it reach
+   through the bar's 4px of panel fill so the flash has no gap. */
+.canvas-part-section:not(.folded):has(.canvas-part-head.flash) {
+  & > .canvas-pinned-head::before {
+    bottom: 4px;
+  }
+
+  & > .canvas-layer-settings-body::before {
+    content: "";
+    position: absolute;
+    inset: -4px -2px -10px;
+    z-index: 2;
+    border-radius: 0 0 var(--box-radius) var(--box-radius);
+    pointer-events: none;
+    opacity: var(--flash-tint-opacity);
+    animation: var(--flash-animation);
+  }
 }
 
 /* It reaches 2px past the fields, as the layer's heading does. */
