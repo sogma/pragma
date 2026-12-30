@@ -7,21 +7,32 @@
 }
 
 .picture-progress {
+  --reveal-delay: 150ms;
   position: absolute;
   inset: auto 0 0;
   height: 2px;
   background: var(--media-hud-bg);
-  transition: opacity 75ms ease 150ms;
+  transition: opacity 75ms ease var(--reveal-delay);
 }
 
+/* The blur can mount before the thumbnail has loaded. */
+.picture-progress:not([aria-valuenow]) {
+  display: none;
+}
+
+/* Grow from zero as the line appears, even if several stages finished
+   while it was hidden. Later updates move the target independently. */
 .picture-progress::after {
   content: "";
   display: block;
   height: 100%;
   background: var(--media-hud-accent);
   transform-origin: left;
+  scale: 1;
   transform: scaleX(var(--amount, 0));
-  transition: transform 100ms ease-out;
+  transition:
+    scale 300ms ease-out var(--reveal-delay),
+    transform 100ms ease-out;
 }
 
 /* A quick load cancels the delayed reveal. A visible line reaches the
@@ -30,9 +41,20 @@
   .picture-progress {
     opacity: 0;
   }
+
+  .picture-progress::after {
+    scale: 0 1;
+  }
 }
 
 .picture-progress[aria-valuenow="100"] {
   opacity: 0;
   transition: opacity 100ms ease 100ms;
+}
+
+/* A distinct target lets an unfinished reveal catch up before the fade. */
+.picture-progress[aria-valuenow="100"]::after {
+  scale: none;
+  transition-duration: 100ms;
+  transition-delay: 0s;
 }

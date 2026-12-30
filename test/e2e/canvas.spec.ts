@@ -716,6 +716,23 @@ test("fades the softened cached tile over the live layers once they are ready", 
     await expect(stage).toHaveAttribute("aria-busy", "true");
     await expect(checker).toBeHidden();
     await expect(tile).toHaveCount(0);
+    // Seek the reveal in its first frame so a slow runner still sees the start.
+    const reveal = await stage.evaluateHandle((stage) => {
+      const widths: number[] = [];
+      const opening = new MutationObserver(() => {
+        const line = stage.querySelector(".picture-progress");
+        if (!line) return;
+        opening.disconnect();
+        const moves = line.getAnimations({ subtree: true });
+        for (const time of [150, 300, 450]) {
+          for (const move of moves) move.currentTime = time;
+          const fill = getComputedStyle(line, "::after");
+          widths.push(Number.parseFloat(fill.scale) * new DOMMatrix(fill.transform).a);
+        }
+      });
+      opening.observe(stage, { childList: true, subtree: true });
+      return widths;
+    });
     thumbnail.resolve();
     await expect(tile).toBeVisible();
     await expect(stage).toHaveClass(/is-loading/);
@@ -725,6 +742,11 @@ test("fades the softened cached tile over the live layers once they are ready", 
     const line = preview.getByRole("progressbar", { name: "Loading preview" });
     await expect(line).toHaveCSS("opacity", "1");
     await expect(line).toHaveAttribute("aria-valuetext", "Thumbnail ready");
+    const [start, middle, end] = await reveal.jsonValue();
+    expect(start).toBe(0);
+    expect(middle).toBeGreaterThan(0);
+    expect(middle).toBeLessThan(end);
+    expect(end).toBeCloseTo(0.25);
     await expect(stage.locator(".canvas-loading .spinner")).toBeHidden();
     await expect(layers).toHaveCSS("opacity", "0");
     // Pause at the handoff so a slow test runner can't miss the fade.
