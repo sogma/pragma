@@ -357,7 +357,10 @@ const PLATE = { depth: 100, bevel: 40, edge: "flat", shine: 0, color: "#d01010" 
 
 test("a solid's sides and its bevel take colors of their own, or match what they stand beside", async ({ page }) => {
   const flat = { width: 200, height: 200 };
-  const named = ([r, g, b]: number[]) => (r > 2 * Math.max(g, b) ? "red" : g > 2 * Math.max(r, b) ? "green" : "blue");
+  const named = ([r, g, b, alpha]: number[]) => {
+    if (alpha < 255) return "empty";
+    return r > 2 * Math.max(g, b) ? "red" : g > 2 * Math.max(r, b) ? "green" : "blue";
+  };
   const [depthColor, bevelColor] = ["#1020d0", "#10a010"];
   const colors = [{}, { depthColor }, { bevelColor }, { depthColor, bevelColor }];
   // From the front, from behind, and from above, where the wall between the
@@ -373,10 +376,11 @@ test("a solid's sides and its bevel take colors of their own, or match what they
   );
   const seen = colors.map((_, at) => {
     const [front, back, above] = drawn.slice(3 * at);
-    // The bevel's left part and the middle.
+    // The bevel's left part and the middle. From above, the solid lies behind
+    // the flat layer's middle, its wall halfway along its depth.
     return [
       ...[front.over(0.1, 0.5), front.over(0.5, 0.5)],
-      ...[back.over(0.1, 0.5), back.over(0.5, 0.5), above.over(0.5, 0.5)],
+      ...[back.over(0.1, 0.5), back.over(0.5, 0.5), above.over(0.5, 0.25)],
     ].map(named);
   });
   expect(seen).toEqual([

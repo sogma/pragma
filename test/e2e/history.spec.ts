@@ -3,9 +3,10 @@ import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // The History section under the tree, opened whatever state an earlier test
-// left it in, and one file's versions there.
+// left it in, and one file's versions there. The Canvas view has a History
+// section too, hidden while the tree shows.
 async function versionsOf(page: Page, name: string) {
-  const toggle = page.locator(".section-header", { hasText: "History" }).locator(".section-toggle");
+  const toggle = page.locator(".section-header:visible", { hasText: "History" }).locator(".section-toggle");
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   const file = page.locator(".history-file").filter({ has: page.locator(".node-name", { hasText: name }) });
   await file.locator(":scope > .node-label").click();
