@@ -1356,6 +1356,26 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   const zoom = at.width / SIZE.width;
   await page.mouse.click(at.x + 2 * zoom, at.y + 30 * zoom, { button: "right" });
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+
+  // Off every layer, it opens the canvas's rows and keeps the selection.
+  await page.keyboard.press("Escape");
+  await expect(layerMenu).toHaveCount(0);
+  await page.mouse.click(at.x - 12, at.y + at.height / 2, { button: "right" });
+  const canvasMenu = page.getByRole("menu", { name: "Canvas", exact: true });
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await canvasMenu.locator(".has-submenu", { hasText: "Guides" }).hover();
+  const square = canvasMenu.getByRole("menuitemcheckbox", { name: "1:1", exact: true });
+  await square.click();
+  await expect(square).toHaveAttribute("aria-checked", "true");
+  await square.click();
+  await expect(square).toHaveAttribute("aria-checked", "false");
+  await canvasMenu.getByRole("menuitem", { name: "Canvas size…" }).click();
+  const sizes = page.getByRole("dialog");
+  await expect(sizes).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sizes).toHaveCount(0);
+
+  await page.mouse.click(at.x + 2 * zoom, at.y + 30 * zoom, { button: "right" });
   await layerMenu.getByRole("menuitem", { name: "Open", exact: true }).click();
   await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("side");
 });

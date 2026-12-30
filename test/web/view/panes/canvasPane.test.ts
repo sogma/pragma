@@ -345,12 +345,13 @@ function setup(
 type SetUp = ReturnType<typeof setup>;
 type Pane = SetUp["pane"];
 
-// What the ⋮ and the open tab's menu hold for the canvas in `pane`.
-function toolbarMenu(pane: CanvasPane) {
+// What a registered menu holds for the canvas in `pane`: by default the ⋮'s,
+// which is the open tab's too.
+function toolbarMenu(pane: CanvasPane, menu = "editor.toolbar") {
   const commands = createCommands();
   const menus = createMenus(commands);
   canvasPane(commands, menus, { keybindings: createKeybindings(commands) } as unknown as CanvasPaneWiring);
-  return menus.resolve("editor.toolbar", { tab: { kind: "canvas", path: PATH }, pane });
+  return menus.resolve(menu, { tab: { kind: "canvas", path: PATH }, pane });
 }
 
 // A 2-point cube that leaves each color as it is.
@@ -5206,12 +5207,35 @@ describe("a layer's menu", () => {
     expect(document.activeElement).toBe(field);
     expect(field?.value).toBe("Over");
 
-    expect(rightClick(checker, 90, 70)).toEqual({ taken: false, arg: undefined });
-    expect(deps.contextMenu.open).not.toHaveBeenCalled();
-
     pane.addText();
     expect(rightClick(setUp.stage()[0], 1, 1)).toEqual({ taken: false, arg: undefined });
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
+  });
+
+  it("opens Canvas size… and Guides from the stage where no layer can be picked, a locked one included, and keeps the selection", async () => {
+    const locked = { ...OVER, locked: true as const };
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers: [locked, BENEATH] }, PATH), BOTH);
+    await setUp.open();
+    const { pane, deps } = setUp;
+    const checker = pane.element.querySelector(".canvas-checker") as HTMLElement;
+    checker.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50, clientY: 50 }));
+    expect(selectedRow(setUp)).toBe("Beneath");
+
+    for (const [x, y] of [
+      [90, 70],
+      [10, 10],
+    ]) {
+      deps.contextMenu.open.mockClear();
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      checker.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(deps.contextMenu.open.mock.calls).toEqual([[{ menu: "canvas.stage", at: { x, y }, ariaLabel: "Canvas" }]]);
+      expect(selectedRow(setUp)).toBe("Beneath");
+    }
+
+    const rows = toolbarMenu(pane, "canvas.stage");
+    expect(rows.map((row) => row.label)).toEqual(["Canvas size…", "Guides"]);
+    expect(rows[1].tiles?.length).toBeGreaterThan(0);
   });
 });
 

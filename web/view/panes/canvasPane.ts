@@ -716,6 +716,9 @@ const pathKey = (at: LayerPath) => at.join(".");
 // A layer's row and the rows of its adjustments and effects in the list,
 // told apart by their part.
 const ROWS = ".canvas-layer-row, .canvas-layer-part";
+
+// What a right-click on an empty part of the canvas opens.
+const STAGE_MENU = "canvas.stage";
 const rowKey = (row: HTMLElement) => `${row.dataset.path ?? ""}/${row.dataset.part ?? ""}`;
 const parsePath = (key: string): LayerPath => key.split(".").map(Number);
 
@@ -1082,7 +1085,15 @@ export function canvasPane(
   keybindings.register({ key: "Mod+D", command: "canvas.deselect", when: toolKeys });
   // A still's Guides flyout, for the canvas tab's context, whose players and
   // stills show the same guides. The ⋮ opens with no argument to name it.
-  const guides = guidesMenuItem(contextView, (context) => scopeOfTab(context.tab) ?? "");
+  const guides: MenuItem = {
+    ...guidesMenuItem(contextView, (context) => scopeOfTab(context.tab) ?? ""),
+    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+  };
+  const size: MenuItem = { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" };
+  menus.register(
+    STAGE_MENU,
+    [size, guides].map((item) => ({ ...item, group: "canvas" })),
+  );
   menus.register("editor.toolbar", (context) =>
     context.tab.kind === "canvas"
       ? [
@@ -1093,8 +1104,8 @@ export function canvasPane(
             checked: () => canvasToolsColumn.get(),
           },
           { command: "canvas.export", group: "canvas-export", glyph: "var(--icon-image)" },
-          { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
-          { ...guides, when: (context) => canvasOf(context.pane)?.isOpen() ?? false },
+          size,
+          guides,
           {
             label: "Add layer",
             group: "canvas-add",
@@ -4723,13 +4734,15 @@ export function createCanvasPane(
     }
   }
 
-  // Text being typed in keeps the browser's own menu.
+  // Text being typed in keeps the browser's own menu. Where a press would
+  // pick no layer, the canvas's rows open and the selection stays: Canvas
+  // Size can match the selected layer's size.
   stage.addEventListener("contextmenu", (event) => {
-    if (loading.active() || editing?.item.contains(event.target as Node)) return;
-    const at = format && pressedLayer(event, "menu");
-    if (!at) return;
+    if (!parsed || !format || loading.active() || editing?.item.contains(event.target as Node)) return;
     event.preventDefault();
+    const at = pressedLayer(event, "menu");
     const point = { x: event.clientX, y: event.clientY };
+    if (!at) return deps.contextMenu.open({ menu: STAGE_MENU, at: point, ariaLabel: "Canvas" });
     const picked = multiple?.paths.find((path) => isWithin(at, path));
     if (picked) return openSelectionMenu(picked, point);
     if (!samePath(at, selected)) select(at);
