@@ -121,6 +121,19 @@
   gap: 6px;
 }
 
+/* The highlight reaches into the panel padding without moving the title
+   or taking width from the values. */
+.inspector-section > .flash-heading {
+  margin: -2px -5px;
+  padding: 2px 5px;
+  border-radius: var(--control-radius);
+}
+
+.inspector-section > .flash-body {
+  --flash-inset: -4px -5px -6px;
+  --flash-radius: 0 0 var(--box-radius) var(--box-radius);
+}
+
 .inspector-empty {
   margin: 0;
   color: var(--text-muted);

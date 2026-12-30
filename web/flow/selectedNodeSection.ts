@@ -10,6 +10,7 @@ import {
   appendMetaRow,
   appendSystemFolderRow,
   createInspectorSection,
+  must,
   showSystemFolder,
 } from "../lib/dom.ts";
 import { flowTreePath } from "./flowPaths.ts";
@@ -17,6 +18,7 @@ import { flowTreePath } from "./flowPaths.ts";
 export interface SelectedNodeSection {
   /** Hidden while no node is shown. */
   readonly section: HTMLElement;
+  readonly heading: HTMLElement;
   /** Shows `node`, or hides the section. The node already shown draws
    * nothing again, so a caller may call it on every change. */
   show(node: FlowNodeInstance | undefined): void;
@@ -28,11 +30,14 @@ export function createSelectedNodeSection(
   reads: Pick<SelectedReads, "fileInfo">,
   flowPath: () => string,
 ): SelectedNodeSection {
-  const { section, body } = createInspectorSection("Selected Node");
+  const { section, body } = createInspectorSection("Selected Node", "meta-rows flash-body");
+  const heading = must<HTMLElement>(".inspector-section-title", section);
+  heading.classList.add("flash-heading");
   let shown: string | undefined;
 
   return {
     section,
+    heading,
     show(node) {
       const stored = node?.type === APPLET_NODE_TYPE ? appletNodeConfig(node.config).appletPath : undefined;
       const appletPath = stored ? flowTreePath(flowPath(), stored) : undefined;

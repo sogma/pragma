@@ -221,8 +221,10 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     const group = el("div", "threads-group");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", name);
-    const header = el("div", "section-header threads-group-header");
+    const header = el("div", "section-header threads-group-header flash-heading");
     const body = el("div", "threads-group-body");
+    // Pinned can hold threads outside the context being revealed.
+    if (key !== PINNED) body.classList.add("flash-body");
     const bodyRows = el("div", "threads-group-rows");
     body.append(bodyRows);
     const icon = names ? sectionGlyph("pin") : createEntryIcon(scopeIconAt(key));

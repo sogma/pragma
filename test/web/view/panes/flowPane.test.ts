@@ -372,7 +372,8 @@ describe("flowPane", () => {
     canvas.deps?.showNodeInfo();
     const section = pane.inspector?.querySelector<HTMLElement>(".inspector-section:not([hidden])");
     expect([showInfo.mock.calls.length, section?.textContent?.startsWith("Selected Node")]).toEqual([1, true]);
-    expect(section?.classList.contains("flash")).toBe(true);
+    expect(section?.querySelector(".flash-heading.flash + .flash-body")?.textContent).toContain("joinText-1");
+    expect(section?.classList.contains("flash")).toBe(false);
     canvas.selected = undefined;
   });
 

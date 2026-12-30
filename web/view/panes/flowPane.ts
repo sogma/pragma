@@ -352,7 +352,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     // The node's facts were asked for where the user may not be looking.
     showNodeInfo: () => {
       showInfo();
-      flash(selectedNode.section);
+      flash(selectedNode.heading);
     },
   });
   const stats = bindFrameStats(elements.hudStats, showStats);

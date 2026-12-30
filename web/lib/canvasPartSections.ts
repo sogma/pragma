@@ -111,7 +111,7 @@ export function createPartSections<Kind extends string, Part>(options: PartSecti
     const eye = options.createEye(() => options.toggleHidden(section.part));
     const bar = el("div", "canvas-part-head");
     bar.append(toggle, remove, eye);
-    const pinned = el("div", "canvas-pinned-head");
+    const pinned = el("div", "canvas-pinned-head flash-heading");
     pinned.append(bar);
     root.append(pinned);
     const section: Section<Kind, Part> = { kind, part, element: root, toggle, head: { bar, glyph, remove, eye } };
@@ -139,6 +139,7 @@ export function createPartSections<Kind extends string, Part>(options: PartSecti
     section.element.classList.toggle("folded", !open);
     if (open && !section.fields) {
       section.fields = options.createFields(section.kind, () => section.part);
+      section.fields.element.classList.add("flash-body");
       section.element.append(section.fields.element);
     }
     if (section.fields) section.fields.element.hidden = !open;

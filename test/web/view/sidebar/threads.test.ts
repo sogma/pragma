@@ -424,7 +424,7 @@ describe("Show threads, on a tree row", () => {
     expect(commands.isEnabled("threads.showContext", context, { node: null })).toBe(false);
   });
 
-  it("brings the view up on the context, unfolded and its header flashed once the read is in", async () => {
+  it("brings the view up on the context, unfolded and highlighted once the read is in", async () => {
     await listSpace({ files: [], folders: ["projects", "projects/a", "projects/b"], scopes: ["projects/a"] });
     const { list, chat, commands, show } = shown([
       summary("a1", "Cold open", "projects/a", 1),
@@ -446,7 +446,7 @@ describe("Show threads, on a tree row", () => {
     await ran;
     expect(search().value).toBe("");
     expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
-    expect(header("a").classList.contains("flash")).toBe(true);
+    expect(body("a").matches(".flash-heading.flash + .flash-body")).toBe(true);
     expect(header("b").classList.contains("flash")).toBe(false);
   });
 
@@ -472,7 +472,7 @@ describe("All threads, from the right sidebar", () => {
     expect(group("a").querySelector(".threads-group-header")?.classList.contains("flash")).toBe(true);
   });
 
-  it("flashes Pinned for a context whose open threads are all pinned", async () => {
+  it("flashes only the Pinned heading for a context whose open threads are all pinned", async () => {
     const { commands } = shown([
       { ...summary("a1", "Cold open", "projects/a"), pinned: true },
       summary("b1", "Post", "projects/b"),
@@ -481,6 +481,7 @@ describe("All threads, from the right sidebar", () => {
     await commands.run("threads.show", context, { scope: "projects/a" });
     expect(toggle("Pinned").getAttribute("aria-expanded")).toBe("true");
     expect(group("Pinned").querySelector(".threads-group-header")?.classList.contains("flash")).toBe(true);
+    expect(body("Pinned").classList.contains("flash-body")).toBe(false);
   });
 
   it("brings the view up as it was left when that context has no open thread, a search kept", async () => {

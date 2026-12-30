@@ -26,6 +26,25 @@
   }
 }
 
+/* The heading or the bar pinned inside it starts both flashes. Keep the
+   tint above the controls but inside the body so it scrolls under a sticky
+   heading and leaves the controls clickable. */
+.flash-body {
+  position: relative;
+  isolation: isolate;
+}
+
+.flash-heading:is(.flash, :has(> .flash)) + .flash-body::before {
+  content: "";
+  position: absolute;
+  inset: var(--flash-inset, 0);
+  z-index: 2;
+  border-radius: var(--flash-radius, 0);
+  pointer-events: none;
+  opacity: var(--flash-tint-opacity);
+  animation: var(--flash-animation);
+}
+
 /* The mark on a Flow card is a ring of the same yellow: the card's gradient
    paints over the background colour the mark fades, and its text would
    turn dark on a dark card. */
