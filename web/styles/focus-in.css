@@ -1,0 +1,38 @@
+/* Keep the blur and its line in the picture's own box, even when the
+   preview is smaller than its pane. */
+.picture-soft {
+  position: relative;
+  pointer-events: none;
+  backdrop-filter: blur(calc(4px / var(--picture-scale, 1)));
+}
+
+.picture-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--media-hud-bg);
+  transition: opacity 75ms ease 150ms;
+}
+
+.picture-progress::after {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--media-hud-accent);
+  transform-origin: left;
+  transform: scaleX(var(--amount, 0));
+  transition: transform 100ms ease-out;
+}
+
+/* A quick load cancels the delayed reveal. A visible line reaches the
+   far edge before fading out with the blur. */
+@starting-style {
+  .picture-progress {
+    opacity: 0;
+  }
+}
+
+.picture-progress[aria-valuenow="100"] {
+  opacity: 0;
+  transition: opacity 100ms ease 100ms;
+}

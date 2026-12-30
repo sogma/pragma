@@ -6,10 +6,10 @@ import {
   createFilePreview,
   createSelectedSection,
   PREVIEW_PAGE_MENU,
+  type PreviewDrawing,
   type PreviewFile,
 } from "../../web/filePreview.ts";
 import { dateTimeLabel } from "../../web/lib/dateText.ts";
-import type { PictureSettled } from "../../web/lib/mediaRenderer.ts";
 import type { RegionEditing } from "../../web/lib/regionLayer.ts";
 import { createDialogService } from "../../web/services/dialog.ts";
 import { createFormats } from "../../web/services/formats.ts";
@@ -137,15 +137,31 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a live preview", () => {
   function openStill() {
-    const draw = vi.fn((_settled: PictureSettled) => document.createElement("canvas"));
+    const draw = vi.fn<PreviewDrawing["draw"]>(() => document.createElement("canvas"));
     const { preview, overlay, frame, read } = setup({ files: ["Proof"], listed: { drawing: { draw } } });
     preview.show(0);
     const picture = draw.mock.results[0].value;
     Object.defineProperty(picture, "clientWidth", { value: 600 });
-    const drawn = draw.mock.calls[0][0];
+    const [drawn, progress] = draw.mock.calls[0];
     const paint = (draft: boolean) => drawn(undefined, { width: 2400, height: 1600, draft });
-    return { preview, overlay, frame, read, picture, drawn, paint };
+    return { preview, overlay, frame, read, picture, drawn, paint, progress };
   }
+
+  it("advances only for the original and completes when the sharp frame is drawn", () => {
+    const { preview, overlay, paint, progress } = openStill();
+    paint(true);
+    const amount = () => overlay.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow");
+    expect(amount()).toBe("25");
+    progress("loaded");
+    paint(true);
+    expect(amount()).toBe("50");
+    progress("decoded");
+    progress("loaded");
+    expect(amount()).toBe("75");
+    paint(false);
+    expect(amount()).toBe("100");
+    preview.dispose();
+  });
 
   it("keeps a draft soft through redraws and sharpens once, at the same size, when the original is drawn", async () => {
     const { preview, overlay, frame, picture, paint } = openStill();
@@ -172,11 +188,13 @@ describe("a live preview", () => {
   });
 
   it("leaves the draft visible without blur when the original fails", () => {
-    const { preview, overlay, drawn, paint } = openStill();
+    const { preview, overlay, drawn, paint, progress } = openStill();
     paint(true);
     drawn("The canvas changed");
+    progress("decoded");
     paint(true);
     expect(overlay.querySelector(".picture-soft")).toBeNull();
+    expect(overlay.querySelector('[role="progressbar"]')).toBeNull();
     expect(overlay.querySelector(".file-preview-problem.is-over")?.textContent).toContain("The canvas changed");
     preview.dispose();
   });

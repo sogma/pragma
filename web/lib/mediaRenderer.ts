@@ -37,12 +37,13 @@ export interface MediaRenderer {
   /** A canvas that shows the media it is given while it is on screen, as sharp
    * as its place on the page. `settled` hears each time that is drawn, or why
    * it can't be. It needs no closing: one that left the page is let go. */
-  livePicture(settled?: PictureSettled, options?: { stillPreview: boolean }): LivePicture;
+  livePicture(settled?: PictureSettled, options?: { stillPreview: boolean; decoded?(): void }): LivePicture;
 }
 
 interface Card {
   el: HTMLCanvasElement;
   stillPreview: boolean;
+  decoded?(): void;
   media?: Media;
   settled?: PictureSettled;
   /** What it last drew, or couldn't. */
@@ -275,7 +276,12 @@ export function createMediaRenderer(
       const { value: picture, problem } = pictureOf(chains[0].media, source);
       if (problem !== undefined) for (const chain of chains) fail(chain, problem);
       if (!picture) continue;
-      for (const { due } of chains) for (const card of due) shape(card, picture);
+      for (const { due } of chains) {
+        for (const card of due) {
+          shape(card, picture);
+          if ((picture.scale ?? 1) >= 1) card.decoded?.();
+        }
+      }
       drawer ??= gpuDrawer(reset) ?? createCpuDrawer();
       const full = scaleFor(source, chains, picture, drawer.most);
       const small = drafting ? Math.min(full, previewScale(picture.width, picture.height, DRAFT_PIXELS)) : full;
@@ -394,6 +400,7 @@ export function createMediaRenderer(
         el: document.createElement("canvas"),
         settled,
         stillPreview: options?.stillPreview ?? false,
+        decoded: options?.decoded,
       };
       cards.set(card.el, card);
       seen?.observe(card.el);

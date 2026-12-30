@@ -158,13 +158,19 @@ const volumeSteps = ({ steps }: ReturnType<typeof stepsOf>) =>
  * the start of the chain has neither the adjusted pixels nor its sound. */
 export function mediaDrawing(media: Media): PreviewDrawing {
   const kind = kindOf(media);
-  const draw: PreviewDrawing["draw"] = (settled) => {
-    const picture = livePicture(settled, { stillPreview: kind === "image" });
+  const draw: PreviewDrawing["draw"] = (settled, progress) => {
+    const picture = livePicture(
+      settled,
+      kind === "image" ? { stillPreview: true, decoded: () => progress("decoded") } : undefined,
+    );
     picture.show(media);
     const full = fullCanvasPicture(media);
     if (full) {
       void full.then(
-        (original) => picture.show(original),
+        (original) => {
+          progress("loaded");
+          picture.show(original);
+        },
         (error) => settled(error instanceof Error ? error.message : String(error)),
       );
     }

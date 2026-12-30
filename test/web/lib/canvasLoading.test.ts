@@ -203,6 +203,35 @@ describe("a canvas held while it loads", () => {
     expect(loading.active()).toBe(false);
   });
 
+  it("counts shared assets once and leaves room for files discovered after the first batch", async () => {
+    const { loading, side } = setup();
+    const [first, second, third] = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+    const waits = [first.promise, first.promise, second.promise];
+    const tile = loading.tile(side, file, "/tile");
+    loading.begin(() => waits, tile);
+    tile.image.dispatchEvent(new Event("load"));
+    vi.advanceTimersToNextFrame();
+    const line = side.nextElementSibling?.querySelector('[role="progressbar"]');
+    const value = () => Number(line?.getAttribute("aria-valuenow"));
+    expect(value()).toBe(25);
+    first.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(line?.getAttribute("aria-valuetext")).toBe("1 of 2 assets processed");
+    expect(value()).toBe(50);
+    waits.push(third.promise, never);
+    second.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(line?.getAttribute("aria-valuetext")).toBe("2 of 4 assets processed");
+    const before = value();
+    expect(before).toBeGreaterThan(50);
+    third.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(value()).toBeGreaterThan(before);
+    expect(value()).toBeLessThan(100);
+    loading.end();
+    expect(side.nextElementSibling?.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
   it("lets go of one whose file never answers", async () => {
     const { loading, looks } = setup();
     loading.begin(() => [never]);

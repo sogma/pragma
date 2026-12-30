@@ -313,12 +313,16 @@ describe("live pictures", () => {
       },
     );
     const settled = vi.fn();
-    const preview = card("preview", 800, 600, settled, { stillPreview: true });
+    const decoded = vi.fn();
+    const preview = card("preview", 800, 600, settled, { stillPreview: true, decoded });
     preview.show(PHOTO);
     await said();
+    expect(decoded).not.toHaveBeenCalled();
     expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: true });
+    settled.mockClear();
     preview.show(OTHER);
     await said();
+    expect(decoded).toHaveBeenCalledBefore(settled);
     expect(settled).toHaveBeenLastCalledWith(undefined, { width: 4000, height: 3000, draft: false });
   });
 

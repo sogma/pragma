@@ -722,6 +722,10 @@ test("fades the softened cached tile over the live layers once they are ready", 
     await expect(checker).toBeHidden();
     await expect(preview.locator(".canvas-checker")).toBeVisible();
     await expect(preview.locator(".picture-soft")).toHaveCSS("backdrop-filter", /blur\(/);
+    const line = preview.getByRole("progressbar", { name: "Loading preview" });
+    await expect(line).toHaveCSS("opacity", "1");
+    await expect(line).toHaveAttribute("aria-valuetext", "Thumbnail ready");
+    await expect(stage.locator(".canvas-loading .spinner")).toBeHidden();
     await expect(layers).toHaveCSS("opacity", "0");
     // Pause at the handoff so a slow test runner can't miss the fade.
     await stage.evaluate((stage) => {

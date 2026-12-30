@@ -119,14 +119,6 @@
   pointer-events: none;
 }
 
-/* Softens a small copy while the large one loads (web/lib/focusIn.ts). In the
-   picture's cell, its box is the picture's. */
-.picture-soft {
-  position: relative;
-  pointer-events: none;
-  backdrop-filter: blur(calc(4px / var(--picture-scale, 1)));
-}
-
 /* The media overlay (mediaHud.ts): bars over the picture while it is
    hovered, along its top and bottom edges. It shares its frame's one grid
    cell with the media, so its box is the media's; contain: size keeps its

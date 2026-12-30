@@ -252,10 +252,14 @@ test("a wired canvas draws a small card and keeps the full picture for previews 
     const frame = page.locator(".file-preview:visible .file-preview-frame");
     const picture = frame.locator(":scope > canvas");
     const soft = frame.locator(".picture-soft");
+    const progress = frame.getByRole("progressbar", { name: "Loading preview" });
     try {
       await opener.click();
       await expect(soft).toBeVisible();
       await expect(soft).toHaveCSS("backdrop-filter", /blur\(/);
+      await expect(progress).toHaveCSS("opacity", "1");
+      await expect(progress).toHaveAttribute("aria-valuetext", "Thumbnail ready");
+      await expect(progress).toHaveCSS("height", "2px");
       await expect(picture).toHaveJSProperty("width", 480);
       await expect.poll(() => middle(picture)).toEqual(color);
     } finally {
@@ -265,6 +269,7 @@ test("a wired canvas draws a small card and keeps the full picture for previews 
     await expect(picture).toHaveJSProperty("height", 540);
     await expect.poll(() => middle(picture)).toEqual(color);
     await expect(soft).toHaveCount(0);
+    await expect(progress).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(picture).toBeHidden();
   };

@@ -49,7 +49,7 @@ import {
   formatFrameRate,
   must,
 } from "./lib/dom.ts";
-import { type FocusIn, focusIn, sharpenPicture, softenPicture } from "./lib/focusIn.ts";
+import { type FocusIn, focusIn, type SoftPicture, sharpenPicture, softenPicture } from "./lib/focusIn.ts";
 import { createInlineError } from "./lib/inlineError.ts";
 import {
   audioDetailRows,
@@ -112,7 +112,7 @@ const isPageKind = (kind: PreviewKind): kind is PageKind => kind === "note" || k
 /** A live picture with no file to act on. A clip shares playback with
  * its source, so closing the preview pauses it without unloading it. */
 export interface PreviewDrawing {
-  draw(settled: PictureSettled): HTMLCanvasElement;
+  draw(settled: PictureSettled, progress: (stage: "loaded" | "decoded") => void): HTMLCanvasElement;
   play?(frame: HTMLElement, canvas: HTMLCanvasElement, guides: GuidesChoice): DrawingPlayer;
 }
 
@@ -609,14 +609,14 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       fitPreview();
     };
     if (drawing) {
-      let soft: HTMLElement | undefined;
+      let soft: SoftPicture | undefined;
       let failed = false;
-      const picture = drawing.draw((problem, size) => {
+      const settled: PictureSettled = (problem, size) => {
         if (!picture.isConnected || failed) return;
         if (problem) {
           failed = true;
           drawnPlayer?.pause();
-          soft?.remove();
+          soft?.element.remove();
           showPreviewError(frame, problem, !!soft);
           return;
         }
@@ -632,8 +632,9 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         if (size.draft && layers) {
           waiting = true;
           soft = softenPicture();
-          layers.element.before(soft);
-          riders.push(soft);
+          soft.stage("thumbnail");
+          layers.element.before(soft.element);
+          riders.push(soft.element);
         }
         decoded = true;
         fullWidth = size.width;
@@ -641,6 +642,9 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         layOutAt(picture, size);
         layers?.setSize(size.width, size.height);
         fitPreview();
+      };
+      const picture = drawing.draw(settled, (stage) => {
+        if (!failed && picture.isConnected) soft?.stage(stage);
       });
       picture.setAttribute("aria-label", file.name);
       if (ownWidth && ownHeight) layOutAt(picture, { width: ownWidth, height: ownHeight });

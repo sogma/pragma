@@ -28,6 +28,10 @@
   cursor: progress;
 }
 
+.canvas-stage:has(.canvas-loading-preview) > .canvas-loading > .spinner {
+  display: none;
+}
+
 /* Hide the artwork and its checker together from the first frame. The
    preview has its own checker, visible only once the picture arrives. */
 .canvas-stage.is-loading .canvas-viewport > .canvas-checker {

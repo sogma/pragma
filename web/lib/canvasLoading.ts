@@ -97,20 +97,23 @@ export function createCanvasLoading({ stage, tools, capture, ended }: CanvasLoad
     preview = undefined;
   }
 
-  function showTile(next: LoadingTile): void {
+  function showTile(next: LoadingTile) {
     const { image, side } = next;
+    const soft = softenPicture();
+    soft.stage("thumbnail");
     tile = next;
     const show = () => {
       if (tile !== next) return;
       image.onload = null;
       image.className = "canvas-loading-tile";
       preview = el("div", "canvas-loading-preview");
-      preview.append(el("div", "canvas-checker"), image, softenPicture());
+      preview.append(el("div", "canvas-checker"), image, soft.element);
       side.after(preview);
       next.remember?.(image);
     };
     if (!next.remember) show();
     else image.onload = () => requestAnimationFrame(show);
+    return soft;
   }
 
   function fadeTile(fading: HTMLElement): void {
@@ -155,7 +158,7 @@ export function createCanvasLoading({ stage, tools, capture, ended }: CanvasLoad
     begin(arrivals, cached) {
       end();
       const seen = new Set<Promise<unknown>>();
-      const waiting = () => arrivals().filter((each) => !seen.has(each));
+      const waiting = () => [...new Set(arrivals())].filter((each) => !seen.has(each));
       let waits = waiting();
       if (!waits.length) {
         if (cached?.remember) cached.image.removeAttribute("src");
@@ -171,8 +174,8 @@ export function createCanvasLoading({ stage, tools, capture, ended }: CanvasLoad
       hold = mine;
       show(true);
       let painted = false;
-      if (cached) {
-        showTile(cached);
+      const soft = cached && showTile(cached);
+      if (soft) {
         requestAnimationFrame(() => {
           painted = true;
         });
@@ -180,13 +183,16 @@ export function createCanvasLoading({ stage, tools, capture, ended }: CanvasLoad
       void (async () => {
         let failed = false;
         while (waits.length) {
+          const done = seen.size;
           for (const each of waits) seen.add(each);
-          const results = await Promise.allSettled(waits);
+          const arrived = soft?.assets(done, seen.size);
+          const results = await Promise.allSettled(arrived ? waits.map((each) => each.finally(arrived)) : waits);
           if (results.some(({ status }) => status === "rejected")) failed = true;
           if (hold !== mine) return;
           waits = waiting();
         }
         const remember = !failed && !preview && tile?.remember;
+        soft?.stage("ready");
         end(painted);
         if (remember) cancelCapture = capture(remember);
       })();
