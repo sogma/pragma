@@ -380,7 +380,6 @@ form.form-input:has(textarea:focus),
 
   @media (forced-colors: none) {
     border-color: var(--border-field-focus);
-    border-radius: var(--field-focus-radius);
     background-color: var(--bg-field-focus);
     box-shadow: var(--shadow-field-focus);
   }

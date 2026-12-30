@@ -87,15 +87,16 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
   `:focus-within` so the whole field lights up. A form such as the chat
   composer lights only for its textarea, even when nested. Its buttons
   keep their own focus indicators.
-- Let the primitive draw the blue border, tinted background, glow and tight
-  corners. Set `--input-radius` for a different resting radius. Scope local
+- Let the primitive draw the blue border, tinted background and glow.
+  Keep the field's corner radius unchanged on focus. Set `--input-radius`
+  on the field if its shape differs from `--control-radius`. Scope local
   paint to inactive states, as in `web/styles/zoom-controls.css`. Preserve
   meaningful fills such as Find matches and exposed Flow outputs.
 - When a field needs its own focus rule, follow `web/styles/codemirror.css`
   for Go to Line. Keep `--border-focus` as the fallback. Apply
-  `--border-field-focus`, `--bg-field-focus`, `--shadow-field-focus` and
-  `--field-focus-radius` inside `@media (forced-colors: none)`. Reserve room
-  for the outer glow in scroll containers as in `web/styles/dialog.css`.
+  `--border-field-focus`, `--bg-field-focus` and `--shadow-field-focus`
+  inside `@media (forced-colors: none)`. Reserve room for the outer glow
+  in scroll containers as in `web/styles/dialog.css`.
 
 ## Filled number fields
 
@@ -103,7 +104,7 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
   behind both label and value. Keep the native range and the editable
   number accessible by keyboard. `showFieldFill` derives `--amount` from the
   native range so logarithmic tracks stay aligned. `web/styles/number-box.css`
-  paints the accent at 15% in light mode and 5% in dark mode.
+  paints the accent at 15% in light mode and 6% in dark mode.
 - Only a press on `.field-mark` starts a relative drag. Keep the label's
   hit area tight so a press just below it sets the track directly. Clicking
   the value edits it. Preview while dragging, commit once on release and

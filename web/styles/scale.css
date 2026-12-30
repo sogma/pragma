@@ -11,8 +11,6 @@
   --control-font-size: 13px;
   --small-font-size: 12px;
 
-  /* Corners from a focused field through a control, box, panel and pill. */
-  --field-focus-radius: 1px;
   --control-radius: 4px;
   --box-radius: 6px;
   --panel-radius: 8px;

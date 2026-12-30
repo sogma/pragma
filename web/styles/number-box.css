@@ -59,7 +59,7 @@
   --tip: var(--color-accent);
   --fill: light-dark(
     color-mix(in srgb, var(--color-accent) 15%, transparent),
-    color-mix(in srgb, var(--color-accent) 5%, transparent)
+    color-mix(in srgb, var(--color-accent) 6%, transparent)
   );
   content: "";
   position: absolute;
