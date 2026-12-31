@@ -9,7 +9,7 @@
 
 import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { type RecentEntry, readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
-import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import {
   documentTypeFor,
   hasKnownKind,
@@ -28,6 +28,7 @@ import {
   type LayoutResponse,
   type LayoutTab,
   type postSetGroups,
+  requestFailure,
   type Tab,
   type TabHistory,
   tabCopyKey,
@@ -36,13 +37,15 @@ import {
 import { loadCanvasFormat } from "../core/canvasFormat.ts";
 import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
-import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
+import { isForeignRootTab, isReadOnlyTab, rawTabKind, stripExtension } from "../core/paths.ts";
 import { withMoved, withOpened, withoutGone } from "../core/recentEntries.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
 import type { EditorGroup } from "../core/workspace.ts";
 import * as workspace from "../core/workspace.ts";
+import type { InlineError } from "../lib/inlineError.ts";
 import { savedInOrder } from "../lib/oneAtATime.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
+import { retryDelayFor } from "../lib/retryDelay.ts";
 import type { DocumentModel, DocumentsService } from "./documents.ts";
 
 /** The element an open came from — a tree row, a tile, a link — which a
@@ -84,6 +87,9 @@ export interface TabsDeps {
   /** Mounts the pane for `tab` in `group`; `prefetched` when the open
    * already holds the file, so the pane makes no second round trip. */
   mount(group: EditorGroup, tab: Tab, prefetched?: FileResponse): Promise<void>;
+  /** Takes the group's pane off for why the file of the tab it shows couldn't
+   * be read, until the next mount. */
+  showReadFailure(group: EditorGroup, failure: InlineError): void;
   renderStrip(group: EditorGroup): void;
   /** Expands and redraws the tree so `path`'s row exists to be highlighted;
    * false when the space has no such path. */
@@ -293,6 +299,9 @@ function shownUnder(tab: Tab, from: string): boolean {
   return key !== undefined && under(key, from);
 }
 
+/** Names a document tab whose file couldn't be read, as its pill does. */
+const couldntOpen = (tab: DocumentTab) => `Couldn't open “${stripExtension(basenameOf(tab.path))}”.`;
+
 /** Whether a saved skill tab's address names a file a skill tab can show. */
 function isSkillFile(address: string): boolean {
   try {
@@ -375,6 +384,13 @@ export function createTabs(deps: TabsDeps): Tabs {
   const isCurrent = (group: EditorGroup, token: number) => alive(group) && openTokens.get(group.id) === token;
 
   const activeTabOf = workspace.activeTabOf;
+
+  // The next try at the file of the tab a group shows, after one that failed.
+  const rereads = new Map<string, ReturnType<typeof setTimeout>>();
+  function stopRereading(group: EditorGroup): void {
+    clearTimeout(rereads.get(group.id));
+    rereads.delete(group.id);
+  }
 
   // When each of a group's tabs was last shown, matched to it by position: a
   // replacement, a rename and a delete each put a new object in a tab that is
@@ -479,6 +495,13 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   function announce(group: EditorGroup, tab: Tab): void {
     remember(tab);
+    follow(group, tab);
+  }
+
+  // What follows the open tab, told of it alone: a file that comes in late was
+  // counted among the recent pages when its tab showed.
+  function follow(group: EditorGroup, tab: Tab): void {
+    stopRereading(group);
     for (const listener of activateListeners) listener(group, tab);
     if (group === workspace.focusedGroup()) for (const listener of focusListeners) listener(tab);
   }
@@ -510,6 +533,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   function removeGroup(group: EditorGroup): void {
     const hadFocus = group === workspace.focusedGroup();
     openTokens.delete(group.id);
+    stopRereading(group);
     workspace.removeGroup(group.id);
     for (const listener of closeListeners) listener(group);
     if (hadFocus) announceFocus();
@@ -805,7 +829,8 @@ export function createTabs(deps: TabsDeps): Tabs {
     // Read before it goes, as the other group mounts it at once.
     if (tab.kind === "document" && tab.deferred) {
       const read = await readDeferred(tab, () => alive(from) && from.tabs.includes(tab));
-      if (read === "unreadable") await emptyUnreadable(from, tab);
+      if (read === "gone") await emptyGone(from, tab);
+      else if (typeof read === "object") deps.notify(`${couldntOpen(tab)} ${read.failure}`);
       if (read !== "ready") return;
     }
     await deps.flush();
@@ -1063,45 +1088,69 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   // Reads a deferred tab's file, the read an open makes, and takes the tab's
   // reference on its model if `wanted` still holds once the file is in. A
-  // file that can't be read, gone since the layout was saved say, is reported
-  // with the read's own error unless `report` is off.
+  // file that has gone is reported with the read's own error unless `report`
+  // is off.
+  //
+  // Only the server's word that nothing is there means gone. Any other
+  // failure, a server that is starting or a drive unplugged, says nothing
+  // about the file, and emptying its tab for one would lose the tab.
   async function readDeferred(
     tab: DocumentTab,
     wanted: () => boolean,
     report = true,
-  ): Promise<"ready" | "unreadable" | "stale"> {
+  ): Promise<"ready" | "gone" | "stale" | { failure: string }> {
     let file: FileResponse;
     try {
       file = await deps.loadFile(tab.path);
     } catch (error: unknown) {
       if (!wanted()) return "stale";
-      if (report) deps.notify(error instanceof Error ? error.message : `Failed to open "${tab.path}".`);
-      return "unreadable";
+      if (!(error instanceof ApiError && error.status === 404)) return { failure: requestFailure(error) };
+      if (report) deps.notify(error.message);
+      return "gone";
     }
     if (!wanted()) return "stale";
     if (!tab.deferred) return "ready"; // another show read it meanwhile
-    if (file.kind !== "text") return "unreadable";
+    if (file.kind !== "text") return "gone";
     deps.documents.adopt(file);
     tab.deferred = undefined;
     return "ready";
   }
 
   // An open or a switch that starts while the file loads wins. The tab is
-  // announced only once its model is in, as an open is: whatever follows the
-  // open document reads the model then. One that can't be read becomes
-  // empty, as a deleted file's tab does.
+  // announced only once its model is in, as an open is, or with none if the
+  // read failed: whatever follows the open document reads the model then. One
+  // whose file has gone becomes empty, as a deleted file's tab does.
   async function showDeferred(group: EditorGroup, tab: DocumentTab, report = true): Promise<void> {
     const token = nextToken(group);
     listChanged(); // the strip moves now; the pane follows once the file is in
     const read = await readDeferred(tab, () => isCurrent(group, token) && activeTabOf(group) === tab, report);
-    if (read === "unreadable") return emptyUnreadable(group, tab);
     if (read === "stale") return;
+    if (read === "gone") return emptyGone(group, tab);
     announce(group, tab);
     listChanged();
-    await deps.mount(group, tab);
+    if (read === "ready") return deps.mount(group, tab);
+    reread(group, tab, read.failure);
   }
 
-  async function emptyUnreadable(group: EditorGroup, tab: DocumentTab): Promise<void> {
+  // Says why the shown tab's file couldn't be read, and tries again until it
+  // comes or turns out to have gone, or the group shows something else. A try
+  // takes no race token: an open still loading into the group is what the
+  // user asked for last, and must land over it.
+  function reread(group: EditorGroup, tab: DocumentTab, failure: string, tries = 0): void {
+    deps.showReadFailure(group, { title: `${couldntOpen(tab)} Trying again…`, message: failure });
+    const timer: ReturnType<typeof setTimeout> = setTimeout(async () => {
+      const read = await readDeferred(tab, () => rereads.get(group.id) === timer && activeTabOf(group) === tab, false);
+      if (read === "stale") return;
+      if (read === "gone") return emptyGone(group, tab);
+      if (read !== "ready") return reread(group, tab, read.failure, tries + 1);
+      follow(group, tab);
+      listChanged();
+      return deps.mount(group, tab);
+    }, retryDelayFor(tries));
+    rereads.set(group.id, timer);
+  }
+
+  async function emptyGone(group: EditorGroup, tab: DocumentTab): Promise<void> {
     if (emptyTabs(group, (other) => other === tab).activeAffected) await renderActive(group);
     else listChanged();
   }

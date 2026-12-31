@@ -26,7 +26,7 @@ import {
 } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import { dateTimeLabel, versionWhen } from "../lib/dateText.ts";
-import { must, setEntryIcon } from "../lib/dom.ts";
+import { el, must, setEntryIcon } from "../lib/dom.ts";
 import type { EditorPane, EditorPaneRegistry, PaneGroup, PaneTabKind } from "../services/editorPanes.ts";
 import { spaceChanges } from "../services/spaceChanges.ts";
 
@@ -49,6 +49,9 @@ export interface EditorGroupView {
   open(tab: Tab, prefetched?: FileResponse): Promise<void>;
   // Unmounts and clears the active pane, if any.
   close(): void;
+  // Unmounts the active pane for `card`, which stands in its place until the
+  // next open or close.
+  showCard(card: HTMLElement): void;
   activePane(): EditorPane | undefined;
   // Brings the strip in line with the tab list: one pill per tab, in order,
   // the active one marked. A tab already in the strip keeps its pill.
@@ -388,6 +391,7 @@ export function createEditorGroupView(options: EditorGroupOptions): EditorGroupV
   const instances = new Map<PaneTabKind, EditorPane>();
   let active: EditorPane | undefined;
   let openToken = 0;
+  const message = el("div", "editor-message");
 
   const { strip, newTab } = buildStrip(options.tabs);
   stripHost.append(strip);
@@ -648,6 +652,7 @@ export function createEditorGroupView(options: EditorGroupOptions): EditorGroupV
       active = undefined;
       options.onPaneMounted?.(undefined);
     }
+    message.remove();
     host.hidden = true;
   }
 
@@ -671,12 +676,22 @@ export function createEditorGroupView(options: EditorGroupOptions): EditorGroupV
         host.append(pane.element);
         options.onPaneMounted?.(pane);
       }
+      message.remove();
       host.hidden = false;
       await pane.setInput(tab, { isCurrent: () => openToken === token }, prefetched);
     },
     close() {
       openToken++;
       unmount();
+    },
+    showCard(card) {
+      // The same card drawn again would be read out again.
+      if (message.isConnected && message.textContent === card.textContent) return;
+      openToken++;
+      unmount();
+      message.replaceChildren(card);
+      host.append(message);
+      host.hidden = false;
     },
     activePane: () => active,
     renderTabs(tabs, activeIndex) {

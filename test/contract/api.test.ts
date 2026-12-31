@@ -3123,6 +3123,29 @@ describe("API contract — libraries", () => {
     }
   });
 
+  // An unplugged drive says nothing about the files on it, and a 404 empties
+  // the tabs that show them.
+  it("answers for a file in a library whose folder is away as unreachable, not as missing", async () => {
+    await registerLibraries([
+      { id: "lib", label: "Lib", path: libraryRoot, access: "read-only" },
+      { id: "drive", label: "Drive", path: path.join(libraryRoot, "unplugged"), access: "read-only" },
+    ]);
+    try {
+      for (const name of ["gone.md", "gone.fountain", "gone.canvas.html"]) {
+        const away = await fetch(`${testServer.baseUrl}/api/file?path=lib:drive/${name}`);
+        expect([name, away.status, await away.text()]).toEqual([
+          name,
+          503,
+          "This library's folder can't be reached right now.",
+        ]);
+        expect((await fetch(`${testServer.baseUrl}/api/file?path=lib:lib/${name}`)).status).toBe(404);
+        expect((await fetch(`${testServer.baseUrl}/api/file?path=${name}`)).status).toBe(404);
+      }
+    } finally {
+      await registerLibraries([{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only" }]);
+    }
+  });
+
   it("says why a _libraries.json that doesn't parse declares nothing, and never writes over it", async () => {
     const declared = path.join(testServer.spaceRoot, "_libraries.json");
     await writeFile(declared, "{ not json");

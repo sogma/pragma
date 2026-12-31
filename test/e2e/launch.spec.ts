@@ -160,3 +160,29 @@ test("a page whose layout is long in coming says so, saves nothing, and shows th
   await settings.click();
   await expect(page.locator("#settings-panel")).toBeVisible();
 });
+
+test("a front note that can't be read for a while keeps its tab, says why, and shows once it can", async ({
+  page,
+  request,
+}) => {
+  const { names, notes } = await leaveSession(request);
+  const [one, two, three] = notes;
+  let away = true;
+  await page.route("**/api/file?*", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    return away && path === two ? route.abort() : route.fallback();
+  });
+  await page.goto("/");
+  const group = page.locator("#editor-groups > .editor-group").first();
+  await expect(group.locator(".inline-error")).toContainText(`Couldn't open “${names[1]}”. Trying again…`);
+  await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText(names);
+  // Showing a tab makes it the latest page, which saves the tabs with it.
+  await expect
+    .poll(async () => kept(await readLayout(request)))
+    .toMatchObject({ tabs: [notes], recent: [two, one, three] });
+
+  away = false;
+  await expect(page.locator(".cm-line", { hasText: `The text of ${two}` })).toBeVisible();
+  await expect(group.locator(".inline-error")).toHaveCount(0);
+  await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText(names);
+});

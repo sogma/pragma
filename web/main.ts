@@ -673,6 +673,7 @@ async function main(): Promise<void> {
     saveGroups: postSetGroups,
     flush: flushPendingSave,
     mount: (group, tab, prefetched) => editorArea.mount(group, tab, prefetched),
+    showReadFailure: (group, failure) => editorArea.showReadFailure(group, failure),
     renderStrip: (group) => editorArea.renderStrip(group),
     revealInTree: (path) => space.reveal(path),
     notify: (message) => window.alert(message),
@@ -733,13 +734,9 @@ async function main(): Promise<void> {
     inspector.setTab(tab);
     // Publish/Update only ever applies to a note (Markdown) — Sogma's
     // `content_format` is markdown or html, with no fountain/table/applet counterpart.
-    // Nor to one whose frontmatter doesn't parse: it's kept private until fixed.
-    const active = tabs.activeDocument();
     contextPanelView.render(
-      tab.kind === "document" && tab.documentType === "note" && active?.frontmatterError() === undefined
-        ? tab.path
-        : undefined,
-      active?.properties(),
+      tab.kind === "document" && tab.documentType === "note" ? tab.path : undefined,
+      tabs.activeDocument()?.properties(),
     );
 
     // The tree's highlighted row follows the active tab however the switch

@@ -40,10 +40,20 @@ function setup(
     reveal,
   });
   panel.render(path, properties);
-  return { element, onPublished, notices, reveal };
+  return { element, panel, onPublished, notices, reveal };
 }
 
 describe("context panel publish", () => {
+  it("offers nothing on a private note, nor on one whose properties can't be read, which may be private", () => {
+    const { element, panel } = setup(vi.fn());
+    expect(element.hidden).toBe(false);
+    for (const properties of [{ visibility: "private" }, undefined]) {
+      panel.render("blog/post.md", properties);
+      expect(element.hidden).toBe(true);
+      expect(element.childElementCount).toBe(0);
+    }
+  });
+
   // The publish folds the write-back into the open copy; the panel only
   // re-renders from it, which is what flips the label.
   it("re-renders from the open document's properties once the publish has folded its id in", async () => {

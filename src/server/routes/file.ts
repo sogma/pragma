@@ -649,7 +649,7 @@ export function mountFileRoutes(
     // than anywhere downstream having to know libraries exist.
     const write = c.req.method === "PUT";
     const resolved = resolveRootedPath(spaceRoot, relativePath, write ? "write" : "read");
-    const { filePath, rooted } = resolved;
+    const { filePath, rooted, rootDir } = resolved;
     const inSpace = !isLibraryRoot(rooted.root);
 
     if (c.req.method === "GET") {
@@ -804,6 +804,11 @@ export function mountFileRoutes(
         });
       }
 
+      // A library's folder is missing while its drive is unplugged. Nothing
+      // is known about the file then, and a 404 empties the tab showing it.
+      if (bytes === undefined && !contentFiles.exists(rootDir)) {
+        return c.text(`This ${inSpace ? "space" : "library"}'s folder can't be reached right now.`, 503);
+      }
       if (bytes === undefined) return c.text("Not found", 404);
 
       // Canvases: the text, which the editor reads and patches itself, its

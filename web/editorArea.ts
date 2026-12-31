@@ -39,6 +39,7 @@ import { Emitter } from "./lib/emitter.ts";
 import { CLEAR_CHIP, chipClearOf, chipRemoveOf, FILE_CHIP_MENU, REMOVE_CHIP } from "./lib/fileChip.ts";
 import { flash } from "./lib/flash.ts";
 import type { NamingSurface } from "./lib/inlineEdit.ts";
+import { createInlineError, type InlineError } from "./lib/inlineError.ts";
 import { LINKED_FILE_MENU, LINKED_FROM_MENU, LINKED_NAME_MENU } from "./lib/linkMenus.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
 import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_CLICK_DOES, SIDE_CLICKS } from "./lib/openPlace.ts";
@@ -136,6 +137,7 @@ export interface EditorAreaDeps {
 export interface EditorArea {
   /** The tab session's outlets into a group. */
   mount(group: EditorGroup, tab: Tab, prefetched?: FileResponse): Promise<void>;
+  showReadFailure(group: EditorGroup, failure: InlineError): void;
   renderStrip(group: EditorGroup): void;
   /** The focused group's mounted pane, and the typed views behind it. */
   focusedPane(): EditorPane | undefined;
@@ -1386,16 +1388,25 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     for (const group of workspace.groups()) partsFor(group).chrome.refreshTitle();
   });
 
+  function paneChanged(): void {
+    besideChanged();
+    followCanvas();
+    followFlow();
+  }
+
   return {
     async mount(group, tab, prefetched) {
       if (!isLive(group)) return;
       try {
         await partsFor(group).view.open(tab, prefetched);
       } finally {
-        besideChanged();
-        followCanvas();
-        followFlow();
+        paneChanged();
       }
+    },
+    showReadFailure(group, failure) {
+      if (!isLive(group)) return;
+      partsFor(group).view.showCard(createInlineError(failure));
+      paneChanged();
     },
     renderStrip,
     focusedPane,

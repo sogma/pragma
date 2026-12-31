@@ -9,6 +9,7 @@ import {
   tabPath,
 } from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
+import type { InlineError } from "../../../web/lib/inlineError.ts";
 import type { Tabs, TabsDeps } from "../../../web/services/tabs.ts";
 
 // The one group a fresh workspace module seeds.
@@ -55,6 +56,12 @@ function heldBack(slow: string) {
   return { arrive, loadFile };
 }
 
+// A refusal by the server, of the class the test's own module graph holds.
+async function refusal(message: string, status: number): Promise<Error> {
+  const { ApiError } = await import("../../../web/core/apiClient.ts");
+  return new ApiError(message, status);
+}
+
 // workspace is a module-level singleton, so each test gets a fresh module
 // graph — the service binds to the same fresh instance the test inspects.
 async function setup(overrides: Partial<TabsDeps> = {}) {
@@ -81,6 +88,7 @@ async function setup(overrides: Partial<TabsDeps> = {}) {
     mount: vi.fn(
       async (_group: unknown, tab: Tab) => void log.push(`mount ${tab.kind}${"path" in tab ? ` ${tab.path}` : ""}`),
     ),
+    showReadFailure: vi.fn((_group: unknown, { title }: InlineError) => void log.push(`failed: ${title}`)),
     renderStrip: vi.fn(() => void log.push("strip")),
     revealInTree: vi.fn(() => true),
     notify: vi.fn(),
@@ -315,7 +323,7 @@ describe("restore", () => {
 
   it("empties a tab whose file is gone as it shows, saying why only when the user switched to it", async () => {
     const gone = vi.fn(async (path: string): Promise<FileResponse> => {
-      if (path.startsWith("gone")) throw new Error(`File not found: ${path}`);
+      if (path.startsWith("gone")) throw await refusal(`File not found: ${path}`, 404);
       return noteFile(path);
     });
     const { tabs, workspace, deps } = await setup({
@@ -338,6 +346,16 @@ describe("restore", () => {
     expect(workspace.focusedGroup().tabs).toEqual([{ kind: "empty" }, { kind: "empty" }]);
     expect(deps.notify).toHaveBeenCalledExactlyOnceWith("File not found: gone-2.md");
     expect(deps.documents.adopt).not.toHaveBeenCalled();
+  });
+
+  it("empties a tab whose path now names a file of another kind", async () => {
+    const { tabs, workspace, deps } = await setup({
+      loadFile: vi.fn(async (path: string) => ({ kind: "canvas", path }) as FileResponse),
+      layout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+    });
+    await launch(tabs);
+    expect(workspace.focusedGroup().tabs).toEqual([{ kind: "empty" }]);
+    expect(deps.showReadFailure).not.toHaveBeenCalled();
   });
 
   it("leaves a group a tree click reached before the restored tabs showed as the click made it", async () => {
@@ -1568,6 +1586,242 @@ describe("dropDeleted", () => {
     workspace.focusedGroup().activeTabIndex = 0;
     tabs.dropDeleted("lib:takes/batch");
     await vi.waitFor(() => expect(workspace.focusedGroup().tabs).toEqual([{ kind: "gallery", path: "lib:takes" }]));
+  });
+});
+
+describe("a file that can't be read for now", () => {
+  const unreachable = () => new TypeError("Failed to fetch"); // what the browser throws when nothing answers
+  const failure = (name: string, message = "Pragma isn't answering.") => ({
+    title: `Couldn't open “${name}”. Trying again…`,
+    message,
+  });
+  const place = { line: 12, caret: { line: 14, column: 3 } };
+  const left = persisted([
+    {
+      tabs: [
+        { kind: "document", path: "a.md", place },
+        { kind: "document", path: "b.md" },
+        { kind: "pdf", path: "c.pdf" },
+      ],
+      activeTabIndex: 0,
+    },
+  ]);
+
+  // Reads fail with what `failing` holds for the path, for as long as it does.
+  async function setupFailing(
+    failing: Record<string, () => Error | Promise<Error>>,
+    overrides: Partial<TabsDeps> = {},
+  ) {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const loadFile = vi.fn(async (path: string): Promise<FileResponse> => {
+      const why = failing[path];
+      if (why) throw await why();
+      return noteFile(path);
+    });
+    const context = await setup({ loadFile, layout: left, ...overrides });
+    return { ...context, group: context.workspace.focusedGroup(), failing, loadFile };
+  }
+
+  it("keeps its tab at launch, with its place, and says why in the pane's place", async () => {
+    const { tabs, deps, group, log } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    expect(group.tabs).toEqual([
+      { kind: "document", path: "a.md", documentType: "note", deferred: true, place },
+      { kind: "document", path: "b.md", documentType: "note", deferred: true },
+      { kind: "pdf", path: "c.pdf" },
+    ]);
+    expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("a"));
+    // The rest of the window follows the tab before its pane goes, as in an open.
+    expect(log).toEqual(["strip", "strip", "activate document", "strip", "failed: Couldn't open “a”. Trying again…"]);
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(deps.mount).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deps.saveGroups).toHaveBeenLastCalledWith(
+      [{ ...left.groups[0], readingView: false, sourceMode: false }],
+      0,
+      expect.any(Array),
+    );
+  });
+
+  it("is read again, a little later each time, and shows where it was left once it comes", async () => {
+    const { tabs, deps, group, failing, loadFile, log } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    const start = Date.now();
+    const tries: number[] = [];
+    loadFile.mockImplementation(async (path) => {
+      tries.push(Date.now() - start);
+      if (failing[path]) throw await failing[path]();
+      return noteFile(path);
+    });
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(tries).toEqual([1_000, 3_000, 8_000, 18_000, 48_000, 78_000]);
+    expect(deps.mount).not.toHaveBeenCalled();
+
+    delete failing["a.md"];
+    log.length = 0;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(group.tabs[0]).toEqual({ kind: "document", path: "a.md", documentType: "note", place });
+    // What follows the open document reads the model, so it hears of the tab again.
+    expect(log).toEqual(["adopt a.md", "activate document", "strip", "mount document a.md"]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(tries).toHaveLength(7);
+  });
+
+  it("gives the server's own words, as they are at each try", async () => {
+    const { tabs, deps, group, failing } = await setupFailing({
+      "a.md": () => refusal("This library's folder can't be reached right now.", 503),
+    });
+    await launch(tabs);
+    expect(deps.showReadFailure).toHaveBeenLastCalledWith(
+      group,
+      failure("a", "This library's folder can't be reached right now."),
+    );
+    failing["a.md"] = unreachable;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("a"));
+  });
+
+  it("keeps the tab the user switched to, with no alert, and reads it at once on another click", async () => {
+    const { tabs, deps, group, failing } = await setupFailing({ "b.md": unreachable });
+    await launch(tabs);
+    await tabs.switchTo(GROUP, 1);
+    expect(group.activeTabIndex).toBe(1);
+    expect(group.tabs[1]).toEqual({ kind: "document", path: "b.md", documentType: "note", deferred: true });
+    expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("b"));
+    expect(deps.notify).not.toHaveBeenCalled();
+
+    delete failing["b.md"];
+    await tabs.switchTo(GROUP, 1);
+    expect(group.tabs[1]).toEqual({ kind: "document", path: "b.md", documentType: "note" });
+    expect(deps.mount).toHaveBeenLastCalledWith(group, group.tabs[1]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("empties the tab, with no alert, once a try finds the file gone", async () => {
+    const { tabs, deps, group, failing } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    failing["a.md"] = () => refusal("Not found", 404);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(group.tabs[0]).toEqual({ kind: "empty" });
+    expect(deps.mount).toHaveBeenCalledExactlyOnceWith(group, { kind: "empty" });
+    expect(deps.notify).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("is left alone once the group shows something else, and read again when shown again", async () => {
+    const { tabs, deps, group, loadFile } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    await tabs.switchTo(GROUP, 2);
+    loadFile.mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(loadFile).not.toHaveBeenCalled();
+    expect(group.tabs[0]).toMatchObject({ path: "a.md", deferred: true });
+
+    await tabs.switchTo(GROUP, 0);
+    expect(deps.showReadFailure).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(loadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("never cancels an open still loading, nor lands over it", async () => {
+    const answers: (() => void)[] = [];
+    const { tabs, group, loadFile, log } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    loadFile.mockImplementation((path) => new Promise((resolve) => answers.push(() => resolve(noteFile(path)))));
+    const opening = tabs.openEntry("new.md");
+    await vi.advanceTimersByTimeAsync(1_000); // a try starts while the open loads
+    expect(loadFile.mock.calls).toEqual([["a.md"], ["new.md"], ["a.md"]]);
+    const [open, again] = answers;
+    open();
+    await opening;
+    again();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(group.tabs[0]).toMatchObject({ kind: "document", path: "new.md" });
+    expect(log.filter((entry) => entry.startsWith("mount"))).toEqual(["mount document new.md"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("never lands under another tab whose own file is still loading", async () => {
+    let arrive = () => {};
+    const { tabs, deps, group, loadFile } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    loadFile.mockImplementation(async (path) => {
+      if (path === "b.md") await new Promise<void>((resolve) => (arrive = resolve));
+      return noteFile(path);
+    });
+    const switching = tabs.switchTo(GROUP, 1);
+    await vi.advanceTimersByTimeAsync(1_000); // a try finds a.md, with b.md the tab shown
+    expect(loadFile.mock.calls).toEqual([["a.md"], ["b.md"], ["a.md"]]);
+    expect(group.tabs[0]).toMatchObject({ path: "a.md", deferred: true });
+    expect(deps.mount).not.toHaveBeenCalled();
+    arrive();
+    await switching;
+    expect(deps.mount).toHaveBeenCalledExactlyOnceWith(group, group.tabs[1]);
+  });
+
+  it("keeps to one run of tries when the tab is clicked while one is under way", async () => {
+    let fail = () => {};
+    const { tabs, group, failing, loadFile } = await setupFailing({ "a.md": unreachable });
+    await launch(tabs);
+    failing["a.md"] = () => new Promise((resolve) => (fail = () => resolve(unreachable())));
+    await vi.advanceTimersByTimeAsync(1_000); // a try starts, and waits
+    failing["a.md"] = unreachable;
+    await tabs.switchTo(GROUP, 0);
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loadFile).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(group.tabs[0]).toMatchObject({ path: "a.md", deferred: true });
+  });
+
+  it("leaves the recent pages in the order the user opened them", async () => {
+    const { tabs, failing } = await setupFailing(
+      { "a.md": unreachable },
+      {
+        layout: persisted(
+          [
+            { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 },
+            { tabs: [{ kind: "document", path: "b.md" }], activeTabIndex: 0 },
+          ],
+          1,
+        ),
+      },
+    );
+    await launch(tabs);
+    await tabs.openEntry("c.md");
+    delete failing["a.md"];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(tabs.activeDocument(GROUP)).toBeUndefined(); // the fake service holds no model
+    expect(recentPaths(tabs)).toEqual(["c.md", "b.md", "a.md"]);
+  });
+
+  it("stays on its side when moved to the other, which would mount it at once, and says why", async () => {
+    const { tabs, deps, group, workspace } = await setupFailing({ "b.md": unreachable });
+    await launch(tabs);
+    await tabs.moveToOtherGroup(GROUP, 1);
+    expect(workspace.groups()).toHaveLength(1);
+    expect(group.tabs[1]).toMatchObject({ kind: "document", path: "b.md", deferred: true });
+    expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Couldn't open “b”. Pragma isn't answering.");
+    expect(deps.showReadFailure).not.toHaveBeenCalled(); // a.md is what the group shows
+  });
+
+  it("stops being read when its side closes", async () => {
+    const { tabs, workspace, loadFile } = await setupFailing(
+      { "a.md": unreachable },
+      {
+        layout: persisted([
+          { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 },
+          { tabs: [{ kind: "document", path: "b.md" }], activeTabIndex: 0 },
+        ]),
+      },
+    );
+    await launch(tabs);
+    await tabs.close(GROUP, 0);
+    expect(workspace.groups()).toHaveLength(1);
+    loadFile.mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(loadFile).not.toHaveBeenCalled();
   });
 });
 

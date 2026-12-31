@@ -18,6 +18,7 @@ import {
   type SavedDocumentDates,
 } from "../core/apiClient.ts";
 import { Emitter } from "../lib/emitter.ts";
+import { retryDelayFor } from "../lib/retryDelay.ts";
 
 /** What wrote a save's content when it wasn't the user's typing. */
 export type SaveSource = Required<Pick<PutFileRequestBody, "source">> &
@@ -140,17 +141,6 @@ interface Held {
 interface Pending extends Held {
   timer: ReturnType<typeof setTimeout>;
   source?: SaveSource;
-}
-
-// Retry backoff, capped. There is no "give up" step: the content exists
-// nowhere else, so the only two ends are a write that lands or a user who
-// closes the window (which the unload guard warns about first). The cap
-// keeps a long outage — a laptop asleep, a server restarting — down to one
-// quiet attempt every 30s rather than a spin.
-const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
-
-function retryDelayFor(attempt: number): number {
-  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
 }
 
 export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {

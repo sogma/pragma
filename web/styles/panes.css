@@ -1,13 +1,19 @@
 /* The "empty" tab kind (docs/architecture.md's Files and views section) — a freshly
    "+"-opened tab, or what's left after closing the last one open: its
-   actions in a column, centred, each as wide as the widest. */
-.editor-empty {
+   actions in a column, centred, each as wide as the widest. The message that
+   stands in for a pane sits there too. */
+.editor-empty,
+.editor-message {
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+
+.editor-message > .inline-error {
+  max-width: 420px;
 }
 
 .editor-empty-actions {

@@ -227,6 +227,53 @@ describe("createEditorGroupView", () => {
     expect(group.activePane()).toBeUndefined();
   });
 
+  it("showCard() puts a card in the pane's place until the next open or close, and invalidates an in-flight open", async () => {
+    const { group, host, created, onPaneMounted } = setup();
+    const opening = group.open(tableTab);
+    const [pane] = created.table;
+    const card = document.createElement("p");
+    card.textContent = "The server is starting.";
+
+    group.showCard(card);
+    pane.release();
+    await opening;
+    expect(pane.rendered).toEqual([]);
+    expect(pane.clearInput).toHaveBeenCalledTimes(1);
+    expect(pane.element.parentElement).toBeNull();
+    expect(group.activePane()).toBeUndefined();
+    expect(onPaneMounted).toHaveBeenLastCalledWith(undefined);
+    expect(host.contains(card)).toBe(true);
+    expect(host.hidden).toBe(false);
+
+    const again = group.open(tableTab);
+    expect(host.contains(card)).toBe(false);
+    pane.release();
+    await again;
+    expect(pane.rendered).toEqual(["a.table.html"]);
+
+    group.showCard(card);
+    group.close();
+    expect(host.contains(card)).toBe(false);
+    expect(host.hidden).toBe(true);
+  });
+
+  // The card is an alert, read out each time it is drawn.
+  it("showCard() leaves the card standing when the next one says the same", () => {
+    const { group, host } = setup();
+    const show = (text: string) => {
+      const card = document.createElement("p");
+      card.textContent = text;
+      group.showCard(card);
+      return card;
+    };
+    const first = show("The server is starting.");
+    show("The server is starting.");
+    expect(host.contains(first)).toBe(true);
+    const next = show("The drive is unplugged.");
+    expect(host.contains(first)).toBe(false);
+    expect(host.contains(next)).toBe(true);
+  });
+
   it("open() throws for a kind nobody registered", async () => {
     const { group } = setup();
     await expect(group.open({ kind: "empty" })).rejects.toThrow(/no editor pane registered/);

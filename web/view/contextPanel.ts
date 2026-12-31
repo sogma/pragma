@@ -86,10 +86,9 @@ export function createContextPanel(deps: ContextPanelDeps): ContextPanel {
   function render(filePath: string | undefined, properties: Record<string, unknown> | undefined): void {
     element.innerHTML = "";
     element.hidden = true;
-    if (!filePath) return;
-
-    const data = properties ?? {};
-    if (isPrivate(data)) return;
+    // A note not read, or whose frontmatter doesn't parse, has no properties
+    // to say whether it is private.
+    if (!filePath || !properties || isPrivate(properties)) return;
 
     const site = findSiteRoot(filePath);
     if (!site) return;
@@ -101,7 +100,7 @@ export function createContextPanel(deps: ContextPanelDeps): ContextPanel {
     title.textContent = site.siteName;
     element.appendChild(title);
 
-    const existingId = typeof data.id === "string" ? data.id : undefined;
+    const existingId = typeof properties.id === "string" ? properties.id : undefined;
     const existingUrl = publishedUrls.get(filePath);
 
     const button = document.createElement("button");

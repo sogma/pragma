@@ -204,6 +204,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => undefined),
     mount: (group, tab, prefetched) => area.mount(group, tab, prefetched),
+    showReadFailure: (group, failure) => area.showReadFailure(group, failure),
     renderStrip: (group) => area.renderStrip(group),
     revealInTree: () => true,
     notify: vi.fn(),
@@ -986,6 +987,55 @@ describe("editor area", () => {
     await harness.tabs.closeAll(side);
     expect(seen).toContain(undefined);
     expect(flow.besideDocument()).toBeUndefined();
+  });
+
+  it("says why a group's file can't be read in its pane's place, and tells what follows the pane", async () => {
+    const { tabs, workspace, area, panes, columns } = await setup();
+    let beside: PaneGroup | undefined;
+    panes.register({
+      kind: "flow",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: (group) => {
+        beside = group;
+        return {
+          kind: "flow",
+          element: document.createElement("div"),
+          setInput: async () => undefined,
+          clearInput: () => undefined,
+          title: () => "a",
+          dispose: () => undefined,
+          path: () => "flows/a.flow.html",
+          flowView: { reader: {}, isAppModeActive: () => false },
+        } as unknown as EditorPane;
+      },
+    });
+    await tabs.openEntry("flows/a.flow.html");
+    await tabs.openToSide("b.md");
+    const [left, right] = workspace.groups();
+    const flow = beside as unknown as PaneGroup;
+    const heard: (string | undefined)[] = [];
+    flow.onBesideChange(() => heard.push(flow.besideDocument()?.path));
+    const failure = { title: "Couldn't open “b”. Trying again…", message: "The server is starting." };
+
+    area.showReadFailure(right, failure);
+    expect(columns()[1].querySelector(".inline-error")?.textContent).toBe(`${failure.title}${failure.message}`);
+    expect(columns()[1].querySelector(".cm-editor")).toBeNull();
+    expect(area.focusedPane()).toBeUndefined();
+    expect(heard).toEqual([undefined]);
+
+    await area.mount(right, workspace.activeTabOf(right));
+    expect(columns()[1].querySelector(".inline-error")).toBeNull();
+    expect(area.focusedDocumentPane()?.path()).toBe("b.md");
+    expect(heard.at(-1)).toBe("b.md");
+
+    expect(area.flowOnScreen.get()?.path).toBe("flows/a.flow.html");
+    area.showReadFailure(left, failure);
+    expect(area.flowOnScreen.get()).toBeUndefined();
+
+    // A side can close while its file is being asked for.
+    await tabs.closeAll(right.id);
+    expect(() => area.showReadFailure(right, failure)).not.toThrow();
+    expect(columns()).toHaveLength(1);
   });
 
   // The flyout's rows read the menu's own argument, which names the tab, so
