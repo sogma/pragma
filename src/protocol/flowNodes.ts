@@ -25,6 +25,7 @@ import { canvasPinInputs, goneCanvasPinName, LOAD_CANVAS_NODE_TYPE } from "./loa
 import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
+import { MATCH_ROWS_LIMIT, MATCH_ROWS_MIN_SCORE, MATCH_ROWS_NODE_TYPE } from "./matchRowsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { MEDIA_KIND_KEY, MEDIA_PORT, type MediaKinds, mediaKindOf } from "./mediaPins.ts";
 import { formatAddressLink, isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
@@ -121,7 +122,8 @@ export interface FlowNodeConfigField {
 // the type's own `inputs`; the fallback lives in `config[portId]`. The model
 // pickers' lists come from the editor's model routes, never from here: this
 // file stays isomorphic, no fetch().
-export type FlowNodeInputWidgetType = "text" | "select" | "textModel" | "imageModel" | "videoModel" | "checkbox";
+export type FlowNodeInputWidgetType =
+  "text" | "select" | "column" | "integer" | "textModel" | "imageModel" | "videoModel" | "checkbox";
 
 export interface FlowNodeInputWidget {
   portId: string;
@@ -132,6 +134,8 @@ export interface FlowNodeInputWidget {
   defaultValue?: string;
   // A text widget's hint for what an empty field means.
   placeholder?: string;
+  range?: FlowNodeConfigField["range"];
+  suffix?: string;
   // A select widget's values in menu order, "" for the blank one. They
   // guide the pick without limiting it: a wire may bring any other value.
   options?: readonly string[];
@@ -152,13 +156,14 @@ export function modelSettingValues(raw: unknown): Record<string, ModelSettingVal
   ) as Record<string, ModelSettingValue>;
 }
 
-/** What a widget input reads for `value`, stored or wired: a select whose
- * options hold no blank reads a blank as its new-node value, so an older
- * file's blank, or a wire's, still names one of them. */
+/** A blank integer or a select without a blank option takes the default
+ * shown on the card. An explicit zero still wins. */
 export function blankAsDefault(type: string, portId: string, value: string): string {
   if (value !== "") return value;
   const widget = FLOW_NODE_REGISTRY[type]?.inputWidgets?.find((each) => each.portId === portId);
-  return widget?.type === "select" && !widget.options?.includes("") ? (widget.defaultValue ?? "") : "";
+  return widget?.type === "integer" || (widget?.type === "select" && !widget.options?.includes(""))
+    ? (widget.defaultValue ?? "")
+    : "";
 }
 
 /** Whether a widget input holds what a new node starts with: its widget's
@@ -678,6 +683,48 @@ const loadClass: FlowNodeTypeDefinition = {
     inputs: [...loadClassBase.inputs, ...classQueryPins(config)],
     outputs: loadClassBase.outputs,
   }),
+};
+
+const matchRows: FlowNodeTypeDefinition = {
+  type: MATCH_ROWS_NODE_TYPE,
+  label: "Match Rows",
+  description: "Rows ranked by how closely a column matches the text.",
+  category: "Data",
+  keywords: ["search", "find", "lookup", "fuzzy", "similarity", "translation memory", "score", "filter"],
+  version: "1.0",
+  live: true,
+  inputs: [
+    objectPort("rows", "A list of rows, such as Load Table's."),
+    textPort("text", "The text to look for."),
+    textPort("column", "The id of the column to search."),
+    numberPort("min_score", "Minimum similarity, from 0 to 100. Use 100 for exact matches."),
+    numberPort("limit", "Maximum number of rows to return."),
+  ],
+  outputs: [
+    objectPort("rows", "Matching rows with match_score, highest first, up to the limit."),
+    objectPort("top_row", "The best match with its match_score, or an empty object."),
+    numberPort("top_score", "Score of the best match, or 0."),
+    numberPort("count", "How many rows matched, before the limit."),
+  ],
+  configFields: [],
+  configKeys: [],
+  inputWidgets: [
+    { portId: "text", type: "text", placeholder: "Text to match" },
+    { portId: "column", type: "column", placeholder: "Column id" },
+    {
+      portId: "min_score",
+      type: "integer",
+      defaultValue: String(MATCH_ROWS_MIN_SCORE),
+      range: { min: 0, max: 100, blank: MATCH_ROWS_MIN_SCORE },
+      suffix: "%",
+    },
+    {
+      portId: "limit",
+      type: "integer",
+      defaultValue: String(MATCH_ROWS_LIMIT),
+      range: { min: 1, max: Number.MAX_SAFE_INTEGER, blank: MATCH_ROWS_LIMIT },
+    },
+  ],
 };
 
 /** The documents under a folder a text names (matchDocumentsNode.ts),
@@ -2327,6 +2374,7 @@ const REGISTERED = {
   loadRandomRow,
   loadTableRows,
   loadClass,
+  matchRows,
   matchDocuments,
   resolveReferences,
   makeObject,

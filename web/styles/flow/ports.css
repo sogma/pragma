@@ -60,6 +60,9 @@
   flex: 1;
   min-width: 0;
   padding: 2px 4px;
+}
+
+.flow-port-row.has-widget :is(select, input[type="text"], .flow-int-stepper) {
   font-size: 11px;
 }
 

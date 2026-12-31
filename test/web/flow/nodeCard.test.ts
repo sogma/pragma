@@ -1224,6 +1224,79 @@ describe("a Choice node's card", () => {
   });
 });
 
+describe("Match Rows inputs", () => {
+  it("offers column names from the wired Table without picking one, and keeps the id when unplugged", async () => {
+    const { cards, graph, deps } = setup();
+    const load = node("loadTableRows", { tablePath: "memory.table.html" });
+    const match = node("matchRows");
+    const field = node("getField");
+    graph.nodes.push(load, match, field);
+    graph.edges.push({ id: "top", source: match.id, sourcePort: "top_row", target: field.id, targetPort: "object" });
+    vi.mocked(deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "en", label: "Source", type: "text" }],
+      rows: [],
+    });
+    const card = cards.build(match);
+    const downstream = cards.build(field).querySelector(".flow-field-key select") as HTMLSelectElement;
+    const input = card.querySelector(".flow-field-key input") as HTMLInputElement;
+    const select = card.querySelector(".flow-field-key select") as HTMLSelectElement;
+    expect(input.hidden).toBe(false);
+    graph.edges.push({ id: "e", source: load.id, sourcePort: "rows", target: match.id, targetPort: "rows" });
+    cards.updateSourceDependents(match.id);
+    await vi.waitFor(() => expect(select.hidden).toBe(false));
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose", "Source"]);
+    expect([...downstream.options].map((option) => option.value)).toEqual(["", "en", "match_score"]);
+    expect(select.value).toBe("");
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+    select.value = "en";
+    select.dispatchEvent(new Event("change"));
+    expect(match.config.column).toBe("en");
+    expect(deps.persistGraph).toHaveBeenCalledOnce();
+
+    graph.edges.pop();
+    cards.updateSourceDependents(match.id);
+    await vi.waitFor(() => expect(input.hidden).toBe(false));
+    expect(downstream.hidden).toBe(true);
+    expect(input.value).toBe("en");
+    input.value = "other";
+    input.dispatchEvent(new Event("input"));
+    expect(match.config.column).toBe("other");
+  });
+
+  it("bounds the score and limit, hiding each fallback only while its own pin is wired", () => {
+    const { cards, graph } = setup();
+    const match = node("matchRows", { column: "source", text: "Hi" });
+    graph.nodes.push(match);
+    const card = cards.build(match);
+    const controls = [...card.querySelectorAll<HTMLElement>(".flow-node-inputs .has-widget > .flow-port-label + *")];
+    const [score, limit] = card.querySelectorAll<HTMLInputElement>(".flow-int-stepper input");
+    expect([score.value, score.getAttribute("aria-valuetext"), limit.value]).toEqual(["70", "70%", "3"]);
+    score.value = "101";
+    score.dispatchEvent(new Event("change"));
+    limit.value = "0";
+    limit.dispatchEvent(new Event("change"));
+    expect([score.value, limit.value]).toEqual(["100", "1"]);
+    score.value = "0";
+    score.dispatchEvent(new Event("change"));
+    expect(score.getAttribute("aria-valuetext")).toBe("0%");
+    expect(match.config).toEqual({ column: "source", text: "Hi", min_score: "0", limit: "1" });
+
+    for (const port of ["text", "column", "min_score", "limit"]) {
+      graph.edges.push({ id: port, source: "source", sourcePort: port, target: match.id, targetPort: port });
+    }
+    cards.syncWiring(match);
+    expect(controls.map((control) => control.hidden)).toEqual([true, true, true, true]);
+    graph.edges = [];
+    cards.syncWiring(match);
+    expect(controls.map((control) => control.hidden)).toEqual([false, false, false, false]);
+    expect([...card.querySelectorAll<HTMLInputElement>(".flow-node-inputs input")].map((input) => input.value)).toEqual(
+      ["Hi", "source", "0", "1"],
+    );
+  });
+});
+
 describe("an Int node's card", () => {
   const box = (el: HTMLElement) => el.querySelector(".flow-int-stepper input") as HTMLInputElement;
   const arrow = (el: HTMLElement, label: string) =>

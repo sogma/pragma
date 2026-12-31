@@ -309,15 +309,19 @@ export function flowAuthoringProblems(
         });
       }
     }
-    for (const field of definition.configFields) {
-      const value = node.config[field.key];
-      if (field.type !== "integer" || value === undefined) continue;
+    const integers = [
+      ...widgets.filter((widget) => widget.type === "integer").map((widget) => widget.portId),
+      ...definition.configFields.filter((field) => field.type === "integer").map((field) => field.key),
+    ];
+    for (const key of integers) {
+      const value = node.config[key];
+      if (value === undefined) continue;
       if (typeof value !== "string" || intValue(value) === undefined) {
         problems.push({
           code: "integer",
           node: node.id,
-          field: field.key,
-          message: `"${field.key}" holds ${JSON.stringify(value)}; it holds a whole number written as text, such as "42".`,
+          field: key,
+          message: `"${key}" holds ${JSON.stringify(value)}; it holds a whole number written as text, such as "42".`,
         });
       }
     }

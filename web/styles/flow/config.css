@@ -60,49 +60,6 @@
   margin-right: 10px;
 }
 
-/* A whole-number field's arrows sit inside its box. The box stays the field
-   itself, so it keeps the primitive's focus border and recess; the arrows
-   only lie over its ends. */
-.flow-int-stepper {
-  position: relative;
-  display: flex;
-}
-
-.flow-config-field .flow-int-stepper input[type="text"] {
-  padding-inline: 20px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-/* An .icon-button as tall as the box inside its border. */
-.flow-int-stepper-step {
-  position: absolute;
-  inset-block: 1px;
-  width: 18px;
-  height: auto;
-}
-
-.flow-int-stepper-less {
-  left: 1px;
-  border-radius: 3px 0 0 3px;
-}
-
-.flow-int-stepper-more {
-  right: 1px;
-  border-radius: 0 3px 3px 0;
-}
-
-.flow-int-stepper-icon {
-  width: 12px;
-  height: 12px;
-  background-color: currentColor;
-  mask: var(--icon-chevron-left) center / contain no-repeat;
-}
-
-.flow-int-stepper-more .flow-int-stepper-icon {
-  mask-image: var(--icon-chevron-right);
-}
-
 /* Chart's type and two axes share a row: the type keeps its own width and
    the axes split the rest. A card narrowed past where an axis can show a
    column name stacks them instead; plain flex-wrap would strand Y alone on a

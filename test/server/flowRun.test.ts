@@ -895,8 +895,7 @@ describe("a Flow the headless runner can't read", () => {
   });
 });
 
-describe("a headless run of the template space's Story Expander", () => {
-  const FLOW = "projects/getting-started/story-expander.flow.html";
+describe("headless runs of the template space's Flows", () => {
   let template: TemplateSpace;
 
   beforeEach(async () => {
@@ -909,7 +908,8 @@ describe("a headless run of the template space's Story Expander", () => {
 
   // Granted as the graph would ask, with no model set up: everything ahead
   // of the generation runs, and the generation names what it lacks.
-  it("builds its prompt from the Table row and the Applet's dials", async () => {
+  it("builds Story Expander's prompt from the Table row and the Applet's dials", async () => {
+    const FLOW = "projects/getting-started/story-expander.flow.html";
     const { spaceRoot } = template;
     const { graph } = await readFlowFile(path.join(spaceRoot, FLOW));
     const subject = { path: FLOW, contentHash: capabilityDigest(graph) };
@@ -927,5 +927,29 @@ describe("a headless run of the template space's Story Expander", () => {
     const text = prompt?.type === "prompt" ? prompt.text : "";
     expect(text).toContain("A locked door with no key");
     expect(text).toContain("told in close third person");
+  });
+
+  it("finds last winter's translation for the spring rates in Match memory", async () => {
+    const { spaceRoot } = template;
+    const flowPath = "projects/translation/tools/match-memory.flow.html";
+    const { graph } = await readFlowFile(path.join(spaceRoot, flowPath));
+    const subject = { path: flowPath, contentHash: capabilityDigest(graph) };
+    const capabilities = computeFlowCapabilities(graph, flowPath).map(flowCapabilityKey);
+    expect(capabilities).toEqual(["readFile:space:projects/translation/memory.table.html"]);
+    await grantCapability(spaceRoot, subject, capabilities[0]);
+
+    const { results, errors } = await runFlowHeadless(spaceRoot, flowPath);
+    expect(errors).toEqual([]);
+    const winter = expect.objectContaining({
+      source: expect.stringContaining("Winter rates start at $95"),
+      translation: expect.stringContaining("Las tarifas de invierno"),
+      match_score: 88,
+    });
+    expect(Object.fromEntries(results.map(({ port, value }) => [port, value]))).toEqual({
+      rows: { type: "object", value: [winter] },
+      top_row: { type: "object", value: winter },
+      top_score: { type: "number", value: 88 },
+      count: { type: "number", value: 1 },
+    });
   });
 });

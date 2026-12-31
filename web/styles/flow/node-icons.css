@@ -37,6 +37,10 @@
   --node-glyph: var(--icon-class);
 }
 
+[data-node-type="matchRows"] {
+  --node-glyph: var(--icon-search);
+}
+
 /* A text in a scan frame: the node reads a text for the names it holds. */
 [data-node-type="matchDocuments"] {
   --node-glyph: var(--icon-scan-text);

@@ -13,9 +13,10 @@ import type { ClipFacts, PickedImagePayload } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
-import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, type FlowNodeInputWidget, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { type FieldSlots, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
 import { replacedCanvasLayers } from "../../src/protocol/loadCanvasNode.ts";
+import { MATCH_ROWS_NODE_TYPE } from "../../src/protocol/matchRowsNode.ts";
 import { fileMedia, type Media, ownBytes, sizeAndLength } from "../../src/protocol/mediaValue.ts";
 import { isPragmaLut } from "../../src/protocol/presets.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
@@ -240,7 +241,8 @@ export interface Pickers {
   createFolderSelect(node: FlowNodeInstance): LoaderSelect;
   createGenerationPicker(node: FlowNodeInstance): GenerationView;
   createGetFieldPicker(node: FlowNodeInstance, spec: FieldSlots): FieldPicker;
-  createChartPicker(node: FlowNodeInstance): ChartPicker;
+  createColumnPicker(node: FlowNodeInstance, widget: FlowNodeInputWidget): ColumnPicker;
+  createChartPicker(node: FlowNodeInstance): ColumnPicker;
   // The names of the columns of the rows wired into a node's input, by key,
   // from the Table they're read from: what a chart titles its axes with.
   columnNames(nodeId: string, portId: string): Promise<ReadonlyMap<string, string>>;
@@ -382,9 +384,9 @@ export interface FieldPicker {
   refresh(): void;
 }
 
-/** chart's type and column controls, over its rows' column list. */
-export interface ChartPicker {
-  el: HTMLDivElement;
+/** A node's controls over the columns of its incoming rows. */
+export interface ColumnPicker {
+  el: HTMLElement;
   // Re-reads the columns; the card calls it whenever an edge into the node changes.
   refresh(): void;
 }
@@ -398,9 +400,17 @@ interface KeyControl {
   render(value: string, keys: readonly SourceKey[] | undefined): void;
 }
 
-// The nodes that hand on the value they're given, by the port that comes in
-// and goes out under one name: their keys are their source's.
-const PASSES_ON: Record<string, string> = { showObject: "object", chart: "rows" };
+// The same routes lead upstream to the Table's column names and downstream
+// to the pickers that need them again after a Table or a wire changes.
+export const COLUMN_ROUTES: Readonly<Record<string, { input?: string; outputs: string[] }>> = {
+  loadRow: { outputs: ["row"] },
+  loadRandomRow: { outputs: ["row"] },
+  loadTableRows: { outputs: ["rows"] },
+  showObject: { input: "object", outputs: ["object"] },
+  chart: { input: "rows", outputs: ["rows"] },
+  forEach: { input: "list", outputs: ["item"] },
+  [MATCH_ROWS_NODE_TYPE]: { input: "rows", outputs: ["rows", "top_row"] },
+};
 // A chain longer than this is a loop, which a graph can't hold, or not worth
 // following.
 const MAX_PASSES = 16;
@@ -2010,21 +2020,24 @@ export function createPickers(deps: PickerDeps): Pickers {
   // from a node that only lists its fields.
   async function sourceKeys(
     from: { node: FlowNodeInstance; portId: string } | undefined,
+    hops = 0,
   ): Promise<SourceKey[] | undefined> {
-    let source = from;
-    for (let hops = 0; source && PASSES_ON[source.node.type] === source.portId && hops < MAX_PASSES; hops++) {
-      source = deps.sourceOf(source.node.id, source.portId);
-    }
-    if (!source) return undefined;
-    const { node, portId } = source;
+    if (!from || hops > MAX_PASSES) return undefined;
+    const { node, portId } = from;
     // A record whose keys its node declares, such as a Generate node's details.
     const declared = nodePorts(node).outputs.find((port) => port.id === portId)?.fields;
     if (declared) return declared.map((key) => ({ key, name: key }));
-    const isRow =
-      ((node.type === "loadRow" || node.type === "loadRandomRow") && portId === "row") ||
-      (node.type === "loadTableRows" && portId === "rows");
-    const path = isRow ? node.config.tablePath : undefined;
-    if (typeof path !== "string" || !path) return undefined;
+    const route = COLUMN_ROUTES[node.type];
+    if (!route?.outputs.includes(portId)) return undefined;
+    if (route.input) {
+      const keys = await sourceKeys(deps.sourceOf(node.id, route.input), hops + 1);
+      if (node.type === MATCH_ROWS_NODE_TYPE && keys && !keys.some(({ key }) => key === "match_score")) {
+        keys.push({ key: "match_score", name: "match_score" });
+      }
+      return keys;
+    }
+    const path = node.config.tablePath;
+    if (typeof path !== "string" || !path || pathWired(node)) return undefined;
     try {
       const result = await deps.read(path);
       if (result?.kind === "table") {
@@ -2091,10 +2104,40 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { control, forget: (slot) => controls.delete(slot), refresh: () => void refresh() };
   }
 
+  // A newer wire can overtake a slow Table read. Start with editable ids
+  // and only replace them with the newest list of choices.
+  function followColumns(node: FlowNodeInstance, el: HTMLElement, render: (keys?: SourceKey[]) => void): ColumnPicker {
+    let latest = 0;
+    async function refresh(): Promise<void> {
+      const call = ++latest;
+      const read = await sourceKeys(deps.sourceOf(node.id, "rows"));
+      if (call === latest) render(read);
+    }
+    render();
+    void refresh();
+    return { el, refresh: () => void refresh() };
+  }
+
+  function createColumnPicker(node: FlowNodeInstance, widget: FlowNodeInputWidget): ColumnPicker {
+    const control = createKeyControl(
+      (value) => {
+        node.config[widget.portId] = value;
+        deps.persistGraph();
+      },
+      widget.placeholder ?? "Column id",
+      "Choose",
+    );
+    for (const field of control.el.querySelectorAll("input, select")) field.setAttribute("aria-label", "Column");
+    return followColumns(node, control.el, (keys) => {
+      const value = node.config[widget.portId];
+      control.render(typeof value === "string" ? value : "", keys);
+    });
+  }
+
   // chart's config: its type, then the x and y columns, each picked the way
   // Get Field picks a key, from the columns of the rows wired into it, then
   // the level it marks.
-  function createChartPicker(node: FlowNodeInstance): ChartPicker {
+  function createChartPicker(node: FlowNodeInstance): ColumnPicker {
     const row = el("div", "flow-chart-fields");
     const wrap = createNodeConfig(row);
     wrap.classList.add("flow-chart-config");
@@ -2143,24 +2186,9 @@ export function createPickers(deps: PickerDeps): Pickers {
     levelRow.append(level);
     wrap.append(levelRow);
 
-    let keys: SourceKey[] | undefined;
-    let latest = 0;
-    const render = () => {
+    return followColumns(node, wrap, (keys) => {
       for (const axis of axes) axis.control.render(stored(axis.key), keys);
-    };
-
-    // `latest` drops a slower read a newer one overtook.
-    async function refresh(): Promise<void> {
-      const call = ++latest;
-      const read = await sourceKeys(deps.sourceOf(node.id, "rows"));
-      if (call !== latest) return;
-      keys = read;
-      render();
-    }
-
-    render();
-    void refresh();
-    return { el: wrap, refresh: () => void refresh() };
+    });
   }
 
   // generateImage's and generateVideo's config: the folder results go to, a
@@ -2247,6 +2275,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     createFolderDropPicker,
     createGenerationPicker,
     createGetFieldPicker,
+    createColumnPicker,
     createChartPicker,
     columnNames,
     createAppletPicker,

@@ -543,7 +543,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
     try {
       const only = generating === undefined ? undefined : target.nodes.map((node) => node.id);
       const show = (progress: Parameters<NodeCards["showRunResult"]>[0], ids: readonly string[]) => {
-        deps.cards.showRunResult(progress, ids);
+        deps.cards.showRunResult({ ...progress, clock: context.clock }, ids);
         for (const id of ids) hold.shown(id);
       };
       deps.cards.clearRunState(only);
@@ -730,7 +730,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           const said = new Map([...reportsFor(forEach, index)].filter(([id]) => !made.has(id)));
           for (const take of since) for (const [id, lines] of take.reports) said.set(id, lines);
           deps.cards.showRunResult(
-            { outputs, errors, ...none, reports: said },
+            { outputs, errors, ...none, reports: said, clock: context.clock },
             members.filter((id) => !elsewhere(id)),
           );
           deps.cards.handOn(outputs, beyond(forEach));
@@ -750,7 +750,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         showsItem([...members, ...beyond(forEach)], outputs);
         if (!showing(state.flowPath)) return;
         const said = last === -1 ? reports : reportsFor(forEach, last);
-        deps.cards.showRunResult({ ...progress, reports: said }, members);
+        deps.cards.showRunResult({ ...progress, reports: said, clock: context.clock }, members);
         deps.cards.handOn(outputs, beyond(forEach));
       };
       // A Generate's take, handed to a zone it didn't loop over: to the runs its

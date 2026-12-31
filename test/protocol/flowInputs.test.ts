@@ -32,6 +32,31 @@ const graph: FlowGraph = {
 };
 
 describe("a flow's run inputs", () => {
+  it("takes Match Rows settings as text and integers and exposes its ranked rows as a result", () => {
+    const match: FlowGraph = {
+      nodes: [
+        {
+          id: "m",
+          type: "matchRows",
+          position: { x: 0, y: 0 },
+          config: {},
+          exposed: ["text", "column", "min_score", "limit", "rows", "top_row", "top_score", "count"],
+        },
+      ],
+      edges: [],
+    };
+    expect(flowRunInputs(match).map(({ field, type }) => [field, type])).toEqual([
+      ["text", "text"],
+      ["column", "text"],
+      ["min_score", "integer"],
+      ["limit", "integer"],
+    ]);
+    expect(flowRunOutputs(match).map(({ port }) => port)).toEqual(["rows", "top_row", "top_score", "count"]);
+    const applied = applyRunInputs(match, { "m.column": "source", "m.min_score": 0, "m.limit": 5 });
+    expect(applied.nodes[0].config).toEqual({ column: "source", min_score: "0", limit: "5" });
+    expect(() => applyRunInputs(match, { "m.limit": 1.5 })).toThrow(/whole number/);
+  });
+
   it("takes the exposed Text feeding a child filter, leaving the filter socket out of the form", () => {
     const refs: FlowGraph = {
       nodes: [

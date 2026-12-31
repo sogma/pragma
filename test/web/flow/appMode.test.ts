@@ -1139,6 +1139,47 @@ describe("placeExposedNode", () => {
   });
 });
 
+describe("Match Rows inputs in App mode", () => {
+  it("offers the Table's column names and the same step controls as the card", async () => {
+    const load = node("loadTableRows", { tablePath: "t.table.html" });
+    const match = node("matchRows", {}, ["column", "min_score", "limit"]);
+    const { appMode, deps, elements, graph } = setup([load, match]);
+    graph.edges.push({ id: "e", source: load.id, sourcePort: "rows", target: match.id, targetPort: "rows" });
+    appMode.setActive(true);
+    await tick();
+    const select = elements.appModePane.querySelector(".flow-field-key select") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose", "Name"]);
+    select.value = "name";
+    select.dispatchEvent(new Event("change"));
+    const [score, limit] = elements.appModePane.querySelectorAll<HTMLInputElement>(".flow-int-stepper input");
+    expect(score.getAttribute("aria-valuetext")).toBe("70%");
+    score.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    limit.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    expect(match.config).toEqual({ column: "name", min_score: "69", limit: "4" });
+    expect(deps.persistGraph).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores a Table's stored columns with a wired path and prevents stepping locked inputs", async () => {
+    const path = node("prompt");
+    const load = node("loadTableRows", { tablePath: "t.table.html" });
+    const match = node("matchRows", { column: "en" }, ["column", "min_score"]);
+    const { appMode, deps, elements, graph } = setup([path, load, match], { fileLocked: () => true });
+    graph.edges.push(
+      { id: "path", source: path.id, sourcePort: "text", target: load.id, targetPort: "path" },
+      { id: "rows", source: load.id, sourcePort: "rows", target: match.id, targetPort: "rows" },
+    );
+    appMode.setActive(true);
+    await tick();
+    expect(deps.read).not.toHaveBeenCalled();
+    const column = elements.appModePane.querySelector(".flow-field-key input") as HTMLInputElement;
+    expect([column.hidden, column.readOnly, column.value]).toEqual([false, true, "en"]);
+    const score = elements.appModePane.querySelector(".flow-int-stepper input") as HTMLInputElement;
+    score.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    expect(score.value).toBe("70");
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+  });
+});
+
 describe("an exposed Int in App mode", () => {
   it("steps its value with the card's arrows, and picks its control with blank shown as fixed", () => {
     const int = node("int", { value: "4" }, ["value", "control"]);

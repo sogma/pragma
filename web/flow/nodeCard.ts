@@ -11,7 +11,7 @@ import { ADD_ROW_NODE_TYPE, addRowColumns } from "../../src/protocol/addRowNode.
 import { isAdjustmentNode } from "../../src/protocol/adjustmentNodes.ts";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
-import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
+import { type ClockReading, placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
 import { isMediaValue, type PortValue, type PromptValue, promptOf } from "../../src/protocol/flowExecutors.ts";
 import {
   affixModeOf,
@@ -67,6 +67,7 @@ import {
 } from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
+import { MATCH_ROWS_NODE_TYPE } from "../../src/protocol/matchRowsNode.ts";
 import { MEDIA_PORT } from "../../src/protocol/mediaPins.ts";
 import type { Media } from "../../src/protocol/mediaValue.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
@@ -141,12 +142,15 @@ import type { FlowMenus, PinMenu } from "./flowMenus.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 import { createLoadClassCard, type LoadClassCard, type QueryControlDeps } from "./loadClassCard.ts";
+import { createMatchRowsCard } from "./matchRowsCard.ts";
+import { bindMatchOutputs } from "./matchRowsOutput.ts";
 import { createNodeModelField, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createModelSettings, type ModelSettingsView } from "./modelSettings.ts";
 import { NODE_WIDTH } from "./newNodes.ts";
 import {
   type AddRowPicker,
   type ClipPicker,
+  COLUMN_ROUTES,
   createPickers,
   type FieldPicker,
   folderPickKey,
@@ -185,6 +189,7 @@ const DRAWN_ELSEWHERE: ReadonlySet<FlowProblemCode> = new Set(["missingInput", "
 const SET_ONCE_PORTS = ["model", "aspect_ratio", "resolution", "duration"];
 
 function defaultWidth(flowNode: FlowNodeInstance): number {
+  if (flowNode.type === MATCH_ROWS_NODE_TYPE) return 312;
   return flowNode.type === APPLET_NODE_TYPE ? APPLET_NODE_WIDTH : NODE_WIDTH;
 }
 
@@ -458,6 +463,8 @@ export function markLeftOut(cards: ReadonlyMap<string, HTMLElement>, leftOut: Re
 export interface NodeRunOutcome {
   outputs: Map<string, Record<string, PortValue | undefined>>;
   errors: Map<string, string>;
+  // A preview comparing a result with a typed date needs the run's reading.
+  clock?: ClockReading;
   // What a failed node needs set up (RunResult.needs).
   needs?: Map<string, SetupNeed>;
   // Nodes left out for a disabled node, by that node (RunResult.skipped).
@@ -562,8 +569,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // something IS wired into that input, since with nothing wired there is
   // nothing to place.
   const sourceDependentEls = new Map<string, { el: HTMLElement; portId: string }>();
-  // getField's field list and chart's column lists, re-read whenever an edge
-  // into the node changes.
+  // Field and column lists that follow the wires into their node.
   const sourceRefreshers = new Map<string, () => void>();
   // What names a node's filter chips again when a value wired into it is
   // renamed. Kept apart from the refreshers above, which read files, since a
@@ -575,6 +581,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Per node, what sets its title's tooltip to its Applet's description.
   const titleDescribers = new Map<string, (appletDescription: string | undefined) => void>();
   const chartViews = new Map<string, ChartView>();
+  const matchCards = new Map<string, ReturnType<typeof bindMatchOutputs>>();
   const outputPreviews = new Map<string, (outputs: Record<string, PortValue | undefined> | undefined) => void>();
   // The Load Canvas cards, whose picture a refresh draws again.
   const canvasCards = new Set<string>();
@@ -696,9 +703,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     flowPath: deps.flowPath,
     bindExposeToggle,
     sourceOf: (nodeId, portId) => sourceIn(deps.graph(), nodeId, portId),
-    sourceLoaded: (nodeId) => {
-      for (const edge of deps.graph().edges) if (edge.source === nodeId) sourceRefreshers.get(edge.target)?.();
-    },
+    sourceLoaded: refreshSources,
     nameOutput: (nodeId, portId, name) => {
       outputNames.set(`${nodeId}:${portId}`, name);
       outputRenamed(nodeId);
@@ -750,6 +755,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   function emptyResults(included: (id: string) => boolean): void {
     for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
     for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
+    for (const [id, card] of matchCards) if (included(id)) card.show(undefined);
     for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
     for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
     for (const id of receivedPrompts.keys()) if (included(id)) showReceived(id, undefined);
@@ -1035,7 +1041,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const nodeId = node.id;
     const row = document.createElement("div");
     row.className = `flow-port-row ${type === "target" ? "input" : "output"}`;
-    const label = document.createElement("span");
+    const inspect = type === "source" && node.type === MATCH_ROWS_NODE_TYPE;
+    const label = document.createElement(inspect ? "button" : "span");
     label.className = "flow-port-label";
     label.textContent = port.label;
     let template: PinMenu["template"];
@@ -1308,12 +1315,27 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return port !== undefined && deps.graph().edges.some((e) => e.target === node.id && e.targetPort === port);
   }
 
+  // A new wire into Match Rows changes the choices on its card and on a
+  // Get Field reading the top row, even though that wire didn't move.
+  function refreshSources(nodeId: string): void {
+    const changed = new Set([nodeId]);
+    for (const id of changed) {
+      sourceRefreshers.get(id)?.();
+      const node = titleEls.get(id)?.node;
+      const route = node && COLUMN_ROUTES[node.type];
+      if (!route) continue;
+      for (const edge of deps.graph().edges) {
+        if (edge.source === id && route.outputs.includes(edge.sourcePort)) changed.add(edge.target);
+      }
+    }
+  }
+
   // What changes with what's wired into a node: getField's field list, and
   // a `whileWired` affix menu, shown only once its input has an edge, the
   // inverse of a widget fallback (hidden once its port connects). A no-op
   // for any node without either registered, so safe to call unconditionally.
   function updateSourceDependents(nodeId: string): void {
-    sourceRefreshers.get(nodeId)?.();
+    refreshSources(nodeId);
     const dependent = sourceDependentEls.get(nodeId);
     if (!dependent) return;
     dependent.el.hidden = !deps.graph().edges.some((e) => e.target === nodeId && e.targetPort === dependent.portId);
@@ -1436,12 +1458,22 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         typeof node.config[port.id] === "string" ? (node.config[port.id] as string) : "",
       );
 
+    const save = (value: string) => {
+      node.config[port.id] = value;
+      persistGraph();
+    };
     let control: HTMLElement;
     const modelField = createNodeModelField(deps.modelFields, node, widget, currentValue, persistGraph, () =>
       followModel(node.id),
     );
     if (modelField) {
       control = modelField;
+    } else if (widget.type === "column") {
+      const picker = pickers.createColumnPicker(node, widget);
+      sourceRefreshers.set(node.id, picker.refresh);
+      control = picker.el;
+    } else if (widget.type === "integer") {
+      control = createIntStepper(widget, currentValue, save).el;
     } else if (
       widget.type === "select" &&
       port.id === "resolution" &&
@@ -1451,18 +1483,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     ) {
       control = createResolutionControl(node, widget, currentValue);
     } else if (widget.type === "select") {
-      control = createSelectPicker(deps.contextMenu, widget, currentValue(), (value) => {
-        node.config[port.id] = value;
-        persistGraph();
-      });
+      control = createSelectPicker(deps.contextMenu, widget, currentValue(), save);
     } else if (widget.type === "checkbox") {
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = currentValue() === "true";
-      input.addEventListener("change", () => {
-        node.config[port.id] = input.checked ? "true" : "false";
-        persistGraph();
-      });
+      input.addEventListener("change", () => save(input.checked ? "true" : "false"));
       control = input;
     } else {
       const input = document.createElement("input");
@@ -1470,10 +1496,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       input.className = "form-input";
       input.value = currentValue();
       input.placeholder = widget.placeholder ?? "";
-      input.addEventListener("input", () => {
-        node.config[port.id] = input.value;
-        persistGraph();
-      });
+      input.addEventListener("input", () => save(input.value));
       attachPlaceholderSuggestions(input, () => fieldChoices(node.type, port.id, new Date()));
       control = input;
     }
@@ -3261,6 +3284,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
     if (flowNode.type === "chart" && rowsPortLabelEl)
       contentEl.appendChild(createChartDrawing(flowNode, rowsPortLabelEl));
+    if (flowNode.type === MATCH_ROWS_NODE_TYPE) {
+      const card = createMatchRowsCard(flowNode, () => deps.onLayoutChange(flowNode.id));
+      matchCards.get(flowNode.id)?.dispose();
+      matchCards.set(flowNode.id, bindMatchOutputs(card, outputsEl));
+      contentEl.appendChild(card.el);
+    }
 
     // A Generate, a Button's Run or a Save, above any failure: an error
     // appearing or clearing under it never moves the button from under the
@@ -3288,8 +3317,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), commentEl);
     if (deps.fileLocked()) {
-      for (const row of el.querySelectorAll<HTMLElement>(".flow-port-row, .flow-add-variable-row"))
+      for (const row of el.querySelectorAll<HTMLElement>(".flow-port-row, .flow-add-variable-row")) {
+        if (flowNode.type === MATCH_ROWS_NODE_TYPE && row.parentElement === outputsEl) continue;
         lockFieldControls(row);
+      }
     }
     applyCollapsedState(flowNode, el, collapseEl);
     syncJoinedPins(flowNode.id, false);
@@ -3355,6 +3386,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     refreshes: (nodeId) =>
       textboxEls.has(nodeId) ||
       chartViews.has(nodeId) ||
+      matchCards.has(nodeId) ||
       canvasCards.has(nodeId) ||
       mediaCards.has(nodeId) ||
       takesInputs(nodeId) ||
@@ -3402,6 +3434,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       }
       for (const [id, show] of outputPreviews) {
         if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) show(outcome.outputs.get(id));
+      }
+      for (const [id, card] of matchCards) {
+        if (!included(id)) continue;
+        if (outcome.errors.has(id) || outcome.skipped?.has(id)) card.show(undefined);
+        else if (outcome.outputs.has(id))
+          card.show(outcome.outputs.get(id), runInputs(deps.graph(), outcome, id), outcome.clock);
       }
       const adjusted = [...mediaCards].filter(
         ([id]) => included(id) && (outcome.outputs.has(id) || outcome.errors.has(id) || outcome.skipped?.has(id)),
@@ -3466,6 +3504,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     forget(nodeId) {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
+      matchCards.get(nodeId)?.dispose();
+      matchCards.delete(nodeId);
       outputPreviews.delete(nodeId);
       canvasCards.delete(nodeId);
       mediaCards.get(nodeId)?.dispose();
@@ -3521,6 +3561,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       buttonEdges = undefined;
       for (const view of chartViews.values()) view.dispose();
       chartViews.clear();
+      for (const view of matchCards.values()) view.dispose();
+      matchCards.clear();
       outputPreviews.clear();
       canvasCards.clear();
       for (const card of mediaCards.values()) card.dispose();

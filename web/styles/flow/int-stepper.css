@@ -1,0 +1,70 @@
+/* A whole-number field's arrows sit inside its box. The box stays the field
+   itself, so it keeps the primitive's focus border and recess; the arrows
+   only lie over its ends. */
+.flow-int-stepper {
+  --step-width: 18px;
+  position: relative;
+  display: flex;
+  font-size: var(--small-font-size);
+}
+
+:is(.flow-config-field, .flow-port-row) .flow-int-stepper input[type="text"] {
+  padding-inline: calc(var(--step-width) + 2px);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An .icon-button as tall as the box inside its border. */
+.flow-int-stepper-step {
+  position: absolute;
+  inset-block: 1px;
+  width: var(--step-width);
+  height: auto;
+}
+
+.flow-int-stepper-less {
+  left: 1px;
+  border-radius: 3px 0 0 3px;
+}
+
+.flow-int-stepper-more {
+  right: 1px;
+  border-radius: 0 3px 3px 0;
+}
+
+.flow-int-stepper-icon {
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-chevron-left) center / contain no-repeat;
+}
+
+.flow-int-stepper-more .flow-int-stepper-icon {
+  mask-image: var(--icon-chevron-right);
+}
+
+.flow-port-row .flow-int-stepper {
+  --step-width: clamp(12px, 20%, 18px);
+  flex: 1;
+  min-width: 0;
+}
+
+/* The suffix belongs to the readout. Keep it out of the editable digits,
+   where it would affect the caret, the length limit and copied numbers. */
+.flow-int-stepper[data-formatted]:not(:has(input:focus)) {
+  & input {
+    color: transparent;
+  }
+
+  &::after {
+    content: attr(data-formatted);
+    position: absolute;
+    inset: 0 calc(var(--step-width) + 1px);
+    align-content: center;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    pointer-events: none;
+  }
+}

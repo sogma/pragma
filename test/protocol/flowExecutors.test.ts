@@ -1139,6 +1139,112 @@ describe("Load Table and Chart", () => {
     });
   });
 
+  describe("matchRows", () => {
+    const match = (value: unknown, config: Record<string, string> = {}, inputs: Record<string, PortValue> = {}) =>
+      NODE_EXECUTORS.matchRows(
+        node("matchRows", { text: "early", column: "source", ...config }),
+        { ...rows(value), ...inputs },
+        context(),
+      );
+    const empty = {
+      ...rows([]),
+      top_row: { type: "object", value: {} },
+      top_score: { type: "number", value: 0 },
+      count: { type: "number", value: 0 },
+    };
+
+    it("ranks exact, inserted, deleted and substituted text, preserving ties and counting beyond the limit", async () => {
+      const input = [
+        { source: "earl" },
+        { source: "later" },
+        { source: "nearly" },
+        { source: "early", translation: "temprano", score: 2 },
+        { source: "Early" },
+      ];
+      const top = { ...input[3], match_score: 100 };
+      const result = await match(input);
+      expect(result).toEqual({
+        ...rows([top, { source: "nearly", match_score: 83 }, { source: "earl", match_score: 80 }]),
+        top_row: { type: "object", value: top },
+        top_score: { type: "number", value: 100 },
+        count: { type: "number", value: 4 },
+      });
+      expect(input[3]).not.toHaveProperty("match_score");
+      const fields = await NODE_EXECUTORS.getField(
+        node("getField", { field1Key: "match_score" }),
+        { object: result.top_row },
+        context(),
+      );
+      expect(fields.field_1).toEqual({ type: "text", value: "100" });
+    });
+
+    it("uses the wired column id, trimmed text, zero threshold and limit over the stored settings", async () => {
+      const result = await match(
+        [{ other: 4 }, { other: 5 }],
+        { min_score: "100", limit: "8" },
+        {
+          column: { type: "text", value: "other" },
+          text: { type: "text", value: " 5 " },
+          min_score: { type: "number", value: 0 },
+          limit: { type: "number", value: 1 },
+        },
+      );
+      expect(result.rows).toEqual(rows([{ other: 5, match_score: 100 }]).rows);
+      expect(result.count).toEqual({ type: "number", value: 2 });
+    });
+
+    it("rounds at the threshold in code points and reserves 100 for an exact match", async () => {
+      expect((await match([{ source: "🌿abcdefg" }], { text: "🌷abcdefg", min_score: "88" })).top_score).toEqual({
+        type: "number",
+        value: 88,
+      });
+      const text = "a".repeat(300);
+      const input = [{ source: `${text}b` }];
+      expect((await match(input, { text })).top_score).toEqual({ type: "number", value: 99 });
+      expect(await match(input, { text, min_score: "100" })).toEqual(empty);
+    });
+
+    it("can rule out long unrelated text without losing a nearby passage", async () => {
+      const text = "word ".repeat(2_000).trim();
+      const near = `Word ${text.slice(5)}`;
+      const result = await match([{ source: "test ".repeat(2_000) }, { source: near }], { text });
+      expect(result.rows).toEqual(rows([{ source: near, match_score: 99 }]).rows);
+    });
+
+    it("gives empty outputs for no rows, no qualifying matches, or a blank query even over stored text", async () => {
+      expect(await match([], { column: "" })).toEqual(empty);
+      expect(await match([{ source: "late" }], { min_score: "", limit: "" })).toEqual(empty);
+      expect(await match([{ source: "early" }], { min_score: "0" }, { text: { type: "text", value: "" } })).toEqual(
+        empty,
+      );
+    });
+
+    it("refuses malformed rows, missing or nested fields, and a score key already in use anywhere", async () => {
+      for (const input of [{}, [null], ["early"], [[]]]) await expect(match(input)).rejects.toThrow("list of rows");
+      await expect(match([{ source: "early" }, { name: "late" }])).rejects.toThrow('No column "source"');
+      await expect(match([{}], { column: "toString" })).rejects.toThrow('No column "toString"');
+      await expect(match([{ source: ["early"] }])).rejects.toThrow("not a single value");
+      await expect(match([{ source: "early" }], {}, { column: { type: "text", value: "" } })).rejects.toThrow(
+        "Choose the column",
+      );
+      await expect(match([{ source: "early" }, { source: "late", match_score: 2 }], { limit: "1" })).rejects.toThrow(
+        "match_score",
+      );
+    });
+
+    it("rejects an invalid threshold or limit on the card or wire", async () => {
+      for (const [key, values] of [
+        ["min_score", [-1, 101, 0.5, Number.NaN]],
+        ["limit", [0, 2.1, Number.MAX_SAFE_INTEGER + 1]],
+      ] as const) {
+        for (const value of values) {
+          await expect(match([], { [key]: String(value) })).rejects.toThrow(key);
+          await expect(match([], {}, { [key]: { type: "number", value } })).rejects.toThrow(key);
+        }
+      }
+    });
+  });
+
   describe("matchDocuments", () => {
     const matchDocuments = (config: Record<string, unknown>): FlowNodeInstance => ({
       id: "matchDocuments-1",

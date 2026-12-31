@@ -487,6 +487,20 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     }
 
     const { wrap } = createConfigRow(formLabel(port.label), port.description);
+    const save = (value: string) => {
+      node.config[port.id] = value;
+      persistAppModeEdit(node.id);
+    };
+
+    if (widget.type === "column") {
+      wrap.appendChild(pickersFor(node).createColumnPicker(node, widget).el);
+      return wrap;
+    }
+
+    if (widget.type === "integer") {
+      wrap.appendChild(createIntStepper(widget, currentValue, save).el);
+      return wrap;
+    }
 
     if (widget.type === "select") {
       // An image's sizes are the picked model's, as on its card.
@@ -504,10 +518,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
               ],
             }
           : widget;
-      const picker = createSelectPicker(deps.contextMenu, sizes, currentValue(), (value) => {
-        node.config[port.id] = value;
-        persistAppModeEdit(node.id);
-      });
+      const picker = createSelectPicker(deps.contextMenu, sizes, currentValue(), save);
       wrap.appendChild(picker);
       return wrap;
     }
@@ -525,10 +536,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     input.className = "form-input";
     input.value = currentValue();
     input.placeholder = widget.placeholder ?? "";
-    input.addEventListener("input", () => {
-      node.config[port.id] = input.value;
-      persistAppModeEdit(node.id);
-    });
+    input.addEventListener("input", () => save(input.value));
     wrap.appendChild(input);
     return wrap;
   }

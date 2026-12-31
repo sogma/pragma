@@ -309,7 +309,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
         // it before this pass ends, and must never inherit a card's preview.
         if (type === "loadRandomRow" && value) memory.record({ ...progress, outputs: new Map([[id, value]]) });
         if (type === APPLET_NODE_TYPE) deps.cards.followInputs(progress.outputs, [id]);
-        else if (value) deps.cards.showRunResult(progress, [id]);
+        else if (value) deps.cards.showRunResult({ ...progress, clock: context.clock }, [id]);
         if (!value) deps.cards.emptyResults([id]);
         deps.cards.showNote(id, noteFor(progress, id));
         const source = targets.get(id);
@@ -320,7 +320,8 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
 
     showBrought();
     if (!prepared) return;
-    const ran = await runPrepared(prepared, contextOf(flow, memory, signal, prepared.graph), { onNodeFinish: show });
+    const context = contextOf(flow, memory, signal, prepared.graph);
+    const ran = await runPrepared(prepared, context, { onNodeFinish: show });
     if (stale()) return;
     // A node blocked by an upstream failure never reached its executor.
     for (const id of pending) show(id, ran);

@@ -86,6 +86,7 @@ import { canvasReadsForRun, loadCanvasConfig, readCanvasPinId } from "./loadCanv
 import { type ClassQuery, type ClassQueryResult, classQueryLines, classQueryOf, linePortId } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
+import { MATCH_ROWS_LIMIT, MATCH_ROWS_MIN_SCORE, rankedRows } from "./matchRowsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
 import { MEDIA_PORT, type MediaKind } from "./mediaPins.ts";
 import { adjustMedia, stepsOf, throughLutFile } from "./mediaSteps.ts";
@@ -1256,6 +1257,37 @@ const loadClass: NodeExecutor = async (node, inputs, context) => {
     row: { type: "object", value: first ?? {} },
     path: { type: "text", value: first?.["file.path"] ?? "" },
     count: { type: "number", value: found.matched },
+  };
+};
+
+const matchRows: NodeExecutor = async (node, inputs, context) => {
+  const whole = (key: string, fallback: number) => {
+    const input = inputs[key];
+    if (input) return input.type === "number" && Number.isSafeInteger(input.value) ? input.value : undefined;
+    const stored = node.config[key];
+    if (stored === undefined || stored === "") return fallback;
+    return typeof stored === "string" ? intValue(stored) : undefined;
+  };
+  const minimum = whole("min_score", MATCH_ROWS_MIN_SCORE);
+  const limit = whole("limit", MATCH_ROWS_LIMIT);
+  if (minimum === undefined || minimum < 0 || minimum > 100) {
+    throw new Error("min_score must be a whole number from 0 to 100");
+  }
+  if (limit === undefined || limit < 1) throw new Error("limit must be a whole number of at least 1");
+  const input = inputs.rows;
+  const records = input?.type === "object" ? input.value : undefined;
+  const query = resolveTextInput(inputs, node, "text", context).trim();
+  const column = resolveTextInput(inputs, node, "column", context);
+  const { rows, count } = rankedRows(records, query, minimum, limit, (row) => {
+    if (!column.trim()) throw new Error("Choose the column to match");
+    if (!Object.hasOwn(row, column)) throw new Error(`No column "${column}" (it has ${Object.keys(row).join(", ")})`);
+    return fieldText(row, column);
+  });
+  return {
+    rows: { type: "object", value: rows },
+    top_row: { type: "object", value: rows[0] ?? {} },
+    top_score: { type: "number", value: rows[0]?.match_score ?? 0 },
+    count: { type: "number", value: count },
   };
 };
 
@@ -2659,6 +2691,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadRandomRow,
   loadTableRows,
   loadClass,
+  matchRows,
   matchDocuments,
   resolveReferences,
   makeObject,

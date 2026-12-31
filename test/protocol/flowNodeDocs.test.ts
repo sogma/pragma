@@ -81,6 +81,8 @@ function listItems(text: string): string[] {
 
 const WIDGETS: Record<string, string> = {
   text: "text",
+  column: "column",
+  integer: "integer",
   select: "select",
   "text-model select": "textModel",
   "image-model select": "imageModel",
@@ -104,9 +106,10 @@ function parsePorts(text: string): Port[] {
     const match = /^`(\w+)`–`(\w+): (\w+)`(?: \((.+)\))?$|^`(\w+): (\w+)`(?: \((.+)\))?$/.exec(item);
     if (!match) throw new Error(`Not a port: ${item}`);
     const note = match[4] ?? match[7] ?? "";
-    const widget = /(image-model select|video-model select|text-model select|select|text|checkbox) widget/.exec(
-      note,
-    )?.[1];
+    const widget =
+      /(image-model select|video-model select|text-model select|select|text|checkbox|column|integer) widget/.exec(
+        note,
+      )?.[1];
     const newNodeValue = /`([^`]*)` in a new node/.exec(note)?.[1];
     const port = (id: string, type: string): Port => ({
       id,

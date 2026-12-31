@@ -1044,7 +1044,9 @@ describe("pickers", () => {
   // shows the column's name.
   it("the Get Field picker lists a wired row's columns by name per slot, saving their ids and keeping a key the table lost", async () => {
     const loadRow = node("loadRow", { tablePath: "t.table.html" });
-    const { deps, pickers } = setup({ sourceOf: vi.fn(() => ({ node: loadRow, portId: "row" })) });
+    const { deps, pickers } = setup({
+      sourceOf: (id) => (id === loadRow.id ? undefined : { node: loadRow, portId: "row" }),
+    });
     const flowNode = node("getField", { field1Key: "voice", field2Key: "weight" });
     const picker = pickers.createGetFieldPicker(flowNode, GET_FIELD_SLOTS);
     const first = picker.control(1);
@@ -1075,9 +1077,10 @@ describe("pickers", () => {
   it("lists the columns of rows a Chart passed on", async () => {
     const loader = node("loadTableRows", { tablePath: "t.table.html" });
     const chart = node("chart", { x: "name", y: "weight" });
-    const sourceOf = vi.fn((nodeId: string) =>
-      nodeId === "chart-2" ? { node: chart, portId: "rows" } : { node: loader, portId: "rows" },
-    );
+    const sourceOf = (nodeId: string) => {
+      if (nodeId === loader.id) return undefined;
+      return { node: nodeId === "chart-2" ? chart : loader, portId: "rows" };
+    };
     const { deps, pickers } = setup({ sourceOf });
     const second = { ...node("chart", { x: "name" }), id: "chart-2" };
     pickers.createChartPicker(second);
@@ -1087,6 +1090,32 @@ describe("pickers", () => {
       ["name", "Name"],
       ["weight", "Weight"],
     ]);
+  });
+
+  it("offers the original columns and match_score for both the top row and each matched row", async () => {
+    const loader = node("loadTableRows", { tablePath: "t.table.html" });
+    const match = node("matchRows", { column: "name" });
+    const loop = node("forEach");
+    const { pickers } = setup({
+      sourceOf: (id) => {
+        if (id === loader.id) return undefined;
+        if (id === match.id) return { node: loader, portId: "rows" };
+        if (id === loop.id) return { node: match, portId: "rows" };
+        if (id === "inside") return { node: loop, portId: "item" };
+        return { node: match, portId: "top_row" };
+      },
+    });
+    for (const id of ["top", "inside"]) {
+      const picker = pickers.createGetFieldPicker({ ...node("getField"), id }, GET_FIELD_SLOTS);
+      const control = picker.control(1);
+      await tick();
+      expect([...selectOf(control).options].map((option) => option.value)).toEqual([
+        "",
+        "name",
+        "weight",
+        "match_score",
+      ]);
+    }
   });
 
   it("offers a Chart's three types, and keeps a typed level but never one that isn't a number", () => {
@@ -1135,9 +1164,9 @@ describe("pickers", () => {
   });
 
   it("the Get Field picker is a text box for a source whose keys aren't known until it runs", async () => {
-    const sourceOf = vi.fn((): ReturnType<PickerDeps["sourceOf"]> => undefined);
-    const { deps, pickers } = setup({ sourceOf });
     const flowNode = node("getField", { field1Key: "title" });
+    let source: ReturnType<PickerDeps["sourceOf"]>;
+    const { deps, pickers } = setup({ sourceOf: (id) => (id === flowNode.id ? source : undefined) });
     const picker = pickers.createGetFieldPicker(flowNode, GET_FIELD_SLOTS);
     const control = picker.control(1);
     await tick();
@@ -1150,7 +1179,7 @@ describe("pickers", () => {
     expect(flowNode.config.field1Key).toBe("tags");
 
     // Wired to a Load Table: its column ids, once the edge change refreshes it.
-    sourceOf.mockReturnValue({ node: node("loadTableRows", { tablePath: "t.table.html" }), portId: "rows" });
+    source = { node: node("loadTableRows", { tablePath: "t.table.html" }), portId: "rows" };
     picker.refresh();
     await tick();
     expect(input.hidden).toBe(true);

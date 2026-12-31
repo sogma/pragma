@@ -177,7 +177,7 @@ Port types are `text`, `image`, `boolean`, `object`, `number`, `video`, and `pro
 - **An editor refuses a new edge joining two types.** A saved edge follows the rules under [Run order and failure](protocol.md#run-order-and-failure).
 - **An edge naming an absent port fails its target node**, naming the port. The editor draws that edge to a pin marked missing; the pin permits disconnection only, so the problem can be repaired before a run.
 
-A **widget input** is an input port that also has an inline fallback control (a text box, a checkbox, or a select) used when nothing is connected; the fallback value lives in `config[portId]`. A plain input port with no widget is connect-only: unconnected means empty. A port may be marked `required: false` to say it is optional despite having no widget.
+A **widget input** takes its inline control's value from `config[portId]` unless wired. A plain input takes only a wire and is empty without one. A port marked `required: false` is optional even without a widget.
 
 **Text typed on a node has its [date placeholders](protocol.md#date-placeholders) filled when a run reads it**: a text box's fallback, a Prompt's or Choice's own `text`, and Make Object's values. A value that arrives on a wire is used as it arrives, and [`templateVariables`](#templatevariables) is the node that fills wired text.
 
@@ -277,6 +277,17 @@ Gives every row as one list, each row keyed by column **id** and its `media` and
 - **Capability:** readClass(`classPath`)
 
 Reads the rows a Class of the space holds and keeps those every line of `filters` holds for, each a rule of `property`, `test` and `values` read as the Class's own are (see [Membership](protocol.md#membership)), so a line only narrows. Each line also takes an optional text input, `filter_<id>` by the line's `id`. A wired text replaces the line's `values`, split at its commas. For a comparison (`at-least`, `at-most`, `above` or `below`) it is instead one number or date, and any other text, a blank one included, fails the node. The rows kept are sorted by `sortBy`, `asc` or `desc` by `sortOrder`, as a Class view sorts, else in the Class's order, then cut to `limit`, a whole number from 1; blank keeps all. A row is keyed by property, each value as text, a list's items joined with `, ` and `media` and `path` values handed on from the root, then its [Class values](protocol.md#class-values) under their `file.` keys. `row` is the first row, `path` its `file.path` rather than the Class's, and `count` how many matched before the cut; no match gives `[]`, `{}`, `""` and 0.
+
+### `matchRows`
+
+**Match Rows**: rows ranked by how closely a column matches the text.
+
+- **Inputs:** `rows: object` (a list), `text: text` (text widget), `column: text` (column widget), `min_score: number` (integer widget, `"70"` in a new node), `limit: number` (integer widget, `"3"` in a new node)
+- **Outputs:** `rows: object`, `top_row: object`, `top_score: number`, `count: number`
+
+Compare trimmed `text` case-sensitively with each row's `column` by id, read as in Get Field. Only identical text scores 100. Otherwise round `100 × (1 − distance / length)` to nearest (ties up), capped at 99. Use Levenshtein distance and the longer length, both in Unicode code points. Missing or nonscalar fields and an existing `match_score` fail the node.
+
+Keep scores ≥ `min_score` (0–100), highest first, ties in input order. Return up to `limit` (≥1) rows with numeric `match_score`, the first row, its score and the count before limiting. Blank integer settings take their new-node values. Blank text or no matches gives `[]`, `{}`, 0 and 0.
 
 ### `matchDocuments`
 

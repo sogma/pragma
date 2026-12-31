@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html data-format="flow" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Match memory</title>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "memory",
+    "type": "loadTableRows",
+    "typeVersion": "1.0",
+    "position": {"x":0,"y":0},
+    "config": {
+      "tablePath": "../memory.table.html"
+    },
+    "label": "Translation memory"
+  },
+  {
+    "id": "matches",
+    "type": "matchRows",
+    "typeVersion": "1.0",
+    "position": {"x":320,"y":0},
+    "config": {
+      "text": "Spring rates start at $120 a night, breakfast included. Dinner is served from 7 pm.",
+      "column": "source",
+      "min_score": "70",
+      "limit": "3"
+    },
+    "size": {"width":390,"height":160},
+    "exposed": ["text","column","min_score","limit","rows","top_row","top_score","count"],
+    "appModeOrder": 1
+  }
+],
+"edges": [
+  {"id":"e-memory-rows-matches-rows","source":"memory","sourcePort":"rows","target":"matches","targetPort":"rows"}
+],
+"viewport": {"x":35,"y":90,"zoom":1},
+"runAppModeOrder": 0,
+"appModeActive": false
+}</script>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>Finds approved translations for similar passages in the client's memory. Try the spring rates against last winter's brochure.</dd>
+  </dl>
+
+</body>
+</html>

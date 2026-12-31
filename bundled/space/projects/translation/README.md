@@ -7,14 +7,16 @@ description: "A translator's job: a hotel's spring brochure from English into La
 Translate a hotel's spring brochure from English into Latin American Spanish. Draft several passages together with the client's style guide, glossary and translation memory, then review the wording in the brochure paragraph by paragraph.
 
 - [[brochure]]: the job. Each paragraph of the client's English is quoted, with a copy below it to translate over. It's tagged `#translate`, which gives it both toolkits in its Tools tab.
-- [[passages.table.html]] holds the brochure's four English passages. Its **Translate selected passages** button writes a Spanish draft into the Translation column of each row you tick, and marks the row Drafted. **Add to memory** adds the rows you tick to the translation memory.
+- [[passages.table.html]] holds the brochure's four English passages. **Find matches** looks up the rows you tick in translation memory. **Translate selected passages** writes a Spanish draft into the Translation column of each row you tick and marks it Drafted. **Add to memory** adds the rows you tick to the translation memory.
 - [[style-guide]]: the client's languages, voice and typographic conventions.
 - [[glossary.table.html]]: the client's terms, a row each, with the translation to use, any to avoid and a note.
 - [[memory.table.html]] holds the client's approved translations, one passage per row, starting with last winter's brochure. The translation buttons read the style guide, glossary and memory beside the brochure or passage Table on each run and ask the model to reuse approved wording where a passage matches.
 - [[queries.table.html]]: the query sheet, a Table with a row per question: the passage, the question, the client's answer, its status, the document, when it was asked and where its answer was added. Its **Add answers to the glossary** button adds a glossary row for each answered query you tick.
 - [[jobs.class.html]]: the job list, a Class holding every document tagged `#translate`, with its client, languages, status and due date. It links both toolkits, which is what puts their buttons on each document it holds.
 - [[AGENTS]]: the rules the assistant follows in this folder, such as never changing the client's English.
-- [[tools/]] holds the toolkits. When a prompt uses the glossary or memory, a **For Each** loop formats the rows from **Load Table** as text.
+- [[tools/]] holds the Flows. When a prompt uses the glossary or memory, a **For Each** loop formats the rows from **Load Table** as text.
+  - [[tools/find-matches.flow.html]] reads the memory once and looks up each selected passage. [[tools/format-matches.applet.html]] groups the scores, English and Spanish for each passage in the Tools tab.
+  - [[tools/match-memory.flow.html]] lets you try one passage directly in the graph. Change the minimum score or result limit and compare the highlighted differences.
   - [[tools/translate-passages.flow.html]] reads the style guide, glossary and memory once. Its **For Each** loop translates each selected passage, and **Update Row** writes the draft into that passage's row.
   - [[tools/add-to-memory.flow.html]] adds each selected passage and its translation to the memory with **Add Row**.
   - [[tools/add-to-glossary.flow.html]] asks the AI for the term each selected query settles, then for its translation, and adds both to the glossary with the client's answer as the note. **Update Row** then marks that query In glossary.
@@ -26,6 +28,10 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Dr
 **Alternatives** uses Generate Options, which can't use a connected agent. If the model menu marks your default text model **ACP**, select one marked **API** or **Local** on that node in [[tools/translate.flow.html]].
 
 To keep a Table's buttons beside its rows, choose `⋮` › **Tools** in the Table's toolbar. Hover over an icon to see its label. Clicking it opens the Tools tab with the run's progress and results.
+
+To try translation memory without a model, open [[passages.table.html]], tick the third and fourth rows and click **Find matches** in the Tools tab. Allow access to the selected rows and the memory. The rates match at **88%** and the slogan at **79%**. Check the season, price and dinner time before reusing the Spanish. Each passage shows up to three matches scoring at least 70%. Neither Table changes.
+
+To draft and review a translation, clear those ticks first.
 
 1. Open [[passages.table.html]], tick the first two rows, and click **Translate selected passages** in the Tools tab. When asked, allow the Flow to read the Table and this folder and use AI, then to write to the Table. The first draft fills in its row; click **Continue with 1 more** for the second.
 2. Right-click a row and choose **Open card** to read its whole draft under the English, and edit it there if you like. Check how the second draft handles “the Garden Room” against [[glossary.table.html]], and compare its words about bags with last winter's in [[memory.table.html]]. Then set its Status to Approved.
@@ -46,7 +52,7 @@ Give the client's documents their own folder inside this one, where Status stays
 
 **Translate** and **Alternatives** send the full translation memory to the model with each request. **Translate selected passages** sends it once per passage. Keep a separate memory for each client and include only passages worth reusing.
 
-To keep the query sheet's **Add answers to the glossary** button, also copy [[tools/add-to-glossary.flow.html]] into a `tools/` folder beside it. To translate a batch of English passages, copy [[passages.table.html]], [[tools/translate-passages.flow.html]] and [[tools/add-to-memory.flow.html]] the same way. Replace the sample passages with the new client's English, leaving their drafts empty.
+To keep the query sheet's **Add answers to the glossary** button, also copy [[tools/add-to-glossary.flow.html]] into a `tools/` folder beside it. For batch translation, copy [[passages.table.html]] into the client's folder. Copy [[tools/find-matches.flow.html]], [[tools/format-matches.applet.html]], [[tools/translate-passages.flow.html]] and [[tools/add-to-memory.flow.html]] into that client's `tools/` folder. Replace the sample passages with the new client's English, leaving their drafts empty.
 
 Client text is often confidential: a local model such as Ollama or LM Studio, added in Settings → AI Models, keeps it on your computer.
 

@@ -7,6 +7,7 @@ import {
   FLOW_NODE_REGISTRY,
   type FlowNodeConfigFieldType,
   type FlowNodeDefinitions,
+  type FlowNodeInputWidgetType,
   isFieldOutput,
   nodePorts,
   nodesLeftOut,
@@ -36,6 +37,17 @@ export interface FlowRunOutput {
 const FIELD_INPUT_TYPES: Partial<Record<FlowNodeConfigFieldType, FlowRunInputType>> = {
   checkbox: "boolean",
   integer: "integer",
+};
+
+const WIDGET_INPUT_TYPES: Record<FlowNodeInputWidgetType, FlowRunInputType> = {
+  text: "text",
+  select: "text",
+  column: "text",
+  integer: "integer",
+  checkbox: "boolean",
+  imageModel: "model",
+  videoModel: "model",
+  textModel: "model",
 };
 
 // The pickers Expose covers that the registry does not declare as fields.
@@ -76,11 +88,7 @@ function inputFor(
 
   const widget = definition.inputWidgets?.find((candidate) => candidate.portId === id);
   const port = nodePorts(node, definitions).inputs.find((candidate) => candidate.id === id);
-  if (widget && port) {
-    const type =
-      widget.type === "checkbox" ? "boolean" : widget.type === "text" || widget.type === "select" ? "text" : "model";
-    return entry(port.label, type);
-  }
+  if (widget && port) return entry(port.label, WIDGET_INPUT_TYPES[widget.type]);
   // A field output's value is config[id], so the input sets that key.
   const fieldOutput = isFieldOutput(node, id, graph, definitions)
     ? definition.outputs.find((candidate) => candidate.id === id)

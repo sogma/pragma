@@ -219,12 +219,18 @@ describe("flowAuthoringProblems", () => {
   it("names a whole-number field holding anything but one written as text", () => {
     expect(
       authoring({
-        nodes: [node("a", "int", { value: 5 }), node("b", "int", { value: "1.5" }), node("c", "int", { value: "-8" })],
+        nodes: [
+          node("a", "int", { value: 5 }),
+          node("b", "int", { value: "1.5" }),
+          node("c", "int", { value: "-8" }),
+          node("d", "matchRows", { min_score: "70", limit: 3 }),
+        ],
         edges: [],
       }),
     ).toEqual([
       'Int "a": "value" holds 5; it holds a whole number written as text, such as "42".',
       'Int "b": "value" holds "1.5"; it holds a whole number written as text, such as "42".',
+      'Match Rows "d": "limit" holds 3; it holds a whole number written as text, such as "42".',
     ]);
   });
 });

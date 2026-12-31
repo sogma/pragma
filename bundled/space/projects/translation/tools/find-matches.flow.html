@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html data-format="flow" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Find matches</title>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "find",
+    "type": "button",
+    "position": {"x":8,"y":491},
+    "config": {},
+    "comment": "Look up the selected English passages in translation memory. Shows the closest translations without changing any rows.",
+    "color": "#0189d2",
+    "buttonLabel": "Find matches",
+    "buttonIcon": "search"
+  },
+  {
+    "id": "memory",
+    "type": "loadTableRows",
+    "position": {"x":598,"y":235},
+    "config": {
+      "tablePath": "../memory.table.html"
+    },
+    "label": "Translation memory"
+  },
+  {
+    "id": "passages",
+    "type": "forEach",
+    "position": {"x":300,"y":520},
+    "config": {}
+  },
+  {
+    "id": "english",
+    "type": "getField",
+    "position": {"x":600,"y":520},
+    "config": {
+      "field1Key": "source"
+    },
+    "label": "Selected passage"
+  },
+  {
+    "id": "matches",
+    "type": "matchRows",
+    "position": {"x":931,"y":618},
+    "config": {
+      "column": "source",
+      "min_score": "70",
+      "limit": "3"
+    }
+  },
+  {
+    "id": "format",
+    "type": "applet",
+    "position": {"x":1320,"y":469},
+    "config": {
+      "appletPath": "format-matches.applet.html",
+      "appletHash": "d686359555310c78b77f5db834c78c6f5f0f9f586a5ae437b67d2e186d6de4e0",
+      "ports": {"inputs":[{"id":"passage","type":"text","label":"passage","required":false},{"id":"matches","type":"object","label":"matches","required":false}],"outputs":[{"id":"report","type":"text","label":"report"}]}
+    },
+    "size": {"width":340,"height":245},
+    "label": "Format matches"
+  },
+  {
+    "id": "reports",
+    "type": "forEachEnd",
+    "position": {"x":1729,"y":488},
+    "config": {
+      "forEach": "passages",
+      "value1Name": "report"
+    }
+  },
+  {
+    "id": "show",
+    "type": "showResult",
+    "position": {"x":2035,"y":504},
+    "config": {}
+  }
+],
+"edges": [
+  {"id":"e-find-selected_rows-passages-list","source":"find","sourcePort":"selected_rows","target":"passages","targetPort":"list"},
+  {"id":"e-passages-item-english-object","source":"passages","sourcePort":"item","target":"english","targetPort":"object"},
+  {"id":"e-memory-rows-matches-rows","source":"memory","sourcePort":"rows","target":"matches","targetPort":"rows"},
+  {"id":"e-english-field_1-matches-text","source":"english","sourcePort":"field_1","target":"matches","targetPort":"text"},
+  {"id":"e-english-field_1-format-passage","source":"english","sourcePort":"field_1","target":"format","targetPort":"passage"},
+  {"id":"e-matches-rows-format-matches","source":"matches","sourcePort":"rows","target":"format","targetPort":"matches"},
+  {"id":"e-format-report-reports-value_1","source":"format","sourcePort":"report","target":"reports","targetPort":"value_1"},
+  {"id":"e-reports-list_1-show-options","source":"reports","sourcePort":"list_1","target":"show","targetPort":"options"}
+],
+"viewport": {"x":30,"y":130,"zoom":0.36}
+}</script>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>Shows the closest approved translations for each passage selected in the Passages table. The Tools tab shows the English, Spanish and match percentage for each hit.</dd>
+  </dl>
+
+</body>
+</html>

@@ -1,0 +1,133 @@
+.flow-node[data-node-type="matchRows"] .flow-node-inputs {
+  flex-basis: 0;
+  container: match-inputs / inline-size;
+}
+
+.flow-node[data-node-type="matchRows"] .flow-port-row.input.has-widget > .flow-port-label {
+  flex: 0 0 80px;
+}
+
+/* The label moves above its control before the stepper's arrows meet.
+   The pin stays at the label so wiring the control doesn't shift it. */
+@container match-inputs (width < 162px) {
+  .flow-node[data-node-type="matchRows"] .flow-port-row.input.has-widget {
+    flex-wrap: wrap;
+    gap: 2px;
+    padding-left: 14px;
+  }
+
+  .flow-node[data-node-type="matchRows"] .flow-port-row.input.has-widget > .flow-port-label {
+    flex-basis: 100%;
+    padding-left: 0;
+  }
+
+  .flow-port-row.has-widget > .handle {
+    top: 10px;
+  }
+}
+
+.flow-match-preview {
+  container: match-preview / inline-size;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-muted);
+  font-size: var(--small-font-size);
+  cursor: default;
+}
+
+.flow-match-head,
+.flow-match-pager,
+.flow-match-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.flow-match-head {
+  flex-wrap: wrap;
+  min-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-match-head strong {
+  font-weight: 600;
+}
+
+.flow-match-score {
+  margin-left: auto;
+}
+
+.flow-match-pager {
+  color: var(--text-secondary);
+  gap: 2px;
+}
+
+.flow-match-step {
+  width: 18px;
+  height: 18px;
+}
+
+.flow-match-step::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-chevron-left) center / contain no-repeat;
+}
+
+.flow-match-step.next::before {
+  mask-image: var(--icon-chevron-right);
+}
+
+@container match-preview (width < 192px) {
+  .flow-match-head:has(.flow-match-pager:not([hidden])) > strong:first-child {
+    display: none;
+  }
+}
+
+.flow-match-text {
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  cursor: text;
+  user-select: text;
+}
+
+.flow-match-text:empty {
+  display: none;
+}
+
+.flow-match-head + .flow-match-text {
+  margin-top: 4px;
+}
+
+.flow-match-text :is(del, ins) {
+  padding: 1px 2px;
+  color: var(--diff-mark-fg);
+  border-radius: var(--control-radius);
+  box-decoration-break: clone;
+}
+
+.flow-match-text del {
+  background: var(--diff-del-bg);
+}
+
+.flow-match-text ins {
+  background: var(--diff-add-bg);
+  text-decoration: none;
+}
+
+.flow-match-text del + ins {
+  margin-inline-start: 3px;
+}
+
+.flow-match-field {
+  margin-top: 6px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.flow-match-field .flow-config-label {
+  color: var(--text-secondary);
+}

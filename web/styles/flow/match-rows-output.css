@@ -1,0 +1,119 @@
+.flow-match-pin {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.flow-match-pin:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.popover.flow-match-output {
+  width: min(354px, 100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  font-size: var(--control-font-size);
+}
+
+.match-output-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.match-output-head strong {
+  margin-right: auto;
+}
+
+.match-output-json[aria-pressed="true"] {
+  color: var(--color-accent);
+}
+
+.match-output-json::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--icon-braces) center / contain no-repeat;
+}
+
+.flow-match-output .segmented-option {
+  flex: 1 1 auto;
+  padding: 0 5px;
+  font-size: var(--small-font-size);
+}
+
+.match-output-body {
+  max-height: min(380px, 55vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.5;
+}
+
+.match-output-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.match-output-key,
+.match-output-fields,
+.match-output-body pre {
+  font: var(--small-font-size) / 1.5 var(--font-monospace);
+}
+
+.match-output-key,
+.match-output-fields {
+  color: var(--text-secondary);
+}
+
+.match-output-key:not(:first-child) {
+  margin-top: 8px;
+}
+
+.match-output-fields,
+.match-output-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  padding: 6px;
+}
+
+.match-output-fields {
+  position: sticky;
+  top: 0;
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-muted);
+}
+
+.match-output-item {
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  border-radius: var(--box-radius);
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  scroll-margin-top: 36px;
+}
+
+.match-output-item:hover {
+  background: var(--bg-hover);
+}
+
+.match-output-item[aria-pressed="true"] {
+  background: var(--color-accent-bg);
+}
+
+.match-output-item[aria-pressed="true"] strong {
+  color: var(--color-accent);
+}
+
+.match-output-number {
+  font-size: var(--ui-font-size);
+}

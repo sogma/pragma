@@ -293,11 +293,12 @@ export interface IntStepper {
  * stored value that isn't one is shown as it is, and a step goes on from what
  * a blank reads as. */
 export function createIntStepper(
-  field: FlowNodeConfigField,
+  field: FlowNodeConfigField | FlowNodeInputWidget,
   stored: () => string,
   onChange: (value: string) => void,
 ): IntStepper {
   const { range } = field;
+  const suffix = "portId" in field ? field.suffix : undefined;
   const signed = !range || range.min < 0;
   const stepper = el("div", "flow-int-stepper nodrag");
   const input = el("input", "form-input");
@@ -305,7 +306,7 @@ export function createIntStepper(
   input.inputMode = "numeric";
   input.maxLength = String(range?.max ?? Number.MIN_SAFE_INTEGER).length;
   input.setAttribute("role", "spinbutton");
-  input.setAttribute("aria-label", field.label);
+  input.setAttribute("aria-label", "portId" in field ? formLabel(field.portId) : field.label);
   if (range) {
     input.setAttribute("aria-valuemin", String(range.min));
     input.setAttribute("aria-valuemax", String(range.max));
@@ -315,6 +316,11 @@ export function createIntStepper(
     const value = intValue(text);
     if (value === undefined) input.removeAttribute("aria-valuenow");
     else input.setAttribute("aria-valuenow", String(value));
+    if (suffix) {
+      const formatted = value === undefined ? text : text + suffix;
+      stepper.dataset.formatted = formatted;
+      input.setAttribute("aria-valuetext", formatted);
+    }
   }
 
   function show(text: string): void {
@@ -358,6 +364,7 @@ export function createIntStepper(
   });
   input.addEventListener("change", () => save(wholeNumberText(input.value, range)));
   input.addEventListener("keydown", (event) => {
+    if (input.readOnly) return;
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
     step(event.key === "ArrowUp" ? 1 : -1);
