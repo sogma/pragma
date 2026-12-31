@@ -75,7 +75,7 @@ export function createCurvePresetPicker(options: {
           ? undefined
           : {
               label: "Save preset…",
-              glyph: "var(--icon-plus)",
+              glyph: "var(--icon-circle-plus-outline)",
               run: () => (current(asked) ? save(asked, presets.personal) : undefined),
             },
         run: () => {

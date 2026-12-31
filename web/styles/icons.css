@@ -122,9 +122,9 @@
   --icon-chevrons-up-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 3 18 9'/%3E%3Cpolyline points='6 15 12 21 18 15'/%3E%3C/svg%3E");
   --icon-circle-arrow-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M7 12h10'/%3E%3Cpath d='m12 7 5 5-5 5'/%3E%3C/svg%3E");
   --icon-circle-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
-  /* Filled, its plus cut out: a Generate node's "+" on the pin rail. Its disc
-     leaves a margin, so drawn large enough for the cut to read, the disc is
-     still a pin's size. The mask holds the disc as the circle-x's does. */
+  --icon-circle-plus-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v10M7 12h10'/%3E%3C/svg%3E");
+  /* The filled disc leaves a margin so the plus cut out of it stays legible
+     while the disc matches the other pins on the Generate node's rail. */
   --icon-circle-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Ccircle cx='12' cy='12' r='9' fill='white'/%3E%3Cpath d='M12 8v8M8 12h8' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'/%3E%3C/mask%3E%3Crect width='24' height='24' mask='url(%23m)'/%3E%3C/svg%3E");
   /* Filled, its X cut out: an error, seen before it is read, as the warning
      sign is, and a modal's close button, a round button's face. The mask

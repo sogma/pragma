@@ -39,7 +39,10 @@ describe("Curves preset picker", () => {
     button.click();
     await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
     expect(menus.labels()).toEqual(["Custom", "Personal", "Warm", "Pragma", "Cool"]);
-    expect(menus.rows()[0].trailingAction).toMatchObject({ label: "Save preset…", glyph: "var(--icon-plus)" });
+    expect(menus.rows()[0].trailingAction).toMatchObject({
+      label: "Save preset…",
+      glyph: "var(--icon-circle-plus-outline)",
+    });
     expect(menus.labels("COOL")).toEqual(["Pragma", "Cool"]);
     expect(menus.labels("warm")).toEqual(["Personal", "Warm"]);
     menus.pick("Custom");

@@ -28,3 +28,7 @@
 .context-menu-action:enabled .context-menu-icon {
   background-color: var(--row-ink, var(--text-secondary));
 }
+
+.context-menu-action:enabled:is(.highlighted, :hover:not(.menu-tracked)) .context-menu-icon {
+  background-color: var(--row-ink, var(--text-primary));
+}
