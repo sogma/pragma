@@ -31,12 +31,18 @@ import { sweep } from "../lib/sweep.ts";
 import type { BesideDocument } from "../services/documentBinding.ts";
 import type { Work } from "../services/fileWork.ts";
 import { logRunUsage } from "../services/modelConsole.ts";
-import type { RunAsk } from "../services/permissions.ts";
+import type { AskOptions, RunAsk } from "../services/permissions.ts";
 import { createAppletCalls } from "./appletCalls.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
-import { promptCapability, runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
+import {
+  findsFilesAsItRuns,
+  promptCapability,
+  runTextModel,
+  withCanvasLayers,
+  withColumnsShown,
+} from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import { chooseItem } from "./itemChoice.ts";
 import { createLiveRefresh, type LiveRefresh, type LiveRefreshDeps } from "./liveRefresh.ts";
@@ -94,7 +100,7 @@ export interface FlowRunDeps
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   ensureCapability(capability: FlowCapabilityDeclaration): Promise<boolean>;
   // A run's grants, asked for together before any node starts.
-  ensureCapabilities(needs: readonly FlowCapabilityDeclaration[]): Promise<RunAsk>;
+  ensureCapabilities(needs: readonly FlowCapabilityDeclaration[], options?: AskOptions): Promise<RunAsk>;
   // A file a run opens to the side, in the group beside the Flow's.
   openToSide(path: string): Promise<void>;
   // The document the other group shows, which a Button card's Run binds its
@@ -312,16 +318,17 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
   // stopped run from asking.
   async function askFor(
     requested: PreparedRun["needs"],
-    { flowPath, graph, pickedImages }: Pick<NodeExecutionContext, "flowPath" | "pickedImages"> & { graph: FlowGraph },
+    prepared: PreparedRun,
+    { flowPath, pickedImages }: Pick<NodeExecutionContext, "flowPath" | "pickedImages">,
     stopped: () => boolean,
   ): Promise<{ allowed: boolean; refused: string[] } | undefined> {
-    const needs = await withCanvasLayers(requested, flowPath, graph, pickedImages);
+    const needs = await withCanvasLayers(requested, flowPath, prepared.graph, pickedImages);
     if (stopped()) return undefined;
     const described = await withColumnsShown(
       needs.map((need) => need.capability),
       flowPath,
     );
-    const { allowed, asked } = await deps.ensureCapabilities(described);
+    const { allowed, asked } = await deps.ensureCapabilities(described, { folders: findsFilesAsItRuns(prepared) });
     if (stopped()) return undefined;
     const keys = new Set(asked);
     const refused = needs.filter((need) => !allowed && keys.has(promptCapability(need.capability, flowPath).key));
@@ -421,7 +428,7 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         return;
       }
       const pickedImages = new Map(deps.pickedImages);
-      const ask = await askFor(prepared.needs, { flowPath, graph: prepared.graph, pickedImages }, moved);
+      const ask = await askFor(prepared.needs, prepared, { flowPath, pickedImages }, moved);
       if (!ask) return;
       if (!ask.allowed) return stopAt(nodeId, "Permission denied, so nothing was saved.");
       const reports = new Map<string, string[]>();
@@ -825,9 +832,8 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
           state.controller.signal.addEventListener("abort", () => answer(false), { once: true });
           showZones(latest);
         });
-      const { flowPath, pickedImages } = context;
       const stoppedEarly = () => state.cancelled || deps.flow() !== flow;
-      const ask = await askFor(selection.needs, { flowPath, graph: prepared.graph, pickedImages }, stoppedEarly);
+      const ask = await askFor(selection.needs, prepared, context, stoppedEarly);
       if (!ask) return;
       if (!ask.allowed) {
         const ids = ask.refused;

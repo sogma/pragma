@@ -5,6 +5,7 @@
 // One instance per surface — a flow view, the toolkit runner — so its chain
 // and open dialog belong to that surface, never to a global active document.
 
+import { agentOfGrant } from "../../src/protocol/agentSetup.ts";
 import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { localDay, localDayAfter, parseLocalDay } from "../../src/protocol/localDay.ts";
 import { basenameOf, isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -152,12 +153,14 @@ const ROW_ACTIONS: Record<string, string> = {
   readFolder: "Read every file under",
 };
 
-// A run's list of grants puts the path first and the permission at the
-// row's end, so these words take no preposition, unlike ROW_ACTIONS'. A kind
-// with no path keeps its ROW_ACTIONS words, alone on the row.
+// A run's list of grants puts what each reaches first and the permission at
+// the row's end, so these words take no preposition, unlike ROW_ACTIONS'.
+// Every kind has both: a row of words alone reads as the next one's heading.
 const LIST_ACTIONS: Record<string, string> = {
   readFile: "Read",
   writeDocument: "Write",
+  generateText: "Generate",
+  readCurrentDocument: "Read",
   sendContext: "Send to AI",
   readLayers: "Read",
   generateImage: "Generate Image",
@@ -166,6 +169,12 @@ const LIST_ACTIONS: Record<string, string> = {
   writeColumn: "Write",
   readClass: "Read",
   readDocuments: "Read",
+};
+
+// What a row reaches where its kind has no path to show.
+const LIST_TARGETS: Record<string, string> = {
+  generateText: "Text with AI",
+  readCurrentDocument: "The open document",
 };
 
 // One file's prompt names a read of a library's file as one: it is the moment
@@ -211,11 +220,13 @@ function grantOpening(subject: Pick<PermissionSubject, "name" | "path">): (strin
 
 /** A grant's prompt: the title after the Flow's icon, then the sentence
  * naming the Flow, any path on a line of its own drawn as every path in
- * running text is, and any note as a paragraph of its own. */
+ * running text is, or the line `folder` picks on, and any note as a paragraph
+ * of its own. */
 export function capabilityPrompt(
   subject: Pick<PermissionSubject, "name" | "path">,
   capability: PromptCapability,
-): { title: string; icon?: EntryIcon; message: [HTMLElement, ...string[]] } {
+  folder?: FolderAccess,
+): { title: string; icon?: EntryIcon; message: [HTMLElement, ...(HTMLElement | string)[]] } {
   const action = readsLibrary(capability)
     ? "read from a library"
     : (PROMPT_ACTIONS[capability.type] ?? capability.type);
@@ -224,40 +235,39 @@ export function capabilityPrompt(
   if (path === undefined) {
     const description = capability.description ? ` (${capability.description})` : "";
     message.append(...grantOpening(subject), ` permission to ${action}${description}.`);
-  } else
-    message.append(
-      ...grantOpening(subject),
-      ` permission to ${action}:`,
-      document.createElement("br"),
-      ...drawnPath(capability, path),
-    );
+  } else {
+    message.append(...grantOpening(subject), ` permission to ${action}:`);
+    if (!folder) message.append(document.createElement("br"), ...drawnPath(capability, path));
+  }
   const note = PROMPT_NOTES[capability.type];
   return {
     title: PROMPT_TITLE,
     icon: subjectIcon(subject),
-    message: note ? [message, note] : [message],
+    message: [message, ...(folder ? [folder.element] : []), ...(note ? [note] : [])],
   };
 }
 
-// A list's row for one grant: its path, then the permission at the row's end.
-function listRow(capability: PromptCapability): HTMLElement {
-  const path = shown(capability.path);
-  const target = el("span", "run-permission-target");
-  const action = el("span", "run-permission-action");
-  if (path === undefined) target.append(ROW_ACTIONS[capability.type] ?? capability.type);
-  else {
-    target.append(...drawnPath(capability, path));
-    action.textContent = LIST_ACTIONS[capability.type] ?? capability.type;
-  }
+function listRow(target: readonly (string | Node)[], action: string): HTMLElement {
+  const reaches = el("span", "run-permission-target");
+  reaches.append(...target);
   const row = el("span", "run-permission-row");
-  row.append(target, action);
+  row.append(reaches, el("span", "run-permission-action", action));
   return row;
 }
 
+function grantRow(capability: PromptCapability): HTMLElement {
+  const { type } = capability;
+  const path = shown(capability.path);
+  if (path !== undefined) return listRow(drawnPath(capability, path), LIST_ACTIONS[type] ?? type);
+  const agent = agentOfGrant(type);
+  if (agent !== undefined) return listRow([`${agent} on this computer`], "Run");
+  return listRow([LIST_TARGETS[type] ?? type], LIST_ACTIONS[type] ?? "");
+}
+
 /** A run's prompt for several grants at once: the title and the opening a
- * single grant's prompt has, a row per grant with its path first and the
- * permission at the row's end, and each note its kinds carry, once. Reads one
- * folder could stand for sit together, over the control that picks it. */
+ * single grant's prompt has, a row per grant with what it reaches first and
+ * the permission at the row's end, and each note its kinds carry, once. Reads
+ * one folder could stand for share a row, which picks it. */
 export function capabilityListPrompt(
   subject: Pick<PermissionSubject, "name" | "path">,
   capabilities: readonly PromptCapability[],
@@ -268,11 +278,8 @@ export function capabilityListPrompt(
   const list = el("span", "run-permission-list");
   for (const capability of capabilities) {
     const folder = access.find(({ keys }) => keys.includes(capability.key));
-    if (!folder) list.append(listRow(capability));
-    else if (folder.keys[0] === capability.key) {
-      const together = capabilities.filter(({ key }) => folder.keys.includes(key));
-      list.append(...together.map(listRow), folder.element);
-    }
+    if (!folder) list.append(grantRow(capability));
+    else if (folder.keys[0] === capability.key) list.append(listRow([folder.element], LIST_ACTIONS.readFile));
   }
   const notes = [...new Set(capabilities.flatMap((capability) => PROMPT_NOTES[capability.type] ?? []))];
   const opening = document.createElement("span");
@@ -282,6 +289,13 @@ export function capabilityListPrompt(
     icon: subjectIcon(subject),
     message: [opening, list, ...notes],
   };
+}
+
+export interface AskOptions {
+  /** Whether the prompt may offer a folder in place of the files asked for,
+   * as it does unless told not to: for a run that names every file it reads
+   * as it starts, a folder would only allow more than it can use. */
+  folders?: boolean;
 }
 
 /** What a run's ask came to: whether the run may start, and the keys the
@@ -322,7 +336,11 @@ export interface Permissions {
   // A run's grants, asked for together before it starts: every capability
   // not yet held, in one dialog, or in the first-use prompt when only one is
   // missing. Settles as `ensure` does, at once when nothing is missing.
-  ensureAll(capabilities: readonly PromptCapability[], subject?: PermissionSubject): Promise<RunAsk>;
+  ensureAll(
+    capabilities: readonly PromptCapability[],
+    subject?: PermissionSubject,
+    options?: AskOptions,
+  ): Promise<RunAsk>;
   // Any other dialog of the surface, on the same chain, so no two ever
   // show at once. The shown dialog should be passed to `track`.
   queue<T>(show: () => Promise<T>): Promise<T>;
@@ -372,17 +390,19 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
 
   // The one dialog a grant is asked for in. A folder standing for the files
   // asked is recorded first, so none of them is recorded beside it.
-  async function prompt(target: PermissionSubject, asked: readonly PromptCapability[]): Promise<boolean> {
+  async function prompt(
+    target: PermissionSubject,
+    asked: readonly PromptCapability[],
+    { folders = true }: AskOptions = {},
+  ): Promise<boolean> {
     closeDialogs();
-    const access = offerFolders(asked, deps.contextMenu);
-    const single = asked.length === 1 ? capabilityPrompt(target, asked[0]) : undefined;
-    const [sentence, ...notes] = single?.message ?? [];
+    const access = folders ? offerFolders(asked, deps.contextMenu) : [];
+    // Files that share one line are one question, asked as a lone file's is.
+    const oneLine = asked.length === (access[0]?.keys.length ?? 1);
     try {
       return await deps.dialog.confirm({
         host,
-        ...(single && sentence
-          ? { ...single, message: [sentence, ...access.map(({ element }) => element), ...notes] }
-          : capabilityListPrompt(target, asked, access)),
+        ...(oneLine ? capabilityPrompt(target, asked[0], access[0]) : capabilityListPrompt(target, asked, access)),
         confirmLabel: "Allow",
         cancelLabel: "Deny",
         danger: true,
@@ -432,20 +452,20 @@ export function createPermissions(deps: PermissionsDeps): Permissions {
   function ensureAll(
     capabilities: readonly PromptCapability[],
     target: PermissionSubject | undefined = subject,
+    options?: AskOptions,
   ): Promise<RunAsk> {
     const missing = [...new Map(capabilities.map((capability) => [capability.key, capability])).values()].filter(
       (capability) => !target || !holdsGrant(target.grantedCapabilities, capability.key),
     );
     const asked = missing.map((capability) => capability.key);
     if (!target || missing.length === 0) return Promise.resolve({ allowed: target !== undefined, asked });
-    if (missing.length === 1) return ensure(missing[0], target).then((allowed) => ({ allowed, asked }));
     return queue(async () => {
       await panelClosed;
       if (subject !== target) return { allowed: false, asked };
       // Some granted while this waited its turn, by a prompt queued before it.
       const still = missing.filter((capability) => !holdsGrant(target.grantedCapabilities, capability.key));
       if (still.length === 0) return { allowed: true, asked };
-      return { allowed: await prompt(target, still), asked };
+      return { allowed: await prompt(target, still, options), asked };
     });
   }
 

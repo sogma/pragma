@@ -218,6 +218,29 @@ describe("wireChoicePicker", () => {
     contextMenu.close();
   });
 
+  it("draws in the button what a choice is shown as, and is named by the whole of it, its row keeping the label", () => {
+    const { contextMenu, menu } = setup();
+    const button = document.createElement("button");
+    document.body.append(button);
+    const path = document.createElement("span");
+    path.textContent = "Film/PREPRO/Rory";
+    const picker = wireChoicePicker(button, [{ value: "rory", label: "Rory", shownAs: path }], {
+      role: "Folder",
+      contextMenu,
+      hugsRows: true,
+      pick: vi.fn(),
+    });
+    expect(button.querySelector(".picker-choice.current")?.firstElementChild).toBe(path);
+    // As a path label folds to its room once it is laid out.
+    path.textContent = "Film/…/Rory";
+    picker.show("rory");
+    expect(button.getAttribute("aria-label")).toBe("Folder: Film/PREPRO/Rory");
+    button.click();
+    expect(menu()?.querySelector("button")?.textContent).toBe("Rory");
+    expect(menu()?.classList.contains("hugs-rows")).toBe(true);
+    contextMenu.close();
+  });
+
   it("opens its menu on ↓ or ↑, on the value picked, leaving an open one's keys to the menu", () => {
     const { button, picker, menu } = setup();
     picker.show("light");

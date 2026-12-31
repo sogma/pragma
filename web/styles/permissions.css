@@ -46,8 +46,8 @@
   font-size: var(--code-chip-font-size);
 }
 
-/* A run's prompt for several grants: a row each, the path first and the
-   permission at the row's end, a hairline between rows to carry the eye
+/* A run's prompt for several grants: a row each, what it reaches first and
+   the permission at the row's end, a hairline between rows to carry the eye
    across the gap. Its spans lay out as rows because the dialog's message is
    a paragraph, which holds no block. */
 .run-permission-list {
@@ -59,13 +59,13 @@
 .run-permission-row {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 16px;
   padding: 6px 0;
   border-top: 1px solid var(--border-muted);
 }
 
 .run-permission-target {
+  flex: 1;
   min-width: 0;
   color: var(--text-primary);
   overflow-wrap: anywhere;
@@ -76,29 +76,36 @@
   white-space: nowrap;
 }
 
-/* How far a prompt's reads reach, under the files asked for: those files, or
-   a folder holding them. Its picker ends where the rows' permissions do. */
+/* The line for files a folder holding them could stand for: a picker of what
+   Allow grants, as wide as the line, over a note of how far that reaches. */
 .folder-access {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
-.folder-access-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+/* A path folds to the room the field has, not to the longest choice's. */
+.folder-access .picker-choices {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.folder-access-line > :first-child {
-  flex-shrink: 0;
+/* A library picked whole is the value itself, where a path label draws the
+   root before a name as muted as its folders. */
+.folder-access .path-label-root:last-child {
+  color: var(--text-primary);
 }
 
 .folder-access-note {
-  text-align: end;
+  overflow-wrap: anywhere;
 }
 
-.run-permission-list .folder-access {
-  padding-bottom: 8px;
+/* Each file allowed, in reach of the dialog's buttons however many. */
+.folder-access-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 200px;
+  margin-bottom: 6px;
+  overflow-y: auto;
 }

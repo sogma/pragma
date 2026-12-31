@@ -873,7 +873,7 @@ describe("flowRun permissions", () => {
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
 
     expect(deps.ensureCapabilities).toHaveBeenCalledTimes(1);
-    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }], { folders: false });
     expect(deps.ensureCapabilities.mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(requestFlowGenerate).mock.invocationCallOrder[0],
     );
@@ -896,7 +896,9 @@ describe("flowRun permissions", () => {
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
     ready.resolve(true);
     await running;
-    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: grant }]);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: grant }], {
+      folders: false,
+    });
     expect(deps.ensureAgent).toHaveBeenCalledWith(agent);
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBeUndefined();
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].expectedDefault).toBe(model);
@@ -928,11 +930,28 @@ describe("flowRun permissions", () => {
     deps.modelLists.defaultOf = () => fallback;
     vi.mocked(requestFlowGenerate).mockReset().mockResolvedValue({ reply: "ok", model: chosen });
     await flowRun.run();
-    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }], { folders: false });
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "useClaudeCode" });
     expect(deps.ensureCapability).not.toHaveBeenCalledWith({ type: "useCodex" });
     expect(deps.ensureAgent).toHaveBeenCalledExactlyOnceWith("claude-subscription");
     expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBe(chosen);
+  });
+
+  it("lets a folder stand for the files asked for only where the run may find others as it goes", async () => {
+    const load = (id: string, config = {}) => ({ id, type: "loadNote", position: { x: 0, y: 0 }, config });
+    const first = load("first", { notePath: "a.md" });
+    const path = { id: "path", source: "first", sourcePort: "raw", target: "second", targetPort: "path" };
+    for (const [graph, folders] of [
+      [{ nodes: [first], edges: [] }, false],
+      [{ nodes: [first, load("second")], edges: [path] }, true],
+    ] as const) {
+      const { flowRun, deps } = setUp(graph as unknown as FlowGraph);
+      await flowRun.run();
+      expect(deps.ensureCapabilities.mock.calls[0]).toEqual([
+        [{ type: "readFile", path: "space:flows/a.md" }],
+        { folders },
+      ]);
+    }
   });
 
   it("runs nothing when they're refused, and marks each node whose grant was refused", async () => {
@@ -968,7 +987,9 @@ describe("flowRun permissions", () => {
     deps.ensureCapabilities.mockResolvedValueOnce({ allowed: false, asked: ["useAntigravity"] });
     vi.mocked(requestFlowGenerate).mockClear();
     await flowRun.run();
-    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useAntigravity" }]);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useAntigravity" }], {
+      folders: false,
+    });
     expect(deps.ensureAgent).not.toHaveBeenCalled();
     expect(requestFlowGenerate).not.toHaveBeenCalled();
   });
@@ -1479,6 +1500,7 @@ describe("a Save Image's own Save", () => {
           { type: "readFile", path: "space:flows/a.png" },
           { type: "writeDocument", path: "space:flows/shots" },
         ],
+        { folders: false },
       ],
     ]);
     expect(says()).toBe("Saved as kite.png.");
@@ -1503,7 +1525,9 @@ describe("a Save Image's own Save", () => {
     ]);
     expect(requestFlowGenerateImage).toHaveBeenCalledOnce();
     expect(requestFlowFindImage).not.toHaveBeenCalled();
-    expect(deps.ensureCapabilities.mock.calls).toEqual([[[{ type: "writeDocument", path: "space:flows/shots" }]]]);
+    expect(deps.ensureCapabilities.mock.calls).toEqual([
+      [[{ type: "writeDocument", path: "space:flows/shots" }], { folders: false }],
+    ]);
   });
 
   // As after the page reloads.

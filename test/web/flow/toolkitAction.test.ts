@@ -205,6 +205,7 @@ describe("runToolkitAction", () => {
     expect(permissions.ensureAll).toHaveBeenCalledWith(
       [{ key: "readCurrentDocument", type: "readCurrentDocument" }],
       expect.objectContaining({ kind: "flow", path: "tools/prefix.flow.html" }),
+      { folders: false },
     );
     expect(vi.mocked(permissions.ensureAll).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(permissions.ensure).mock.invocationCallOrder[0],
@@ -766,8 +767,10 @@ describe("runToolkitAction in a Table", () => {
         { columns: [{ id: "script", label: "Script", type: "path" }], rows: [{ values: { script: "a.md" } }] },
       );
       await run("go").catch(() => undefined);
-      const [asked] = vi.mocked(permissions.ensureAll).mock.calls[0];
+      const [asked, , options] = vi.mocked(permissions.ensureAll).mock.calls[0];
       expect(asked.map((capability) => capability.key)).toContain("readColumn:space:shots.table.html#script");
+      // The column's grant covers every file it names, so none is left to find.
+      expect(options).toEqual({ folders: false });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -66,6 +66,13 @@ function lines(element: Element | null | undefined): string | undefined {
 const panel = () => document.querySelector<HTMLElement>(".dialog-panel");
 const message = () => lines(panel()?.querySelector(".dialog-message"));
 
+// A list's rows, each as what it reaches and the permission at its end.
+const rowsOf = (root: Element | null) =>
+  [...(root?.querySelectorAll(".run-permission-row") ?? [])].map((row) => [
+    row.querySelector(".run-permission-target")?.textContent,
+    row.querySelector(".run-permission-action")?.textContent,
+  ]);
+
 function buttonNamed(root: ParentNode, label: string): HTMLButtonElement {
   const found = [...root.querySelectorAll("button")].find((b) => b.textContent === label);
   if (!found) throw new Error(`no "${label}" button`);
@@ -130,7 +137,10 @@ describe("capabilityPrompt", () => {
     const single = capabilityPrompt(flow("Shots"), agent);
     const grouped = capabilityListPrompt(flow("Shots"), [{ key: "generateText", type: "generateText" }, agent]);
     expect(lines(single.message[0])).toContain(`run ${name} on this computer`);
-    expect(lines(grouped.message[1])).toContain(`Run ${name} on this computer`);
+    expect(rowsOf(grouped.message[1] as HTMLElement)).toEqual([
+      ["Text with AI", "Generate"],
+      [`${name} on this computer`, "Run"],
+    ]);
     expect(single.message[1]).toContain("permissions");
     expect(single.message[1]).toContain("no editor tools");
     expect(single.message[1]).toContain(`${provider} receives the prompt and any attached images`);
@@ -300,7 +310,9 @@ describe("allowing a folder in place of files", () => {
   const labels = () => rows().map(nameOf);
   const depths = () => rows().map((row) => Number(row.style.getPropertyValue("--menu-depth")));
   const icons = () => rows().map((row) => row.querySelector<HTMLElement>(".context-menu-icon")?.dataset.entryIcon);
-  const note = () => (panel() as HTMLElement).querySelector<HTMLElement>(".folder-access-note");
+  const note = () => (panel() as HTMLElement).querySelector(".folder-access-note")?.textContent;
+  const granted = (deps: ReturnType<typeof setup>["deps"]) =>
+    (deps.grant.mock.calls as unknown[][]).map((call) => call[2]);
   function pick(button: HTMLButtonElement, label: string) {
     button.click();
     const row = rows().find((each) => nameOf(each) === label);
@@ -313,16 +325,16 @@ describe("allowing a folder in place of files", () => {
     onTestFinished(() => setLibraryPermissions([]));
   });
 
-  it("starts on the closest folder, saying what it includes, and Allow then grants that folder", async () => {
+  it("shows the closest folder in place of the file, saying what it includes and why, and Allow then grants that folder", async () => {
     const { permissions, deps, host } = setup();
     permissions.mount(subjectOf(), host);
     const pending = permissions.ensure(read(RORY));
     await tick();
+    expect(message()).toBe("Grant Hello permission to read from a library:");
     expect(pickers()).toHaveLength(1);
-    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Rory");
-    expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO/CHARACTERS/Rory");
-    expect(note()?.hidden).toBe(false);
-    expect(note()?.textContent).toBe("Includes subfolders");
+    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Film/PREPRO/CHARACTERS/Rory");
+    expect(pickers()[0].querySelector(".picker-choice.current")?.textContent).toBe("Film/PREPRO/CHARACTERS/Rory");
+    expect(note()).toBe("Includes subfolders. This Flow needs a.png.");
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toBe(true);
     expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", "readFolder:lib:film/PREPRO/CHARACTERS/Rory"]]);
@@ -334,8 +346,8 @@ describe("allowing a folder in place of files", () => {
     const pending = permissions.ensure(read(RORY));
     await tick();
     pick(pickers()[0], "Only this file");
-    expect(note()?.hidden).toBe(true);
-    expect(pickers()[0].dataset.tooltip).toBeUndefined();
+    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Film/PREPRO/CHARACTERS/Rory/a.png");
+    expect(note()).toBe("Asks again for any other file.");
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toBe(true);
     expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", `readFile:${RORY}`]]);
@@ -347,16 +359,82 @@ describe("allowing a folder in place of files", () => {
     const pending = permissions.ensureAll([read("lib:film/PREPRO/a.png"), read("lib:film/POST/b.png")]);
     await tick();
     expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual(["Read access: Only these 2 files"]);
-    expect(note()?.hidden).toBe(true);
     pickers()[0].click();
     expect(labels()).toEqual(["Film", "Only these 2 files"]);
     deps.contextMenu.close();
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toMatchObject({ allowed: true });
-    expect((deps.grant.mock.calls as unknown[][]).map((call) => call[2])).toEqual([
-      "readFile:lib:film/PREPRO/a.png",
-      "readFile:lib:film/POST/b.png",
+    expect(granted(deps)).toEqual(["readFile:lib:film/PREPRO/a.png", "readFile:lib:film/POST/b.png"]);
+  });
+
+  it("asks for files sharing one line as it asks for one file, naming every file it would grant", async () => {
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const files = ["a", "b", "c", "d", "e"].map((name) => read(`space:refs/${name}.png`));
+    void permissions.ensureAll(files);
+    await tick();
+    expect(message()).toBe("Grant Hello permission to read:");
+    expect(rowsOf(panel())).toEqual([]);
+    expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual(["Read access: refs"]);
+
+    pick(pickers()[0], "Only these 5 files");
+    const listed = [...(panel() as HTMLElement).querySelectorAll(".folder-access-files > span")];
+    expect(listed.map((file) => file.textContent)).toEqual(files.map(({ path }) => path.replace("space:", "")));
+    expect(note()).toMatch(/Asks again for any other file\.$/);
+    permissions.unmount();
+  });
+
+  it("names up to four files a folder is allowed for, and three of any more", async () => {
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const names = ["a.png", "b.png", "more/c.png", "d.png", "e.png"];
+    for (const [count, needs] of [
+      [2, "a.png and b.png"],
+      [4, "a.png, b.png, more/c.png and d.png"],
+      [5, "a.png, b.png, more/c.png and 2 more"],
+    ] as const) {
+      void permissions.ensureAll(names.slice(0, count).map((name) => read(`space:refs/${name}`)));
+      await tick();
+      expect(note()).toBe(`Includes subfolders. This Flow needs ${needs}.`);
+      buttonNamed(panel() as HTMLElement, "Deny").click();
+      await tick();
+    }
+  });
+
+  it("says why a file is asked for, where the asker does", async () => {
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const wired = { ...read("space:refs/a.png"), description: "a path from a connected node" };
+    void permissions.ensure(wired);
+    await tick();
+    expect(note()).toBe("Includes subfolders. This Flow needs a.png (a path from a connected node).");
+    pick(pickers()[0], "Only this file");
+    expect(note()).toBe("A path from a connected node. Asks again for any other file.");
+    permissions.unmount();
+  });
+
+  it("offers no folder to a run that finds no other file as it goes, whose files are then rows as any grant is", async () => {
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const files = [read("space:refs/a.png"), read("space:refs/b.png")];
+    const pending = permissions.ensureAll(files, undefined, { folders: false });
+    await tick();
+    expect(pickers()).toEqual([]);
+    expect(rowsOf(panel())).toEqual([
+      ["refs/a.png", "Read"],
+      ["refs/b.png", "Read"],
     ]);
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toMatchObject({ allowed: true });
+    expect(granted(deps)).toEqual(files.map(({ key }) => key));
+
+    const lone = permissions.ensureAll([read(RORY)], undefined, { folders: false });
+    await tick();
+    expect(pickers()).toEqual([]);
+    expect(message()).toBe("Grant Hello permission to read from a library:\nFilm/PREPRO/CHARACTERS/Rory/a.png");
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(lone).resolves.toMatchObject({ allowed: true });
+    expect(granted(deps).at(-1)).toBe(`readFile:${RORY}`);
   });
 
   it("offers the folders as a tree from the library down, and asks for nothing under the one picked again", async () => {
@@ -371,10 +449,11 @@ describe("allowing a folder in place of files", () => {
     expect(icons()).toEqual(["library", "folder", "folder", "folder", "image"]);
     expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "false", "false", "true", "false"]);
     deps.contextMenu.close();
+    pick(pickers()[0], "Film");
+    expect(note()).toBe("The whole library. This Flow needs PREPRO/CHARACTERS/Rory/a.png.");
     pick(pickers()[0], "PREPRO");
-    expect(note()?.hidden).toBe(false);
-    expect(note()?.textContent).toBe("Includes subfolders");
-    expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO");
+    expect(note()).toBe("Includes subfolders. This Flow needs CHARACTERS/Rory/a.png.");
+    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Film/PREPRO");
 
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toBe(true);
@@ -393,7 +472,7 @@ describe("allowing a folder in place of files", () => {
     permissions.unmount();
   });
 
-  it("puts one control under each library's files and each top folder's, and grants the rest as asked", async () => {
+  it("gives each library's files one line and each top folder's, among the rows of the rest, which it grants as asked", async () => {
     const { permissions, deps, host } = setup();
     permissions.mount(subjectOf(), host);
     const text = { key: "generateText", type: "generateText" };
@@ -405,27 +484,14 @@ describe("allowing a folder in place of files", () => {
       read("space:top.md"),
     ]);
     await tick();
-    const list = panel()?.querySelector(".run-permission-list") as HTMLElement;
-    expect([...list.children].map((row) => row.querySelector(".path-label, button, span")?.textContent)).toEqual([
-      expect.stringContaining("a.png"),
-      expect.stringContaining("b.png"),
-      expect.stringContaining("Read access"),
-      expect.stringContaining("a.md"),
-      expect.stringContaining("Read access"),
-      "Generate with AI",
-      expect.stringContaining("top.md"),
-    ]);
-    // A library's file reads as any other's does: its path opens on the library.
-    expect(list.querySelector(".path-label")?.textContent).toContain("Film");
-    expect([...list.querySelectorAll(".run-permission-action")].map((action) => action.textContent)).toEqual([
-      "Read",
-      "Read",
-      "Read",
-      "",
-      "Read",
+    expect(rowsOf(panel())).toEqual([
+      [expect.stringContaining("This Flow needs CHARACTERS/Rory/a.png and COSTUMES/Lina/b.png."), "Read"],
+      [expect.stringContaining("This Flow needs a.md."), "Read"],
+      ["Text with AI", "Generate"],
+      ["top.md", "Read"],
     ]);
     expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Read access: PREPRO",
+      "Read access: Film/PREPRO",
       "Read access: notes",
     ]);
     // Only folders holding both.
@@ -436,7 +502,7 @@ describe("allowing a folder in place of files", () => {
 
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toMatchObject({ allowed: true });
-    expect((deps.grant.mock.calls as unknown[][]).map((call) => call[2])).toEqual([
+    expect(granted(deps)).toEqual([
       "readFolder:lib:film",
       "readFolder:space:notes",
       "generateText",
@@ -701,26 +767,28 @@ describe("ensureAll", () => {
     const { permissions, deps, host } = setup();
     const subject = subjectOf();
     permissions.mount(subject, host);
-    const pending = permissions.ensureAll([
-      { key: "readFile:space:refs/kite-01.png", type: "readFile", path: "space:refs/kite-01.png" },
-      { key: "generateVideo:space:renders", type: "generateVideo", path: "space:renders" },
-      { key: "generateImage:space:stills", type: "generateImage", path: "space:stills" },
-      { key: "generateText", type: "generateText" },
-      { key: "readFile:space:refs/kite-01.png", type: "readFile", path: "space:refs/kite-01.png" },
-    ]);
+    const pending = permissions.ensureAll(
+      [
+        { key: "readFile:space:refs/kite-01.png", type: "readFile", path: "space:refs/kite-01.png" },
+        { key: "generateVideo:space:renders", type: "generateVideo", path: "space:renders" },
+        { key: "generateImage:space:stills", type: "generateImage", path: "space:stills" },
+        { key: "generateText", type: "generateText" },
+        { key: "readCurrentDocument", type: "readCurrentDocument" },
+        { key: "readFile:space:refs/kite-01.png", type: "readFile", path: "space:refs/kite-01.png" },
+      ],
+      undefined,
+      { folders: false },
+    );
     await tick();
 
     expect(document.querySelectorAll(".dialog-panel")).toHaveLength(1);
     expect(panel()?.querySelector(".dialog-title")?.textContent).toBe("Flow permissions");
-    const rows = [...(panel()?.querySelectorAll(".run-permission-row") ?? [])].map((row) => [
-      row.querySelector(".run-permission-target")?.textContent,
-      row.querySelector(".run-permission-action")?.textContent,
-    ]);
-    expect(rows).toEqual([
+    expect(rowsOf(panel())).toEqual([
       ["refs/kite-01.png", "Read"],
       ["renders", "Generate Video"],
       ["stills", "Generate Image"],
-      ["Generate with AI", ""],
+      ["Text with AI", "Generate"],
+      ["The open document", "Read"],
     ]);
     const paragraphs = [...(panel()?.querySelectorAll(".dialog-message") ?? [])].map((p) => p.textContent ?? "");
     expect(paragraphs[0]).toBe("Grant Hello these permissions:");
@@ -729,11 +797,16 @@ describe("ensureAll", () => {
     expect(buttonNamed(panel() as HTMLElement, "Allow").classList.contains("danger")).toBe(true);
 
     buttonNamed(panel() as HTMLElement, "Allow").click();
-    const others = ["generateVideo:space:renders", "generateImage:space:stills", "generateText"];
-    await expect(pending).resolves.toEqual({ allowed: true, asked: ["readFile:space:refs/kite-01.png", ...others] });
-    const granted = ["readFolder:space:refs", ...others];
-    for (const key of granted) expect(deps.grant).toHaveBeenCalledWith("flow", "a.flow.html", key);
-    expect([...subject.grantedCapabilities]).toEqual(granted);
+    const asked = [
+      "readFile:space:refs/kite-01.png",
+      "generateVideo:space:renders",
+      "generateImage:space:stills",
+      "generateText",
+      "readCurrentDocument",
+    ];
+    await expect(pending).resolves.toEqual({ allowed: true, asked });
+    for (const key of asked) expect(deps.grant).toHaveBeenCalledWith("flow", "a.flow.html", key);
+    expect([...subject.grantedCapabilities]).toEqual(asked);
     expect(panel()).toBeNull();
   });
 

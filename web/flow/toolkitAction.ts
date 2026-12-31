@@ -35,6 +35,7 @@ import { createAppletCalls } from "./appletCalls.ts";
 import { createFlowContext, type EnsureAgent, type JobStarting } from "./browserEnvironment.ts";
 import { resultTreePath } from "./flowPaths.ts";
 import {
+  findsFilesAsItRuns,
   flowPromptCapabilities,
   promptCapability,
   runTextModel,
@@ -411,7 +412,7 @@ export async function runToolkitAction(
     signal.throwIfAborted();
     const asked = described.map((capability) => promptCapability(capability, file.path));
     checkAccess(asked);
-    if (!(await deps.permissions.ensureAll(asked, subject)).allowed)
+    if (!(await deps.permissions.ensureAll(asked, subject, { folders: findsFilesAsItRuns(prepared) })).allowed)
       throw new Error("Permission denied, so nothing ran.");
     const result = await runPrepared(prepared, context, running && runningHooks(graph, running));
     ended = result;

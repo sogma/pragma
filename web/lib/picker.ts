@@ -8,7 +8,7 @@ import type { ContextMenuService, MenuItem, MenuPreview, MenuSlider } from "../s
 /** What a picker asks of the menu service: to open, close and say whether it is open. */
 export type PickerMenus = Pick<ContextMenuService, "open" | "isOpen" | "close">;
 
-import { el, labelPill, must } from "./dom.ts";
+import { el, must } from "./dom.ts";
 
 export interface PickerGroup {
   label: string;
@@ -130,7 +130,6 @@ export function setPickerName(button: HTMLElement, name: string): void {
 export interface PickerChoice {
   value: string;
   label: string;
-  pill?: string;
   // A muted hint after the label in the menu: why a choice won't do now.
   detail?: string;
   // Shown but not pickable while this holds, asked each time the menu opens.
@@ -145,6 +144,9 @@ export interface PickerChoice {
   // How far in its row sits, for choices that hold one another, as a folder
   // holds the next: a tree's step for each. Absent is the menu's edge.
   depth?: number;
+  // What the button draws and is named by in place of the label: the whole
+  // path of a folder whose row in a tree needs only its name.
+  shownAs?: HTMLElement;
 }
 
 export interface ChoicePicker {
@@ -162,6 +164,8 @@ export interface ChoicePickerOptions {
   // "end" for a picker at the end of its row, so the menu's right edge
   // meets the button's.
   align?: "start" | "end";
+  // No wider than its rows, for a button much wider than the values it names.
+  hugsRows?: boolean;
   // Added to the menu, for a picker's own rows.
   className?: string;
   // Runs on a pick, once the picker names it.
@@ -188,27 +192,27 @@ export function wireChoicePicker(
     if (choice.glyph) {
       label.classList.add("picker-choice-glyph");
       label.style.setProperty("--glyph", choice.glyph);
-    } else if (choice.pill) label.append(el("span", "picker-choice-name", choice.label), labelPill(choice.pill));
+    } else if (choice.shownAs) label.append(choice.shownAs);
     else label.textContent = choice.label;
     return label;
   });
   name.replaceChildren(...labels);
+  // Read as built: a path label folds to its room once it is laid out.
+  const names = choices.map(({ label, shownAs }) => shownAs?.textContent ?? label);
 
   let value = "";
   const show = (next: string) => {
     value = next;
     const index = choices.findIndex((choice) => choice.value === next);
     for (const [at, label] of labels.entries()) label.classList.toggle("current", at === index);
-    const choice = choices[index];
-    const name = choice?.pill ? `${choice.label}, ${choice.pill}` : (choice?.label ?? next);
-    button.setAttribute("aria-label", `${options.role}: ${name}`);
-    if (choice?.glyph) button.dataset.tooltip = `${options.role}: ${name}`;
+    const name = `${options.role}: ${names[index] ?? next}`;
+    button.setAttribute("aria-label", name);
+    if (choices[index]?.glyph) button.dataset.tooltip = name;
   };
   const items = () =>
     choices.map(
       (choice): MenuItem => ({
         label: choice.label,
-        ...(choice.pill ? { pill: choice.pill } : {}),
         ...(choice.detail ? { detail: choice.detail } : {}),
         ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
         ...(choice.group ? { group: choice.group } : {}),
@@ -230,6 +234,7 @@ export function wireChoicePicker(
       items,
       ariaLabel: options.role,
       align: options.align,
+      hugsRows: options.hugsRows,
       className: options.className,
     });
   });

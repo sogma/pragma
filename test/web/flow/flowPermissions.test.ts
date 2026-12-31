@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { analyzeFlow, prepareRun } from "../../../src/protocol/flowCompile.ts";
 import type { FlowGraph } from "../../../src/protocol/types.ts";
 import { fetchCanvasLayers } from "../../../web/core/apiClient.ts";
 import {
+  findsFilesAsItRuns,
   flowCapabilityAsks,
   flowPromptCapabilities,
   promptCapability,
@@ -247,6 +249,57 @@ describe("a canvas a run reads", () => {
   });
 });
 
+// What decides whether a run's opening prompt offers a folder.
+describe("whether a run finds files as it goes", () => {
+  const node = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const wire = (source: string, sourcePort: string, target: string, targetPort: string) => ({
+    id: `${source}-${target}`,
+    source,
+    sourcePort,
+    target,
+    targetPort,
+  });
+  const finds = (nodes: FlowGraph["nodes"], edges: FlowGraph["edges"] = [], given = new Map()) => {
+    const target = { kind: "all", given } as const;
+    return findsFilesAsItRuns(prepareRun(analyzeFlow({ nodes, edges }), { flowPath: "tools/a.flow.html", target }));
+  };
+  const named = node("named", "loadNote", { notePath: "a.md" });
+  const wiredPath = wire("named", "raw", "use", "path");
+
+  it("is so where a wire brings a node the path it reads, or a text names files", () => {
+    expect(finds([named, node("use", "loadImage")], [wiredPath])).toBe(true);
+    expect(finds([node("references", "resolveReferences")])).toBe(true);
+  });
+
+  it("isn't for a run that reads only what its nodes name", () => {
+    expect(finds([named, node("image", "loadImage", { imagePath: "a.png" })])).toBe(false);
+    expect(finds([named, node("use", "writeNote")], [wiredPath])).toBe(false);
+    expect(finds([named, node("use", "loadImage")], [wiredPath], new Map([["use", {}]]))).toBe(false);
+  });
+
+  it("isn't where a grant asked for up front covers what the wire brings", () => {
+    const column = [
+      node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+      node("each", "forEach"),
+      node("field", "getField", { field1Key: "image" }),
+      node("use", "loadImage"),
+    ];
+    const wires = [
+      wire("rows", "rows", "each", "list"),
+      wire("each", "item", "field", "object"),
+      wire("field", "field_1", "use", "path"),
+    ];
+    expect(finds(column, wires)).toBe(false);
+    const ofClass = [node("class", "loadClass", { classPath: "cast.class.html" }), node("use", "loadNote")];
+    expect(finds(ofClass, [wire("class", "path", "use", "path")])).toBe(false);
+  });
+});
+
 // The asks a Flow view makes: each resolved from the Flow open when it asks,
 // and none made with no Flow open.
 describe("a Flow view's asks", () => {
@@ -261,13 +314,15 @@ describe("a Flow view's asks", () => {
     const fake = permissions();
     const asks = flowCapabilityAsks(fake, () => "tools/lyrics.flow.html");
     await asks.ensure({ type: "readFile", path: "poster.canvas.html" }, true);
-    await asks.ensureAll([{ type: "readLayers", path: "/art" }]);
+    await asks.ensureAll([{ type: "readLayers", path: "/art" }], { folders: false });
     expect(fake.ensure).toHaveBeenCalledWith(
       expect.objectContaining({ key: "readFile:space:tools/poster.canvas.html" }),
       undefined,
       true,
     );
-    expect(fake.ensureAll).toHaveBeenCalledWith([expect.objectContaining({ key: "readLayers:space:art" })]);
+    expect(fake.ensureAll).toHaveBeenCalledWith([expect.objectContaining({ key: "readLayers:space:art" })], undefined, {
+      folders: false,
+    });
   });
 
   it("asks nothing, and allows nothing, with no Flow open", async () => {

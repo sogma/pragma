@@ -3,7 +3,12 @@
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
 import type { PreparedRun } from "../../src/protocol/flowCompile.ts";
-import { capabilityToAsk, flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
+import {
+  capabilityToAsk,
+  flowPermissionRows,
+  resolveFlowCapability,
+  wiredPathAccess,
+} from "../../src/protocol/flowNodes.ts";
 import { canvasReadsForRun, replacedCanvasLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { formatAddressLink } from "../../src/protocol/relativeReference.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -21,6 +26,7 @@ import { type FlowFileResponse, fetchCanvasLayers, fetchFile, requestFlowUnatten
 import { stripExtension } from "../core/paths.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type {
+  AskOptions,
   PermissionSubject,
   Permissions,
   PromptCapability,
@@ -100,6 +106,20 @@ export async function runTextModel(prepared: PreparedRun, lists: ModelLists) {
     }
   }
   return { needs, defaultTextModel };
+}
+
+/** Whether a run can ask for a file its opening prompt doesn't name: one a
+ * wire brings a node, or one a Resolve References finds in a text. Only then
+ * does that prompt offer a folder. A node whose wire a column's or a Class's
+ * grant covers asks for that grant, which is named. */
+export function findsFilesAsItRuns({
+  graph,
+  given,
+  pathGrants,
+}: Pick<PreparedRun, "graph" | "given" | "pathGrants">): boolean {
+  const nodes = graph.nodes.filter(({ id }) => !given.has(id) && !pathGrants.has(id));
+  const access = wiredPathAccess({ ...graph, nodes });
+  return access.has("read") || access.has("referenceMedia");
 }
 
 /** A prepared run's needs, which it holds resolved, as its prompt asks for
@@ -216,10 +236,11 @@ export function flowCapabilityAsks(permissions: Permissions, flowPath: () => str
       const path = flowPath();
       return path !== undefined && permissions.ensure(promptCapability(capability, path), undefined, consented);
     },
-    async ensureAll(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk> {
+    async ensureAll(capabilities: readonly FlowCapabilityDeclaration[], options?: AskOptions): Promise<RunAsk> {
       const path = flowPath();
       if (path === undefined) return { allowed: false, asked: [] };
-      return permissions.ensureAll(capabilities.map((capability) => promptCapability(capability, path)));
+      const prompts = capabilities.map((capability) => promptCapability(capability, path));
+      return permissions.ensureAll(prompts, undefined, options);
     },
   };
 }

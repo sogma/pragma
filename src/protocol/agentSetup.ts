@@ -42,6 +42,11 @@ export function isFlowAgent(agent: Agent): agent is FlowAgent {
   return Object.hasOwn(FLOW_AGENTS, agent);
 }
 
+/** The name of the agent the grant `type` lets a Flow run, if it is one's. */
+export function agentOfGrant(type: string): string | undefined {
+  return Object.values(FLOW_AGENTS).find(({ grant }) => grant === type)?.name;
+}
+
 export function flowAgentOf(ref?: string) {
   const choice = agentModelOf(ref);
   if (!choice || !isFlowAgent(choice.agent)) return;
