@@ -6,6 +6,7 @@ import {
   type LayoutTab,
   type Tab,
   type TextFileResponse,
+  tabCopyKey,
   tabPath,
 } from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
@@ -82,6 +83,7 @@ async function setup(overrides: Partial<TabsDeps> = {}) {
       get: vi.fn(() => undefined),
     },
     loadFile: vi.fn(async (path: string): Promise<FileResponse> => noteFile(path)),
+    loadSkillFile: vi.fn(async () => undefined),
     layout: persisted([]),
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => void log.push("flush")),
@@ -538,7 +540,7 @@ describe("a Class", () => {
 describe("a skill's file", () => {
   const SKILL = ".agents/skills/review/SKILL.md";
 
-  it("opens in place in a tab of its own kind, reading no file, and comes back from the layout", async () => {
+  it("opens in place in a tab of its own kind, never by the file route, and comes back from the layout", async () => {
     const { tabs, workspace, deps, log } = await setup();
     tabs.restore();
     await tabs.openEntry("a.md");
@@ -594,7 +596,7 @@ describe("a skill's file", () => {
   });
 
   // The change card opens an assistant's change to a skill by its path.
-  it("opens in its own kind of tab when asked for by path, reading no file", async () => {
+  it("opens in its own kind of tab when asked for by path, never by the file route", async () => {
     const { tabs, workspace, deps } = await setup();
     await tabs.openEntry("a.md");
     await tabs.openEntryBeside(SKILL);
@@ -1619,8 +1621,12 @@ describe("a file that can't be read for now", () => {
       if (why) throw await why();
       return servedFile(path);
     });
-    const context = await setup({ loadFile, layout: left, ...overrides });
-    return { ...context, group: context.workspace.focusedGroup(), failing, loadFile };
+    const loadSkillFile = vi.fn(async (address: string) => {
+      const why = failing[address];
+      if (why) throw await why();
+    });
+    const context = await setup({ loadFile, loadSkillFile, layout: left, ...overrides });
+    return { ...context, group: context.workspace.focusedGroup(), failing, loadFile, loadSkillFile };
   }
 
   it("keeps its tab at launch, with its place, and says why in the pane's place", async () => {
@@ -1848,7 +1854,8 @@ describe("a file that can't be read for now", () => {
     ) {
       const shown: string[] = [];
       const mount = vi.fn<TabsDeps["mount"]>(async (group, tab, prefetched) => {
-        const path = tabPath(tab);
+        const path = tabCopyKey(tab);
+        if (tab.kind === "skill") await context.loadSkillFile(tab.address);
         if (kinds.some(({ kind }) => kind === tab.kind) && path !== undefined) {
           const file =
             prefetched ??
@@ -2097,6 +2104,141 @@ describe("a file that can't be read for now", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(loadFile).toHaveBeenCalledExactlyOnceWith("scenes.table.html");
       expect(vi.getTimerCount()).toBe(1);
+    });
+
+    // Its file comes by a route of its own, and its pane reads it again.
+    describe("of a skill", () => {
+      const SKILL = ".agents/skills/review/SKILL.md";
+      const skill = { kind: "skill", address: SKILL } as const;
+      const kept = { kind: "skill", path: SKILL } as const;
+
+      it("keeps the tab at launch, names the skill, and shows the file once a try gets it", async () => {
+        const { tabs, deps, group, failing, loadFile, loadSkillFile, log, shown } = await setupPanes(
+          oneSide([kept, note]),
+          { [SKILL]: unreachable },
+        );
+        await launch(tabs);
+        expect(group.tabs[0]).toEqual(skill);
+        expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("review"));
+        expect(deps.notify).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(deps.mount).toHaveBeenCalledTimes(1); // no pane comes up only to fail again
+
+        delete failing[SKILL];
+        loadSkillFile.mockClear();
+        log.length = 0;
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(loadSkillFile.mock.calls).toEqual([[SKILL], [SKILL]]); // the try, then the pane's own
+        expect(shown).toEqual([`skill ${SKILL} in ${GROUP}`]);
+        expect(log).toEqual(["activate skill", "strip"]);
+        expect(loadFile).not.toHaveBeenCalled(); // that route refuses a hidden entry
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("says why in the tab a click opens, and is read at once on another click", async () => {
+        const why = "This space's folder can't be reached right now.";
+        const { tabs, deps, group, failing, loadSkillFile, shown } = await setupPanes(oneSide([pdf]), {
+          [SKILL]: () => refusal(why, 503),
+        });
+        await launch(tabs);
+        await tabs.openSkill(SKILL);
+        expect(group.tabs).toMatchObject([skill]);
+        expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("review", why));
+        expect(deps.notify).not.toHaveBeenCalled();
+        expect(loadSkillFile).toHaveBeenCalledTimes(1); // the server has said why
+
+        await vi.advanceTimersByTimeAsync(3_000); // two tries, the next one five seconds on
+        await tabs.openSkill(SKILL);
+        expect(loadSkillFile).toHaveBeenCalledTimes(4);
+        await vi.advanceTimersByTimeAsync(1_000); // the tries start over
+        expect(loadSkillFile).toHaveBeenCalledTimes(5);
+
+        await tabs.go("back");
+        await tabs.go("forward");
+        expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("review", why));
+        delete failing[SKILL];
+        await tabs.openEntry(SKILL);
+        expect(shown).toEqual([`pdf c.pdf in ${GROUP}`, `pdf c.pdf in ${GROUP}`, `skill ${SKILL} in ${GROUP}`]);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("empties the tab of one that has gone, and opens none for it, with an alert when the user picked it", async () => {
+        const off = "user:.agents/skills/outline/SKILL.md";
+        const { tabs, deps, group } = await setupPanes(oneSide([{ kind: "skill", path: off }, kept, pdf]), {
+          [off]: () => refusal("User skills are off in Settings", 404),
+          [SKILL]: () => refusal("Not found", 404),
+        });
+        await launch(tabs);
+        expect(group.tabs).toEqual([{ kind: "empty" }, skill, pdf]);
+        expect(deps.notify).not.toHaveBeenCalled();
+        await tabs.switchTo(GROUP, 1);
+        expect(group.tabs).toEqual([{ kind: "empty" }, { kind: "empty" }, pdf]);
+        expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Not found");
+
+        await tabs.switchTo(GROUP, 2);
+        await tabs.openSkill(SKILL);
+        expect(group.tabs[2]).toEqual(pdf);
+        await tabs.openEntryBeside(off);
+        expect(group.tabs).toHaveLength(3);
+        expect(vi.mocked(deps.notify).mock.calls.slice(1)).toEqual([
+          ["Not found"],
+          ["User skills are off in Settings"],
+        ]);
+        expect(deps.showReadFailure).not.toHaveBeenCalled();
+      });
+
+      it("leaves a newer open alone, however its own read comes out", async () => {
+        const { tabs, deps, group, loadSkillFile } = await setupPanes(oneSide([pdf]));
+        await launch(tabs);
+        for (const late of [undefined, unreachable(), await refusal("Not found", 404)]) {
+          let answer = () => {};
+          loadSkillFile.mockImplementationOnce(
+            () => new Promise((resolve, reject) => (answer = () => (late ? reject(late) : resolve()))),
+          );
+          const first = tabs.openSkill(SKILL);
+          await vi.advanceTimersByTimeAsync(0);
+          await tabs.openEntry("a.md");
+          answer();
+          await first;
+          expect(group.tabs).toMatchObject([note]);
+          await tabs.openEntry("c.pdf");
+        }
+        expect(deps.notify).not.toHaveBeenCalled();
+        expect(deps.showReadFailure).not.toHaveBeenCalled();
+      });
+
+      it("is asked for by its new address once renamed, in one run of tries", async () => {
+        const renamed = ".agents/skills/critique/SKILL.md";
+        const { tabs, deps, group, loadSkillFile } = await setupPanes(oneSide([kept]), {
+          [SKILL]: unreachable,
+          [renamed]: unreachable,
+        });
+        await launch(tabs);
+        expect(tabs.repath(".agents/skills/review", ".agents/skills/critique")).toBe(true);
+        await tabs.followMove(".agents/skills/critique");
+        expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("critique"));
+        loadSkillFile.mockClear();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(loadSkillFile).toHaveBeenCalledExactlyOnceWith(renamed);
+        expect(vi.getTimerCount()).toBe(1);
+      });
+
+      it("says why on the side it is moved to, any file but SKILL.md by its own name", async () => {
+        const notes = ".agents/skills/review/notes.md";
+        const { tabs, deps, workspace, failing, shown } = await setupPanes(
+          oneSide([pdf, { kind: "skill", path: notes }]),
+          { [notes]: unreachable },
+        );
+        await launch(tabs);
+        await tabs.moveToOtherGroup(GROUP, 1);
+        const [, right] = workspace.groups();
+        expect(right.tabs).toEqual([{ kind: "skill", address: notes }]);
+        expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(right, failure("notes"));
+        delete failing[notes];
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(shown.at(-1)).toBe(`skill ${notes} in ${right.id}`);
+        expect(vi.getTimerCount()).toBe(0);
+      });
     });
   });
 });

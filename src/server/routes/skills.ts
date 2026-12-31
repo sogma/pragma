@@ -36,6 +36,7 @@ import {
   skillsVersion,
 } from "../skills.ts";
 import { revisionOf } from "../spaceFiles.ts";
+import { userSkillsFolder } from "../userSkills.ts";
 import { editorSelection, saveEditorFile, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
@@ -168,6 +169,12 @@ export function mountSkillRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
           throw error;
         },
       );
+      // Nothing is known about the file while the folder it is under is away,
+      // on an unplugged drive say, and a 404 would empty the tab showing it.
+      const root = user ? userSkillsFolder() : spaceRoot;
+      if (bytes === undefined && root !== undefined && !contentFiles.exists(root)) {
+        return c.text(`${user ? "The user skills" : "This space's"} folder can't be reached right now.`, 503);
+      }
       if (bytes === undefined) return c.text("Not found", 404);
       const content = bytes.toString("utf8");
       if (!user && pending === undefined) noteKnown(spaceRoot, filePath, content);

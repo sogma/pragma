@@ -5,6 +5,7 @@ import {
   fetchLibraries,
   fetchPublishers,
   fetchSites,
+  fetchSkillFile,
   fetchSpaceList,
   fetchSpaceSearch,
   getFileDescription,
@@ -669,6 +670,7 @@ async function main(): Promise<void> {
   const tabs = createTabs({
     documents,
     loadFile,
+    loadSkillFile: fetchSkillFile,
     layout,
     saveGroups: postSetGroups,
     flush: flushPendingSave,

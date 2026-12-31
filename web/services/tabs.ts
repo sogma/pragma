@@ -37,7 +37,7 @@ import {
 import { loadCanvasFormat } from "../core/canvasFormat.ts";
 import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
-import { isForeignRootTab, isReadOnlyTab, rawTabKind, stripExtension } from "../core/paths.ts";
+import { isForeignRootTab, isReadOnlyTab, rawTabKind, skillFileLabel, stripExtension } from "../core/paths.ts";
 import { withMoved, withOpened, withoutGone } from "../core/recentEntries.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
 import type { EditorGroup } from "../core/workspace.ts";
@@ -78,6 +78,9 @@ export interface PlacedOpenOptions extends OpenOptions {
 export interface TabsDeps {
   documents: Pick<DocumentsService, "adopt" | "release" | "get">;
   loadFile: typeof fetchFile;
+  /** Rejects with why a skill's file can't be read. What it reads goes
+   * unused: a skill's pane reads its own. */
+  loadSkillFile(address: string): Promise<unknown>;
   /** What was kept for the space: the tabs the session starts from. */
   layout: Pick<LayoutResponse, "groups" | "focusedGroup" | "recent">;
   saveGroups: typeof postSetGroups;
@@ -225,7 +228,8 @@ export interface Tabs {
   openFolderToSide(dirPath: string): Promise<void>;
   /** A skill's file, by its address, in the focused group as a
    * tree click opens a file, or its tab already open focused. `place`
-   * opens it in a new tab after the current one, or in the group beside. */
+   * opens it in a new tab after the current one, or in the group beside. One
+   * that can't be read opens too, its tab saying why, unless it has gone. */
   openSkill(address: string, place?: OpenPlace): Promise<void>;
   /** A file at the top of the trash, by its name there, in the focused group
    * as a tree click opens a file, or its tab there focused. */
@@ -287,11 +291,13 @@ const FILE_KINDS = {
   "applet-source": "applet",
 } as const satisfies Partial<Record<Tab["kind"], FileResponse["kind"]>>;
 
-type FileTab = Extract<Tab, { kind: keyof typeof FILE_KINDS }>;
-const isFileTab = (tab: Tab): tab is FileTab => tab.kind in FILE_KINDS;
+// A skill's comes by a route of its own, which names no kind.
+type FileTab = Extract<Tab, { kind: keyof typeof FILE_KINDS | "skill" }>;
+const isFileTab = (tab: Tab): tab is FileTab => tab.kind === "skill" || tab.kind in FILE_KINDS;
 
 // What a read of a tab's file came to: no longer waited for, gone, why it
-// failed, or the file, undefined for a Flow that waits for review.
+// failed, or the file, undefined for a skill's and for a Flow that waits for
+// review.
 type TabRead = "stale" | "gone" | { failure: string } | { file: FileResponse | undefined };
 
 // A saved group as it came back: only the tabs that could still be restored,
@@ -322,7 +328,8 @@ function shownUnder(tab: Tab, from: string): boolean {
 }
 
 /** Names a tab whose file couldn't be read, as its pill does. */
-const couldntOpen = (tab: FileTab) => `Couldn't open “${stripExtension(basenameOf(tab.path))}”.`;
+const couldntOpen = (tab: FileTab) =>
+  `Couldn't open “${tab.kind === "skill" ? skillFileLabel(tab.address) : stripExtension(basenameOf(tab.path))}”.`;
 
 /** Whether a saved skill tab's address names a file a skill tab can show. */
 function isSkillFile(address: string): boolean {
@@ -1024,7 +1031,8 @@ export function createTabs(deps: TabsDeps): Tabs {
   }
 
   // As a tree click opens a file: in place of the group's tab, or the tab
-  // already showing it focused, in either group, as it is in one only.
+  // already showing it focused, in either group, as it is in one only. The
+  // file is asked for first: one that has gone must not take that tab's place.
   async function openSkillIn(group: EditorGroup, address: string, arrival?: Step, beside = false): Promise<void> {
     const held = heldElsewhere(address, group);
     if (held) {
@@ -1035,9 +1043,11 @@ export function createTabs(deps: TabsDeps): Tabs {
     if (open !== -1) return switchToIndex(group, open);
     const token = nextToken(group);
     await deps.flush();
-    if (!isCurrent(group, token)) return;
-    activate(group, { kind: "skill", address }, beside, arrival);
-    await deps.mount(group, activeTabOf(group));
+    const tab: FileTab = { kind: "skill", address };
+    const read = await readTab(tab, () => isCurrent(group, token), true);
+    if (typeof read === "string") return;
+    activate(group, tab, beside, arrival);
+    await showRead(group, tab, read, true);
   }
 
   // A trashed file saves nothing, so it may show in both groups.
@@ -1152,12 +1162,13 @@ export function createTabs(deps: TabsDeps): Tabs {
   async function readTab(tab: FileTab, wanted: () => boolean, report: boolean): Promise<TabRead> {
     let file: FileResponse | undefined;
     try {
-      file = await loadForTab(tab.path);
+      if (tab.kind === "skill") await deps.loadSkillFile(tab.address);
+      else file = await loadForTab(tab.path);
     } catch (error: unknown) {
       return wanted() ? failedRead(error, report) : "stale";
     }
     if (!wanted()) return "stale";
-    if (file && file.kind !== FILE_KINDS[tab.kind]) return "gone";
+    if (file && tab.kind !== "skill" && file.kind !== FILE_KINDS[tab.kind]) return "gone";
     // Not deferred any more when another show read it meanwhile.
     if (file?.kind === "text" && tab.kind === "document" && tab.deferred) {
       deps.documents.adopt(file);

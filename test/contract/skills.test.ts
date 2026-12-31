@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -141,6 +141,29 @@ describe("API contract — skills", () => {
     expect((await fetch(fileUrl(".agents/skills/review/run.py"))).status).toBe(400);
     expect((await fetch(fileUrl("notes/a.md"))).status).toBe(400);
     expect((await fetch(fileUrl(".agents/skills/review/gone.md"))).status).toBe(404);
+  });
+
+  // An unplugged drive says nothing about the files on it, and a 404 empties
+  // the tabs that show them.
+  it("answers for a file under a folder that is away as unreachable, not as missing", async () => {
+    await using away = await startTestServer();
+    const ask = async (address: string) => {
+      const answer = await fetch(`${away.baseUrl}/api/space/skills/file?address=${encodeURIComponent(address)}`);
+      return [answer.status, await answer.text()];
+    };
+    const shipped = ".agents/skills/find-in-context/SKILL.md";
+    await rm(path.join(away.spaceRoot, ".agents"), { recursive: true });
+    expect(await ask(shipped)).toEqual([404, "Not found"]);
+    await rm(away.spaceRoot, { recursive: true });
+    expect(await ask(shipped)).toEqual([503, "This space's folder can't be reached right now."]);
+
+    const root = tempDir("pragma-contract-user-skills-");
+    installUserFolder(() => root);
+    saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
+    const user = "user:.agents/skills/outline/SKILL.md";
+    expect(await ask(user)).toEqual([503, "The user skills folder can't be reached right now."]);
+    await mkdir(path.join(root, ".agents", "skills"), { recursive: true });
+    expect(await ask(user)).toEqual([404, "Not found"]);
   });
 
   it("follows a skill file's revision in the change ask, as any open file's", async () => {

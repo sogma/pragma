@@ -188,14 +188,16 @@ test("a front note that can't be read for a while keeps its tab, says why, and s
 });
 
 // The page of each of these asks for its file itself as it comes up.
-for (const { path, shows } of [
-  { path: "presets/sizes/Print.table.html", shows: ".editor-table .data-table" },
-  { path: "projects/getting-started/retitle-poster.flow.html", shows: ".flow-node" },
-  { path: "projects/getting-started/poster.canvas.html", shows: ".canvas-stage .canvas-checker" },
-  { path: "projects/getting-started/story-dials.applet.html", shows: ".editor-applet iframe[srcdoc]" },
-  { path: "projects/getting-started/rewrite.class.html", shows: ".editor-class .data-table" },
+for (const [kind, path, shows] of [
+  ["table", "presets/sizes/Print.table.html", ".editor-table .data-table"],
+  ["flow", "projects/getting-started/retitle-poster.flow.html", ".flow-node"],
+  ["canvas", "projects/getting-started/poster.canvas.html", ".canvas-stage .canvas-checker"],
+  ["applet", "projects/getting-started/story-dials.applet.html", ".editor-applet iframe[srcdoc]"],
+  ["class", "projects/getting-started/rewrite.class.html", ".editor-class .data-table"],
+  ["skill", ".agents/skills/find-in-context/SKILL.md", '.cm-line:text-is("# Find in context")'],
 ]) {
-  const [name, kind] = path.split("/").at(-1)?.split(".") ?? [];
+  const [folder, file] = path.split("/").slice(-2);
+  const name = kind === "skill" ? folder : file.split(".")[0];
   test(`a front ${kind} that can't be read for a while says why, and the rest of the window still opens`, async ({
     page,
     request,
@@ -210,9 +212,10 @@ for (const { path, shows } of [
     expect(saved.ok()).toBe(true);
 
     let away = true;
-    await page.route("**/api/file?*", (route) =>
-      away && new URL(route.request().url()).searchParams.get("path") === path ? route.abort() : route.fallback(),
-    );
+    await page.route(/\/api\/(space\/skills\/)?file\?/, (route) => {
+      const asked = new URL(route.request().url()).searchParams;
+      return away && (asked.get("path") ?? asked.get("address")) === path ? route.abort() : route.fallback();
+    });
     const uncaught: string[] = [];
     page.on("pageerror", (error) => uncaught.push(error.message));
     const lastStep = page.waitForRequest("**/api/git/status*");

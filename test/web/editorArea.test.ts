@@ -200,6 +200,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const tabs = createTabs({
     documents,
     loadFile,
+    loadSkillFile: vi.fn(async () => undefined),
     layout: { groups: [], focusedGroup: 0, recent: [] },
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => undefined),
