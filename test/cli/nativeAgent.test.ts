@@ -209,6 +209,7 @@ describe("native agent launch", () => {
             ? {
                 CLAUDE_CODE_EXECUTABLE: cli,
                 PRAGMA_CLAUDE_SDK: "file:///sdk.mjs",
+                CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
                 ENABLE_CLAUDEAI_MCP_SERVERS: "false",
               }
             : { CODEX_PATH: cli, INITIAL_AGENT_MODE: "read-only" },

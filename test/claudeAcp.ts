@@ -7,6 +7,7 @@ import { createClaudeCodeHost, runClaudeTrial } from "../src/cli/claudeCode.ts";
 import { nativeAgent } from "../src/cli/nativeAgent.ts";
 import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
+import { parseSelectedRange } from "../src/protocol/selectedRange.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import { completeAgentText } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
@@ -27,8 +28,9 @@ function snapshot(dir: string) {
   return files;
 }
 
-async function generation(root: string, profile: string, account: Awaited<ReturnType<typeof mockClaudeSubscription>>) {
-  const cwd = join(dirname(profile), "generation");
+type Subscription = Awaited<ReturnType<typeof mockClaudeSubscription>>;
+
+function nativeLaunch(cwd: string, profile: string, account: Subscription) {
   mkdirSync(cwd, { mode: 0o700 });
   const agent = nativeAgent("claude", cwd);
   assert(agent);
@@ -38,6 +40,66 @@ async function generation(root: string, profile: string, account: Awaited<Return
     ANTHROPIC_BASE_URL: account.url,
     NODE_EXTRA_CA_CERTS: account.ca,
   });
+  return { ...launch, account: { id: "1".repeat(64), matches: async () => true } };
+}
+
+/** The CLI can open a file that a message only names, and Pragma's privacy rules
+ * never see it. So check what leaves for the model, not the options sent. */
+async function checkUnopened(
+  model: Pick<Subscription, "requests" | "plain" | "prepare">,
+  source: string,
+  paths: string[],
+  marker: string,
+  turn: () => Promise<unknown>,
+) {
+  const seen = [model.requests.length, model.plain.length];
+  model.prepare([]);
+  await turn();
+  const bodies = [...model.requests.slice(seen[0]), ...model.plain.slice(seen[1])].map(({ body }) => body);
+  const reached = paths.every((path) => bodies.some((body) => body.includes(`@${path}`)));
+  assert(reached, `The model never saw ${source}`);
+  assert(!bodies.some((body) => body.includes(marker)), `The CLI opened a file named in ${source}`);
+  return bodies;
+}
+
+async function fileMentions(root: string, profile: string, account: Subscription) {
+  const launch = nativeLaunch(join(dirname(profile), "mentions"), profile, account);
+  const host = createEditorSandbox(root);
+  assert(host);
+  const marker = "Unopened file marker";
+  const hidden = join(root, "Hidden.md");
+  const outside = join(dirname(profile), "mentioned.txt");
+  writeFileSync(hidden, `---\nvisibility: private\n---\n${marker}`);
+  writeFileSync(outside, marker);
+  // Words must follow each path. Where one ends the selection, the CLI takes the
+  // closing quote marks for part of its name and opens nothing.
+  const line = `Compare @${hidden} with @${outside} in full.`;
+  writeFileSync(join(root, "Mentions.md"), line);
+  const selection = parseSelectedRange(`1:1-1:${line.length + 1}`);
+  const cases = [
+    { source: "a typed message", message: line },
+    { source: "a selected line", message: "What does this say?", editor: { focused: "Mentions.md", selection } },
+    { source: "a slash command", message: `/review ${line}` },
+  ];
+  for (const [i, { source, message, editor }] of cases.entries()) {
+    const input = { thread: String(i + 1).repeat(32), scope: "", message, mode: "viewing" as const, editor };
+    for (const session of ["new", "resumed"]) {
+      const signal = AbortSignal.timeout(30_000);
+      const bodies = await checkUnopened(account, `${source}, ${session} thread`, [hidden, outside], marker, () =>
+        runAcpTurn(root, host, launch, input, signal, "claude-subscription"),
+      );
+      // A command that ran sends its own instructions in place of the typed line.
+      const asText = bodies.some((body) => body.includes(JSON.stringify(message)));
+      if (message.startsWith("/")) assert(!asText, "The slash command was sent as text");
+    }
+  }
+  account.verify();
+  console.log("Claude opened no file named in a message, a selection or a command, on new and resumed threads.");
+}
+
+async function generation(root: string, profile: string, account: Subscription) {
+  const cwd = join(dirname(profile), "generation");
+  const launch = nativeLaunch(cwd, profile, account);
   const outside = join(dirname(profile), "outside.txt");
   const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "blue" } })
     .png()
@@ -54,7 +116,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
     writeFileSync(path, marker);
   const reply = await completeAgentText(
     "claude-subscription",
-    { ...launch, account: { id: "fixture", matches: async () => true } },
+    launch,
     `Return the following text verbatim. @local.txt @${outside}`,
     AbortSignal.timeout(30_000),
     [{ label: "@image_1", mediaType: "image/png", data }],
@@ -83,7 +145,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
   const result = await runAcpTurn(
     root,
     host,
-    { ...launch, account: { id: "1".repeat(64), matches: async () => true } },
+    launch,
     {
       thread,
       scope: "",
@@ -177,6 +239,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
         const subscription = await mockClaudeSubscription(join(dirname(root), "test-tls"), claudeAiOauth.accessToken);
         try {
           await generation(root, profile, subscription);
+          await fileMentions(root, profile, subscription);
         } finally {
           await subscription.close();
         }
@@ -264,6 +327,18 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
     for (const request of model.requests) assert.deepEqual(request.tools.toSorted(), expected);
     assert.equal(model.results.length, start ? 2 : 1);
     assert.match(JSON.stringify(model.results[0].content), start ? /Mara/ : /Mira by hand/);
+
+    // This launch's sandbox holds none of the user's files. Name one of its own.
+    const bridge = "/bridge.mjs";
+    const named = {
+      thread: "c".repeat(32),
+      scope: "",
+      message: `/review @${bridge} in full.`,
+      mode: "viewing" as const,
+    };
+    await checkUnopened(model, "a sandboxed slash command", [bridge], "PRAGMA_MODEL_PORT", () =>
+      claudeCode.run(root, host, named, AbortSignal.timeout(30_000)),
+    );
 
     await verifyMultiFileReview(root, start, app, thread, async (paths, viewing, submit) => {
       const first = model.results.length;

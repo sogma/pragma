@@ -203,6 +203,7 @@ export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAd
       ? {
           CLAUDE_CODE_EXECUTABLE: cli,
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
           DISABLE_AUTOUPDATER: "1",
           ENABLE_CLAUDEAI_MCP_SERVERS: "false",
           ENABLE_TOOL_SEARCH: "false",

@@ -693,6 +693,13 @@ describe("Claude ACP over stdio", () => {
     expect(backend.kept().stat("First.md")).toBeUndefined();
   });
 
+  it("sends every message verbatim but a slash command, on a new session and on reload", async () => {
+    const { send, events } = subscription("readonly");
+    for (const prompt of ["Read @Notes.md for me", "Read @Notes.md again", "/usage", "Then @Notes.md"])
+      expect(await send(prompt)).toEqual(completed);
+    expect(events().filter((event) => event === "session/prompt")).toHaveLength(4);
+  });
+
   it.each([1, 2])("withholds the prompt if the Claude account changes during session %i", async (change) => {
     let checks = 0;
     const { send, events, chunks, sessions } = accountFixture(

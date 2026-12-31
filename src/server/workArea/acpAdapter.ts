@@ -109,7 +109,7 @@ function antigravityDefaultMode({ modes, configOptions }: Pick<NewSessionRespons
   return mode?.currentValue === "default" && (!modes || modes.currentModeId === "default");
 }
 
-function claudeOptions(names: string[], completion = false, withImages = false) {
+function claudeOptions(names: string[], completion = false, withImages = false, verbatim = false) {
   return {
     claudeCode: {
       options: {
@@ -118,10 +118,13 @@ function claudeOptions(names: string[], completion = false, withImages = false) 
         settingSources: [],
         strictMcpConfig: true,
         promptSuggestions: false,
-        // Claude can expand @paths even with no tools. Deliver settings at
-        // initialization so older CLIs that ignore verbatim prompts fail startup.
+        // Claude can expand @paths even with no tools. A verbatim prompt stops
+        // that but runs no slash command, so a command is sent without it and
+        // relies on CLAUDE_CODE_DISABLE_FILE_MENTIONS in the launch environment.
+        ...(verbatim && { verbatimPrompts: true }),
+        // Deliver settings at initialization so older CLIs that ignore verbatim
+        // prompts fail startup.
         ...((completion || withImages) && {
-          verbatimPrompts: true,
           settings: { disableAllHooks: true, autoMemoryEnabled: false },
           settingsDelivery: "initialize",
         }),
@@ -376,7 +379,7 @@ async function run(
         cwd: launch.sessionCwd,
         mcpServers: tools ? [tools.server] : [],
         ...(isClaudeAgent(kind) && {
-          _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools, images.length > 0),
+          _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools, images.length > 0, !tools || !command),
         }),
         ...(kind === "antigravity" &&
           tools && {

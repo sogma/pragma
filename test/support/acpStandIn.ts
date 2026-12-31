@@ -13,6 +13,7 @@ let promptId: number | undefined;
 let loaded = false;
 let completion = false;
 let verbatim = false;
+let settingsFirst = false;
 let accountChecks = 0;
 let server: { url: string; headers: { name: string; value: string }[] };
 
@@ -228,7 +229,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     const options = params._meta.claudeCode.options;
-    verbatim = options.verbatimPrompts === true && options.settingsDelivery === "initialize";
+    verbatim = options.verbatimPrompts === true;
+    settingsFirst = options.settingsDelivery === "initialize";
     assert.deepEqual(options.tools, []);
     assert.deepEqual(options.settingSources, []);
     assert.equal(options.strictMcpConfig, true);
@@ -310,7 +312,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     const count = params.prompt.filter((block: { type: string }) => block.type === "image").length;
     const { text } = params.prompt[count * 2];
-    if (count && !codex && !antigravity && !completion) assert(verbatim);
+    if (!codex && !antigravity && !completion) {
+      // A verbatim prompt opens no file it names, but it runs no command either.
+      assert.equal(verbatim, !/^\s*\/\w/.test(text));
+      if (count) assert(settingsFirst);
+    }
     if (count && mode === "codexTextModel") {
       send({
         id,

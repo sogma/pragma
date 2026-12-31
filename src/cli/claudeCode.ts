@@ -34,6 +34,7 @@ function runtime(prefix: string, subscription: boolean, testCa?: string) {
       CLAUDE_CODE_EXECUTABLE: "/bin/claude",
       ...auth,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
       DISABLE_AUTOUPDATER: "1",
       ENABLE_TOOL_SEARCH: "false",
       CLAUDE_AGENT_ACP_PROTOCOL: "v1",
