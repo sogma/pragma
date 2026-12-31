@@ -76,7 +76,9 @@ interface RenderedSlider {
 
 function menuRows(list: HTMLElement): HTMLElement[] {
   return [
-    ...list.querySelectorAll<HTMLElement>(":scope > button:enabled, :scope > .context-menu-pair > button:enabled"),
+    ...list.querySelectorAll<HTMLElement>(
+      ":scope > button:enabled, :scope > .context-menu-pair > button:enabled, :scope > .has-submenu[aria-haspopup]",
+    ),
   ];
 }
 
@@ -96,6 +98,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   // Names the highlighted row of a focused list to a screen reader.
   let rowIds = 0;
   const rowItems = new WeakMap<HTMLElement, ResolvedMenuItem>();
+  const pickerGroups = new WeakMap<HTMLElement, HTMLElement>();
   // What a row shows while it is pointed at or reached by the keys, and the
   // one showing now, ended before the next starts.
   const previews = new WeakMap<HTMLElement, MenuPreview>();
@@ -232,7 +235,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
 
   // A list with any checkable row keeps the check's place at the end of
   // every row, after any trailing value, so those values line up whether a
-  // row can be checked or not. A flyout's row has its arrow there instead.
+  // row can be checked or not. A picker group also marks the selection.
   //
   // A picker's rows are choices of its one value, so a checkable row there
   // is a radio item to a screen reader, not a checkbox, unless it toggles.
@@ -252,9 +255,18 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         const flyout = el("div", "context-submenu");
         renderFlyout(item, flyout, context, picker);
         parent.append(flyout);
-        // The pointer reaching the row shows the flyout; this runs before it
-        // is drawn.
-        parent.addEventListener("mouseenter", () => placeFlyout(parent, flyout));
+        if (picker && item.checked !== undefined && item.submenu) {
+          pickerGroups.set(parent, flyout);
+          parent.setAttribute("role", "menuitemradio");
+          parent.setAttribute("aria-label", item.label);
+          parent.setAttribute("aria-checked", String(item.checked));
+          parent.setAttribute("aria-haspopup", "menu");
+          parent.setAttribute("aria-expanded", "false");
+          parent.append(el("span", "menu-item-check"));
+          flyout.setAttribute("role", "menu");
+          flyout.setAttribute("aria-label", item.label);
+          rowItems.set(parent, item);
+        } else parent.addEventListener("mouseenter", () => placeFlyout(parent, flyout));
         row = parent;
       } else if (item.command === undefined && item.run === undefined) {
         row = el("div", "context-menu-item context-menu-label");
@@ -559,14 +571,11 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     }
   }
 
-  // The keys the focused `keys` element takes: the arrow keys move a
-  // highlight through `rows()`, the pickable top-level rows of whichever
-  // list is showing (a flyout parent is hovered, not picked), and Enter
-  // picks the highlighted row. Returns what restarts the highlight once the
-  // list is drawn anew.
+  // Keep focus in the search field even inside a picker group, so typing
+  // still finds choices in every group. Redrawing the list restarts the walk.
   function navigate(
     keys: HTMLElement,
-    rows: () => HTMLElement[],
+    topRows: () => HTMLElement[],
     highlightFirst: () => boolean,
     slider: RenderedSlider | undefined,
     onHighlight?: (row: HTMLElement | undefined) => void,
@@ -575,16 +584,46 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     // Tab go on past it, as a select does.
     const typing = keys instanceof HTMLInputElement;
     let highlighted = -1;
+    let group: { row: HTMLElement; list: HTMLElement; inside: boolean } | undefined;
+    const rows = () => (group?.inside ? menuRows(group.list) : topRows());
+    const leaveChoices = () => {
+      if (!group?.inside) return;
+      group.inside = false;
+      highlighted = topRows().indexOf(group.row);
+      group.list.querySelector(".highlighted")?.classList.remove("highlighted");
+      preview(undefined);
+    };
+    const collapse = () => {
+      if (!group) return;
+      leaveChoices();
+      group.row.setAttribute("aria-expanded", "false");
+      group = undefined;
+    };
     const highlight = () => {
-      rows().forEach((row, index) => {
+      const choices = rows();
+      const current = choices[highlighted];
+      choices.forEach((row, index) => {
         row.classList.toggle("highlighted", index === highlighted);
-        if (index !== highlighted) return;
-        row.scrollIntoView?.({ block: "nearest" });
-        if (typing) return;
-        row.id ||= `context-menu-row-${++rowIds}`;
-        keys.setAttribute("aria-activedescendant", row.id);
       });
-      onHighlight?.(rows()[highlighted]);
+      current?.scrollIntoView?.({ block: "nearest" });
+      if (current && (!typing || group || pickerGroups.has(current))) {
+        current.id ||= `context-menu-row-${++rowIds}`;
+        keys.setAttribute("aria-activedescendant", current.id);
+      } else keys.removeAttribute("aria-activedescendant");
+      if (group?.inside) preview(previews.get(current));
+      else onHighlight?.(current);
+    };
+    const expand = (row: HTMLElement, list: HTMLElement, enter: boolean) => {
+      row.setAttribute("aria-expanded", "true");
+      placeFlyout(row, list);
+      group = { row, list, inside: enter };
+      if (enter) {
+        highlighted = Math.max(
+          0,
+          menuRows(list).findIndex((choice) => choice.getAttribute("aria-checked") === "true"),
+        );
+        highlight();
+      }
     };
     // Typing jumps to the next row whose label starts with what was typed
     // within a second, as a select's list does; one key pressed again steps
@@ -620,6 +659,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       highlight();
     });
     keys.addEventListener("keydown", (event) => {
+      if (group && !event.isComposing && (event.key === "ArrowLeft" || event.key === "Escape")) {
+        event.preventDefault();
+        collapse();
+        highlight();
+        return;
+      }
+      if (group && !group.inside && event.key !== "Enter" && event.key !== "ArrowRight") collapse();
       // Taken here before the keybinding chain, where a dialog outranks a
       // menu: a menu opened inside a dialog would otherwise stay open over
       // it while the dialog closed.
@@ -635,7 +681,12 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const choices = rows();
       const count = choices.length;
       const down = event.key === "ArrowDown";
-      if (slider && (down || event.key === "ArrowUp") && (count === 0 || highlighted === (down ? count - 1 : 0))) {
+      if (
+        !group &&
+        slider &&
+        (down || event.key === "ArrowUp") &&
+        (count === 0 || highlighted === (down ? count - 1 : 0))
+      ) {
         event.preventDefault();
         highlighted = -1;
         highlight();
@@ -646,6 +697,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       if (count === 0) return;
       // A search box keeps Home, End and typed keys for its own text.
       const onList = !typing && event.target === keys && !event.isComposing;
+      const current = choices[highlighted];
+      const list = pickerGroups.get(current);
+      if (list && (event.key === "ArrowRight" || event.key === "Enter") && !event.isComposing) {
+        event.preventDefault();
+        expand(current, list, true);
+        return;
+      }
       if (
         (event.key === "ArrowRight" || event.key === "ArrowLeft") &&
         (onList || (typing && !keys.value && !event.isComposing))
@@ -680,12 +738,42 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       }
     });
     return (previous) => {
+      collapse();
       const choices = rows();
       choices.forEach((row, index) => {
+        if (row.classList.contains("menu-tracked")) return;
         row.classList.add("menu-tracked");
+        const list = pickerGroups.get(row);
         row.addEventListener("mouseenter", () => {
+          collapse();
           highlighted = index;
           highlight();
+          if (list) expand(row, list, false);
+        });
+        if (!list) return;
+        list.addEventListener("mouseleave", () => {
+          if (group?.row !== row || !group.inside) return;
+          leaveChoices();
+          highlight();
+        });
+        row.addEventListener("mouseleave", () => {
+          if (group?.row !== row) return;
+          collapse();
+          highlight();
+        });
+        row.addEventListener("click", (event) => {
+          if (list.contains(event.target as Node)) return;
+          keys.focus({ preventScroll: true });
+          expand(row, list, true);
+        });
+        menuRows(list).forEach((choice, child) => {
+          choice.classList.add("menu-tracked");
+          choice.addEventListener("mouseenter", () => {
+            if (!group) return;
+            group.inside = true;
+            highlighted = child;
+            highlight();
+          });
         });
       });
       // Late choices can arrive above the highlighted action. Enter must
@@ -807,6 +895,15 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     top = Math.max(VIEWPORT_MARGIN, Math.min(top, window.innerHeight - element.offsetHeight - VIEWPORT_MARGIN));
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
+    // A group's flat matches can be both wider and taller than its parent
+    // list. Hold the aligned width and let results grow only into free space.
+    if (options.picker && options.search && element.querySelector(".has-submenu[aria-checked]")) {
+      element.style.width = `${element.offsetWidth}px`;
+      element.style.setProperty(
+        "--picker-room",
+        element.style.minHeight || `${window.innerHeight - top - VIEWPORT_MARGIN}px`,
+      );
+    }
     if (element.classList.contains("has-search")) {
       keepSearchWidth(element, element.offsetWidth, edge - left);
     }

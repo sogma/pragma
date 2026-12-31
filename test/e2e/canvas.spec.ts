@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import sharp from "sharp";
+import type { CurvePresetsResponse } from "../../src/protocol/api.ts";
 import {
   type AdjustmentFilter,
   BLEND_MODES,
@@ -5849,13 +5850,16 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   const picker = page.locator(".canvas-layer-settings-head").getByRole("button", { name: /^Curves presets/ });
   await expect(picker).toHaveAccessibleName("Curves presets: Custom");
   await picker.press("ArrowDown");
-  const menu = await page.getByRole("menu", { name: "Curves presets", exact: true }).boundingBox();
+  const presets = page.getByRole("menu", { name: "Curves presets", exact: true });
+  const menu = await presets.boundingBox();
   const anchor = await picker.boundingBox();
   if (!menu || !anchor) throw new Error("Missing Curves preset menu or picker");
   const gap = menu.y - (anchor.y + anchor.height);
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThan(8);
   expect(Math.abs(menu.x + menu.width - (anchor.x + anchor.width))).toBeLessThanOrEqual(1);
+  const overflow = (list: Locator) => list.evaluate((element) => element.scrollWidth - element.clientWidth);
+  expect(await overflow(presets.locator(".context-menu-items"))).toBeLessThanOrEqual(0);
   const faded = page.getByRole("menuitemradio", { name: "Faded blacks" });
   await faded.hover();
   await expect.poll(blueInRed).toBeGreaterThan(15);
@@ -5931,6 +5935,9 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
   const attached = page.locator(".canvas-part-head").getByRole("button", { name: /^Curves presets/ });
   await attached.click();
+  await presets.getByPlaceholder("Search presets").fill("a");
+  await expect(faded).toBeVisible();
+  expect(await overflow(presets.locator(".context-menu-results"))).toBeLessThanOrEqual(0);
   await page.getByRole("menuitemradio", { name: folder }).click();
   await expect.poll(text).toContain(`data-adjust="curves(${personal})"`);
   await expect(attached).toHaveAccessibleName(`Curves presets: ${folder}`);
@@ -5941,6 +5948,76 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   await expect.poll(text).not.toContain(`data-adjust="curves(${personal})"`);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toContain(`data-adjust="curves(${personal})"`);
+});
+
+test("groups Curves presets, previews a submenu choice and searches across groups", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  const { pragma } = (await (await request.get("/api/presets/curves")).json()) as CurvePresetsResponse;
+  const personal = [
+    { name: "Faded shadows", settings: "rgb(0 40, 255 255)" },
+    { name: "Lift", settings: "rgb(0 10, 255 255)" },
+    { name: "Dim highlights and soften shadows in winter portraits", settings: "rgb(0 0, 255 220)" },
+  ];
+  await page.route("**/api/presets/curves", (route) => route.fulfill({ json: { personal, pragma } }));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await canvasPanels(page);
+  await page.locator(".canvas-view .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
+  const text = fileText(root, canvasPath);
+  const identity = 'data-settings="rgb(0 0, 255 255)"';
+  await expect.poll(text).toContain(identity);
+  const picker = page.getByRole("button", { name: /^Curves presets/ });
+  await picker.click();
+  const presets = page.getByRole("menu", { name: "Curves presets", exact: true });
+  const custom = presets.getByRole("menuitemradio", { name: "Custom", exact: true });
+  const group = presets.getByRole("menuitemradio", { name: /^Personal/ });
+  const shadows = presets.getByRole("menuitemradio", { name: "Faded shadows", exact: true });
+  await expect(custom).toBeChecked();
+  await expect(presets.getByRole("menuitem", { name: "Save preset…" })).toBeVisible();
+  await expect(group.locator(".context-menu-detail")).toHaveText("3");
+  await expect(presets.getByRole("menuitemradio", { name: /^Pragma/ }).locator(".context-menu-detail")).toHaveText(
+    String(pragma.length),
+  );
+  await expect(shadows).toBeHidden();
+  await group.hover();
+  await shadows.hover();
+  const box = page.locator(".editor-canvas .canvas-box");
+  const blueInRed = async () => (await sample(await box.screenshot()))[0][2];
+  await expect.poll(blueInRed).toBeGreaterThan(30);
+  expect(await text()).toContain(identity);
+  await group.hover();
+  await expect.poll(blueInRed).toBeLessThan(5);
+  await page.keyboard.press("Enter");
+  await expect(shadows).toBeVisible();
+  await expect(custom).toBeChecked();
+  await custom.hover();
+  await expect(shadows).toBeHidden();
+
+  await group.hover();
+  await shadows.click();
+  await expect.poll(text).toContain(`data-settings="${personal[0].settings}"`);
+  await expect(picker).toHaveAccessibleName("Curves presets: Faded shadows");
+  await picker.click();
+  await expect(group).toBeChecked();
+  const search = presets.getByPlaceholder("Search presets");
+  await search.press("ArrowRight");
+  await expect(shadows).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await expect(search).toBeFocused();
+  await expect(shadows).toBeHidden();
+  const width = await presets.evaluate((menu) => menu.clientWidth);
+  await search.press("ArrowRight");
+  await page.keyboard.type("winter");
+  await expect(presets.getByRole("menuitemradio", { name: personal[2].name })).toBeVisible();
+  expect(await presets.evaluate((menu) => menu.clientWidth)).toBe(width);
+  await search.fill("faded");
+  await expect(group).toBeHidden();
+  await expect(shadows).toBeVisible();
+  await presets.getByRole("menuitemradio", { name: "Faded blacks", exact: true }).click();
+  await expect(picker).toHaveAccessibleName("Curves presets: Faded blacks");
 });
 
 test("edits a Curves point live, drags it off the grid, undoes and resets a point or all channels", async ({

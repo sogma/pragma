@@ -49,6 +49,29 @@ describe("Curves preset picker", () => {
     expect(target.pick).toHaveBeenCalledWith(undefined);
   });
 
+  it.each([
+    { personalCount: 2, pragmaCount: 8, grouped: false },
+    { personalCount: 3, pragmaCount: 8, grouped: true },
+    { personalCount: 0, pragmaCount: 11, grouped: false },
+  ])(
+    "counts only presets with $personalCount personal and $pragmaCount built-in",
+    async ({ personalCount, pragmaCount, grouped }) => {
+      const { button, menus } = picker({
+        personal: Array.from({ length: personalCount }, (_, i) => ({ ...personal, name: `Warm ${i}` })),
+        pragma: Array.from({ length: pragmaCount }, (_, i) => ({ ...pragma, name: `Cool ${i}` })),
+      });
+      button.click();
+      await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
+      expect(menus.rows()[0]).toMatchObject({ label: "Custom", trailingAction: { label: "Save preset…" } });
+      expect(menus.rows().some((row) => row.submenu)).toBe(grouped);
+      if (grouped) expect(menus.labels()).toEqual(["Custom", "Personal", "Pragma"]);
+      else expect(menus.labels()).toContain("Cool 0");
+      expect(menus.labels("0")).toEqual(
+        personalCount ? ["Personal", "Warm 0", "Pragma", "Cool 0"] : ["Pragma", "Cool 0", "Cool 10"],
+      );
+    },
+  );
+
   it("keeps Pragma available and blocks a save over a damaged collection", async () => {
     const { button, menus } = picker({ personal: [], pragma: [pragma], personalError: "Unreadable collection" });
     button.click();

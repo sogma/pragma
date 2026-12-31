@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPickerButton, setPickerName, wireChoicePicker } from "../../../web/lib/picker.ts";
+import { createPickerButton, groupedPickerItems, setPickerName, wireChoicePicker } from "../../../web/lib/picker.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
@@ -37,6 +37,27 @@ function setup() {
     [...(menu()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((item) => item.textContent === label);
   return { button, picker, pick, contextMenu, menu, row };
 }
+
+describe("groupedPickerItems", () => {
+  it("uses a configurable limit, marks the selected group and always flattens search results", () => {
+    const choice = (label: string) => ({ label, checked: () => label === "Peach", run() {} });
+    const groups = [
+      { label: "Cool", choices: [choice("Pine")] },
+      { label: "Empty", choices: [] },
+      { label: "Warm", choices: [choice("Peach"), choice("Pink")] },
+    ];
+    const rows = groupedPickerItems(groups, "", 2);
+    expect(rows.map((row) => [row.label, row.detail, row.checked?.(context, undefined)])).toEqual([
+      ["Cool", "1", false],
+      ["Warm", "2", true],
+    ]);
+    expect(rows[1].submenu).toEqual(groups[2].choices);
+    const flat = groupedPickerItems(groups, "p", 2);
+    expect(flat.map((row) => row.label)).toEqual(["Cool", "Pine", "Warm", "Peach", "Pink"]);
+    expect(flat.some((row) => row.submenu)).toBe(false);
+    expect(groupedPickerItems(groups, "", 3)).toEqual(flat);
+  });
+});
 
 describe("createPickerButton", () => {
   it("builds a button with a name slot and a chevron, and names a value in it", () => {

@@ -10,6 +10,31 @@ export type PickerMenus = Pick<ContextMenuService, "open" | "isOpen" | "close">;
 
 import { el, labelPill, must } from "./dom.ts";
 
+export interface PickerGroup {
+  label: string;
+  choices: MenuItem[];
+}
+
+/** Keep actions outside the groups so they don't count toward the limit.
+ * Search always puts matching choices within direct reach. */
+export function groupedPickerItems(groups: PickerGroup[], query: string, threshold = 10): MenuItem[] {
+  const populated = groups.filter(({ choices }) => choices.length);
+  const count = populated.reduce((total, group) => total + group.choices.length, 0);
+  if (!query.trim() && populated.length > 1 && count > threshold) {
+    return populated.map(({ label, choices }) => ({
+      label,
+      group: "groups",
+      detail: String(choices.length),
+      checked: (context, arg) => choices.some((choice) => choice.checked?.(context, choice.arg ?? arg)),
+      submenu: choices,
+    }));
+  }
+  return populated.flatMap(({ label, choices }) => [
+    { label, group: label },
+    ...choices.map((choice) => ({ ...choice, group: label })),
+  ]);
+}
+
 /** What a picker's menu holds, and what it says about itself. */
 export interface PickerMenu {
   // The rows, or under a typed query the rows it matches.

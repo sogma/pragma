@@ -80,7 +80,7 @@
    or hundreds of fonts never runs it off the window. The search box stays
    above the scroll. */
 .context-menu.picker-menu {
-  max-height: min(480px, 60vh);
+  max-height: min(480px, 60vh, var(--picker-room, 100vh));
 }
 
 /* Under a menu's usual floor, a list of numbers would still be mostly empty. */
@@ -90,6 +90,18 @@
 
 .picker-menu .context-menu-search {
   font-size: var(--control-font-size);
+}
+
+.picker-menu .has-submenu[aria-checked]::after {
+  margin-inline-start: 0;
+}
+
+.picker-menu .has-submenu > .menu-item-check {
+  margin-inline-start: 8px;
+}
+
+.picker-menu .has-submenu[aria-checked] > .context-submenu {
+  max-width: min(360px, 100vw - 8px);
 }
 
 .context-menu.hugs-rows,

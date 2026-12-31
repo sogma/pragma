@@ -3,7 +3,14 @@ import { curvePresetName } from "../../src/protocol/curvePresets.ts";
 import { type Curves, formatCurves, parseCurves } from "../../src/protocol/curves.ts";
 import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { fetchCurvePresets, saveCurvePreset } from "../core/apiClient.ts";
-import { createPickerButton, openPickerMenu, type PickerMenus, setPickerName } from "../lib/picker.ts";
+import {
+  createPickerButton,
+  groupedPickerItems,
+  openPickerMenu,
+  type PickerGroup,
+  type PickerMenus,
+  setPickerName,
+} from "../lib/picker.ts";
 import type { DialogService } from "./dialog.ts";
 import type { MenuItem } from "./menus.ts";
 
@@ -82,16 +89,16 @@ export function createCurvePresetPicker(options: {
           if (current(asked)) asked.pick(undefined);
         },
       });
+    const groups: PickerGroup[] = [];
     for (const source of ["personal", "pragma"] as const) {
       const label = source === "personal" ? "Personal" : "Pragma";
-      const entries = presets[source].filter((preset) => entryNameKey(preset.name).includes(filter));
-      if (entries.length) rows.push({ label, group: source });
-      for (const preset of entries) {
+      const choices: MenuItem[] = [];
+      for (const preset of presets[source]) {
+        if (!entryNameKey(preset.name).includes(filter)) continue;
         const curves = parseCurves(preset.settings);
         if (!curves) continue;
-        rows.push({
+        choices.push({
           label: preset.name,
-          group: source,
           checked: () =>
             asked.selected?.source === source &&
             asked.selected.name === preset.name &&
@@ -107,7 +114,9 @@ export function createCurvePresetPicker(options: {
           },
         });
       }
+      groups.push({ label, choices });
     }
+    rows.push(...groupedPickerItems(groups, filter));
     if (!filter && presets.personalError) rows.push({ label: presets.personalError, group: "save" });
     return rows;
   }

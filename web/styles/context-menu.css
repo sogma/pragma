@@ -52,7 +52,8 @@
    would replace the checked row's accent. */
 .context-menu button:not(:disabled, .danger, .context-menu-tile):is(.highlighted, :hover:not(.menu-tracked)),
 .context-menu-item.has-submenu:is(
-  :hover,
+  :hover:not(.menu-tracked),
+  .highlighted,
   :has(> .context-submenu > .context-menu-search:focus),
   :has(> .context-submenu .context-menu-tiles-range-input:focus)
 ) {
@@ -78,8 +79,7 @@
   color: var(--text-on-danger);
 }
 
-/* A hover flyout: a <div>, not a <button>, since it isn't itself an action
-   and a <button> can't validly contain the nested button leaves. */
+/* A flyout's parent must allow nested buttons. */
 .context-menu-item.has-submenu {
   position: relative;
   display: flex;
@@ -128,7 +128,7 @@
    selecting the value gives (view/contextMenu.ts): hidden, a selection
    copies nothing, so a pointer drifting off before Ctrl+C would lose it.
    A slider held there keeps it the same way, through a drag that drifts. */
-.context-menu-item.has-submenu:hover > .context-submenu,
+.context-menu-item.has-submenu:is(:hover:not(.menu-tracked), [aria-expanded="true"]) > .context-submenu,
 .context-menu-item.has-submenu:has(> .context-submenu .context-menu-detail:focus) > .context-submenu,
 .context-menu-item.has-submenu:has(> .context-submenu > .context-menu-search:focus) > .context-submenu,
 .context-menu-item.has-submenu:has(> .context-submenu .context-menu-tiles-range-input:focus) > .context-submenu {
@@ -185,14 +185,14 @@
   visibility: hidden;
 }
 
-.context-menu button[aria-checked="true"] .menu-item-check {
+.context-menu [aria-checked="true"] > .menu-item-check {
   visibility: visible;
 }
 
 /* A checked row wears the accent, the colour of selection: its label, icon
    and check, over a tint of it. Not --color-primary: an action's fill, it
    falls short of 4.5:1 as text on the menu in both themes. */
-.context-menu button[aria-checked="true"]:not(:disabled, .context-menu-tile) {
+.context-menu :is(button, .has-submenu)[aria-checked="true"]:not(:disabled, .context-menu-tile) {
   background: var(--bg-menu-checked);
   color: var(--row-ink, var(--color-accent));
 }
@@ -228,10 +228,8 @@
   white-space: nowrap;
 }
 
-/* A row that starts a new group: a line across the whole menu, 5px either
-   side of it. Drawn in the gap above the row, so the row's hover fill keeps
-   its size; inset-inline is minus the menu's 3px padding, so the line meets
-   the border. */
+/* Only direct rows extend the divider across the menu's padding.
+   Inside a scrolling list that extra width creates a horizontal scrollbar. */
 .context-menu .menu-item-separated {
   position: relative;
   margin-top: 11px;
@@ -240,9 +238,13 @@
 .context-menu .menu-item-separated::before {
   content: "";
   position: absolute;
-  inset-inline: -3px;
+  inset-inline: 0;
   top: -6px;
   border-top: 1px solid var(--border-color);
+}
+
+:is(.context-menu, .context-submenu) > .menu-item-separated::before {
+  inset-inline: -3px;
 }
 
 /* The search box atop a searchable menu (the add-node palette, Quick Open). */

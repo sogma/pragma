@@ -387,6 +387,53 @@ describe("contextMenu", () => {
     expect(menu()?.querySelector(".context-menu-results button")?.textContent).toBe("match >");
   });
 
+  it("enters a picker group at its checked choice and leaves it for the parent or a search", () => {
+    const { contextMenu } = setup();
+    const picked = vi.fn();
+    const preview = vi.fn();
+    const choice = (label: string) => ({
+      label,
+      checked: () => label === "Peach",
+      preview: { show: () => preview(label), end: () => preview(undefined) },
+      run: () => picked(label),
+    });
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    contextMenu.open({
+      anchor,
+      picker: true,
+      items: [choice("Custom"), { label: "Warm", checked: () => true, submenu: [choice("Pink"), choice("Peach")] }],
+      search: { placeholder: "Search", filter: () => [choice("Pine")] },
+    });
+    const search = menu()?.querySelector("input");
+    const group = menu()?.querySelector(".has-submenu");
+    expect.assert(search && group);
+    const key = (key: string) =>
+      search.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(group.classList.contains("highlighted")).toBe(true);
+    expect(preview).not.toHaveBeenCalled();
+    key("ArrowRight");
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    expect(preview).toHaveBeenLastCalledWith("Peach");
+    key("ArrowDown");
+    expect(preview).toHaveBeenLastCalledWith("Pink");
+    key("Escape");
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(preview).toHaveBeenLastCalledWith(undefined);
+    expect(document.activeElement).toBe(search);
+    key("Enter");
+    expect(preview).toHaveBeenLastCalledWith("Peach");
+    search.value = "pine";
+    search.dispatchEvent(new Event("input"));
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(preview).toHaveBeenLastCalledWith(undefined);
+    expect(picked).not.toHaveBeenCalled();
+    key("Enter");
+    expect(picked).toHaveBeenCalledExactlyOnceWith("Pine");
+    expect(document.activeElement).toBe(anchor);
+  });
+
   it("keeps an action beside a choice separate from choosing it, by pointer or keyboard", () => {
     const { contextMenu } = setup();
     const anchor = document.createElement("button");
