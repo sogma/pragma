@@ -207,6 +207,24 @@ describe("checkProposal", () => {
     ]);
   });
 
+  // The Flow's own stay in it, used or not. One a model makes up would stay
+  // too, so it hears of it while it can still write what it meant.
+  it("keeps the fields Pragma doesn't read that the Flow had, and names one an edit adds", async () => {
+    const [onNode, onGraph] = [{ later: "Ours" }, { groups: ["a"] }];
+    const graph = (text: string, extra: object = {}) =>
+      flow({ nodes: [{ ...node("p", "prompt", { text }), ...onNode, ...extra }], edges: [], ...onGraph });
+    const [before, after] = [graph("x"), graph("y")];
+    expect(after).toContain('"later": "Ours"');
+    expect(await checkProposal(space, "story.flow.html", after, before)).toEqual({
+      content: after,
+      problems: [],
+      needs: [],
+    });
+    expect((await checkProposal(space, "story.flow.html", graph("y", { note: "Mine" }), before)).problems).toEqual([
+      'Prompt "p": it has "note", a field this version of Pragma doesn\'t read.',
+    ]);
+  });
+
   // A problem is what it is, not how it reads: a rename changes the words,
   // and a second bad wire is a new problem worded like the first.
   it("knows a problem the file had by what it is, whatever an edit renamed", async () => {

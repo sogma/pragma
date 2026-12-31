@@ -362,6 +362,35 @@ describe("flowPane", () => {
     pane.element.remove();
   });
 
+  it("lists what Pragma doesn't use of the selected node under its facts, following each change", async () => {
+    const pane = setup();
+    await pane.setInput(tab, current, file());
+    const shown = (node: object) => {
+      canvas.selected = { id: "text-1", type: "text", position: { x: 0, y: 0 }, config: {}, ...node };
+      canvas.deps?.onSelectedNodeChange();
+      const group = pane.inspector?.querySelector(".meta-rows > .meta-row ~ .meta-unused:last-child");
+      return group && [...group.querySelectorAll(".caption, .meta-key, .meta-value")].map((each) => each.textContent);
+    };
+
+    expect(shown({ config: { text: "Hi" } })).toBeNull();
+    const held = { later: "For the intro.", pins: [{ a: 1 }], config: { text: "Hi", take: "4", reuse: "" } };
+    expect(shown(held)).toEqual([
+      "Not used by Pragma",
+      ...["later", "For the intro."],
+      ...["pins", '[{"a":1}]'],
+      ...["take", "4"],
+      ...["reuse", "blank"],
+    ]);
+    expect(shown({ ...held, later: "For the outro." })?.slice(1, 3)).toEqual(["later", "For the outro."]);
+    expect(shown({})).toBeNull();
+
+    // No type to say what its settings are for: each is one nothing uses.
+    expect(shown({ type: "laterType", config: { scale: 2 } })?.slice(1)).toEqual(["scale", "2"]);
+    const [, long] = shown({ later: "x".repeat(5000) })?.slice(1) ?? [];
+    expect([long?.length, long?.at(-1)]).toEqual([1000, "…"]);
+    canvas.selected = undefined;
+  });
+
   it("shows the Info tab on the node menu's Show info, marking the node's section there", async () => {
     const showInfo = vi.fn();
     const pane = setup(vi.fn(), { showInfo });

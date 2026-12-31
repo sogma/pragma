@@ -1,4 +1,4 @@
-import { NODE_FIELDS } from "./flowGraph.ts";
+import { GRAPH_FIELDS, NODE_FIELDS, unknownFields } from "./flowGraph.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "./types.ts";
 
@@ -58,12 +58,8 @@ function fields(entries: Entry[], indent: string, write: (key: string, value: un
 }
 
 // Known fields in the reader's order, then any other in its own.
-function nodeEntries(node: FlowNodeInstance): Entry[] {
-  const known = new Set<string>(NODE_FIELDS);
-  return [
-    ...NODE_FIELDS.map((key): Entry => [key, node[key]]),
-    ...Object.entries(node).filter(([key]) => !known.has(key)),
-  ];
+function entriesOf<T extends object>(record: T, known: readonly (keyof T & string)[]): Entry[] {
+  return [...known.map((key): Entry => [key, record[key]]), ...Object.entries(unknownFields(record, known))];
 }
 
 function nodeText(node: FlowNodeInstance): string {
@@ -71,7 +67,7 @@ function nodeText(node: FlowNodeInstance): string {
     const body = fields(Object.entries(value), "      ", (_key, setting) => json(setting));
     return body ? `{\n${body}\n    }` : "{}";
   };
-  const body = fields(nodeEntries(node), "    ", (key, value) =>
+  const body = fields(entriesOf(node, NODE_FIELDS), "    ", (key, value) =>
     key === "config" && isRecord(value) ? config(value) : json(value),
   );
   return `{\n${body}\n  }`;
@@ -82,7 +78,7 @@ function nodeText(node: FlowNodeInstance): string {
 // shows and merges it line by line.
 function graphText(graph: FlowGraph): string {
   const list = (items: string[]) => (items.length === 0 ? "[]" : `[\n  ${items.join(",\n  ")}\n]`);
-  const body = fields(Object.entries(graph), "", (key, value) => {
+  const body = fields(entriesOf(graph, GRAPH_FIELDS), "", (key, value) => {
     if (key === "nodes" && Array.isArray(value)) return list(value.map(nodeText));
     if (key === "edges" && Array.isArray(value)) return list(value.map(json));
     return json(value);

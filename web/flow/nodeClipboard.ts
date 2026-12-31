@@ -118,8 +118,8 @@ export function placeCopy(
   const edges = copy.edges.flatMap((edge): FlowEdgeInstance[] => {
     const [source, target] = [renamed.get(edge.source), renamed.get(edge.target)];
     if (!source || !target) return [];
-    const ends = { source, sourcePort: edge.sourcePort, target, targetPort: edge.targetPort };
-    return [{ id: wireId(ends), ...ends }];
+    const wire = { ...edge, source, target };
+    return [{ ...wire, id: wireId(wire) }];
   });
   return { nodes, edges };
 }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { capabilityDigest, parseFlowFile } from "../../src/protocol/flowFile.ts";
-import { NODE_FIELDS } from "../../src/protocol/flowGraph.ts";
+import { EDGE_FIELDS, GRAPH_FIELDS, NODE_FIELDS } from "../../src/protocol/flowGraph.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -184,8 +184,54 @@ describe(".flow.html round-tripping", () => {
     const keys = [...text.matchAll(/^ {4}"(\w+)":/gm)].map((match) => match[1]);
     expect(keys).toEqual(["id", "type", "position", "config", "label", "mode", "zeta"]);
     expect(text).toContain('"config": {\n      "b": 1,\n      "a": 2\n    }');
-    const read = parseFlowFile(text)?.graph.nodes[0];
-    expect(Object.keys(read ?? {})).toEqual(NODE_FIELDS);
+  });
+
+  // A field the reader checks but leaves off its list would come back a
+  // second time as one it doesn't know, unchecked, over the checked one.
+  it("lists every field the reader reads", () => {
+    const node = { id: "n1", type: "prompt", position: { x: 0, y: 0 }, config: {} };
+    const wire = { id: "e1", source: "n1", sourcePort: "text", target: "n1", targetPort: "text" };
+    const text = serializeFlowFile({ version: "1.0", graph: { nodes: [node], edges: [wire] } });
+    const graph = parseFlowFile(text)?.graph;
+    expect([graph, graph?.nodes[0], graph?.edges[0]].map((read) => Object.keys(read ?? {}))).toEqual([
+      GRAPH_FIELDS,
+      NODE_FIELDS,
+      EDGE_FIELDS,
+    ]);
+  });
+
+  // Another version's or another tool's: a save that left one out would
+  // delete it without a word.
+  it("keeps a field it doesn't know on the graph, a node or a wire, as it was found", () => {
+    const graph = {
+      groups: [{ name: "Intro", nodes: ["n1"] }],
+      nodes: [
+        {
+          later: "The </script> line.",
+          id: "n1",
+          type: "prompt",
+          position: { x: 0, y: 0 },
+          config: { scale: 0.5 },
+          pins: [{ a: null }, ""],
+        },
+      ],
+      edges: [
+        { id: "e1", source: "n1", sourcePort: "text", target: "n1", targetPort: "text", bend: { x: 0.25, y: -1.5 } },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const text = serializeFlowFile({ version: "1.0", graph });
+    const read = parseFlowFile(text);
+    expect(read?.graph).toEqual(graph);
+    expect(read && serializeFlowFile(read)).toBe(text);
+    // Each after the fields the reader knows.
+    expect([...text.matchAll(/^"(\w+)":/gm)].map((match) => match[1])).toEqual([
+      "nodes",
+      "edges",
+      "viewport",
+      "groups",
+    ]);
+    expect(text).toContain('"targetPort":"text","bend":{"x":0.25,"y":-1.5}}');
   });
 
   it("escapes a literal </script> in config text so it round-trips intact", async () => {
@@ -441,6 +487,14 @@ describe("readFlowFile per-field parse tolerance", () => {
     expect(graph.nodes.map((node) => node.description)).toEqual([undefined, undefined, undefined]);
   });
 
+  // A merge assigns fields by name, and this one would set the prototype.
+  it("leaves out a field named __proto__", async () => {
+    const graph = await readGraph(
+      '{"nodes":[{"id":"n1","type":"comment","config":{},"__proto__":{"mode":"disabled"}}],"edges":[]}',
+    );
+    expect(Object.keys(graph.nodes[0] ?? {})).toEqual(NODE_FIELDS);
+  });
+
   it("drops an edge missing any single required field, all-or-nothing (unlike node defaulting)", async () => {
     const graph = await readGraph(
       JSON.stringify({
@@ -559,6 +613,18 @@ describe("capabilityDigest", () => {
       }),
     ).not.toBe(digest);
     expect(capabilityDigest({ ...base, edges: [] })).not.toBe(digest);
+  });
+
+  // It may decide what a run does for whoever wrote it.
+  it("changes with a field it doesn't know, on the graph, a node or a wire", () => {
+    const later = { later: true };
+    const { nodes, edges } = base;
+    const graphs = [
+      { ...base, ...later },
+      { nodes: [{ ...nodes[0], ...later }, nodes[1]], edges },
+      { nodes, edges: [{ ...edges[0], ...later }] },
+    ];
+    for (const graph of graphs) expect(capabilityDigest(graph)).not.toBe(capabilityDigest(base));
   });
 
   it("changes when a node's type changes but its id does not", () => {

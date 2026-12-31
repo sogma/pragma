@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { type ConnectionState, XYHandle } from "@xyflow/system";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
+import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import { MEDIA_FORMAT, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
@@ -710,9 +711,10 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  const saved = () => parseFlowFile(scheduleSave.mock.calls.at(-1)?.[1])?.graph;
+  const savedText = (): string => scheduleSave.mock.calls.at(-1)?.[1];
+  const saved = () => parseFlowFile(savedText())?.graph;
   const savedIds = () => saved()?.nodes.map((node) => node.id);
-  return { card, click, contextMenu, elements, onSelectedNodeChange, press, saved, savedIds, type, view };
+  return { card, click, contextMenu, elements, onSelectedNodeChange, press, saved, savedIds, savedText, type, view };
 }
 
 const joinNode = (id: string, x = 0): FlowNodeInstance => ({ id, type: "joinText", position: { x, y: 0 }, config: {} });
@@ -820,6 +822,26 @@ describe("flowView keys", () => {
     press("z", { ctrlKey: true });
     press("y", { ctrlKey: true });
     expect(savedIds()).toEqual(["joinText-1"]);
+  });
+
+  // Undo brings the whole graph back, and the next save writes all of it.
+  it("saves the fields Pragma doesn't read through an edit and its Undo, in the same place", () => {
+    const { card, click, press, savedText, view } = keyedView([]);
+    const graph = {
+      nodes: [{ ...joinNode("joinText-1"), tint: "warm" }, showNode("showText-2")],
+      edges: [{ ...joinToShow, bend: 0.5 }],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      runAppModeOrder: 2,
+      groups: ["a"],
+    };
+    const opened = serializeFlowFile({ version: "1.0", graph });
+    const file = flowFile("flows/later.flow.html", []);
+    view.render({ ...file, graph: parseFlowFile(opened)?.graph ?? file.graph });
+    click(card("showText-2") as HTMLElement);
+    press("Delete");
+    expect(parseFlowFile(savedText())?.graph).toMatchObject({ nodes: [{ tint: "warm" }], groups: ["a"] });
+    press("z", { ctrlKey: true });
+    expect(savedText()).toBe(opened);
   });
 
   // A Mac's Delete key sends Backspace.

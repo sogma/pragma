@@ -3,6 +3,7 @@
 // interaction), and the assistant's proposal check refuses what an edit adds.
 // A problem keeps its code and the node, wire, pin or setting it is on, so a
 // check tells one it saw before from a new one however either is worded.
+import { EDGE_FIELDS, GRAPH_FIELDS, NODE_FIELDS, unknownFields } from "./flowGraph.ts";
 import {
   definitionOf,
   FLOW_NODE_REGISTRY,
@@ -34,6 +35,7 @@ export type FlowProblemCode =
   | "duplicateId"
   | "twoWires"
   | "unknownKey"
+  | "unknownField"
   | "checkbox"
   | "integer";
 
@@ -240,10 +242,20 @@ function nodesInLoops(graph: FlowGraph, nodesById: ReadonlyMap<string, FlowNodeI
   return looped;
 }
 
+/** The config keys `node` holds that its type doesn't have: every one, for a
+ * type this version doesn't have. */
+export function unknownKeys(node: FlowNodeInstance, definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY): string[] {
+  const definition = definitionOf(node.type, definitions);
+  const widgets = definition?.inputWidgets ?? [];
+  return Object.keys(node.config).filter(
+    (key) => !definition?.configKeys.includes(key) && !widgets.some((widget) => widget.portId === key),
+  );
+}
+
 /** What a Flow written as text, rather than drawn, can get wrong besides what
  * stops a run's node. An editor never draws these, and a run reads each as
- * something other than was meant: an unknown key, or a checkbox holding
- * anything but text, reads as unset.
+ * something other than was meant: an unknown field or config key, or a
+ * checkbox holding anything but text, reads as unset.
  *
  * A whole-number field holding anything but one written as text reads as
  * unset too, or fails its node. */
@@ -252,6 +264,13 @@ export function flowAuthoringProblems(
   definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): FlowProblem[] {
   const problems = flowProblems(graph, definitions);
+  const unknown = (record: object, known: readonly string[], on: Partial<FlowProblem>, holder: string) => {
+    for (const field of Object.keys(unknownFields(record, known))) {
+      const message = `${holder} has "${field}", a field this version of Pragma doesn't read.`;
+      problems.push({ code: "unknownField", ...on, field, message });
+    }
+  };
+  unknown(graph, GRAPH_FIELDS, {}, "The graph");
   const nodesById = new Map<string, FlowNodeInstance>();
   for (const node of graph.nodes) {
     if (nodesById.has(node.id)) {
@@ -278,21 +297,22 @@ export function flowAuthoringProblems(
       });
     }
     wired.add(input);
+    const on = { node: edge.target, wire: endsOf(edge), pin: edge.targetPort };
+    unknown(edge, EDGE_FIELDS, on, `the wire into "${edge.targetPort}"`);
   }
 
   for (const node of graph.nodes) {
     const definition = definitionOf(node.type, definitions);
     if (!definition) continue;
+    unknown(node, NODE_FIELDS, { node: node.id }, "it");
     const widgets = definition.inputWidgets ?? [];
-    for (const key of Object.keys(node.config)) {
-      if (!definition.configKeys.includes(key) && !widgets.some((widget) => widget.portId === key)) {
-        problems.push({
-          code: "unknownKey",
-          node: node.id,
-          field: key,
-          message: `its config has "${key}", which a ${definition.label} node doesn't.`,
-        });
-      }
+    for (const key of unknownKeys(node, definitions)) {
+      problems.push({
+        code: "unknownKey",
+        node: node.id,
+        field: key,
+        message: `its config has "${key}", which a ${definition.label} node doesn't.`,
+      });
     }
     const checkboxes = [
       ...widgets.filter((widget) => widget.type === "checkbox").map((widget) => widget.portId),

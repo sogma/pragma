@@ -206,6 +206,23 @@ describe("flowAuthoringProblems", () => {
     ).toEqual(['Load Row "t": its config has "table", which a Load Row node doesn\'t.']);
   });
 
+  // An unknown type is its node's problem, whatever else the node holds.
+  it("names a field that isn't the graph's, a wire's or a node's", () => {
+    const later = { later: 1 };
+    expect(
+      authoring({
+        nodes: [{ ...node("t", "text"), ...later }, node("s", "showText"), { ...node("k", "kit"), ...later }],
+        edges: [{ ...wire("t", "text", "s", "text"), ...later }],
+        ...later,
+      } as FlowGraph),
+    ).toEqual([
+      '"k" is a kit node, a type this version of Pragma doesn\'t have.',
+      'The graph has "later", a field this version of Pragma doesn\'t read.',
+      'Show Text "s": the wire into "text" has "later", a field this version of Pragma doesn\'t read.',
+      'Text "t": it has "later", a field this version of Pragma doesn\'t read.',
+    ]);
+  });
+
   it("names a checkbox holding anything but the text true or false", () => {
     expect(
       authoring({

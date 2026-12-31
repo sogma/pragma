@@ -154,6 +154,8 @@ FlowNodeInstance {
 FlowEdgeInstance { id, source, sourcePort, target, targetPort }
 ```
 
+**A writer keeps a field it doesn't know** on the graph, a node or an edge, writing it back as found.
+
 **`viewport` and `appModeActive` are the Flow's default view**: where its graph opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
 
 **`unusedPinsHidden`** hides each unwired output, optional input, and widget input at a new node's value, unless exposed.

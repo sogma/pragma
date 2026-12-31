@@ -58,9 +58,18 @@ function readAppModeSize(value: unknown): AppModeSize | undefined {
   return { columns: candidate.columns, rows: candidate.rows };
 }
 
-// The order a node's fields are read in, and so written in. Without it a
-// field a toggle removes and sets again moves to the node's end, and back at
+// The order each record's fields are read in, and so written in. Without it a
+// field a toggle removes and sets again moves to the record's end, and back at
 // the first save after the Flow is opened again: a diff nobody made.
+export const GRAPH_FIELDS: readonly (keyof FlowGraph)[] = [
+  "nodes",
+  "edges",
+  "viewport",
+  "runAppModeOrder",
+  "runAppModeSize",
+  "appModeActive",
+];
+export const EDGE_FIELDS: readonly (keyof FlowEdgeInstance)[] = ["id", "source", "sourcePort", "target", "targetPort"];
 export const NODE_FIELDS: readonly (keyof FlowNodeInstance)[] = [
   "id",
   "type",
@@ -81,6 +90,15 @@ export const NODE_FIELDS: readonly (keyof FlowNodeInstance)[] = [
   "appModeOrder",
   "appModeSize",
 ];
+
+/** What a graph, a node or a wire holds beyond its `known` fields. A save
+ * writes each back as it was found.
+ *
+ * Never `__proto__`: a merge assigns a field by its name, and that one would
+ * set the record's prototype. */
+export function unknownFields(record: object, known: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !known.includes(key) && key !== "__proto__"));
+}
 
 function readNodes(value: unknown): FlowNodeInstance[] {
   if (!Array.isArray(value)) return [];
@@ -112,6 +130,7 @@ function readNodes(value: unknown): FlowNodeInstance[] {
       exposed: readExposed(candidate.exposed),
       appModeOrder: readAppModeOrder(candidate.appModeOrder),
       appModeSize: readAppModeSize(candidate.appModeSize),
+      ...unknownFields(candidate, NODE_FIELDS),
     });
   }
   return nodes;
@@ -141,6 +160,7 @@ function readEdges(value: unknown): FlowEdgeInstance[] {
         sourcePort: candidate.sourcePort,
         target: candidate.target,
         targetPort: candidate.targetPort,
+        ...unknownFields(candidate, EDGE_FIELDS),
       });
     }
   }
@@ -156,8 +176,8 @@ function readViewport(value: unknown): { x: number; y: number; zoom: number } | 
   return { x: candidate.x, y: candidate.y, zoom: candidate.zoom };
 }
 
-/** A graph block's JSON as a graph: what isn't of the shape is dropped or
- * defaulted, never thrown on. */
+/** A graph block's JSON as a graph: a known field that isn't of its shape is
+ * dropped or defaulted, never thrown on, and an unknown one is kept. */
 export function readGraph(value: unknown): FlowGraph {
   if (!value || typeof value !== "object") return emptyGraph();
   const candidate = value as Partial<FlowGraph>;
@@ -168,5 +188,6 @@ export function readGraph(value: unknown): FlowGraph {
     runAppModeOrder: readAppModeOrder(candidate.runAppModeOrder),
     runAppModeSize: readAppModeSize(candidate.runAppModeSize),
     appModeActive: typeof candidate.appModeActive === "boolean" ? candidate.appModeActive : undefined,
+    ...unknownFields(candidate, GRAPH_FIELDS),
   };
 }

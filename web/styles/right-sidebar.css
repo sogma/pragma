@@ -213,6 +213,30 @@
   user-select: all;
 }
 
+/* What Pragma doesn't use of the selected node, in the same two columns as
+   its facts and quieter than they are. The label says what the rows are, so
+   none wears a warning's color. */
+.inspector-section .meta-unused {
+  display: contents;
+}
+
+.meta-unused > .caption {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+
+/* A file may spell a key at any length: past this it wraps, or the column
+   would leave the values no room. */
+.inspector-section .meta-unused .meta-key {
+  max-width: 18ch;
+  overflow-wrap: anywhere;
+  font-family: var(--font-monospace);
+}
+
+.inspector-section .meta-unused .meta-value {
+  color: var(--text-muted);
+}
+
 /* The file's own facts: every value monospace, and the rows further apart
    than a wrapped value's lines, so each row reads as one. */
 .inspector-facts .meta-rows {

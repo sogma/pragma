@@ -118,6 +118,25 @@ function readShape(each: FlowNodeInstance): FlowNodeInstance {
 }
 
 describe("placing a copy", () => {
+  it("keeps the fields Pragma doesn't read of each node and wire", () => {
+    const graph = zoneGraph();
+    Object.assign(graph.nodes[1], { tint: "warm" });
+    Object.assign(graph.edges[3], { bend: 0.5 });
+    const copy = readCopy(copyText(graph, "each-2", "a.flow.html") ?? "") as NodeCopy;
+    const placed = placeCopy(copy, { graph, flowPath: "a.flow.html", at: { x: 0, y: 0 }, newId: counter(5) });
+    expect(placed.nodes[0]).toMatchObject({ id: "forEach-5", tint: "warm" });
+    expect(placed.edges).toEqual([
+      {
+        id: "e-forEach-5-index-forEachEnd-6-value_2",
+        source: "forEach-5",
+        sourcePort: "index",
+        target: "forEachEnd-6",
+        targetPort: "value_2",
+        bend: 0.5,
+      },
+    ]);
+  });
+
   it("renames every node and wire, the new End naming the new For Each", () => {
     const copy = readCopy(copyText(zoneGraph(), "end-4", "a.flow.html") ?? "") as NodeCopy;
     const placed = placeCopy(copy, {
