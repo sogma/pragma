@@ -6649,6 +6649,55 @@ test("keeps Undo and Redo on the keyboard as a step or a press takes the control
   await step("z", first);
 });
 
+test("goes on from a number typed on an image by Tab, Shift+Tab or a press on the next control", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/typed.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 40, 40));
+  const layers: CanvasLayer[] = [{ name: "Red", src: "red.png", x: 10, y: 10, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ width: 400, height: 200, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await openCanvas(page, canvasPath);
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  const field = (name: string) => controls.getByRole("textbox", { name, exact: true });
+  const button = (name: string | RegExp) => controls.getByRole("button", { name });
+  const saved = async (row: RegExp) => expect.poll(fileText(root, canvasPath)).toMatch(row);
+
+  // Tab selects the number it arrives at, for the next to be typed over it.
+  await field("X").fill("20");
+  await page.keyboard.press("Tab");
+  await expect(field("Y")).toBeFocused();
+  await page.keyboard.type("30");
+  await page.keyboard.press("Tab");
+  await expect(field("Layer width (%)")).toBeFocused();
+  await page.keyboard.type("50");
+  await page.keyboard.press("Shift+Tab");
+  await expect(field("Y")).toBeFocused();
+  await saved(/data-x="20" data-y="30" .*data-width="20" data-height="20"/);
+  await field("Opacity").fill("60");
+  await page.keyboard.press("Shift+Tab");
+  await expect(button(/^Blend mode:/)).toBeFocused();
+
+  await field("X").fill("25");
+  await field("Y").click();
+  await expect(field("Y")).toBeFocused();
+  await field("X").fill("35");
+  await button("Lock the ratio").click();
+  await expect(button("Lock the ratio")).toHaveAttribute("aria-pressed", "false");
+  await field("Opacity").fill("40");
+  await button(/^Blend mode:/).click();
+  await page.getByRole("menuitemradio", { name: "Multiply", exact: true }).click();
+  await saved(/data-x="35" .*data-opacity="0.4" data-blend="multiply"/);
+  await field("X").fill("45");
+  await button("Align top left").click();
+  await saved(/data-replacement-align="top-left"/);
+});
+
 test("adds an SVG from Add layer at its own size, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

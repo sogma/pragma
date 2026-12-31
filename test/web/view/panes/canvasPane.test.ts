@@ -914,9 +914,10 @@ describe("a canvas still loading", () => {
     land(setUp, 0, 80, 40);
     for (const picture of pictures) picture.resolve();
     await canvasLoaded(pane);
-    expect(x.isConnected).toBe(true);
+    // Its size in percent waits for the image's own.
+    expect(numberField(pane, "Layer width (%)")?.disabled).toBe(true);
     window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
-    await vi.waitFor(() => expect(x.isConnected).toBe(false));
+    await vi.waitFor(() => expect(numberField(pane, "Layer width (%)")?.disabled).toBe(false));
   });
 
   it("fits an infinite canvas to an early edit once it knows every size, as one step to undo", async () => {
@@ -1695,6 +1696,18 @@ describe("a missing image", () => {
         message: 'The export will leave out one layer: "Logo" (its image isn\'t in the space).',
       }),
     );
+  });
+
+  it("has no place or turn to set till its file is there", async () => {
+    const { open, pane, rows, replaceImages } = setup(content, UNDER_ONLY);
+    await open();
+    const hidden = () => ["X", "Rotation"].map((label) => !!numberField(pane, label)?.closest("[hidden]"));
+    expect(hidden()).toEqual([true, true]);
+    replaceImages({ ...UNDER_ONLY, "art/logo.png": { path: "art/logo.png", version: "l1" } });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(rows()[0]).toEqual(["Logo", ""]));
+    expect(hidden()).toEqual([false, false]);
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")).toBeNull();
   });
 
   it("draws again once relinked, its path written from the canvas's folder", async () => {
@@ -2678,11 +2691,12 @@ describe("scaling a layer", () => {
     const fitting = () => picker(pane, "Scaling");
     const pick = (name: string) => {
       fitting().dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
+      fitting().focus();
       const choices = menu(deps, fitting());
       expect(choices.map((choice) => choice.label)).toEqual(["Crop", "Fit", "Fill", "Stretch"]);
       row(choices, name).run();
     };
-    const grid = () => pane.controls?.querySelector('[aria-label="Image alignment"]');
+    const grid = () => pane.controls?.querySelector('[aria-label="Image alignment"]:not([hidden])');
     const pic = () => stage()[0].querySelector("img") as HTMLImageElement;
     const bounds = () => [stage()[0].style.left, stage()[0].style.top, pic().width, pic().height];
     expect(pane.controls?.querySelector(".canvas-image-fitting-heading")?.textContent).toBe("Scaling");
@@ -2718,6 +2732,20 @@ describe("scaling a layer", () => {
     drag(handle(pane, "bottom-right"), { x: 30, y: 0 });
     expect(bounds()).toEqual(["5px", "20px", 90, 60]);
     expect(control<HTMLInputElement>(pane, "Layer height (%)").value).toBe("150");
+  });
+
+  it("holds a width to 16,000 pixels, whatever size its Scaling makes 100%", async () => {
+    const { pane, deps, saved } = await opened();
+    control<HTMLButtonElement>(pane, "Lock the ratio").click();
+    const widest = () => {
+      enterNumber(pane, "Layer width (%)", "9999999");
+      return Number.parseFloat(control<HTMLInputElement>(pane, "Layer width (%)").value);
+    };
+    expect(widest()).toBeCloseTo((100 * 16_000) / 60, 1);
+    expect(saved()).toContain('data-width="16000"');
+    control<HTMLButtonElement>(pane, "Reset width and height to 100%").click();
+    row(menu(deps, picker(pane, "Scaling")), "Stretch").run();
+    expect(widest()).toBe(16_000);
   });
 
   it("keeps a proportional corner drag locked when Fit has a fractional height", async () => {
@@ -3091,6 +3119,63 @@ describe("scaling a text box", () => {
     press(0);
     expect(focus).toHaveBeenCalled();
     pane.element.remove();
+  });
+});
+
+// Leaving a number is what keeps it, so the settings are set anew while Tab or
+// a press is on its way to the next control.
+describe("a number typed in a layer's settings", () => {
+  const LOOK = { filter: "lut", lut: "panchromatic" } as const;
+  const BLUR = { radius: 8, edges: "soft" } as const;
+
+  function type(pane: Pane, label: string, value: number): void {
+    const number = numberField(pane, label);
+    if (!number) throw new Error(`no ${label}`);
+    number.focus();
+    number.value = String(value);
+    number.dispatchEvent(new Event("input"));
+  }
+
+  it.each<[string, CanvasLayer, string]>([
+    ["an image", { ...OVER, rotation: 30, blur: BLUR, adjustments: [LOOK] } as CanvasLayer, "X"],
+    ["a shape", { ...MARK, rotation: 30, blur: BLUR, adjustments: [LOOK] } as CanvasLayer, "X"],
+    ["a LUT layer", { kind: "adjustment", name: "Look", ...LOOK, opacity: 1 }, "Opacity"],
+    ["a group", { kind: "group", name: "Set", opacity: 1, isolation: "pass-through", layers: [BENEATH] }, "Opacity"],
+  ])("lets Tab or a press on from it reach any other control of %s", async (_, layer, label) => {
+    const { pane, saved } = await openLayers([layer, UNDER]);
+    pressRow({ layers: pane.layers }, 0);
+    const controls = [...(pane.controls?.querySelectorAll<HTMLInputElement>("button, input") ?? [])].filter(
+      (each) => !each.disabled && !each.closest("[hidden]") && each !== numberField(pane, label),
+    );
+    expect(controls.length).toBeGreaterThan(3);
+    let typed = 20;
+    for (const next of controls) {
+      type(pane, label, ++typed);
+      next.focus();
+      const name = next.getAttribute("aria-label") ?? next.textContent;
+      expect([name, pane.controls?.contains(next), document.activeElement === next]).toEqual([name, true, true]);
+      expect(saved()).toContain(label === "X" ? `data-x="${typed}"` : `data-opacity="${typed / 100}"`);
+    }
+  });
+
+  it("is still there for what the press on the next control does", async () => {
+    const { pane, deps, stage, saved } = await openLayers([OVER, UNDER]);
+    pressRow({ layers: pane.layers }, 0);
+    const [corner, blend] = [control<HTMLButtonElement>(pane, "Align bottom right"), picker(pane, "Blend mode")];
+    type(pane, "Layer width (%)", 50);
+    type(pane, "X", 30);
+    corner.focus();
+    corner.click();
+    expect(corner.getAttribute("aria-pressed")).toBe("true");
+    expect(saved()).toContain('data-replacement-align="bottom-right"');
+
+    type(pane, "Opacity", 50);
+    blend.focus();
+    const multiply = row(menu(deps, blend), "Multiply");
+    multiply.preview?.show();
+    expect([stage()[0].style.opacity, stage()[0].style.mixBlendMode]).toEqual(["0.5", "multiply"]);
+    multiply.run();
+    expect(saved()).toMatch(/data-name="Over".* data-opacity="0.5" data-blend="multiply"/);
   });
 });
 
@@ -4742,6 +4827,22 @@ describe("LUT layers", () => {
     await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("warm.cube isn't a LUT Pragma can read."));
     expect(saved()).toBeUndefined();
   });
+
+  it("links a missing LUT file in the settings once it is there", async () => {
+    const film = { ...FILM, lut: "looks/warm.cube" };
+    const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [film, TOP] }, PATH), BOTH);
+    await open();
+    pressRow(pane, 0);
+    const shown = () =>
+      [".inline-warning", ".canvas-linked"].map(
+        (part) => pane.controls?.querySelector(`.canvas-layer-settings-body ${part}`) !== null,
+      );
+    expect(shown()).toEqual([true, false]);
+    deps.fetchImages.mockResolvedValue({ images: BOTH, fonts: {}, luts: WARM_FILE, models: {} });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(rows()[0]).toEqual(["Film", ""]));
+    expect(shown()).toEqual([false, true]);
+  });
 });
 
 describe("an infinite canvas", () => {
@@ -5751,6 +5852,40 @@ describe("a linked file that changed", () => {
     expect(saved()).toBe(content);
     expect(rows()[0]).toEqual([layer.name, "Changed"]);
     expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it.each<[string, CanvasLayer]>([
+    ["an image's", { ...OVER, srcDigest: WAS } as CanvasLayer],
+    ["a LUT layer's", { ...LOOK, srcDigest: WAS } as CanvasLayer],
+  ])("accepts %s after another of its settings changed", async (_, layer) => {
+    const { pane, deps } = await opened([layer]);
+    const button = accept(pane);
+    enterNumber(pane, "Opacity", "40");
+    expect(accept(pane)).toBe(button);
+    button?.click();
+    expect(digestsIn(deps.scheduleSave.mock.calls.at(-1)?.[1])).toEqual([NOW]);
+  });
+
+  it.each<[string, CanvasLayer]>([
+    ["an image", { ...OVER, srcDigest: WAS } as CanvasLayer],
+    ["a missing image", { ...OVER, src: "art/gone.png" } as CanvasLayer],
+    ["a LUT layer", { ...LOOK, srcDigest: WAS } as CanvasLayer],
+  ])("lets no setting of %s change while it is locked, its warning's button included", async (_, layer) => {
+    const setUp = await opened([layer, UNDER]);
+    const { pane, deps } = setUp;
+    pressRow(pane, 0);
+    const enabled = () =>
+      [...settings(pane).querySelectorAll<HTMLElement>(".canvas-layer-settings-body :is(button, input):enabled")]
+        .filter((each) => !each.closest("[hidden], .canvas-linked"))
+        .map((each) => each.getAttribute("aria-label") ?? each.textContent);
+    const unlocked = enabled();
+    expect(unlocked.some((label) => label === "Accept change" || label === "Relink…")).toBe(true);
+    rowNamed(setUp, layer.name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const { items = [], itemsAfter = [] } = deps.contextMenu.open.mock.calls.at(-1)?.[0] ?? {};
+    [...items, ...itemsAfter].find((item) => item.label === "Lock")?.run();
+    expect(enabled()).toEqual([]);
+    rowNamed(setUp, layer.name).querySelector<HTMLButtonElement>(".canvas-layer-lock")?.click();
+    expect(enabled()).toEqual(unlocked);
   });
 
   it("says nothing of a file that is as it was, or was never noted", async () => {

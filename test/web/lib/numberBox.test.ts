@@ -104,6 +104,22 @@ describe("createNumberBox", () => {
     expect(decimal.actions.change).toHaveBeenLastCalledWith(1.23);
   });
 
+  it("holds a number to an end that has moved", () => {
+    let end = 100;
+    const actions = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };
+    const field = createNumberBox({
+      ...{ label: "Width", mark: { letter: "W" }, min: 1, step: 1, ...actions },
+      get max() {
+        return end;
+      },
+    });
+    const input = field.element.querySelector("input") as HTMLInputElement;
+    end = 250;
+    type(input, "9000");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(250);
+  });
+
   it("can preview typed numbers and their fill without replacing the text until it settles", () => {
     const { field, input, actions } = box({ min: 0, max: 100, unit: "%", filled: true, previewOnInput: true });
     const amount = () => field.element.style.getPropertyValue("--amount");

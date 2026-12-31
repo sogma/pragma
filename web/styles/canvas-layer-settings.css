@@ -13,7 +13,7 @@
 }
 
 .canvas-layer-settings-body > .btn,
-.canvas-text-warning > .btn {
+.canvas-settings-slot > .btn {
   align-self: flex-start;
 }
 
@@ -136,8 +136,9 @@
   height: auto;
 }
 
-/* A font's warning lies in the settings' column as if it had no box. */
-.canvas-text-warning {
+/* A warning or a linked file, which comes and goes, lies in the settings'
+   column as if it had no box around it. */
+.canvas-settings-slot {
   display: contents;
 }
 

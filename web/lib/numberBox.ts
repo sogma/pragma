@@ -32,6 +32,7 @@ export interface NumberBoxOptions {
   /** The label at the box's end, after the number. */
   markAtEnd?: boolean;
   min: number;
+  /** Read at each use, for an end that moves. */
   max: number;
   /** One arrow press or drag step, e.g. 1 for whole pixels. */
   step: number;
@@ -81,14 +82,14 @@ export function showFieldFill(element: HTMLElement, range: HTMLInputElement, neu
 }
 
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
-  const { min, max, step, empty, unit = "", compact = false } = options;
+  const { min, step, empty, unit = "", compact = false } = options;
   const selectValue = options.selectOnFocus ?? options.filled;
   const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
   const normalize = (n: number) => {
     const scale = options.range;
     return scale?.normalize && (n < scale.min || n > scale.max) ? scale.normalize(n) : n;
   };
-  const round = (n: number) => normalize(Number(Math.min(max, Math.max(min, n)).toFixed(decimals)));
+  const round = (n: number) => normalize(Number(Math.min(options.max, Math.max(min, n)).toFixed(decimals)));
   const text = (n: number | undefined) => (n === undefined ? "" : `${n}${unit}`);
   const suffix = unit.trim();
   const label = compact && suffix ? `${options.label} (${suffix})` : options.label;
@@ -243,8 +244,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   // the focus the menu hands back as it closes and gives it to the number.
   //
   // A pick moves it on to the track, since the number keeps Undo for what is
-  // typed in it. It moves before the pick is kept: a panel that builds its
-  // fields again then gives the focus back to the same part of the new one.
+  // typed in it.
   function presetChevron({ values, menus, group, ...list }: NumberPresets): HTMLButtonElement {
     const button = el("button", "number-box-chevron");
     button.type = "button";

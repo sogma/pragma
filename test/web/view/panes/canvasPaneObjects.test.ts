@@ -1193,6 +1193,19 @@ describe("3D on text, images and shapes", () => {
       expect(trouble().textContent).toBe("");
     });
 
+    it("says what the canvas shows of an image that is gone, in 3D and flat", async () => {
+      const pane = await setup([solid(image("sky", { width: 200, height: 100 }))], { missing: ["art/sky.png"] });
+      const { press, panels, find, edit, settled } = pane;
+      press("sky");
+      const warning = () => panels.querySelector(".inline-warning")?.textContent;
+      expect(warning()).toContain("The canvas keeps its last picture in 3D.");
+      find("Hide 3D").click();
+      await settled(1);
+      expect(warning()).toContain("The canvas draws without it.");
+      edit("undo");
+      expect(warning()).toContain("The canvas keeps its last picture in 3D.");
+    });
+
     it("keeps the last picture of an image that is gone, which only moves till it is linked again", async () => {
       const pane = await setup([solid(image("sky", { width: 200, height: 100 }))], { missing: ["art/sky.png"] });
       const { press, detail, panels, field, enter, settled, solids, stage, ball, deps, button } = pane;

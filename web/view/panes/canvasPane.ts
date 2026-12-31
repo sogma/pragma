@@ -6674,11 +6674,18 @@ export function createCanvasPane(
   // canvas from.
   controlsPart.tabIndex = -1;
 
-  // Fields drawn anew at every change, whose picker hands its focus to the one
-  // after it, for the keyboard to open the list again.
-  function redrawFields(box: HTMLElement, fields: readonly HTMLElement[]): void {
+  // Fields drawn anew as `what` they show changes, and left alone while it
+  // doesn't: Tab or a press may be on its way to them. Their picker hands its
+  // focus to the one after it, for the keyboard to open the list again.
+  const drawnFields = new WeakMap<HTMLElement, { what: string; first?: HTMLElement }>();
+  function redrawFields(box: HTMLElement, what: readonly unknown[], draw: () => readonly HTMLElement[]): void {
+    const now = JSON.stringify(what);
+    const was = drawnFields.get(box);
+    if (was?.what === now && (!was.first || was.first.parentElement === box)) return;
     const focused = box.querySelector(".picker:focus");
+    const fields = draw();
     box.replaceChildren(...fields);
+    drawnFields.set(box, { what: now, first: fields[0] });
     if (focused) box.querySelector<HTMLElement>(".picker")?.focus({ preventScroll: true });
   }
 
@@ -6715,11 +6722,21 @@ export function createCanvasPane(
     const opacitySlot = el("div", "canvas-strip-opacity");
     opacitySlot.append(opacity.element);
     element.append(blendSlot, opacitySlot);
+    let blend: ReturnType<typeof blendPicker> | undefined;
     return {
       element,
       show() {
         const mix = mixNow();
-        redrawFields(blendSlot, [blendPicker(mix, named("Blend mode"))]);
+        const choices = mix?.choices ?? blendChoices(undefined);
+        redrawFields(
+          blendSlot,
+          choices.map(({ value }) => value),
+          () => {
+            blend = blendPicker(mixNow, choices, named("Blend mode"));
+            return [blend.element];
+          },
+        );
+        blend?.show(mix);
         opacity.setDisabled(!mix || !canEditLayer(mix.at));
         opacity.show(mix && Math.round(mix.opacity * 100));
       },
@@ -8178,7 +8195,7 @@ export function createCanvasPane(
     const button = el("button", "btn", "Accept change");
     button.type = "button";
     button.disabled = !canEditLayer(at);
-    button.addEventListener("click", () => changeLater(at, layer, { srcDigest: now }));
+    button.addEventListener("click", () => changeLayer(at, { srcDigest: now }));
     return [warning, button];
   }
 
@@ -8288,109 +8305,117 @@ export function createCanvasPane(
 
   // Width and height follow scaling. Preserve fractional percentages
   // across changes of canvas size and round only the drawn rectangle.
-  function placeFields(at: LayerPath, layer: CanvasImageLayer): { element: HTMLElement; show(): void } {
-    const size = sizeOf(layer, at);
-    const native = ownSize(layer);
-    const drawn = imageDrawing(layer);
-    const base = layer.replacementFit ? imageDrawing({ ...layer, scaleX: undefined, scaleY: undefined }) : native;
-    const disabled = !canReshape(at, layer);
-    const boxes: (() => void)[] = [];
-    const number = (
-      label: string,
-      letter: string,
-      value: number | undefined,
-      range: Pick<NumberBoxOptions, "min" | "max" | "unit" | "decimals" | "compact">,
-      set: (next: number) => LayerChange,
-      enabled = !disabled,
-    ) => {
-      const box = createNumberBox({
-        label,
-        mark: { letter },
-        ...range,
-        step: 1,
-        // Of the layer as it is by then: its picture in 3D can land first.
-        preview(next) {
-          const now = layerAtPath(shownLayers(), at);
-          if (isImage(now)) drawStage(replaceAt(shownLayers(), at, changed(at, now, set(next))));
-        },
-        change(next) {
-          if (next === undefined) return;
-          const focused = box.element.contains(document.activeElement);
-          changeLayer(at, set(next));
-          if (focused) settingsBody.querySelector<HTMLElement>(`input[aria-label^="${label}"]`)?.focus();
-        },
-        cancel: () => drawStage(),
+  //
+  // Each field reads the layer when it is used: its file's size or its picture
+  // in 3D can land while a value is being typed.
+  function placeFields(at: LayerPath, { current, preview, number }: ReturnType<typeof panelParts<CanvasImageLayer>>) {
+    type Side = "width" | "height";
+    // The size that is 100%.
+    const wholeOf = (layer: CanvasImageLayer) =>
+      layer.replacementFit ? imageDrawing({ ...layer, scaleX: undefined, scaleY: undefined }) : ownSize(layer);
+    const percentOf = (layer: CanvasImageLayer, side: Side): number | undefined => {
+      if (layer.replacementFit) return (side === "width" ? layer.scaleX : layer.scaleY) ?? 100;
+      const size = sizeOf(layer, at);
+      const whole = wholeOf(layer)?.[side];
+      return size && whole ? Number(((100 * size[side]) / whole).toFixed(3)) : undefined;
+    };
+    const scaled = (side: Side, next: number | undefined): LayerChange => {
+      const layer = current();
+      if (!layer || next === undefined) return {};
+      const size = sizeOf(layer, at);
+      const whole = wholeOf(layer)?.[side];
+      const percent = percentOf(layer, side);
+      if (!size || !whole || !percent) return {};
+      const ratio = Math.min(next / percent, MAX_LAYER_SIDE / Math.max(size.width, size.height));
+      if (layer.replacementFit) {
+        const w = layer.scaleX ?? 100;
+        const h = layer.scaleY ?? 100;
+        if (layerLock) return percentages(w * ratio, h * ratio);
+        return side === "width" ? percentages(next, h) : percentages(w, next);
+      }
+      if (!layerLock) return { ...size, [side]: layerSide((next * whole) / 100) };
+      return { width: layerSide(ratio * size.width), height: layerSide(ratio * size.height) };
+    };
+    const anywhere = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
+    // Where the canvas draws it, which Scaling moves away from its own place.
+    const place = (axis: "x" | "y", letter: string) =>
+      number(letter, { letter }, anywhere, (next) => {
+        const layer = current();
+        return layer && next !== undefined ? { [axis]: layer[axis] + next - imageDrawing(layer)[axis] } : {};
       });
-      boxes.push(() => box.show(value));
-      box.show(value);
-      box.setDisabled(!enabled || value === undefined);
-      return box.element;
-    };
-    const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
-    // Measured as it is applied: the image's size can land while a value is
-    // being typed.
-    const place = (axis: "x" | "y", letter: string) => {
-      const move = (next: number) => ({ [axis]: layer[axis] + next - imageDrawing(layer)[axis] });
-      return number(letter, letter, drawn[axis], whole, move, canPlace(at, layer));
-    };
     const x = place("x", "X");
     const y = place("y", "Y");
-    const dimension = (side: "width" | "height", letter: string) => {
-      const basis = base?.[side];
-      const percent = layer.replacementFit
-        ? ((side === "width" ? layer.scaleX : layer.scaleY) ?? 100)
-        : size && basis
-          ? Number(((100 * size[side]) / basis).toFixed(3))
-          : undefined;
-      const range = { min: 0.001, max: (100 * MAX_LAYER_SIDE) / (basis || 1), unit: "%", decimals: 3, compact: true };
-      return number(`Layer ${side}`, letter, percent, range, (next) => {
-        if (!size || !basis || !percent) return {};
-        const ratio = Math.min(next / percent, MAX_LAYER_SIDE / Math.max(size.width, size.height));
-        if (layer.replacementFit) {
-          const w = layer.scaleX ?? 100;
-          const h = layer.scaleY ?? 100;
-          if (layerLock) return percentages(w * ratio, h * ratio);
-          return side === "width" ? percentages(next, h) : percentages(w, next);
-        }
-        if (!layerLock) return { ...size, [side]: layerSide((next * basis) / 100) };
-        return { width: layerSide(ratio * size.width), height: layerSide(ratio * size.height) };
+    const dimension = (side: Side, letter: string) =>
+      createNumberBox({
+        label: `Layer ${side}`,
+        mark: { letter },
+        min: 0.001,
+        get max() {
+          const layer = current();
+          return (100 * MAX_LAYER_SIDE) / ((layer && wholeOf(layer)?.[side]) || 1);
+        },
+        step: 1,
+        decimals: 3,
+        unit: "%",
+        compact: true,
+        preview: (next) => preview(scaled(side, next)),
+        change: (next) => changeLayer(at, scaled(side, next)),
+        cancel: () => drawStage(),
       });
-    };
+    const width = dimension("width", "W");
+    const height = dimension("height", "H");
     const lock = ratioLock();
-    lock.show(disabled);
-    const row = el("div", "canvas-place-fields");
     const reset = iconButton("canvas-slider-reset", "Reset width and height to 100%");
     reset.append(el("span", "canvas-slider-reset-glyph"));
-    reset.disabled =
-      !base ||
-      disabled ||
-      (layer.replacementFit
-        ? !layer.scaleX && !layer.scaleY
-        : size?.width === base.width && size?.height === base.height);
     reset.addEventListener("click", () => {
-      if (layer.replacementFit) changeLayer(at, percentages(100, 100));
+      const layer = current();
+      const native = layer && ownSize(layer);
+      if (layer?.replacementFit) changeLayer(at, percentages(100, 100));
       else if (native) changeLayer(at, native);
     });
-    row.append(x, y, dimension("width", "W"), lock.element, dimension("height", "H"), reset);
+    const element = el("div", "canvas-place-fields");
+    element.append(x.element, y.element, width.element, lock.element, height.element, reset);
     return {
-      element: row,
-      show() {
-        for (const show of boxes) show();
+      element,
+      show(layer: CanvasImageLayer) {
+        const drawn = imageDrawing(layer);
+        const disabled = !canReshape(at, layer);
+        for (const [box, value] of [
+          [x, drawn.x],
+          [y, drawn.y],
+          [width, percentOf(layer, "width")],
+          [height, percentOf(layer, "height")],
+        ] as const) {
+          box.show(value);
+          box.setDisabled(value === undefined || (box === x || box === y ? !canPlace(at, layer) : disabled));
+        }
+        lock.show(disabled);
+        const whole = wholeOf(layer);
+        const size = sizeOf(layer, at);
+        reset.disabled =
+          !whole ||
+          disabled ||
+          (layer.replacementFit
+            ? !layer.scaleX && !layer.scaleY
+            : size?.width === whole.width && size?.height === whole.height);
       },
     };
   }
 
-  function imageFitting(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
-    const section = el("div", "canvas-image-fitting");
-    const size =
+  function imageFitting(at: LayerPath, current: () => CanvasImageLayer | undefined, format: CanvasFormat) {
+    const element = el("div", "canvas-image-fitting");
+    const sizeToFit = (layer: CanvasImageLayer): Size | undefined =>
       ownSize(layer) ?? (layer.width && layer.height ? { width: layer.width, height: layer.height } : undefined);
-    const alignToCanvas = (fit: ReplacementFit, align?: ReplacementAlign) => {
-      if (!size) return;
+    const alignToCanvas = (change: Pick<CanvasImageLayer, "replacementFit" | "replacementAlign">) => {
+      const layer = current();
+      const size = layer && sizeToFit(layer);
+      if (!layer || !size) return;
+      const { replacementFit: fit = format.DEFAULT_IMAGE_FIT, replacementAlign: align } = { ...layer, ...change };
       const manual =
         !layer.replacementFit && layer.width && layer.height
           ? percentages((layer.width * 100) / size.width, (layer.height * 100) / size.height)
           : {};
-      changeLater(at, layer, {
+      changeLayer(at, {
         ...size,
         ...manual,
         x: 0,
@@ -8401,7 +8426,6 @@ export function createCanvasPane(
       });
     };
     const button = pickerButton();
-    button.disabled = !canReshape(at, layer) || !size;
     button.dataset.tooltip = "How the image scales to the canvas before Width and Height apply";
     const choices = format.REPLACEMENT_FITS.map((value) => ({
       value,
@@ -8411,36 +8435,36 @@ export function createCanvasPane(
       role: "Scaling",
       contextMenu: deps.contextMenu,
       pick(value) {
-        alignToCanvas(value as ReplacementFit, layer.replacementAlign);
-        const current = settingsBody.querySelector<HTMLElement>(".canvas-image-fitting");
-        current?.querySelector<HTMLButtonElement>(".picker")?.focus({ preventScroll: true });
-        current?.scrollIntoView?.({ block: "nearest" });
+        alignToCanvas({ replacementFit: value as ReplacementFit });
+        element.scrollIntoView?.({ block: "nearest" });
       },
     });
-    picker.show(layer.replacementFit ?? format.DEFAULT_IMAGE_FIT);
-    section.append(el("span", "canvas-image-fitting-heading", "Scaling"), button);
-    if (layer.replacementFit === "stretch") return section;
     const grid = el("div", "canvas-anchor");
     grid.setAttribute("role", "group");
     grid.setAttribute("aria-label", "Image alignment");
-    for (const align of Object.keys(format.REPLACEMENT_ANCHORS) as ReplacementAlign[]) {
+    const cells = (Object.keys(format.REPLACEMENT_ANCHORS) as ReplacementAlign[]).map((align) => {
       const cell = el("button", "canvas-anchor-cell");
       cell.type = "button";
-      cell.disabled = button.disabled;
       const label = `Align ${align.replace("-", " ")}`;
       cell.setAttribute("aria-label", label);
       cell.dataset.tooltip = label;
-      cell.setAttribute("aria-pressed", String(align === (layer.replacementAlign ?? "center")));
-      cell.addEventListener("click", () => {
-        alignToCanvas(layer.replacementFit ?? format.DEFAULT_IMAGE_FIT, align);
-        settingsBody
-          .querySelector<HTMLButtonElement>('.canvas-anchor-cell[aria-pressed="true"]')
-          ?.focus({ preventScroll: true });
-      });
+      cell.addEventListener("click", () => alignToCanvas({ replacementAlign: align }));
       grid.append(cell);
-    }
-    section.append(grid);
-    return section;
+      return { align, cell };
+    });
+    element.append(el("span", "canvas-image-fitting-heading", "Scaling"), button, grid);
+    return {
+      element,
+      show(layer: CanvasImageLayer) {
+        button.disabled = !canReshape(at, layer) || !sizeToFit(layer);
+        picker.show(layer.replacementFit ?? format.DEFAULT_IMAGE_FIT);
+        grid.hidden = layer.replacementFit === "stretch";
+        for (const { align, cell } of cells) {
+          cell.disabled = button.disabled;
+          cell.setAttribute("aria-pressed", String(align === (layer.replacementAlign ?? "center")));
+        }
+      },
+    };
   }
 
   let rotationField: ReturnType<typeof createNumberBox> | undefined;
@@ -8525,7 +8549,7 @@ export function createCanvasPane(
     if (layer?.kind === "adjustment") return modes.filter((mode) => mode.value !== "plus-lighter");
     if (layer?.kind !== "group") return modes;
     const through = { value: "pass-through", label: "Pass through", group: "Pass through" };
-    return [{ ...through, disabled: () => layer.opacity < 1 }, ...modes];
+    return [{ ...through, disabled: () => (layerMix()?.opacity ?? 1) < 1 }, ...modes];
   }
 
   // What picking `value` changes: a group passes through, or is isolated and
@@ -8585,21 +8609,30 @@ export function createCanvasPane(
   }
 
   // Pointing at a mode draws the layer in it, and only a pick saves.
-  function blendPicker(mix: Mix | undefined, role: string): HTMLButtonElement {
-    const button = pickerButton();
-    button.disabled = !mix || !canEditLayer(mix.at);
-    const picker = wireChoicePicker(button, mix?.choices ?? blendChoices(undefined), {
+  function blendPicker(mixNow: () => Mix | undefined, choices: PickerChoice[], role: string) {
+    const element = pickerButton();
+    const picker = wireChoicePicker(element, choices, {
       role,
       contextMenu: deps.contextMenu,
-      pick: (value) => mix && changeLayer(mix.at, mix.blended(value)),
+      pick(value) {
+        const mix = mixNow();
+        if (mix) changeLayer(mix.at, mix.blended(value));
+      },
       preview: {
-        show: (value) =>
-          mix && drawStage(replaceAt(layers, mix.at, { ...mix.layer, ...mix.blended(value) } as CanvasLayer)),
+        show(value) {
+          const mix = mixNow();
+          if (mix) drawStage(replaceAt(layers, mix.at, { ...mix.layer, ...mix.blended(value) } as CanvasLayer));
+        },
         end: () => drawStage(),
       },
     });
-    picker.show(mix?.blend ?? "normal");
-    return button;
+    return {
+      element,
+      show(mix: Mix | undefined) {
+        element.disabled = !mix || !canEditLayer(mix.at);
+        picker.show(mix?.blend ?? "normal");
+      },
+    };
   }
 
   // The name of the font a text layer is set in.
@@ -9243,6 +9276,16 @@ export function createCanvasPane(
     return field("LUT", element);
   }
 
+  function lutProblem(look: Pick<CanvasLutLayer, "lut">): string | undefined {
+    const read = cubeOf(look);
+    return typeof read === "object" && "problem" in read ? read.problem : undefined;
+  }
+
+  // What the fields below show, and the look they set.
+  function lutFacts(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): unknown[] {
+    return [target, look.lut, lutPathOf(look), lutFileOf(look), lutProblem(look), canEditLayer(target.at)];
+  }
+
   function lutSettings(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement[] {
     const picker = lutField(target, look);
     const file = lutPathOf(look) ?? look.lut;
@@ -9251,9 +9294,9 @@ export function createCanvasPane(
     }
     const found = isLutFile(look.lut) ? lutFileOf(look) : undefined;
     const fields = [picker, ...(found && !found.owned ? [linkedFileRow("LUT", found.path)] : [])];
-    const read = cubeOf(look);
-    if (typeof read === "object" && "problem" in read) {
-      fields.push(el("div", "inline-warning", `${basenameOf(file)} can't be drawn. ${read.problem}`));
+    const problem = lutProblem(look);
+    if (problem !== undefined) {
+      fields.push(el("div", "inline-warning", `${basenameOf(file)} can't be drawn. ${problem}`));
     }
     return fields;
   }
@@ -9298,7 +9341,8 @@ export function createCanvasPane(
         element,
         show() {
           const look = lookNow();
-          if (look?.filter === "lut") redrawFields(element, lutSettings(target(), look));
+          if (look?.filter === "lut")
+            redrawFields(element, lutFacts(target(), look), () => lutSettings(target(), look));
         },
       };
     }
@@ -9437,9 +9481,10 @@ export function createCanvasPane(
     };
   }
 
-  // The settings a layer has: text's, a fill's, or those of one shape.
-  type PanelFields = "text" | "object" | CanvasFillLayer["kind"] | ShapeName;
+  // The settings a layer has: an image's, text's, a fill's, or those of one shape.
+  type PanelFields = "image" | "text" | "object" | CanvasFillLayer["kind"] | ShapeName;
   function panelFields(layer: CanvasLayer | undefined): PanelFields | undefined {
+    if (isImage(layer)) return "image";
     if (layer?.kind === "shape") return layer.shape;
     return layer?.kind === "text" || layer?.kind === "object" || isFillLayer(layer) ? layer.kind : undefined;
   }
@@ -9454,9 +9499,10 @@ export function createCanvasPane(
     // being tried out on the stage.
     show(tried?: CanvasLayer): void;
   }
-  // A text or shape layer's settings, built once while it stays selected and
-  // set anew after each change, so a field keeps its focus and its typing as an
-  // edit redraws.
+  // A layer's settings, built once while it stays selected and set anew after
+  // each change. A field keeps its focus and its typing as an edit redraws, and
+  // Tab or a press reaches the next one: leaving a number is what keeps it, so
+  // fields built anew then would be gone from under either.
   let layerPanel: LayerPanel | undefined;
 
   // What a layer's panel is made of: the layer as it is, a change drawn and not
@@ -9869,6 +9915,54 @@ export function createCanvasPane(
     };
   }
 
+  // An image whose file is gone has no place or turn to set, and links another.
+  function imageSettings(at: LayerPath, format: CanvasFormat): LayerPanel {
+    const parts = panelParts(at, isImage);
+    const place = placeFields(at, parts);
+    const rotation = rotationSetting(at);
+    const rotationRow = field("Rotation", rotation.element);
+    const fitting = imageFitting(at, parts.current, format);
+    const notice = el("div", "canvas-settings-slot");
+    const linked = el("div", "canvas-settings-slot");
+    return {
+      at,
+      fields: "image",
+      nodes: [notice, place.element, rotationRow, linked, fitting.element],
+      show() {
+        const layer = parts.current();
+        if (!layer) return;
+        const image = imageOf(layer);
+        const editable = canEditLayer(at);
+        if (image) {
+          redrawFields(notice, [changedDigest(layer), image.path, editable], () => changedSource(at, layer));
+          place.show(layer);
+          rotation.show(layer);
+        } else {
+          const kept = shownExtrusion(layer) !== undefined && drawnFileOf(layer) !== undefined;
+          redrawFields(notice, [layer.src, kept, editable], () => missingImage(at, layer.src, kept));
+        }
+        place.element.hidden = !image;
+        rotationRow.hidden = !image;
+        const file = image?.owned ? undefined : image?.path;
+        redrawFields(linked, [file], () => (file === undefined ? [] : [linkedFileRow("image", file)]));
+        fitting.show(layer);
+      },
+    };
+  }
+
+  function missingImage(at: LayerPath, src: string, kept: boolean): HTMLElement[] {
+    const without = kept ? "The canvas keeps its last picture in 3D." : "The canvas draws without it.";
+    const warning = el("div", "inline-warning", `${src} isn't in the space. ${without}`);
+    const button = el("button", "btn", "Relink…");
+    button.type = "button";
+    button.disabled = !canEditLayer(at);
+    button.addEventListener("click", () => {
+      if (!path) return;
+      deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
+    });
+    return [warning, button];
+  }
+
   const newObjectSide = (): number => {
     const { width, height } = canvasSize();
     return layerSide(Math.round((Math.min(width, height) || DEFAULT_OBJECT_SIDE) * NEW_OBJECT_SHARE));
@@ -9992,7 +10086,7 @@ export function createCanvasPane(
     align.setCompact(true);
     const font = el("div", "canvas-text-row canvas-text-font");
     font.append(fontButton, weightButton, color.element, align.element);
-    const warning = el("div", "canvas-text-warning");
+    const warning = el("div", "canvas-settings-slot");
 
     // Use the preset scale for direct clicks. The full type limits would
     // leave most common sizes and spacings within a few pixels of one end.
@@ -10169,88 +10263,29 @@ export function createCanvasPane(
       return;
     }
     const at = selected;
-    if (layer.kind === "text" || layer.kind === "shape" || layer.kind === "object" || isFillLayer(layer)) {
-      if (!format) return;
-      if (!layerPanel || settingsBody.firstChild !== layerPanel.nodes[0]) {
-        layerPanel =
-          layer.kind === "text"
-            ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
-            : layer.kind === "shape"
-              ? layer.shape === "line"
-                ? lineSettings(at, format.EFFECT_LIMITS)
-                : shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
-              : layer.kind === "object"
-                ? objectSettings(at)
-                : layer.kind === "solid"
-                  ? solidSettings(at)
-                  : gradientSettings(at);
-        settingsBody.replaceChildren(...layerPanel.nodes);
-      }
-      layerPanel.show();
-      return;
-    }
     if (layer.kind === "adjustment") {
       drawLook(at, layer);
       return;
     }
-    const shown = layerAtPath(shownLayers(), at);
-    if (format && isImage(shown)) drawImageSettings(at, shown, format);
-  }
-
-  // An image's settings, built anew when anything they show has changed. A
-  // picture of it in 3D that lands is no such change: the field in use would
-  // lose its focus to it.
-  let imagePanel: { shows: string; nodes: HTMLElement[]; show?(layer: CanvasImageLayer): void } | undefined;
-  function drawImageSettings(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): void {
-    const image = imageOf(layer);
-    const kept = image === undefined && shownExtrusion(layer) !== undefined && drawnFileOf(layer) !== undefined;
-    const shows = JSON.stringify([
-      ...[path, at, { ...layer, key: undefined, extrusion: undefined }, canvasSize(), isInfinite(), layerLock],
-      ...[image?.path, image?.version, image?.owned, ownSize(layer), kept, changedDigest(layer)],
-      ...[canEditLayer(at), canReshape(at, layer), canPlace(at, layer)],
-    ]);
-    if (shows === imagePanel?.shows && settingsBody.firstChild === imagePanel.nodes[0]) {
-      imagePanel.show?.(layer);
-      return;
+    if (!format) return;
+    if (!layerPanel || settingsBody.firstChild !== layerPanel.nodes[0]) {
+      layerPanel =
+        layer.kind === "text"
+          ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
+          : layer.kind === "shape"
+            ? layer.shape === "line"
+              ? lineSettings(at, format.EFFECT_LIMITS)
+              : shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
+            : layer.kind === "object"
+              ? objectSettings(at)
+              : layer.kind === "solid"
+                ? solidSettings(at)
+                : layer.kind === "gradient"
+                  ? gradientSettings(at)
+                  : imageSettings(at, format);
+      settingsBody.replaceChildren(...layerPanel.nodes);
     }
-    const fitting = imageFitting(at, layer, format);
-    if (!image) {
-      const without = kept ? "The canvas keeps its last picture in 3D." : "The canvas draws without it.";
-      const warning = el("div", "inline-warning", `${layer.src} isn't in the space. ${without}`);
-      const button = el("button", "btn", "Relink…");
-      button.type = "button";
-      button.disabled = !canEditLayer(at);
-      button.addEventListener("click", () => {
-        if (!path) return;
-        deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
-      });
-      imagePanel = { shows, nodes: [warning, button, fitting] };
-      settingsBody.replaceChildren(...imagePanel.nodes);
-      return;
-    }
-    const place = placeFields(at, layer);
-    const rotation = rotationSetting(at);
-    rotation.show(layer);
-    // Replacing the focused input would take the next arrow key from it. Keep
-    // typing and slider focus distinct.
-    const focused = settingsBody.querySelector<HTMLInputElement>(".canvas-rotation input:focus");
-    imagePanel = {
-      shows,
-      nodes: [
-        ...changedSource(at, layer),
-        place.element,
-        field("Rotation", rotation.element),
-        ...(image.owned ? [] : [linkedFileRow("image", image.path)]),
-        fitting,
-      ],
-      show(now) {
-        place.show();
-        rotation.show(now);
-      },
-    };
-    settingsBody.replaceChildren(...imagePanel.nodes);
-    if (focused)
-      rotation.element.querySelector<HTMLInputElement>(`input[type="${focused.type}"]`)?.focus({ preventScroll: true });
+    layerPanel.show();
   }
 
   // A mask goes by its layer's name, as its type.
@@ -10310,7 +10345,10 @@ export function createCanvasPane(
   function drawLook(at: LayerPath, look: AdjustmentLook): void {
     if (look.filter === "lut") {
       const layer = layerAtPath(layers, at);
-      redrawFields(settingsBody, [...(layer ? changedSource(at, layer) : []), ...lutSettings({ at }, look)]);
+      redrawFields(settingsBody, [layer && changedDigest(layer), ...lutFacts({ at }, look)], () => [
+        ...(layer ? changedSource(at, layer) : []),
+        ...lutSettings({ at }, look),
+      ]);
       return;
     }
     if (settingsBody.firstChild !== adjustmentPanel?.element) {
