@@ -484,6 +484,18 @@ test("tries each weight on the canvas as it is pointed at, and saves the one pic
 
   await weights.click();
   const slider = menu.getByRole("slider", { name: "Thicken" });
+  const weight = menu.getByRole("menuitemradio");
+  await page.keyboard.press("End");
+  for (const [key, back] of [
+    ["ArrowUp", weight.last()],
+    ["ArrowDown", weight.first()],
+  ] as const) {
+    await expect(weight.last()).toHaveClass(/highlighted/);
+    await page.keyboard.press("ArrowDown");
+    await expect(slider).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(back).toHaveClass(/highlighted/);
+  }
   const track = await slider.boundingBox();
   if (!track) throw new Error("no slider");
   const [start, middle] = [track.x + 4, track.y + track.height / 2];

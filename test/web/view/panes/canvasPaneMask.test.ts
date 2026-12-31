@@ -366,6 +366,20 @@ describe("painting a mask", () => {
     expect(layer().mask).toBeUndefined();
     expect(picked()).not.toContain("Mask of sky");
   });
+
+  it("keeps the keyboard as Remove goes with the mask, for Undo to bring it back", async () => {
+    const { find, mask, pane, pickMask } = await setup([image("sky", { mask: MASK })]);
+    pickMask("sky");
+    const remove = find("[aria-label='Remove the mask']");
+    // Nothing is laid out here for a browser's own answer.
+    remove.checkVisibility = () => !remove.hidden;
+    remove.focus();
+    remove.click();
+    expect(mask()).toBeUndefined();
+    expect(document.activeElement).toBe(pane.controls);
+    pane.keyEdit("undo");
+    expect(mask()).toMatchObject(MASK);
+  });
 });
 
 describe("moving a mask and its layer", () => {

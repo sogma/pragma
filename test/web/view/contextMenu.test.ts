@@ -1477,6 +1477,26 @@ describe("contextMenu", () => {
       expect(document.activeElement?.className).toBe("context-menu-slider-input");
     });
 
+    it.each([
+      [["Thin", "Regular", "Black"], "Black", "Thin"],
+      [["Regular"], "Regular", "Regular"],
+    ])("goes from a slider under %j up to the last of them and down to the first", (labels, last, first) => {
+      const { contextMenu, anchor, key } = openPicker();
+      const slider = { label: "Thicken", stops: [{ value: "0", label: "None" }], value: "0", change: () => {} };
+      contextMenu.open({ items: labels.map((label) => ({ label, run() {} })), anchor, picker: true, slider });
+      const press = (name: string) => {
+        key(name);
+        return document.activeElement === menu() ? menu()?.querySelector("button.highlighted")?.textContent : "slider";
+      };
+      key("End");
+      expect([press("ArrowDown"), press("ArrowUp"), press("ArrowDown"), press("ArrowDown")]).toEqual([
+        "slider",
+        last,
+        "slider",
+        first,
+      ]);
+    });
+
     it("walks its rows with the arrow keys and picks with Enter or Space", () => {
       const { key, highlighted, picked, element, rows } = openPicker();
       key("ArrowDown");

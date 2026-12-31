@@ -4989,6 +4989,79 @@ describe("selecting, deleting and taking edits back", () => {
     expect(saved()).toBe(flatTags(content));
   });
 
+  it("keeps the keyboard in the Controls tab as a step goes on to another layer, for the next to follow", async () => {
+    const layers: CanvasLayer[] = [MARK, { ...MARK, name: "Other" }];
+    const marks = newCanvasHtml({ width: 100, height: 80, layers }, PATH);
+    const { pane, saved } = await opened(marks);
+    const turn = (index: number, angle: string) => {
+      pressRow(pane, index);
+      const track = pane.controls?.querySelector<HTMLInputElement>('.canvas-rotation input[type="range"]');
+      if (!track) throw new Error("no track");
+      pressSetting(track);
+      track.focus();
+      track.value = angle;
+      for (const type of ["input", "change"]) track.dispatchEvent(new Event(type));
+      return saved();
+    };
+    const first = turn(0, "30");
+    const second = turn(1, "45");
+
+    const steps = (["undo", "undo", "redo", "redo"] as const).map((edit) => {
+      pane.keyEdit(edit);
+      return saved();
+    });
+    expect(steps).toEqual([first, flatTags(marks), first, second]);
+    expect(document.activeElement).toBe(pane.controls);
+    expect(pane.canKeyEdit("delete")).toBe(false);
+  });
+
+  it.each(["Align top left", "Lock the ratio", "Reset width and height to 100%", "Reset rotation"])(
+    "lets Undo and Redo follow a press on an image's %s",
+    async (label) => {
+      const turned = newCanvasHtml({ width: 100, height: 80, layers: [{ ...BIG, rotation: 30 }, SMALL] }, PATH);
+      const top = { ...BOTH["art/top.png"], size: { width: 30, height: 20 } };
+      const { open, pane, saved } = setup(turned, { ...BOTH, "art/top.png": top });
+      await open();
+      const press = (name: string) => {
+        const button = control<HTMLButtonElement>(pane, name);
+        pressSetting(button);
+        button.focus();
+        button.click();
+        return saved();
+      };
+      const hidden = press("Hide Big");
+      const pressed = press(label);
+      expect(pressed === hidden).toBe(label === "Lock the ratio");
+
+      pane.keyEdit("undo");
+      expect(saved()).toBe(pressed === hidden ? flatTags(turned) : hidden);
+      pane.keyEdit("redo");
+      expect(saved()).toBe(pressed);
+    },
+  );
+
+  it("lets Undo and Redo follow a press that switches its own button off", async () => {
+    const mixed: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: "Mix",
+      filter: "channel-mixer",
+      mixer: { r: [50, 50, 0, 0] },
+      opacity: 1,
+    };
+    const mixes = newCanvasHtml({ width: 100, height: 80, layers: [mixed, SMALL] }, PATH);
+    const { pane, saved } = await opened(mixes);
+    const reset = control<HTMLButtonElement>(pane, "Reset all channels");
+    reset.focus();
+    reset.click();
+    const pressed = saved();
+    expect(reset.disabled).toBe(true);
+    expect(document.activeElement).toBe(pane.controls);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(flatTags(mixes));
+    pane.keyEdit("redo");
+    expect(saved()).toBe(pressed);
+  });
+
   it("looks up an image a step brings back that the files looked up on reopening don't hold", async () => {
     const setUp = await opened();
     const { pane, saved, stage } = setUp;

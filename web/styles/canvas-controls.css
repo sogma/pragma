@@ -14,6 +14,9 @@
   overflow-y: auto;
   padding: 0 10px var(--scroll-end-padding);
   isolation: isolate;
+  /* It takes focus for the canvas's keys, where no control has it: a ring
+     around the whole tab would mark nothing. */
+  outline: none;
 }
 
 @supports selector(::-webkit-scrollbar) {

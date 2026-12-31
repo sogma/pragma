@@ -6594,6 +6594,61 @@ test("undoes a pick from a setting's list with no press in between, and scrolls 
   expect([await scrolls(), (await spill()) < 0]).toEqual([false, true]);
 });
 
+test("keeps Undo and Redo on the keyboard as a step or a press takes the control in use away", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/steps.canvas.html`;
+  const words = { ...TEXT_DEFAULTS, kind: "text", x: 10, size: 40, opacity: 1 } as const;
+  const layers: CanvasLayer[] = [
+    { ...words, name: "Upper", text: "Upper", y: 10 },
+    { ...words, name: "Lower", text: "Lower", y: 100 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 400, height: 200, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await openCanvas(page, canvasPath);
+  const rows = await canvasPanels(page);
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  const drawn = page.locator(".editor-canvas .canvas-box > li");
+  const turns = () => drawn.evaluateAll((all) => all.map((each) => (each as HTMLElement).style.transform).join());
+  const step = async (keys: string, turned: string) => {
+    await page.keyboard.press(`ControlOrMeta+${keys}`);
+    await expect.poll(turns).toBe(turned);
+  };
+  const turn = async (index: number, value: string) => {
+    await rows.nth(index).click();
+    await controls.getByRole("button", { name: "Show rotation presets" }).click();
+    await page.getByRole("menuitemradio", { name: value, exact: true }).click();
+  };
+
+  // On to the other layer's settings and back.
+  const [none, first, both] = [",", "rotate(30deg),", "rotate(30deg),rotate(45deg)"];
+  await turn(0, "30°");
+  await turn(1, "45°");
+  await step("z", first);
+  await step("z", none);
+  await step("Shift+z", first);
+  await step("Shift+z", both);
+
+  // Reset goes off as it is pressed, its slider going on with the keys.
+  await controls.getByRole("button", { name: "Reset rotation" }).focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(turns).toBe(first);
+  await expect(controls.getByRole("slider", { name: "Rotation", exact: true })).toBeFocused();
+  await step("z", both);
+
+  // A press on none of the controls.
+  const tab = page.locator(".canvas-controls");
+  const box = await tab.boundingBox();
+  if (!box) throw new Error("no Controls tab");
+  await tab.click({ position: { x: box.width / 2, y: box.height - 4 } });
+  await step("z", first);
+});
+
 test("adds an SVG from Add layer at its own size, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

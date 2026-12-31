@@ -653,6 +653,9 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     slider?.input.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
+      // A menu with no search box takes the list's keys itself, with the slider
+      // in it: this press would walk on from the row it comes back to.
+      event.stopPropagation();
       const count = rows().length;
       highlighted = count === 0 ? -1 : event.key === "ArrowDown" ? 0 : count - 1;
       keys.focus();

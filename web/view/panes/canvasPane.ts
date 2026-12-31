@@ -6670,9 +6670,12 @@ export function createCanvasPane(
   // ---- The Controls tab ----
 
   const controlsPart = el("div", "canvas-controls scroll-end-fade");
+  // A press between its controls leaves it the keyboard, for Undo to reach the
+  // canvas from.
+  controlsPart.tabIndex = -1;
 
   // Fields drawn anew at every change, whose picker hands its focus to the one
-  // after it: left on the page, the keyboard's Undo wouldn't reach the canvas.
+  // after it, for the keyboard to open the list again.
   function redrawFields(box: HTMLElement, fields: readonly HTMLElement[]): void {
     const focused = box.querySelector(".picker:focus");
     box.replaceChildren(...fields);
@@ -8486,7 +8489,12 @@ export function createCanvasPane(
     const reset = showReset ? iconButton("canvas-slider-reset", "Reset rotation") : undefined;
     if (reset) {
       reset.append(el("span", "canvas-slider-reset-glyph"));
-      reset.addEventListener("click", () => changeLayer(at, { rotation: undefined }));
+      // The slider takes the keyboard, as after a pick from the list: the press
+      // switches this button off.
+      reset.addEventListener("click", () => {
+        element.querySelector<HTMLElement>('input[type="range"]')?.focus({ preventScroll: true });
+        changeLayer(at, { rotation: undefined });
+      });
       element.append(reset);
     }
     return {
@@ -10097,7 +10105,20 @@ export function createCanvasPane(
     );
   }
 
+  // A control can go with the settings it was in, or be switched off by its own
+  // press. The tab takes the keyboard then: left on the page, the next Undo
+  // wouldn't reach the canvas, and on the stage, Delete would take the layer.
   function drawSettings(): void {
+    const held = controlsPart.contains(document.activeElement);
+    drawSelectedSettings();
+    if (!held) return;
+    const focused = document.activeElement;
+    const kept =
+      controlsPart.contains(focused) && !focused?.matches(":disabled") && focused?.checkVisibility?.() !== false;
+    if (!kept) controlsPart.focus({ preventScroll: true });
+  }
+
+  function drawSelectedSettings(): void {
     rotationField = undefined;
     stripShown = layerMix() !== undefined;
     applySections();
@@ -10210,8 +10231,8 @@ export function createCanvasPane(
     const place = placeFields(at, layer);
     const rotation = rotationSetting(at);
     rotation.show(layer);
-    // Replacing the focused input would send the next arrow key or Redo
-    // outside the canvas. Keep typing and slider focus distinct.
+    // Replacing the focused input would take the next arrow key from it. Keep
+    // typing and slider focus distinct.
     const focused = settingsBody.querySelector<HTMLInputElement>(".canvas-rotation input:focus");
     imagePanel = {
       shows,
