@@ -5673,6 +5673,17 @@ test("sets a layer's adjustments and effects in sections under its settings, the
   await expect(tab.locator(".canvas-part-name")).toHaveText(["Shadow"]);
   await expect(fold("Shadow")).toHaveAttribute("aria-expanded", "false");
   expect(await scrolled()).toBe(0);
+
+  const remove = page.getByRole("menuitem", { name: "Delete", exact: true });
+  await fold("Shadow").press("Shift+F10");
+  await expect(remove).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(fold("Shadow")).toBeFocused();
+  await fold("Shadow").click({ button: "right" });
+  await remove.click();
+  await expect(section("Shadow")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(fold("Shadow")).toHaveAttribute("aria-expanded", "false");
 });
 
 test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
@@ -5747,6 +5758,86 @@ test("samples a group's own Levels after the look of a LUT file inside it", asyn
         .evaluate((path: SVGPathElement) => [0.5, 255.5].map((x) => path.isPointInFill(new DOMPoint(x, 90)))),
     )
     .toEqual([true, false]);
+});
+
+test("previews a Curves preset, undoes one pick and reuses a personal curve on an image after reload", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const blueInRed = async () => (await sample(await box.screenshot()))[0][2];
+  await page.locator(".canvas-view .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
+  const identity = 'data-settings="rgb(0 0, 255 255)"';
+  await expect.poll(text).toContain(identity);
+  const picker = page.locator(".canvas-layer-settings-head").getByRole("button", { name: /^Curves presets/ });
+  await expect(picker).toHaveAccessibleName("Curves presets: Custom");
+  await picker.press("ArrowDown");
+  const faded = page.getByRole("menuitemradio", { name: "Faded blacks" });
+  await faded.hover();
+  await expect.poll(blueInRed).toBeGreaterThan(15);
+  expect(await text()).toContain(identity);
+  await page.keyboard.press("Escape");
+  await expect.poll(blueInRed).toBeLessThan(5);
+  await expect(picker).toHaveAccessibleName("Curves presets: Custom");
+
+  await picker.click();
+  await faded.click();
+  const settings = 'data-settings="rgb(0 24, 64 60, 192 200, 255 244)"';
+  await expect.poll(text).toContain(settings);
+  await expect(picker).toHaveAccessibleName("Curves presets: Faded blacks");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(identity);
+  await expect(picker).toHaveAccessibleName("Curves presets: Custom");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(text).toContain(settings);
+  await expect(picker).toHaveAccessibleName("Curves presets: Faded blacks");
+
+  const editor = page.locator("#inspector-controls .canvas-curves");
+  await editor.getByRole("button", { name: "Point 2, Input 64, Output 60" }).click();
+  const output = editor.getByRole("textbox", { name: "Output" });
+  await output.fill("85");
+  await output.press("Enter");
+  await expect(picker).toHaveAccessibleName("Curves presets: Custom");
+  const personal = "rgb(0 24, 64 85, 192 200, 255 244)";
+  await expect.poll(text).toContain(`data-settings="${personal}"`);
+  const beforeSave = await text();
+  await picker.click();
+  await page.getByRole("menuitem", { name: "Save preset…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Save Curves preset" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(folder);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(picker).toHaveAccessibleName(`Curves presets: ${folder}`);
+  expect(await text()).toBe(beforeSave);
+
+  await page.reload();
+  await rows.locator(".canvas-layer-name", { hasText: "Curves" }).click();
+  await expect(picker).toHaveAccessibleName("Curves presets: Custom");
+  const dot = rows.locator(".canvas-layer-name", { hasText: "Dot" });
+  await dot.click();
+  await dot.click({ button: "right" });
+  await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
+  const attached = page.locator(".canvas-part-head").getByRole("button", { name: /^Curves presets/ });
+  await attached.click();
+  await page.getByRole("menuitemradio", { name: folder }).click();
+  await expect.poll(text).toContain(`data-adjust="curves(${personal})"`);
+  await expect(attached).toHaveAccessibleName(`Curves presets: ${folder}`);
+  await expect(page.locator(".canvas-part-head > .canvas-curve-preset + .canvas-layer-eye")).toBeVisible();
+  await page.locator(".canvas-part-head .canvas-section-toggle").press("Shift+F10");
+  await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect.poll(text).not.toContain(`data-adjust="curves(${personal})"`);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(`data-adjust="curves(${personal})"`);
 });
 
 test("edits a Curves point live, drags it off the grid, undoes and resets a point or all channels", async ({

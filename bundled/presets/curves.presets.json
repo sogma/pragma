@@ -1,0 +1,19 @@
+{
+  "version": "0.1",
+  "presets": [
+    { "name": "Faded blacks", "settings": "rgb(0 24, 64 60, 192 200, 255 244)" },
+    { "name": "Matte contrast", "settings": "rgb(0 30, 54 46, 117 131, 185 219, 255 246)" },
+    { "name": "High contrast", "settings": "rgb(0 0, 56 27, 129 143, 197 235, 255 255)" },
+    { "name": "Soft contrast", "settings": "rgb(0 9, 64 76, 128 128, 192 180, 255 246)" },
+    { "name": "Brighter midtones", "settings": "rgb(0 0, 48 56, 128 158, 208 223, 255 255)" },
+    { "name": "Darker midtones", "settings": "rgb(0 0, 48 32, 128 98, 208 200, 255 255)" },
+    {
+      "name": "Blue hour",
+      "settings": "rgb(0 6, 92 104, 173 184, 255 255) r(0 0, 112 73, 255 245) g(0 6, 164 173, 255 246) b(0 32, 125 158, 255 252)"
+    },
+    {
+      "name": "Amber light",
+      "settings": "rgb(0 8, 93 109, 191 198, 255 252) r(0 22, 105 142, 255 255) g(0 4, 128 128, 255 249) b(0 0, 126 93, 255 230)"
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import { SPACE_HEADER } from "../protocol/api.ts";
 import type { AuthCheck } from "./auth.ts";
 import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
+import { createFileCurvePresetStore } from "./curvePresetStore.ts";
 import { startMigrations } from "./migrations/index.ts";
 import { shippedContextSources } from "./modules.ts";
 import { hasProxyHeaders } from "./remoteAccess.ts";
@@ -122,6 +123,7 @@ export function createSpaceApiRoutes(
     waveforms: options.waveforms ?? createDiskWaveformStore(),
     canvasPictures: options.canvasPictures ?? createDiskCanvasPictureStore(),
     canvasCopies: options.canvasCopies ?? createDiskCanvasCopyStores(),
+    curvePresets: options.curvePresets ?? createFileCurvePresetStore(),
     changes: options.changes ?? createLocalChangeFeeds(),
     contextSources: options.contextSources ?? shippedContextSources(),
   };

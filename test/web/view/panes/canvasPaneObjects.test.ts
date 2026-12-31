@@ -740,6 +740,12 @@ describe("3D on text, images and shapes", () => {
     return row && { tooltip: row.tooltip, disabled: disabled?.() === true, run: () => run?.() };
   };
   const section = ({ panels }: Pane) => panels.querySelector<HTMLElement>('.canvas-part-section[aria-label="3D"]');
+  const openSectionMenu = (pane: Pane) => {
+    const header = section(pane)?.querySelector(".canvas-part-head");
+    expect.assert(header);
+    header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(pane.contextMenu.labels()).toEqual(["Delete"]);
+  };
   const { blue: BLUE, yellow: YELLOW } = LOGO_COLORS;
   const color = (pane: Pane, part: "Depth" | "Bevel", name: string) => {
     pane.panels.querySelector<HTMLButtonElement>(`[aria-label^="${part} color: "]`)?.click();
@@ -960,7 +966,8 @@ describe("3D on text, images and shapes", () => {
       expect(pane.ball().hidden).toBe(true);
       for (const name of ["Depth", "Bevel", "Shine", "Turn"]) expect(pane.field(name).disabled).toBe(true);
       expect(pane.find<HTMLButtonElement>("Light enabled").disabled).toBe(true);
-      expect((pane.find("Remove 3D") as HTMLButtonElement).disabled).toBe(true);
+      openSectionMenu(pane);
+      expect(() => pane.contextMenu.pick("Delete")).toThrow("no row");
     });
 
     it.each([true, false])(
@@ -1104,7 +1111,8 @@ describe("3D on text, images and shapes", () => {
     it("leaves the flat layer once removed", async () => {
       const pane = await setup([solid(image("sky"))]);
       pane.press("sky");
-      pane.find("Remove 3D").click();
+      openSectionMenu(pane);
+      pane.contextMenu.pick("Delete");
       await pane.settled(1);
       expect(pane.solids()[0]).toMatchObject({ src: "art/sky.png" });
       expect(pane.solids()[0].extrusion).toBeUndefined();

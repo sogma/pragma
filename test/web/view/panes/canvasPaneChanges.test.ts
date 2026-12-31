@@ -575,21 +575,24 @@ describe("a change to the open canvas waiting for an answer", () => {
     const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
     const before = changed(WAS, (layers) => layers.map((layer) => ({ ...layer, shadow }) as CanvasLayer));
     const newContent = changed(before, (layers) => layers.filter(({ name }) => name !== "Birds"));
-    const { pane, open, press, show } = setup(before);
+    const { pane, deps, open, press, show } = setup(before);
     await open();
     pane.propose({ ...edit, before, newContent }, vi.fn(), false, vi.fn());
-    // Whether the shadow can be taken off, where the picked layer has its section.
-    const removable = () =>
-      [...(pane.controls?.querySelectorAll<HTMLButtonElement>(".canvas-part-section .canvas-part-remove") ?? [])].map(
-        (button) => !button.disabled,
-      );
+    const head = () => pane.controls?.querySelector(".canvas-part-head");
+    const expectNoMenu = () => {
+      const shadow = head();
+      expect.assert(shadow);
+      deps.contextMenu.open.mockClear();
+      shadow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      expect(deps.contextMenu.open).not.toHaveBeenCalled();
+    };
     press("Birds");
-    expect(removable()).toEqual([]);
+    expect(head()).toBeNull();
     press("Title");
-    expect(removable()).toEqual([false]);
+    expectNoMenu();
     show("original");
     press("Birds");
-    expect(removable()).toEqual([false]);
+    expectNoMenu();
   });
 
   it("lands on Accept as the assistant's save, in one step Undo takes back", async () => {

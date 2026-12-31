@@ -47,10 +47,16 @@ function setup({ reduced = false } = {}) {
   const fields: Record<string, { show: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; part(): Part }> =
     {};
   const parts = { now: [] as ShownPart<Kind, Part>[] };
-  const remove = vi.fn(({ at }: Part) => {
+  const openMenu = vi.fn<(part: Part, point: { x: number; y: number }, afterDelete: () => void) => void>();
+  const deleteFromMenu = (kind: Kind) => {
+    toggle(kind).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    const choice = openMenu.mock.lastCall;
+    expect.assert(choice);
+    const [{ at }, , afterDelete] = choice;
     parts.now = parts.now.filter(({ part }) => part.at !== at).map((each, index) => ({ ...each, part: { at: index } }));
     sections.show(parts.now);
-  });
+    afterDelete();
+  };
   const sections = createPartSections<Kind, Part>({
     scroller,
     layerHead,
@@ -71,7 +77,7 @@ function setup({ reduced = false } = {}) {
       bar.dataset.at = String(at);
     },
     toggleHidden: vi.fn(),
-    remove,
+    openMenu,
     refresh: () => sections.show(parts.now),
   });
   scroller.append(layerHead, sections.element);
@@ -83,9 +89,21 @@ function setup({ reduced = false } = {}) {
   const section = (kind: Kind) => sections.element.querySelector<HTMLElement>(`[aria-label="${kind}"]`) as HTMLElement;
   const toggle = (kind: Kind) =>
     section(kind).querySelector<HTMLButtonElement>(".canvas-section-toggle") as HTMLElement;
-  const trash = (kind: Kind) => section(kind).querySelector<HTMLButtonElement>(".canvas-part-remove") as HTMLElement;
   const order = () => [...sections.element.children].map((each) => each.getAttribute("aria-label"));
-  return { sections, scroller, layerToggle, scrollTo, folded, fields, show, section, toggle, trash, order };
+  return {
+    sections,
+    scroller,
+    layerToggle,
+    scrollTo,
+    folded,
+    fields,
+    show,
+    section,
+    toggle,
+    openMenu,
+    deleteFromMenu,
+    order,
+  };
 }
 
 describe("the sections of a layer's parts", () => {
@@ -122,14 +140,35 @@ describe("the sections of a layer's parts", () => {
     expect(fields.film.show).toHaveBeenCalledTimes(2);
   });
 
+  it("opens the menu at the pointer or below the focused header without unfolding it", () => {
+    const { show, toggle, folded, openMenu, order } = setup();
+    folded.add("shadow");
+    show("levels", "shadow");
+    const button = toggle("shadow");
+    const bar = button.parentElement;
+    expect.assert(bar);
+    expect(bar.children).toHaveLength(2);
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 64, 300, 32));
+    const mouse = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 42, clientY: 80 });
+    expect(button.dispatchEvent(mouse)).toBe(false);
+    expect(openMenu).toHaveBeenCalledWith({ at: 1 }, { x: 42, y: 80 }, expect.any(Function));
+    for (const keys of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
+      const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+      expect(button.dispatchEvent(event)).toBe(false);
+      expect(openMenu).toHaveBeenLastCalledWith({ at: 1 }, { x: 20, y: 96 }, expect.any(Function));
+    }
+    expect(folded.has("shadow")).toBe(true);
+    expect(order()).toEqual(["levels", "shadow"]);
+  });
+
   it("gives the focus to the heading after the one taken off, or before it, or the layer's", () => {
-    const { show, trash, toggle, layerToggle } = setup();
+    const { show, deleteFromMenu, toggle, layerToggle } = setup();
     show("levels", "film", "shadow");
-    trash("levels").click();
+    deleteFromMenu("levels");
     expect(document.activeElement).toBe(toggle("film"));
-    trash("shadow").click();
+    deleteFromMenu("shadow");
     expect(document.activeElement).toBe(toggle("film"));
-    trash("film").click();
+    deleteFromMenu("film");
     expect(document.activeElement).toBe(layerToggle);
   });
 

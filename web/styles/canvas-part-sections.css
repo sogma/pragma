@@ -136,10 +136,29 @@
   background-color: currentColor;
 }
 
-.canvas-part-remove {
-  visibility: hidden;
+.canvas-part-head:has(> .canvas-curve-preset) .canvas-section-toggle {
+  flex: 1 0 auto;
 }
 
-.canvas-part-section > .canvas-pinned-head:is(:hover, :focus-within) .canvas-part-remove {
-  visibility: visible;
+.canvas-curve-preset {
+  --picker-gap: 4px;
+  max-width: 45%;
+  height: 24px;
+  padding-inline: 5px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--small-font-size);
+}
+
+.canvas-curve-preset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.canvas-curve-preset:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-highlight);
 }

@@ -486,7 +486,6 @@ function sectionOf(pane: { controls?: HTMLElement }, name: string) {
     element,
     head: element.querySelector<HTMLElement>(".canvas-part-head") as HTMLElement,
     toggle: button(".canvas-section-toggle"),
-    trash: button(".canvas-part-remove"),
     eye: button(".canvas-layer-eye"),
   };
 }
@@ -2126,6 +2125,14 @@ const row = (rows: Row[], label: string) => {
   if (!found) throw new Error(`no ${label} row`);
   return found;
 };
+
+function sectionDelete(pane: Pane, deps: SetUp["deps"], name: string): Row {
+  deps.contextMenu.open.mockClear();
+  sectionOf(pane, name).head.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  const items: Row[] = deps.contextMenu.open.mock.lastCall?.[0].items ?? [];
+  expect(items.map((item) => item.label)).toEqual(["Delete"]);
+  return row(items, "Delete");
+}
 
 describe("groups and blend modes", () => {
   const things = (fields: Partial<CanvasGroup> = {}): CanvasGroup => ({
@@ -7142,9 +7149,9 @@ describe("layer effects", () => {
     expect(marks()[0]?.getAttribute("aria-label")).toBe("Blend mode: Screen");
   });
 
-  it("hides an effect from its eye, still listed, and removes it from the trash or with Delete", async () => {
+  it("hides an effect from its eye and removes it from its heading's menu or with Delete", async () => {
     const both = { ...TOP, stroke: STROKE, shadow: SHADOW };
-    const { open, pane, saved, stage } = setup(
+    const { open, pane, deps, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [both, UNDER] }, PATH),
       BOTH,
     );
@@ -7161,8 +7168,7 @@ describe("layer effects", () => {
     expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
     expect(fx(pane)?.classList.contains("off")).toBe(false);
     pressEffect(pane, "Shadow");
-    expect(layerControl<HTMLButtonElement>(pane, "Remove the shadow").hidden).toBe(false);
-    layerControl<HTMLButtonElement>(pane, "Remove the shadow").click();
+    sectionDelete(pane, deps, "Shadow").run();
     expect(saved()).not.toContain("data-shadow");
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(heading(pane)).toBe("Image");
@@ -7234,13 +7240,17 @@ describe("layer effects", () => {
 
   it("has no eye over the canvas's own settings, and on a locked layer works for the layer alone", async () => {
     const locked = { ...TOP, stroke: STROKE, locked: true };
-    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [locked, UNDER] }, PATH), BOTH);
+    const { open, pane, deps, saved } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [locked, UNDER] }, PATH),
+      BOTH,
+    );
     await open();
     pane.showCanvasSettings();
     expect(headEye(pane).hidden).toBe(true);
     pressEffect(pane, "Stroke");
-    const { element, toggle, trash, eye } = sectionOf(pane, "Stroke");
-    expect([toggle.disabled, trash.disabled, eye.disabled]).toEqual([false, true, true]);
+    const { element, toggle, eye } = sectionOf(pane, "Stroke");
+    expect([toggle.disabled, eye.disabled]).toEqual([false, true]);
+    expect(sectionDelete(pane, deps, "Stroke").disabled?.()).toBe(true);
     const fields = [...element.querySelectorAll<HTMLInputElement>(".canvas-layer-settings-body input")];
     expect(fields.length).toBeGreaterThan(0);
     expect(fields.every((field) => field.disabled)).toBe(true);
@@ -7496,7 +7506,7 @@ describe("a layer's own adjustments", () => {
     expect(stage()[0].getAttribute("style")).not.toContain("film-");
     layerControl<HTMLButtonElement>(pane, "Show the film").click();
     expect(film()).toContain("grain(42 1.173469");
-    layerControl<HTMLButtonElement>(pane, "Remove the film").click();
+    sectionDelete(pane, deps, "Film").run();
     expect(film()).toBeUndefined();
   });
 
@@ -7596,7 +7606,7 @@ describe("a layer's own adjustments", () => {
     expect(crossed()).toEqual(["Grayscale"]);
   });
 
-  it("hides one from its eye, still listed, and removes it from the trash or with Delete", async () => {
+  it("hides one from its eye and removes it from its heading's menu or with Delete", async () => {
     const top = {
       ...TOP,
       adjustments: [
@@ -7604,7 +7614,7 @@ describe("a layer's own adjustments", () => {
         { filter: "grayscale" as const, amount: 50 },
       ],
     };
-    const { open, pane, saved, stage } = setup(
+    const { open, pane, deps, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH),
       BOTH,
     );
@@ -7618,7 +7628,7 @@ describe("a layer's own adjustments", () => {
     layerControl<HTMLButtonElement>(pane, "Show the invert").click();
     expect(saved()).toContain('data-adjust="invert(100%); grayscale(50%) hidden"');
     pressPart(pane, "Invert");
-    layerControl<HTMLButtonElement>(pane, "Remove the invert").click();
+    sectionDelete(pane, deps, "Invert").run();
     expect(saved()).toContain('data-adjust="grayscale(50%) hidden"');
     expect(heading(pane)).toBe("Image");
     pressPart(pane, "Grayscale");
@@ -7875,10 +7885,12 @@ describe("the sections under a layer's settings", () => {
 
   it("keeps another part picked, and the keys, as one is taken off from its section", async () => {
     const setUp = await openLayers([PHOTO, UNDER]);
-    const { pane, saved } = setUp;
+    const { pane, deps, saved } = setUp;
     pressPart(setUp, "Grayscale");
     const grayscale = numberField(pane, "Grayscale");
-    sectionOf(pane, "Sepia").trash.click();
+    const remove = sectionDelete(pane, deps, "Sepia");
+    expect(chosen(setUp)).toBe("Grayscale");
+    remove.run();
     expect(sectionNames(pane)).toEqual(["Invert", "Grayscale", "Blur", "Shadow"]);
     expect(chosen(setUp)).toBe("Grayscale");
     expect(document.activeElement).toBe(sectionOf(pane, "Invert").toggle);
@@ -7886,13 +7898,13 @@ describe("the sections under a layer's settings", () => {
     expect(numberField(pane, "Grayscale")).toBe(grayscale);
     enterNumber(pane, "Grayscale", "60");
     expect(saved()).toContain('data-adjust="invert(100%); grayscale(60%)"');
-    sectionOf(pane, "Shadow").trash.click();
+    sectionDelete(pane, deps, "Shadow").run();
     expect(document.activeElement).toBe(sectionOf(pane, "Blur").toggle);
-    sectionOf(pane, "Grayscale").trash.click();
+    sectionDelete(pane, deps, "Grayscale").run();
     expect(chosen(setUp)).toBeUndefined();
     expect(rowNamed(setUp, "Top").getAttribute("aria-selected")).toBe("true");
-    sectionOf(pane, "Invert").trash.click();
-    sectionOf(pane, "Blur").trash.click();
+    sectionDelete(pane, deps, "Invert").run();
+    sectionDelete(pane, deps, "Blur").run();
     expect(sectionNames(pane)).toEqual([]);
     expect(document.activeElement).toBe(pane.controls?.querySelector(".canvas-layer-settings-head button"));
   });
@@ -7901,7 +7913,7 @@ describe("the sections under a layer's settings", () => {
     const setUp = await openLayers([PHOTO, UNDER]);
     const { pane } = setUp;
     pressPart(setUp, "Grayscale");
-    sectionOf(pane, "Sepia").trash.click();
+    sectionDelete(pane, setUp.deps, "Sepia").run();
     pane.keyEdit("undo");
     expect([sectionNames(pane)[0], chosen(setUp)]).toEqual(["Sepia", "Grayscale"]);
     pane.keyEdit("redo");

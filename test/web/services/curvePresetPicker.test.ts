@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CurvePresetsResponse } from "../../../src/protocol/api.ts";
+import { fetchCurvePresets, saveCurvePreset } from "../../../web/core/apiClient.ts";
+import { createCurvePresetPicker } from "../../../web/services/curvePresetPicker.ts";
+import type { DialogService } from "../../../web/services/dialog.ts";
+import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+
+vi.mock("../../../web/core/apiClient.ts", () => ({ fetchCurvePresets: vi.fn(), saveCurvePreset: vi.fn() }));
+
+const personal = { name: "Warm", settings: "r(0 10, 255 255)" };
+const pragma = { name: "Cool", settings: "b(0 20, 255 255)" };
+const presets = { personal: [personal], pragma: [pragma] };
+
+function picker(list: CurvePresetsResponse = presets) {
+  vi.mocked(fetchCurvePresets).mockResolvedValue(list);
+  const menus = fakeContextMenu();
+  const confirm = vi.fn<DialogService["confirm"]>();
+  const prompt = vi.fn<DialogService["prompt"]>();
+  const { button, show } = createCurvePresetPicker({
+    menus,
+    clearOf: document.body,
+    announce: vi.fn(),
+    dialog: () => ({ confirm, prompt }),
+  });
+  const target = { editable: true, curves: {}, preview: vi.fn(), pick: vi.fn() };
+  document.body.append(button);
+  show(target);
+  return { button, show, target, menus, confirm, prompt };
+}
+
+afterEach(() => {
+  vi.resetAllMocks();
+  document.body.replaceChildren();
+});
+
+describe("Curves preset picker", () => {
+  it("offers the user's presets first and searches both collections", async () => {
+    const { button, menus, target } = picker();
+    button.click();
+    await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
+    expect(menus.labels()).toEqual(["Custom", "Personal", "Warm", "Pragma", "Cool", "Save preset…"]);
+    expect(menus.labels("COOL")).toEqual(["Pragma", "Cool"]);
+    expect(menus.labels("warm")).toEqual(["Personal", "Warm"]);
+    menus.pick("Custom");
+    expect(target.pick).toHaveBeenCalledWith(undefined);
+  });
+
+  it("keeps Pragma available and blocks a save over a damaged collection", async () => {
+    const { button, menus } = picker({ personal: [], pragma: [pragma], personalError: "Unreadable collection" });
+    button.click();
+    await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
+    expect(menus.labels()).toEqual(["Custom", "Pragma", "Cool", "Unreadable collection"]);
+  });
+
+  it("drops a late response when another curve takes the field and disables the picker for locked layers", async () => {
+    const { button, menus, show, target } = picker();
+    button.click();
+    show({ ...target, curves: {} });
+    await Promise.resolve();
+    expect(menus.opened).toHaveLength(0);
+    show({ ...target, editable: false });
+    button.click();
+    expect(fetchCurvePresets).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires confirmation to update a Personal preset with a matching name", async () => {
+    const { button, menus, confirm, prompt, target } = picker();
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    prompt.mockImplementation(async ({ submit }) => {
+      expect(await submit?.("Warm")).toContain("different name");
+      expect(saveCurvePreset).not.toHaveBeenCalled();
+      await submit?.("Warm");
+      return "Warm";
+    });
+    button.click();
+    await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
+    menus.pick("Save preset…");
+    await vi.waitFor(() => expect(target.pick).toHaveBeenCalled());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(saveCurvePreset).toHaveBeenCalledWith({ name: "Warm", settings: "rgb(0 0, 255 255)", replace: true });
+  });
+});

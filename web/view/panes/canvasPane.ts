@@ -95,6 +95,7 @@ import {
   shapeProportion,
 } from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
+import { type Curves, formatCurves } from "../../../src/protocol/curves.ts";
 import { entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { isBuiltInLook } from "../../../src/protocol/looks.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
@@ -385,6 +386,7 @@ import { exportCanvas, type LeftOutLayer } from "../../services/canvasExport.ts"
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
+import { type CurveChoice, createCurvePresetPicker } from "../../services/curvePresetPicker.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
@@ -1253,6 +1255,7 @@ interface LayerSelection {
 // What an Undo or Redo shows beside the text it restores.
 interface ShownEdit {
   selected: LayerPath | undefined;
+  curvePicks: ReadonlyMap<string, CurveChoice>;
   multiple?: LayerSelection;
   onMask: boolean;
   origin: { x: number; y: number };
@@ -1392,8 +1395,12 @@ export function createCanvasPane(
   const history = createEditHistory<ShownEdit>();
   const historyList = createCanvasHistory(history, jumpHistory);
   const offGone = deps.painted.onGone((name) => history.forget((text) => text.includes(name)));
+  // A preset name is a choice in this editor. Undo can restore it even
+  // though the canvas only saves the points.
+  let curvePicks: ReadonlyMap<string, CurveChoice> = new Map();
   const shownNow = (): ShownEdit => ({
     selected,
+    curvePicks,
     multiple,
     onMask: currentMask() !== undefined,
     origin,
@@ -5449,6 +5456,7 @@ export function createCanvasPane(
     if (text !== step.text) history.replaced(text);
     deps.painted.use(path, text);
     const shown = step.view;
+    curvePicks = shown.curvePicks;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
     }
@@ -6705,17 +6713,16 @@ export function createCanvasPane(
     folded: foldedParts,
     createEye,
     createFields: partFields,
-    drawHead({ bar, glyph, remove, eye }, { at, part }) {
+    drawHead({ bar, glyph, eye }, { at, part }) {
       const layer = layerAtPath(layers, at);
       if (!layer) return;
       bar.classList.toggle("concealed", isShut(layer, part));
       paintPart(glyph, layer, part);
-      remove.setAttribute("aria-label", `Remove ${partNoun(layer, part)}`);
-      remove.disabled = !canEditLayer(at);
+      if ("adjust" in part && kindOf(layer, part) === "curves") showCurvePicker(eye, { at, index: part.adjust });
       showEye(eye, at, layer, part);
     },
     toggleHidden: ({ at, part }) => toggleHidden(at, part),
-    remove: ({ at, part }) => removePart(at, part),
+    openMenu: (placed, point, afterDelete) => openPartMenu(placed, point, { from: "header", afterDelete }),
     refresh() {
       // A layer switched off is on the stage only for an open Levels to sample.
       const layer = selectedLayer();
@@ -7139,7 +7146,7 @@ export function createCanvasPane(
     return look ? lookItem(look.filter).label : "";
   }
 
-  // The same in a sentence: "Remove the film", "Hide the LUT", "Show 3D".
+  // The same in a sentence: "Hide the LUT", "Show 3D".
   function partNoun(layer: CanvasLayer, part: LayerPart): string {
     const name = partName(layer, part);
     if ("effect" in part && part.effect === "extrusion") return name;
@@ -7730,7 +7737,11 @@ export function createCanvasPane(
     const partRow = target.closest<HTMLElement>(".canvas-layer-part");
     if (partRow) {
       event.preventDefault();
-      return openPartMenu(partRow, { x: event.clientX, y: event.clientY });
+      const at = rowPath(partRow);
+      const part = rowPart(partRow);
+      if (!part) return;
+      if (!samePath(at, selected) || partKey(part) !== partKey(currentPart())) pick(at, part);
+      return openPartMenu({ at, part }, { x: event.clientX, y: event.clientY }, { from: "row" });
     }
     const row = target.closest<HTMLElement>(".canvas-layer-row");
     if (!row || target.closest("input")) return;
@@ -7938,24 +7949,29 @@ export function createCanvasPane(
     });
   }
 
-  // An adjustment's or effect's row, selected first as a layer's row is.
-  function openPartMenu(row: HTMLElement, point: { x: number; y: number }): void {
-    const at = rowPath(row);
-    const part = rowPart(row);
-    if (!part) return;
-    if (!samePath(at, selected) || partKey(part) !== partKey(currentPart())) pick(at, part);
+  function openPartMenu(
+    { at, part }: PlacedPart,
+    point: { x: number; y: number },
+    source: { from: "row" } | { from: "header"; afterDelete(): void },
+  ): void {
     if (!canEdit()) return;
+    const layer = layerAtPath(layers, at);
     deps.contextMenu.open({
       at: point,
       ariaLabel: "effect" in part ? "Effect" : "Adjustment",
+      picker: source.from === "header",
       items: [
-        ...("adjust" in part ? adjustmentMoves(at, part.adjust) : []),
+        ...(source.from === "row" && "adjust" in part ? adjustmentMoves(at, part.adjust) : []),
         {
           label: "Delete",
           glyph: "var(--icon-trash)",
           danger: true,
           disabled: () => lockedAt(at),
-          run: () => removePart(at, part),
+          run: () => {
+            if (layerAtPath(layers, at) !== layer || !canEditLayer(at)) return;
+            removePart(at, part);
+            if (source.from === "header") source.afterDelete();
+          },
         },
       ],
     });
@@ -8707,6 +8723,58 @@ export function createCanvasPane(
     };
   }
 
+  const curvePickers = new WeakMap<HTMLElement, ReturnType<typeof createCurvePresetPicker>>();
+  let curveTrial: { original: Curves; curves: Curves } | undefined;
+
+  function showCurvePicker(before: HTMLElement, target: LookTarget): void {
+    const { at, index } = target;
+    const layer = layerAtPath(layers, at);
+    const look = lookOf(layer, index);
+    if (!layer || look?.filter !== "curves") return;
+    let picker = curvePickers.get(before);
+    if (!picker) {
+      picker = createCurvePresetPicker({
+        menus: deps.contextMenu,
+        clearOf: controlsPart,
+        dialog: () => dialogsOver(deps.dialog(), group.element),
+        announce: (message) => group.announce(message),
+      });
+      curvePickers.set(before, picker);
+      before.before(picker.button);
+    }
+    picker.button.hidden = false;
+    // Removing a different adjustment shifts the index of this curve.
+    const ordinal =
+      index !== undefined && takesEffects(layer)
+        ? layer.adjustments?.slice(0, index).filter((part) => part.filter === "curves").length
+        : undefined;
+    const key = `${layer.id ?? pathKey(at)}/${ordinal ?? "layer"}`;
+    const picked = curvePicks.get(key);
+    const edits = lookEdits(() => target, "curves");
+    picker.show({
+      curves: look.curves,
+      selected: picked?.settings === formatCurves(look.curves) ? picked : undefined,
+      editable: canEditLayer(at),
+      preview(curves) {
+        curveTrial = curves && { original: look.curves, curves };
+        if (curves) edits.preview({ curves });
+        else drawStage();
+        if (index !== undefined) drawSections();
+        else if (selectedLayer() === layer) adjustmentPanel?.show(look);
+      },
+      pick(choice, curves) {
+        if (selectedLayer() !== layer || !canEditLayer(at)) return;
+        if (curves) edits.change({ curves });
+        const next = new Map(curvePicks);
+        if (choice) next.set(key, choice);
+        else next.delete(key);
+        curvePicks = next;
+        if (index === undefined) drawSettingsHead();
+        else drawSections();
+      },
+    });
+  }
+
   function adjustmentSettings(target: () => LookTarget, filter: PanelLook): LookSettings {
     const { element, show, sample, dispose } = createAdjustmentFields(filter, {
       ...lookEdits(target, filter),
@@ -8729,7 +8797,11 @@ export function createCanvasPane(
       element,
       dispose,
       show(look) {
-        show(look, canEditLayer(target().at));
+        const tried =
+          look.filter === "curves" && curveTrial?.original === look.curves
+            ? { ...look, curves: curveTrial.curves }
+            : look;
+        show(tried, canEditLayer(target().at));
         if (!sampler) return;
         const { width, height } = canvasSize();
         const input = levelsInput(target(), width, height);
@@ -10102,6 +10174,14 @@ export function createCanvasPane(
     settingsName.textContent = layer?.name ?? stripExtension(basenameOf(path ?? ""));
     const mask = currentMask();
     settingsType.textContent = !layer ? "Canvas" : mask ? "Mask" : LAYER_TYPES[layer.kind ?? "image"];
+    if (selected && !mask && layer?.kind === "adjustment" && layer.filter === "curves") {
+      settingsType.hidden = true;
+      showCurvePicker(settingsEye, { at: selected });
+    } else {
+      settingsType.hidden = false;
+      const picker = curvePickers.get(settingsEye);
+      if (picker) picker.button.hidden = true;
+    }
     showButton.hidden = !layer || listInSight;
     // A mask's settings have a switch of their own.
     settingsEye.hidden = !layer || layer.kind === "unsupported" || !!mask || isTakenOut(layer);
@@ -10909,6 +10989,7 @@ export function createCanvasPane(
     deps.painted.loaded(file.path, file.content);
     deps.painted.use(file.path, content);
     const kept = history.opened(file.path, content);
+    if (opened) curvePicks = new Map();
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];

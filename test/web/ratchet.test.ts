@@ -517,6 +517,7 @@ const STORE_MODULES = [
   "src/config/credentials.ts",
   "src/config/loadConfig.ts",
   "src/server/canvasPictureStore.ts",
+  "src/server/curvePresetStore.ts",
   "src/server/threadStore.ts",
   "src/server/generationStore.ts",
   "src/server/grantStore.ts",

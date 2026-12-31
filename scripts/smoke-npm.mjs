@@ -135,6 +135,9 @@ try {
   const sizes = await fetch(`${base}/api/sizes`);
   check(sizes.ok, `GET /api/sizes answered ${sizes.status}.`);
   check((await sizes.json()).sizes.length > 0, "GET /api/sizes listed none of Pragma's own sizes.");
+  const curves = await fetch(`${base}/api/presets/curves`);
+  check(curves.ok, `GET /api/presets/curves answered ${curves.status}.`);
+  check((await curves.json()).pragma.length > 0, "The package has no built-in Curves presets.");
   const luts = await fetch(`${base}/api/luts`);
   check(luts.ok, `GET /api/luts answered ${luts.status}.`);
   check((await luts.json()).luts.length > 0, "GET /api/luts listed none of Pragma's own LUTs.");

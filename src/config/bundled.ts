@@ -9,6 +9,7 @@ const presets = path.join(root, "presets");
 export const bundled = {
   space: path.join(root, "space"),
   presets: {
+    curves: path.join(presets, "curves.presets.json"),
     templates: path.join(presets, "templates"),
     sizes: path.join(presets, "sizes"),
     luts: path.join(presets, "luts"),

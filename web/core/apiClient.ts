@@ -62,6 +62,7 @@ import type {
   CreateSiteErrorBody,
   CreateSiteRequestBody,
   CreateSiteResponse,
+  CurvePresetsResponse,
   DefaultEffortRequestBody,
   DefaultModelRequestBody,
   DeleteEntryRequestBody,
@@ -203,6 +204,7 @@ import type {
   RestoreSkillRequest,
   RootPathsResponse,
   RunLogRequestBody,
+  SaveCurvePresetRequestBody,
   SaveMcpServerRequestBody,
   SaveProviderRequestBody,
   SavePublisherRequestBody,
@@ -1080,6 +1082,18 @@ export async function fetchTemplateStartingName(template: string, source?: "prag
     fallback: "Failed to read the template",
   });
   return body.name;
+}
+
+export function fetchCurvePresets(): Promise<CurvePresetsResponse> {
+  return request<CurvePresetsResponse>("/api/presets/curves", { fallback: "Couldn't load Curves presets" });
+}
+
+export function saveCurvePreset(body: SaveCurvePresetRequestBody): Promise<CurvePresetsResponse> {
+  return request<CurvePresetsResponse>("/api/presets/curves", {
+    method: "POST",
+    body,
+    fallback: "Couldn't save the Curves preset",
+  });
 }
 
 /** Pragma's own size Tables, which a size picker lists after the space's. */

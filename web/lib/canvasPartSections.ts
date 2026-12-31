@@ -2,7 +2,7 @@
 // each of its adjustments and effects. Folding one folds its kind on every
 // layer. The layer's heading stays pinned at the top of the tab, and the
 // heading of the section being read under it.
-import { el, iconButton, must } from "./dom.ts";
+import { el, must } from "./dom.ts";
 import { flash } from "./flash.ts";
 
 /** What a section holds, built when it is first open. */
@@ -18,7 +18,6 @@ export interface PartFields {
 export interface PartHead {
   bar: HTMLElement;
   glyph: HTMLElement;
-  remove: HTMLButtonElement;
   eye: HTMLButtonElement;
 }
 
@@ -40,7 +39,7 @@ export interface PartSectionsOptions<Kind extends string, Part> {
   createFields(kind: Kind, part: () => Part): PartFields;
   drawHead(head: PartHead, part: Part): void;
   toggleHidden(part: Part): void;
-  remove(part: Part): void;
+  openMenu(part: Part, point: { x: number; y: number }, afterDelete: () => void): void;
   /** A section was folded or opened, and waits to be shown so. */
   refresh(): void;
 }
@@ -106,28 +105,35 @@ export function createPartSections<Kind extends string, Part>(options: PartSecti
     toggle.type = "button";
     const glyph = el("span", "canvas-layer-part-glyph");
     toggle.append(el("span", "disclosure"), glyph, el("span", "ellipsis canvas-part-name", name));
-    const remove = iconButton("canvas-settings-action canvas-part-remove", `Remove ${name}`, "Remove");
-    remove.append(el("span", "canvas-effect-remove-glyph"));
     const eye = options.createEye(() => options.toggleHidden(section.part));
     const bar = el("div", "canvas-part-head");
-    bar.append(toggle, remove, eye);
+    bar.append(toggle, eye);
     const pinned = el("div", "canvas-pinned-head flash-heading");
     pinned.append(bar);
     root.append(pinned);
-    const section: Section<Kind, Part> = { kind, part, element: root, toggle, head: { bar, glyph, remove, eye } };
+    const section: Section<Kind, Part> = { kind, part, element: root, toggle, head: { bar, glyph, eye } };
     toggle.addEventListener("click", () => {
       if (!folded.delete(kind)) folded.add(kind);
       options.refresh();
       keepPinned(scroller, root, layerHead.offsetHeight);
     });
-    remove.addEventListener("click", () => {
+    function openMenu(x: number, y: number): void {
       const at = sections.indexOf(section);
-      const next = sections[at + 1] ?? sections[at - 1];
-      options.remove(section.part);
-      // Left on the page, the keyboard's Undo wouldn't reach the canvas.
-      if (!sections.includes(section)) {
+      options.openMenu(section.part, { x, y }, () => {
+        // Left on the page, the keyboard's Undo wouldn't reach the canvas.
+        const next = sections[at] ?? sections[at - 1];
         (next?.toggle ?? must<HTMLElement>("button", layerHead)).focus({ preventScroll: true });
-      }
+      });
+    }
+    bar.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      openMenu(event.clientX, event.clientY);
+    });
+    bar.addEventListener("keydown", (event) => {
+      if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+      event.preventDefault();
+      const { left, bottom } = bar.getBoundingClientRect();
+      openMenu(left, bottom);
     });
     return section;
   }

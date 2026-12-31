@@ -1,6 +1,6 @@
 # Bundled files
 
-Pragma copies `space/` when it creates a space. It reads built-in templates, canvas sizes and LUTs from `presets/` in the application package, so every space can use them.
+Pragma copies `space/` when it creates a space. It reads built-in templates, canvas sizes, Curves presets and LUTs from `presets/` in the application package, so every space can use them.
 
 ## `space/`
 
@@ -34,6 +34,10 @@ Pragma's own canvas sizes, which New Canvas and Canvas Size offer after a space'
 - **Names stay generic.** A size is named for what it is for, never for a service or a brand.
 - **A `group` column is a select**, its options in the order the groups show.
 - **Keep sizes out of `presets/templates/`**, where every file is offered as a template.
+
+## `presets/curves.presets.json`
+
+The **Pragma** collection is read-only. The **Personal** collection uses the same filename and format in the configuration directory's `presets/` folder. Each file holds `"version": "0.1"` and a `presets` array in menu order. Each entry has a unique `name` within its collection and a `settings` string in the [Curves settings format](../docs/canvas.md#color-adjustments).
 
 ## `presets/luts/`
 

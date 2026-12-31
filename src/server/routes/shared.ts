@@ -9,6 +9,7 @@ import type { AgentEndpoint } from "../apiServer.ts";
 import type { ContextSourceRegistry } from "../assistantContext.ts";
 import type { CanvasCopyStores, CanvasPictureStore } from "../canvasPictureStore.ts";
 import type { ChangeFeeds } from "../changeFeeds.ts";
+import type { CurvePresetStore } from "../curvePresetStore.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import type { AgentFlowCompletion } from "../flowAccess.ts";
 import { PathAccessError } from "../rootedFiles.ts";
@@ -68,6 +69,7 @@ export interface RouteContext extends AgentHosts {
   waveforms: WaveformStore;
   canvasPictures: CanvasPictureStore;
   canvasCopies: CanvasCopyStores;
+  curvePresets: CurvePresetStore;
   /** Whether the space's or a library's folders changed: the host's to
    * supply, since what can follow a tree depends on where it is stored. */
   changes: ChangeFeeds;
@@ -89,6 +91,7 @@ export interface RouteOptions extends AgentHosts {
   waveforms?: WaveformStore;
   canvasPictures?: CanvasPictureStore;
   canvasCopies?: CanvasCopyStores;
+  curvePresets?: CurvePresetStore;
   changes?: ChangeFeeds;
   contextSources?: ContextSourceRegistry;
 }

@@ -912,6 +912,19 @@ export interface SpacePresetsResponse {
   problem?: string;
 }
 
+export interface CurvePreset {
+  name: string;
+  settings: string;
+}
+
+// GET and POST /api/presets/curves. An unreadable Personal collection
+// leaves Pragma's available, but blocks saving until the file is fixed.
+export interface CurvePresetsResponse {
+  personal: CurvePreset[];
+  pragma: CurvePreset[];
+  personalError?: string;
+}
+
 // ---- /api/space/tags: the space's tags
 
 // The tags `_tags.json` declares, in its order. `problem` says why a file
@@ -3156,6 +3169,12 @@ export type SpaceBookmarkChangeRequestBody = BookmarkChange;
 
 // POST /api/space/presets: one listed folder's change, its folder rooted.
 export type SpacePresetChangeRequestBody = PresetChange;
+
+// POST /api/presets/curves always writes to Personal. Only an explicit
+// replacement can change a preset with the same name.
+export interface SaveCurvePresetRequestBody extends CurvePreset {
+  replace?: boolean;
+}
 
 // /api/file (PUT), /api/prompt/save
 

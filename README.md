@@ -173,7 +173,9 @@ Use Settings → AI Models to manage providers and Settings → Publishing to ma
 - macOS: `~/Library/Application Support/pragma/config.json`
 - Windows: `%APPDATA%\pragma\config.json`
 
-`PRAGMA_CONFIG_DIR` changes the configuration directory. A minimal file:
+`PRAGMA_CONFIG_DIR` changes the configuration directory. Canvas saves Personal Curves presets in `presets/curves.presets.json` under that directory, shared across spaces. Applying a preset copies its points into the canvas, so the file keeps its appearance on other computers.
+
+Here is a minimal `config.json`.
 
 ```json
 {
