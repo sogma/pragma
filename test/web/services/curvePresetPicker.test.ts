@@ -19,7 +19,6 @@ function picker(list: CurvePresetsResponse = presets) {
   const prompt = vi.fn<DialogService["prompt"]>();
   const { button, show } = createCurvePresetPicker({
     menus,
-    clearOf: document.body,
     announce: vi.fn(),
     dialog: () => ({ confirm, prompt }),
   });
@@ -39,7 +38,8 @@ describe("Curves preset picker", () => {
     const { button, menus, target } = picker();
     button.click();
     await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
-    expect(menus.labels()).toEqual(["Custom", "Personal", "Warm", "Pragma", "Cool", "Save preset…"]);
+    expect(menus.labels()).toEqual(["Custom", "Personal", "Warm", "Pragma", "Cool"]);
+    expect(menus.rows()[0].trailingAction).toMatchObject({ label: "Save preset…", glyph: "var(--icon-plus)" });
     expect(menus.labels("COOL")).toEqual(["Pragma", "Cool"]);
     expect(menus.labels("warm")).toEqual(["Personal", "Warm"]);
     menus.pick("Custom");
@@ -51,6 +51,7 @@ describe("Curves preset picker", () => {
     button.click();
     await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
     expect(menus.labels()).toEqual(["Custom", "Pragma", "Cool", "Unreadable collection"]);
+    expect(menus.rows()[0].trailingAction).toBeUndefined();
   });
 
   it("drops a late response when another curve takes the field and disables the picker for locked layers", async () => {
@@ -75,8 +76,14 @@ describe("Curves preset picker", () => {
     });
     button.click();
     await vi.waitFor(() => expect(menus.isOpen(button)).toBe(true));
-    menus.pick("Save preset…");
-    await vi.waitFor(() => expect(target.pick).toHaveBeenCalled());
+    const save = menus.rows()[0].trailingAction;
+    expect.assert(save);
+    await save.run();
+    expect(target.pick).toHaveBeenCalledExactlyOnceWith({
+      name: "Warm",
+      source: "personal",
+      settings: "rgb(0 0, 255 255)",
+    });
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(saveCurvePreset).toHaveBeenCalledWith({ name: "Warm", settings: "rgb(0 0, 255 255)", replace: true });
   });

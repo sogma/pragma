@@ -21,7 +21,6 @@ interface Target {
 
 export function createCurvePresetPicker(options: {
   menus: PickerMenus;
-  clearOf: HTMLElement;
   dialog(): Pick<DialogService, "confirm" | "prompt">;
   announce(message: string): void;
 }) {
@@ -72,6 +71,13 @@ export function createCurvePresetPicker(options: {
       rows.push({
         label: "Custom",
         checked: () => !asked.selected,
+        trailingAction: presets.personalError
+          ? undefined
+          : {
+              label: "Save preset…",
+              glyph: "var(--icon-plus)",
+              run: () => (current(asked) ? save(asked, presets.personal) : undefined),
+            },
         run: () => {
           if (current(asked)) asked.pick(undefined);
         },
@@ -102,17 +108,7 @@ export function createCurvePresetPicker(options: {
         });
       }
     }
-    if (!filter) {
-      if (presets.personalError) rows.push({ label: presets.personalError, group: "save" });
-      else
-        rows.push({
-          label: "Save preset…",
-          group: "save",
-          icon: true,
-          glyph: "var(--icon-plus)",
-          run: () => (current(asked) ? save(asked, presets.personal) : undefined),
-        });
-    }
+    if (!filter && presets.personalError) rows.push({ label: presets.personalError, group: "save" });
     return rows;
   }
 
@@ -128,7 +124,6 @@ export function createCurvePresetPicker(options: {
         ariaLabel: "Curves presets",
         search: "Search presets",
         align: "end",
-        clearOf: options.clearOf,
         items: (query) => items(asked, presets, query),
       });
     } catch (error) {

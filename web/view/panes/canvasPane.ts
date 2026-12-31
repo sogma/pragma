@@ -8735,7 +8735,6 @@ export function createCanvasPane(
     if (!picker) {
       picker = createCurvePresetPicker({
         menus: deps.contextMenu,
-        clearOf: controlsPart,
         dialog: () => dialogsOver(deps.dialog(), group.element),
         announce: (message) => group.announce(message),
       });

@@ -387,6 +387,60 @@ describe("contextMenu", () => {
     expect(menu()?.querySelector(".context-menu-results button")?.textContent).toBe("match >");
   });
 
+  it("keeps an action beside a choice separate from choosing it, by pointer or keyboard", () => {
+    const { contextMenu } = setup();
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    const run = vi.fn();
+    const action = vi.fn();
+    const open = () => {
+      contextMenu.open({
+        anchor,
+        picker: true,
+        items: [
+          {
+            label: "Custom",
+            checked: () => true,
+            run,
+            trailingAction: { label: "Save", glyph: "var(--icon-plus)", run: action },
+          },
+          { label: "Other", checked: () => false, run },
+        ],
+        search: { placeholder: "Search", filter: () => [] },
+      });
+      const buttons = menu()?.querySelectorAll("button");
+      expect.assert(buttons);
+      return [...buttons];
+    };
+    const key = (key: string) =>
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    const [choice, save, other] = open();
+    expect(save.parentElement).toBe(choice.parentElement);
+    expect(save.getAttribute("role")).toBe("menuitem");
+    expect(save.getAttribute("aria-label")).toBe("Save");
+    expect(save.hasAttribute("aria-checked")).toBe(false);
+    key("ArrowDown");
+    expect(other.classList.contains("highlighted")).toBe(true);
+    key("ArrowUp");
+    expect(choice.classList.contains("highlighted")).toBe(true);
+    key("ArrowRight");
+    expect(save.classList.contains("highlighted")).toBe(true);
+    key("ArrowLeft");
+    expect(choice.classList.contains("highlighted")).toBe(true);
+    key("ArrowRight");
+    key("Enter");
+    expect(action).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(anchor);
+    open()[1].click();
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
+    open()[0].click();
+    expect(run).toHaveBeenCalledOnce();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a row that opens a file where Ctrl+Enter, Ctrl+Alt+Enter, a click or the middle button asks", async () => {
     const { contextMenu } = setup();
     const opened: string[] = [];

@@ -50,7 +50,7 @@
    its own colour. The row's colour reads it where that colour is set (the
    rules above and below), never here: without an ink, a colour set here
    would replace the checked row's accent. */
-.context-menu button:not(:disabled, .danger, .context-menu-tile):is(.highlighted, :hover:not(:has(> .highlighted) > *)),
+.context-menu button:not(:disabled, .danger, .context-menu-tile):is(.highlighted, :hover:not(.menu-tracked)),
 .context-menu-item.has-submenu:is(
   :hover,
   :has(> .context-submenu > .context-menu-search:focus),
@@ -73,7 +73,7 @@
 }
 
 /* Delete keeps its red fill under the keys as well as the pointer. */
-.context-menu button.danger:not(:disabled):is(.highlighted, :hover:not(:has(> .highlighted) > *)) {
+.context-menu button.danger:not(:disabled):is(.highlighted, :hover:not(.menu-tracked)) {
   background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }

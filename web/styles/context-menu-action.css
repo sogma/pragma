@@ -1,0 +1,30 @@
+/* The choice paints the whole row. Its end padding keeps the check
+   clear of the separate action, even when the label fills the row. */
+.context-menu-pair {
+  --action-size: 25px;
+  display: grid;
+}
+
+.context-menu-pair > button {
+  grid-area: 1 / 1;
+}
+
+.context-menu-pair > button:first-child {
+  padding-inline-end: calc(var(--action-size) + 8px);
+}
+
+.context-menu-pair > .context-menu-action {
+  place-self: center end;
+  width: var(--action-size);
+  height: var(--action-size);
+  padding: 0;
+  margin-inline-end: 2px;
+}
+
+.context-menu-pair > :is(:hover:not(.menu-tracked), .highlighted) + .context-menu-action {
+  --row-ink: var(--menu-cursor-ink);
+}
+
+.context-menu-action:enabled .context-menu-icon {
+  background-color: var(--row-ink, var(--text-secondary));
+}

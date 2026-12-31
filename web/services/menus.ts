@@ -63,6 +63,8 @@ export interface MenuItem {
   glyph?: string | ((context: CommandContext, arg: unknown) => string | undefined);
   // Trailing muted text: a value, a hint.
   detail?: string;
+  // A separate button beside a choice. Using it leaves the choice alone.
+  trailingAction?: { label: string; glyph: string; run(): void | Promise<void> };
   // A short category beside the name, kept visible when the name is clipped.
   pill?: string;
   // A second line under the label: what picking the row means.
@@ -128,6 +130,7 @@ export interface ResolvedMenuItem {
   entryIcon?: EntryIcon;
   glyph?: string;
   detail?: string;
+  trailingAction?: MenuItem["trailingAction"];
   pill?: string;
   description?: string;
   tooltip?: string;
@@ -370,6 +373,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         entryIcon: item.entryIcon,
         glyph,
         detail: item.detail,
+        trailingAction: item.trailingAction,
         pill: item.pill,
         description: item.description,
         tooltip: item.tooltip,

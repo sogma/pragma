@@ -5780,6 +5780,13 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   const picker = page.locator(".canvas-layer-settings-head").getByRole("button", { name: /^Curves presets/ });
   await expect(picker).toHaveAccessibleName("Curves presets: Custom");
   await picker.press("ArrowDown");
+  const menu = await page.getByRole("menu", { name: "Curves presets", exact: true }).boundingBox();
+  const anchor = await picker.boundingBox();
+  if (!menu || !anchor) throw new Error("Missing Curves preset menu or picker");
+  const gap = menu.y - (anchor.y + anchor.height);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(8);
+  expect(Math.abs(menu.x + menu.width - (anchor.x + anchor.width))).toBeLessThanOrEqual(1);
   const faded = page.getByRole("menuitemradio", { name: "Faded blacks" });
   await faded.hover();
   await expect.poll(blueInRed).toBeGreaterThan(15);
@@ -5810,10 +5817,37 @@ test("previews a Curves preset, undoes one pick and reuses a personal curve on a
   await expect.poll(text).toContain(`data-settings="${personal}"`);
   const beforeSave = await text();
   await picker.click();
-  await page.getByRole("menuitem", { name: "Save preset…" }).click();
+  const custom = page.getByRole("menuitemradio", { name: "Custom", exact: true });
+  const save = page.getByRole("menuitem", { name: "Save preset…", exact: true });
+  const check = custom.locator(".menu-item-check");
+  await expect(custom).toBeChecked();
+  await expect(check).toBeVisible();
+  await expect(save).toBeVisible();
+  const [row, tick, plus] = await Promise.all([
+    page.locator(".context-menu-pair").filter({ has: custom }).boundingBox(),
+    check.boundingBox(),
+    save.boundingBox(),
+  ]);
+  if (!row || !tick || !plus) throw new Error("Missing Custom row, checkmark or save button");
+  expect(plus.x).toBeGreaterThanOrEqual(tick.x + tick.width);
+  const endGap = row.x + row.width - (plus.x + plus.width);
+  expect(endGap).toBeGreaterThanOrEqual(0);
+  expect(endGap).toBeLessThan(plus.width / 2);
+  expect(plus.y + plus.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
+  await save.click();
   const dialog = page.getByRole("dialog", { name: "Save Curves preset" });
-  await dialog.getByRole("textbox", { name: "Name" }).fill(folder);
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await name.fill(folder);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(picker).toHaveAccessibleName(`Curves presets: ${folder}`);
+  await picker.click();
+  await expect(custom).not.toBeChecked();
+  await custom.hover();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(name).toHaveValue(folder);
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(picker).toHaveAccessibleName(`Curves presets: ${folder}`);
   expect(await text()).toBe(beforeSave);

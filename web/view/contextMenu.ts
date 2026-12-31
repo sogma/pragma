@@ -10,7 +10,7 @@ import { getSystemPath } from "../core/apiClient.ts";
 import { currentSpaceName } from "../core/pragmaLinks.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { buildSpinner, el, keyLabel, labelPill, setEntryIcon } from "../lib/dom.ts";
+import { buildSpinner, el, iconButton, keyLabel, labelPill, setEntryIcon } from "../lib/dom.ts";
 import { installPathChipMenu } from "../lib/fileChip.ts";
 import { isInOrOver, topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
@@ -72,6 +72,12 @@ interface RenderedSlider {
   row: HTMLElement;
   input: HTMLInputElement;
   end(): void;
+}
+
+function menuRows(list: HTMLElement): HTMLElement[] {
+  return [
+    ...list.querySelectorAll<HTMLElement>(":scope > button:enabled, :scope > .context-menu-pair > button:enabled"),
+  ];
 }
 
 export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
@@ -303,6 +309,21 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         });
       }
       decorate(row, item);
+      const action = item.trailingAction;
+      if (action && row instanceof HTMLButtonElement) {
+        const button = iconButton("context-menu-action", action.label);
+        button.setAttribute("role", "menuitem");
+        button.disabled = row.disabled;
+        button.dataset.tooltipSide = "right";
+        button.dataset.tooltipWait = "";
+        const glyph = el("span", "context-menu-icon");
+        glyph.style.setProperty("--glyph", action.glyph);
+        button.append(glyph);
+        button.addEventListener("click", () => pick(() => void action.run()));
+        const pair = el("div", "context-menu-pair");
+        pair.append(row, button);
+        row = pair;
+      }
       if (separated) row.classList.add("menu-item-separated");
       into.append(row);
     });
@@ -343,7 +364,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       input.value = "";
       input.dispatchEvent(new Event("input"));
     });
-    const rows = () => [...(results.hidden ? body : results).querySelectorAll<HTMLElement>(":scope > button:enabled")];
+    const rows = () => menuRows(results.hidden ? body : results);
     const track = navigate(
       input,
       rows,
@@ -611,7 +632,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         close();
         return;
       }
-      const count = rows().length;
+      const choices = rows();
+      const count = choices.length;
       const down = event.key === "ArrowDown";
       if (slider && (down || event.key === "ArrowUp") && (count === 0 || highlighted === (down ? count - 1 : 0))) {
         event.preventDefault();
@@ -624,10 +646,22 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       if (count === 0) return;
       // A search box keeps Home, End and typed keys for its own text.
       const onList = !typing && event.target === keys && !event.isComposing;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (
+        (event.key === "ArrowRight" || event.key === "ArrowLeft") &&
+        (onList || (typing && !keys.value && !event.isComposing))
+      ) {
+        const pair = choices[highlighted]?.parentElement;
+        const next = highlighted + (event.key === "ArrowRight" ? 1 : -1);
+        if (!pair?.classList.contains("context-menu-pair") || choices[next]?.parentElement !== pair) return;
         event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        highlighted = next;
+        highlight();
+      } else if (down || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = down ? 1 : count - 1;
         highlighted = (highlighted + step) % count;
+        // Up and down walk rows. The action beside a row has its own stop to the right.
+        if (choices[highlighted].classList.contains("context-menu-action")) highlighted = (highlighted + step) % count;
         highlight();
       } else if (onList && (event.key === "Home" || event.key === "End")) {
         event.preventDefault();
@@ -635,7 +669,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         highlight();
       } else if ((event.key === "Enter" || (event.key === " " && !typing)) && highlighted >= 0) {
         event.preventDefault();
-        const row = rows()[highlighted];
+        const row = choices[highlighted];
         const openAt = row && opensAt.get(row);
         const place = openAt && event.key === "Enter" ? openPlaceOf(event) : undefined;
         if (openAt && place) pick(() => openAt(place));
@@ -648,6 +682,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     return (previous) => {
       const choices = rows();
       choices.forEach((row, index) => {
+        row.classList.add("menu-tracked");
         row.addEventListener("mouseenter", () => {
           highlighted = index;
           highlight();
@@ -685,7 +720,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     input.placeholder = search.placeholder;
     const results = el("div", "context-menu-results");
     results.hidden = true;
-    const rows = () => [...(results.hidden ? body : results).querySelectorAll<HTMLElement>(":scope > button:enabled")];
+    const rows = () => menuRows(results.hidden ? body : results);
     const track = navigate(input, rows, () => !results.hidden, slider);
     input.addEventListener("input", () => {
       const query = input.value.trim();
@@ -828,7 +863,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     open(options) {
       const previous =
         options.picker && options.anchor && options.anchor === open?.anchor
-          ? open.element.querySelector<HTMLElement>(":scope > button.highlighted")
+          ? menuRows(open.element).find((row) => row.classList.contains("highlighted"))
           : undefined;
       close();
       const opener = document.activeElement;
@@ -862,7 +897,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const list = !search && options.picker && !options.onHover ? element : undefined;
       if (list) {
         list.tabIndex = -1;
-        const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > button:enabled")];
+        const rows = () => menuRows(list);
         const track = navigate(list, rows, () => options.highlightFirst ?? false, slider);
         track(previous ? rowItems.get(previous) : undefined);
       }

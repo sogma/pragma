@@ -38,6 +38,7 @@
 @import "./styles/tree-zoom.css" layer(components);
 @import "./styles/quick-open.css" layer(components);
 @import "./styles/context-menu.css" layer(primitives);
+@import "./styles/context-menu-action.css" layer(primitives);
 @import "./styles/context-menu-slider.css" layer(primitives);
 @import "./styles/context-menu-tiles.css" layer(primitives);
 @import "./styles/preset-menu.css" layer(primitives);
