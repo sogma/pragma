@@ -178,6 +178,10 @@ export function createPartSections<Kind extends string, Part>(options: PartSecti
     /** Shows a section for each of these, in order. One it has for a part of
      * the same kind stays, with what is folded, picked and typed in it. */
     show,
+    /** The part whose section holds `target`. */
+    partAt(target: Element): Part | undefined {
+      return sections.find((section) => section.element.contains(target))?.part;
+    },
     /** Shows this kind's part again, where its section is open. */
     update(kind: Kind): void {
       if (!folded.has(kind)) sections.find((section) => section.kind === kind)?.fields?.show();

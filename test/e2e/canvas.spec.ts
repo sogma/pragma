@@ -5686,6 +5686,75 @@ test("sets a layer's adjustments and effects in sections under its settings, the
   await expect(fold("Shadow")).toHaveAttribute("aria-expanded", "false");
 });
 
+test("picks the row of the section in use in the list of layers, past what folds it, and the layer's as that moves", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/looks.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#c04030", 200, 150));
+  const adjustments: LayerAdjustment[] = [
+    { filter: "sepia", amount: 40 },
+    { filter: "lut", lut: "panchromatic" },
+  ];
+  // Enough of them to scroll the list.
+  const layers = Array.from(
+    { length: 30 },
+    (_, index): CanvasLayer => ({ name: `Photo ${index}`, src: "red.png", x: 0, y: 0, opacity: 1, adjustments }),
+  );
+  await put(root, canvasPath, newCanvasHtml({ width: 200, height: 150, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, POINTS, layers.length);
+  const rows = await canvasPanels(page);
+  const tab = page.locator("#inspector-controls .canvas-controls");
+  const section = (name: string) => tab.getByRole("group", { name, exact: true });
+  const picked = page.locator('.canvas-view [aria-selected="true"]');
+  await rows.first().locator(".canvas-layer-name").click();
+
+  // The list comes to the row. The keyboard and the tab stay where they are.
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(picked).not.toBeInViewport();
+  const sepia = section("Sepia").locator('input[type="range"]');
+  await sepia.click();
+  await expect(picked).toHaveText("Sepia");
+  await expect(picked).toBeInViewport();
+  await expect(sepia).toBeFocused();
+  expect(await tab.evaluate((element) => element.scrollTop)).toBe(0);
+
+  const fold = section("LUT").locator(".canvas-section-toggle");
+  await fold.focus();
+  for (const open of ["false", "true"]) {
+    await page.keyboard.press("Enter");
+    await expect(fold).toHaveAttribute("aria-expanded", open);
+  }
+  await page.keyboard.press("Tab");
+  await expect(section("LUT").locator(".canvas-layer-eye")).toBeFocused();
+  await expect(picked).toHaveText("Sepia");
+  await page.keyboard.press("Tab");
+  await expect(picked).toHaveText("LUT");
+
+  // The first press on a picker opens it, its row picked by the same press.
+  await sepia.click();
+  await expect(picked).toHaveText("Sepia");
+  await section("LUT").getByRole("button", { name: "Panchromatic" }).click();
+  await expect(page.locator(".context-menu")).toBeVisible();
+  await expect(picked).toHaveText("LUT");
+  await page.keyboard.press("Escape");
+
+  const box = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!box) throw new Error("no canvas");
+  await page.mouse.move(box.x + 60, box.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 90, box.y + 80, { steps: 3 });
+  await page.mouse.up();
+  await expect(picked).toContainText("Photo 0");
+  await page.keyboard.press("Delete");
+  await expect(rows).toHaveCount(layers.length - 1);
+});
+
 test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");

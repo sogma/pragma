@@ -947,6 +947,22 @@ describe("3D on text, images and shapes", () => {
       expect(solids()[0].extrusion).toEqual(was.extrusion);
     });
 
+    it("picks its row as the ball turns it, and the layer's as a handle turns that", async () => {
+      const { pane, ball, point, press, panels } = await setup([solid(text("Harbor"))]);
+      const picked = () => panels.querySelector('[aria-selected="true"]')?.className;
+      const drag = (handle: Element | null) => {
+        handle?.dispatchEvent(point("pointerdown", [100, 100]));
+        window.dispatchEvent(point("pointermove", [140, 100]));
+        window.dispatchEvent(point("pointerup", [140, 100]));
+      };
+      press("Harbor");
+      expect(picked()).toContain("canvas-layer-row");
+      drag(ball());
+      expect(picked()).toContain("canvas-layer-part");
+      drag(pane.element.querySelector(".canvas-handle.rotate"));
+      expect(picked()).toContain("canvas-layer-row");
+    });
+
     it("keeps shine absolute with a matte zero and resets it to 40 percent", async () => {
       const { press, field, enter, solids, settled } = await setup([solid(text("Harbor"))]);
       press("Harbor");

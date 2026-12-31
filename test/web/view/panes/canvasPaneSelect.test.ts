@@ -271,6 +271,31 @@ describe("Content-Aware Fill", () => {
     expect(layers()).toHaveLength(2);
   });
 
+  it("is offered beside Add mask while an effect of the layer is in use, and goes on as another is", async () => {
+    const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+    const blur = { radius: 4, edges: "soft" } as const;
+    const { pane, repair, select, marquee, find } = await setup(page([image("sky", { shadow, blur })]));
+    const held = Promise.withResolvers<PaintedImage>();
+    repair.mockReturnValue(held.promise);
+    const use = (label: string) => {
+      find(`input[aria-label="${label}"]`)?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointerup"));
+    };
+    const picked = () =>
+      pane.layers.element.querySelector('.canvas-layer-part[aria-selected="true"] .canvas-layer-part-name')
+        ?.textContent;
+    select("sky");
+    use("Shadow distance");
+    marquee([40, 50], [60, 80]);
+    expect(picked()).toBe("Shadow");
+    expect(find<HTMLElement>(".canvas-area-mask")?.hidden).toBe(false);
+    find<HTMLElement>(".canvas-area-repair")?.click();
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledOnce());
+    use("Blur radius");
+    expect(picked()).toBe("Blur");
+    expect(repair.mock.calls[0][1].aborted).toBe(false);
+  });
+
   it("aborts a pending fill when another source is selected and ignores a late result", async () => {
     const { repair, select, marquee, find, deps, pane } = await setup();
     const held = Promise.withResolvers<PaintedImage>();

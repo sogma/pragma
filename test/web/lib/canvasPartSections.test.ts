@@ -122,6 +122,16 @@ describe("the sections of a layer's parts", () => {
     expect(fields.film.dispose).not.toHaveBeenCalled();
   });
 
+  it("finds the part whose section holds an element, its place now", () => {
+    const { show, section, sections, layerToggle } = setup();
+    show("levels", "film");
+    const field = section("film").querySelector("input") as HTMLInputElement;
+    expect(sections.partAt(field)).toEqual({ at: 1 });
+    show("film");
+    expect(sections.partAt(field)).toEqual({ at: 0 });
+    expect(sections.partAt(layerToggle)).toBeUndefined();
+  });
+
   it("builds what a section holds once it is open, and shows it again only while it is", () => {
     const { show, sections, toggle, section, folded, fields } = setup();
     folded.add("film");

@@ -1347,8 +1347,8 @@ export function createCanvasPane(
     rows: () => layerNodes(layers, isFolded).map((node) => node.path),
     key: pathKey,
   });
-  // The adjustment or effect selected in the list, which counts while its
-  // layer is the one selected and still has it.
+  // The adjustment or effect selected in the list, or last used in its
+  // section, which counts while its layer is the one selected and still has it.
   let selectedPart: PlacedPart | undefined;
   // The layer whose mask is picked in place of the layer itself, which counts
   // while it is the one selected and still has one.
@@ -1750,7 +1750,7 @@ export function createCanvasPane(
       masking() {
         if (currentMask()) return "edit";
         const layer = selectedLayer();
-        return layer && !layer.mask && !currentPart() && canEditLayer(selected) ? "add" : undefined;
+        return layer && !layer.mask && canEditLayer(selected) ? "add" : undefined;
       },
       addMask: maskArea,
       repair: repairTarget,
@@ -3768,8 +3768,11 @@ export function createCanvasPane(
         stop(false);
         return;
       }
-      if (!moving) proof.clear();
-      if (!moving && !samePath(selected, at)) select(at);
+      if (!moving) {
+        proof.clear();
+        if (samePath(selected, at)) pickInUse();
+        else select(at);
+      }
       moving = true;
       const x = Math.round(dx / view.zoom);
       const y = Math.round(dy / view.zoom);
@@ -4337,6 +4340,7 @@ export function createCanvasPane(
       stroking = { src: live, image: stroke.live };
       const next = layerFor(stroke.live.frame, live);
       if (!staging) {
+        if (own) pickInUse();
         staging = startDrawing(own ? replaceAt(layers, at, next) : insertAt(layers, at, next), at);
       } else {
         const { view } = edited.paintings.find((each) => each.view.shown === stroke.live) ?? {};
@@ -4691,6 +4695,7 @@ export function createCanvasPane(
     let live: { item: HTMLElement; stack: number } | undefined;
     return (gradient: LayerGradient, stop?: number) => {
       const preview: GradientHolder = { ...holder, gradient };
+      if (!live && !added) pickInUse();
       live ??= startDrawing(added ? insertAt(layers, at, preview) : layers, at);
       if (live) placeLayer(live.item, preview, at, live.stack);
       maskPreview(at, preview);
@@ -4848,11 +4853,13 @@ export function createCanvasPane(
   // A press on a handle, followed until it lets go: `move` hears how far
   // the pointer has gone, in canvas pixels, once it has moved two screen
   // pixels, and `end` whether to keep what it drew, once the pointer has
-  // moved and the canvas is still the one open.
+  // moved and the canvas is still the one open. `part` is what the handle
+  // sets, when that isn't the layer itself.
   function followHandle(
     event: PointerEvent,
     move: (by: { x: number; y: number }, moveEvent: PointerEvent) => void,
     end: (keep: boolean) => void,
+    part?: LayerPart,
   ): void {
     event.preventDefault();
     event.stopPropagation();
@@ -4864,7 +4871,10 @@ export function createCanvasPane(
       stepAgain = () => onMove(moveEvent);
       const by = { x: (moveEvent.clientX - start.x) / view.zoom, y: (moveEvent.clientY - start.y) / view.zoom };
       if (!moved && Math.hypot(by.x, by.y) * view.zoom < 2) return;
-      if (!moved) proof.clear();
+      if (!moved) {
+        proof.clear();
+        pickInUse(part);
+      }
       moved = true;
       move(by, moveEvent);
     };
@@ -4965,6 +4975,7 @@ export function createCanvasPane(
           drawSettings();
         }
       },
+      layer.kind === "object" ? undefined : { effect: "extrusion" },
     );
     const done = () => {
       window.removeEventListener("pointerup", done);
@@ -5772,6 +5783,26 @@ export function createCanvasPane(
       );
   }
 
+  // Selects the row of what was just used on the selected layer: `part`, whose
+  // section or handle it was, or the layer itself. Parts folded in the list
+  // stay folded. Compare leaves out what is selected, so while it is on the
+  // selection holds still.
+  //
+  // The list alone is drawn again. Drawing the settings can replace the field
+  // under the press that got here.
+  function pickInUse(part?: LayerPart): void {
+    const layer = selectedLayer();
+    if (!selected || !layer || comparing) return;
+    const next = isFxFolded(layer) ? undefined : part;
+    if (partKey(next) === partKey(currentPart())) return;
+    selectedPart = next && { at: selected, part: next };
+    // A name being typed in its row is kept as it loses the focus, which
+    // draws the list.
+    if (renaming) return;
+    drawList();
+    if (listInSight) revealRow();
+  }
+
   function openGroupsTo(at: LayerPath | undefined): void {
     for (let depth = 1; at && depth < at.length; depth++) {
       const group = layerAtPath(layers, at.slice(0, depth));
@@ -6200,7 +6231,6 @@ export function createCanvasPane(
       !isImage(source) ||
       shownExtrusion(source) ||
       currentMask() ||
-      currentPart() ||
       !drawnSelection(source) ||
       !canEdit() ||
       lockedAt(at.slice(0, -1))
@@ -6217,7 +6247,6 @@ export function createCanvasPane(
       area.current() === shape &&
       !area.busy() &&
       !currentMask() &&
-      !currentPart() &&
       !dragging &&
       !editing &&
       canEdit();
@@ -6731,6 +6760,23 @@ export function createCanvasPane(
     },
   });
   settings.append(pinnedHead, strip.element, settingsBody, partSections.element);
+  // A press or a key in the settings selects the row of what it is on, unless
+  // it only folds or hides that. A picker of values beside a section's name
+  // counts.
+  //
+  // The key let go tells where Tab arrived. The focus wouldn't do: a redraw can
+  // hand it back to the last field that had it, and not to the one in use.
+  const SETS_NOTHING = ".canvas-section-toggle, .canvas-layer-eye, .canvas-layer-settings-head";
+  for (const type of ["pointerdown", "keyup"]) {
+    settings.addEventListener(
+      type,
+      ({ target }) => {
+        if (!(target instanceof Element) || target.closest(SETS_NOTHING)) return;
+        pickInUse(partSections.partAt(target)?.part);
+      },
+      true,
+    );
+  }
   // The picked brush's or wand's own, above the layer's settings: those are
   // long enough to push it out of view. In the panel only while one is picked,
   // as a brush's Size and Opacity share their names with the layer's.

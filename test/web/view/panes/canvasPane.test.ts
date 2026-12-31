@@ -507,6 +507,13 @@ function enterNumber(pane: { controls?: HTMLElement }, label: string, value: str
   enter(input, value);
 }
 
+// A press on one of the settings, let go again.
+function pressSetting(target: Element | null | undefined): void {
+  if (!target) throw new Error("no setting to press");
+  target.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
+  window.dispatchEvent(new PointerEvent("pointerup"));
+}
+
 describe("an open canvas", () => {
   it("hands out its list of layers and what the list's heading holds, its controls the settings alone", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
@@ -1421,6 +1428,22 @@ describe("Compare", () => {
     expect(names()).toEqual(["Original", "Under"]);
     pick(".canvas-layer-part", 1);
     expect(names()).toEqual(["Original", "Invert"]);
+  });
+
+  it("goes on comparing what was picked while the settings of another part are used", async () => {
+    const { button, pick, pane, original } = await compared(page(LOOKED, TOP));
+    const picked = () => pane.layers.element.querySelector('[aria-selected="true"]')?.textContent;
+    const name = () => pane.element.querySelector(".canvas-compare-label.is-after")?.textContent;
+    button.click();
+    pressSetting(numberField(pane, "Grayscale"));
+    expect([name(), original()]).toEqual(["Under", ["Under", "Top"]]);
+    pick(".canvas-layer-part", 1);
+    pressSetting(numberField(pane, "Grayscale"));
+    pressSetting(numberField(pane, "X"));
+    expect([name(), picked()]).toEqual(["Invert", "Invert"]);
+    button.click();
+    pressSetting(numberField(pane, "Grayscale"));
+    expect(picked()).toBe("Grayscale");
   });
 
   it("shows no line with nothing selected or a hidden layer, and stays on", async () => {
@@ -7933,6 +7956,150 @@ describe("the sections under a layer's settings", () => {
     expect(chosen(setUp)).toBe("Shadow");
   });
 
+  // Tab, let go where it arrived.
+  const tabTo = (target: HTMLElement | null | undefined) => {
+    target?.focus();
+    target?.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }));
+  };
+
+  it("picks the row of the section in use, and the layer's again from the layer's own settings", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane, deps } = setUp;
+    pressRow(pane, 0);
+    const seen = scrolls(setUp);
+    const picked = () => [chosen(setUp), selectedRow(setUp)];
+    pressSetting(numberField(pane, "Sepia"));
+    expect(picked()).toEqual(["Sepia", undefined]);
+    tabTo(numberField(pane, "Shadow distance"));
+    expect(picked()).toEqual(["Shadow", undefined]);
+    pressSetting(layerControl(pane, "Opacity"));
+    expect(picked()).toEqual([undefined, "Top"]);
+    tabTo(numberField(pane, "Blur radius"));
+    expect(picked()).toEqual(["Blur", undefined]);
+    const x = numberField(pane, "X");
+    tabTo(x);
+    expect(picked()).toEqual([undefined, "Top"]);
+    // The keyboard and the tab stay where they are.
+    expect(document.activeElement).toBe(x);
+    expect(seen()).toEqual([]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("leaves the picked row alone for what folds or hides, and where only a redraw puts the focus", async () => {
+    const adjustments = [
+      { filter: "sepia", amount: 40 },
+      { filter: "film", film: DEFAULT_FILM },
+    ] satisfies LayerAdjustment[];
+    const setUp = await openLayers([{ ...PHOTO, adjustments }, UNDER]);
+    const { pane } = setUp;
+    pressPart(setUp, "Sepia");
+    const all = (selector: string) => [...(pane.controls?.querySelectorAll<HTMLElement>(selector) ?? [])];
+    const folds = all(".canvas-section-toggle");
+    expect(folds.map(({ textContent }) => textContent)).toEqual(
+      ["Top", "Sepia", "Film", "Grain", "Halation", "Bloom", "Blur", "Shadow"], //
+    );
+    for (const each of [...folds, ...all(".canvas-layer-eye")]) {
+      tabTo(each);
+      // Twice, to leave it as it was.
+      for (let press = 0; press < 2; press++) {
+        pressSetting(each);
+        each.click();
+      }
+      expect(chosen(setUp)).toBe("Sepia");
+    }
+    numberField(pane, "X")?.focus();
+    expect(chosen(setUp)).toBe("Sepia");
+    // A switch of one of Film's own parts sets a value.
+    pressSetting(layerControl(pane, "Grain enabled"));
+    expect(chosen(setUp)).toBe("Film");
+  });
+
+  it("draws none of the settings again for a row it picks, so the press still opens the picker under it", async () => {
+    const adjustments: LayerAdjustment[] = [
+      { filter: "sepia", amount: 40 },
+      { filter: "lut", lut: "panchromatic" },
+    ];
+    const setUp = await openLayers([{ ...PHOTO, adjustments }, UNDER]);
+    const { pane, deps } = setUp;
+    pressPart(setUp, "Sepia");
+    const picker = sectionOf(pane, "LUT").element.querySelector<HTMLElement>(".picker");
+    pressSetting(picker);
+    expect([chosen(setUp), picker?.isConnected]).toEqual(["LUT", true]);
+    picker?.click();
+    expect(deps.contextMenu.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a list of parts folded, the layer's row picked", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane } = setUp;
+    pressPart(setUp, "Sepia");
+    pane.layers.element.querySelector<HTMLElement>(".canvas-layer-fx")?.click();
+    pressSetting(numberField(pane, "Shadow distance"));
+    expect(pane.layers.element.querySelector(".canvas-layer-part")).toBeNull();
+    expect(selectedRow(setUp)).toBe("Top");
+  });
+
+  it("scrolls the list to the row it picks only while the list shows, and never brings it up", async () => {
+    const shown: (string | undefined)[] = [];
+    Object.assign(HTMLElement.prototype, {
+      scrollIntoView(this: HTMLElement) {
+        shown.push(this.dataset.part);
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"));
+    const { pane } = await openLayers([PHOTO, UNDER]);
+    const wanted = vi.fn();
+    pane.layers.onReveal(wanted);
+    pressRow(pane, 0);
+    pressSetting(numberField(pane, "Sepia"));
+    expect(shown).toEqual([]);
+    pane.layers.setInSight(true);
+    pressSetting(numberField(pane, "Shadow distance"));
+    pressSetting(numberField(pane, "Shadow distance"));
+    expect(shown).toEqual(["shadow"]);
+    expect(wanted).not.toHaveBeenCalled();
+  });
+
+  it("keeps the name being typed in a row as a press in a section takes its focus", async () => {
+    const setUp = await openLayers([PHOTO, UNDER]);
+    const { pane, saved } = setUp;
+    pressRow(pane, 0);
+    pane.layers.element
+      .querySelector(".canvas-layer-list")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+    const name = pane.layers.element.querySelector<HTMLInputElement>(".canvas-layer-rename") as HTMLInputElement;
+    name.value = "Harbor";
+    const sepia = numberField(pane, "Sepia") as HTMLInputElement;
+    // The browser moves the focus after the press.
+    pressSetting(sepia);
+    expect(name.isConnected).toBe(true);
+    sepia.focus();
+    expect(saved()).toContain('data-name="Harbor"');
+    expect(chosen(setUp)).toBe("Sepia");
+  });
+
+  it("picks the layer's row again as the layer itself is moved, scaled or turned, for Delete to take", async () => {
+    const setUp = await openLayers([{ ...PHOTO, x: 0, y: 0, width: 40, height: 30 }, UNDER]);
+    const { pane, rows, stage } = setUp;
+    pressRow(pane, 0);
+    const handle = (name: string) => pane.element.querySelector(`.canvas-handle.${name}`);
+    const point = (type: string, x: number, y: number) =>
+      new PointerEvent(type, { pointerId: 1, button: 0, bubbles: true, clientX: x, clientY: y });
+    for (const target of [() => stage()[0], () => handle("bottom-right"), () => handle("rotate")]) {
+      pressSetting(numberField(pane, "Shadow distance"));
+      expect(chosen(setUp)).toBe("Shadow");
+      target()?.dispatchEvent(point("pointerdown", 10, 10));
+      // A press that hasn't moved sets nothing yet.
+      expect(chosen(setUp)).toBe("Shadow");
+      window.dispatchEvent(point("pointermove", 24, 20));
+      window.dispatchEvent(point("pointerup", 24, 20));
+      expect([chosen(setUp), selectedRow(setUp)]).toEqual([undefined, "Top"]);
+    }
+    stageOf(pane)?.focus();
+    pane.keyEdit("delete");
+    expect(rows().map(([name]) => name)).toEqual(["Under"]);
+  });
+
   it("leaves a field being typed in alone while another section changes the layer", async () => {
     const setUp = await openLayers([PHOTO, UNDER]);
     const { pane, saved } = setUp;
@@ -9303,6 +9470,20 @@ describe("a shape layer's settings", () => {
     expect([swatch(pane)?.hidden, editor()]).toEqual([false, null]);
   });
 
+  it("picks its layer's row as the tool pulls its line, an effect of the layer used before", async () => {
+    const gradient = { ...gradientAs("linear"), from: { x: 0, y: 50 }, to: { x: 100, y: 50 } };
+    const setUp = await opened([{ ...STAR, gradient, shadow: SHADOW }]);
+    const { pane } = setUp;
+    pressRow(pane, 0);
+    pane.pickTool("gradient");
+    pressSetting(numberField(pane, "Shadow distance"));
+    expect(selectedRow(setUp)).toBeUndefined();
+    pane.element.querySelector('.canvas-gradient-line [data-end="to"]')?.dispatchEvent(at("pointerdown", 100, 50));
+    moveTo(80, 60);
+    letGo(pane, 80, 60);
+    expect(selectedRow(setUp)).toBe(STAR.name);
+  });
+
   const strokeRow = (pane: CanvasPane) => {
     const row = pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body .canvas-effect-stroke");
     if (!row) throw new Error("no stroke row");
@@ -10053,6 +10234,20 @@ describe("the paint tools", () => {
   beforeEach(() => {
     // jsdom has no 2D context; the pixels are the engine's own.
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  });
+
+  it("picks the row of the layer painted on, an effect of it used before", async () => {
+    const setUp = await opened();
+    const { pane, deps } = setUp;
+    stroke(pane, [[100, 100]]);
+    rowNamed(setUp, "Paint").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    type Row = { label: string; run?(): void; submenu?: Row[] };
+    const offered: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
+    const effects = offered.find(({ label }) => label === "Add Effect")?.submenu;
+    effects?.find(({ label }) => label === "Shadow")?.run?.();
+    expect(selectedRow(setUp)).toBeUndefined();
+    stroke(pane, [[110, 100]]);
+    expect(selectedRow(setUp)).toBe("Paint");
   });
 
   it("paints on a new layer above a linked image, then on that layer, one Undo step a stroke", async () => {
