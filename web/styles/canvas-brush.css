@@ -154,12 +154,20 @@
 
 .canvas-brush-pressure,
 .canvas-mask-use,
-.canvas-mixer-monochrome {
+.canvas-mixer-monochrome,
+.canvas-mixer-total {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
+}
+
+/* In line with the text of the fields above and below: their padding and
+   border. */
+.canvas-mixer-total {
+  padding-inline: 9px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The switch fades by itself when disabled; the row fades it once. */

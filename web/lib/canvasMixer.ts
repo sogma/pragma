@@ -1,6 +1,8 @@
-// Channel mixer's settings: a segment for each color channel, what that one is
-// mixed from on sliders, and the switch that makes one gray of all three.
+// Channel mixer's settings: the switch that makes one gray of all three color
+// channels, a segment for each channel, and what the one shown is mixed from on
+// sliders, with the total of its red, green and blue.
 import {
+  type ChannelMix,
   type ChannelMixer,
   DEFAULT_MIXES,
   MIX_LIMITS,
@@ -24,7 +26,7 @@ export function createMixerEditor(options: {
   let mixer: ChannelMixer = {};
   let channel: (typeof CHANNELS)[number] = "r";
   const output = (): MixerOutput => (mixer.gray ? "gray" : channel);
-  const mixOf = (key: MixerOutput) => mixer[key] ?? DEFAULT_MIXES[key];
+  const mixOf = (key: MixerOutput, from = mixer): ChannelMix => from[key] ?? DEFAULT_MIXES[key];
 
   const element = el("div", "canvas-sliders");
   const channels = createCurveChannels("Output channel", CHANNELS, (value) => {
@@ -46,9 +48,16 @@ export function createMixerEditor(options: {
       ...MIX_LIMITS,
       reset: () => DEFAULT_MIXES[output()][source],
       track,
-      preview: (value) => options.preview(mixed(value)),
+      preview(value) {
+        const next = mixed(value);
+        showTotal(next);
+        options.preview(next);
+      },
       change: (value) => options.change(mixed(value)),
-      cancel: options.cancel,
+      cancel() {
+        showTotal(mixer);
+        options.cancel();
+      },
     });
   });
 
@@ -57,7 +66,21 @@ export function createMixerEditor(options: {
   );
   const switched = el("div", "canvas-mixer-monochrome");
   switched.append(el("span", "", "Monochrome"), monochrome);
-  element.append(channels.element, ...rows.map((row) => row.element), switched);
+
+  const total = el("div", "canvas-mixer-total");
+  total.dataset.tooltip = "100% keeps the brightness";
+  const sum = el("span");
+  total.append(el("span", "", "Total"), sum);
+
+  const [red, green, blue, constant] = rows.map((row) => row.element);
+  element.append(switched, channels.element, red, green, blue, total, constant);
+
+  // The constant isn't a share of the picture, so it stays out of the total.
+  function showTotal(from: ChannelMixer): void {
+    const [red, green, blue] = mixOf(output(), from);
+    const percent = red + green + blue;
+    sum.textContent = `${percent < 0 ? `\u2212${-percent}` : percent}%`;
+  }
 
   function draw(): void {
     const gray = mixer.gray !== undefined;
@@ -68,6 +91,7 @@ export function createMixerEditor(options: {
       row.show(mixOf(output())[source]);
       row.setDisabled(!editable);
     });
+    showTotal(mixer);
     monochrome.setAttribute("aria-checked", String(gray));
     monochrome.disabled = !editable;
   }

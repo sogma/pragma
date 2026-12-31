@@ -19,13 +19,29 @@ function setup(mixer: ChannelMixer = {}, editable = true) {
   const slider = (name: string) => must<HTMLInputElement>(`input[type=range][aria-label="${name}"]`);
   const field = (name: string) => must<HTMLInputElement>(`input[type=text][aria-label="${name}"]`);
   const values = () => ["Red", "Green", "Blue", "Constant"].map((name) => field(name).value);
+  const total = () => must(".canvas-mixer-total").textContent;
   const segments = [...editor.element.querySelectorAll<HTMLButtonElement>(".segmented-option")];
   const pressed = () => segments.filter((each) => each.ariaPressed === "true").map((each) => each.textContent);
   const marked = () => segments.filter((each) => each.classList.contains("edited")).map((each) => each.textContent);
   const pick = (name: string) => segments.find((each) => each.textContent === name)?.click();
   const reset = must<HTMLButtonElement>('button[aria-label="Reset all channels"]');
   const monochrome = must<HTMLButtonElement>('button[role="switch"][aria-label="Monochrome"]');
-  return { editor, preview, change, cancel, slider, field, values, segments, pressed, marked, pick, reset, monochrome };
+  return {
+    editor,
+    preview,
+    change,
+    cancel,
+    slider,
+    field,
+    values,
+    total,
+    segments,
+    pressed,
+    marked,
+    pick,
+    reset,
+    monochrome,
+  };
 }
 
 function drag(slider: HTMLInputElement, value: number) {
@@ -57,6 +73,36 @@ describe("Channel mixer's settings", () => {
     reset.click();
     expect(change).toHaveBeenLastCalledWith({});
     expect([marked(), reset.disabled]).toEqual([[], true]);
+  });
+
+  it("add up the red, green and blue of what is shown, the constant left out, as they are dragged", () => {
+    const { slider, total, pick, cancel, monochrome } = setup({ r: [100, 13, 0, 40], b: [-60, 0, 20, 0] });
+    expect(total()).toBe("Total113%");
+    pick("G");
+    expect(total()).toBe("Total100%");
+    pick("B");
+    expect(total()).toBe("Total\u221240%");
+    drag(slider("Green"), 90);
+    expect(total()).toBe("Total50%");
+    slider("Green").dispatchEvent(new Event("pointercancel"));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(total()).toBe("Total\u221240%");
+    drag(slider("Constant"), 25);
+    expect(total()).toBe("Total\u221240%");
+    slider("Constant").dispatchEvent(new Event("change"));
+    monochrome.click();
+    expect(total()).toBe("Total100%");
+    drag(slider("Red"), 41);
+    slider("Red").dispatchEvent(new Event("change"));
+    expect(total()).toBe("Total120%");
+  });
+
+  it("start with Monochrome, which turns the channels under it off, and end with the constant under the total", () => {
+    const { editor } = setup();
+    const names = [...editor.element.children].map(
+      (row) => row.querySelector("[aria-label]")?.getAttribute("aria-label") ?? row.firstChild?.textContent,
+    );
+    expect(names).toEqual(["Monochrome", "Output channel", "Red", "Green", "Blue", "Total", "Constant"]);
   });
 
   it("put a source back to the channel's own share with a double click, and forget one back as it came", () => {
