@@ -1,4 +1,4 @@
-// The space switcher — the menu behind the space name atop the tree: the
+// The space switcher — the menu behind the space name in the app header: the
 // short recents list (services/spaceSwitch.ts) and the "More…" overflow
 // signal. The full registry, and every action on it, belongs to
 // manageSpaces.ts.

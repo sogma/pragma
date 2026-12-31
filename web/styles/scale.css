@@ -53,9 +53,9 @@
   --cell-font-size: calc(var(--editor-font-size) * 15 / 16);
   --cell-line-height: calc(var(--editor-font-size) * 18 / 16);
 
-  /* Read by both #sidebar and #header-sidebar-spacer, so the tab strip's left
-     edge can't drift from where #editor starts. The sidebar drag writes to
-     this property, not to #sidebar's width, so both stay in sync. */
+  /* Read by both #sidebar and #header-sidebar, so the tab strip's left edge
+     can't drift from where #editor starts. The sidebar drag writes to this
+     property, not to #sidebar's width, so both stay in sync. */
   --sidebar-width: 280px;
   /* The same arrangement on the right: read by #right-sidebar and
      #header-right-sidebar, so the inspector's tabs sit over its column. */

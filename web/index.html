@@ -63,7 +63,7 @@
            sit over its ends: macOS's traffic lights, or the minimize, maximize
            and close Electron draws, whose room #header-window-controls keeps.
            Editor groups render their tab strips into #header-tabs;
-           #header-sidebar-spacer and #header-right-sidebar track #sidebar's and
+           #header-sidebar and #header-right-sidebar track #sidebar's and
            #right-sidebar's widths so the strips start where the groups do. -->
       <header id="app-header" class="app-header">
         <button id="header-sidebar-toggle" type="button" class="icon-button panel-toggle left" aria-label="Toggle sidebar" aria-pressed="true">
@@ -72,7 +72,14 @@
             <rect class="panel-toggle-fill" x="5" y="6" width="2.25" height="12" rx="1" fill="currentColor" stroke="none" />
           </svg>
         </button>
-        <div id="header-sidebar-spacer" class="panel-slide"></div>
+        <div id="header-sidebar" class="panel-slide">
+          <div class="header-space">
+            <button id="header-space-name" type="button" aria-haspopup="true" aria-expanded="false">
+              <span class="space-name-chevron"></span>
+              <span id="header-space-name-label" class="ellipsis"></span>
+            </button>
+          </div>
+        </div>
         <div id="header-tabs"></div>
         <div id="header-right-sidebar" class="panel-slide">
           <div id="inspector-tabs" class="inspector-tabs" role="tablist" aria-label="Inspector">
@@ -144,10 +151,7 @@
       <div id="sidebar" class="panel-slide">
         <nav id="tree" class="sidebar-panel file-tree">
           <div id="tree-toolbar">
-            <button id="tree-space-name" type="button" aria-haspopup="true" aria-expanded="false">
-              <span class="space-name-chevron"></span>
-              <span id="tree-space-name-label" class="ellipsis"></span>
-            </button>
+            <h2 class="sidebar-title tree-toolbar-title">Space</h2>
             <div id="tree-toolbar-actions" class="tree-toolbar-actions">
               <button id="tree-new-file" type="button" class="icon-button" aria-label="New Note">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

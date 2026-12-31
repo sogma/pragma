@@ -133,7 +133,7 @@ import type { TagsSection } from "./tags.ts";
 export interface SpaceViewElements {
   /** `#tree`, the panel the sidebar shell adopts. */
   panel: HTMLElement;
-  /** The space switcher's button atop the tree: this view writes only its
+  /** The space switcher's button in the app header: this view writes only its
    * name and tooltip. */
   spaceName: HTMLButtonElement;
   spaceNameLabel: HTMLSpanElement;
@@ -204,8 +204,8 @@ export interface SpaceView
   treeActions: TreeActions;
   render(): void;
   refresh(): Promise<void>;
-  /** Reads the space's name and folder for the header atop the tree, and
-   * again after Manage Spaces renames it. */
+  /** Reads the space's name and folder for the app header, and again after
+   * Manage Spaces renames it. */
   loadName(): Promise<void>;
   /** The main tree's editing context, so a rename, create or drag started
    * from another host (a site's accordion) behaves identically. */
@@ -897,7 +897,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     deps.onChanged();
   }
 
-  // The header atop the tree names the space, and its tooltip says where the
+  // The app header names the space, and the name's tooltip says where the
   // space is and what it holds. The tooltip waits for the first listing, or it
   // would count an empty tree, and counts the whole listing: the templates
   // folder is never a row of the tree, but it is the space's all the same.
@@ -906,7 +906,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     try {
       info = (await fetchSpaceList()).current;
     } catch {
-      // Best-effort: the header stays blank and has no tooltip.
+      // Best-effort: the name stays blank and has no tooltip.
       return;
     }
     elements.spaceNameLabel.textContent = info.label || info.name;

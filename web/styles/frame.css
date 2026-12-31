@@ -96,44 +96,103 @@
   }
 }
 
-/* Reserves exactly #sidebar's width (same --sidebar-width token) so the tab
-   strips start where the editor groups actually begin, narrowing with the
-   sidebar's slide (sidebar.css).
+/* Exactly #sidebar's width (same --sidebar-width token) so the tab strips
+   start where the editor groups actually begin, narrowing with the sidebar's
+   slide (sidebar.css).
 
    Less the room the toggle moved over for the traffic lights: a sidebar
    narrower than that room leaves the strips starting after the toggle,
-   not where the groups do (editorArea.ts). No column's border runs up
-   beside the first tab there, so the spacer keeps 1px for its own line:
-   the min() is 1px wherever that room exists, and 0 everywhere else. */
-#header-sidebar-spacer {
+   not where the groups do (editorArea.ts). */
+#header-sidebar {
   flex-shrink: 0;
-  width: max(
-    min(1px, env(titlebar-area-x, 0px)),
-    calc(var(--sidebar-width) * var(--panel-reveal) - env(titlebar-area-x, 0px))
-  );
+  width: calc(var(--sidebar-width) * var(--panel-reveal) - env(titlebar-area-x, 0px));
   height: 100%;
   display: flex;
   justify-content: flex-end;
   overflow: clip;
 }
 
-/* #sidebar's border, continued up through the header. A border, not a
-   gradient, so it snaps to the same device pixel as that one at fractional
-   scales; on a box of its own, so the spacer's clip takes it with the last
-   of the spacer's width instead of leaving it behind. */
-#header-sidebar-spacer::after {
+/* The space's name, over the open sidebar. The box keeps the open strip's
+   width and hangs from its end, so a closing strip crops the name under the
+   toggle in step with the sidebar instead of squeezing it. Its padding ends a
+   long name where the tree's buttons end. */
+.header-space {
+  flex: none;
+  width: calc(var(--sidebar-width) - env(titlebar-area-x, 0px));
+  display: flex;
+  padding-inline: 4px 9px;
+}
+
+.panel-slide.collapsed > .header-space {
+  display: none;
+}
+
+.panel-slide.animated > .header-space {
+  transition: display var(--panel-slide-duration) allow-discrete;
+}
+
+/* No wider than the name: the rest of the box still drags the window. As tall
+   as the header, as the buttons beside it are, so its list opens clear of the
+   header's line; its fill alone stops short of the header's edges. */
+#header-space-name {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 7px 0 4px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#header-space-name:is(:hover, [aria-expanded="true"])::before {
   content: "";
-  border-inline-end: 1px solid var(--border-color);
+  position: absolute;
+  inset: 6px 0;
+  z-index: -1;
+  border-radius: var(--control-radius);
+  background: var(--bg-hover);
+}
+
+/* Up and down chevrons rather than one: it reads as a picker's switch, not
+   expand/collapse. In em, like the tree's chevron, to track the font-size. */
+.space-name-chevron {
+  flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  mask: var(--icon-chevrons-up-down) center / contain no-repeat;
 }
 
 /* The header's tab area: one strip per editor group, over the group it
-   belongs to. Positioned for the drag layer below. */
+   belongs to. Positioned for the line and the drag layer below. */
 #header-tabs {
   position: relative;
   flex: 1;
   min-width: 0;
   height: 100%;
   display: flex;
+}
+
+/* The line left of the first tab: the border of the column beside it,
+   #sidebar's or a closed sidebar's #rail's, continued up through the header.
+   The tabs draw it, as the strip before them closes to nothing.
+
+   A border held to the tabs' edge, not a gradient or an offset, so it snaps
+   to the same device pixel as that column's at fractional scales. */
+#header-tabs::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  border-inline-end: 1px solid var(--border-color);
 }
 
 /* Where a carried tab rides (tabDrag.ts), over both strips and clipped by
@@ -146,7 +205,7 @@
   pointer-events: none;
 }
 
-/* #header-sidebar-spacer's mirror: exactly #right-sidebar's open width, so the
+/* #header-sidebar's mirror: exactly #right-sidebar's open width, so the
    inspector's tabs start at the column's edge. No end padding: the row's
    last box, the toggle or the window controls' room, reaches the window's
    edge, as the sidebar toggle does on the other side.

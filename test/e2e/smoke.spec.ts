@@ -5,9 +5,9 @@ import { dragRow, foldFolder, openFolder, treeRow } from "./tree.ts";
 test("loads a space, opens a markdown document, and edits it", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.locator("#tree-space-name-label")).not.toBeEmpty();
+  await expect(page.locator("#header-space-name-label")).not.toBeEmpty();
   // Where the space is, then what it holds.
-  await expect(page.locator("#tree-space-name")).toHaveAttribute(
+  await expect(page.locator("#header-space-name")).toHaveAttribute(
     "data-tooltip",
     /^.+\n[\d,]+ files?, [\d,]+ folders?$/,
   );

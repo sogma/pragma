@@ -47,9 +47,9 @@ function elements(): SidebarShellElements {
   const sidebar = document.createElement("div");
   const resizeHandle = document.createElement("div");
   const headerToggle = document.createElement("button");
-  const headerSpacer = document.createElement("div");
-  document.body.append(rail, sidebar, resizeHandle, headerToggle, headerSpacer);
-  return { rail, railTail, sidebar, resizeHandle, headerToggle, headerSpacer };
+  const headerRegion = document.createElement("div");
+  document.body.append(rail, sidebar, resizeHandle, headerToggle, headerRegion);
+  return { rail, railTail, sidebar, resizeHandle, headerToggle, headerRegion };
 }
 
 function view(id: string, onShow?: () => void): SidebarView {
@@ -157,7 +157,7 @@ describe("createSidebarShell", () => {
     els.rail.querySelector<HTMLButtonElement>('[data-view="git"]')?.click();
     expect(els.sidebar.hidden).toBe(true);
     expect(els.resizeHandle.hidden).toBe(true);
-    expect(els.headerSpacer.classList.contains("collapsed")).toBe(true);
+    expect(els.headerRegion.classList.contains("collapsed")).toBe(true);
     expect(els.headerToggle.getAttribute("aria-pressed")).toBe("false");
   });
 
@@ -221,13 +221,13 @@ describe("createSidebarShell", () => {
     createSidebarShell(els, sidebar, noWidth());
     sidebar.register(view("git"));
     expect(els.sidebar.classList.contains("animated")).toBe(false);
-    expect(els.headerSpacer.classList.contains("animated")).toBe(false);
+    expect(els.headerRegion.classList.contains("animated")).toBe(false);
 
     els.headerToggle.click();
 
     expect(els.sidebar.hidden).toBe(false);
     expect(els.sidebar.classList.contains("animated")).toBe(true);
-    expect(els.headerSpacer.classList.contains("animated")).toBe(true);
+    expect(els.headerRegion.classList.contains("animated")).toBe(true);
   });
 
   it("a view registered after the shell exists gets a button in the right place", () => {

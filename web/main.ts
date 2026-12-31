@@ -132,8 +132,6 @@ async function main(): Promise<void> {
   const sidebar = must<HTMLDivElement>("#sidebar");
   const sidebarResizeHandle = must<HTMLDivElement>("#sidebar-resize-handle");
   const treeContainer = must<HTMLElement>("#tree");
-  const treeSpaceName = must<HTMLButtonElement>("#tree-space-name");
-  const treeSpaceNameLabel = must<HTMLSpanElement>("#tree-space-name-label");
   const treeNodes = must<HTMLDivElement>("#tree-nodes");
   const sourceControlContainer = must<HTMLElement>("#source-control");
   const editorContainer = must<HTMLDivElement>("#editor");
@@ -146,7 +144,9 @@ async function main(): Promise<void> {
   const buttonList = must<HTMLDivElement>("#button-list");
   const actionResults = must<HTMLDivElement>("#action-results");
   const headerSidebarToggle = must<HTMLButtonElement>("#header-sidebar-toggle");
-  const headerSidebarSpacer = must<HTMLDivElement>("#header-sidebar-spacer");
+  const headerSidebar = must<HTMLDivElement>("#header-sidebar");
+  const headerSpaceName = must<HTMLButtonElement>("#header-space-name");
+  const headerSpaceNameLabel = must<HTMLSpanElement>("#header-space-name-label");
   const headerTabs = must<HTMLDivElement>("#header-tabs");
 
   ignoreStrayFileDrops();
@@ -218,7 +218,7 @@ async function main(): Promise<void> {
     commands,
     menus,
     contextMenu,
-    anchor: treeSpaceName,
+    anchor: headerSpaceName,
     fetchSpaceList,
     switchSpace,
   });
@@ -248,8 +248,8 @@ async function main(): Promise<void> {
   const space = createSpaceView(
     {
       panel: treeContainer,
-      spaceName: treeSpaceName,
-      spaceNameLabel: treeSpaceNameLabel,
+      spaceName: headerSpaceName,
+      spaceNameLabel: headerSpaceNameLabel,
       nodes: treeNodes,
       newFile: must<HTMLButtonElement>("#tree-new-file"),
       newFolder: must<HTMLButtonElement>("#tree-new-folder"),
@@ -388,7 +388,7 @@ async function main(): Promise<void> {
       sidebar,
       resizeHandle: sidebarResizeHandle,
       headerToggle: headerSidebarToggle,
-      headerSpacer: headerSidebarSpacer,
+      headerRegion: headerSidebar,
     },
     sidebarViews,
     settings.sidebarWidth,

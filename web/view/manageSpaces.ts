@@ -149,7 +149,7 @@ export interface SpaceManagerDeps extends ManageSpacesDeps {
   menus: MenuRegistry;
   dialog: DialogService;
   // After a rename lands. The open space's name is also shown outside this
-  // dialog (atop the tree), which would otherwise keep the old one until reload.
+  // dialog (in the app header), which would otherwise keep the old one until reload.
   onRenamed(): void;
   // Once the dialog closes, for a list of spaces kept outside it: whatever
   // was renamed, removed or relocated in it has landed by then.

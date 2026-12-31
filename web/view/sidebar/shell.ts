@@ -2,7 +2,7 @@
 // registry (web/services/sidebarViews.ts) and nothing else; it knows no view
 // by name. It owns all sidebar chrome that isn't a view: the rail buttons and
 // bar, the showing panel, the collapsed state and its three mirrors (resize
-// handle, header spacer, header toggle's aria-pressed), and the resize drag.
+// handle, header region, header toggle's aria-pressed), and the resize drag.
 import { type Disposable, DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
 import { iconButton } from "../../lib/dom.ts";
 import { pixelToken, wirePanelResize } from "../../lib/panelResize.ts";
@@ -20,11 +20,11 @@ export interface SidebarShellElements {
   sidebar: HTMLElement;
   resizeHandle: HTMLElement;
   headerToggle: HTMLButtonElement;
-  // Reserves the sidebar's width in the app header so the editor groups'
-  // tab strips line up with the groups; collapses with the sidebar. Both
-  // read the shared --sidebar-width token, which is why the drag below
-  // writes that token rather than an element width.
-  headerSpacer: HTMLElement;
+  // The header's share of the column: the space's name, over it. As wide as
+  // the sidebar, so the editor groups' tab strips line up with the groups,
+  // and collapses with it. Both read the shared --sidebar-width token, which
+  // is why the drag below writes that token rather than an element width.
+  headerRegion: HTMLElement;
 }
 
 function createRailButton(view: SidebarView): HTMLButtonElement {
@@ -243,7 +243,7 @@ export function createSidebarShell(
     placeIndicator(state.activeId === undefined ? undefined : shown.get(state.activeId)?.button);
     if (shownHidden !== undefined && shownHidden !== state.hidden) {
       elements.sidebar.classList.add("animated");
-      elements.headerSpacer.classList.add("animated");
+      elements.headerRegion.classList.add("animated");
     }
     shownHidden = state.hidden;
     if (!state.hidden && reopenWidth !== undefined) {
@@ -252,7 +252,7 @@ export function createSidebarShell(
     }
     elements.sidebar.hidden = state.hidden;
     elements.resizeHandle.hidden = state.hidden;
-    elements.headerSpacer.classList.toggle("collapsed", state.hidden);
+    elements.headerRegion.classList.toggle("collapsed", state.hidden);
     elements.headerToggle.setAttribute("aria-pressed", String(!state.hidden));
   }
 
@@ -265,7 +265,7 @@ export function createSidebarShell(
   store.add(listen(elements.headerToggle, "click", () => sidebarViews.toggleHidden()));
 
   // Drag-to-resize on the sidebar's trailing edge. Writes --sidebar-width
-  // itself so the header spacer follows for free, clamped to the fixed
+  // itself so the header region follows for free, clamped to the fixed
   // --sidebar-min-width token (not to the current width, which is this
   // drag's own output).
   const floor = pixelToken("--sidebar-min-width");
