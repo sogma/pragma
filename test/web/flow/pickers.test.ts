@@ -409,16 +409,21 @@ describe("pickers", () => {
   });
 
   it("the random-row picker offers only integer columns to weight by, and hides the field otherwise", async () => {
-    const { pickers } = setup();
+    const { deps, pickers } = setup();
+    vi.mocked(deps.read).mockResolvedValue({
+      ...table,
+      columns: [...table.columns, { id: "n", label: "Count", type: "integer" }],
+    });
     const el = pickers.createLoadRandomRowPicker(
-      node("loadRandomRow", { tablePath: "t.table.html" }),
+      node("loadRandomRow", { tablePath: "t.table.html", weightColumn: "n" }),
       document.createElement("span"),
     ).el;
     await tick();
     await tick();
     const field = el.querySelector(".flow-config-field") as HTMLElement;
     expect(field.hidden).toBe(false);
-    expect([...selectOf(el).options].map((o) => o.textContent)).toEqual(["None (uniform)", "Weight"]);
+    expect([...selectOf(el).options].map((o) => o.textContent)).toEqual(["None (uniform)", "Weight", "Count (n)"]);
+    expect(selectOf(el).dataset.tooltip).toBe("n");
 
     const textOnly = setup({
       read: vi.fn(async () => ({ ...table, columns: [table.columns[0]] }) as FlowReadResult),
@@ -1040,8 +1045,41 @@ describe("pickers", () => {
     expect(deps.persistGraph).not.toHaveBeenCalled();
   });
 
-  // A Table's rows are keyed by column id, which the dropdown saves while it
-  // shows the column's name.
+  it("shows distinct column ids only in the dropdown and keeps exact ids on hover and save", async () => {
+    const loader = node("loadTableRows", { tablePath: "t.table.html" });
+    const { deps, pickers } = setup({
+      sourceOf: (id) => (id === loader.id ? undefined : { node: loader, portId: "rows" }),
+    });
+    vi.mocked(deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [
+        { id: "source", label: "English", type: "text" },
+        { id: "Client_Name", label: "Client Name", type: "text" },
+        { id: "match_score", label: "Match-Score", type: "integer" },
+        { id: "region", label: "Región", type: "text" },
+        { id: "原文", label: "英語", type: "text" },
+      ],
+      rows: [],
+    });
+    const field = node("getField", { field1Key: "source" });
+    const select = selectOf(pickers.createGetFieldPicker(field, GET_FIELD_SLOTS).control(1));
+    await tick();
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      "English (source)",
+      "Client Name",
+      "Match-Score",
+      "Región",
+      "英語 (原文)",
+    ]);
+    expect(select.dataset.tooltip).toBe("source");
+    expect(deps.nameOutput).toHaveBeenCalledWith(field.id, "field_1", "English");
+    select.value = "Client_Name";
+    select.dispatchEvent(new Event("change"));
+    expect(select.dataset.tooltip).toBe("Client_Name");
+    expect(field.config.field1Key).toBe("Client_Name");
+    expect((await pickers.columnNames("chart-1", "rows")).get("source")).toBe("English");
+  });
+
   it("the Get Field picker lists a wired row's columns by name per slot, saving their ids and keeping a key the table lost", async () => {
     const loadRow = node("loadRow", { tablePath: "t.table.html" });
     const { deps, pickers } = setup({

@@ -1200,18 +1200,24 @@ describe("Select Item in App mode", () => {
   it("edits the comparison text and selects a field by its Table label", async () => {
     const load = node("loadTableRows", { tablePath: "t.table.html" });
     const pick = node("selectItem", {}, ["compare_to", "compare_field"]);
-    const { appMode, elements, graph } = setup([load, pick]);
+    const { appMode, deps, elements, graph } = setup([load, pick]);
+    vi.mocked(deps.read).mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "source", label: "English", type: "text" }],
+      rows: [],
+    });
     graph.edges.push({ id: "list", source: load.id, sourcePort: "rows", target: pick.id, targetPort: "list" });
     appMode.setActive(true);
     await tick();
     const text = elements.appModePane.querySelector('input[placeholder="Reference text"]') as HTMLInputElement;
     const select = elements.appModePane.querySelector(".flow-field-key select") as HTMLSelectElement;
-    expect([...select.options].map((option) => option.textContent)).toEqual(["None", "Name"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["None", "English (source)"]);
     text.value = "Spring";
     text.dispatchEvent(new Event("input"));
-    select.value = "name";
+    select.value = "source";
     select.dispatchEvent(new Event("change"));
-    expect(pick.config).toEqual({ compare_to: "Spring", compare_field: "name" });
+    expect(select.dataset.tooltip).toBe("source");
+    expect(pick.config).toEqual({ compare_to: "Spring", compare_field: "source" });
   });
 
   it("edits a multiline template and keeps it selectable when reopened locked", () => {

@@ -1245,7 +1245,7 @@ describe("Match Rows inputs", () => {
     graph.edges.push({ id: "e", source: load.id, sourcePort: "rows", target: match.id, targetPort: "rows" });
     cards.updateSourceDependents(match.id);
     await vi.waitFor(() => expect(select.hidden).toBe(false));
-    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose", "Source"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Choose", "Source (en)"]);
     expect([...downstream.options].map((option) => option.value)).toEqual(["", "en", "match_score"]);
     expect(select.value).toBe("");
     expect(deps.ensureCapability).not.toHaveBeenCalled();
@@ -1253,6 +1253,7 @@ describe("Match Rows inputs", () => {
     select.value = "en";
     select.dispatchEvent(new Event("change"));
     expect(match.config.column).toBe("en");
+    expect(select.dataset.tooltip).toBe("en");
     expect(deps.persistGraph).toHaveBeenCalledOnce();
 
     graph.edges.pop();
@@ -1337,7 +1338,12 @@ describe("Select Item's card", () => {
     const field = card.querySelector(".flow-field-key") as HTMLElement;
     const select = field.querySelector("select") as HTMLSelectElement;
     await vi.waitFor(() => expect(select.hidden).toBe(false));
-    expect([...select.options].map((option) => option.textContent)).toEqual(["None", "English", "match_score"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "None",
+      "English (source)",
+      "match_score",
+    ]);
+    expect(select.dataset.tooltip).toBe("source");
     for (const port of ["compare_to", "compare_field"]) {
       graph.edges.push({ id: port, source: "other", sourcePort: "text", target: pick.id, targetPort: port });
     }
@@ -1349,6 +1355,7 @@ describe("Select Item's card", () => {
     select.value = "";
     select.dispatchEvent(new Event("change"));
     expect(pick.config.compare_field).toBe("");
+    expect(select.dataset.tooltip).toBeUndefined();
   });
 
   it("keeps multiline labels through editing, wiring and disconnecting the template", () => {

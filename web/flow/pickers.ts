@@ -11,6 +11,7 @@
 import { ADJUST_KEY, LUT_PATH_KEY, lutPathOf } from "../../src/protocol/adjustmentNodes.ts";
 import type { ClipFacts, PickedImagePayload } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
+import { columnIdOf } from "../../src/protocol/columnId.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, type FlowNodeInputWidget, nodePorts } from "../../src/protocol/flowNodes.ts";
@@ -423,6 +424,21 @@ interface SourceKey {
   name: string;
 }
 
+function columnOption(id: string, name: string) {
+  if (!name || name === id) return { value: id, label: id };
+  const slug = columnIdOf(name);
+  return { value: id, label: slug && slug === columnIdOf(id) ? name : `${name} (${id})` };
+}
+
+function bindColumnIdTooltip(select: HTMLSelectElement) {
+  function refresh() {
+    if (select.value) select.dataset.tooltip = select.value;
+    else delete select.dataset.tooltip;
+  }
+  select.addEventListener("change", refresh);
+  return refresh;
+}
+
 function createKeyControl(
   save: (value: string) => void,
   placeholder: string,
@@ -432,6 +448,7 @@ function createKeyControl(
   const el = document.createElement("span");
   el.className = "flow-field-key";
   const select = createSelectControl("", [], save);
+  const refreshId = bindColumnIdTooltip(select);
   const input = document.createElement("input");
   input.type = "text";
   input.className = "form-input nodrag";
@@ -450,7 +467,7 @@ function createKeyControl(
         input.value = value;
         return;
       }
-      const options = keys.map(({ key, name }) => ({ value: key, label: name }));
+      const options = keys.map(({ key, name }) => columnOption(key, name));
       if (value && !keys.some(({ key }) => key === value)) options.unshift({ value, label: `${value} (missing)` });
       if (!value || clearable) options.unshift({ value: "", label: emptyLabel });
       const signature = JSON.stringify(options);
@@ -460,6 +477,7 @@ function createKeyControl(
         appendSelectOptions(select, options);
       }
       select.value = value;
+      refreshId();
     },
   };
 }
@@ -1534,6 +1552,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     // Not exposable, like tablePath: a design-time schema choice, not a
     // per-run value an App mode user would pick.
     const { wrap: weightField, select: weightSelect } = loaderSelect(node, "weightColumn", "Weight column");
+    const refreshId = bindColumnIdTooltip(weightSelect);
     weightField.hidden = true;
 
     function renamed(label: string): void {
@@ -1569,11 +1588,12 @@ export function createPickers(deps: PickerDeps): Pickers {
         }
         appendSelectOptions(weightSelect, [
           { value: "", label: "None (uniform)" },
-          ...integerColumns.map((column) => ({ value: column.id, label: column.label })),
+          ...integerColumns.map(({ id, label }) => columnOption(id, label)),
         ]);
         const stored = typeof node.config.weightColumn === "string" ? node.config.weightColumn : "";
         const matches = stored === "" || Array.from(weightSelect.options).some((o) => o.value === stored);
         weightSelect.value = matches ? stored : "";
+        refreshId();
         if (!matches) {
           node.config.weightColumn = "";
           deps.persistGraph();
