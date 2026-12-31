@@ -27,6 +27,12 @@ test("Active Row follows focus and inserts a chosen translation only into its or
   await expect(tool.getByRole("radio")).toHaveCount(2);
   await expect(tool).toContainText("88% match");
   await expect(tool).toContainText("65% match");
+  const best = tool.locator(".item-choice-option").first();
+  await expect(best.locator("strong")).toHaveText("88% match");
+  await expect(best.locator("hr")).toBeVisible();
+  await expect(best.locator("hr + p")).toContainText("Las tarifas de invierno comienzan en US$95");
+  await expect(best.locator("del")).toHaveText(["Winter", "95", "6"]);
+  await expect(best.locator("ins")).toHaveText(["Spring", "120", "7"]);
   await tool.getByRole("radio").last().check();
   await expect(row).not.toContainText("US$120");
   await rows
@@ -43,7 +49,14 @@ test("Active Row follows focus and inserts a chosen translation only into its or
     .getByText(/Spring comes early/)
     .first()
     .click();
-  await expect(tool).toContainText("No items");
+  await expect(tool).toContainText("100% match");
+  await expect(tool.locator("del, ins")).toHaveCount(0);
+  await expect(tool).toContainText("La primavera llega temprano al valle");
+  await tool.getByRole("button", { name: "Next row" }).click();
+  await expect(tool).toContainText("95% match");
+  await expect(tool.locator("del")).toHaveText("with a massage");
+  await expect(tool.locator("ins")).toHaveText("in the spa");
+  await expect(tool).toContainText("con un masaje");
   await row
     .getByText(/Spring rates start/)
     .first()
@@ -52,6 +65,8 @@ test("Active Row follows focus and inserts a chosen translation only into its or
   await tool.getByRole("button", { name: "Use selection" }).click();
   await allow.click();
   await expect(row).toContainText("US$120");
+  await expect(row).toContainText("Las tarifas de primavera comienzan en US$120 por noche, con desayuno incluido.");
+  await expect(row.locator("ins, del")).toHaveCount(0);
   await expect(row).toContainText("Drafted");
   await expect(rows.first()).toContainText("To translate");
   await expect(rows.first().getByRole("checkbox")).toBeChecked();
@@ -88,7 +103,8 @@ test("Find matches shows one translation memory result per selected passage", as
   await find.click();
   await expect(results).toHaveCount(3);
   await expect(results.nth(0)).toContainText("Spring comes early");
-  await expect(results.nth(0)).toContainText("No match found");
+  await expect(results.nth(0)).toContainText("100% match");
+  await expect(results.nth(0)).toContainText("La primavera llega temprano al valle");
   await expect(results.nth(1)).toContainText("88% match");
   await expect(results.nth(2)).toContainText("79% match");
   await expect(results.nth(2)).toContainText("El invierno no tiene prisa");

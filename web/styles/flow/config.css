@@ -70,17 +70,17 @@
 }
 
 @container item-fields (width < 264px) {
-  .flow-port-row.has-widget:has(> input[type="text"]) {
+  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) {
     flex-wrap: wrap;
     gap: 2px;
   }
 
-  .flow-port-row.has-widget > input[type="text"] {
+  .flow-port-row.has-widget > :is(input[type="text"], .flow-field-key) {
     flex-basis: 100%;
     margin-left: 14px;
   }
 
-  .flow-port-row.has-widget:has(> input[type="text"]) > .handle {
+  .flow-port-row.has-widget:has(> :is(input[type="text"], .flow-field-key)) > .handle {
     top: 10px;
   }
 }

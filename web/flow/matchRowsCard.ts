@@ -5,8 +5,8 @@ import type { FlowNodeInstance } from "../../src/protocol/types.ts";
 import { type Disposable, toDisposable } from "../lib/disposable.ts";
 import { buildCopyButton, el, iconButton } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
-import { diffWords } from "../lineDiff.ts";
 import { formLabel } from "./controls.ts";
+import { wordDiff } from "./wordDiff.ts";
 
 type Values = Record<string, PortValue | undefined>;
 
@@ -23,17 +23,6 @@ export interface MatchRowsCard {
 
 export function matchCell(value: unknown): string {
   return value == null || typeof value === "object" ? "" : String(value);
-}
-
-function compare(box: HTMLElement, stored: string, query: string): void {
-  let at = 0;
-  for (const { from, to, insert } of diffWords(stored, query)) {
-    box.append(stored.slice(at, from));
-    if (from < to) box.append(el("del", undefined, stored.slice(from, to)));
-    if (insert) box.append(el("ins", undefined, insert));
-    at = to;
-  }
-  box.append(stored.slice(at));
 }
 
 // A selected passage owns Copy and Select All while it has focus, even on a
@@ -95,8 +84,7 @@ export function createMatchRowsCard(node: FlowNodeInstance, layoutChanged: () =>
     page.textContent = row ? `${index + 1} / ${rows.length}` : "";
     score.textContent = row ? `${row.match_score}%` : "";
     difference.replaceChildren();
-    if (row?.match_score === 100) difference.textContent = matchCell(row[column]);
-    else if (row) compare(difference, matchCell(row[column]), query);
+    if (row) difference.append(wordDiff(matchCell(row[column]), query));
     const other = row && Object.keys(row).find((key) => key !== column && key !== "match_score" && matchCell(row[key]));
     field.hidden = !other;
     label.textContent = other ? `Stored ${formLabel(other)}` : "";

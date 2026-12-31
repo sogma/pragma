@@ -1181,6 +1181,39 @@ describe("Match Rows inputs in App mode", () => {
 });
 
 describe("Select Item in App mode", () => {
+  it("exposes Markdown as a switch and keeps its value on a locked form", () => {
+    const pick = node("selectItem", {}, ["markdown"]);
+    const { appMode, elements } = setup([pick]);
+    appMode.setActive(true);
+    const toggle = elements.appModePane.querySelector(".toggle-switch") as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    toggle.click();
+    expect(pick.config.markdown).toBe("true");
+    appMode.setActive(false);
+    const locked = setup([pick], { fileLocked: () => true });
+    locked.appMode.setActive(true);
+    const reopened = locked.elements.appModePane.querySelector(".toggle-switch") as HTMLButtonElement;
+    expect(reopened.getAttribute("aria-checked")).toBe("true");
+    expect(reopened.disabled).toBe(true);
+  });
+
+  it("edits the comparison text and selects a field by its Table label", async () => {
+    const load = node("loadTableRows", { tablePath: "t.table.html" });
+    const pick = node("selectItem", {}, ["compare_to", "compare_field"]);
+    const { appMode, elements, graph } = setup([load, pick]);
+    graph.edges.push({ id: "list", source: load.id, sourcePort: "rows", target: pick.id, targetPort: "list" });
+    appMode.setActive(true);
+    await tick();
+    const text = elements.appModePane.querySelector('input[placeholder="Reference text"]') as HTMLInputElement;
+    const select = elements.appModePane.querySelector(".flow-field-key select") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["None", "Name"]);
+    text.value = "Spring";
+    text.dispatchEvent(new Event("input"));
+    select.value = "name";
+    select.dispatchEvent(new Event("change"));
+    expect(pick.config).toEqual({ compare_to: "Spring", compare_field: "name" });
+  });
+
   it("edits a multiline template and keeps it selectable when reopened locked", () => {
     const pick = node("selectItem", { template: "{{source}}\n{{translation}}" }, ["template"]);
     const { appMode, deps, elements } = setup([pick]);

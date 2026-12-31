@@ -1,8 +1,77 @@
+import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
 import type { SelectItemRequest } from "../../src/protocol/flowExecutors.ts";
 import { el } from "../lib/dom.ts";
+import { renderMarkdownLabel } from "../markdownRender.ts";
+import { wordDiff } from "./wordDiff.ts";
 
 // Concurrent runs in Tools must never share a native radio group.
 let choiceCount = 0;
+
+function markdownChoices({ template, values, compare }: NonNullable<SelectItemRequest["markdown"]>) {
+  // Parse once, with opaque slots so even a field named __title__ can't
+  // become emphasis. Insert values only after the markup is complete.
+  const slots: { key: string; raw: string }[] = [];
+  const source = template.replace(placeholderPattern(), (raw, key, format) => {
+    slots.push({ key: format === undefined ? key : "", raw });
+    return `{{${slots.length - 1}}}`;
+  });
+  const fragment = renderMarkdownLabel(source);
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) texts.push(walker.currentNode as Text);
+  for (const text of texts) {
+    let at = 0;
+    for (const match of text.data.matchAll(/\{\{(\d+)\}\}/g)) {
+      const slot = slots[Number(match[1])];
+      if (!slot) continue;
+      const field = el("span", "item-choice-value", slot.raw);
+      field.dataset.field = slot.key;
+      text.before(text.data.slice(at, match.index), field);
+      at = match.index + match[0].length;
+    }
+    if (at) text.data = text.data.slice(at);
+  }
+  return (index: number) => {
+    const copy = el("span", "item-choice-copy markdown");
+    copy.dir = "auto";
+    copy.append(fragment.cloneNode(true));
+    const row = values[index];
+    for (const field of copy.querySelectorAll<HTMLElement>(".item-choice-value")) {
+      const key = field.dataset.field;
+      if (!key || !Object.hasOwn(row, key)) continue;
+      field.replaceChildren(compare?.field === key ? wordDiff(row[key], compare.text) : row[key]);
+    }
+    if (!copy.textContent.trim()) copy.textContent = `Item ${index + 1}`;
+    return copy;
+  };
+}
+
+function choiceCopy(option: string, index: number, comparison: SelectItemRequest["comparison"]) {
+  const copy = el("span", "item-choice-copy");
+  copy.dir = "auto";
+  const title = el("strong");
+  copy.append(title);
+  let part = title;
+  function append(text: string) {
+    const lineBreak = part === title && /\r?\n/.exec(text);
+    if (!lineBreak) return part.append(text);
+    title.append(text.slice(0, lineBreak.index));
+    part = el("span", undefined, text.slice(lineBreak.index + lineBreak[0].length));
+    copy.append(part);
+  }
+
+  let at = 0;
+  if (comparison) {
+    for (const { from, to } of comparison.ranges[index]) {
+      append(option.slice(at, from));
+      part.append(wordDiff(option.slice(from, to), comparison.text));
+      at = to;
+    }
+  }
+  append(option.slice(at));
+  if (!copy.textContent.trim()) title.textContent = `Item ${index + 1}`;
+  return copy;
+}
 
 /** Resolves with the position from 1, or 0 for Skip. Leaving the row
  * aborts the prompt without answering it. */
@@ -22,6 +91,7 @@ export async function chooseItem(host: HTMLElement, request: SelectItemRequest, 
   apply.disabled = true;
 
   let selected = 0;
+  const markdown = request.markdown && markdownChoices(request.markdown);
   const radios = request.options.map((option, index) => {
     const label = el("label", "card item-choice-option");
     const radio = el("input");
@@ -32,12 +102,7 @@ export async function chooseItem(host: HTMLElement, request: SelectItemRequest, 
       apply.disabled = false;
       label.scrollIntoView?.({ block: "nearest" });
     });
-    const [first, ...rest] = option.trim() ? option.split(/\r?\n/) : [`Item ${index + 1}`];
-    const copy = el("span", "item-choice-copy");
-    copy.dir = "auto";
-    copy.append(el("strong", undefined, first));
-    if (rest.length) copy.append(el("span", undefined, rest.join("\n")));
-    label.append(radio, copy);
+    label.append(radio, markdown ? markdown(index) : choiceCopy(option, index, request.comparison));
     if (index < 9) {
       const key = el("kbd", "caption", String(index + 1));
       key.setAttribute("aria-hidden", "true");

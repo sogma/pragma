@@ -39,8 +39,7 @@ function answerReads(run: NodeExecutionContext, files: Record<string, string | T
   });
 }
 
-// Lines the template's Flows write for its glossary's first row and its
-// memory's last.
+// Lines the template's Flows write for the glossary and translation memory.
 const GUEST_LINE = "guest | huésped | invitado | An invitado is someone invited to a party.\n";
 const SLOGAN_ENTRY =
   "\nEnglish: Take your time. Winter does.\nTranslation: Tómese su tiempo. El invierno no tiene prisa.\n";
@@ -413,10 +412,11 @@ describe("a Button's click", () => {
     expect(request.instruction).not.toContain("Translation memory");
   });
 
-  it.each([{ places: [2] }, { places: [0, 2, 3] }])(
+  it.each([{ places: [2] }, { places: [0, 1, 2, 3, 4] }])(
     "finds matches for the ticked passages at $places, keeping even those with no match in order",
     async ({ places }) => {
       const table = await templateTable("passages.table.html");
+      table.rows.push({ values: { source: "Bicycle rentals are available at reception." } });
       const toolkit = table.links?.find((link) => link.endsWith("find-matches.flow.html"));
       assert.isDefined(toolkit);
       const file = new URL(toolkit, translationProject);
@@ -461,10 +461,11 @@ describe("a Button's click", () => {
       expect(run.access.addRow).not.toHaveBeenCalled();
       expect(run.document.replaceSelection).not.toHaveBeenCalled();
       const matches = [
-        [],
-        [],
+        [{ ...memory.rows[7].values, match_score: 100 }],
+        [{ ...memory.rows[8].values, match_score: 95 }],
         [{ ...memory.rows[4].values, match_score: 88 }],
         [{ ...memory.rows[6].values, match_score: 79 }],
+        [],
       ];
       expect(shown.map((line) => JSON.parse(line))).toEqual(
         places.map((place) => ({
@@ -510,7 +511,10 @@ describe("a Button's click", () => {
       expect(run.selectItem).toHaveBeenCalledWith(
         expect.objectContaining({
           allowSkip: true,
-          options: [expect.stringContaining("88% match\nWinter"), expect.stringContaining("65% match\nSpring")],
+          options: [expect.stringContaining("**88% match**\nWinter"), expect.stringContaining("**65% match**\nSpring")],
+          markdown: expect.objectContaining({
+            compare: { field: "source", text: table.rows[2].values.source },
+          }),
         }),
       );
       if (index) {
@@ -580,7 +584,7 @@ describe("a Button's click", () => {
     expect(prompts).toHaveLength(picked.length);
     for (const [index, prompt] of prompts.entries()) {
       for (const text of [guide, GUEST_LINE, SLOGAN_ENTRY]) expect(prompt).toContain(text);
-      expect(table.rows.filter((row) => prompt.includes(row.values.source))).toEqual([picked[index]]);
+      expect(prompt.split("Passage:\n").at(-1)).toBe(picked[index].values.source);
     }
     // Each found at its place in the Table the click was in, as it was read.
     expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(

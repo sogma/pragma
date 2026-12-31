@@ -6,6 +6,7 @@ import {
   renderFrontmatter,
   renderMarkdown,
   renderMarkdownInline,
+  renderMarkdownLabel,
 } from "../../web/markdownRender.ts";
 
 // MathJax itself is test/web/mathJax.test.ts's: here a host shows what it was
@@ -23,6 +24,24 @@ function render(markdown: string): HTMLElement {
   host.appendChild(renderMarkdown(markdown, resolvers));
   return host;
 }
+
+describe("Markdown labels", () => {
+  it("treats a rule under text as a divider and keeps ordered lists and emphasis", () => {
+    const label = renderMarkdownLabel("**Bold**\n---\n1. *one*\n2. ~~two~~");
+    expect(label.querySelector("p strong")?.textContent).toBe("Bold");
+    expect(label.querySelector("p + hr + ol li em")?.textContent).toBe("one");
+    expect(label.querySelector("ol li del")?.textContent).toBe("two");
+  });
+
+  it("keeps links, HTML, task boxes and external embeds inert", () => {
+    const label = renderMarkdownLabel(
+      '[site](https://example.org) ![img](https://example.org/a.png) [[note]]\n\n<img src="https://example.org/b.png">\n\n- [ ] task',
+    );
+    expect(label.querySelector("a, img, iframe, button, input")).toBeNull();
+    expect(label.textContent).toContain("![img](https://example.org/a.png)");
+    expect(label.textContent).toContain('<img src="https://example.org/b.png">');
+  });
+});
 
 describe("a video embed in reading view", () => {
   it("shows the thumbnail until clicked, then the player", () => {

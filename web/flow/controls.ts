@@ -35,7 +35,7 @@ export function lockFieldControls(field: HTMLElement): void {
 
 export function createTextWidget(widget: FlowNodeInputWidget, value: string, save: (value: string) => void) {
   const input = widget.multiline ? document.createElement("textarea") : document.createElement("input");
-  if (input instanceof HTMLTextAreaElement) input.rows = 3;
+  if (input instanceof HTMLTextAreaElement) input.rows = 4;
   else input.type = "text";
   input.className = "form-input";
   input.value = value;

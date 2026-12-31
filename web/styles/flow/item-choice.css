@@ -6,6 +6,41 @@
   gap: 6px;
 }
 
+.item-choice-copy.markdown {
+  display: block;
+  white-space: normal;
+}
+
+.item-choice-copy.markdown :is(p, ol, ul) {
+  margin: 0;
+}
+
+.item-choice-copy.markdown p,
+.item-choice-value {
+  white-space: pre-wrap;
+}
+
+.item-choice-copy.markdown :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.item-choice-copy.markdown :is(p, ul, ol) + :is(p, ul, ol) {
+  margin-top: 5px;
+}
+
+.item-choice-copy.markdown hr {
+  margin: 7px 0;
+  border: none;
+  border-top: 1px solid var(--border-color);
+}
+
+.item-choice-copy.markdown code {
+  padding: 1px 3px;
+  border-radius: var(--control-radius);
+  background: var(--bg-inset);
+  font-family: var(--font-monospace);
+}
+
 .flow-item-choice {
   grid-column: 1 / -1;
   min-width: 0;

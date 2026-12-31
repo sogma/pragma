@@ -102,26 +102,6 @@
   margin-top: 4px;
 }
 
-.flow-match-text :is(del, ins) {
-  padding: 1px 2px;
-  color: var(--diff-mark-fg);
-  border-radius: var(--control-radius);
-  box-decoration-break: clone;
-}
-
-.flow-match-text del {
-  background: var(--diff-del-bg);
-}
-
-.flow-match-text ins {
-  background: var(--diff-add-bg);
-  text-decoration: none;
-}
-
-.flow-match-text del + ins {
-  margin-inline-start: 3px;
-}
-
 .flow-match-field {
   margin-top: 6px;
   justify-content: space-between;

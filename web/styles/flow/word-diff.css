@@ -1,0 +1,24 @@
+.flow-word-diff :is(del, ins) {
+  padding: 1px 2px;
+  color: var(--diff-mark-fg);
+  border-radius: var(--control-radius);
+  box-decoration-break: clone;
+}
+
+.flow-word-diff del {
+  background: var(--diff-del-bg);
+}
+
+.flow-word-diff ins {
+  background: var(--diff-add-bg);
+}
+
+@media (forced-colors: none) {
+  .flow-word-diff ins {
+    text-decoration: none;
+  }
+}
+
+.flow-word-diff del + ins {
+  margin-inline-start: 3px;
+}

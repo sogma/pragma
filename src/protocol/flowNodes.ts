@@ -2252,7 +2252,7 @@ const selectItem: FlowNodeTypeDefinition = {
   label: "Select Item",
   description: "Pauses the run for a choice and gives the selected list item.",
   category: "Editor",
-  keywords: ["choose", "pick", "options", "match", "prompt", "list", "toolkit"],
+  keywords: ["choose", "pick", "options", "match", "prompt", "list", "toolkit", "compare", "diff"],
   version: "1.0",
   needsUser: () => "choice",
   inOrder: true,
@@ -2260,6 +2260,9 @@ const selectItem: FlowNodeTypeDefinition = {
     objectPort("list", "The choices in display order."),
     textPort("prompt", "Question shown above the choices."),
     textPort("template", "Use {{field}} for an item's field and {{index}} for its position."),
+    booleanPort("markdown", "Format the template as Markdown. Values from the list stay literal."),
+    textPort("compare_to", "Show the word changes from the chosen field to this text."),
+    textPort("compare_field", "Field to compare wherever its placeholder appears in the template."),
     booleanPort("allow_skip", "Allow continuing without choosing an item."),
   ],
   outputs: [
@@ -2272,6 +2275,9 @@ const selectItem: FlowNodeTypeDefinition = {
   inputWidgets: [
     { portId: "prompt", type: "text", placeholder: "Select an item" },
     { portId: "template", type: "text", placeholder: "{{name}}", multiline: true },
+    { portId: "markdown", type: "checkbox" },
+    { portId: "compare_to", type: "text", placeholder: "Reference text" },
+    { portId: "compare_field", type: "column", placeholder: "Field name" },
     { portId: "allow_skip", type: "checkbox" },
   ],
 };

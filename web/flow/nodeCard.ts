@@ -1238,7 +1238,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const control = inputWidgetEls.get(key);
     if (control && control.hidden !== connected) {
       control.hidden = connected;
-      if (control instanceof HTMLTextAreaElement) deps.onLayoutChange(nodeId);
+      if (control instanceof HTMLTextAreaElement || control.matches('input[type="checkbox"]')) {
+        deps.onLayoutChange(nodeId);
+      }
     }
     optionalHandleEls.get(key)?.classList.toggle("unconnected", !connected);
     const picker = pathPickerEls.get(key);

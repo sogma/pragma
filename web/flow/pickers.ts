@@ -409,6 +409,7 @@ export const COLUMN_ROUTES: Readonly<Record<string, { input?: string; outputs: s
   showObject: { input: "object", outputs: ["object"] },
   chart: { input: "rows", outputs: ["rows"] },
   forEach: { input: "list", outputs: ["item"] },
+  selectItem: { input: "list", outputs: ["item"] },
   [MATCH_ROWS_NODE_TYPE]: { input: "rows", outputs: ["rows", "top_row"] },
 };
 // A chain longer than this is a loop, which a graph can't hold, or not worth
@@ -422,7 +423,12 @@ interface SourceKey {
   name: string;
 }
 
-function createKeyControl(save: (value: string) => void, placeholder: string, emptyLabel: string): KeyControl {
+function createKeyControl(
+  save: (value: string) => void,
+  placeholder: string,
+  emptyLabel: string,
+  clearable = false,
+): KeyControl {
   const el = document.createElement("span");
   el.className = "flow-field-key";
   const select = createSelectControl("", [], save);
@@ -445,8 +451,8 @@ function createKeyControl(save: (value: string) => void, placeholder: string, em
         return;
       }
       const options = keys.map(({ key, name }) => ({ value: key, label: name }));
-      if (value === "") options.unshift({ value: "", label: emptyLabel });
-      else if (!keys.some(({ key }) => key === value)) options.unshift({ value, label: `${value} (missing)` });
+      if (value && !keys.some(({ key }) => key === value)) options.unshift({ value, label: `${value} (missing)` });
+      if (!value || clearable) options.unshift({ value: "", label: emptyLabel });
       const signature = JSON.stringify(options);
       if (signature !== shownOptions) {
         shownOptions = signature;
@@ -2110,7 +2116,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     let latest = 0;
     async function refresh(): Promise<void> {
       const call = ++latest;
-      const read = await sourceKeys(deps.sourceOf(node.id, "rows"));
+      const input = COLUMN_ROUTES[node.type]?.input;
+      const read = input ? await sourceKeys(deps.sourceOf(node.id, input)) : undefined;
       if (call === latest) render(read);
     }
     render();
@@ -2119,15 +2126,19 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   function createColumnPicker(node: FlowNodeInstance, widget: FlowNodeInputWidget): ColumnPicker {
+    const compare = widget.portId === "compare_field";
     const control = createKeyControl(
       (value) => {
         node.config[widget.portId] = value;
         deps.persistGraph();
       },
       widget.placeholder ?? "Column id",
-      "Choose",
+      compare ? "None" : "Choose",
+      compare,
     );
-    for (const field of control.el.querySelectorAll("input, select")) field.setAttribute("aria-label", "Column");
+    for (const field of control.el.querySelectorAll("input, select")) {
+      field.setAttribute("aria-label", compare ? "Compare field" : "Column");
+    }
     return followColumns(node, control.el, (keys) => {
       const value = node.config[widget.portId];
       control.render(typeof value === "string" ? value : "", keys);

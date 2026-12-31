@@ -53,6 +53,24 @@ const markdownParser = (markdownLanguage.parser as MarkdownParser).configure([
   wikilinkSyntax,
 ]);
 const replyParser = markdownParser.configure([texMathSyntax]);
+// A divider must work immediately below a line of label text. Setext
+// would turn the preceding paragraph into a heading instead.
+const labelParser = markdownParser.configure({ remove: ["SetextHeading"] });
+const LABEL_NODES = new Set([
+  "Document",
+  "Paragraph",
+  "HorizontalRule",
+  "BulletList",
+  "OrderedList",
+  "ListItem",
+  "Emphasis",
+  "StrongEmphasis",
+  "Strikethrough",
+  "InlineCode",
+  "HardBreak",
+  "Escape",
+  "Entity",
+]);
 
 const HEADING_TAGS: Record<string, keyof HTMLElementTagNameMap> = {
   ATXHeading1: "h1",
@@ -203,6 +221,7 @@ export type LinkLead = { url: string } | { form: PathForm; written: string; path
 type LinkHintResolver = (lead: LinkLead, text: string) => string | undefined;
 
 interface MarkdownResolvers {
+  label?: boolean;
   image: ImageSrcResolver;
   link: LinkPathResolver;
   wikilink: WikilinkResolver;
@@ -457,6 +476,12 @@ function appendEmbed(
 }
 
 function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: MarkdownResolvers): void {
+  // Filter before creating any elements. A detached image can already
+  // make a request, and a clickable label can't contain other controls.
+  if (resolvers.label && !LABEL_NODES.has(node.name)) {
+    container.appendChild(document.createTextNode(doc.slice(node.from, node.to)));
+    return;
+  }
   const heading = HEADING_TAGS[node.name];
   if (heading) {
     const el = blockElement(heading, node, resolvers);
@@ -914,6 +939,18 @@ export function renderMarkdown(
 export function renderMarkdownInline(content: string, resolvers: MarkdownResolvers): DocumentFragment {
   const fragment = document.createDocumentFragment();
   appendMarkdownBody(content, fragment, { ...resolvers, math: true }, false, undefined, replyParser);
+  return fragment;
+}
+
+/** Formatting for a control's label, with no links, embeds or widgets. */
+export function renderMarkdownLabel(content: string): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  renderNode(labelParser.parse(content).topNode, content, fragment, {
+    label: true,
+    image: () => undefined,
+    link: () => undefined,
+    wikilink: () => undefined,
+  });
   return fragment;
 }
 

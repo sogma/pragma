@@ -131,6 +131,7 @@
 @import "./styles/flow/button-icon-picker.css" layer(components);
 @import "./styles/flow/media-thumb.css" layer(components);
 @import "./styles/flow/resolve-references.css" layer(components);
+@import "./styles/flow/word-diff.css" layer(components);
 @import "./styles/flow/match-rows.css" layer(components);
 @import "./styles/flow/match-rows-output.css" layer(components);
 @import "./styles/flow/card-media.css" layer(components);

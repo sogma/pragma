@@ -51,7 +51,7 @@ import {
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
 import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
-import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
+import { type ClockReading, dateFill, fillDates, fillPlaceholders, placeholderPattern } from "./datePlaceholders.ts";
 import { entryNameKey, fileStemFor } from "./entryName.ts";
 import type { FlowDependency, FlowDependencyProblem } from "./flowDependencies.ts";
 import { nodeLabel } from "./flowInputs.ts";
@@ -295,6 +295,16 @@ export interface DocumentPort {
 export interface SelectItemRequest {
   prompt: string;
   options: string[];
+  /** Ranges in each filled label, in option order. Equal text outside
+   * the chosen placeholder must stay plain. */
+  comparison?: { text: string; ranges: { from: number; to: number }[][] };
+  /** Only the template may supply formatting. Values include just the
+   * placeholders the template uses, never the rest of a row. */
+  markdown?: {
+    template: string;
+    values: Record<string, string>[];
+    compare?: { field: string; text: string };
+  };
   allowSkip: boolean;
 }
 
@@ -2637,16 +2647,30 @@ const activeRow: NodeExecutor = async (_node, _inputs, context, wired) => {
   return outputs;
 };
 
-function itemLabel(item: unknown, index: number, template: string): string {
+function itemLabel(item: unknown, index: number, template: string, compareField: string, markdown: boolean) {
   const object = typeof item === "object" && item !== null;
-  if (!template.trim()) return object ? JSON.stringify(item) : String(item);
-  return fillPlaceholders(template, (key, format) => {
-    if (format !== undefined) return undefined;
-    if (key === "index") return String(index + 1);
-    if (!object) return key === "item" ? String(item) : undefined;
-    if (!Array.isArray(item) && Object.hasOwn(item, key)) return fieldText(item as Record<string, unknown>, key);
-    return undefined;
-  });
+  const ranges: { from: number; to: number }[] = [];
+  const values: Record<string, string> = Object.create(null);
+  if (!template.trim()) return { label: object ? JSON.stringify(item) : String(item), ranges, values };
+  let label = "";
+  let at = 0;
+  for (const match of template.matchAll(placeholderPattern())) {
+    const [whole, key, format] = match;
+    if (format !== undefined) continue;
+    let value: string;
+    if (key === "index") value = String(index + 1);
+    else if (!object && key === "item") value = String(item);
+    else if (object && !Array.isArray(item) && Object.hasOwn(item, key)) {
+      value = fieldText(item as Record<string, unknown>, key);
+    } else continue;
+    label += template.slice(at, match.index);
+    if (markdown) values[key] = value;
+    else if (key === compareField && key !== "index")
+      ranges.push({ from: label.length, to: label.length + value.length });
+    label += value;
+    at = match.index + whole.length;
+  }
+  return { label: label + template.slice(at), ranges, values };
 }
 
 const selectItem: NodeExecutor = async (node, inputs, context) => {
@@ -2656,12 +2680,25 @@ const selectItem: NodeExecutor = async (node, inputs, context) => {
   if (items.length) {
     if (!context.selectItem) throw new NeedsUserError("Select Item needs a user to choose an item");
     const template = resolveTextInput(inputs, node, "template", context);
+    const compareTo = resolveTextInput(inputs, node, "compare_to", context).trim();
+    const field = resolveTextInput(inputs, node, "compare_field", context).trim();
+    const markdown = resolveBooleanInput(inputs, node, "markdown") && !!template.trim();
+    const labels = items.map((item, i) => itemLabel(item, i, template, field, markdown));
     const allowSkip = resolveBooleanInput(inputs, node, "allow_skip");
-    index = await context.selectItem({
+    const request: SelectItemRequest = {
       prompt: resolveTextInput(inputs, node, "prompt", context).trim() || "Select an item",
-      options: items.map((item, i) => itemLabel(item, i, template)),
+      options: labels.map(({ label }) => label),
       allowSkip,
-    });
+    };
+    if (markdown) {
+      request.markdown = { template, values: labels.map(({ values }) => values) };
+      if (compareTo && field !== "index" && labels.some(({ values }) => Object.hasOwn(values, field))) {
+        request.markdown.compare = { field, text: compareTo };
+      }
+    } else if (compareTo && labels.some(({ ranges }) => ranges.length)) {
+      request.comparison = { text: compareTo, ranges: labels.map(({ ranges }) => ranges) };
+    }
+    index = await context.selectItem(request);
     context.signal?.throwIfAborted();
     if (!Number.isSafeInteger(index) || index < (allowSkip ? 0 : 1) || index > items.length) {
       throw new Error("Select an item from the list");
