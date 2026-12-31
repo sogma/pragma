@@ -594,46 +594,46 @@ describe("nodeCard", () => {
     expect(el.querySelector(".flow-node-name")?.textContent).toBe("My toggle");
   });
 
-  it("shows a node's comment as a caption under the card, and none for a node without one", () => {
+  it("shows a node's description as a caption under the card, and none for a node without one", () => {
     const { cards } = setup();
-    const commented = cards.build(node("toggleText", {}, { comment: "The Expand instruction." }));
-    const caption = commented.querySelector<HTMLElement>(":scope > .flow-node-comment");
+    const described = cards.build(node("toggleText", {}, { description: "The Expand instruction." }));
+    const caption = described.querySelector<HTMLElement>(":scope > .flow-node-description");
     expect(caption?.textContent).toBe("The Expand instruction.");
     expect(caption?.hidden).toBe(false);
 
     const plain = cards.build(node("prompt"));
-    expect(plain.querySelector<HTMLElement>(".flow-node-comment")?.hidden).toBe(true);
+    expect(plain.querySelector<HTMLElement>(".flow-node-description")?.hidden).toBe(true);
   });
 
   // The field saves on blur, which needs the card in the document.
-  it("edits the comment in the caption's place: Enter saves one line, Escape cancels, empty removes it", () => {
+  it("edits the description in the caption's place: Enter saves one line, Escape cancels, empty removes it", () => {
     const { cards, deps } = setup();
     const flowNode = node("toggleText", {});
     const el = cards.build(flowNode);
     document.body.append(el);
     contextMenuOn(el.querySelector(".flow-node-title") as Element);
-    const startComment = (deps.menus.openNodeMenu as ReturnType<typeof vi.fn>).mock.calls[0][5] as () => void;
-    const caption = el.querySelector(".flow-node-comment") as HTMLElement;
+    const startDescription = (deps.menus.openNodeMenu as ReturnType<typeof vi.fn>).mock.calls[0][5] as () => void;
+    const caption = el.querySelector(".flow-node-description") as HTMLElement;
     const edit = (text: string, key: string) => {
-      startComment();
+      startDescription();
       expect(caption.hidden).toBe(true);
-      const field = el.querySelector(".flow-node-comment-field textarea") as HTMLTextAreaElement;
+      const field = el.querySelector(".flow-node-description-field textarea") as HTMLTextAreaElement;
       field.value = text;
       field.dispatchEvent(new KeyboardEvent("keydown", { key }));
     };
 
     edit("  Adds   a detail,\nin the same voice. ", "Enter");
-    expect(flowNode.comment).toBe("Adds a detail, in the same voice.");
+    expect(flowNode.description).toBe("Adds a detail, in the same voice.");
     expect(caption.textContent).toBe("Adds a detail, in the same voice.");
     expect(caption.hidden).toBe(false);
-    expect(el.querySelector(".flow-node-comment-field")).toBeNull();
+    expect(el.querySelector(".flow-node-description-field")).toBeNull();
 
     edit("Something else", "Escape");
-    expect(flowNode.comment).toBe("Adds a detail, in the same voice.");
+    expect(flowNode.description).toBe("Adds a detail, in the same voice.");
     expect(deps.persistGraph).toHaveBeenCalledTimes(1);
 
     edit("   ", "Enter");
-    expect(flowNode.comment).toBeUndefined();
+    expect(flowNode.description).toBeUndefined();
     expect(caption.hidden).toBe(true);
     expect(deps.persistGraph).toHaveBeenCalledTimes(2);
     el.remove();
@@ -796,7 +796,7 @@ describe("nodeCard", () => {
   it("keeps a collapsed card's caption at the width the card has open", () => {
     const { cards } = setup();
     const size = { width: 300, height: 200 };
-    const el = cards.build(node("toggleText", {}, { comment: "A note.", collapsed: true, size }));
+    const el = cards.build(node("toggleText", {}, { description: "A note.", collapsed: true, size }));
     expect(el.style.getPropertyValue("--flow-node-open-width")).toBe("300px");
 
     (el.querySelector(".flow-node-collapse") as HTMLElement).click();

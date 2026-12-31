@@ -149,12 +149,12 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
   }
 
   function runButtonFor(action: FlowAction, run: () => void): HTMLButtonElement {
-    const { label, comment } = action;
+    const { label, description } = action;
     const runEl = document.createElement("button");
     runEl.type = "button";
     runEl.className = "action-button run-button";
     applyButtonAppearance(runEl, action.nodeType, action);
-    if (comment) runEl.dataset.tooltip = comment;
+    if (description) runEl.dataset.tooltip = description;
     const glyph = document.createElement("span");
     glyph.className = "flow-node-dot";
     const content = document.createElement("span");

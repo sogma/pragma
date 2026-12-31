@@ -103,7 +103,7 @@ function readShape(each: FlowNodeInstance): FlowNodeInstance {
     config: each.config,
     size: undefined,
     label: undefined,
-    comment: undefined,
+    description: undefined,
     color: undefined,
     buttonLabel: undefined,
     buttonIcon: undefined,

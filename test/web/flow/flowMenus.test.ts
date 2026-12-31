@@ -95,7 +95,7 @@ describe("flowMenus: node menu", () => {
       "TOGGLE",
       "Color…",
       "Rename…",
-      "Comment…",
+      "Description…",
       "Hide unused pins",
       "Show info",
       "Disable",
@@ -170,7 +170,7 @@ describe("flowMenus: node menu", () => {
     expect(deps.persistGraph).not.toHaveBeenCalled();
   });
 
-  it("starts the card's comment edit from Comment…", () => {
+  it("starts the card's comment edit from Description…", () => {
     const { menus, flowNodeById, opened } = setup();
     flowNodeById.set("toggleText-1", {
       id: "toggleText-1",
@@ -178,12 +178,12 @@ describe("flowMenus: node menu", () => {
       position: { x: 0, y: 0 },
       config: {},
     } as FlowNodeInstance);
-    const onComment = vi.fn();
+    const onDescription = vi.fn();
 
-    menus.openNodeMenu(0, 0, "toggleText-1", vi.fn(), vi.fn(), onComment);
-    opened[0].items?.find((item) => item.label === "Comment…")?.run?.({} as never, undefined);
+    menus.openNodeMenu(0, 0, "toggleText-1", vi.fn(), vi.fn(), onDescription);
+    opened[0].items?.find((item) => item.label === "Description…")?.run?.({} as never, undefined);
 
-    expect(onComment).toHaveBeenCalledTimes(1);
+    expect(onDescription).toHaveBeenCalledTimes(1);
   });
 
   // contextMenu.ts draws a separator wherever the group changes.
@@ -202,7 +202,7 @@ describe("flowMenus: node menu", () => {
       ["TOGGLE", undefined],
       ["Color…", undefined],
       ["Rename…", undefined],
-      ["Comment…", undefined],
+      ["Description…", undefined],
       ["Hide unused pins", undefined],
       ["Show info", "info"],
       ["Disable", "graph"],

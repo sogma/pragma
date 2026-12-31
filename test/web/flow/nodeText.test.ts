@@ -23,8 +23,8 @@ describe("what a list says of a node", () => {
     });
   });
 
-  it("tells what is typed on one line, with its comment last", () => {
-    expect(textOf("text", { text: " Two\n\n  lines\tof it " }, { comment: "Why it is here" }).content).toBe(
+  it("tells what is typed on one line, with its description last", () => {
+    expect(textOf("text", { text: " Two\n\n  lines\tof it " }, { description: "Why it is here" }).content).toBe(
       "Two lines of it · Why it is here",
     );
     expect(textOf("int", { value: 0, control: "fixed" }).content).toBe("0");

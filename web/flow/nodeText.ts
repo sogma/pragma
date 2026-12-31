@@ -38,7 +38,7 @@ const texts = (values: readonly unknown[]) => values.filter((value): value is st
 
 /** `modelName` gives a model the name its picker shows. */
 export function nodeText(node: FlowNodeInstance, modelName: (kind: ModelKind, ref: string) => string): NodeText {
-  const { config, comment, label } = node;
+  const { config, description, label } = node;
   const definition = definitionOf(node.type);
   const widgets = new Map(definition?.inputWidgets?.map((widget) => [widget.portId, widget.type]));
   const fields = new Map(definition?.configFields.map((field) => [field.key, field]));
@@ -67,7 +67,7 @@ export function nodeText(node: FlowNodeInstance, modelName: (kind: ModelKind, re
   const name = label?.trim() || said;
   // The card's own order: the fields beside its pins, then the ones under them.
   const keys = new Set([...widgets.keys(), ...fields.keys(), ...Object.keys(config)]);
-  const parts = [...[...keys].flatMap(told), comment ?? "", said === name ? "" : said];
+  const parts = [...[...keys].flatMap(told), description ?? "", said === name ? "" : said];
   return {
     name,
     type: definition?.label ?? node.type,

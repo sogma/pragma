@@ -2940,35 +2940,35 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       });
     }
 
-    // The comment is a caption under the card (nodes.css). Its editor takes
+    // The description is a caption under the card (nodes.css). Its editor takes
     // the caption's place until the edit ends.
-    const commentEl = document.createElement("div");
-    commentEl.className = "flow-node-comment";
-    const refreshComment = () => {
-      commentEl.textContent = flowNode.comment ?? "";
-      commentEl.hidden = !flowNode.comment;
+    const descriptionEl = document.createElement("div");
+    descriptionEl.className = "flow-node-description";
+    const refreshDescription = () => {
+      descriptionEl.textContent = flowNode.description ?? "";
+      descriptionEl.hidden = !flowNode.description;
     };
-    refreshComment();
+    refreshDescription();
 
-    function startComment(): void {
+    function startDescription(): void {
       const field = createWrappingField({
-        value: flowNode.comment ?? "",
-        label: "Comment",
+        value: flowNode.description ?? "",
+        label: "Description",
         placeholder: "Say what this node is for",
         saves: "end",
         save: (text) => {
-          flowNode.comment = text || undefined;
+          flowNode.description = text || undefined;
           persistGraph();
         },
       });
-      field.classList.add("flow-node-comment-field", "nodrag");
+      field.classList.add("flow-node-description-field", "nodrag");
       const input = field.querySelector("textarea") as HTMLTextAreaElement;
       // Added after the field's own blur listener, which saves the edit.
       input.addEventListener("blur", () => {
         field.remove();
-        refreshComment();
+        refreshDescription();
       });
-      commentEl.hidden = true;
+      descriptionEl.hidden = true;
       el.append(field);
       input.focus();
       input.select();
@@ -2980,7 +2980,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     titleEl.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation(); // the pane's own contextmenu handler already no-ops inside a .flow-node; this just skips the redundant work
-      deps.menus.openNodeMenu(event.clientX, event.clientY, flowNode.id, startRename, startColor, startComment);
+      deps.menus.openNodeMenu(event.clientX, event.clientY, flowNode.id, startRename, startColor, startDescription);
     });
 
     // Port rows stay outside the scrollable region below: each handle
@@ -3316,7 +3316,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       paintFoot(flowNode.id);
     }
 
-    el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), commentEl);
+    el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), descriptionEl);
     if (deps.fileLocked()) {
       for (const row of el.querySelectorAll<HTMLElement>(".flow-port-row, .flow-add-variable-row")) {
         if (flowNode.type === MATCH_ROWS_NODE_TYPE && row.parentElement === outputsEl) continue;

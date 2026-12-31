@@ -1340,9 +1340,9 @@ export interface FlowNodeInstance {
   // means the type's own label (flowNodes.ts).
   label?: string;
   // One line for the node's users: its caption in the graph and its Tools
-  // button's tooltip. Absent means none. Display only, like label, so the
-  // capability digest leaves it out.
-  comment?: string;
+  // button's tooltip. Absent means none, never the type's own description.
+  // Display only, like label, so the capability digest leaves it out.
+  description?: string;
   // Per-instance title-bar background color (right-click the title bar →
   // Color), normalized "#rrggbb" — absent means the stylesheet's default
   // --bg-hover.

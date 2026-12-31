@@ -58,7 +58,7 @@ export function capabilityDigest(graph: FlowGraph): string {
         position,
         size,
         label,
-        comment,
+        description,
         color,
         buttonLabel,
         buttonIcon,

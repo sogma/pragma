@@ -117,10 +117,10 @@ describe("flowActions", () => {
     expect(flowActions(endings)).toEqual([]);
   });
 
-  it("carries a Button's color and comment, and none for one without", () => {
+  it("carries a Button's color and description, and none for one without", () => {
     const decorated: FlowGraph = {
       nodes: [
-        { ...node("red", "button", 0, 0, "Red"), color: "#f0353b", comment: "Cuts what the line doesn't need." },
+        { ...node("red", "button", 0, 0, "Red"), color: "#f0353b", description: "Cuts what the line doesn't need." },
         node("plain", "button", 0, 50),
       ],
       edges: [],
@@ -129,7 +129,7 @@ describe("flowActions", () => {
       {
         nodeId: "red",
         label: "Red",
-        comment: "Cuts what the line doesn't need.",
+        description: "Cuts what the line doesn't need.",
         nodeType: "button",
         color: "#f0353b",
       },

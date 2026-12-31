@@ -50,13 +50,15 @@ export function createSelectedNodeSection(
       const definition = FLOW_NODE_REGISTRY[node.type];
       // Category, then name: the way to the node in the add-node menu.
       appendMetaRow(body, "Type", definition ? `${definition.category} / ${definition.label}` : node.type);
+      // The type's own line. It isn't called Description, which is what a user
+      // writes on the node: content, so its card shows it and Info doesn't.
+      if (definition) appendMetaRow(body, "About", definition.description);
       appendCodeRow(body, "Id", node.id);
       // Current is the type's; Saved is the one stamped on the node as it was
       // made, absent counting as current: a flag that its config may predate
       // the type's shape, not a claim about which code ran.
       appendMetaRow(body, "Current version", definition?.version ?? "Unknown");
       appendMetaRow(body, "Saved version", node.typeVersion ?? definition?.version ?? "Unknown");
-      if (definition) appendMetaRow(body, "Description", definition.description);
       if (!appletPath) return;
       // The folder holding the Applet on disk, as every Path row in Info
       // reads; its card names the file.

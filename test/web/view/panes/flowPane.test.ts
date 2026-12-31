@@ -326,10 +326,10 @@ describe("flowPane", () => {
     const joinFacts = [
       "Selected Node",
       "Type: Text / Join Text",
+      "About: Texts, joined by a separator.",
       "Id: joinText-1",
       "Current version: 1.0",
       "Saved version: 0.9",
-      "Description: Texts, joined by a separator.",
     ];
 
     select({

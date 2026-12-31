@@ -69,7 +69,7 @@ export interface FlowMenus {
     nodeId: string,
     onRename: () => void,
     onColor: () => void,
-    onComment: () => void,
+    onDescription: () => void,
   ): void;
   openChipMenu(clientX: number, clientY: number, target: ChipTarget): void;
   // The node menu's Disable or Enable, which Mod+M gives the selected node.
@@ -163,7 +163,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     nodeId: string,
     onRename: () => void,
     onColor: () => void,
-    onComment: () => void,
+    onDescription: () => void,
   ): void {
     if (deps.locked()) return;
     const flowNode = deps.flowNodeById.get(nodeId);
@@ -181,7 +181,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
           },
           { label: "Color…", glyph: "var(--icon-droplet)", run: onColor },
           { label: "Rename…", glyph: "var(--icon-text-cursor)", run: onRename },
-          { label: "Comment…", glyph: "var(--icon-comment)", run: onComment },
+          { label: "Description…", glyph: "var(--icon-description)", run: onDescription },
           {
             label: flowNode?.unusedPinsHidden ? "Show unused pins" : "Hide unused pins",
             glyph: flowNode?.unusedPinsHidden ? "var(--icon-eye)" : "var(--icon-eye-off)",

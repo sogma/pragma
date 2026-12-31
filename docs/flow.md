@@ -138,7 +138,7 @@ FlowNodeInstance {
   config: Record<string, unknown>
   size?: { width, height }
   label?: string                // per-instance display name; absent = the type's label
-  comment?: string              // one line of plain text for the node's users; absent = none
+  description?: string          // one line of plain text for the node's users; absent = none
   color?: string                // "#rrggbb" node color; absent = default
   buttonLabel?: string          // Button only, the toolkit label
   buttonIcon?: string           // Button only, a toolkit icon name

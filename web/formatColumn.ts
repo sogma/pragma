@@ -167,7 +167,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
         toolRows.push({
           label: action.label,
           detail,
-          tooltip: action.comment,
+          tooltip: action.description,
           group: "toolkits",
           icon: true,
           className: "format-tool-row",

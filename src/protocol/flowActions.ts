@@ -16,8 +16,8 @@ import type { FlowGraph, FlowNodeInstance } from "./types.ts";
 export interface FlowAction {
   nodeId: string;
   label: string;
-  /** The node's comment, absent when it has none. */
-  comment?: string;
+  /** The node's own description, absent when it has none. */
+  description?: string;
   nodeType: string;
   buttonIcon?: string;
   /** The node's own color; a category's color is the graph's to draw. */
@@ -75,7 +75,7 @@ export function flowActions(graph: FlowGraph, definitions: FlowNodeDefinitions =
       return {
         nodeId: node.id,
         label: count === 1 ? label : `${label} (${count})`,
-        ...(node.comment ? { comment: node.comment } : {}),
+        ...(node.description ? { description: node.description } : {}),
         nodeType: row ? node.type : buttonGlyphType(graph, node.id, definitions),
         ...(node.buttonIcon ? { buttonIcon: node.buttonIcon } : {}),
         ...(node.color ? { color: node.color } : {}),

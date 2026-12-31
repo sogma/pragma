@@ -41,7 +41,7 @@ describe(".flow.html round-tripping", () => {
             config: { text: 'Special chars: <tag> & "quotes" and a literal </script> too' },
             size: { width: 320, height: 180 },
             label: "Custom label",
-            comment: "One line for the node's users.",
+            description: "One line for the node's users.",
             color: "#0b6e99",
             collapsed: true,
             settingsFolded: true,
@@ -427,18 +427,18 @@ describe("readFlowFile per-field parse tolerance", () => {
     expect(graph.nodes[0]?.label).toBeUndefined();
   });
 
-  it("treats an empty or blank comment as absent, and one that isn't text too", async () => {
+  it("treats an empty or blank description as absent, and one that isn't text too", async () => {
     const graph = await readGraph(
       JSON.stringify({
         nodes: [
-          { id: "n1", type: "comment", position: { x: 0, y: 0 }, config: {}, comment: "" },
-          { id: "n2", type: "comment", position: { x: 0, y: 0 }, config: {}, comment: "  " },
-          { id: "n3", type: "comment", position: { x: 0, y: 0 }, config: {}, comment: 7 },
+          { id: "n1", type: "comment", position: { x: 0, y: 0 }, config: {}, description: "" },
+          { id: "n2", type: "comment", position: { x: 0, y: 0 }, config: {}, description: "  " },
+          { id: "n3", type: "comment", position: { x: 0, y: 0 }, config: {}, description: 7 },
         ],
         edges: [],
       }),
     );
-    expect(graph.nodes.map((node) => node.comment)).toEqual([undefined, undefined, undefined]);
+    expect(graph.nodes.map((node) => node.description)).toEqual([undefined, undefined, undefined]);
   });
 
   it("drops an edge missing any single required field, all-or-nothing (unlike node defaulting)", async () => {
@@ -517,7 +517,7 @@ describe("capabilityDigest", () => {
     expect(capabilityDigest(withNode({ position: { x: 999, y: -40 } }))).toBe(digest);
     expect(capabilityDigest(withNode({ size: { width: 400, height: 300 } }))).toBe(digest);
     expect(capabilityDigest(withNode({ label: "Renamed" }))).toBe(digest);
-    expect(capabilityDigest(withNode({ comment: "Reads the journal." }))).toBe(digest);
+    expect(capabilityDigest(withNode({ description: "Reads the journal." }))).toBe(digest);
     expect(capabilityDigest(withNode({ color: "#ff0000" }))).toBe(digest);
     const button = { type: "button", config: {} };
     expect(capabilityDigest(withNode({ ...button, buttonLabel: "Tighten" }))).toBe(capabilityDigest(withNode(button)));

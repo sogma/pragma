@@ -69,7 +69,7 @@ export const NODE_FIELDS: readonly (keyof FlowNodeInstance)[] = [
   "config",
   "size",
   "label",
-  "comment",
+  "description",
   "color",
   "buttonLabel",
   "buttonIcon",
@@ -100,7 +100,8 @@ function readNodes(value: unknown): FlowNodeInstance[] {
         candidate.config && typeof candidate.config === "object" ? (candidate.config as Record<string, unknown>) : {},
       size: readSize(candidate.size),
       label: typeof candidate.label === "string" && candidate.label ? candidate.label : undefined,
-      comment: typeof candidate.comment === "string" && candidate.comment.trim() ? candidate.comment : undefined,
+      description:
+        typeof candidate.description === "string" && candidate.description.trim() ? candidate.description : undefined,
       color: readColor(candidate.color),
       buttonLabel: typeof button?.buttonLabel === "string" ? button.buttonLabel.trim() || undefined : undefined,
       buttonIcon: readButtonIcon(button?.buttonIcon),

@@ -442,7 +442,7 @@ A host's file read returns, for a text document:
 { "kind": "text", "path": "...", "content": "...", "documentType": "note", "toolkits": [ ... ], "classLinks": [ ... ], "fields": [ ... ], "context": "...", "typedIn": { ... } }
 ```
 
-Each `toolkits` entry is `{ classPath, path, name, actions }`. `classPath` names the linking Class or Table. An [action](#actions) carries `nodeId`, `label`, `nodeType` (automatic icon or `activeRow`), and any `comment`, `color` and `buttonIcon`.
+Each `toolkits` entry is `{ classPath, path, name, actions }`. `classPath` names the linking Class or Table. An [action](#actions) carries `nodeId`, `label`, `nodeType` (automatic icon or `activeRow`), and any `description`, `color` and `buttonIcon`.
 
 Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is the [property type](#property-types) of one key, keyed and labeled by the key, so a host can draw that property as its type. `context` is the address of the document's closest scope's folder, and `typedIn` gives each typed key's.
 
@@ -907,7 +907,7 @@ A run asks for every grant it will use in one prompt before any node starts, and
 
 A grant's `contentHash` is its **capability digest** (see [Grant storage](#grant-storage)): a hash over only the part of the graph that decides what a run can do — which nodes exist, how they are wired, and every config value a node reads. A Flow cannot pin its raw file: dragging a node or resizing a card rewrites the file, and a grant has to survive that. Hashing behaviour instead of bytes means a match says the graph still does what a human approved, whoever wrote the file last.
 
-The digest ignores node position and size, per-instance label, comment, color, `buttonLabel`, `buttonIcon`, collapsed, folded and hidden-pin state, App mode ordering and sizes, and the viewport. A reader classifying a field it does not recognize includes it — over-prompting is a cost, and an unhashed capability-relevant field is a hole.
+The digest ignores node position and size, per-instance label, description, color, `buttonLabel`, `buttonIcon`, collapsed, folded and hidden-pin state, App mode ordering and sizes, and the viewport. A reader classifying a field it does not recognize includes it — over-prompting is a cost, and an unhashed capability-relevant field is a hole.
 
 Which changes may carry an entry to a new digest is set in [Grant storage](#grant-storage) and [Applet nodes](#applet-nodes).
 

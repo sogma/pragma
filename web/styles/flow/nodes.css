@@ -217,7 +217,7 @@
   border-radius: 7px;
 }
 
-/* A node's comment, as a caption under its card. A child of the card, so
+/* A node's description, as a caption under its card. A child of the card, so
    it moves with it, but out of the card's grid, so the card's size, pins and
    wires stay as they are; nothing below makes room for it.
 
@@ -226,7 +226,7 @@
 
    It takes no pointer: a press on it reaches the graph beneath, so only the
    card's box drags or selects the node. */
-.flow-node-comment {
+.flow-node-description {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -243,17 +243,17 @@
   pointer-events: none;
 }
 
-.flow-node.selected > .flow-node-comment {
+.flow-node.selected > .flow-node-description {
   color: var(--text-muted);
 }
 
-.flow-node.collapsed > .flow-node-comment {
+.flow-node.collapsed > .flow-node-description {
   width: var(--flow-node-open-width);
 }
 
-/* The comment's in-place editor, over the caption: inset by the field's
+/* The description's in-place editor, over the caption: inset by the field's
    border and padding, so the text being edited sits where the caption's does. */
-.flow-node-comment-field {
+.flow-node-description-field {
   position: absolute;
   top: calc(100% + 3px);
   left: 5px;
@@ -262,14 +262,14 @@
   line-height: 1.35;
 }
 
-.flow-node.collapsed > .flow-node-comment-field {
+.flow-node.collapsed > .flow-node-description-field {
   right: auto;
   width: calc(var(--flow-node-open-width) - 10px);
 }
 
 /* Lifted over the cards around it while the editor is open, as a selected
    card is, so a card placed close below can't cover the field. */
-.flow-node:has(> .flow-node-comment-field) {
+.flow-node:has(> .flow-node-description-field) {
   z-index: 1;
 }
 

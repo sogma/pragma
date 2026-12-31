@@ -255,12 +255,12 @@ describe("createToolkitPanel", () => {
     expect(plain.style.color).toBe("");
   });
 
-  it("gives a button its node's comment as its tooltip, and one without none", () => {
+  it("gives a button its node's description as its tooltip, and one without none", () => {
     const { panel, buttons } = setup();
-    const commented = { ...rewrite.actions[0], comment: "Cuts the words the selection doesn't need." };
-    panel.setToolkits([{ ...rewrite, actions: [commented, rewrite.actions[1]] }], "draft.md");
-    const [withComment, without] = buttons.querySelectorAll<HTMLElement>(".run-button");
-    expect(withComment.dataset.tooltip).toBe("Cuts the words the selection doesn't need.");
+    const described = { ...rewrite.actions[0], description: "Cuts the words the selection doesn't need." };
+    panel.setToolkits([{ ...rewrite, actions: [described, rewrite.actions[1]] }], "draft.md");
+    const [withDescription, without] = buttons.querySelectorAll<HTMLElement>(".run-button");
+    expect(withDescription.dataset.tooltip).toBe("Cuts the words the selection doesn't need.");
     expect(without.dataset.tooltip).toBeUndefined();
   });
 
