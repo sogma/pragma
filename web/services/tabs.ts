@@ -22,10 +22,10 @@ import {
   ApiError,
   type FileResponse,
   type fetchFile,
-  type fetchLayout,
   type HistoryVersion,
   isCarriedTab,
   type LayoutGroup,
+  type LayoutResponse,
   type LayoutTab,
   type postSetGroups,
   type Tab,
@@ -75,7 +75,8 @@ export interface PlacedOpenOptions extends OpenOptions {
 export interface TabsDeps {
   documents: Pick<DocumentsService, "adopt" | "release" | "get">;
   loadFile: typeof fetchFile;
-  loadLayout: typeof fetchLayout;
+  /** What was kept for the space: the tabs the session starts from. */
+  layout: Pick<LayoutResponse, "groups" | "focusedGroup" | "recent">;
   saveGroups: typeof postSetGroups;
   /** Writes anything still queued, resolving once it is written or has
    * failed: never rejects. */
@@ -243,8 +244,9 @@ export interface Tabs {
   onHistoryChange(listener: () => void): () => void;
   /** Rebuilds the list from the saved layout, reading no file: a document
    * tab reads its own the first time it shows. Runs before the tree takes
-   * clicks, so an open from it lands among the restored tabs. */
-  restore(): Promise<void>;
+   * clicks, so an open from it lands among the restored tabs. Nothing saves
+   * the list before it. */
+  restore(): void;
   /** Shows each group's restored tab, unless an open or a switch got there
    * first. Must run after the tree has rendered: activation looks each tab's
    * row up to highlight it. */
@@ -422,11 +424,14 @@ export function createTabs(deps: TabsDeps): Tabs {
     return tab?.kind === "document" ? deps.documents.get(tab.path) : undefined;
   }
 
-  // A failed save costs only what the next load restores.
+  // A failed save costs only what the next load restores. One made before the
+  // kept tabs are back would cost them all: it writes the list whole.
+  let restored = false;
   let placeTimer: ReturnType<typeof setTimeout> | undefined;
   const saveGroups = savedInOrder(() => {
     clearTimeout(placeTimer);
     placeTimer = undefined;
+    if (!restored) return Promise.resolve();
     const groups = workspace.groups();
     const saved: LayoutGroup[] = groups.map((group) => ({
       tabs: group.tabs.map(toLayoutTab),
@@ -1502,18 +1507,12 @@ export function createTabs(deps: TabsDeps): Tabs {
     // landed) falls back to a single empty tab, the same "always keep at
     // least one" rule close follows. A group none of whose tabs restore is
     // dropped, as closing its last tab would have.
-    async restore() {
-      let persisted: { groups: LayoutGroup[]; focusedGroup: number; recent: RecentEntry[] };
-      try {
-        persisted = await deps.loadLayout();
-      } catch {
-        persisted = { groups: [], focusedGroup: 0, recent: [] };
-      }
-      recent = persisted.recent;
+    restore() {
+      recent = deps.layout.recent;
+      restored = true;
 
-      const restored: RestoredGroup[] = [];
-      const saved = Array.isArray(persisted.groups) ? persisted.groups.slice(0, MAX_GROUPS) : [];
-      for (const [groupIndex, entry] of saved.entries()) {
+      const kept: RestoredGroup[] = [];
+      for (const [groupIndex, entry] of deps.layout.groups.slice(0, MAX_GROUPS).entries()) {
         const tabs: Tab[] = [];
         let activeTabIndex = 0;
         for (const [tabIndex, savedTab] of entry.tabs.entries()) {
@@ -1523,12 +1522,12 @@ export function createTabs(deps: TabsDeps): Tabs {
           if (tabIndex === entry.activeTabIndex) activeTabIndex = tabs.length - 1;
         }
         if (tabs.length > 0) {
-          restored.push({
+          kept.push({
             tabs,
             activeTabIndex,
             readingView: entry.readingView === true,
             sourceMode: entry.sourceMode === true,
-            focused: groupIndex === persisted.focusedGroup,
+            focused: groupIndex === deps.layout.focusedGroup,
           });
         }
       }
@@ -1537,12 +1536,12 @@ export function createTabs(deps: TabsDeps): Tabs {
       // yet" branch only fires correctly when nothing has been pushed.
       const first = workspace.focusedGroup();
       first.tabs.length = 0;
-      if (restored.length === 0) {
+      if (kept.length === 0) {
         activate(first, { kind: "empty" });
         return;
       }
 
-      const groups = restored.map((entry, index) => {
+      const groups = kept.map((entry, index) => {
         const group = index === 0 ? first : workspace.addGroup();
         group.tabs = entry.tabs;
         setActive(group, entry.activeTabIndex);
@@ -1554,7 +1553,7 @@ export function createTabs(deps: TabsDeps): Tabs {
         groups[
           Math.max(
             0,
-            restored.findIndex((entry) => entry.focused),
+            kept.findIndex((entry) => entry.focused),
           )
         ];
       workspace.setFocusedGroup(focused.id);

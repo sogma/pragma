@@ -27,26 +27,17 @@ function noteFile(path: string): TextFileResponse {
   };
 }
 
-// What /api/space/layout answers: the groups, left to right.
-function persisted(
+// What the layout keeps of the tabs: the groups, left to right.
+const persisted = (
   groups: { tabs: LayoutTab[]; activeTabIndex: number; readingView?: boolean; sourceMode?: boolean }[],
   focusedGroup = 0,
   recent: RecentEntry[] = [],
-) {
-  return vi.fn(async () => ({
-    groups,
-    focusedGroup,
-    collapsedFolders: [],
-    expandedFolders: [],
-    foldedBookmarkGroups: [],
-    recent,
-  }));
-}
+) => ({ groups, focusedGroup, recent });
 
 // The launch main.ts runs: the saved tabs, then, with the tree drawn, what
 // each group shows.
 async function launch(tabs: Tabs): Promise<void> {
-  await tabs.restore();
+  tabs.restore();
   await tabs.showRestored();
 }
 
@@ -84,7 +75,7 @@ async function setup(overrides: Partial<TabsDeps> = {}) {
       get: vi.fn(() => undefined),
     },
     loadFile: vi.fn(async (path: string): Promise<FileResponse> => noteFile(path)),
-    loadLayout: persisted([]),
+    layout: persisted([]),
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => void log.push("flush")),
     mount: vi.fn(
@@ -113,7 +104,7 @@ describe("restore", () => {
 
   it("restores every tab reading no file, then reads only the one each group shows", async () => {
     const { tabs, workspace, log, deps } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "b.md" },
@@ -126,7 +117,7 @@ describe("restore", () => {
         },
       ]),
     });
-    await tabs.restore();
+    tabs.restore();
     expect(workspace.focusedGroup().tabs).toEqual([
       { kind: "document", path: "b.md", documentType: "note", deferred: true },
       { kind: "pdf", path: "c.pdf" },
@@ -147,7 +138,7 @@ describe("restore", () => {
   it("brings back a document's saved place, dropping one that doesn't read as a place", async () => {
     const place = { line: 40.25, caret: { line: 42, column: 7 } };
     const { tabs, workspace } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md", place },
@@ -157,7 +148,7 @@ describe("restore", () => {
         },
       ]),
     });
-    await tabs.restore();
+    tabs.restore();
     expect(workspace.focusedGroup().tabs).toEqual([
       { kind: "document", path: "a.md", documentType: "note", deferred: true, place },
       { kind: "document", path: "b.md", documentType: "note", deferred: true },
@@ -166,6 +157,7 @@ describe("restore", () => {
 
   it("saves a document tab's place with the layout a while after a pane writes one", async () => {
     const { tabs, workspace, deps } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     vi.mocked(deps.saveGroups).mockClear();
     const tab = workspace.activeTab();
@@ -190,10 +182,38 @@ describe("restore", () => {
     );
   });
 
+  // Each save writes the list whole, so one made before the kept tabs are
+  // back would replace them with whatever had been opened by then.
+  it("saves nothing until the kept tabs are back, then every one of them", async () => {
+    const kept: LayoutTab[] = [
+      { kind: "document", path: "a.md" },
+      { kind: "table", path: "shots.table.html" },
+    ];
+    const recent: RecentEntry[] = [{ path: "a.md", type: "file", openedAt: 1 }];
+    const { tabs, deps } = await setup({ layout: persisted([{ tabs: kept, activeTabIndex: 1 }], 0, recent) });
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    tabs.listChanged();
+    tabs.placeChanged();
+    tabs.setReadingView(GROUP, true);
+    await tabs.openNew(GROUP);
+    await vi.runAllTimersAsync();
+    expect(deps.saveGroups).not.toHaveBeenCalled();
+
+    tabs.restore();
+    tabs.listChanged();
+    expect(deps.saveGroups).toHaveBeenLastCalledWith(
+      [{ tabs: kept, activeTabIndex: 1, readingView: false, sourceMode: false }],
+      0,
+      recent,
+    );
+  });
+
   // Typing settles the caret at every pause, and each save rewrites the
   // whole layout on disk.
   it("saves the places a pane writes in a row once, or with the next save of the tabs", async () => {
     const { tabs, workspace, deps } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     vi.mocked(deps.saveGroups).mockClear();
     const tab = workspace.activeTab();
@@ -226,7 +246,7 @@ describe("restore", () => {
   it("brings back a Flow's saved view, dropping one that doesn't read as a view", async () => {
     const viewport = { x: -120, y: 40.5, zoom: 0.75 };
     const { tabs, workspace } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "flow", path: "a.flow.html", viewport },
@@ -236,7 +256,7 @@ describe("restore", () => {
         },
       ]),
     });
-    await tabs.restore();
+    tabs.restore();
     expect(workspace.focusedGroup().tabs).toEqual([
       { kind: "flow", path: "a.flow.html", viewport },
       { kind: "flow", path: "b.flow.html" },
@@ -245,9 +265,9 @@ describe("restore", () => {
 
   it("saves a Flow tab's view with the layout once its pane writes one", async () => {
     const { tabs, workspace, deps } = await setup({
-      loadLayout: persisted([{ tabs: [{ kind: "flow", path: "a.flow.html" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "flow", path: "a.flow.html" }], activeTabIndex: 0 }]),
     });
-    await tabs.restore();
+    tabs.restore();
     vi.mocked(deps.saveGroups).mockClear();
     const tab = workspace.activeTab();
     if (tab.kind !== "flow") throw new Error("a.flow.html isn't open");
@@ -272,7 +292,7 @@ describe("restore", () => {
 
   it("reads a restored tab's file when it is switched to, announcing it once the model is in", async () => {
     const { tabs, workspace, log, deps } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md" },
@@ -300,7 +320,7 @@ describe("restore", () => {
     });
     const { tabs, workspace, deps } = await setup({
       loadFile: gone,
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "gone-1.md" },
@@ -322,7 +342,7 @@ describe("restore", () => {
 
   it("leaves a group a tree click reached before the restored tabs showed as the click made it", async () => {
     const { tabs, workspace, deps, log } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md" },
@@ -332,7 +352,7 @@ describe("restore", () => {
         },
       ]),
     });
-    await tabs.restore();
+    tabs.restore();
     await tabs.openEntry("clicked.md");
     await tabs.showRestored();
 
@@ -347,9 +367,9 @@ describe("restore", () => {
     const read = heldBack("a.md");
     const { tabs, workspace, deps, log } = await setup({
       loadFile: read.loadFile,
-      loadLayout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
     });
-    await tabs.restore();
+    tabs.restore();
     const showing = tabs.showRestored();
     await vi.waitFor(() => expect(read.loadFile).toHaveBeenCalledWith("a.md"));
     await tabs.openEntry("clicked.md");
@@ -365,9 +385,9 @@ describe("restore", () => {
     const read = heldBack("a.md");
     const { tabs, workspace, deps, log } = await setup({
       loadFile: read.loadFile,
-      loadLayout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
     });
-    await tabs.restore();
+    tabs.restore();
     const showing = tabs.showRestored();
     await vi.waitFor(() => expect(read.loadFile).toHaveBeenCalledWith("a.md"));
     const clicked = tabs.openEntry("a.md");
@@ -381,9 +401,9 @@ describe("restore", () => {
 
   it("mounts a restored tab once when a click on its own file shows it before the launch does", async () => {
     const { tabs, workspace, log } = await setup({
-      loadLayout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
     });
-    await tabs.restore();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.showRestored();
 
@@ -393,7 +413,7 @@ describe("restore", () => {
 
   it("releases nothing for a restored tab never shown, closed or replaced", async () => {
     const { tabs, deps } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md" },
@@ -411,7 +431,7 @@ describe("restore", () => {
 
   it("reads a restored tab's file before moving it to the other group", async () => {
     const { tabs, workspace, deps, log } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md" },
@@ -461,7 +481,7 @@ describe("a file Pragma can't open", () => {
 
   it("never comes back from a saved session", async () => {
     const { tabs, workspace, deps } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "document", path: "a.md" },
@@ -490,7 +510,7 @@ describe("a Class", () => {
     expect(log.at(-1)).toBe("mount class shots/shots.class.html");
 
     const restored = await setup({
-      loadLayout: persisted([{ tabs: [{ kind: "class", path: "shots/shots.class.html" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "class", path: "shots/shots.class.html" }], activeTabIndex: 0 }]),
     });
     await launch(restored.tabs);
     expect(restored.workspace.focusedGroup().tabs).toEqual([{ kind: "class", path: "shots/shots.class.html" }]);
@@ -502,6 +522,7 @@ describe("a skill's file", () => {
 
   it("opens in place in a tab of its own kind, reading no file, and comes back from the layout", async () => {
     const { tabs, workspace, deps, log } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.openSkill(SKILL);
     expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "skill", address: SKILL }]);
@@ -514,7 +535,7 @@ describe("a skill's file", () => {
     );
 
     const restored = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         {
           tabs: [
             { kind: "skill", path: SKILL },
@@ -649,6 +670,7 @@ describe("a skill's file", () => {
 describe("a file in the trash", () => {
   it("opens in place in a tab of its own kind, reading nothing, and is never kept with the layout", async () => {
     const { tabs, workspace, deps, log } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.openTrashed("gone.md");
     expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "trash", name: "gone.md" }]);
@@ -728,7 +750,7 @@ describe("recentEntries", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 5_000 });
     onTestFinished(() => void vi.useRealTimers());
     const { tabs, deps } = await setup({
-      loadLayout: persisted(
+      layout: persisted(
         [
           {
             tabs: [{ kind: "document", path: "a.md" }, { kind: "empty" }, { kind: "image", path: "b.png" }],
@@ -757,7 +779,7 @@ describe("recentEntries", () => {
 
   it("follows a move and drops a delete, saving either with no tab open there", async () => {
     const { tabs, deps } = await setup({
-      loadLayout: persisted([], 0, [
+      layout: persisted([], 0, [
         opened("notes/a.md", 4),
         opened("notes", 3, "directory"),
         opened("ideas/a.md", 2),
@@ -783,7 +805,7 @@ describe("recentEntries", () => {
 
   it("keeps the fifty opened last", async () => {
     const { tabs } = await setup({
-      loadLayout: persisted(
+      layout: persisted(
         [],
         0,
         Array.from({ length: 50 }, (_, index) => opened(`${index}.md`, 100 - index)),
@@ -1034,6 +1056,7 @@ describe("a version", () => {
 
   it("is left out of the saved layout", async () => {
     const { tabs, deps } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.openEntry("a.md", { version: kept("v1") });
     expect(deps.saveGroups).toHaveBeenLastCalledWith(
@@ -1094,6 +1117,7 @@ describe("an assistant's change", () => {
 
   it("is left out of the saved layout, and stays open when its file is deleted", async () => {
     const { tabs, workspace, deps } = await setup();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.openProposal(change("a.md"));
     expect(vi.mocked(deps.saveGroups).mock.lastCall?.[0][0].tabs).toEqual([
@@ -1183,7 +1207,7 @@ describe("openFolder", () => {
 
   it("restores a saved corkboard tab as its folder's gallery", async () => {
     const { tabs, workspace } = await setup({
-      loadLayout: persisted([{ tabs: [{ kind: "corkboard", path: "scenes" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "corkboard", path: "scenes" }], activeTabIndex: 0 }]),
     });
     await launch(tabs);
     expect(workspace.focusedGroup().tabs).toEqual([{ kind: "gallery", path: "scenes" }]);
@@ -1192,7 +1216,7 @@ describe("openFolder", () => {
   // The space's own root is the one folder whose path is empty.
   it("restores a gallery of the space's root", async () => {
     const { tabs, workspace } = await setup({
-      loadLayout: persisted([{ tabs: [{ kind: "gallery", path: "" }], activeTabIndex: 0 }]),
+      layout: persisted([{ tabs: [{ kind: "gallery", path: "" }], activeTabIndex: 0 }]),
     });
     await launch(tabs);
     expect(workspace.focusedGroup().tabs).toEqual([{ kind: "gallery", path: "" }]);
@@ -1345,7 +1369,7 @@ describe("close", () => {
     async function launched(activeTabIndex = 0) {
       const paths = ["a.png", "b.png", "c.png"];
       const context = await setup({
-        loadLayout: persisted([{ tabs: paths.map((path) => ({ kind: "image", path })), activeTabIndex }]),
+        layout: persisted([{ tabs: paths.map((path) => ({ kind: "image", path })), activeTabIndex }]),
       });
       await launch(context.tabs);
       const group = context.workspace.focusedGroup();
@@ -1550,6 +1574,8 @@ describe("dropDeleted", () => {
 describe("listChanged", () => {
   it("persists the thin shape: a Source mode tab as Source mode, a version's tab as empty", async () => {
     const { tabs, workspace, deps } = await setup();
+    tabs.restore();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     workspace.focusedGroup().tabs = [
       { kind: "applet-source", path: "tool.applet.html", state: {} as never },
       { kind: "version", path: "a.md", version: { id: "v", time: 1, source: "edit" } },
@@ -1577,7 +1603,7 @@ describe("listChanged", () => {
 
   it("restores a Source mode tab as Source mode, with no fetch until it shows", async () => {
     const { tabs, workspace, deps } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         { tabs: [{ kind: "applet-source", path: "tool.applet.html" }, { kind: "empty" }], activeTabIndex: 1 },
       ]),
     });
@@ -1596,7 +1622,7 @@ describe.each([
 ] as const)("$name", ({ mode, set }) => {
   it("restores each group's own, off for a group saved without one", async () => {
     const { tabs, workspace } = await setup({
-      loadLayout: persisted([
+      layout: persisted([
         { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0, [mode]: true },
         { tabs: [{ kind: "document", path: "b.md" }], activeTabIndex: 0 },
       ]),
@@ -1608,6 +1634,7 @@ describe.each([
   it("saves a change with the group's tabs, and nothing when it holds", async () => {
     const { tabs, workspace, deps } = await setup();
     await launch(tabs);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     vi.mocked(deps.saveGroups).mockClear();
     tabs[set](GROUP, true);
     expect(workspace.focusedGroup()[mode]).toBe(true);
@@ -2092,6 +2119,7 @@ describe("two groups", () => {
 
   it("persists every group and which one has focus", async () => {
     const { tabs, deps } = await withGroups();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.split();
     expect(deps.saveGroups).toHaveBeenLastCalledWith(
@@ -2106,7 +2134,7 @@ describe("two groups", () => {
 
   it("restores both groups and the focus, rendering the focused group last", async () => {
     const { tabs, workspace, log } = await withGroups({
-      loadLayout: persisted(
+      layout: persisted(
         [
           { tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 },
           {
@@ -2247,6 +2275,7 @@ describe("two groups", () => {
 
   it("leaves the strip alone for a drop either side of the tab itself", async () => {
     const { tabs, workspace, deps } = await withGroups();
+    tabs.restore();
     await tabs.openEntry("a.md");
     await tabs.openNew(GROUP);
     await tabs.openEntry("b.md");
@@ -2351,7 +2380,7 @@ describe("two groups", () => {
 
   it("drops a restored group none of whose tabs survive, focusing the one that does", async () => {
     const { tabs, workspace } = await withGroups({
-      loadLayout: persisted(
+      layout: persisted(
         [
           { tabs: [{ kind: "document", path: "data.zip" }], activeTabIndex: 0 },
           { tabs: [{ kind: "image", path: "b.png" }], activeTabIndex: 0 },

@@ -146,6 +146,10 @@ export interface SpaceViewElements {
 export interface SpaceViewDeps
   extends Pick<TreeActionsDeps, "open" | "openBeside" | "showCanvasApp" | "move" | "onDeleted" | "announce"> {
   collapsed: CollapsedFolders;
+  /** The folder the tree was left zoomed into on this install, if any. A move
+   * or delete made through the server carries it along
+   * (src/server/routes/entries.ts). */
+  zoomedFolder: string | undefined;
   /** The open file's row highlight, which the tree follows into view and a
    * Trash row wears for its preview. */
   active: Pick<ActiveRowMarker, "subscribe" | "has">;
@@ -283,7 +287,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   // The folder the tree is zoomed into, whose entries it lists at its top;
   // "" for the whole space.
-  let zoomed = "";
+  let zoomed = deps.zoomedFolder ?? "";
   const saveZoom = savedInOrder(() => postZoomedFolder(zoomed));
   const tree = deps.createTree(() => zoomed);
   elements.nodes.appendChild(tree.element);
@@ -449,14 +453,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   // ---- zoom --------------------------------------------------------------
 
-  // Kept per space on this install. A move or delete made through the server
-  // carries the saved folder along (src/server/routes/entries.ts).
-  const zoomLoaded = fetchLayout().then(
-    ({ zoomedFolder }) => {
-      zoomed = zoomedFolder ?? "";
-    },
-    () => undefined,
-  );
   // The folders above the zoomed one, each a way back out, between two that
   // zoom out of all of them. Each takes a drop into its folder, as a row does.
   const zoomLine = el("div", "tree-zoom");
@@ -883,7 +879,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   async function refresh(): Promise<void> {
     try {
-      await Promise.all([spaceTree.refresh(), loadTrash(), zoomLoaded]);
+      await Promise.all([spaceTree.refresh(), loadTrash()]);
     } catch (error) {
       if (!listed) showLoadError(error);
       throw error;

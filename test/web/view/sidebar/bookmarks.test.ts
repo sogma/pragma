@@ -45,7 +45,6 @@ function list(initial: SpaceBookmarksResponse) {
   return { bookmarks, change, settle };
 }
 
-// Settles once this install's folds are in, which the view waits for.
 async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
   const { bookmarks, change, settle } = list(initial);
   const commands = createCommands();
@@ -60,7 +59,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
   const draggedEntries = vi.fn<(event: DragEvent) => { path: string }[] | undefined>(() => undefined);
   const confirm = vi.fn(async () => true);
   const saveFolds = vi.fn(async (_groups: string[][]) => undefined);
-  const folds = createBookmarkFolds({ load: async () => folded, save: saveFolds });
+  const folds = createBookmarkFolds(folded, saveFolds);
   let moveHighlight: ((path: string | undefined) => void) | undefined;
   const open = vi.fn();
   const revealFolder = vi.fn();
@@ -88,8 +87,6 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     showExtensions: () => false,
   });
   document.body.append(view.panel);
-  await folds.load();
-  await Promise.resolve();
   const rows = () => [...view.panel.querySelectorAll<HTMLElement>(".bookmark-row .node-label")];
   const groups = () => [...view.panel.querySelectorAll<HTMLElement>(".bookmark-group .node-label")];
   const message = () => view.panel.querySelector(".sidebar-panel-empty") as HTMLElement;

@@ -252,15 +252,28 @@
   overflow-x: clip;
 }
 
-/* Shown only while a git action is in flight. Deliberately invisible rather
-   than a dimming overlay: a sync is over in a second or two, and flashing the
+/* Shown only while a git action is in flight, or the layout the page is built
+   from is late (view/layoutWait.ts). Deliberately invisible rather than a
+   dimming overlay: a sync is over in a second or two, and flashing the
    workspace grey each time would be worse than the brief inertness. It exists
-   to swallow clicks; the keyboard half of the lock is a blur done alongside
-   it. */
+   to swallow clicks; the keyboard half of the lock is done alongside it. */
 #workspace-scrim {
   position: absolute;
   inset: 0;
   z-index: var(--z-scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
   background: transparent;
   cursor: progress;
+}
+
+/* What the scrim says of a late layout. It crosses the side panels in a narrow
+   window, so its see-through fill goes over the page's color, or their edges
+   show through the words. */
+.layout-wait {
+  max-width: 420px;
+  background: linear-gradient(var(--inline-error-fill) 0 0), var(--bg-primary);
+  cursor: auto;
 }

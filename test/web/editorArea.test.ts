@@ -200,14 +200,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const tabs = createTabs({
     documents,
     loadFile,
-    loadLayout: async () => ({
-      groups: [],
-      focusedGroup: 0,
-      collapsedFolders: [],
-      expandedFolders: [],
-      foldedBookmarkGroups: [],
-      recent: [],
-    }),
+    layout: { groups: [], focusedGroup: 0, recent: [] },
     saveGroups: vi.fn(async () => undefined),
     flush: vi.fn(async () => undefined),
     mount: (group, tab, prefetched) => area.mount(group, tab, prefetched),

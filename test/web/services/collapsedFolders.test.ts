@@ -1,14 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCollapsedFolders } from "../../../web/services/collapsedFolders.ts";
 
-function setup(collapsedFolders: string[] = [], expandedFolders: string[] = [], loadFails = false) {
+function setup(collapsedFolders: string[] = [], expandedFolders: string[] = []) {
   const save = vi.fn(async (_collapsed: string[], _expanded: string[]) => undefined);
-  const load = vi.fn(async () => {
-    if (loadFails) throw new Error("offline");
-    return { groups: [], focusedGroup: 0, collapsedFolders, expandedFolders, foldedBookmarkGroups: [], recent: [] };
-  });
-  const collapsed = createCollapsedFolders({ load, save });
-  return { collapsed, save, load };
+  const collapsed = createCollapsedFolders({ collapsedFolders, expandedFolders }, save);
+  return { collapsed, save };
 }
 
 describe("defaults", () => {
@@ -24,28 +20,25 @@ describe("defaults", () => {
   });
 });
 
-describe("load", () => {
-  it("adopts both persisted lists", async () => {
+describe("what was kept", () => {
+  it("is adopted from both lists", async () => {
     const { collapsed } = setup(["a", "a/b"], ["lib:footage/stills"]);
-    await collapsed.load();
     expect(collapsed.isCollapsed("a/b")).toBe(true);
     expect(collapsed.isCollapsed("lib:footage/stills")).toBe(false);
     expect(collapsed.isCollapsed("lib:footage/takes")).toBe(true);
   });
 
-  it("drops a key filed under the other root's list, so the next save writes both clean", async () => {
+  it("loses a key filed under the other root's list, so the next save writes both clean", async () => {
     const { collapsed, save } = setup(["a", "lib:footage/stills"], ["b", "lib:footage/takes"]);
-    await collapsed.load();
     expect(collapsed.isCollapsed("b")).toBe(false);
     collapsed.setCollapsed("c", true);
     expect(save).toHaveBeenCalledWith(["a", "c"], ["lib:footage/takes"]);
   });
 
-  it("starts every root at its default, without throwing, when the load fails", async () => {
-    const { collapsed } = setup(["a"], ["lib:footage/stills"], true);
-    await expect(collapsed.load()).resolves.toBeUndefined();
-    expect(collapsed.isCollapsed("a")).toBe(false);
-    expect(collapsed.isCollapsed("lib:footage/stills")).toBe(true);
+  it("keeps every fold it started with in the first save", () => {
+    const { collapsed, save } = setup(["a", "b"], ["lib:footage/stills"]);
+    collapsed.setCollapsed("c", true);
+    expect(save).toHaveBeenCalledExactlyOnceWith(["a", "b", "c"], ["lib:footage/stills"]);
   });
 });
 
@@ -71,7 +64,6 @@ describe("setCollapsed", () => {
 describe("expand", () => {
   it("opens a folder in either root and persists both lists", async () => {
     const { collapsed, save } = setup(["a", "b"]);
-    await collapsed.load();
     collapsed.expand("a");
     collapsed.expand("lib:footage/stills");
     expect(collapsed.isCollapsed("a")).toBe(false);
@@ -81,7 +73,6 @@ describe("expand", () => {
 
   it("treats a root as a no-op — neither has a row to collapse", async () => {
     const { collapsed, save } = setup(["a"]);
-    await collapsed.load();
     collapsed.expand("");
     collapsed.expand("lib:footage");
     expect(save).not.toHaveBeenCalled();
@@ -91,7 +82,6 @@ describe("expand", () => {
 describe("reveal", () => {
   it("expands every ancestor of the path, never the path itself, with one save", async () => {
     const { collapsed, save } = setup(["a", "a/b", "a/b/c.md", "other"]);
-    await collapsed.load();
     collapsed.reveal("a/b/c.md");
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith(["a/b/c.md", "other"], []);
@@ -105,7 +95,6 @@ describe("reveal", () => {
 
   it("says whether it opened anything, and saves nothing when every ancestor was open", async () => {
     const { collapsed, save } = setup(["a"]);
-    await collapsed.load();
     expect(collapsed.reveal("a/b/c.md")).toBe(true);
     expect(save).toHaveBeenCalledTimes(1);
     expect(collapsed.reveal("a/b/d.md")).toBe(false);
@@ -130,17 +119,7 @@ describe("persist", () => {
     const save = vi.fn(async () => {
       throw new Error("disk full");
     });
-    const collapsed = createCollapsedFolders({
-      load: async () => ({
-        groups: [],
-        focusedGroup: 0,
-        collapsedFolders: [],
-        expandedFolders: [],
-        foldedBookmarkGroups: [],
-        recent: [],
-      }),
-      save,
-    });
+    const collapsed = createCollapsedFolders({ collapsedFolders: [], expandedFolders: [] }, save);
     expect(() => collapsed.setCollapsed("a", true)).not.toThrow();
     await Promise.resolve();
     expect(save).toHaveBeenCalledWith(["a"], []);

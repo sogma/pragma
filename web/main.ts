@@ -2,7 +2,6 @@ import { dirnameOf, isLibraryPath } from "../src/protocol/rootedPath.ts";
 import { createAgentAccess } from "./agentAccess.ts";
 import {
   fetchFile,
-  fetchLayout,
   fetchLibraries,
   fetchPublishers,
   fetchSites,
@@ -37,7 +36,7 @@ import { installTooltips } from "./lib/tooltip.ts";
 import { registerRailApps } from "./railApps.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { injectAppletRuntime } from "./services/appletPage.ts";
-import { bookmarks } from "./services/bookmarks.ts";
+import { bookmarks, createBookmarkFolds } from "./services/bookmarks.ts";
 import { savesCanvas } from "./services/canvasSave.ts";
 import { createCollapsedFolders } from "./services/collapsedFolders.ts";
 import { type CommandContext, createCommands } from "./services/commands.ts";
@@ -79,6 +78,7 @@ import { createDefaultAppMenu, registerShowInFolder } from "./view/defaultAppMen
 import { createFilesSettings } from "./view/filesSettings.ts";
 import { createTreeView } from "./view/fileTreeView.ts";
 import { wireEditorFontSize, wireFonts } from "./view/fonts.ts";
+import { awaitLayout } from "./view/layoutWait.ts";
 import { createLinksList } from "./view/linksList.ts";
 import { createSpaceManager } from "./view/manageSpaces.ts";
 import { wireMenuBar } from "./view/menuBar.ts";
@@ -148,11 +148,13 @@ async function main(): Promise<void> {
   const headerSidebarSpacer = must<HTMLDivElement>("#header-sidebar-spacer");
   const headerTabs = must<HTMLDivElement>("#header-tabs");
 
-  // Folders the user folded stay folded when the tree is rebuilt after a new
-  // file or folder. Keyed by rooted path, so one store serves the space tree,
-  // a site's accordion and a library's alike, and a library folder and a
-  // space folder of one relative name are different keys.
-  const collapsed = createCollapsedFolders({ load: fetchLayout, save: postSetFolderState });
+  ignoreStrayFileDrops();
+  wireWindowControls(window.pragmaElectron, settings.zoom);
+  // Before anything that saves a part of the layout, each of which is built from what was kept.
+  const layout = await awaitLayout(workspaceScrim);
+
+  // Keyed by rooted path, so one store serves the space tree, a site's accordion and a library's alike.
+  const collapsed = createCollapsedFolders(layout, postSetFolderState);
 
   // Scoped to the whole sidebar, not one tree's container: every panel that
   // draws rows shares one highlight (view/treeRows.ts).
@@ -188,7 +190,6 @@ async function main(): Promise<void> {
     reveal: () => inspector.show("tools"),
   });
 
-  ignoreStrayFileDrops();
   installTooltips();
 
   const publishers = createPublishers({ fetch: fetchPublishers });
@@ -255,6 +256,7 @@ async function main(): Promise<void> {
     },
     {
       collapsed,
+      zoomedFolder: layout.zoomedFolder,
       active: activeRow,
       dialog: () => dialog,
       createTree,
@@ -368,6 +370,7 @@ async function main(): Promise<void> {
       menus,
       contextMenu,
       dialog: () => dialog,
+      folds: createBookmarkFolds(layout.foldedBookmarkGroups),
       active: activeRow,
       tabs: () => tabs,
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
@@ -391,10 +394,8 @@ async function main(): Promise<void> {
   );
   registerSidebarCommands(sidebarViews, { commands, keybindings, menus });
 
-  wireWindowControls(window.pragmaElectron, settings.zoom);
-
   inspectorTabs.register(createGraphTab({ tabs: () => tabs, contextMenu }));
-  // Restore the sidebar width and window controls first. Both constrain the right sidebar.
+  // Restore the sidebar width first. It and the window controls constrain the right sidebar.
   const inspector = wireRightSidebar(settings, { commands, keybindings, menus, contextMenu });
 
   const bindTheme = wireThemeControl(settings.theme, contextMenu, window.pragmaElectron);
@@ -668,7 +669,7 @@ async function main(): Promise<void> {
   const tabs = createTabs({
     documents,
     loadFile,
-    loadLayout: fetchLayout,
+    layout,
     saveGroups: postSetGroups,
     flush: flushPendingSave,
     mount: (group, tab, prefetched) => editorArea.mount(group, tab, prefetched),
@@ -765,9 +766,8 @@ async function main(): Promise<void> {
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, spaceTree.onLibraryTreeLoaded]) on(chat.follow);
 
-  // Both before space.refresh(), which shows its own failure: its first render
-  // reflects the saved folds, and an open from the tree lands among the tabs.
-  await Promise.all([collapsed.load(), tabs.restore()]);
+  // Before the tree is drawn, so an open from it lands among the tabs.
+  tabs.restore();
   sidebarViews.restore();
   await Promise.all([space.loadName(), space.refresh().catch(() => undefined), updates.load(APP_NAME)]);
   await tabs.showRestored();

@@ -9,20 +9,14 @@
 // caller. A space never folded loads with the folders below its top level
 // already in the list: the server answers with them (src/server/layout.ts).
 import { isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import type { fetchLayout, postSetFolderState } from "../core/apiClient.ts";
+import type { LayoutResponse, postSetFolderState } from "../core/apiClient.ts";
 import { savedInOrder } from "../lib/oneAtATime.ts";
-
-export interface CollapsedFoldersDeps {
-  load: typeof fetchLayout;
-  save: typeof postSetFolderState;
-}
 
 export interface CollapsedFolders {
   /** Whether the folder at this rooted path draws folded. */
   isCollapsed(dir: string): boolean;
   /** Folds or opens one folder, as a click on its row does, and persists. */
   setCollapsed(dir: string, collapsed: boolean): void;
-  load(): Promise<void>;
   /** Expands `dir` so a row about to be drawn inside it is visible. A root
    * has no row to collapse, so "" and `lib:<id>` are no-ops. */
   expand(dir: string): void;
@@ -41,14 +35,20 @@ function isRoot(dir: string): boolean {
   }
 }
 
-export function createCollapsedFolders(deps: CollapsedFoldersDeps): CollapsedFolders {
-  const collapsed = new Set<string>(); // space folders folded shut
-  const expanded = new Set<string>(); // library folders opened
+/** Starts from the lists kept for the space. Each save writes both whole, so
+ * the store takes what was kept rather than reading it: there is no moment
+ * when a fold could save without it. */
+export function createCollapsedFolders(
+  kept: Pick<LayoutResponse, "collapsedFolders" | "expandedFolders">,
+  save: typeof postSetFolderState,
+): CollapsedFolders {
+  // A key in the other root's list means nothing there. Dropped here, so the
+  // next save writes both lists back clean.
+  const collapsed = new Set(kept.collapsedFolders.filter((dir) => !isLibraryPath(dir))); // space folders folded shut
+  const expanded = new Set(kept.expandedFolders.filter(isLibraryPath)); // library folders opened
 
-  // Best-effort in both directions: a save failure must not interrupt the
-  // click that caused it, and a failed load just starts every root at its
-  // default.
-  const persist = savedInOrder(() => deps.save([...collapsed], [...expanded]));
+  // Best-effort: a save failure must not interrupt the click that caused it.
+  const persist = savedInOrder(() => save([...collapsed], [...expanded]));
 
   // Unpersisted, so reveal opens a whole chain with one save.
   function setFolded(dir: string, folded: boolean): void {
@@ -67,17 +67,6 @@ export function createCollapsedFolders(deps: CollapsedFoldersDeps): CollapsedFol
     setCollapsed(dir, folded) {
       setFolded(dir, folded);
       persist();
-    },
-    async load() {
-      try {
-        const { collapsedFolders, expandedFolders } = await deps.load();
-        // A key in the other root's list means nothing there. Dropped here,
-        // so the next save writes both lists back clean.
-        for (const dir of collapsedFolders) if (!isLibraryPath(dir)) collapsed.add(dir);
-        for (const dir of expandedFolders) if (isLibraryPath(dir)) expanded.add(dir);
-      } catch {
-        // see above
-      }
     },
     expand(dir) {
       if (isRoot(dir)) return;

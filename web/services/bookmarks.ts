@@ -11,7 +11,6 @@ import type {
 } from "../../src/protocol/api.ts";
 import { bookmarkPath, sameBookmark, sameGroupName } from "../../src/protocol/bookmarks.ts";
 import {
-  fetchLayout,
   fetchSpaceBookmarks,
   isCarriedTab,
   postFoldedBookmarkGroups,
@@ -104,30 +103,22 @@ export interface BookmarkFolds {
   /** Keeps a group's fold as it is renamed or moved to `to`, or forgets it
    * and every fold inside it with no `to`. */
   follow(from: readonly string[], to?: readonly string[]): void;
-  // Resolves once the saved folds are in; a failed read starts all open.
-  load(): Promise<void>;
 }
-
-export interface BookmarkFoldsApi {
-  load(): Promise<string[][]>;
-  save(groups: string[][]): Promise<void>;
-}
-
-const LAYOUT_FOLDS: BookmarkFoldsApi = {
-  load: async () => (await fetchLayout()).foldedBookmarkGroups,
-  save: (groups) => postFoldedBookmarkGroups(groups),
-};
 
 const startsWith = (group: readonly string[], prefix: readonly string[]) =>
   prefix.length <= group.length && prefix.every((name, index) => sameGroupName(name, group[index]));
 
-export function createBookmarkFolds(api: BookmarkFoldsApi = LAYOUT_FOLDS): BookmarkFolds {
-  let folded: string[][] = [];
-  let loading: Promise<void> | undefined;
+/** Starts from the groups `kept` folded for the space, which each save
+ * replaces whole. */
+export function createBookmarkFolds(
+  kept: readonly string[][],
+  save: typeof postFoldedBookmarkGroups = postFoldedBookmarkGroups,
+): BookmarkFolds {
+  let folded = [...kept];
   const at = (group: readonly string[]) =>
     folded.findIndex((held) => held.length === group.length && startsWith(held, group));
   // Best-effort, as the tree's folds are: a failed save never undoes the click.
-  const persist = savedInOrder(() => api.save([...folded]));
+  const persist = savedInOrder(() => save([...folded]));
   return {
     isFolded: (group) => at(group) !== -1,
     setFolded(group, fold) {
@@ -146,19 +137,8 @@ export function createBookmarkFolds(api: BookmarkFoldsApi = LAYOUT_FOLDS): Bookm
       folded = next;
       persist();
     },
-    load() {
-      loading ??= api.load().then(
-        (groups) => {
-          folded = groups;
-        },
-        () => undefined,
-      );
-      return loading;
-    },
   };
 }
-
-export const bookmarkFolds = createBookmarkFolds();
 
 // A tab-strip menu's `{ groupId, index }`, as the tab it names.
 function tabAt(arg: unknown): Tab | undefined {

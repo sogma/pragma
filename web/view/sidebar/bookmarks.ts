@@ -43,7 +43,6 @@ import {
 import {
   type BookmarkFolds,
   type Bookmarks,
-  bookmarkFolds,
   bookmarksIn,
   bookmarkTargetOf,
   bookmarks as spaceBookmarks,
@@ -81,9 +80,10 @@ export interface BookmarksViewDeps {
   context(): CommandContext;
   // The entries a drop on the rail button carries.
   draggedEntries(event: DragEvent): readonly Pick<SpaceTreeNode, "path">[] | undefined;
-  // The app's own list, folds and setting for names, unless a test hands in others.
+  // Which groups are folded, as this install keeps it.
+  folds: BookmarkFolds;
+  // The app's own list and setting for names, unless a test hands in others.
   bookmarks?: Bookmarks;
-  folds?: BookmarkFolds;
   showExtensions?(): boolean;
 }
 
@@ -205,7 +205,7 @@ type Naming = { parent: string[] } | { group: string[] } | { bookmark: string };
 
 export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   const bookmarks = deps.bookmarks ?? spaceBookmarks;
-  const folds = deps.folds ?? bookmarkFolds;
+  const { folds } = deps;
   const showExtensions = deps.showExtensions ?? (() => settings.showExtensions.get());
   const panel = el("section", "sidebar-panel file-tree");
   panel.hidden = true;
@@ -227,13 +227,6 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   let activePath: string | undefined;
   deps.active.subscribe((path) => {
     activePath = path;
-  });
-
-  // Groups start open, so nothing draws until this install's folds are in.
-  let foldsIn = false;
-  void folds.load().then(() => {
-    foldsIn = true;
-    render();
   });
 
   // A row redrawn mid-drag would leave the browser carrying a detached one,
@@ -266,7 +259,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   // Nothing shows until the list's first answer: neither an empty list nor a
   // message that may turn out to be wrong.
   function render(): void {
-    if (!bookmarks.loaded() || !foldsIn) return;
+    if (!bookmarks.loaded()) return;
     if (dragged !== undefined || naming !== undefined) {
       redrawWaiting = true;
       return;
@@ -488,7 +481,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   }
 
   function startNaming(next: Naming): void {
-    if (bookmarks.problem() !== undefined || !bookmarks.loaded() || !foldsIn) return;
+    if (bookmarks.problem() !== undefined || !bookmarks.loaded()) return;
     naming = next;
     if ("parent" in next && next.parent.length > 0) reveal(next.parent);
     draw();

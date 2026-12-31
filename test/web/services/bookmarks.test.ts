@@ -90,44 +90,31 @@ describe("the bookmark list", () => {
 });
 
 describe("which groups are folded", () => {
-  const setup = (saved: string[][] = []) => {
-    const api = { load: vi.fn(async () => saved), save: vi.fn(async () => undefined) };
-    return { api, folds: createBookmarkFolds(api) };
+  const setup = (kept: string[][] = []) => {
+    const save = vi.fn(async () => undefined);
+    return { save, folds: createBookmarkFolds(kept, save) };
   };
 
   it("starts from what this install saved, and saves each fold", async () => {
-    const { api, folds } = setup([["Refs"]]);
-    await folds.load();
+    const { save, folds } = setup([["Refs"]]);
     expect(folds.isFolded(["refs"])).toBe(true);
     expect(folds.isFolded(["Work"])).toBe(false);
     folds.setFolded(["Work"], true);
     folds.setFolded(["Refs"], false);
-    await vi.waitFor(() => expect(api.save).toHaveBeenLastCalledWith([["Work"]]));
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith([["Work"]]));
     folds.setFolded(["Work"], true);
-    expect(api.save).toHaveBeenCalledTimes(2);
-  });
-
-  it("starts with every group open when the read fails", async () => {
-    const folds = createBookmarkFolds({
-      load: async () => {
-        throw new Error("offline");
-      },
-      save: async () => undefined,
-    });
-    await folds.load();
-    expect(folds.isFolded(["Refs"])).toBe(false);
+    expect(save).toHaveBeenCalledTimes(2);
   });
 
   it("follows a group renamed or moved, and forgets one removed, with the folds inside it", async () => {
-    const { api, folds } = setup([["Refs"], ["Refs", "Old"], ["Work"]]);
-    await folds.load();
+    const { save, folds } = setup([["Refs"], ["Refs", "Old"], ["Work"]]);
     folds.follow(["refs"], ["Work", "Refs"]);
     expect(folds.isFolded(["Work", "Refs", "Old"])).toBe(true);
     expect(folds.isFolded(["Refs"])).toBe(false);
     folds.follow(["Work"]);
-    await vi.waitFor(() => expect(api.save).toHaveBeenLastCalledWith([]));
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith([]));
     folds.follow(["Gone"]);
-    expect(api.save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(2);
   });
 });
 

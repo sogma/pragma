@@ -1,6 +1,6 @@
-import type { Locator } from "@playwright/test";
+import type { APIRequestContext, Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
-import { treeRow } from "./tree.ts";
+import { openFolder, treeRow } from "./tree.ts";
 
 // The number of the first "Line N" row under the editor's top edge, two
 // frames on, once the editor has drawn the lines a scroll showed.
@@ -57,4 +57,106 @@ test("reopens a note where it was left, the keyboard in it at the caret", async 
   await expect.poll(() => topLine(group)).toBe(top);
   await page.keyboard.type("!");
   await expect(group.locator(".cm-line", { hasText: `${caretLine}!` })).toBeVisible();
+});
+
+interface SavedLayout {
+  groups: { tabs: { path?: string }[] }[];
+  recent: { path: string }[];
+  collapsedFolders: string[];
+}
+
+const readLayout = async (request: APIRequestContext): Promise<SavedLayout> =>
+  (await request.get("/api/space/layout")).json();
+
+// A session as it was left: three notes in tabs, the second in front, all of
+// them recent, and a folder folded.
+async function leaveSession(request: APIRequestContext) {
+  const folder = `launch-${Date.now()}`;
+  const names = ["one", "two", "three"].map((name) => `${folder}-${name}`);
+  const notes = names.map((name) => `${name}.md`);
+  const create = async (entry: object) => {
+    const created = await request.post("/api/space/create", { data: { parentPath: "", ...entry } });
+    expect(created.ok()).toBe(true);
+  };
+  await create({ name: folder, type: "directory" });
+  for (const name of notes) await create({ name, type: "file", content: `# Note\n\nThe text of ${name}\n` });
+  const { collapsedFolders } = await readLayout(request);
+  const saved = await request.post("/api/space/layout", {
+    data: {
+      groups: [{ tabs: notes.map((path) => ({ kind: "document", path })), activeTabIndex: 1 }],
+      focusedGroup: 0,
+      recent: notes.map((path, index) => ({ path, type: "file", openedAt: Date.now() - index })),
+      collapsedFolders: [...collapsedFolders, folder],
+    },
+  });
+  expect(saved.ok()).toBe(true);
+  return { folder, names, notes, folded: collapsedFolders };
+}
+
+const kept = ({ groups, recent, collapsedFolders }: SavedLayout) => ({
+  tabs: groups.map(({ tabs }) => tabs.map(({ path }) => path)),
+  recent: recent.map(({ path }) => path),
+  collapsedFolders,
+});
+
+test("a page loaded while the server restarts keeps the tabs, the recent pages and the folds", async ({
+  page,
+  request,
+}) => {
+  const { folder, names, notes, folded } = await leaveSession(request);
+  let back = 0;
+  await page.route("**/api/space/layout", (route) => {
+    back ||= Date.now() + 1_000;
+    return route.request().method() === "GET" && Date.now() < back ? route.abort() : route.fallback();
+  });
+  await page.goto("/");
+  await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText(names);
+  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(names[1]);
+  await expect(page.locator(".cm-line", { hasText: `The text of ${notes[1]}` })).toBeVisible();
+  const row = (await treeRow(page, folder)).locator("..");
+  await expect(row).toHaveClass(/\bcollapsed\b/);
+
+  // Each of these saves its list whole. Showing a tab makes it the latest page.
+  await openFolder(page, folder);
+  await page.locator(".editor-tab").last().click();
+  await expect
+    .poll(async () => kept(await readLayout(request)))
+    .toEqual({ tabs: [notes], recent: [...notes].reverse(), collapsedFolders: folded });
+});
+
+test("a page whose layout is long in coming says so, saves nothing, and shows the tabs once it is in", async ({
+  page,
+  request,
+}) => {
+  const { names } = await leaveSession(request);
+  const left = kept(await readLayout(request));
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  let saves = 0;
+  await page.route("**/api/space/layout", async (route) => {
+    if (route.request().method() === "GET") await arrived;
+    else saves += 1;
+    await route.fallback();
+  });
+  await page.goto("/");
+  const message = page.getByRole("status").filter({ hasText: "Still loading your tabs" });
+  await expect(message).toBeVisible();
+
+  // Nothing under the message takes a click or a key.
+  const settings = page.locator("#rail-settings");
+  const { x, y, width, height } = (await settings.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  expect(width).toBeGreaterThan(0);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await expect(page.locator("#settings-panel")).toBeHidden();
+  await expect(page.locator(".editor-tab")).toHaveCount(0);
+  expect(saves).toBe(0);
+  expect(kept(await readLayout(request))).toEqual(left);
+
+  arrive();
+  await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText(names);
+  await expect(message).toBeHidden();
+  await settings.click();
+  await expect(page.locator("#settings-panel")).toBeVisible();
 });

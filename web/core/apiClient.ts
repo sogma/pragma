@@ -331,6 +331,13 @@ export class ApiError extends Error {
   }
 }
 
+/** What stopped a request, in words for the user: the server's own, or that
+ * none came. A request nothing answers fails with the browser's words for it,
+ * such as "Failed to fetch". */
+export function requestFailure(error: unknown): string {
+  return error instanceof ApiError ? error.message : "Pragma isn't answering.";
+}
+
 interface ApiRequestOptions {
   method?: string;
   // Serialized as the JSON body. A call that sends raw bytes builds its own
@@ -1508,8 +1515,8 @@ export async function postSpacePresetChange(change: SpacePresetChangeRequestBody
   });
 }
 
-export async function fetchLayout(): Promise<LayoutResponse> {
-  return request<LayoutResponse>("/api/space/layout", { fallback: "Failed to load the layout" });
+export async function fetchLayout(signal?: AbortSignal): Promise<LayoutResponse> {
+  return request<LayoutResponse>("/api/space/layout", { fallback: "Failed to load the layout", signal });
 }
 
 export async function postSetFolderState(collapsedFolders: string[], expandedFolders: string[]): Promise<void> {
