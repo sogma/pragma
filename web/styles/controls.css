@@ -268,7 +268,7 @@
   padding: 0;
   border: none;
   border-radius: var(--pill-radius);
-  background: var(--border-input);
+  background: var(--toggle-track);
   cursor: pointer;
 }
 

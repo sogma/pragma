@@ -101,6 +101,7 @@ html[data-theme="dark"] [data-color-theme="paper"] {
   --border-color: #262626;
   --border-muted: #1a1a1a;
   --border-input: #262626;
+  --toggle-track: var(--border-input);
   --text-highlight: #fff;
   --text-primary: #ededed;
   --text-secondary: #c7c7c7;
@@ -183,6 +184,7 @@ html[data-theme="dark"] [data-color-theme="cyber"] {
   --border-color: #163a50;
   --border-muted: #102a3a;
   --border-input: #1b4762;
+  --toggle-track: var(--border-input);
   --text-highlight: #fff;
   --text-primary: #d4e9f5;
   --text-secondary: #a3c2d6;

@@ -119,12 +119,12 @@ describe("the pragma palette", () => {
   });
 
   // On is the state a switch must not leave in doubt, in any theme. Off is
-  // held to it in the dark ones, where the knob is a grey on a grey.
+  // held to it in the dark ones, where the knob is a grey.
   it("clears 3:1 with a switch's knob on its track", () => {
     const short = Object.entries(themes).flatMap(([theme, tokens]) =>
       [
         { knob: "--toggle-knob-on", track: "--toggle-track-on" },
-        ...(theme.endsWith("dark") ? [{ knob: "--toggle-knob", track: "--border-input" }] : []),
+        ...(theme.endsWith("dark") ? [{ knob: "--toggle-knob", track: "--toggle-track" }] : []),
       ]
         .map(({ knob, track }) => ({ knob, ratio: contrast(hexOf(tokens, knob), hexOf(tokens, track)) }))
         .filter(({ ratio }) => ratio < 3)

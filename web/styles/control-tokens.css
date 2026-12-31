@@ -4,10 +4,11 @@
   /* Selected controls can share one ink across labels and glyphs. Leave it
      unset to keep each control's own emphasis and file type colors. */
   --text-selected: initial;
-  /* A switch's knob, off then on, and the track it turns on, which a slider
-     fills with too. */
+  /* A switch's knob and its track, each off then on. A slider fills with the
+     on track too. */
   --toggle-knob: #fff;
   --toggle-knob-on: var(--toggle-knob);
+  --toggle-track: var(--border-input);
   --toggle-track-on: var(--color-accent);
   /* The knob of a slider and of the color wheel, white in every theme: a
      switch's dark knob would be lost on a dark card. The border edges a
@@ -17,11 +18,15 @@
 }
 
 /* The dark themes fill a switch with colors nearly as light as a white knob,
-   so its knob there is the page's own dark, and a grey while off. */
+   so its knob there is the page's own dark, and a grey while off.
+
+   The off track is darker than any card it sits on. A theme whose page is
+   near black sets it back to --border-input, or the track would vanish. */
 html[data-theme="dark"],
 html[data-theme="dark"] [data-color-theme] {
   --toggle-knob: var(--text-secondary);
   --toggle-knob-on: var(--bg-primary);
+  --toggle-track: #040404;
   --toggle-track-on: var(--color-primary);
   --slider-knob-border: transparent;
 }

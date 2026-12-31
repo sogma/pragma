@@ -55,6 +55,7 @@ html[data-theme="dark"] [data-color-theme="midnight"] {
   --border-color: #00003b;
   --border-muted: #00002e;
   --border-input: #030349;
+  --toggle-track: var(--border-input);
   --border-field-focus: var(--color-accent);
   --bg-field-focus: #030333;
   --text-highlight: #7390ff;
