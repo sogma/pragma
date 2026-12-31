@@ -11,6 +11,7 @@ const stylesDir = fileURLToPath(new NodeURL("../../web/styles", import.meta.url)
 // Led by a newline, so a block that opens the file is found like any other.
 const css = `\n${readFileSync(path.join(stylesDir, "tokens.css"), "utf8")}`;
 const controlsCss = `\n${readFileSync(path.join(stylesDir, "control-tokens.css"), "utf8")}`;
+const sliderCss = readFileSync(path.join(stylesDir, "slider-row.css"), "utf8");
 const entry = readFileSync(path.join(stylesDir, "../style.css"), "utf8");
 const themesCss = [...entry.matchAll(/@import "\.\/styles\/(theme[\w-]*\.css)" layer\(base\);/g)]
   .map(([, file]) => `\n${readFileSync(path.join(stylesDir, file), "utf8")}`)
@@ -131,6 +132,33 @@ describe("the pragma palette", () => {
         .map(({ knob, ratio }) => `${knob} in ${theme}: ${ratio.toFixed(2)}`),
     );
     expect(short).toEqual([]);
+  });
+
+  // A track's color can be any hue, so its marker is held to a luminance.
+  it("leaves a slider marker in its track's color 3:1 on a field, in every theme", () => {
+    const bound = (name: string) => Number(sliderCss.match(new RegExp(`--marker-${name}: ([\\d.]+);`))?.[1]);
+    const short = Object.entries(themes).flatMap(([theme, tokens]) =>
+      ["--bg-primary", "--bg-field-focus"]
+        .map((field) => {
+          const ground = luminance(hexOf(tokens, field)) + 0.05;
+          const ratio = theme.endsWith("dark") ? (bound("least") + 0.05) / ground : ground / (bound("most") + 0.05);
+          return { field, ratio };
+        })
+        .filter(({ ratio }) => !(ratio >= 3))
+        .map(({ field, ratio }) => `${field} in ${theme}: ${ratio.toFixed(2)}`),
+    );
+    expect(short).toEqual([]);
+  });
+
+  // Without one the marker has no valid color and isn't drawn.
+  it("gives every slider track a color for its marker", () => {
+    const rules = [...sliderCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector, body }));
+    const tracks = sorted([...sliderCss.matchAll(/\[data-track="([\w-]+)"\]/g)].map(([, name]) => name));
+    const sets = (track: string, property: string) =>
+      rules.some(({ selector, body }) => selector.includes(`"${track}"`) && body.includes(`${property}:`));
+
+    expect(tracks).toContain("hue");
+    expect(tracks.filter((track) => !sets(track, "--track-color") || !sets(track, "--slider-track"))).toEqual([]);
   });
 
   it("has a token for each of its colours, and none besides", () => {

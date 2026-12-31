@@ -34,17 +34,33 @@
 }
 
 /* Align the first and last colors with the center of the marker.
-   A filled field carries the scale along its bottom edge. */
+   A filled field carries the scale along its bottom edge.
+
+   The marker and its fill take the track's color. In the xyz space y is a
+   color's luminance, so these two bounds keep the marker at 3:1 on every
+   theme's field, moving only a color that would fall short. */
 .slider-row.filled[data-track] {
   --slider-knob-width: 2px;
+  --marker-most: 0.25;
+  --marker-least: 0.17;
+  --darken: min(1, var(--marker-most) / y);
+  --lighten: max(0, var(--marker-least) - y);
+  --marker-color: light-dark(
+    color(from var(--track-color) xyz calc(x * var(--darken)) calc(y * var(--darken)) calc(z * var(--darken))),
+    color(from var(--track-color) xyz calc(x + var(--lighten)) calc(y + var(--lighten)) calc(z + var(--lighten)))
+  );
 }
 
+/* Each track names the colors it runs through and the one it stands for,
+   --track-color. */
 :is(.slider-row, .slider-row-slider)[data-track] {
   --track-start: calc(var(--slider-knob-width) / 2);
   --track-end: calc(100% - var(--slider-knob-width) / 2);
 }
 
+/* It runs through every color, so it stands for the one at its value. */
 :is(.slider-row, .slider-row-slider)[data-track="hue"] {
+  --track-color: hsl(calc(var(--amount) * 360deg) 100% 50%);
   --slider-track: linear-gradient(
     90deg,
     red var(--track-start),
@@ -58,26 +74,37 @@
 }
 
 :is(.slider-row, .slider-row-slider)[data-track="gray-color"] {
-  --slider-track: linear-gradient(90deg, gray var(--track-start), red var(--track-end));
+  --track-color: red;
+  --slider-track: linear-gradient(90deg, gray var(--track-start), var(--track-color) var(--track-end));
 }
 
+/* It stands for no color. A mid gray marker would look disabled. */
 :is(.slider-row, .slider-row-slider)[data-track="black-white"] {
+  --track-color: var(--text-primary);
   --slider-track: linear-gradient(90deg, black var(--track-start), white var(--track-end));
 }
 
 /* The hue names the channel taken from, and dark to light whether that takes
    light away or adds it. The channel's complement at one end would promise a
    tint, which a mix into another channel doesn't give. */
+:is(.slider-row, .slider-row-slider):is(
+  [data-track="black-red-white"],
+  [data-track="black-green-white"],
+  [data-track="black-blue-white"]
+) {
+  --slider-track: linear-gradient(90deg, black var(--track-start), var(--track-color), white var(--track-end));
+}
+
 :is(.slider-row, .slider-row-slider)[data-track="black-red-white"] {
-  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-red), white var(--track-end));
+  --track-color: var(--channel-red);
 }
 
 :is(.slider-row, .slider-row-slider)[data-track="black-green-white"] {
-  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-green), white var(--track-end));
+  --track-color: var(--channel-green);
 }
 
 :is(.slider-row, .slider-row-slider)[data-track="black-blue-white"] {
-  --slider-track: linear-gradient(90deg, black var(--track-start), var(--channel-blue), white var(--track-end));
+  --track-color: var(--channel-blue);
 }
 
 .slider-row.filled[data-track]::after {

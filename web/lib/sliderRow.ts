@@ -4,8 +4,8 @@ import { el, selectOnFocus } from "./dom.ts";
 import { createFieldMark } from "./fieldMark.ts";
 import { showFieldFill } from "./numberBox.ts";
 
-/** The colors a slider's track can run through, each drawn by name in
- * slider-row.css. */
+/** The colors a slider's track can run through. slider-row.css draws each by
+ * name and says which color it stands for. */
 export type SliderTrack =
   "hue" | "gray-color" | "black-white" | "black-red-white" | "black-green-white" | "black-blue-white";
 
@@ -31,7 +31,8 @@ export interface SliderRowOptions {
   neutral?: number;
   /** Use a glyph for a filled field's drag handle, keeping the label as its tooltip. */
   glyph?: string;
-  /** Colors along the track. */
+  /** Colors along the track. A filled field's marker and fill take the color
+   * the track stands for; without a track they take the accent. */
   track?: SliderTrack;
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;

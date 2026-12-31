@@ -104,7 +104,13 @@ Paths start at the repository root. See `web/styles/controls.css` for variants.
   behind both label and value. Keep the native range and the editable
   number accessible by keyboard. `showFieldFill` derives `--amount` from the
   native range so logarithmic tracks stay aligned. `web/styles/number-box.css`
-  paints the accent at 15% in light mode and 6% in dark mode.
+  paints the marker in `--marker-color`, the accent by default, and the fill
+  in the same color at 15% in light mode and 6% in dark mode.
+- For a scale of colors pass `track` to `createSliderRow`, and nothing else:
+  the marker and fill follow it. A new track is a name in `SliderTrack` and
+  a rule in `web/styles/slider-row.css` that sets `--slider-track`, the
+  colors along it, and `--track-color`, the one it stands for. That file
+  keeps the marker readable on the field in every theme.
 - Only a press on `.field-mark` starts a relative drag. Keep the label's
   hit area tight so a press just below it sets the track directly. Clicking
   the value edits it. Preview while dragging, commit once on release and

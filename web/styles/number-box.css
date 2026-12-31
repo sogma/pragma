@@ -47,6 +47,7 @@
 /* The native track spans the entire box, including the number. Only a
    press on the label or the value starts a different gesture. */
 .number-box.filled {
+  --marker-color: var(--color-accent);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -60,10 +61,10 @@
   --point: calc(var(--amount) * 100%);
   --fill-start: min(var(--fill-origin, 0%), var(--point));
   --fill-end: max(var(--fill-origin, 0%), var(--point));
-  --tip: var(--color-accent);
+  --tip: var(--marker-color);
   --fill: light-dark(
-    color-mix(in srgb, var(--color-accent) 15%, transparent),
-    color-mix(in srgb, var(--color-accent) 6%, transparent)
+    color-mix(in srgb, var(--marker-color) 15%, transparent),
+    color-mix(in srgb, var(--marker-color) 6%, transparent)
   );
   content: "";
   position: absolute;
@@ -86,8 +87,8 @@
 }
 
 .number-box.filled:has(.field-mark:hover, .number-box-range:is(:hover, :focus-visible)):not(:has(:disabled))::before {
-  --tip: color-mix(in srgb, var(--color-accent), var(--text-highlight) 28%);
-  background-color: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  --tip: color-mix(in srgb, var(--marker-color), var(--text-highlight) 28%);
+  background-color: color-mix(in srgb, var(--marker-color) 6%, transparent);
 }
 
 .number-box.filled > .field-mark,
