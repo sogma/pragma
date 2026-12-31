@@ -1,5 +1,8 @@
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { buttonGlyphType, flowActions } from "../../src/protocol/flowActions.ts";
 import { actionGraph, analyzeFlow, prepareRun, upstreamGraph } from "../../src/protocol/flowCompile.ts";
 import { type NodeExecutionContext, rootPathOf, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
@@ -9,7 +12,7 @@ import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/f
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import type { FlowGraph, FlowNodeInstance, TableFile, TableRow } from "../../src/protocol/types.ts";
 
-const translationProject = new URL("../../templates/space/projects/translation/", import.meta.url);
+const translationProject = pathToFileURL(path.join(bundled.space, "projects/translation/"));
 
 async function templateTable(name: string): Promise<TableFile> {
   const table = parseTableFile(await readFile(new URL(name, translationProject), "utf8"));
@@ -288,7 +291,7 @@ describe("a Button's click", () => {
     "adds the template's client query beside the document in %s",
     async (folder) => {
       const flowPath = "projects/translation/tools/review.flow.html";
-      const file = new URL(`../../templates/space/${flowPath}`, import.meta.url);
+      const file = path.join(bundled.space, flowPath);
       const flow = parseFlowFile(await readFile(file, "utf8"));
       expect(flow).toBeDefined();
       if (!flow) return;
@@ -559,7 +562,7 @@ describe("the template query sheet's glossary button", () => {
   it.each(["projects/translation", "clients/Lodge"])(
     "adds an answered query's term to the glossary beside the sheet in %s, and marks the query",
     async (folder) => {
-      const tableFile = new URL("../../templates/space/projects/translation/queries.table.html", import.meta.url);
+      const tableFile = new URL("queries.table.html", translationProject);
       const content = await readFile(tableFile, "utf8");
       const table = parseTableFile(content);
       assert.isDefined(table);

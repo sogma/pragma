@@ -33,9 +33,8 @@ asarUnpack:
 files:
   - electron/**/*
   - src/**/*
-  # Outside src/, so listed on its own. Without it, packaged builds scaffold
-  # an empty space (scaffoldSpace.ts).
-  - templates/**/*
+  # The scaffold and built-in presets are read from disk at runtime.
+  - bundled/**/*
   # The spec tool needs every document to resolve links between sections.
   - docs/protocol.md
   - docs/flow.md

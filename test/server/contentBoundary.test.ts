@@ -37,7 +37,6 @@ const HOST_CALLS: Record<string, string[]> = {
   "server/libraries.ts": ["existsSync(path)"],
   "server/libraryFolders.ts": ["existsSync(record.path)"],
   "server/routes/skills.ts": ["readFile(filePath)"],
-  "server/sizePresets.ts": ["statSync(PRAGMA_SIZES, { throwIfNoEntry: false })"],
   "server/spaceLibraries.ts": ["existsSync(candidate.path)", "existsSync(record.path)", "existsSync(record.path)"],
   "server/spaceList.ts": ["existsSync(record.path)"],
 };

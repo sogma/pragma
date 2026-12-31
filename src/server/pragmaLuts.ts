@@ -1,18 +1,13 @@
 // The LUT files Pragma ships, and which of a space's LUTs are copies of them.
 
-import path from "node:path";
-import { PACKAGE_ROOT } from "../config/packageRoot.ts";
+import { bundled } from "../config/bundled.ts";
 import { isCopyName } from "../protocol/entryName.ts";
 import { type LutEntry, lutsIn, PRAGMA_LUTS, readLuts } from "../protocol/presets.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { buildTree } from "./tree.ts";
 
-// Beside Pragma's templates rather than under src/, so a packaged build has
-// them only through electron-builder.yml's templates entry and
-// scripts/pack-npm.mjs.
-const LUT_FILES = path.join(PACKAGE_ROOT, "templates/luts");
-
-const fileOf = (address: string): string => path.join(LUT_FILES, ...address.slice(PRAGMA_LUTS.length).split("/"));
+const fileOf = (address: string): string =>
+  contentFiles.path(bundled.presets.luts, ...address.slice(PRAGMA_LUTS.length).split("/"));
 
 const addressed = (entries: readonly LutEntry[]): LutEntry[] =>
   entries.map((entry) => {
@@ -22,8 +17,9 @@ const addressed = (entries: readonly LutEntry[]): LutEntry[] =>
 
 /** The LUT files Pragma ships, each path its address. */
 export async function listPragmaLuts(): Promise<LutEntry[]> {
-  if (!contentFiles.statSync(LUT_FILES, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return addressed(readLuts(await buildTree(LUT_FILES, LUT_FILES)));
+  const dir = bundled.presets.luts;
+  if (!contentFiles.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return addressed(readLuts(await buildTree(dir, dir)));
 }
 
 /** Where the LUT at `address` is on disk, or undefined for none Pragma ships.

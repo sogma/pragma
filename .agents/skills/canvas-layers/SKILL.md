@@ -157,7 +157,7 @@ The canvas adds these rules:
 - In `docs/canvas.md` a drawn setting usually touches four places: its own
   bullet, the list of which kinds take it, the drawing order and the derived
   styles. Raise the size cap in `scripts/check-docs.mjs` by what you added.
-- Check whether `templates/space/projects/getting-started/poster.canvas.html`
+- Check whether `bundled/space/projects/getting-started/poster.canvas.html`
   and the README beside it still show what the format does.
 - A setting a Flow can replace is a pin of Load Canvas. Follow the
   [Flow node skill](../flow-node/SKILL.md) and never change a layer's `data-id`.

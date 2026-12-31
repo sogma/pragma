@@ -88,7 +88,7 @@ pragma start
 2. **Set up a model for the examples.** Open Settings → AI Models and choose **Add provider**. Supply a key or sign in if prompted. Choose a **Default text model** at the top of the page.
 3. **Try a tool.** Open `sample-scene.md`, select a sentence, and click **Tighten** or **Expand** in the Tools tab. Accept or reject the proposed rewrite over your text.
 
-The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
+The [getting-started guide](bundled/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
 **Chat with Claude Code, Codex or Antigravity.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Choose **Connect**, review the permissions and sign in if prompted. The provider and your model choices are shared across spaces on this computer.
 

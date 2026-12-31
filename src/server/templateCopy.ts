@@ -4,7 +4,7 @@
 
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { PACKAGE_ROOT } from "../config/packageRoot.ts";
+import { bundled } from "../config/bundled.ts";
 import type { CreateEntryResponse, CreateFromTemplateRequestBody } from "../protocol/api.ts";
 import { type ClockReading, clockDay, parseClock, readClock } from "../protocol/datePlaceholders.ts";
 import { isHiddenName, isNamed } from "../protocol/entryName.ts";
@@ -48,16 +48,12 @@ interface CopiedTree {
 
 const TAKEN: TemplateCopyResult = { status: 409, message: "Already exists" };
 
-// Pragma's own templates, beside the space scaffold rather than under src/,
-// so a packaged build has them only through their own entry in
-// electron-builder.yml and scripts/pack-npm.mjs.
-const PRAGMA_TEMPLATES = path.join(PACKAGE_ROOT, "templates/builtin");
-
 /** Pragma's own templates, read by the same rule, each path relative to
  * where Pragma keeps them. */
 export async function listPragmaTemplates(): Promise<TemplateEntry[]> {
-  if (!contentFiles.statSync(PRAGMA_TEMPLATES, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return readTemplates(await buildTree(PRAGMA_TEMPLATES, PRAGMA_TEMPLATES));
+  const dir = bundled.presets.templates;
+  if (!contentFiles.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readTemplates(await buildTree(dir, dir));
 }
 
 type Refusal = { status: 400 | 404 | 409; message: string };
@@ -100,7 +96,7 @@ async function openTemplate(
   if (!template) return { status: 404, message: `No template at ${templatePath}` };
 
   const source = pragma
-    ? path.join(PRAGMA_TEMPLATES, ...template.path.split("/"))
+    ? contentFiles.path(bundled.presets.templates, ...template.path.split("/"))
     : resolveRootedPath(spaceRoot, template.path, "read").filePath;
   const copied: CopiedTree =
     template.kind === "file"

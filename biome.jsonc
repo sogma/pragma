@@ -14,7 +14,7 @@
     // _tags.json and _presets.json keep the layout pragma writes them in, one
     // entry a line, which the formatter would fold onto one line once it fits.
     //
-    // Markdown (docs, and the notes in templates/) stays as written: the
+    // Markdown (docs, and the notes in bundled/) stays as written: the
     // formatter rewrites emphasis and tables, and without frontmatter parsing
     // it turns a note's YAML block into a heading.
     "includes": [

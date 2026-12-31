@@ -1063,4 +1063,4 @@ The source map below is the only part of this document that names implementation
 | Math Expression nodes: the expression grammar | `src/protocol/mathExpression.ts` |
 | HTTP routes for all of the above | `src/server/routes/file.ts` (`/api/file`, `/api/prompt/save`), `src/server/routes/flowAccess.ts` (`/api/flow/*`), `src/server/routes/tags.ts` (`/api/space/tags`) |
 | HTTP request and response shapes, shared by the routes and the web client | `src/protocol/api.ts` |
-| Worked examples of each kind | `templates/space/` |
+| Worked examples of each kind | `bundled/space/` |

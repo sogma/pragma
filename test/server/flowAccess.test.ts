@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
@@ -70,10 +71,7 @@ const LIBRARY_FLOW = `<!DOCTYPE html><html data-format="flow" data-format-versio
   },
 )}</script></head><body></body></html>`;
 
-const TABLE = readFileSync(
-  path.resolve(import.meta.dirname, "../../templates/space/projects/getting-started/writing-prompts.table.html"),
-  "utf8",
-);
+const TABLE = readFileSync(path.join(bundled.space, "projects/getting-started/writing-prompts.table.html"), "utf8");
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // A 1920x1080 clip, five seconds long at 25 frames a second.
 const CLIP = isoVideo({ tkhd: trackHeader(1920, 1080), movie: [600, 3000] });

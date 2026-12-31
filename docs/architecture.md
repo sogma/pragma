@@ -92,7 +92,7 @@ Trees own rooted paths for rows, collapse state, drags and opens; callers never 
 | `src/server/` | Routes, host adapters and services, with feature modules under `modules/`. |
 | `src/config/` | Global configuration and credential storage. |
 | `src/cli/` | Space initialization, serving and headless execution. |
-| `templates/` | Space scaffold and built-in templates. |
+| `bundled/` | Space scaffold and built-in presets. |
 
 **Each protocol rule has one implementation.** Browser and server share path, scope, matching and resolution rules.
 
@@ -104,7 +104,7 @@ The Class library (`src/protocol/classLibrary.ts`) prepares queries without serv
 
 The Context library (`src/protocol/contextLibrary.ts`) resolves paths and applies budgets without server or UI dependencies, and the host checks grants and supplies fresh, privacy-filtered content.
 
-Shipped content stays outside `src/`; packages include templates and both specs. Files shipped beside code resolve from the package root, never module-relative paths.
+Packages ship the space scaffold, presets and specs outside `src/`. Files shipped beside code resolve from the package root, never module-relative paths.
 
 Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state, literal styling and ID prefixes. Ceilings only decrease.
 

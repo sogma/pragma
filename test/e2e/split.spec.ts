@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { bundled } from "../../src/config/bundled.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -594,7 +595,7 @@ test("counts a Flow's nodes in its status bar as the view of a proposed change h
   const flow = "projects/getting-started/rewrite-selection.flow.html";
   const read = await request.get(`/api/file?path=${encodeURIComponent(flow)}`);
   const { revision } = (await read.json()) as { revision: string };
-  const content = readFileSync(path.join("templates/space", flow), "utf8");
+  const content = readFileSync(path.join(bundled.space, flow), "utf8");
   const [, written] = content.match(/data-role="graph">([\s\S]*?)<\/script>/) ?? [];
   const graph = JSON.parse(written) as { nodes: { id: string }[]; edges: { source: string; target: string }[] };
   const [{ id: gone }, ...nodes] = graph.nodes;

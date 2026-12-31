@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import {
   type CopyLutResponse,
   type PragmaLutsResponse,
@@ -28,7 +29,7 @@ async function start() {
   if (!photo) throw new Error("Pragma ships no LUT in Photo");
   return {
     ...{ baseUrl, spaceRoot, configDir, inSpace, get, luts, photo },
-    bytes: () => readFile(path.join("templates/luts/Photo", photo.name)),
+    bytes: () => readFile(path.join(bundled.presets.luts, "Photo", photo.name)),
     copy: (lut: unknown = photo.path) =>
       fetch(`${baseUrl}/api/space/copy-lut`, {
         method: "POST",

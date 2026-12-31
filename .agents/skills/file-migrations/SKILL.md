@@ -90,7 +90,7 @@ export const memoMigration: FileMigration = {
 ## Release checklist
 
 - [ ] Confirm the compatibility decision, version approvals and release window.
-  Check the shipped examples in `templates/space/` separately.
+  Check the shipped examples in `bundled/space/` separately.
 - [ ] Freeze real input and reviewed expected output from releases or Git in
   `test/server/migrations/fixtures/<id>/`. In `test/server/migrations/<id>.test.ts`
   compare the full output, validate it and migrate it again expecting

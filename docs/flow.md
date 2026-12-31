@@ -10,13 +10,13 @@ Copyright © 2026 SGM DevNet LLC and contributors. This reference is part of the
 
 ## What you can build with Flow
 
-The [example projects](../templates/space/projects/getting-started/README.md) include three Flows that use different parts of a space.
+The [example projects](../bundled/space/projects/getting-started/README.md) include three Flows that use different parts of a space.
 
 | Workflow | What goes in | What comes out |
 |---|---|---|
-| [Story Expander](../templates/space/projects/getting-started/story-expander.flow.html) | A story starter from a Table and the tone, pace and point of view set in an Applet | A prompt for a text model and a short scene shown in a form |
-| [Rewrite Selection](../templates/space/projects/getting-started/rewrite-selection.flow.html) | A passage selected in a draft, or the whole document | **Tighten** and **Expand** propose edits. **Save summary** writes a separate note. Only the branch for the chosen button runs. |
-| [Retitle Poster](../templates/space/projects/getting-started/retitle-poster.flow.html) | A new title and a layered Canvas | A preview with the replacement title. Running the image generation step makes a watercolor version in the `images/` folder. |
+| [Story Expander](../bundled/space/projects/getting-started/story-expander.flow.html) | A story starter from a Table and the tone, pace and point of view set in an Applet | A prompt for a text model and a short scene shown in a form |
+| [Rewrite Selection](../bundled/space/projects/getting-started/rewrite-selection.flow.html) | A passage selected in a draft, or the whole document | **Tighten** and **Expand** propose edits. **Save summary** writes a separate note. Only the branch for the chosen button runs. |
+| [Retitle Poster](../bundled/space/projects/getting-started/retitle-poster.flow.html) | A new title and a layered Canvas | A preview with the replacement title. Running the image generation step makes a watercolor version in the `images/` folder. |
 
 ### Graph mode and forms
 

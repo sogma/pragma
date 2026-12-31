@@ -1,15 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { PACKAGE_ROOT } from "../config/packageRoot.ts";
+import { bundled } from "../config/bundled.ts";
 import { isNamed } from "./entryName.ts";
 import { serializeTagsFile } from "./tags.ts";
-
-// The template space is content, not source, so it sits at the repo root,
-// outside src/: electron-builder.yml and scripts/pack-npm.mjs each list it
-// on its own. Drop either entry and that build scaffolds an empty space
-// while dev and the unit suite stay green.
-const TEMPLATE_DIR = path.join(PACKAGE_ROOT, "templates/space");
 
 // The worked examples are the folders in the template's projects/. A space
 // made without them keeps the rest, minus what only they used: the README's
@@ -40,7 +34,7 @@ export interface ScaffoldOptions {
   examples?: boolean;
 }
 
-/** Scaffolds a brand-new space at `target` from `templates/space/`. The one
+/** Scaffolds a brand-new space at `target` from the template space. The one
  * implementation behind `pragma init`, `pragma start`'s first-run setup, the
  * Manage Spaces modal, and Electron's create-space flow, so none can drift on
  * what a new space looks like. Throws if `target` already has a `README.md`,
@@ -51,8 +45,8 @@ export async function scaffoldSpace(target: string, { examples = true }: Scaffol
     throw new Error(`${path.join(target, readme)} already exists. Nothing to do.`);
   }
 
-  const examplesDir = path.join(TEMPLATE_DIR, EXAMPLES_DIR);
-  await copyDir(TEMPLATE_DIR, target, (src) => !examples && path.dirname(src) === examplesDir);
+  const examplesDir = path.join(bundled.space, EXAMPLES_DIR);
+  await copyDir(bundled.space, target, (src) => !examples && path.dirname(src) === examplesDir);
   await mkdir(path.join(target, EXAMPLES_DIR), { recursive: true });
   if (examples) return;
 

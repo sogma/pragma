@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { nodePorts } from "../../src/protocol/flowNodes.ts";
@@ -59,7 +60,7 @@ describe("the template's Make Object", () => {
   // wires of any column gone, so a shipped node out of step changes the
   // Flow the first time someone opens it.
   it("keeps the template query sheet's columns in the template's Query row node", async () => {
-    const project = path.resolve(import.meta.dirname, "../../templates/space/projects/translation");
+    const project = path.join(bundled.space, "projects/translation");
     const table = parseTableFile(await readFile(path.join(project, "queries.table.html"), "utf8"));
     const flow = parseFlowFile(await readFile(path.join(project, "tools/review.flow.html"), "utf8"));
     const node = flow?.graph.nodes.find((each) => each.type === MAKE_OBJECT_NODE_TYPE);

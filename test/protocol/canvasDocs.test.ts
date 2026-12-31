@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { parseCanvasFile, writeCanvas } from "../../src/protocol/canvasFile.ts";
 import { canvasPinId, canvasPinLayers } from "../../src/protocol/loadCanvasNode.ts";
 
@@ -18,7 +20,7 @@ describe("docs/canvas.md", () => {
   });
 
   it("names the title pin of the example poster", () => {
-    const poster = new URL("../../templates/space/projects/getting-started/poster.canvas.html", import.meta.url);
+    const poster = path.join(bundled.space, "projects/getting-started/poster.canvas.html");
     const canvas = parseCanvasFile(readFileSync(poster, "utf8"));
     expect.assert(canvas);
     const title = canvasPinLayers(canvas.layers).find((layer) => layer.kind === "text");

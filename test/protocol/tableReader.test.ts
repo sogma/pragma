@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { readTablePage } from "../../src/protocol/tableReader.ts";
 import type { TableFile } from "../../src/protocol/types.ts";
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
-const fixture = path.resolve(dirname, "../../templates/space/projects/getting-started/writing-prompts.table.html");
+const fixture = path.join(bundled.space, "projects/getting-started/writing-prompts.table.html");
 
 const inPage = (html: string) => readTablePage(new DOMParser().parseFromString(html, "text/html"));
 

@@ -96,7 +96,7 @@ at random keeps its pick on a refresh, and only Run picks again.
    wires, stored value and exposure without disturbing neighbors.
 3. For contract changes, update `docs/flow.md` in the registry's
    category. Match the label, description, ports, config and capabilities.
-   Check examples in `templates/space/`.
+   Check examples in `bundled/space/`.
 
 ### While iterating
 

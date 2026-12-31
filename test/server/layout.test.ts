@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { findSpaceId, globalLayoutPath, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   readFoldedBookmarkGroups,
@@ -48,8 +48,7 @@ describe("folder state", () => {
   // A scaffolded space carries no layout, so its first open shows the
   // projects folder open and each project in it folded.
   it("opens the template space with only its top-level folders open", async () => {
-    const template = fileURLToPath(new URL("../../templates/space", import.meta.url));
-    const { collapsedFolders } = await readFolderState(template);
+    const { collapsedFolders } = await readFolderState(bundled.space);
     expect(collapsedFolders).toContain("projects/getting-started");
     expect(collapsedFolders.filter((folder) => !folder.includes("/"))).toEqual([]);
   });
@@ -142,8 +141,7 @@ describe("groups", () => {
   // A scaffolded space carries no layout, so its first open lands on its
   // README through this rule rather than through a shipped file.
   it("opens the template space on its README", async () => {
-    const template = fileURLToPath(new URL("../../templates/space", import.meta.url));
-    expect(await readLayoutGroups(template)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
+    expect(await readLayoutGroups(bundled.space)).toEqual({ groups: [readme], focusedGroup: 0, recent: [] });
   });
 
   it("opens a space whose groups were never saved on its README, even with folder lists saved", async () => {

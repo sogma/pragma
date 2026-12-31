@@ -27,8 +27,8 @@ licensed under the Creative Commons Attribution 4.0 International License,
 dedicated to the public domain under CC0 1.0 Universal,
 <https://creativecommons.org/publicdomain/zero/1.0/>.
 
-The templates Pragma copies into spaces, in templates/space/ and
-templates/builtin/, are not covered by the notice above either. They are
+The templates Pragma copies into spaces, in bundled/space/ and
+bundled/presets/templates/, are not covered by the notice above either. They are
 dedicated to the public domain under CC0 1.0 Universal.
 
 The Flow conformance vectors in conformance/flows/ are not covered by the

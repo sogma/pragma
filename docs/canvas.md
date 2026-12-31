@@ -1,6 +1,6 @@
 # Pragma Canvas — open-source image editing and compositing
 
-Canvas is Pragma's local-first image editor. In the [example poster](../templates/space/projects/getting-started/README.md#try-a-canvas), the sky is a linked photograph, the birds are a vector drawing and the title is editable text. A Curves adjustment below the birds and title deepens the sky without changing either of them. A [Flow](#canvas-automation) can render the same poster with a different title for each edition.
+Canvas is Pragma's local-first image editor. In the [example poster](../bundled/space/projects/getting-started/README.md#try-a-canvas), the sky is a linked photograph, the birds are a vector drawing and the title is editable text. A Curves adjustment below the birds and title deepens the sky without changing either of them. A [Flow](#canvas-automation) can render the same poster with a different title for each edition.
 
 Keep the [`.canvas.html` file and its assets](#canvas-storage) to edit the layers. A browser can display the HTML. A [note](protocol.md#text-embeds) can embed the composition as `![Poster](poster.canvas.html)`. [Export a picture](#canvas-exports) to share the result.
 
@@ -31,7 +31,7 @@ The brush, eraser and **Clone Stamp** edit pixels on a raster layer the [Canvas 
 
 [Load Canvas](flow.md#loadcanvas) gives each image or text layer with a unique ID an input in a Flow. A replacement applies to one run. The saved composition stays intact, including its metadata. For example, a Table can supply a title and a photograph for each poster. [Image scaling and placement](#image-scaling-and-placement) determine how each photograph fits. The Flow receives a flattened PNG and the saved properties.
 
-A rename keeps the wire because the pin uses the layer's `data-id`. In the [Retitle Poster example](../templates/space/projects/getting-started/retitle-poster.flow.html), the title layer's pin is `l_5c0e8a13.text`. A Flow that reads a canvas also needs [access to the assets](protocol.md#capabilities-and-grants) it draws.
+A rename keeps the wire because the pin uses the layer's `data-id`. In the [Retitle Poster example](../bundled/space/projects/getting-started/retitle-poster.flow.html), the title layer's pin is `l_5c0e8a13.text`. A Flow that reads a canvas also needs [access to the assets](protocol.md#capabilities-and-grants) it draws.
 
 An agent can request these rules by heading with `read_pragma_spec`. For example, `{"section":"layer-masks"}` returns the mask attributes and how they affect pixels. Before changing a Canvas, read [Canvas storage](#canvas-storage), the relevant [Canvas layers](#canvas-layers) sections and [Writing a canvas](#writing-a-canvas). Preserve existing IDs and leave locked layers and everything inside a locked group untouched.
 

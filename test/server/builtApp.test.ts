@@ -73,7 +73,7 @@ describe("builtAppProblem", () => {
   });
 
   it("refuses a package with no built app", () => {
-    write("templates/space/README.md", "");
+    write("package.json", "{}");
 
     expect(builtAppProblem(root)).toBe("No built app in dist/web.");
   });

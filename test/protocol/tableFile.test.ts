@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parse } from "node-html-parser";
 import { describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
@@ -20,8 +20,7 @@ import {
 import { readTableFile } from "../../src/server/readTableFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
-const dirname = path.dirname(fileURLToPath(import.meta.url));
-const fixture = path.resolve(dirname, "../../templates/space/projects/getting-started/writing-prompts.table.html");
+const fixture = path.join(bundled.space, "projects/getting-started/writing-prompts.table.html");
 
 // Conformance tests for the `.table.html` format itself (docs/protocol.md's
 // Tables section), not for node-html-parser specifically — these assert on

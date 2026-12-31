@@ -1,6 +1,6 @@
-# Templates
+# Bundled files
 
-Starter content Pragma copies or offers: a whole space when it creates one, one of its own templates when New ▸ Template makes something from it, its own canvas sizes, and its own LUT files. Not source, and not fixtures — everything here is shipped to users as-is.
+Pragma copies `space/` when it creates a space. It reads built-in templates, canvas sizes and LUTs from `presets/` in the application package, so every space can use them.
 
 ## `space/`
 
@@ -15,11 +15,11 @@ The desktop app's Example projects switch, and the same question on the command 
 
 `space/projects/translation/` follows a translator working on a hotel brochure. A passage Table links a Flow that writes a draft translation into each selected row, using the client's style guide, glossary Table and translation memory Table, and a Flow that adds approved rows to the memory. A Class gives the brochure its translation and review buttons, including one that adds questions to the client's query sheet, and the query sheet's own button adds the client's answers to the glossary. The same two rules apply.
 
-`space/presets/sizes/` is the space's own sizes folder, listed in its `_presets.json`, with one Table of print sizes, each with its ppi, that `sizes/` doesn't have. It stays true and small for the same reasons.
+`space/presets/sizes/` is the space's own sizes folder, listed in its `_presets.json`, with one Table of print sizes, each with its ppi, that `presets/sizes/` doesn't have. It stays true and small for the same reasons.
 
-`space/presets/templates/` is the space's own templates folder, listed in its `_presets.json`, with one template of each kind: a Daily Note file template, dated by `{{$date}}`, and a Project folder template, titled by `{{$title}}`, with a `README.md` explaining both. It stays true and small for the same reasons, and twins none of `builtin/`'s, or New ▸ Template would list one twice.
+`space/presets/templates/` is the space's own templates folder, listed in its `_presets.json`. It holds a Daily Note file template dated by `{{$date}}`, a Project folder template titled by `{{$title}}`, and a `README.md` explaining both. Keep these distinct from the files in `presets/templates/` or New ▸ Template will list them twice.
 
-## `builtin/`
+## `presets/templates/`
 
 Pragma's own templates, offered under New ▸ Template after a space's own and read by the same rule as the template folders a space's `_presets.json` lists: a file is a file template, a folder with a README a folder template, and a folder without one a group. A file or folder added here is offered with no other change, and copied only into the folder New was chosen on, never into a new space.
 
@@ -27,20 +27,20 @@ Pragma's own templates, offered under New ▸ Template after a space's own and r
 - **An empty folder holds a `.gitkeep`**, since git keeps no empty folder. A copy leaves the dotfile out and keeps the folder.
 - **`Scene.fountain` is the scene `Screenplay/scenes/` starts with.** Change one, and change the other to match.
 
-## `sizes/`
+## `presets/sizes/`
 
 Pragma's own canvas sizes, which New Canvas and Canvas Size offer after a space's own, read by the same rule as the sizes folders a space's `_presets.json` lists (`docs/protocol.md`, Sizes): each Table is a section, its rows read by the column ids `name`, `group`, `width`, `height` and `ppi`. A row added to a Table here is offered with no other change.
 
 - **Names stay generic.** A size is named for what it is for, never for a service or a brand.
 - **A `group` column is a select**, its options in the order the groups show.
-- **Never under `builtin/`**, where every file is offered as a template.
+- **Keep sizes out of `presets/templates/`**, where every file is offered as a template.
 
-## `luts/`
+## `presets/luts/`
 
 Pragma's own LUT files, which every LUT menu lists after a space's own, by the same rule as the LUT folders a space's `_presets.json` lists (`docs/protocol.md`, LUTs): a `.cube` file is a LUT, and a folder that holds any is a group. A viewer shows its picture through the file here. A canvas or a Flow links a LUT by its path, so picking one there first copies it into the space's own LUT folder; the menus list that copy as the file here, not as one of the space's. A file added here is offered with no other change.
 
 - **A file stays as it shipped, its name and folder too.** A viewer keeps the look picked in it by the file's path here, so moving or renaming one turns that look off. A space's copy is told by its name and bytes, so changing either lists the copies already made as the space's own.
 
-## Adding a template
+## Packaging
 
-A new directory here is not picked up automatically — `scaffoldSpace.ts` names `space/`, `src/server/templateCopy.ts` names `builtin/`, `src/server/sizePresets.ts` names `sizes/`, and `src/server/pragmaLuts.ts` names `luts/`; `scripts/pack-npm.mjs` lists each. It also needs an entry in `electron-builder.yml` if it lives outside the paths already listed there, or it will be missing from packaged desktop builds while working fine in development.
+Both `scripts/pack-npm.mjs` and `electron-builder.yml` include the scaffold and the full `presets/` tree. A new kind of preset needs a reader for its folder. If you add a directory alongside `space/` and `presets/`, check both package lists so it ships in the CLI and desktop app.

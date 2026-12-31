@@ -1,14 +1,9 @@
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { bundled } from "../../src/config/bundled.ts";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { pointConfigAt } from "./configDir.ts";
-
-// The scaffolded starter space, kept in sync with pragma's document kinds
-// (AGENTS.md's "Keep the template space in sync"), doubles as the space the
-// contract and smoke suites run against.
-const templateSpaceRoot = fileURLToPath(new URL("../../templates/space", import.meta.url));
 
 export interface TemplateSpace {
   spaceRoot: string;
@@ -28,7 +23,7 @@ export async function copyTemplateSpace(label: string): Promise<TemplateSpace> {
   const spaceRoot = await mkdtemp(path.join(tmpdir(), `pragma-${label}-space-`));
   // Contents, not links: reached through a symlinked mirror of the repo, a
   // copied link would carry a test's write to its space into the real template.
-  await cp(templateSpaceRoot, spaceRoot, { recursive: true, dereference: true });
+  await cp(bundled.space, spaceRoot, { recursive: true, dereference: true });
   const restoreConfig = pointConfigAt(configDir);
   // Registered as every host registers the space it serves: grants key off
   // the id this mints, and a layout saved for an unregistered space is refused.

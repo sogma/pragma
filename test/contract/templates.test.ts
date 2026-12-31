@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { createGlossaryIndex, resolveGlossaryName } from "../../src/protocol/glossaryNames.ts";
@@ -182,8 +183,6 @@ describe("API contract — templates", () => {
   });
 });
 
-// Pragma's own templates, read from the repo's templates/builtin/ as a
-// packaged build reads them from its archive.
 describe("API contract — Pragma's own templates", () => {
   let testServer: TestServer;
 
@@ -254,7 +253,9 @@ describe("API contract — Pragma's own templates", () => {
       path: "scenes-b/Cold open.fountain",
       type: "file",
     });
-    expect(await read("scenes-b/Cold open.fountain")).toBe(await readFile("templates/builtin/Scene.fountain", "utf8"));
+    expect(await read("scenes-b/Cold open.fountain")).toBe(
+      await readFile(path.join(bundled.presets.templates, "Scene.fountain"), "utf8"),
+    );
     expect((await create("Nothing.md", "", "x", "pragma")).status).toBe(404);
     expect((await create("Scene.fountain", "", "x", "elsewhere")).status).toBe(400);
   });

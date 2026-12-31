@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { everyLayer, isImageLayer, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { scaffoldSpace } from "../../src/protocol/scaffoldSpace.ts";
 import { tempDir } from "../support/isolation.ts";
 
-const TEMPLATE = fileURLToPath(new URL("../../templates/space", import.meta.url));
 let target: string;
 
 beforeEach(() => {
@@ -110,7 +109,7 @@ describe("scaffoldSpace", () => {
     expect(await readdir(path.join(target, "presets/sizes"))).toEqual(["Print.table.html"]);
     expect(await readFile(path.join(target, "_tags.json"), "utf8")).toBe('{\n  "tags": []\n}\n');
     expect(await readFile(path.join(target, "AGENTS.md"), "utf8")).toBe(
-      await readFile(path.join(TEMPLATE, "AGENTS.md"), "utf8"),
+      await readFile(path.join(bundled.space, "AGENTS.md"), "utf8"),
     );
 
     // Every link the README keeps lands on something the space has.
@@ -126,10 +125,10 @@ describe("scaffoldSpace", () => {
     await scaffoldSpace(target);
 
     expect(await readFile(path.join(target, "README.md"), "utf8")).toBe(
-      await readFile(path.join(TEMPLATE, "README.md"), "utf8"),
+      await readFile(path.join(bundled.space, "README.md"), "utf8"),
     );
     expect(await readFile(path.join(target, "_tags.json"), "utf8")).toBe(
-      await readFile(path.join(TEMPLATE, "_tags.json"), "utf8"),
+      await readFile(path.join(bundled.space, "_tags.json"), "utf8"),
     );
   });
 

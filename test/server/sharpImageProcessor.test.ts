@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { FloatType } from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { bundled } from "../../src/config/bundled.ts";
 import { adjustmentMatrices, filterMatrix, type LayerStroke } from "../../src/protocol/canvasFile.ts";
 import { DEFAULT_FILM } from "../../src/protocol/canvasFilm.ts";
 import type { LayerGradient } from "../../src/protocol/canvasGradient.ts";
@@ -1108,7 +1109,7 @@ describe("ratchet: image library", () => {
   });
 
   it("samples the same photograph pixels when clipped during a turn at half and double size", async () => {
-    const data = readFileSync("templates/space/projects/getting-started/images/sky.jpg");
+    const data = readFileSync(path.join(bundled.space, "projects/getting-started/images/sky.jpg"));
     const picture = { mediaType: "image/jpeg" as const, data };
     const viewport = { width: 86, height: 68 };
     for (const scale of [0.5, 2]) {
