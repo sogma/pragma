@@ -238,6 +238,27 @@ describe("the Canvas view", () => {
       expect(view.app.onScreen.get()).toBe(false);
       await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
     });
+
+    it("counts no more once the launch is over without it, until it opens", async () => {
+      show(poster);
+      const { view, canvas, sections, layers } = setup({ open: false });
+      const heard = vi.fn();
+      view.app.onScreen.onChange(() => heard(view.app.onScreen.get()));
+      heard.mockClear();
+      view.noteLaunched();
+      expect(heard.mock.calls).toEqual([[false]]);
+      await vi.waitFor(() => expect(sections()).toEqual(["Recent"]));
+      canvas.set(openCanvas(poster.path, fakeReader().reader, layers));
+      expect(heard).toHaveBeenLastCalledWith(true);
+      expect(sections()[0]).toBe("Layers");
+    });
+
+    it("stays on screen as the launch ends where it has opened", () => {
+      show(poster);
+      const { view } = setup();
+      view.noteLaunched();
+      expect(view.app.onScreen.get()).toBe(true);
+    });
   });
 
   it("puts History just below Layers and shows only Recent with no canvas open", async () => {

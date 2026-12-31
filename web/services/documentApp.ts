@@ -6,6 +6,7 @@ import { type Tab, tabPath } from "../core/apiClient.ts";
 import type { EntryGlyph } from "../core/paths.ts";
 import * as workspace from "../core/workspace.ts";
 import { createButton, el } from "../lib/dom.ts";
+import { Emitter } from "../lib/emitter.ts";
 import { takeDrops } from "../lib/folderCrumbs.ts";
 import { createSection } from "../lib/section.ts";
 import type { RecentFile, RecentFiles, RecentFilesDeps, RecentState } from "./recentFiles.ts";
@@ -61,6 +62,9 @@ export interface DocumentAppSpec<D extends { readonly path: string }> {
 export interface DocumentApp extends RegisteredApp {
   /** A file of the space came, went or was saved. */
   noteSpaceChanged(): void;
+  /** The launch has shown its tabs: a document that hasn't opened by now
+   * doesn't count as on screen until it does. */
+  noteLaunched(): void;
 }
 
 export function createDocumentApp<D extends { readonly path: string }>(
@@ -70,9 +74,15 @@ export function createDocumentApp<D extends { readonly path: string }>(
   const { create, recent } = spec;
   let current: D | undefined;
   let showing = false;
-  // Until the first document has opened or a tab shows something else: a launch
-  // on one starts on this app, with nothing in it before its own sections.
-  let launching = true;
+  // Until the first document has opened, a tab shows something else or the
+  // launch is over: a launch on one starts on this app, with nothing in it
+  // before its own sections.
+  const launching = new Emitter(true);
+  function endLaunch(): void {
+    if (!launching.get()) return;
+    launching.set(false);
+    arrange();
+  }
 
   // Read from the tabs, so the rail is right before any pane has opened.
   const pathsShowing = () =>
@@ -144,13 +154,13 @@ export function createDocumentApp<D extends { readonly path: string }>(
     message.textContent = state === "empty" ? recent.none : recent.failed;
     empty.hidden = current !== undefined || state !== "empty";
     sections.hidden = !empty.hidden;
-    if (launching && !current && pathsShowing().length > 0) sections.hidden = empty.hidden = true;
+    if (launching.get() && !current && pathsShowing().length > 0) sections.hidden = empty.hidden = true;
   }
 
   spec.document.subscribe((next) => {
     const was = current;
     current = next;
-    if (next) launching = false;
+    if (next) endLaunch();
     spec.onDocument(next);
     recentSection.refresh();
     arrange();
@@ -165,17 +175,20 @@ export function createDocumentApp<D extends { readonly path: string }>(
     read();
   });
   tabs.onActivate(() => {
-    if (!launching || pathsShowing().length > 0) return;
-    launching = false;
-    arrange();
+    if (pathsShowing().length === 0) endLaunch();
   });
 
   // A document counts once it has opened, not as its tab is picked: the rail
   // would come here first, and show the recent ones until its sections arrive.
   const onScreen: SidebarApp["onScreen"] = {
-    get: () => pathsShowing().length > 0 && (current !== undefined || launching),
+    get: () => pathsShowing().length > 0 && (current !== undefined || launching.get()),
     onChange(listener) {
-      const offs = [tabs.onActivate(listener), tabs.onGroupClosed(listener), spec.document.subscribe(() => listener())];
+      const offs = [
+        tabs.onActivate(listener),
+        tabs.onGroupClosed(listener),
+        spec.document.subscribe(() => listener()),
+        launching.subscribe(() => listener()),
+      ];
       return () => {
         for (const off of offs) off();
       };
@@ -193,5 +206,6 @@ export function createDocumentApp<D extends { readonly path: string }>(
     noteSpaceChanged() {
       if (reads()) list.refresh();
     },
+    noteLaunched: endLaunch,
   };
 }

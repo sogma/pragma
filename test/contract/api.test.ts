@@ -3123,23 +3123,34 @@ describe("API contract — libraries", () => {
     }
   });
 
-  // An unplugged drive says nothing about the files on it, and a 404 empties
-  // the tabs that show them.
+  // An unplugged drive says nothing about the files on it. A 404 empties the
+  // tabs that show them, and a blank document, which is what a missing Table,
+  // Class, Applet or Flow reads as, passes for the file's own.
   it("answers for a file in a library whose folder is away as unreachable, not as missing", async () => {
     await registerLibraries([
       { id: "lib", label: "Lib", path: libraryRoot, access: "read-only" },
       { id: "drive", label: "Drive", path: path.join(libraryRoot, "unplugged"), access: "read-only" },
     ]);
     try {
-      for (const name of ["gone.md", "gone.fountain", "gone.canvas.html"]) {
+      for (const [name, missing] of [
+        ["gone.md", 404],
+        ["gone.fountain", 404],
+        ["gone.canvas.html", 404],
+        ["gone.table.html", 200],
+        ["gone.class.html", 200],
+        ["gone.applet.html", 200],
+        ["gone.flow.html", 200],
+      ] as const) {
         const away = await fetch(`${testServer.baseUrl}/api/file?path=lib:drive/${name}`);
         expect([name, away.status, await away.text()]).toEqual([
           name,
           503,
           "This library's folder can't be reached right now.",
         ]);
-        expect((await fetch(`${testServer.baseUrl}/api/file?path=lib:lib/${name}`)).status).toBe(404);
-        expect((await fetch(`${testServer.baseUrl}/api/file?path=${name}`)).status).toBe(404);
+        for (const there of [`lib:lib/${name}`, name]) {
+          const { status } = await fetch(`${testServer.baseUrl}/api/file?path=${there}`);
+          expect([there, status]).toEqual([there, missing]);
+        }
       }
     } finally {
       await registerLibraries([{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only" }]);

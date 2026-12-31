@@ -186,3 +186,53 @@ test("a front note that can't be read for a while keeps its tab, says why, and s
   await expect(group.locator(".inline-error")).toHaveCount(0);
   await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText(names);
 });
+
+// The page of each of these asks for its file itself as it comes up.
+for (const { path, shows } of [
+  { path: "presets/sizes/Print.table.html", shows: ".editor-table .data-table" },
+  { path: "projects/getting-started/retitle-poster.flow.html", shows: ".flow-node" },
+  { path: "projects/getting-started/poster.canvas.html", shows: ".canvas-stage .canvas-checker" },
+  { path: "projects/getting-started/story-dials.applet.html", shows: ".editor-applet iframe[srcdoc]" },
+  { path: "projects/getting-started/rewrite.class.html", shows: ".editor-class .data-table" },
+]) {
+  const [name, kind] = path.split("/").at(-1)?.split(".") ?? [];
+  test(`a front ${kind} that can't be read for a while says why, and the rest of the window still opens`, async ({
+    page,
+    request,
+  }) => {
+    const { names, notes } = await leaveSession(request);
+    // The side with focus shows last, so the other one's failure comes first.
+    const groups = [
+      { tabs: [{ kind, path }], activeTabIndex: 0 },
+      { tabs: [{ kind: "document", path: notes[0] }], activeTabIndex: 0 },
+    ];
+    const saved = await request.post("/api/space/layout", { data: { groups, focusedGroup: 1 } });
+    expect(saved.ok()).toBe(true);
+
+    let away = true;
+    await page.route("**/api/file?*", (route) =>
+      away && new URL(route.request().url()).searchParams.get("path") === path ? route.abort() : route.fallback(),
+    );
+    const uncaught: string[] = [];
+    page.on("pageerror", (error) => uncaught.push(error.message));
+    const lastStep = page.waitForRequest("**/api/git/status*");
+    await page.goto("/");
+    const sides = page.locator("#editor-groups > .editor-group");
+    const message = sides.first().locator(".inline-error");
+    await expect(message).toContainText(`Couldn't open “${name}”. Trying again…`);
+    await expect(sides.last().locator(".cm-line", { hasText: `The text of ${notes[0]}` })).toBeVisible();
+    await lastStep;
+    // Not the Canvas view, which has nothing to show of a canvas that didn't open.
+    await expect(page.locator("#tree")).toBeVisible();
+
+    away = false;
+    await expect(sides.first().locator(shows).first()).toBeVisible();
+    await expect(message).toHaveCount(0);
+    await expect(page.locator(".editor-tab .editor-tab-label")).toHaveText([name, names[0]]);
+    expect(uncaught).toEqual([]);
+
+    // One side is left, as it was found: the tests share the one saved layout.
+    await page.locator("#header-tabs > .editor-group-tabs").last().locator(".editor-tab-close").click();
+    await expect(sides).toHaveCount(1);
+  });
+}

@@ -1617,7 +1617,7 @@ describe("a file that can't be read for now", () => {
     const loadFile = vi.fn(async (path: string): Promise<FileResponse> => {
       const why = failing[path];
       if (why) throw await why();
-      return noteFile(path);
+      return servedFile(path);
     });
     const context = await setup({ loadFile, layout: left, ...overrides });
     return { ...context, group: context.workspace.focusedGroup(), failing, loadFile };
@@ -1694,7 +1694,7 @@ describe("a file that can't be read for now", () => {
     delete failing["b.md"];
     await tabs.switchTo(GROUP, 1);
     expect(group.tabs[1]).toEqual({ kind: "document", path: "b.md", documentType: "note" });
-    expect(deps.mount).toHaveBeenLastCalledWith(group, group.tabs[1]);
+    expect(deps.mount).toHaveBeenLastCalledWith(group, group.tabs[1], noteFile("b.md"));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -1757,7 +1757,7 @@ describe("a file that can't be read for now", () => {
     expect(deps.mount).not.toHaveBeenCalled();
     arrive();
     await switching;
-    expect(deps.mount).toHaveBeenCalledExactlyOnceWith(group, group.tabs[1]);
+    expect(deps.mount).toHaveBeenCalledExactlyOnceWith(group, group.tabs[1], noteFile("b.md"));
   });
 
   it("keeps to one run of tries when the tab is clicked while one is under way", async () => {
@@ -1822,6 +1822,282 @@ describe("a file that can't be read for now", () => {
     loadFile.mockClear();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(loadFile).not.toHaveBeenCalled();
+  });
+
+  // Every kind but a document's: the pane asks for the file itself.
+  describe("behind a pane that reads its own", () => {
+    const kinds = [
+      { kind: "table", path: "shots.table.html" },
+      { kind: "flow", path: "shots.flow.html" },
+      { kind: "canvas", path: "shots.canvas.html" },
+      { kind: "applet", path: "shots.applet.html" },
+      { kind: "applet-source", path: "shots.applet.html" },
+      { kind: "class", path: "shots.class.html" },
+    ] as const;
+    const [table, flow, canvas, , , classTab] = kinds;
+    const note = { kind: "document", path: "a.md" } as const;
+    const pdf = { kind: "pdf", path: "c.pdf" } as const;
+    const oneSide = (tabs: LayoutTab[], activeTabIndex = 0) => persisted([{ tabs, activeTabIndex }]);
+
+    // Panes that read as the real ones do. `beside` is asked for with each
+    // file, as a Class asks for its rows, and `shown` is what came up where.
+    async function setupPanes(
+      layout: TabsDeps["layout"],
+      failing: Parameters<typeof setupFailing>[0] = {},
+      beside: (tab: Tab) => Promise<void> = async () => {},
+    ) {
+      const shown: string[] = [];
+      const mount = vi.fn<TabsDeps["mount"]>(async (group, tab, prefetched) => {
+        const path = tabPath(tab);
+        if (kinds.some(({ kind }) => kind === tab.kind) && path !== undefined) {
+          const file =
+            prefetched ??
+            (await context.loadFile(path).catch((error: Error & { status?: number }) => {
+              if (tab.kind === "flow" && error.status === 409) return undefined; // the pane says what it waits for
+              throw error;
+            }));
+          await beside(tab);
+          if (file && !tab.kind.startsWith(file.kind)) throw new Error(`${path} isn't a ${tab.kind}`);
+        }
+        shown.push(`${tab.kind} ${path ?? ""} in ${group.id}`.replace("  ", " "));
+      });
+      const context = await setupFailing(failing, { layout, mount });
+      return { ...context, shown };
+    }
+
+    it.each(kinds)("keeps a $kind tab at launch, says why, and shows the file its next try reads", async (tab) => {
+      const { tabs, deps, group, failing, loadFile, log, shown } = await setupPanes(oneSide([tab, note]), {
+        [tab.path]: unreachable,
+      });
+      await launch(tabs);
+      expect(group.tabs[0]).toEqual(tab);
+      expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(group, failure("shots"));
+      expect(deps.notify).not.toHaveBeenCalled();
+      expect(shown).toEqual([]);
+
+      delete failing[tab.path];
+      loadFile.mockClear();
+      log.length = 0;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadFile).toHaveBeenCalledExactlyOnceWith(tab.path); // the pane is handed the file
+      expect(deps.mount).toHaveBeenLastCalledWith(group, tab, servedFile(tab.path));
+      expect(shown).toEqual([`${tab.kind} ${tab.path} in ${GROUP}`]);
+      // What follows the open tab hears of it before its pane is up again.
+      expect(log).toEqual([`activate ${tab.kind}`, "strip"]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("says why on a switch too, and is read at once on another click, its tries starting over", async () => {
+      const { tabs, deps, group, failing, loadFile, shown } = await setupPanes(oneSide([pdf, table]), {
+        [table.path]: () => refusal("This library's folder can't be reached right now.", 503),
+      });
+      await launch(tabs);
+      await tabs.switchTo(GROUP, 1);
+      expect(group.tabs[1]).toEqual(table);
+      expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(
+        group,
+        failure("shots", "This library's folder can't be reached right now."),
+      );
+      expect(loadFile).toHaveBeenCalledTimes(1); // the server has said why
+      expect(deps.notify).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(3_000); // two tries, the next one five seconds on
+      expect(loadFile).toHaveBeenCalledTimes(3);
+      await tabs.switchTo(GROUP, 1);
+      expect(loadFile).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadFile).toHaveBeenCalledTimes(5);
+
+      delete failing[table.path];
+      await tabs.switchTo(GROUP, 1);
+      expect(shown).toEqual([`pdf c.pdf in ${GROUP}`, `table ${table.path} in ${GROUP}`]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("shows a file the second asking gets, with no word of the first", async () => {
+      const { tabs, deps, loadFile, shown } = await setupPanes(oneSide([canvas]));
+      loadFile.mockRejectedValueOnce(unreachable());
+      await launch(tabs);
+      expect(shown).toEqual([`canvas ${canvas.path} in ${GROUP}`]);
+      expect(loadFile).toHaveBeenCalledTimes(2);
+      expect(deps.showReadFailure).not.toHaveBeenCalled();
+    });
+
+    it("empties the tab of a file that has gone, with an alert only for a tab the user picked", async () => {
+      const { tabs, deps, group } = await setupPanes(
+        persisted([{ tabs: [canvas, { kind: "canvas", path: "b.canvas.html" }], activeTabIndex: 0 }]),
+        { [canvas.path]: () => refusal("Not found", 404), "b.canvas.html": () => refusal("Not found", 404) },
+      );
+      await launch(tabs);
+      expect(group.tabs[0]).toEqual({ kind: "empty" });
+      expect(deps.notify).not.toHaveBeenCalled();
+      await tabs.switchTo(GROUP, 1);
+      expect(group.tabs[1]).toEqual({ kind: "empty" });
+      expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Not found");
+      expect(deps.showReadFailure).not.toHaveBeenCalled();
+    });
+
+    it("empties a tab whose file turns out to be of another kind", async () => {
+      const { tabs, deps, group } = await setupPanes(oneSide([{ kind: "table", path: "renamed.canvas.html" }]));
+      await launch(tabs);
+      expect(group.tabs).toEqual([{ kind: "empty" }]);
+      expect(deps.notify).not.toHaveBeenCalled();
+    });
+
+    it.each([0, 1])("keeps neither the other side nor the launch waiting, with side %i in front", async (focused) => {
+      const sides = [
+        { tabs: [table], activeTabIndex: 0 },
+        { tabs: [flow], activeTabIndex: 0 },
+      ];
+      for (const away of [table, flow]) {
+        const { tabs, deps, workspace, shown } = await setupPanes(persisted(sides, focused), {
+          [away.path]: unreachable,
+        });
+        await launch(tabs);
+        const [left, right] = workspace.groups();
+        const [out, up] = away === table ? [left, right] : [right, left];
+        expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(out, failure("shots"));
+        expect(shown).toEqual([`${up.tabs[0].kind} ${tabPath(up.tabs[0])} in ${up.id}`]);
+      }
+    });
+
+    it("tells a fault of the pane's own apart, which stops neither the other side nor the launch", async () => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {});
+      onTestFinished(() => report.mockRestore());
+      const fault = new TypeError("Cannot read properties of undefined");
+      const { tabs, deps, group, shown } = await setupPanes(
+        persisted([
+          { tabs: [table, pdf], activeTabIndex: 0 },
+          { tabs: [flow], activeTabIndex: 0 },
+        ]),
+        {},
+        async (tab) => {
+          if (tab.kind === "table") throw fault;
+        },
+      );
+      await launch(tabs);
+      expect(shown).toEqual(["flow shots.flow.html in group-2"]);
+      expect(report).toHaveBeenCalledExactlyOnceWith("Couldn't show a restored tab", fault);
+
+      await tabs.switchTo(GROUP, 1);
+      await expect(tabs.switchTo(GROUP, 0)).rejects.toBe(fault);
+      expect(group.tabs[0]).toEqual(table);
+      expect(deps.showReadFailure).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("waits for what the pane asks for beside its file, as a Class does its rows, as for the file", async () => {
+      let why: Error | undefined;
+      const { tabs, deps, group, failing, shown } = await setupPanes(oneSide([classTab]), {}, async () => {
+        if (why) throw why;
+      });
+      why = await refusal("Failed to read the Class's notes: 500", 500);
+      await launch(tabs);
+      expect(deps.showReadFailure).toHaveBeenLastCalledWith(
+        group,
+        failure("shots", "Failed to read the Class's notes: 500"),
+      );
+
+      // The server goes away once the file is read, then for the file too.
+      why = unreachable();
+      vi.mocked(deps.mount).mockImplementationOnce(async () => {
+        failing[classTab.path] = unreachable;
+        throw why;
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("shots"));
+
+      why = undefined;
+      delete failing[classTab.path];
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(shown).toEqual([`class ${classTab.path} in ${GROUP}`]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("leaves a tab shown again alone when its first read fails late", async () => {
+      let fail = () => {};
+      const { tabs, deps, failing, loadFile, shown } = await setupPanes(oneSide([pdf, table]), {
+        [table.path]: () => new Promise((resolve) => (fail = () => resolve(unreachable()))),
+      });
+      await launch(tabs);
+      const first = tabs.switchTo(GROUP, 1);
+      await vi.advanceTimersByTimeAsync(0);
+      await tabs.switchTo(GROUP, 0);
+      delete failing[table.path];
+      await tabs.switchTo(GROUP, 1);
+      expect(shown.at(-1)).toBe(`table ${table.path} in ${GROUP}`);
+      fail();
+      await first;
+      expect(loadFile).toHaveBeenCalledTimes(2);
+      expect(deps.showReadFailure).not.toHaveBeenCalled();
+      expect(deps.mount).toHaveBeenCalledTimes(4);
+    });
+
+    it("says why on the side it is moved to, and is tried for there", async () => {
+      const { tabs, deps, workspace, failing, shown } = await setupPanes(oneSide([pdf, table]), {
+        [table.path]: unreachable,
+      });
+      await launch(tabs);
+      await tabs.moveToOtherGroup(GROUP, 1);
+      const [left, right] = workspace.groups();
+      expect([left.tabs, right.tabs]).toEqual([[pdf], [table]]);
+      expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(right, failure("shots"));
+      delete failing[table.path];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(shown.at(-1)).toBe(`table ${table.path} in ${right.id}`);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("lets the tab in front of it move to the other side", async () => {
+      const { tabs, deps, workspace } = await setupPanes(oneSide([table, pdf], 1), { [table.path]: unreachable });
+      await launch(tabs);
+      await tabs.moveToOtherGroup(GROUP, 1);
+      const [left, right] = workspace.groups();
+      expect([left.tabs, right.tabs]).toEqual([[table], [pdf]]);
+      expect(deps.showReadFailure).toHaveBeenCalledExactlyOnceWith(left, failure("shots"));
+    });
+
+    it("is no open copy until it is read, and leaves a reload to its next try", async () => {
+      const { tabs, deps, failing, loadFile } = await setupPanes(oneSide([table]), { [table.path]: unreachable });
+      await launch(tabs);
+      expect(tabs.openCopies()).toEqual([]);
+      loadFile.mockClear();
+      vi.mocked(deps.mount).mockClear();
+      await tabs.reloadPath(table.path);
+      expect(loadFile).not.toHaveBeenCalled();
+      expect(deps.mount).not.toHaveBeenCalled();
+
+      delete failing[table.path];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(tabs.openCopies()).toEqual([table.path]);
+      await tabs.reloadPath(table.path);
+      expect(deps.mount).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves a Flow found waiting for review to its pane", async () => {
+      const { tabs, deps, group, failing, shown } = await setupPanes(oneSide([flow]), { [flow.path]: unreachable });
+      await launch(tabs);
+      failing[flow.path] = () => refusal("Review this file before opening it for execution", 409);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(deps.mount).toHaveBeenLastCalledWith(group, flow, undefined);
+      expect(shown).toEqual([`flow ${flow.path} in ${GROUP}`]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("is asked for by its new name once renamed, in one run of tries", async () => {
+      const { tabs, deps, group, loadFile } = await setupPanes(oneSide([table]), {
+        [table.path]: unreachable,
+        "scenes.table.html": unreachable,
+      });
+      await launch(tabs);
+      expect(tabs.repath(table.path, "scenes.table.html")).toBe(true);
+      await tabs.followMove("scenes.table.html");
+      expect(deps.showReadFailure).toHaveBeenLastCalledWith(group, failure("scenes"));
+      loadFile.mockClear();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadFile).toHaveBeenCalledExactlyOnceWith("scenes.table.html");
+      expect(vi.getTimerCount()).toBe(1);
+    });
   });
 });
 
@@ -1935,6 +2211,8 @@ function servedFile(path: string): FileResponse {
   if (path.endsWith(".table.html")) return { kind: "table", path, revision: "rev-1" } as unknown as FileResponse;
   if (path.endsWith(".flow.html")) return { kind: "flow", path, revision: "rev-1" } as unknown as FileResponse;
   if (path.endsWith(".applet.html")) return { kind: "applet", path, revision: "rev-1" } as unknown as FileResponse;
+  if (path.endsWith(".canvas.html")) return { kind: "canvas", path, revision: "rev-1" } as unknown as FileResponse;
+  if (path.endsWith(".class.html")) return { kind: "class", path, revision: "rev-1" } as unknown as FileResponse;
   return noteFile(path);
 }
 

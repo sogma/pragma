@@ -677,6 +677,13 @@ export function mountFileRoutes(
       if (bytes === undefined && c.req.query("kept") !== undefined) {
         return c.text("it isn't in the space, or it's waiting for your review", 404);
       }
+      // A library's folder is missing while its drive is unplugged. Nothing
+      // is known about the file then: a 404 empties the tab showing it, and
+      // the blank document a missing Table, Class, Applet or Flow reads as
+      // would pass for the file's own.
+      if (bytes === undefined && !contentFiles.exists(rootDir)) {
+        return c.text(`This ${inSpace ? "space" : "library"}'s folder can't be reached right now.`, 503);
+      }
       const revision = pending ?? revisionOf(bytes ?? "");
       const text = bytes?.toString("utf8") ?? "";
       // The text this window now holds, kept if something outside Pragma
@@ -808,11 +815,6 @@ export function mountFileRoutes(
         });
       }
 
-      // A library's folder is missing while its drive is unplugged. Nothing
-      // is known about the file then, and a 404 empties the tab showing it.
-      if (bytes === undefined && !contentFiles.exists(rootDir)) {
-        return c.text(`This ${inSpace ? "space" : "library"}'s folder can't be reached right now.`, 503);
-      }
       if (bytes === undefined) return c.text("Not found", 404);
 
       // Canvases: the text, which the editor reads and patches itself, its

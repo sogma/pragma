@@ -15,6 +15,8 @@ export interface RailApps {
   showCanvas(): void;
   /** A file of the space came, went or was saved. */
   noteSpaceChanged(): void;
+  /** The launch has shown its tabs. */
+  noteLaunched(): void;
 }
 
 export function registerRailApps(deps: {
@@ -52,6 +54,9 @@ export function registerRailApps(deps: {
     showCanvas: () => sidebar.activate(CANVAS_VIEW_ID, { keepHidden: true }),
     noteSpaceChanged() {
       for (const app of apps) app.noteSpaceChanged();
+    },
+    noteLaunched() {
+      for (const app of apps) app.noteLaunched();
     },
   };
 }

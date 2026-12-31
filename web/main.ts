@@ -768,6 +768,7 @@ async function main(): Promise<void> {
   sidebarViews.restore();
   await Promise.all([space.loadName(), space.refresh().catch(() => undefined), updates.load(APP_NAME)]);
   await tabs.showRestored();
+  railApps.noteLaunched();
   takeLinkRequests(window.pragmaElectron, { tabs, switchSpace, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();
   void import("./services/migrations.ts").then(({ tell }) => tell(settings.showConsole, modelConsole));
