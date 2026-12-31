@@ -6670,6 +6670,15 @@ export function createCanvasPane(
   // ---- The Controls tab ----
 
   const controlsPart = el("div", "canvas-controls scroll-end-fade");
+
+  // Fields drawn anew at every change, whose picker hands its focus to the one
+  // after it: left on the page, the keyboard's Undo wouldn't reach the canvas.
+  function redrawFields(box: HTMLElement, fields: readonly HTMLElement[]): void {
+    const focused = box.querySelector(".picker:focus");
+    box.replaceChildren(...fields);
+    if (focused) box.querySelector<HTMLElement>(".picker")?.focus({ preventScroll: true });
+  }
+
   // Settings with both a Blend and an Opacity open with this one line: a
   // layer's of any kind, and its blur's, named by `of`. The fields after it
   // are what each has besides.
@@ -6707,7 +6716,7 @@ export function createCanvasPane(
       element,
       show() {
         const mix = mixNow();
-        blendSlot.replaceChildren(blendPicker(mix, named("Blend mode")));
+        redrawFields(blendSlot, [blendPicker(mix, named("Blend mode"))]);
         opacity.setDisabled(!mix || !canEditLayer(mix.at));
         opacity.show(mix && Math.round(mix.opacity * 100));
       },
@@ -9281,7 +9290,7 @@ export function createCanvasPane(
         element,
         show() {
           const look = lookNow();
-          if (look?.filter === "lut") element.replaceChildren(...lutSettings(target(), look));
+          if (look?.filter === "lut") redrawFields(element, lutSettings(target(), look));
         },
       };
     }
@@ -10280,7 +10289,7 @@ export function createCanvasPane(
   function drawLook(at: LayerPath, look: AdjustmentLook): void {
     if (look.filter === "lut") {
       const layer = layerAtPath(layers, at);
-      settingsBody.replaceChildren(...(layer ? changedSource(at, layer) : []), ...lutSettings({ at }, look));
+      redrawFields(settingsBody, [...(layer ? changedSource(at, layer) : []), ...lutSettings({ at }, look)]);
       return;
     }
     if (settingsBody.firstChild !== adjustmentPanel?.element) {

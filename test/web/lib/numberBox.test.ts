@@ -356,6 +356,30 @@ describe("createNumberBox", () => {
     expect(chevron.disabled).toBe(true);
   });
 
+  it("moves the keys from the number to its track on a pick, before the pick is kept", () => {
+    const menus = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
+    const presets = { values: [12, 48], menus };
+    const track = (element: HTMLElement) => element.querySelector("input[type=range]");
+    const held: (Element | null)[] = [];
+    const change = () => void held.push(document.activeElement);
+    const { field, input } = box({ filled: true, presets, change });
+    // The menu hands the focus back to the box it opened from as it closes.
+    const closed = (element: HTMLElement) => {
+      element.querySelector<HTMLButtonElement>(".number-box-chevron")?.click();
+      element.focus();
+      return menus.open.mock.lastCall?.[0].items as { run(): void }[];
+    };
+    const [, last] = closed(field.element);
+    expect(document.activeElement).toBe(input);
+    last.run();
+    expect(held).toEqual([track(field.element)]);
+    expect(document.activeElement).toBe(track(field.element));
+
+    const plain = box({ presets });
+    closed(plain.field.element)[1].run();
+    expect([track(plain.field.element), document.activeElement]).toEqual([null, plain.input]);
+  });
+
   it("shows its unit after the number and in its presets, and reads a number typed with it or without", () => {
     const menus = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
     const { field, input, actions } = box({ unit: " px", presets: { values: [12, 48], menus } });

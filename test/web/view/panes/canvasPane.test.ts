@@ -2253,6 +2253,29 @@ describe("groups and blend modes", () => {
     expect(glyph()).toBe("");
   });
 
+  it.each(["Blend mode", "Blur blend mode"])(
+    "leaves the keys on %s as each change draws it again, for Undo and Redo to follow a pick",
+    async (role) => {
+      const top = { ...TOP, blur: { radius: 8, edges: "soft" as const } };
+      const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH), BOTH);
+      await open();
+      pressRow(pane, 0);
+      pressSetting(picker(pane, role));
+      picker(pane, role).focus();
+      row(menu(deps, picker(pane, role)), "Screen").run();
+      expect(picker(pane, role).getAttribute("aria-label")).toBe(`${role}: Screen`);
+      for (const [edit, name] of [
+        ["undo", "Normal"],
+        ["redo", "Screen"],
+        ["undo", "Normal"],
+      ] as const) {
+        pane.keyEdit(edit);
+        expect(picker(pane, role).getAttribute("aria-label")).toBe(`${role}: ${name}`);
+        expect(document.activeElement).toBe(picker(pane, role));
+      }
+    },
+  );
+
   it("selects a layer from its blend and opacity icon, flashing the strip that sets them", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
@@ -2597,11 +2620,6 @@ describe("scaling a layer", () => {
     };
     const pick = (label: string) => row(rows(), label).run();
     const checked = () => rows().flatMap((item) => (item.checked() ? [item.label] : []));
-    // The number keeps its own Undo, so the canvas is asked from the slider.
-    const undo = () => {
-      pane.controls?.querySelector<HTMLElement>(".canvas-rotation input[type=range]")?.focus();
-      pane.keyEdit("undo");
-    };
     const turns = [30, 45, 60, 90, 120, 150, 180];
     expect(rows().map(({ label, group }) => [label, group])).toEqual([
       ...turns.toReversed().map((turn) => [`-${turn}°`, "-1"]),
@@ -2616,7 +2634,7 @@ describe("scaling a layer", () => {
     pick("-90°");
     expect([numberField(pane, "Rotation")?.value, checked()]).toEqual(["-90°", ["-90°"]]);
     expect(saved()).toContain('data-rotation="270"');
-    undo();
+    pane.keyEdit("undo");
     expect(saved()).toContain('data-rotation="45"');
 
     // One angle in the file, so going from one to the other saves nothing.
@@ -2628,7 +2646,7 @@ describe("scaling a layer", () => {
       expect([numberField(pane, "Rotation")?.value, checked()]).toEqual([end, [end]]);
     }
     expect(deps.scheduleSave).not.toHaveBeenCalled();
-    undo();
+    pane.keyEdit("undo");
     expect(saved()).toContain('data-rotation="45"');
   });
 
@@ -3642,6 +3660,8 @@ describe("text layers", () => {
     expect(saved()).toContain('data-size="72"');
     expect([control(pane, "Size"), control(pane, "Show size presets")]).toEqual([size, chevron]);
     expect(size.value).toBe("72 px");
+    pane.keyEdit("undo");
+    expect([size.value, saved()?.includes('data-size="72"')]).toEqual(["40 px", false]);
   });
 
   it("lists common sizes and line heights under their chevrons, the shown one checked", async () => {
@@ -4427,6 +4447,30 @@ describe("LUT layers", () => {
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(picker(pane)?.textContent).toBe("Panchromatic");
     expect(linkedFiles(pane)).toEqual([]);
+  });
+
+  it.each<[string, CanvasLayer[]]>([
+    ["a layer", [FILM, TOP]],
+    ["a section", [{ ...TOP, adjustments: [{ filter: "lut", lut: "" }] }, UNDER]],
+  ])("leaves the keys on the LUT of %s as a file picked lands, for Undo and Redo to follow", async (_, layers) => {
+    const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH, undefined, {
+      luts: WARM_FILE,
+    });
+    await open();
+    pressRow(pane, 0);
+    pressSetting(picker(pane));
+    picker(pane)?.focus();
+    row(lutMenu(pane, deps), "warm").run?.();
+    await vi.waitFor(() => expect(saved()).toContain("looks/warm.cube"));
+    for (const [edit, name] of [
+      ["undo", "None"],
+      ["redo", "warm"],
+      ["undo", "None"],
+    ] as const) {
+      pane.keyEdit(edit);
+      expect(picker(pane)?.textContent).toBe(name);
+      expect(document.activeElement).toBe(picker(pane));
+    }
   });
 
   it("links a LUT file by its path from the canvas's folder", async () => {

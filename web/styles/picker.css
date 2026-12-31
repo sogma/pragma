@@ -77,10 +77,13 @@
 }
 
 /* The menu scrolls inside a capped height, so a list of dozens of models
-   or hundreds of fonts never runs it off the window. The search box stays
-   above the scroll. */
+   or hundreds of fonts never runs it off the window. A search box stays above
+   the scroll, and a slider under it.
+
+   The cap just clears a group's blend modes, at 524px, which would otherwise
+   scroll by a row in a window with room for them all. */
 .context-menu.picker-menu {
-  max-height: min(480px, 60vh, var(--picker-room, 100vh));
+  max-height: min(528px, 60vh, var(--picker-room, 100vh));
 }
 
 /* Under a menu's usual floor, a list of numbers would still be mostly empty. */
@@ -104,14 +107,14 @@
   max-width: min(360px, 100vw - 8px);
 }
 
-.context-menu.hugs-rows,
+.context-menu.scrolls,
 .picker-menu .context-menu-items,
 .picker-menu .context-menu-results {
   min-height: 0;
   overflow-y: auto;
 }
 
-.context-menu.hugs-rows > *,
+.context-menu.scrolls > *,
 .picker-menu .context-menu-items > *,
 .picker-menu .context-menu-results > * {
   flex: none;

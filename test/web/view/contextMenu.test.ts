@@ -1454,6 +1454,29 @@ describe("contextMenu", () => {
       expect(openPicker(["Light"], true).element.style.minWidth).toBe("");
     });
 
+    it("scrolls its rows, in a box of their own beside a search box or a slider", () => {
+      const { contextMenu, anchor, key } = openPicker();
+      const items = ["A", "B"].map((label) => ({ label, run() {} }));
+      const slider = { label: "Thicken", stops: [{ value: "0", label: "None" }], value: "0", change: () => {} };
+      const drawn = () => {
+        const boxed = menu()?.querySelectorAll(":scope > .context-menu-items > button").length;
+        return [menu()?.classList.contains("scrolls"), boxed];
+      };
+      expect(drawn()).toEqual([true, 0]);
+      contextMenu.open({ items, anchor, picker: true, search: { placeholder: "", filter: () => [] } });
+      expect(drawn()).toEqual([false, 2]);
+      contextMenu.open({ items, anchor });
+      expect(drawn()).toEqual([false, 0]);
+
+      contextMenu.open({ items, anchor, picker: true, slider });
+      expect(drawn()).toEqual([false, 2]);
+      expect(menu()?.lastElementChild?.className).toBe("context-menu-slider");
+      key("End");
+      expect(menu()?.querySelector(".highlighted")?.textContent).toBe("B");
+      key("ArrowDown");
+      expect(document.activeElement?.className).toBe("context-menu-slider-input");
+    });
+
     it("walks its rows with the arrow keys and picks with Enter or Space", () => {
       const { key, highlighted, picked, element, rows } = openPicker();
       key("ArrowDown");

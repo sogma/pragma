@@ -981,9 +981,12 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         after.length === 0
           ? lead
           : [...lead.filter((item) => !item.last), ...after, ...lead.filter((item) => item.last)];
-      // Rows sit directly in the menu; a searchable menu wraps them so the
-      // search box can swap the whole list for its results.
-      const body = options.search ? el("div", "context-menu-items") : element;
+      // Rows sit directly in the menu, and a picker's scroll it. Beside a
+      // search box or a slider, which stay put, they scroll in a box of their
+      // own, which a search also swaps for its results.
+      const body = options.search || options.slider ? el("div", "context-menu-items") : element;
+      if (body !== element) element.append(body);
+      else if (options.picker) element.classList.add("scrolls");
       if (flyoutItem) renderFlyout(flyoutItem, element, context, options.picker);
       else renderList(items, body, context, options.empty ?? "Nothing to do here", options.picker);
       const slider = options.slider ? renderSlider(options.slider) : undefined;
@@ -995,7 +998,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const list = !search && options.picker && !options.onHover ? element : undefined;
       if (list) {
         list.tabIndex = -1;
-        const rows = () => menuRows(list);
+        const rows = () => menuRows(body);
         const track = navigate(list, rows, () => options.highlightFirst ?? false, slider);
         track(previous ? rowItems.get(previous) : undefined);
       }

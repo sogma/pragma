@@ -181,6 +181,15 @@ test("turns the Format column on from ⋮ and writes a mark and a kind of line f
   await page.locator(".context-menu button", { hasText: "Heading 1" }).click();
   await expect(page.locator(".editor-title-input")).toBeFocused();
   expect(await content()).toContain("# Notes\n\n## One word **here**");
+
+  // Longer than a short window, the list scrolls to its last row.
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await column.locator('button[aria-label="Formatting"]').click();
+  await page.keyboard.press("End");
+  const list = await page.locator(".context-menu").boundingBox();
+  const last = await page.locator(".context-menu .highlighted").boundingBox();
+  if (!list || !last) throw new Error("the list isn't open");
+  expect(last.y + last.height).toBeLessThan(list.y + list.height);
 });
 
 // A drag on the column's foot, measured on the real layout: two tools' worth

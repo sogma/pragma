@@ -6515,8 +6515,11 @@ test("picks an angle from a list under Rotation's chevron, which scrolls where t
   await list.getByRole("menuitemradio", { name: "-90°", exact: true }).click();
   await expect(angle).toHaveValue("-90°");
   await expect.poll(text).toContain('data-rotation="270"');
-  // The pick builds an image's settings again. The number keeps the keys.
-  await expect(angle).toBeFocused();
+  // The pick builds an image's settings again, and their slider has the keys.
+  await expect(page.getByRole("slider", { name: "Rotation", exact: true })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(angle).toHaveValue("0°");
+  await expect.poll(text).not.toContain("data-rotation");
 
   await page.setViewportSize({ width: 1280, height: 480 });
   await chevron.click();
@@ -6525,6 +6528,70 @@ test("picks an angle from a list under Rotation's chevron, which scrolls where t
   await page.keyboard.press("Enter");
   await expect(angle).toHaveValue("180°");
   await expect.poll(text).toContain('data-rotation="180"');
+});
+
+test("undoes a pick from a setting's list with no press in between, and scrolls a list longer than its window", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/lists.canvas.html`;
+  const layers: CanvasLayer[] = [
+    { kind: "group", name: "Set", opacity: 1, isolation: "pass-through", layers: [] },
+    { ...TEXT_DEFAULTS, kind: "text", name: "Words", text: "Words", x: 10, y: 10, size: 40, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 200, height: 100, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await openCanvas(page, canvasPath);
+  const rows = await canvasPanels(page);
+  const text = fileText(root, canvasPath);
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  const blend = controls.getByRole("button", { name: /^Blend mode:/ });
+  const sizes = controls.getByRole("button", { name: "Show size presets" });
+  const list = page.locator(".context-menu.picker-menu");
+  const choice = (name: string) => list.getByRole("menuitemradio", { name, exact: true });
+
+  // Blend is a new button after each of these.
+  await rows.nth(1).click();
+  await blend.click();
+  await choice("Multiply").click();
+  await expect(blend).toHaveAccessibleName("Blend mode: Multiply");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(blend).toHaveAccessibleName("Blend mode: Normal");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(blend).toHaveAccessibleName("Blend mode: Multiply");
+  await page.keyboard.press("ControlOrMeta+z");
+  const size = controls.getByRole("textbox", { name: "Size", exact: true });
+  await sizes.click();
+  await choice("72 px").click();
+  await expect(size).toHaveValue("72 px");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(size).toHaveValue("40 px");
+  await expect.poll(text).toMatch(/data-size="40"(?![^>]*data-blend)/);
+
+  // How far the last row ends under the list's own edge.
+  const spill = async () => {
+    const [menu, last] = [await list.boundingBox(), await list.getByRole("menuitemradio").last().boundingBox()];
+    if (!menu || !last) throw new Error("no list");
+    return last.y + last.height - menu.y - menu.height;
+  };
+  const scrolls = () => list.evaluate((menu) => menu.scrollHeight > menu.clientHeight);
+  await page.setViewportSize({ width: 1280, height: 480 });
+  for (const button of [sizes, blend]) {
+    await button.click();
+    await page.keyboard.press("End");
+    expect([await scrolls(), (await spill()) < 0]).toEqual([true, true]);
+    await page.keyboard.press("Escape");
+  }
+  // A group has one mode more than a layer.
+  await rows.first().click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await blend.click();
+  await expect(choice("Pass through")).toBeVisible();
+  expect([await scrolls(), (await spill()) < 0]).toEqual([false, true]);
 });
 
 test("adds an SVG from Add layer at its own size, and the editor, the file from disk and the PNG agree", async ({

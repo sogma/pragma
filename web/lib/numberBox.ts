@@ -241,6 +241,10 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
 
   // The list hangs from the whole box, as a select's does, so the box takes
   // the focus the menu hands back as it closes and gives it to the number.
+  //
+  // A pick moves it on to the track, since the number keeps Undo for what is
+  // typed in it. It moves before the pick is kept: a panel that builds its
+  // fields again then gives the focus back to the same part of the new one.
   function presetChevron({ values, menus, group, ...list }: NumberPresets): HTMLButtonElement {
     const button = el("button", "number-box-chevron");
     button.type = "button";
@@ -255,7 +259,10 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
           label: text(n),
           group: group?.(n),
           checked: () => n === value,
-          run: () => pick(n),
+          run() {
+            range?.focus({ preventScroll: true });
+            pick(n);
+          },
         }),
       );
     button.addEventListener("click", () => togglePickerMenu(menus, element, { items, ariaLabel: label, ...list }));
