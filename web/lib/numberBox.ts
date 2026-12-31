@@ -15,8 +15,6 @@ export interface NumberBoxOptions {
   filled?: boolean;
   /** A shorter scale for a size, or a turn whose value wraps past either end. */
   range?: { min: number; max: number; normalize?(value: number): number };
-  /** Give small values more room on the track. Halfway reaches a quarter of the span. */
-  quadratic?: boolean;
   /** Distinguishes the track from another slider for the same number. */
   rangeLabel?: string;
   /** The label at the box's end, after the number. */
@@ -108,24 +106,17 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const range = options.filled ? el("input", "number-box-range") : undefined;
   const bounds = options.range ?? options;
 
-  function display(n: number | undefined, fromTrack = false): void {
+  function display(n: number | undefined): void {
     input.value = shown(n);
-    displayRange(n, fromTrack);
+    displayRange(n);
   }
 
-  function displayRange(n: number | undefined, fromTrack = false): void {
+  function displayRange(n: number | undefined): void {
     if (!range) return;
     const { min, max } = bounds;
-    const { quadratic } = options;
     if (range.min !== String(min)) range.min = String(min);
     if (range.max !== String(max)) range.max = String(max);
-    const increment = quadratic ? "any" : String(step);
-    if (range.step !== increment) range.step = increment;
-    // Keep the marker under the pointer while several positions round to the same value.
-    if (!fromTrack) {
-      const at = n ?? min;
-      range.value = String(quadratic ? min + Math.sqrt(Math.max(0, at - min) * (max - min)) : at);
-    }
+    range.value = String(n ?? min);
     range.setAttribute("aria-valuetext", text(n));
     showFieldFill(element, range);
   }
@@ -158,10 +149,10 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     return typeof shown === "number" ? shown : (value ?? options.emptyStart?.());
   }
 
-  function preview(n: number, fromTrack = false): void {
+  function preview(n: number): void {
     pending = true;
     drawn = n;
-    display(n, fromTrack);
+    display(n);
     options.preview(n);
   }
 
@@ -227,26 +218,9 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   if (range) {
     element.classList.add("filled");
     range.type = "range";
+    range.step = String(step);
     range.setAttribute("aria-label", options.rangeLabel ?? label);
-    range.addEventListener("input", () => {
-      const { min, max } = bounds;
-      const at = range.valueAsNumber;
-      if (!options.quadratic || max === min) return preview(at, true);
-      const offset = (at - min) ** 2 / (max - min);
-      preview(round(min + Math.round(offset / step) * step), true);
-    });
-    range.addEventListener("keydown", (event) => {
-      if (!options.quadratic || event.ctrlKey || event.metaKey || event.altKey) return;
-      const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
-      if (by === undefined) return;
-      event.preventDefault();
-      const { min, max } = bounds;
-      const from = Math.max(min, Math.min(max, startValue() ?? min));
-      const next = Math.max(min, Math.min(max, from + by * step));
-      if (next === from) return;
-      preview(round(next));
-      apply();
-    });
+    range.addEventListener("input", () => preview(range.valueAsNumber));
     range.addEventListener("change", apply);
     range.addEventListener("pointercancel", drop);
     range.addEventListener("dblclick", reset);

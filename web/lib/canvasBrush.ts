@@ -56,10 +56,7 @@ interface BrushLook extends Pick<BrushSettings, BrushField>, Partial<Pick<BrushS
   /** The stroke clears a filled box instead of painting an empty one. */
   cuts?: boolean;
 }
-type BrushActions = Pick<NumberBoxOptions, "preview" | "change" | "cancel" | "reset"> & {
-  label?: string;
-  fineSize?(): boolean;
-};
+type BrushActions = Pick<NumberBoxOptions, "preview" | "change" | "cancel" | "reset"> & { label?: string };
 
 function createBrushBox(name: BrushField, actions: BrushActions) {
   const { label, glyph, unit } = fields[name];
@@ -70,19 +67,8 @@ function createBrushBox(name: BrushField, actions: BrushActions) {
     ...BRUSH_LIMITS[name],
     step: 1,
     unit,
-    get quadratic() {
-      return actions.fineSize?.();
-    },
     // Doubling a large brush should take the same drag as doubling a small one.
-    ...(name === "size" && {
-      range: {
-        min: BRUSH_LIMITS.size.min,
-        get max() {
-          return actions.fineSize?.() ? 500 : BRUSH_LIMITS.size.max;
-        },
-      },
-      drag: (from: number, steps: number) => from * (actions.fineSize?.() ? 1.015 : 1.02) ** steps,
-    }),
+    ...(name === "size" && { drag: (from: number, steps: number) => from * 1.02 ** steps }),
     ...actions,
   });
 }
@@ -211,7 +197,6 @@ export function createBrushPanel({ brush, penPressure, ...colorless }: BrushPane
       };
     },
     (name) => ({
-      fineSize: () => name === "size" && tool === "brush",
       preview: (value) => attempt({ [name]: value }),
       change: (value) => (value === undefined ? attempt({}) : keep({ [name]: value })),
       cancel: () => attempt({}),
