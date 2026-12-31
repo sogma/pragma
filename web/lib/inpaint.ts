@@ -1,5 +1,10 @@
+import { continueLines } from "./inpaintLines.ts";
+import { HOLE, type InpaintLevel, KNOWN, level, pyramid, TEXTURE_RADIUS } from "./inpaintPyramid.ts";
+
 // A patch can vote for every selected pixel it covers. Matching from the
 // coarsest picture up gives the middle of a large gap some context too.
+
+export type InpaintMethod = "full" | "texture" | "classic";
 
 export interface InpaintInput {
   width: number;
@@ -7,70 +12,16 @@ export interface InpaintInput {
   rgba: Uint8ClampedArray;
   /** Any coverage excludes a pixel from the source, even along a soft edge. */
   mask: Uint8Array;
+  method?: InpaintMethod;
   seed?: number;
 }
 
-const HOLE = 1;
-const KNOWN = 4;
 const RADIUS = 3;
 const NEED_SOURCE = "Leave more unselected, opaque pixels around the area to fill.";
 
-interface Level {
-  width: number;
-  height: number;
-  rgba: Uint8ClampedArray;
-  // Matching gives an estimate one vote, a known color four, transparency none.
-  weight: Uint8Array;
-  holes: Int32Array;
-}
-
-function level(width: number, height: number, rgba: Uint8ClampedArray, weight: Uint8Array): Level {
-  let count = 0;
-  for (let i = 0; i < weight.length; i++) if (weight[i] === HOLE) count++;
-  const holes = new Int32Array(count);
-  for (let i = 0, k = 0; i < weight.length; i++) if (weight[i] === HOLE) holes[k++] = i;
-  return { width, height, rgba, weight, holes };
-}
-
-// A single selected or transparent pixel disqualifies its whole block as a
-// source, even if its color would barely change the average.
-function halve(from: Level): Level {
-  const width = Math.ceil(from.width / 2);
-  const height = Math.ceil(from.height / 2);
-  const rgba = new Uint8ClampedArray(width * height * 4);
-  const weight = new Uint8Array(width * height);
-  for (let y = 0, i = 0; y < height; y++) {
-    for (let x = 0; x < width; x++, i++) {
-      let red = 0,
-        green = 0,
-        blue = 0,
-        count = 0;
-      for (let yy = y * 2; yy < Math.min(from.height, 2 * y + 2); yy++) {
-        for (let xx = x * 2; xx < Math.min(from.width, 2 * x + 2); xx++) {
-          const p = yy * from.width + xx;
-          if (from.weight[p] === HOLE) weight[i] = HOLE;
-          if (from.weight[p] !== KNOWN) continue;
-          red += from.rgba[4 * p];
-          green += from.rgba[4 * p + 1];
-          blue += from.rgba[4 * p + 2];
-          count++;
-        }
-      }
-      const size = Math.min(2, from.width - 2 * x) * Math.min(2, from.height - 2 * y);
-      if (count === size) {
-        weight[i] = KNOWN;
-        rgba[4 * i] = red / count;
-        rgba[4 * i + 1] = green / count;
-        rgba[4 * i + 2] = blue / count;
-      }
-    }
-  }
-  return level(width, height, rgba, weight);
-}
-
 // A smooth ramp can be missing every sample of an intermediate color. Fit
 // a plane per channel to the rim, rejecting texture and extrapolation.
-function ramp({ width, height, weight, rgba, holes }: Level): boolean {
+function ramp({ width, height, weight, rgba, holes }: InpaintLevel): boolean {
   const channels = Array.from({ length: 3 }, () => ({ v: 0, vx: 0, vy: 0, vv: 0, dx: 0, dy: 0, origin: 0 }));
   let n = 0,
     sx = 0,
@@ -130,11 +81,13 @@ function ramp({ width, height, weight, rgba, holes }: Level): boolean {
 }
 
 // Runs of tall enough columns identify every wholly known square in one sweep.
-function sources({ width, height, weight }: Level, smallest: number) {
+function sources({ width, height, weight, texture }: InpaintLevel, finest: boolean) {
+  const smallest = finest ? 1 : RADIUS;
+  const largest = finest && texture ? TEXTURE_RADIUS : RADIUS;
   const columns = new Int32Array(width);
   const valid = new Uint8Array(weight.length);
   const donors = new Int32Array(weight.length);
-  for (let radius = RADIUS; radius >= smallest; radius--) {
+  for (let radius = largest; radius >= smallest; radius--) {
     const side = 2 * radius + 1;
     let count = 0;
     columns.fill(0);
@@ -155,7 +108,7 @@ function sources({ width, height, weight }: Level, smallest: number) {
 
 // Seed from the closest known colors. Only holes enter the queue, so a
 // transparent gap cannot carry arbitrary RGB into the repair.
-function seedFromRim({ width, rgba, weight, holes }: Level) {
+function seedFromRim({ width, rgba, weight, holes, texture }: InpaintLevel) {
   const queue = new Int32Array(holes.length);
   const filled = new Uint8Array(weight.length);
   for (let i = 0; i < weight.length; i++) if (weight[i] === KNOWN) filled[i] = 1;
@@ -164,6 +117,10 @@ function seedFromRim({ width, rgba, weight, holes }: Level) {
   function copy(i: number, from: number) {
     filled[i] = 1;
     queue[tail++] = i;
+    if (texture) {
+      texture[2 * i] = texture[2 * from];
+      texture[2 * i + 1] = texture[2 * from + 1];
+    }
     for (let c = 0; c < 3; c++) rgba[4 * i + c] = rgba[4 * from + c];
   }
   for (const i of holes) {
@@ -199,7 +156,7 @@ function seedFromRim({ width, rgba, weight, holes }: Level) {
 }
 
 interface Field {
-  level: Level;
+  level: InpaintLevel;
   step: number;
   radius: number;
   cols: number;
@@ -224,14 +181,15 @@ function lifted(from: Field, x: number, y: number, width: number, height: number
 }
 
 function refine(
-  level: Level,
+  level: InpaintLevel,
   previous: Field | undefined,
-  full: boolean,
+  finest: boolean,
   random: () => number,
   progress: (fraction: number) => void,
+  shifts?: Int32Array,
 ): Field | undefined {
-  const { width, height, holes, weight, rgba } = level;
-  const source = sources(level, full ? 1 : RADIUS);
+  const { width, height, holes, weight, rgba, texture } = level;
+  const source = sources(level, finest);
   if (!source) return undefined;
   const { radius, valid, donors } = source;
   const anyDonor = () => donors[Math.floor(random() * donors.length)];
@@ -239,12 +197,24 @@ function refine(
     const coarse = previous.level;
     for (const i of holes) {
       const p = ((i % width) >> 1) + (Math.floor(i / width) >> 1) * coarse.width;
+      if (texture && coarse.texture) {
+        texture[2 * i] = coarse.texture[2 * p];
+        texture[2 * i + 1] = coarse.texture[2 * p + 1];
+        // Enlarged coarse colors favor smooth patches even where the donor
+        // had fine grain. Recover its actual pixels when the offset is valid.
+        const donor = lifted(previous, i % width, Math.floor(i / width), width, height);
+        if (donor && weight[donor] === KNOWN) {
+          for (let c = 0; c < 3; c++) rgba[4 * i + c] = rgba[4 * donor + c];
+          continue;
+        }
+      }
       for (let c = 0; c < 3; c++) rgba[4 * i + c] = coarse.rgba[4 * p + c];
     }
   } else seedFromRim(level);
 
   const side = 2 * radius + 1;
-  const step = holes.length > 150000 ? 3 : holes.length > 8000 ? 2 : 1;
+  const stride = holes.length > 150000 ? 3 : holes.length > 8000 ? 2 : 1;
+  const step = texture ? Math.min(radius, radius === TEXTURE_RADIUS ? stride + 1 : stride) : stride;
   const cols = Math.ceil((width - side) / step) + 1,
     rows = Math.ceil((height - side) / step) + 1;
   const picks = new Int32Array(cols * rows);
@@ -284,17 +254,25 @@ function refine(
       const r = rgba[p] - rgba[q],
         g = rgba[p + 1] - rgba[q + 1],
         b = rgba[p + 2] - rgba[q + 2];
-      error += (r * r + g * g + b * b) * weight[i];
+      let cost = r * r + g * g + b * b;
+      if (texture) {
+        const j = candidate + offsets[k];
+        const dx = texture[2 * i] - texture[2 * j];
+        const dy = texture[2 * i + 1] - texture[2 * j + 1];
+        cost += 24 * (dx * dx + dy * dy);
+      }
+      error += cost * weight[i];
       if (error >= cutoff) break;
     }
     return error;
   }
 
   const votes = new Float32Array(rgba.length);
-  const passes = !previous ? 10 : !full ? 5 : holes.length > 150000 ? 3 : 4;
+  const strengths = texture && new Float32Array(texture.length);
+  const passes = !previous ? 10 : !finest ? 5 : holes.length > 150000 ? 3 : 4;
   for (let pass = 0; pass < passes; pass++) {
     const dir = pass % 2 ? -1 : 1;
-    const final = full && pass === passes - 1;
+    const final = finest && pass === passes - 1;
     for (let z = 0; z < count; z++) {
       const id = list[dir === 1 ? z : count - z - 1];
       const i = centers[id];
@@ -345,6 +323,7 @@ function refine(
           vote = value * taps[k];
         if (final) {
           if (vote <= votes[p + 3]) continue;
+          if (shifts) shifts[t] = pick - i;
           votes[p] = rgba[s];
           votes[p + 1] = rgba[s + 1];
           votes[p + 2] = rgba[s + 2];
@@ -353,6 +332,11 @@ function refine(
           votes[p] += vote * rgba[s];
           votes[p + 1] += vote * rgba[s + 1];
           votes[p + 2] += vote * rgba[s + 2];
+          if (texture && strengths) {
+            const donor = pick + offsets[k];
+            strengths[2 * t] += vote * texture[2 * donor];
+            strengths[2 * t + 1] += vote * texture[2 * donor + 1];
+          }
           votes[p + 3] += vote;
         }
       }
@@ -361,6 +345,12 @@ function refine(
       const p = i * 4;
       const scale = final ? 1 : votes[p + 3];
       for (let c = 0; c < 3; c++) rgba[p + c] = votes[p + c] / scale;
+      if (texture && strengths && !final) {
+        for (let j = 2 * i; j <= 2 * i + 1; j++) {
+          texture[j] = 0.75 * texture[j] + (0.25 * strengths[j]) / scale;
+          strengths[j] = 0;
+        }
+      }
       votes[p] = votes[p + 1] = votes[p + 2] = votes[p + 3] = 0;
     }
     progress((pass + 1) / passes);
@@ -370,7 +360,7 @@ function refine(
 
 // Diffuse only the low-frequency seam across the repair. A large mismatch
 // is likely a real edge, which would leave a streak if carried inward.
-function blend({ width, rgba, weight, holes }: Level) {
+function blend({ width, rgba, weight, holes }: InpaintLevel) {
   const delta = new Float32Array(weight.length * 3);
   const interior = new Int32Array(holes.length);
   const offsets = [1, -1, width, -width];
@@ -412,8 +402,61 @@ function blend({ width, rgba, weight, holes }: Level) {
   for (const i of holes) for (let c = 0; c < 3; c++) rgba[4 * i + c] += 0.7 * delta[3 * i + c];
 }
 
+// Fit the gradients on both sides of a patch seam. The screened Poisson
+// solve works on corrections so equal offsets need no forcing term and
+// unselected pixels stay fixed even at a transparent edge.
+function blendGradients({ width, weight, holes, rgba }: InpaintLevel, shifts: Int32Array) {
+  const residual = new Float32Array(3 * holes.length);
+  const neighbors = new Uint8Array(holes.length);
+  const delta = new Float32Array(3 * weight.length);
+  const steps = [1, -1, width, -width];
+  const known = (i: number, j: number) => weight[j] === KNOWN && Math.abs((i % width) - (j % width)) <= 1;
+  for (let k = 0; k < holes.length; k++) {
+    const i = holes[k];
+    const a = i + shifts[i];
+    for (const step of steps) {
+      const j = i + step;
+      if (!weight[j] || Math.abs((j % width) - (i % width)) > 1) continue;
+      neighbors[k]++;
+      if (weight[j] === HOLE && shifts[i] === shifts[j]) continue;
+      const b = j + shifts[j];
+      const fromA = known(a, a + step);
+      const fromB = weight[j] === HOLE && known(b, b - step);
+      if (!fromA && !fromB) continue;
+      for (let c = 0; c < 3; c++) {
+        let error = 0;
+        if (fromA) error += rgba[4 * j + c] - rgba[4 * (a + step) + c];
+        if (fromB) error += rgba[4 * (b - step) + c] - rgba[4 * i + c];
+        residual[3 * k + c] += fromA && fromB ? error / 2 : error;
+      }
+    }
+  }
+  for (let pass = 0; pass < 20; pass++) {
+    for (let v = 0; v < holes.length; v++) {
+      const k = pass % 2 ? holes.length - 1 - v : v;
+      const i = holes[k];
+      const interior = i >= width && i < weight.length - width && i % width !== 0 && i % width !== width - 1;
+      for (let c = 0; c < 3; c++) {
+        const j = 3 * i + c;
+        let sum = residual[3 * k + c];
+        if (interior) {
+          sum += delta[j - 3] + delta[j + 3] + delta[j + 3 * width] + delta[j - 3 * width];
+        } else {
+          for (const step of steps) {
+            if (weight[i + step] === HOLE && Math.abs(((i + step) % width) - (i % width)) <= 1) {
+              sum += delta[j + 3 * step];
+            }
+          }
+        }
+        delta[j] += 1.48 * (sum / (neighbors[k] + 0.08) - delta[j]);
+      }
+    }
+  }
+  for (const i of holes) for (let c = 0; c < 3; c++) rgba[4 * i + c] += delta[3 * i + c];
+}
+
 export function inpaint(
-  { width, height, rgba, mask, seed = 123 }: InpaintInput,
+  { width, height, rgba, mask, seed = 123, method = "full" }: InpaintInput,
   progress: (fraction: number) => void = () => {},
 ): Uint8ClampedArray<ArrayBuffer> {
   let state = seed | 0 || 713;
@@ -437,25 +480,29 @@ export function inpaint(
     progress(1);
     return output;
   }
-  const levels = [base];
-  let last = base;
-  while (levels.length < 7 && last.holes.length > 256 && Math.min(last.width, last.height) > 24) {
-    last = halve(last);
-    levels.push(last);
-  }
+  const levels = pyramid(base, method !== "classic");
   progress(0.035);
   const total = levels.reduce((sum, _, k) => sum + 0.58 ** k, 0);
   let previous: Field | undefined;
+  const shifts = method === "full" ? new Int32Array(weight.length) : undefined;
   let done = 0;
   for (let k = levels.length - 1; k >= 0; k--) {
     const share = 0.58 ** k / total;
-    previous = refine(levels[k], previous, k === 0, random, (fraction) =>
-      progress(0.035 + 0.91 * (done + share * fraction)),
+    previous = refine(
+      levels[k],
+      previous,
+      k === 0,
+      random,
+      (fraction) => progress(0.035 + 0.91 * (done + share * fraction)),
+      k === 0 ? shifts : undefined,
     );
     done += share;
   }
   if (!previous) throw new Error(NEED_SOURCE);
-  blend(base);
+  if (shifts) {
+    blendGradients(base, shifts);
+    continueLines(base);
+  } else blend(base);
   progress(1);
   return output;
 }

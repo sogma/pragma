@@ -1,4 +1,5 @@
 import type { AreaShape } from "../../src/protocol/canvasArea.ts";
+import type { InpaintMethod } from "./inpaint.ts";
 import type { PaintedImage } from "./paint.ts";
 
 export interface ContentFillInput {
@@ -7,6 +8,7 @@ export interface ContentFillInput {
   height: number;
   area: AreaShape;
   seed: number;
+  method: InpaintMethod;
 }
 
 export type ContentFillUpdate = { progress: number } | { image: PaintedImage } | { error: string };

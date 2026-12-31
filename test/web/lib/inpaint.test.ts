@@ -33,7 +33,55 @@ describe("Content-Aware Fill", () => {
       (x, y) => (x - 32) ** 2 + (y - 26) ** 2 < 14 ** 2 || (x - 60) ** 2 + (y - 42) ** 2 < 8 ** 2,
       (x, y) => [x + y, 220 - 2 * x, 40 + 3 * y, 255],
     );
-    expect(inpaint(input)).toEqual(input.expected);
+    for (const method of ["full", "texture", "classic"] as const) {
+      expect(inpaint({ ...input, method })).toEqual(input.expected);
+    }
+  });
+
+  it("continues a narrow diagonal across a gap in the full repair", () => {
+    const input = picture(
+      145,
+      119,
+      (x, y) => Math.hypot(x - 72, y - 59) < 27,
+      (x, y) => (Math.abs(y - 59 + (x - 72) * 0.56) <= 4 ? [240, 176, 40, 255] : [55 + x, 65 + y, 120, 255]),
+    );
+    const repaired = inpaint({ ...input, method: "full" });
+    for (let x = 52; x <= 92; x++) {
+      const y = Math.round(59 - (x - 72) * 0.56);
+      const center = (y * input.width + x) * 4;
+      expect(repaired[center]).toBeGreaterThan(220);
+      expect(repaired[center - 9 * input.width * 4]).toBeLessThan(190);
+      expect(repaired[center + 9 * input.width * 4]).toBeLessThan(190);
+    }
+  });
+
+  it("retains local grain when flat donors have the same average color", () => {
+    let state = 1;
+    const input = picture(
+      145,
+      119,
+      (x, y) => Math.hypot(x - 72, y - 59) < 27,
+      (x, y) => {
+        if (Math.hypot(x - 72, y - 59) >= 52) return [128, 128, 128, 255];
+        state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+        const gray = state >>> 24;
+        return [gray, gray, gray, 255];
+      },
+    );
+    function contrast(pixels: Uint8ClampedArray) {
+      let total = 0;
+      for (let i = 1; i < input.mask.length; i++) {
+        if (input.mask[i] && input.mask[i - 1]) total += Math.abs(pixels[i * 4] - pixels[i * 4 - 4]);
+      }
+      return total;
+    }
+    const original = contrast(input.expected);
+    const texture = inpaint({ ...input, method: "texture" });
+    const full = inpaint({ ...input, method: "full" });
+    expect(contrast(texture)).toBeGreaterThan(original * 0.7);
+    expect(contrast(full)).toBeGreaterThan(original * 0.7);
+    expect(contrast(texture)).toBeGreaterThan(contrast(inpaint({ ...input, method: "classic" })));
+    expect(full).not.toEqual(texture);
   });
 
   it("continues a repeated texture through a large gap at multiple resolutions", () => {

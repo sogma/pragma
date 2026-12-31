@@ -2635,7 +2635,15 @@ test("previews a Content-Aware Fill and saves only the brushed patch above the l
   left = { folder };
   const canvasPath = `${folder}/poster.canvas.html`;
   const size = { width: 128, height: 96 };
-  const photo = await sharp(await solid("#0000ff", size.width, size.height))
+  // The red spot interrupts a thin blue stripe. Only the original photo
+  // should supply the stripe, even after a retry and a preview toggle.
+  const pixels = Buffer.alloc(size.width * size.height * 3);
+  for (let i = 0; i < size.width * size.height; i++) {
+    const x = (i % size.width) - 64;
+    const y = Math.floor(i / size.width) - 48;
+    pixels.set(Math.abs(y + 0.56 * x) <= 3 ? BLUE : [127 + x, 127 + y, 127], i * 3);
+  }
+  const photo = await sharp(pixels, { raw: { ...size, channels: 3 } })
     .composite([{ input: await solid("#ff0000", 12, 12), left: 58, top: 42 }])
     .png()
     .toBuffer();
@@ -2670,6 +2678,12 @@ test("previews a Content-Aware Fill and saves only the brushed patch above the l
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
   await expect(stage.locator(".canvas-brush-ring")).toBeHidden();
   expectNear(await sample(await box.screenshot(), center), repaired, "the preview");
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await retry.click();
+    await expect(apply).toBeEnabled();
+  }
+  expectNear(await sample(await box.screenshot(), center), repaired, "the stripe after a full cycle");
   await page.getByRole("button", { name: "Preview fill" }).click();
   expectNear(
     await sample(await box.screenshot(), center),

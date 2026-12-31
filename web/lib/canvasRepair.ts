@@ -2,6 +2,7 @@ import type { AreaShape } from "../../src/protocol/canvasArea.ts";
 import { contentFill } from "./contentFill.ts";
 import { el, iconButton } from "./dom.ts";
 import { createInlineError } from "./inlineError.ts";
+import type { InpaintMethod } from "./inpaint.ts";
 import type { PaintedImage } from "./paint.ts";
 
 export interface RepairTarget {
@@ -17,9 +18,12 @@ export interface RepairTarget {
 
 interface Attempt {
   target: RepairTarget;
+  method: InpaintMethod;
   controller: AbortController;
   image?: PaintedImage;
 }
+
+const NEXT_METHOD: Record<InpaintMethod, InpaintMethod> = { full: "texture", texture: "classic", classic: "full" };
 
 export function createCanvasRepair(changed: () => void, close: () => void, compute = contentFill) {
   const element = el("div", "canvas-repair");
@@ -57,9 +61,9 @@ export function createCanvasRepair(changed: () => void, close: () => void, compu
     return false;
   }
 
-  async function start(target: RepairTarget) {
+  async function start(target: RepairTarget, method: InpaintMethod = "full") {
     clear();
-    const run: Attempt = { target, controller: new AbortController() };
+    const run: Attempt = { target, method, controller: new AbortController() };
     active = run;
     preview.hidden = retry.hidden = true;
     apply.disabled = true;
@@ -71,7 +75,8 @@ export function createCanvasRepair(changed: () => void, close: () => void, compu
       if (!current(run)) return;
       const { area, width, height } = target;
       status.textContent = "Filling…";
-      const image = await compute({ picture, area, width, height, seed: ++seed }, run.controller.signal, (fraction) => {
+      const input = { picture, area, width, height, seed: ++seed, method };
+      const image = await compute(input, run.controller.signal, (fraction) => {
         if (active === run) status.textContent = `Filling… ${Math.round(fraction * 100)}%`;
       });
       if (!current(run)) return;
@@ -100,7 +105,7 @@ export function createCanvasRepair(changed: () => void, close: () => void, compu
     status.textContent = show ? "New layer" : "Original";
   });
   retry.addEventListener("click", () => {
-    if (current(active)) void start(active.target);
+    if (current(active)) void start(active.target, NEXT_METHOD[active.method]);
   });
   cancel.addEventListener("click", close);
   apply.addEventListener("click", () => {

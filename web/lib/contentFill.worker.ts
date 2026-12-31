@@ -2,7 +2,7 @@ import type { ContentFillInput, ContentFillUpdate } from "./contentFill.ts";
 import { contentSample, filledImage } from "./contentFillPixels.ts";
 import { inpaint } from "./inpaint.ts";
 
-async function repair({ area, picture, width, height, seed }: ContentFillInput) {
+async function repair({ area, picture, width, height, seed, method }: ContentFillInput) {
   const sample = contentSample(area, width, height);
   const { x, y, width: across, height: down, mask } = sample;
   const context = new OffscreenCanvas(across, down).getContext("2d", { willReadFrequently: true });
@@ -14,7 +14,7 @@ async function repair({ area, picture, width, height, seed }: ContentFillInput) 
     bitmap.close();
   }
   const rgba = context.getImageData(0, 0, across, down).data;
-  const pixels = inpaint({ width: across, height: down, rgba, mask, seed }, (progress) => post({ progress }));
+  const pixels = inpaint({ width: across, height: down, rgba, mask, seed, method }, (progress) => post({ progress }));
   return filledImage(sample, pixels);
 }
 

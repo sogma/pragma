@@ -69,7 +69,14 @@ describe("Content-Aware Fill pixels", () => {
 describe("a Content-Aware Fill worker", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const input: ContentFillInput = { area: rectangle(1, 2, 3, 4), width: 32, height: 32, picture: new Blob(), seed: 7 };
+  const input: ContentFillInput = {
+    area: rectangle(1, 2, 3, 4),
+    width: 32,
+    height: 32,
+    picture: new Blob(),
+    seed: 7,
+    method: "texture",
+  };
   function start() {
     const abort = new AbortController();
     const progress = vi.fn();

@@ -226,7 +226,7 @@ afterEach(() => vi.useRealTimers());
 describe("Content-Aware Fill", () => {
   const patch = () => paintedImage(new Uint32Array(12).fill(0xffffffff), 4, 3);
 
-  it("previews on the selected image, compares, retries and saves just the accepted patch", async () => {
+  it("cycles fill methods on the same selection and saves just the accepted patch", async () => {
     const contexts = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     onTestFinished(() => contexts.mockRestore());
     const { select, marquee, find, stage, pane, repair, wand, deps, layers, request } = await setup();
@@ -239,10 +239,12 @@ describe("Content-Aware Fill", () => {
     button(".canvas-area-repair").click();
     await vi.waitFor(() => expect(apply.disabled).toBe(false));
     expect(wand.layers).toEqual([[PATH, "r1", [1]]]);
-    expect(repair.mock.calls[0][0]).toMatchObject({
+    const [first] = repair.mock.calls[0];
+    expect(first).toMatchObject({
       area: { kind: "rectangle", x: 0, y: 0, width: 4, height: 3 },
       width: 400,
       height: 300,
+      method: "full",
     });
     const shown = () => [...stage.querySelectorAll<HTMLElement>(".canvas-box > li")].map((each) => each.dataset.name);
     expect(shown()).toEqual(["grade", "Content-Aware Fill", "sky"]);
@@ -250,9 +252,12 @@ describe("Content-Aware Fill", () => {
     expect(shown()).toEqual(["grade", "sky"]);
     expect(stage.classList.contains("previewing-repair")).toBe(true);
     preview.click();
-    button(".canvas-repair-retry").click();
-    await vi.waitFor(() => expect(apply.disabled).toBe(false));
-    expect(repair.mock.calls[1][0].seed).not.toBe(repair.mock.calls[0][0].seed);
+    for (const [index, method] of ["texture", "classic", "full"].entries()) {
+      button(".canvas-repair-retry").click();
+      await vi.waitFor(() => expect(apply.disabled).toBe(false));
+      expect(repair.mock.calls[index + 1][0]).toMatchObject({ area: first.area, method, seed: first.seed + index + 1 });
+      expect(wand.layers[index + 1]).toEqual([PATH, "r1", [1]]);
+    }
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     apply.click();
     expect(request).not.toHaveBeenCalled();
@@ -286,17 +291,23 @@ describe("Content-Aware Fill", () => {
     expect(pane.hasArea()).toBe(true);
   });
 
-  it("keeps the selection on an error and dismisses the error on Escape", async () => {
+  it("keeps the selection after a failed retry and restarts the cycle after Escape", async () => {
     const { repair, marquee, find, deps, pane } = await setup();
     repair.mockRejectedValue(new Error("Leave more pixels to sample."));
     marquee([20, 20], [110, 150]);
     find<HTMLButtonElement>(".canvas-area-repair")?.click();
     await vi.waitFor(() => expect(find(".canvas-repair [role=alert]")?.textContent).toContain("Leave more pixels"));
+    find<HTMLButtonElement>(".canvas-repair-retry")?.click();
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledTimes(2));
+    expect(repair.mock.calls[1][0].method).toBe("texture");
     expect(find<HTMLButtonElement>(".canvas-repair .primary")?.disabled).toBe(true);
     pane.dismissTransient?.();
     expect(find(".canvas-repair [role=alert]")).toBeNull();
     expect(pane.hasArea()).toBe(true);
     expect(deps.scheduleSave).not.toHaveBeenCalled();
+    find<HTMLButtonElement>(".canvas-area-repair")?.click();
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledTimes(3));
+    expect(repair.mock.calls[2][0].method).toBe("full");
   });
 });
 
