@@ -115,11 +115,11 @@
   margin-inline: -2px;
   padding-inline: 2px;
   border-radius: var(--control-radius);
-  background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-panel));
+  background: color-mix(in srgb, var(--text-primary) 18%, var(--bg-panel));
 }
 
 .canvas-part-head:hover {
-  background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-panel));
+  background: color-mix(in srgb, var(--text-primary) 22%, var(--bg-panel));
 }
 
 .canvas-part-head > .icon-button:hover:not(:disabled) {
